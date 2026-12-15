@@ -19,6 +19,7 @@ internal sealed partial class ClaudeSession
     private long? window;
     private bool awaitingCheckpoint;
     private bool pendingDrain;
+    private bool hasRequestBoundaries;
 
     protected override void Receive(JsonObject data)
     {
@@ -53,7 +54,11 @@ internal sealed partial class ClaudeSession
             case "stream_event":
                 if (TurnId is null) Begin();
                 if (data.Object("event") is { } chunk) Stream(chunk);
-                else Assistant(data);
+                else
+                {
+                    if (!hasRequestBoundaries) AcceptSteers();
+                    Assistant(data);
+                }
                 break;
             case "user": User(data); break;
             case "result": Result(data); break;
@@ -67,7 +72,11 @@ internal sealed partial class ClaudeSession
         {
             case "init":
             case "status":
-                if (data.Text("status") == "requesting") DrainSteers(true);
+                if (data.Text("status") == "requesting")
+                {
+                    hasRequestBoundaries = true;
+                    AcceptSteers();
+                }
                 if (data.Text("status") == "compacting") Emit(AgentKind.ContextCompacted, new JsonObject { ["in_progress"] = true });
                 if (data.Text("permissionMode") is { } selected)
                 {
@@ -135,9 +144,12 @@ internal sealed partial class ClaudeSession
         }
     }
 
-    private void DrainSteers(bool accepted)
+    private void AcceptSteers()
     {
-        while (steers.TryDequeue(out var id)) Steered(id, accepted);
+        if (steers.Count == 0) return;
+        var batch = steers.ToArray();
+        steers.Clear();
+        foreach (var id in batch) Steered(id, true);
     }
 
     private void Commands(JsonObject data)
@@ -281,7 +293,10 @@ internal sealed partial class ClaudeSession
         if (data.Text("uuid") is { } uuid)
         {
             if (steerIds.Remove(uuid, out var request))
+            {
+                if (steers.Remove(request)) Steered(request, true);
                 Emit(AgentKind.SteerCheckpoint, new JsonObject { ["request_id"] = request, ["checkpoint_id"] = uuid });
+            }
             else if (awaitingCheckpoint && results.Length == 0 && TurnId is not null)
             {
                 awaitingCheckpoint = false;
@@ -336,7 +351,6 @@ internal sealed partial class ClaudeSession
             priorUsage = final;
         }
         if (!failed && blocks.Count == 0 && data.Trimmed("result") is { } output) Item(NewId("answer"), TextItem(output), true);
-        DrainSteers(false);
         BackgroundCount();
         if (!failed && blocks.Count > 0) Interrupted = false;
         Finish(failed ? "failed" : "completed", usage: final);

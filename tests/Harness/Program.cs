@@ -48,6 +48,25 @@ while (await Console.In.ReadLineAsync() is { } line)
     }
     if ((string?)input["type"] == "user")
     {
+        if (args.Contains("--deferred-steer") || args.Contains("--older-steer"))
+        {
+            bool current = args.Contains("--deferred-steer");
+            if (input["uuid"] == null)
+            {
+                if (current) Write(new { type = "system", subtype = "status", status = "requesting" });
+                Write(new { type = "user", uuid = "initial" });
+                continue;
+            }
+            Write(new { type = "result", subtype = "success", result = "First" });
+            if (current)
+            {
+                Write(new { type = "user", uuid = input["uuid"] });
+                Write(new { type = "system", subtype = "status", status = "requesting" });
+            }
+            Write(new { type = "assistant", message = new { id = "follow", content = new[] { new { type = "text", text = "Updated" } } } });
+            Write(new { type = "result", subtype = "success", result = "Updated" });
+            continue;
+        }
         Write(new { type = "control_request", request_id = "outline", request = new
         {
             subtype = "can_use_tool", tool_name = "ExitPlanMode", tool_use_id = "write",

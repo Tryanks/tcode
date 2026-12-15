@@ -7,7 +7,7 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
 {
     private readonly Dictionary<string, JsonObject> worktrees = [];
     private readonly Dictionary<string, JsonObject> previews = [];
-    private readonly Queue<string> steers = [];
+    private readonly List<string> steers = [];
     private readonly Dictionary<string, string> steerIds = [];
     private readonly HashSet<string> knownWorktrees = binding.Launch.Extras.Strings("worktrees").ToHashSet();
     private string? instructionsFile;
@@ -186,8 +186,14 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
                 var request = data.Required("request_id");
                 steer["uuid"] = uuid;
                 steerIds.Add(uuid, request);
-                try { await Pipe.WriteAsync(steer, cancel); steers.Enqueue(request); }
-                catch { steerIds.Remove(uuid); Steered(request, false); throw; }
+                steers.Add(request);
+                try { await Pipe.WriteAsync(steer, cancel); }
+                catch
+                {
+                    steerIds.Remove(uuid);
+                    if (steers.Remove(request)) Steered(request, false);
+                    throw;
+                }
                 break;
             case SessionVerb.Interrupt: await ControlAsync("interrupt", new(), cancel); break;
             case SessionVerb.Compact:

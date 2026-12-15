@@ -13,6 +13,49 @@ public sealed class ClaudeEventTests
         => new(ProviderRecording.Bind("claude_code", events), ClaudeModels.Bundled);
 
     [TestMethod]
+    [DataRow("--deferred-steer", 1)]
+    [DataRow("--older-steer", 0)]
+    public async Task ResultBeforeQueuedInputDoesNotResubmitAnAcceptedSteer(string mode, int checkpoints)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var runtime = new ProviderModule();
+            await using var host = new HostRuntime(root.FullName).Register(runtime);
+            var path = Path.Join(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            host.Settings["providers"] = new JsonObject
+            {
+                ["claude"] = new JsonObject { ["binary_path"] = path, ["launch_args"] = mode, ["home_path"] = root.FullName }
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var cancel = timeout.Token;
+            await host.OnHostAsync(async () =>
+            {
+                var events = new List<AgentEvent>();
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Receive(AgentEvent entry)
+                {
+                    events.Add(entry);
+                    if (entry.Kind == AgentKind.TurnCheckpoint) started.TrySetResult();
+                    if (events.Count(e => e.Kind == AgentKind.TurnCompleted) == 2) finished.TrySetResult();
+                }
+                await using var run = await runtime.StartAsync(new("thread", "claude_code", root.FullName), Receive, cancel);
+                await run.SendAsync(new(SessionVerb.SendTurn, new() { ["text"] = "Choose a route", ["delivery_id"] = "first" }), cancel);
+                await started.Task.WaitAsync(cancel);
+                await run.SendAsync(new(SessionVerb.Steer, new() { ["text"] = "Add the platform", ["request_id"] = "later" }), cancel);
+                await finished.Task.WaitAsync(cancel);
+                Assert.IsFalse(events.Any(e => e.Kind == AgentKind.SteerRejected));
+                var accepted = events.Single(e => e.Kind == AgentKind.SteerAccepted);
+                Assert.AreEqual("later", accepted.Fields.Text("request_id"));
+                Assert.IsTrue(events.IndexOf(accepted) > events.FindIndex(e => e.Kind == AgentKind.TurnCompleted));
+                Assert.AreEqual(checkpoints, events.Count(e => e.Kind == AgentKind.SteerCheckpoint));
+            });
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task AReportedFallbackSurvivesTheOriginalModelOnLaterBlocksOfTheSameMessage()
     {
         var events = new List<AgentEvent>();
