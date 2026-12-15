@@ -72,17 +72,36 @@ internal sealed partial class RemoteListener
             TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
+    private async Task<IrohLink> MachineLinkAsync(DialTarget peer)
+    {
+        using var dial = Timeout(lifetime.Token, 20);
+        return await Network.ConnectAsync(Endpoint, peer, IrohEndpoint.Main, dial.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<IrohLink> AwaitLinkAsync(Task<IrohLink> dial, JsonObject request, CancellationToken stop)
+    {
+        if ((string?)request["type"] != "control" || (string?)request["content"]?["tool"] != "control_thread")
+            return await dial.WaitAsync(stop).ConfigureAwait(false);
+        using var probe = Timeout(stop);
+        try { return await dial.WaitAsync(probe.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (probe.IsCancellationRequested && !stop.IsCancellationRequested)
+        {
+            throw new ProtocolException("machine_unreachable", "The machine has not connected yet.");
+        }
+    }
+
     internal async Task<(JsonObject Result, NetworkPath Path)> SendAsync(DialTarget peer, JsonObject request,
         CancellationToken cancel)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         budget.CancelAfter(TimeSpan.FromSeconds(120));
         var stop = budget.Token;
-        var slot = outbound.GetOrAdd(peer.Id, _ => new Lazy<Task<IrohLink>>(
-            () => Network.ConnectAsync(Endpoint, peer, IrohEndpoint.Main, lifetime.Token)));
+        if (outbound.TryGetValue(peer.Id, out var prior) && prior.IsValueCreated && prior.Value.IsCompleted &&
+            !prior.Value.IsCompletedSuccessfully) DropMachine(peer.Id, prior);
+        var slot = outbound.GetOrAdd(peer.Id, _ => new Lazy<Task<IrohLink>>(() => MachineLinkAsync(peer)));
         try
         {
-            var link = await slot.Value.WaitAsync(stop).ConfigureAwait(false);
+            var link = await AwaitLinkAsync(slot.Value, request, stop).ConfigureAwait(false);
             using var stream = await link.OpenAsync(stop).ConfigureAwait(false);
             await WriteAsync(stream, new JsonObject { ["type"] = "machine", ["protocol_version"] = Wire.Version }, stop)
                 .ConfigureAwait(false);

@@ -159,7 +159,7 @@ public sealed partial class RemoteModule
             if (target == null || Child(lead, machine, target) is not { } child) continue;
             if (tool == "send_message" && args["mode"] is not JsonObject && (bool?)child["subagent"] == true)
                 UpdateChild(lead, child, "running");
-            else if ((string?)change?["op"] == "cancel") CompleteChild(lead, child, "cancel");
+            else if (ToolValues.Text(change?["op"]) == "cancel") CompleteChild(lead, child, "cancel");
         }
     }
 
@@ -169,7 +169,7 @@ public sealed partial class RemoteModule
         foreach (var change in Rows(args["changes"]))
         {
             var id = change.Required("thread_id");
-            var op = (string?)change["op"];
+            var op = ToolValues.Text(change["op"]);
             var child = Child(lead, machine, id);
             var queued = child != null && op is "cancel" or "interrupt" && (string?)child["state"] != "machine_left";
             if (queued)

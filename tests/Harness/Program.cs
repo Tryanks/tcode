@@ -30,6 +30,12 @@ int turn = 0;
 while (await Console.In.ReadLineAsync() is { } line)
 {
     var input = JsonNode.Parse(line)!.AsObject();
+    if (input["id"]?.ToString() == "shared-input" && input["result"]?["answers"]?["format"]?["answers"]?[0] is { } answer)
+    {
+        File.WriteAllText("format.txt", answer.ToString());
+        AskForApproval(turn);
+        continue;
+    }
     if ((string?)input["type"] == "user")
     {
         Write(new { type = "control_request", request_id = "outline", request = new
@@ -118,15 +124,32 @@ while (await Console.In.ReadLineAsync() is { } line)
     Write(reply);
     if (method == "turn/start" && fields?["input"]?[0]?["text"] is { } message)
     {
-        File.AppendAllText("turns.log", message + "\n");
-        if (message.ToString() == "Check the notebook")
-            Write(new { id = "shared-approval", method = "item/commandExecution/requestApproval",
-                @params = new { threadId = "native", turnId = $"turn{turn}", itemId = "tool", command = "echo notes" } });
+        var task = message.ToString().Split('\n', 2)[0];
+        if (task is "Hold open" or "Check the notebook") File.AppendAllText("turns.log", task + "\n");
+        if (task == "Check the notebook") AskForApproval(turn);
+        if (task == "Ask about the notebook")
+        {
+            Write(new { method = "item/completed", @params = new { threadId = "native", turnId = $"turn{turn}",
+                item = new { id = "outline", type = "commandExecution", command = "cat notes",
+                    aggregatedOutput = "Title\nNotebook entries\n", status = "completed", exitCode = 0 } } });
+            Write(new { id = "shared-input", method = "item/tool/requestUserInput", @params = new
+            {
+                threadId = "native", turnId = $"turn{turn}", itemId = "format-question",
+                questions = new[] { new { id = "format", header = "Outline", question = "Which format?" } }
+            } });
+        }
     }
+    if (method == "turn/steer")
+        Write(new { method = "item/started", @params = new { threadId = "native",
+            item = new { id = Guid.NewGuid().ToString(), type = "userMessage", content = fields!["input"] } } });
     if (method == "turn/interrupt")
         Write(new { method = "turn/completed", @params = new { turn = new { id = $"turn{turn}", status = "interrupted" } } });
     if (question == "second" && held != null) { Write(held); held = null; }
 }
+
+static void AskForApproval(int turn) =>
+    Write(new { id = "shared-approval", method = "item/commandExecution/requestApproval",
+        @params = new { threadId = "native", turnId = $"turn{turn}", itemId = "tool", command = "echo notes" } });
 
 static void Write(object node)
 {
