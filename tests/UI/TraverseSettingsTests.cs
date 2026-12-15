@@ -49,6 +49,18 @@ public sealed class TraverseSettingsTests
                 snapshot.SetResult(Wire.Tag("settings_snapshot", JsonNode.Parse(
                     """{"traverse":{"sources":[{"kind":"official","enabled":false},{"kind":"custom","enabled":true,"url":"http://127.0.0.1:9/selected"}]}}""")));
                 app.RunUntil(() => app.FindAllContainingText("127.0.0.1:9/selected").Count > 0, limit);
+                var target = app.FindByLabel("Edit Traverse URL · http://127.0.0.1:9/selected").BoundsInWindow;
+                var position = new Point(target.X + target.Width / 2, target.Y + target.Height / 2);
+                app.Window.Move(position);
+                app.Window.Down(position);
+                app.RunUntilIdle();
+                app.Await(host.OnHostAsync(() => host.Publish("settings", Wire.Tag("settings_replaced", JsonNode.Parse(
+                    """{"traverse":{"sources":[{"kind":"official","enabled":false},{"kind":"custom","enabled":true,"url":"http://127.0.0.1:9/selected"},{"kind":"custom","enabled":false,"url":"http://127.0.0.1:9/other"}]}}""")))), limit);
+                app.RunUntil(() => app.FindAllContainingText("127.0.0.1:9/other").Count > 0, limit);
+                app.Window.Up(position);
+                app.RunUntilIdle();
+                var input = (TextEditorNode)app.FindByRole(SemanticRole.TextInput, "Edit Traverse URL");
+                Assert.AreEqual("http://127.0.0.1:9/selected", input.Text);
             }
             finally
             {

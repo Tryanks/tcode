@@ -75,7 +75,7 @@ public sealed partial class Workspace
         }
         add.OnKeyDown(e => { if (e.Key == Key.Enter) { e.Handled = true; Insert(); } });
         return Column(SettingsCaption(L("remote.traverse.section")),
-            DataSettings(() => Entries(TraverseSources()).Select(source => TraverseRow(source, expanded)), 6),
+            Column(For(TraverseRows, row => row, row => TraverseRow(row, expanded))).AlignItems(Align.Stretch).Gap(6),
             SettingPanel(Column(SettingsBodyText(L("remote.traverse.add_title")),
                 SettingsDetailText(L("remote.traverse.url_description")),
                 Row(add.Grow(), Button(L("remote.traverse.add"), Insert).FontSize(14)).AlignItems(Align.Center).Gap(8),
@@ -84,13 +84,30 @@ public sealed partial class Workspace
             SettingFootnote(L("remote.traverse.description"))).AlignItems(Align.Stretch).Gap(8);
     }
 
-    private Node TraverseRow(JsonNode source, Signal<HashSet<string>> expanded)
+    private JsonNode? TraverseStatus(string key)
     {
-        string? url = (string?)source["url"];
+        _ = SettingsRevision;
+        return Entries(Hosting?["traverse"]).FirstOrDefault(item => TraverseKey(Field(item, "source")) == key);
+    }
+
+    private readonly record struct TraverseSource(string? Url, bool Enabled, string? State);
+
+    private IEnumerable<TraverseSource> TraverseRows()
+    {
+        foreach (var source in Entries(ReadSetting("traverse.sources")))
+        {
+            string? url = (string?)source["url"];
+            bool enabled = Flag(source, "enabled");
+            var status = enabled ? TraverseStatus(TraverseKey(url)) : null;
+            yield return new(url, enabled, status == null ? null : Field(status["manifest"], "state"));
+        }
+    }
+
+    private Node TraverseRow(TraverseSource source, Signal<HashSet<string>> expanded)
+    {
+        var (url, enabled, state) = source;
         string key = TraverseKey(url);
         string title = url ?? L("remote.traverse.official");
-        bool enabled = Flag(source, "enabled");
-        var status = enabled ? Entries(Hosting?["traverse"]).FirstOrDefault(item => TraverseKey(Field(item, "source")) == key) : null;
         var controls = Row(SettingToggle(title, () => enabled, on => ChangeTraverse(url, on))).AlignItems(Align.Center).Gap(6);
         if (url != null)
         {
@@ -99,10 +116,20 @@ public sealed partial class Workspace
             controls.Add(Design.IconButton("trash", L("remote.traverse.remove"), () => ChangeTraverse(url, null))
                 .AccessibleName(L("remote.traverse.remove") + " · " + url));
         }
-        string state = Field(status?["manifest"], "state");
         string description = L("remote.traverse.chip." + (state is "live" or "cached" or "bundled" or "failed" ? state : "unchecked"));
-        if (status == null) return FluentUI.SettingsCard(title, description, content: controls);
-        return FluentUI.SettingsExpander(title, () => TraverseDetails(status), description, headerContent: controls,
+        if (state == null) return FluentUI.SettingsCard(title, description, content: controls);
+        Node? Details()
+        {
+            if (TraverseStatus(key) is not { } status) return null;
+            var body = Column().AlignItems(Align.Stretch);
+            foreach (var line in TraverseDetails(status))
+            {
+                if (body.Children.Length != 0) body.Add(FluentUI.Separator());
+                body.Add(line);
+            }
+            return body;
+        }
+        return FluentUI.SettingsExpander(title, () => [Dynamic(Details)], description, headerContent: controls,
             isExpanded: () => expanded.Value.Contains(key), setExpanded: open =>
             {
                 var next = new HashSet<string>(expanded.Value);
