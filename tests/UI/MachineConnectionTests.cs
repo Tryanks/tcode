@@ -12,6 +12,31 @@ namespace Tcode.Tests;
 public sealed class MachineConnectionTests
 {
     [TestMethod]
+    public async Task TheLastSiblingReturnsOnlyAfterTheSharedChildReleasesTheProfile()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-shared-window-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            await using var owner = new Connection();
+            await using var sibling = new Connection();
+            await owner.StartAsync(null, _ => { }, _ => { });
+            await sibling.StartAsync(null, _ => { }, _ => { });
+            await owner.DisposeAsync();
+            var result = await sibling.RequestAsync("query", "ping", null);
+            Assert.AreEqual("pong", (string?)result?["type"]);
+            await sibling.DisposeAsync();
+            await using var reopened = await ApplicationHost.OpenAsync(directory.FullName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public void DeviceListAndWorkspaceUseTheSameSafeTransportDetails()
     {
         var locale = new Locale("en");

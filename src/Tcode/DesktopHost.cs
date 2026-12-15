@@ -28,6 +28,7 @@ internal static class DesktopHost
                 signal.Cancel = true;
                 exit.Cancel();
             });
+        IDisposable? lastWindow = null;
         Console.CancelKeyPress += Quit;
         try
         {
@@ -69,9 +70,9 @@ internal static class DesktopHost
             if (child)
             {
                 await disconnected!;
-                var idle = endpoint.WhenUnused();
+                var idle = endpoint.WhenUnused(keepLastPipeUntilShutdown: true);
                 if (!idle.IsCompleted) Progress(new() { ["state"] = "detached" });
-                await idle;
+                lastWindow = await idle;
             }
             else if (disconnected != null) await Task.WhenAny(disconnected, endpoint.Completion).Unwrap().WaitAsync(exit.Token);
             else await endpoint.Completion.WaitAsync(exit.Token);
@@ -88,7 +89,11 @@ internal static class DesktopHost
             Console.Error.WriteLine("Tcode: " + error.Message);
             return 1;
         }
-        finally { Console.CancelKeyPress -= Quit; }
+        finally
+        {
+            lastWindow?.Dispose();
+            Console.CancelKeyPress -= Quit;
+        }
     }
 
     private static async Task WatchParentAsync(CancellationTokenSource exit)

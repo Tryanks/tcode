@@ -11,8 +11,9 @@ public sealed class LocalEndpoint : IAsyncDisposable
     private readonly Task listener;
     private readonly Lock gate = new();
     private readonly HashSet<Task> clients = [];
-    private readonly TaskCompletionSource idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<IDisposable?> idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool exiting;
+    private bool keepLastPipe;
     private int disposed;
 
     public LocalEndpoint(HostRuntime owner)
@@ -44,8 +45,6 @@ public sealed class LocalEndpoint : IAsyncDisposable
         try
         {
             await client.ConnectAsync(milliseconds, cancel).ConfigureAwait(false);
-            // A pipe may have connected in the gap between the last view leaving
-            // and a retiring host closing its listening handle. Confirm admission.
             using var ready = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             ready.CancelAfter(TimeSpan.FromSeconds(15));
             var ping = """{"id":0,"payload":{"type":"query","content":{"type":"ping"}}}""";
@@ -80,8 +79,6 @@ public sealed class LocalEndpoint : IAsyncDisposable
     public static async Task DetachAsync(NamedPipeClientStream client)
     {
         if (!client.IsConnected) return;
-        // Cancelled startup, an old host or an interrupted frame must not
-        // prevent closing a window. Disposing the pipe still drops the peer.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try
         {
@@ -135,20 +132,23 @@ public sealed class LocalEndpoint : IAsyncDisposable
             lock (gate)
             {
                 clients.Remove(serving);
-                // The client observes EOF before it releases the parent pipe.
-                // At that point this connection must no longer count as a sibling.
-                if (exiting && clients.Count == 0) idle.TrySetResult();
-                accepted.Dispose();
+                bool last = exiting && clients.Count == 0;
+                bool retain = last && keepLastPipe;
+                if (last) idle.TrySetResult(retain ? accepted : null);
+                if (!retain) accepted.Dispose();
             }
         }
     }
 
-    public Task WhenUnused()
+    public Task WhenUnused() => WhenUnused(keepLastPipeUntilShutdown: false);
+
+    public Task<IDisposable?> WhenUnused(bool keepLastPipeUntilShutdown)
     {
         lock (gate)
         {
+            if (!exiting) keepLastPipe = keepLastPipeUntilShutdown;
             exiting = true;
-            if (clients.Count == 0) idle.TrySetResult();
+            if (clients.Count == 0) idle.TrySetResult(null);
             return idle.Task;
         }
     }

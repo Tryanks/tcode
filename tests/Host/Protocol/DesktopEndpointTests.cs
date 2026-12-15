@@ -75,6 +75,24 @@ public sealed class DesktopEndpointTests
     }
 
     [TestMethod]
+    public async Task ADetachedOwnerCanReserveTheLastWindowAcknowledgmentForProfileShutdown()
+    {
+        using var profile = new TemporaryProfile();
+        await using var host = await ApplicationHost.OpenAsync(profile.Root);
+        await using var endpoint = new LocalEndpoint(host);
+        using var sibling = await LocalEndpoint.ConnectAsync(profile.Root, 5000);
+        Assert.IsNotNull(sibling);
+        var idle = endpoint.WhenUnused(keepLastPipeUntilShutdown: true);
+        var leaving = LocalEndpoint.DetachAsync(sibling);
+        using (var acknowledgment = await idle.WaitAsync(TimeSpan.FromSeconds(10)))
+        {
+            Assert.IsNotNull(acknowledgment);
+            Assert.IsFalse(leaving.IsCompleted);
+        }
+        await leaving;
+    }
+
+    [TestMethod]
     public async Task TwoWindowsObserveTheSameChangeAndTheSurvivorKeepsTheHostAlive()
     {
         using var profile = new TemporaryProfile();
