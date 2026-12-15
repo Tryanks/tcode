@@ -7,6 +7,22 @@ if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profil
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
 
 if (args.Contains("--version")) { Console.WriteLine("99.0.0"); return; }
+if (args is ["plugin", "marketplace", "list", "--json"])
+{
+    Console.WriteLine("""[{"name":"field-notes","kind":"local","source":{"path":"."}}]""");
+    return;
+}
+if (args is ["plugin", "list", "--json", "--available"])
+{
+    Console.WriteLine("""[{"status":"available","name":"digest","marketplace":"field-notes","version":"1.0"}]""");
+    return;
+}
+if (args is ["plugin", "install", "digest@field-notes"])
+{
+    Console.Error.WriteLine("Installation requires confirmation. To proceed, re-run with --trust:\n  grok plugin install digest@field-notes --trust");
+    Environment.ExitCode = 1;
+    return;
+}
 if (args.FirstOrDefault() == "serve") { await Serve(); return; }
 
 JsonObject? held = null;

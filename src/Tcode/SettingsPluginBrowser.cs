@@ -127,7 +127,7 @@ public sealed partial class Workspace
                     .Where(catalog => accounts.Contains((string?)catalog["profile_id"]) &&
                         ((string?)catalog["context_cwd"] == null || (string?)catalog["context_cwd"] == PluginProject))
                     .SelectMany(catalog => Entries(catalog["challenges"])).DistinctBy(challenge => challenge["op_id"]?.ToString());
-                output.AddRange(challenges.Select(PluginChallenge));
+                output.InsertRange(0, challenges.Select(PluginChallenge));
                 return output;
             }, 12)
         ).AlignItems(Align.Stretch).Gap(12).TestId("plugin-browser");

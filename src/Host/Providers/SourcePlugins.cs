@@ -118,23 +118,22 @@ internal sealed partial class PluginDriver
                 !id.StartsWith('-') && id != "*" && !id.EndsWith(".*", StringComparison.Ordinal) && !id.StartsWith("opencode.", StringComparison.Ordinal))
             .ToArray();
         if (configured.Length == 0) return new();
-        var errors = new List<string>();
-        async Task<string> ReadAsync(string action)
+        async Task<(string Text, string? Error)> ReadAsync(string action)
         {
             try
             {
                 var output = await command.Append("plugin", action).RunAsync(cancel);
-                return action == "check" && output.Output.Length > 0 ? output.Output : Output(output);
+                return (action == "check" && output.Output.Length > 0 ? output.Output : Output(output), null);
             }
             catch (Exception e) when (!cancel.IsCancellationRequested)
             {
-                errors.Add($"opencode plugin {action}. {command.Redact(e.Message)}");
-                return "";
+                return ("", $"opencode plugin {action}. {command.Redact(e.Message)}");
             }
         }
         var messages = await Task.WhenAll(ReadAsync("list"), ReadAsync("check"));
-        var result = OpenCodePlugins(configured, messages[0], messages[1]);
-        result.Errors.AddRange(errors);
+        var result = OpenCodePlugins(configured, messages[0].Text, messages[1].Text);
+        foreach (var message in messages)
+            if (message.Error is { } error) result.Errors.Add(error);
         return result;
     }
 

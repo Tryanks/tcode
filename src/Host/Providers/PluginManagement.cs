@@ -83,7 +83,7 @@ public sealed partial class ProviderModule
                 {
                     if (item.Reading is not null) item.StopReading("stopped");
                 }
-                else if (item.Operation?.Running is not null) CancelPlugin(item, true);
+                else CancelPlugin(item, item.Operation?.Running != null);
             }
             Publish();
             return Wire.Unit();
@@ -195,8 +195,7 @@ public sealed partial class ProviderModule
         op.Running?.Cancel();
         if (op.Started)
         {
-            if (op.Challenge is not null) PluginToast(item, op, "failed", op.Challenge.Text("native_text") ?? "");
-            else PluginToast(item, op, "cancelled");
+            PluginToast(item, op, "cancelled");
             if (refresh) RefreshAfterChange(item, op.Change);
         }
     }

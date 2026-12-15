@@ -105,11 +105,11 @@ public sealed partial class Workspace
             if (detail?["sha256"] is { } hash) lines.Add(Text(hash.ToString()).Wrap());
             if (detail?["mode"] is { } mode) lines.Add(Text(mode.ToString()).Wrap());
         }
-        foreach (var plugin in Entries(detail?["uninstalls"])) lines.Add(Text(plugin.ToString()));
+        foreach (var plugin in Entries(detail?["uninstalls"])) lines.Add(Text(plugin.ToString()).Wrap());
         void Answer(bool accept) => Command("resolve_plugin_challenge",
             new() { ["op_id"] = challenge["op_id"]?.DeepClone(), ["accept"] = accept });
         lines.Add(Row(Button(L("providers.plugins.challenge.accept"), () => Answer(true)),
             Button(L("providers.plugins.challenge.decline"), () => Answer(false))).Gap(8));
-        return Column(lines.ToArray()).Gap(6);
+        return SettingsCard(Column(lines.ToArray()).AlignItems(Align.Stretch).Gap(8).Padding(12));
     }
 }

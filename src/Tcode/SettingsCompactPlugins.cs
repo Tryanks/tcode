@@ -180,8 +180,8 @@ public sealed partial class Workspace
             output.Add(ScopeGroup("managed", "managed_scope", ""));
         if ((bool?)capabilities?["marketplaces"] == true) output.Add(PluginMarkets(columns, accounts));
         if (!compact && DesktopUnmanagedPlugins() is { } unmanaged) output.Add(unmanaged);
-        output.AddRange(accounts.SelectMany(a => a.Catalogs).SelectMany(c => Entries(c["challenges"]))
-            .DistinctBy(c => (string?)c["op_id"]).Select(PluginChallenge));
+        output.InsertRange(0, accounts.SelectMany(a => a.Catalogs).SelectMany(c => Entries(c["challenges"]))
+            .DistinctBy(c => c["op_id"]?.ToString()).Select(PluginChallenge));
         return output;
     }, gap);
 

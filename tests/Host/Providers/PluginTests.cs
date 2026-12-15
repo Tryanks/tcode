@@ -183,6 +183,56 @@ public sealed class PluginTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task DecliningOrCancellingATrustPromptEndsTheSameOperation(bool decline)
+    {
+        var root = Directory.CreateTempSubdirectory("tcode-plugin-");
+        try
+        {
+            await using var host = new HostRuntime(root.FullName);
+            string binary = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            host.Settings.Ensure("providers")["grok"] = new JsonObject { ["binary_path"] = binary, ["home_path"] = root.FullName };
+            host.Register(new ProviderModule(startChecks: false));
+            host.Topic("runtime_events", _ => (JsonObject?)null);
+            await host.StartAsync();
+            var events = new List<JsonObject>();
+            using var subscription = host.Subscribe(new HostCall(HostPeer.Local, "runtime_events", new()), events.Add);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            Task<JsonObject> Command(string type, JsonObject data) => host.InvokeAsync(HostPeer.Local, "command", type, data);
+            async Task<JsonObject> State()
+            {
+                var snapshot = await host.InvokeAsync(HostPeer.Local, "subscribe", "providers", new());
+                return snapshot.Object("content").Rows("plugins").Single();
+            }
+
+            var profile = new JsonObject { ["profile_id"] = "native:grok" };
+            await Command("refresh_provider_plugins", profile);
+            while ((await State()).Flag("loading")) await Task.Delay(15, timeout.Token);
+            await Command("install_provider_plugin", new()
+            {
+                ["profile_id"] = "native:grok", ["entry_id"] = "digest@field-notes", ["scope"] = "user"
+            });
+            JsonObject? challenge;
+            while ((challenge = (await State()).Rows("challenges").SingleOrDefault()) == null)
+                await Task.Delay(15, timeout.Token);
+            var reply = new JsonObject { ["op_id"] = challenge.Number("op_id"), ["accept"] = false };
+            if (decline) await Command("resolve_plugin_challenge", reply);
+            else await Command("cancel_plugin_operation", profile);
+            var state = await State();
+            Assert.IsEmpty(state.Rows("challenges"));
+            Assert.IsEmpty(state.Strings("pending"));
+            var kinds = events.Select(e => (string?)e["content"]?["content"]?["type"])
+                .Where(type => type?.StartsWith("plugin_operation_", StringComparison.Ordinal) == true).ToArray();
+            CollectionAssert.AreEqual(new[] { "plugin_operation_started", "plugin_operation_cancelled" }, kinds);
+            reply["accept"] = true;
+            var expired = await Assert.ThrowsExactlyAsync<ProtocolException>(() => Command("resolve_plugin_challenge", reply));
+            Assert.AreEqual("unknown_plugin_challenge", expired.Code);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task ManagementRejectsUnknownChallengesMissingCatalogsAndUnavailableBinaries()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N"));
