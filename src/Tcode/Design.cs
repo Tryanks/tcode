@@ -90,7 +90,9 @@ internal static partial class Design
     {
         var caption = new TextStyle(Sans, 12, 16);
         var body = new TextStyle(Sans, 14, 20);
-        var title = new TextStyle(Sans, 16, 24, 500);
+        foreach (var token in new[] { FluentTextStyles.BodyLarge, FluentTextStyles.BodyLargeStrong,
+            FluentTextStyles.Subtitle, FluentTextStyles.Title, FluentTextStyles.TitleLarge, FluentTextStyles.Display })
+            theme.Set(token, Theme.Light.Get(token) with { Family = Sans });
         return theme.Set(ThemeColors.Foreground, Ink).Set(ThemeColors.ForegroundSecondary, Muted)
             .Set(ThemeColors.Surface, Popover).Set(ThemeColors.SurfaceBorder, Border)
             .Set(ThemeColors.Divider, Border).Set(ThemeColors.HoverFill, Hover)
@@ -105,7 +107,7 @@ internal static partial class Design
             .Set(FluentColors.AccentFillColorDefault, Blue)
             .Set(FluentTextStyles.Default, body).Set(FluentTextStyles.Body, body)
             .Set(FluentTextStyles.BodyStrong, new TextStyle(Sans, 14, 20, 500))
-            .Set(FluentTextStyles.Caption, caption).Set(FluentTextStyles.Subtitle, title);
+            .Set(FluentTextStyles.Caption, caption);
     }
 
     internal static ImageNode Icon(string name, float size = 16)
