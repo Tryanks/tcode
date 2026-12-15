@@ -55,9 +55,7 @@ public sealed partial class Workspace
                 projectId = (string?)project?["id"];
                 root = (string?)project?["root"];
             }
-            var command = projectId == null ? SendCommand("start_scratch_draft") :
-                SendCommand("start_draft", new() { ["project_id"] = projectId, ["cwd"] = root });
-            var draft = await command.ConfigureAwait(false);
+            var draft = await StartDraft(projectId, root).ConfigureAwait(false);
             window.Post(() =>
             {
                 if (directory == null && !latest && Design.CompactFor(window)) return;

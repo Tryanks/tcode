@@ -74,7 +74,7 @@ public sealed partial class Workspace
             created = null;
             string root = Field(project, "root");
             close?.Invoke(true);
-            _ = owner.SelectResult(owner.SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = root }));
+            _ = owner.SelectResult(owner.StartDraft(id, root));
         }
 
         private void Type(string value)

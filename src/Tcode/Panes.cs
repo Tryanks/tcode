@@ -127,7 +127,7 @@ public sealed partial class Workspace
         PaneRevision++;
         if (createDraft && !ViewOnly && !(from.Thread.Status?["draft"]?.GetValue<bool>() == true &&
             string.IsNullOrEmpty((string?)ThreadMeta(from.Thread.SessionId)?["draft_text"])))
-            _ = CreatePaneDraft(from, into);
+            RunInConversation(() => CreatePaneDraft(from, into));
         return true;
     }
 
@@ -136,8 +136,8 @@ public sealed partial class Workspace
         var id = (string?)from.Thread.Status?["project_id"] ?? (string?)ThreadMeta(from.Thread.SessionId)?["project_id"];
         var project = id != null ? Common.Projects.GetValueOrDefault(id) : null;
         var response = project == null || (bool?)project["quick_chat"] == true
-            ? await SendCommand("start_scratch_draft")
-            : await SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = (string?)project["root"] });
+            ? await StartDraft()
+            : await StartDraft(id, (string?)project["root"]);
         if (!PaneList.Contains(into) || into.Thread.SessionId.Length > 0 || response?["type"]?.ToString() != "session_id" ||
             (string?)response["content"] is not { } created) return;
         if (ActivePaneId == into.Id) SelectPaneSession(created, into, newlyCreated: true);

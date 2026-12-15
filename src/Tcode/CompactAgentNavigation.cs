@@ -56,6 +56,7 @@ public sealed partial class Workspace
     {
         if (SessionId.Length > 0)
         {
+            if (messageDrafts.TryGetValue((HostId, SessionId), out var draft)) FlushDraft(SessionId, draft);
             bool retain = Design.CompactFor(window) && id.Length > 0 && Field(ThreadMeta(id), "parent_session_id") == SessionId;
             if (retain)
             {

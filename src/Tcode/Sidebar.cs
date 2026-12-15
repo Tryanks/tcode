@@ -497,13 +497,29 @@ public sealed partial class Workspace
 
     private Task NewThread() => StartProjectThread(ProjectFilter);
 
+    private async Task<JsonNode?> StartDraft(string? project = null, string? root = null)
+    {
+        var owner = paneOwner ?? this;
+        var host = owner.HostId;
+        owner.FlushDrafts();
+        var command = project == null ? owner.SendCommand("start_scratch_draft") :
+            owner.SendCommand("start_draft", new() { ["project_id"] = project, ["cwd"] = root });
+        var result = await command.ConfigureAwait(false);
+        if ((string?)result?["type"] == "session_id" && (string?)result["content"] is { } id)
+            owner.window.Post(() =>
+            {
+                if (owner.IsMounted && owner.HostId == host) owner.messageDrafts.TryAdd((host, id), new(""));
+            });
+        return result;
+    }
+
     private Task StartProjectThread(string projectId)
     {
         if (projectId.Length != 0 && replica.Projects.TryGetValue(projectId, out var project))
-            return SelectResult(SendCommand("start_draft", new() { ["project_id"] = projectId, ["cwd"] = (string?)project["root"] }));
+            return SelectResult(StartDraft(projectId, (string?)project["root"]));
         if ((string?)Scope?["type"] == "space" && Projects.FirstOrDefault() is { } shared)
-            return SelectResult(SendCommand("start_draft", new() { ["project_id"] = (string?)shared["id"], ["cwd"] = (string?)shared["root"] }));
-        return SelectResult(SendCommand("start_scratch_draft"));
+            return SelectResult(StartDraft((string?)shared["id"], (string?)shared["root"]));
+        return SelectResult(StartDraft());
     }
 
     private async Task SearchMessages()

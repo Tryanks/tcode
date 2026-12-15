@@ -35,8 +35,9 @@ public sealed partial class Workspace
         List<PaletteItem> Matches() => picker ? DraftProjectMatches(search.Value.Trim()) : CommandMatches(search.Value.Trim(), pages);
         void Choose(PaletteItem item)
         {
-            if (!item.KeepOpen) DismissPalette();
-            item.Select();
+            if (item.KeepOpen) { item.Select(); return; }
+            DismissPalette();
+            if (conversationScope is { IsDisposed: false } scope) scope.Run(item.Select);
         }
         void Reveal()
         {

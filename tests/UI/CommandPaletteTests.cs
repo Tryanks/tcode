@@ -12,6 +12,26 @@ public sealed class CommandPaletteTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     [TestMethod]
+    public void SplittingFromThePaletteStartsADraftInTheNewPane()
+    {
+        using var ui = new ThreadSidebar(new Size(1840, 950));
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        app.Click("sidebar-search");
+        ui.Wait(() => ui.Has("palette-query"));
+        app.Type("Split right");
+        app.Press(Key.Enter);
+        ui.Wait(() => ui.Has("pane-content-1") &&
+            app.Within("pane-content-1").TryFind(n => n.TestIdentifier == "message-input") != null);
+        app.Click(app.Within("pane-content-1").FindByTestId("message-input"));
+        app.Type("north by rail");
+        ui.Wait(() => ui.Shell.GroupThreads("").Any(s => (string?)s["draft_text"] == "north by rail" &&
+            (string?)s["project_id"] == "notes"));
+        Assert.IsTrue(ui.Title("North"));
+    }
+
+    [TestMethod]
     public void EscapeReturnsToTheThreadAfterOpeningSettingsFromThePalette()
     {
         using var ui = new ThreadSidebar();

@@ -28,6 +28,8 @@ internal sealed class MessageDraft(string? initial = null)
          status?["review_comment_drafts"] is JsonArray { Count: > 0 });
 
     internal int TextVersion { get; private set; }
+    internal bool Hosted => hosted != null;
+    internal bool PublishPending { get; set; }
     internal bool AwaitingStatus { get; set; }
     internal TextEditorNode? Editor { get; set; }
 
@@ -40,6 +42,7 @@ internal sealed class MessageDraft(string? initial = null)
     {
         TextVersion++;
         AwaitingStatus = false;
+        PublishPending = false;
         localEdit = localEdit || text != (hosted ?? "");
         Text.Value = text;
     }
@@ -54,7 +57,7 @@ internal sealed class MessageDraft(string? initial = null)
         if (text == Text.Value)
         {
             hosted = text;
-            localEdit = false;
+            localEdit = PublishPending;
             return;
         }
         if (text == hosted || composing || FinishSpeech != null || Busy.Value || localEdit) return;

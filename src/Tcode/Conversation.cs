@@ -473,6 +473,7 @@ public sealed partial class Workspace
         editor.OnFocusChanged(focused =>
         {
             surface.SetFocus(focused);
+            if (!focused && HostId == host && draft.Editor == editor) FlushDraft(id, draft);
             if (!focused && ThreadMeta(id) is { } meta)
                 draft.Synchronize((string?)meta["draft_text"], editor.IsComposing);
         });
@@ -662,8 +663,32 @@ public sealed partial class Workspace
 
     private void UpdateMessageText(string id, MessageDraft draft, string text)
     {
+        bool wasEmpty = string.IsNullOrWhiteSpace(draft.Text.Value);
         draft.Edit(text);
-        _ = PublishDraft(HostId, id, draft, draft.TextVersion);
+        draft.PublishPending = true;
+        if (wasEmpty != string.IsNullOrWhiteSpace(text)) FlushDraft(id, draft);
+        if (draft.PublishPending) _ = PublishDraft(HostId, id, draft, draft.TextVersion);
+    }
+
+    private void FlushDrafts()
+    {
+        foreach (var (key, draft) in messageDrafts)
+            if (key.Host == HostId && draft.PublishPending) FlushDraft(key.Session, draft);
+    }
+
+    private void FlushDraft(string id, MessageDraft draft)
+    {
+        var owner = paneOwner ?? this;
+        if (!draft.PublishPending || owner.ViewOnly || draft.Busy.Value || draft.FinishSpeech != null ||
+            draft.Editor is { IsMounted: true, IsComposing: true } ||
+            !owner.messageDrafts.TryGetValue((HostId, id), out var current) || !ReferenceEquals(draft, current)) return;
+        if (!draft.Hosted && owner.ThreadMeta(id)?["draft_text"] == null && !(SessionId == id && Flag(SessionStatus, "draft")))
+        {
+            draft.AwaitingStatus = SessionId != id || SessionStatus == null;
+            return;
+        }
+        draft.PublishPending = false;
+        owner.Command("set_draft_text", new() { ["session_id"] = id, ["text"] = draft.Text.Value });
     }
 
     private void ResumePendingDraft(string id, MessageDraft draft)
@@ -681,17 +706,14 @@ public sealed partial class Workspace
         catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { return; }
         window.Post(() =>
         {
-            if (cancelled.IsCancellationRequested || draft.TextVersion != version || owner.HostId != host ||
+            if (cancelled.IsCancellationRequested || !draft.PublishPending || draft.TextVersion != version || owner.HostId != host ||
                 !owner.messageDrafts.TryGetValue((host, id), out var current) || !ReferenceEquals(current, draft)) return;
             if (draft.Editor is { IsMounted: true, IsComposing: true } || draft.FinishSpeech != null)
             {
                 _ = PublishDraft(host, id, draft, version);
                 return;
             }
-            var shared = owner.ThreadMeta(id)?["draft_text"] != null || SessionId == id && Flag(SessionStatus, "draft");
-            draft.AwaitingStatus = !shared && (SessionId != id || SessionStatus == null);
-            if (shared && !owner.ViewOnly)
-                owner.Command("set_draft_text", new() { ["session_id"] = id, ["text"] = draft.Text.Value });
+            FlushDraft(id, draft);
         });
     }
 

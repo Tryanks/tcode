@@ -10,6 +10,43 @@ namespace Tcode.Tests;
 public sealed class DraftProjectPaletteTests
 {
     [TestMethod]
+    public void AQuickDraftSurvivesAnImmediateThreadSwitchAndQuitWithItsLastEdit()
+    {
+        using var ui = new ThreadSidebar();
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        app.Click("sidebar-search");
+        ui.Wait(() => ui.Has("palette-query"));
+        app.Type("Quick thread");
+        app.Press(Key.Enter);
+        ui.Wait(() => !ui.Title("North") && ui.Has("message-input"));
+        app.Click("message-input");
+        app.Type("last train");
+        ui.Open("a", "North");
+        string? Id() => (string?)ui.Shell.GroupThreads("").SingleOrDefault(s => (string?)s["draft_text"] == "last train")?["id"];
+        ui.Wait(() => Id() != null);
+        var id = Id()!;
+        ui.Shell.RequestThread(id, null);
+        TextEditorNode Input() => (TextEditorNode)app.FindByTestId("message-input");
+        ui.Wait(() => ui.Has("message-input") && Input().Text == "last train");
+        app.Fill(Input(), "last train at 18:00");
+        ui.Stop();
+        app.Dispose();
+        using var restart = UITest.Mount(() => new Workspace("", () => { }), new Size(1200, 1000));
+        var workspace = restart.Find<Workspace>();
+        var limit = TimeSpan.FromSeconds(25);
+        try
+        {
+            workspace.RequestThread(id, null);
+            restart.RunUntil(() => restart.TryFind(n => n.TestIdentifier == "message-input" &&
+                n is TextEditorNode { Text: "last train at 18:00" }) != null, limit);
+        }
+        finally { restart.Await(workspace.ShutDownForQuit(), limit); }
+        Assert.AreEqual("last train at 18:00", (string?)ProfileReadback.Session(ui.Profile, id)?["draft_text"]);
+    }
+
+    [TestMethod]
     public void DraftProjectPickerRanksPlacesMarksTheOriginAndStartsTheChosenDraft()
     {
         var profile = Directory.CreateTempSubdirectory("tcode-draft-projects-");

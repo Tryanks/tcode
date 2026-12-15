@@ -27,6 +27,7 @@ public sealed partial class Workspace
 
     internal Task ShutDownForQuit()
     {
+        FlushDrafts();
         var current = ownedConnection;
         ownedConnection = null;
         return ownedDelivery.FinishAsync(current);
