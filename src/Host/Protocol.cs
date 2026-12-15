@@ -42,6 +42,10 @@ public sealed record HostPeer(
     public bool AllowsProject(string? projectId)
         => SpaceId is null || projectId is not null && ProjectIds?.Contains(projectId) == true;
 
+    internal bool AllowsSession(SessionState session)
+        => AllowsProject(session.ProjectId) && (SpaceId == null || session.Meta["draft_text"] == null ||
+            (string?)session.Extras["draft_device_id"] == DeviceId);
+
     internal bool HasSameScope(HostPeer? other)
         => other != null && SpaceId == other.SpaceId && ViewOnly == other.ViewOnly && SpaceName == other.SpaceName
             && (ProjectIds == null ? other.ProjectIds == null : other.ProjectIds != null && ProjectIds.SetEquals(other.ProjectIds))

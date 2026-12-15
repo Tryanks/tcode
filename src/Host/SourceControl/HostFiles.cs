@@ -16,7 +16,7 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
                 documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
             if (!Path.IsPathFullyQualified(documents))
                 throw new ProtocolException("documents_unavailable", "Host documents directory is unavailable.");
-            return Path.Combine(documents, "Tcode");
+            return Path.GetFullPath(Path.Combine(documents, "Tcode"));
         }
     }
 
@@ -195,14 +195,20 @@ internal sealed partial class HostFiles(string scratchRoot) : IHostModule
         return Wire.Tag("upload_begun", path);
     }
 
-    internal static void RequireUpload(string root, string sessionId, string path)
+    internal static string? UploadSession(string root, string path)
     {
         var parts = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar);
-        if (parts.Length != 5 || parts[1] != "uploads" || parts[2] != sessionId ||
+        if (parts.Length != 5 || parts[1] != "uploads" ||
             !DateOnly.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
-            !Guid.TryParseExact(parts[3], "D", out _) || !File.Exists(path))
-            throw new ProtocolException("upload_refused", "This upload does not belong to the thread.");
+            !Guid.TryParseExact(parts[3], "D", out _) || !File.Exists(path)) return null;
         WorkspaceAccess.RequireUnder(root, path);
+        return parts[2];
+    }
+
+    internal static void RequireUpload(string root, string sessionId, string path)
+    {
+        if (UploadSession(root, path) != sessionId)
+            throw new ProtocolException("upload_refused", "This upload does not belong to the thread.");
     }
 
     private JsonObject ContinueUpload(HostCall call)

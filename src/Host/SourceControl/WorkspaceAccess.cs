@@ -5,7 +5,7 @@ internal sealed class WorkspaceAccess
     internal static StringComparer PathComparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly string attachments;
     private readonly bool local;
-    private readonly string[]? sessionFolders;
+    private readonly HashSet<string>? sessionIds;
     private readonly string[]? workspaces;
 
     internal WorkspaceAccess(HostRuntime host, HostPeer peer)
@@ -13,8 +13,8 @@ internal sealed class WorkspaceAccess
         attachments = Path.Combine(host.DataDirectory, "attachments");
         local = peer.IsLocal;
         if (peer.SpaceId == null && !peer.ViewOnly) return;
-        var sessions = host.Sessions.Values.Where(session => peer.AllowsProject(session.ProjectId)).ToArray();
-        sessionFolders = sessions.Select(session => Path.Combine(attachments, session.Id)).ToArray();
+        var sessions = host.Sessions.Values.Where(peer.AllowsSession).ToArray();
+        sessionIds = sessions.Select(session => session.Id).ToHashSet(StringComparer.Ordinal);
         workspaces = host.Projects.Where(pair => peer.AllowsProject(pair.Key)).Select(pair => pair.Value.Required("root"))
             .Concat(sessions.Select(session => session.Cwd)).Distinct(PathComparer).ToArray();
     }
@@ -30,10 +30,12 @@ internal sealed class WorkspaceAccess
     internal string Read(string path)
     {
         path = local ? LocalPath(path) : RealPath(path);
-        if (workspaces == null || workspaces.Any(root => Within(RealPath(root), path))) return path;
+        if (workspaces == null) return path;
+        if (HostFiles.UploadSession(RealPath(HostFiles.ScratchRoot), path) is { } owner)
+            return sessionIds!.Contains(owner) ? path : throw Outside();
+        if (workspaces.Any(root => Within(RealPath(root), path))) return path;
         var physical = RealPath(attachments);
-        if (Within(physical, path) && sessionFolders!.Any(root =>
-            Within(Path.Combine(physical, Path.GetFileName(root)), path))) return path;
+        if (Within(physical, path) && sessionIds!.Any(id => Within(Path.Combine(physical, id), path))) return path;
         throw Outside();
     }
 
@@ -41,8 +43,9 @@ internal sealed class WorkspaceAccess
     {
         RequireUnder(attachments, path);
         var parent = file ? Path.GetDirectoryName(path) : path;
-        if (sessionFolders != null && (parent == null || !sessionFolders.Any(root =>
-                file ? Within(root, parent) : PathComparer.Equals(Path.GetFullPath(root), Path.TrimEndingDirectorySeparator(parent)))))
+        if (sessionIds != null && (parent == null || !sessionIds.Any(id => file
+                ? Within(Path.Combine(attachments, id), parent)
+                : PathComparer.Equals(Path.Combine(attachments, id), Path.TrimEndingDirectorySeparator(parent)))))
             throw Outside();
         return path;
     }

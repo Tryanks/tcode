@@ -138,6 +138,45 @@ public sealed class SpaceSessionTests
     }
 
     [TestMethod]
+    public async Task AnUploadCanBePreviewedAndSentFromItsOwnSharedDraft()
+    {
+        await Grant(Accounts("claude"));
+        await using var author = await Open(tablet);
+        await using var reader = await Open(phone);
+        var id = await Draft(author);
+        var other = await Draft(reader);
+        const string bytes = "dHJhaW4=";
+        var path = (string)(await Call(author, "begin_upload", new()
+        {
+            ["session_id"] = id, ["name"] = "itinerary.txt", ["size"] = 5
+        }, kind: "query"))!;
+        try
+        {
+            await Call(author, "write_upload", new()
+            {
+                ["session_id"] = id, ["path"] = path, ["offset"] = 0, ["bytes"] = bytes
+            }, kind: "query");
+            JsonObject Send(string thread) => new()
+            {
+                ["session_id"] = thread, ["text"] = "Hold open", ["attachment_paths"] = new JsonArray(path)
+            };
+            JsonObject Read() => new() { ["path"] = path, ["max_bytes"] = 10 };
+            await Call(reader, "read_file_bytes", Read(), "out_of_scope", "query");
+            await Call(reader, "send_turn", Send(other), "upload_refused");
+            Assert.AreEqual(bytes, (string?)await Call(author, "read_file_bytes", Read(), kind: "query"));
+            await Call(author, "send_turn", Send(id));
+            await Wait(id, s => s.Records.Any(r => (string?)r["event"]?["type"] == "turn_started"));
+            Assert.AreEqual(bytes, (string?)await Call(reader, "read_file_bytes", Read(), kind: "query"));
+            await Call(author, "interrupt", new() { ["session_id"] = id });
+        }
+        finally
+        {
+            await host.InvokeAsync(HostPeer.Local, "query", "discard_upload",
+                new() { ["session_id"] = id, ["path"] = path }, Cancel);
+        }
+    }
+
+    [TestMethod]
     public async Task RevokingTheActiveAccountInterruptsItEvenWhenTheNextAccountUsesTheSameModel()
     {
         await Grant(Accounts("codex", "office"));

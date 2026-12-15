@@ -66,10 +66,8 @@ internal sealed class RemoteAccess(HostRuntime host, Func<RemoteRegistry?> regis
 
         SessionState Session(string? id = null)
         {
-            if (!host.Sessions.TryGetValue(id ?? call.SessionId, out var state) || !peer.AllowsProject(state.ProjectId))
+            if (!host.Sessions.TryGetValue(id ?? call.SessionId, out var state) || !peer.AllowsSession(state))
                 throw Outside("thread");
-            if ((bool?)state.Status["draft"] == true && state.Extras["draft_device_id"] is { } owner &&
-                (string?)owner != peer.DeviceId) throw Outside("draft");
             return state;
         }
 

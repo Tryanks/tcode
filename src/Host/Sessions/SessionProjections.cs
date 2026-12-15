@@ -46,8 +46,7 @@ public sealed partial class SessionModule
     }
 
     private static bool Visible(Resident r, HostPeer peer)
-        => peer.AllowsProject(r.State.ProjectId) && (!r.Draft || peer.SpaceId == null ||
-            (string?)r.Extras["draft_device_id"] == peer.DeviceId);
+        => peer.AllowsSession(r.State);
     private static void RequireVisible(Resident r, HostPeer peer)
     {
         if (!Visible(r, peer)) throw new ProtocolException("out_of_scope", "This thread is outside the shared space.");
