@@ -8,6 +8,57 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class GrokTests
 {
     [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
+    [DataRow("Visit Zürich in the morning.")]
+    public async Task PlanFeedbackReachesTheAgentOnceWithOrWithoutAPlanFile(string plan)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var cancel = deadline.Token;
+        await using var f = new SessionFixture();
+        File.WriteAllText(Path.Join(f.Project, "plan.md"), plan);
+        f.Host.Settings["providers"] = new JsonObject
+        {
+            ["grok"] = new JsonObject
+            {
+                ["binary_path"] = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : "")),
+                ["home_path"] = f.Scratch
+            }
+        };
+        f.Host.Register(new ProviderModule(startChecks: false));
+        await f.Host.StartAsync();
+        var approval = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var run = await f.Host.Providers!.StartAsync(new ProviderLaunch("rail", "grok", f.Project), e =>
+        {
+            if (e.Kind == AgentKind.ApprovalRequested) approval.TrySetResult(e.Fields);
+            if (e.Kind == AgentKind.TurnCompleted) finished.TrySetResult();
+        }, cancel);
+        await run.SendAsync(new(SessionVerb.SendTurn, new() { ["delivery_id"] = "trip", ["text"] = "Review trip" }), cancel);
+        var request = await approval.Task.WaitAsync(cancel);
+        Assert.AreEqual(plan, request["kind"].Text("markdown"));
+        const string note = "Include a stop in Bern.";
+        await run.SendAsync(new(SessionVerb.RespondApproval, new()
+        {
+            ["request_id"] = request.Required("id"), ["decision"] = new JsonObject { ["feedback"] = note }
+        }), cancel);
+        await finished.Task.WaitAsync(cancel);
+        var reply = JsonNode.Parse(File.ReadAllText(Path.Join(f.Project, "review.json")))!;
+        var interjections = Path.Join(f.Project, "interjections.log");
+        Assert.AreEqual("cancelled", reply.Text("outcome"));
+        if (string.IsNullOrWhiteSpace(plan))
+        {
+            Assert.IsNull(reply["feedback"]);
+            Assert.AreEqual(note, File.ReadAllLines(interjections).Single());
+        }
+        else
+        {
+            Assert.AreEqual(note, reply.Text("feedback"));
+            Assert.IsFalse(File.Exists(interjections));
+        }
+    }
+
+    [TestMethod]
     public void ForkUsesThePreviousPromptAndNeverWrapsTheFirstPrompt()
     {
         Assert.AreEqual(2L, GrokSession.ForkParameters("source", "/project", "3").Number("targetPromptIndex"));

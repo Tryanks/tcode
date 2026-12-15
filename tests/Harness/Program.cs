@@ -37,10 +37,18 @@ if (args is ["plugin", "install", "digest@field-notes"])
 if (args.FirstOrDefault() == "serve") { await Serve(); return; }
 
 JsonObject? held = null;
+JsonNode? planPrompt = null;
 int turn = 0;
 while (await Console.In.ReadLineAsync() is { } line)
 {
     var input = JsonNode.Parse(line)!.AsObject();
+    if (input["id"]?.ToString() == "rail-plan" && input["result"] is { } review)
+    {
+        File.WriteAllText("review.json", review.ToJsonString());
+        Write(new { jsonrpc = "2.0", id = planPrompt, result = new { stopReason = "end_turn" } });
+        planPrompt = null;
+        continue;
+    }
     if (input["id"]?.ToString() == "train-options" && input["result"] is { } booking)
     {
         File.WriteAllText("booking.json", booking.ToJsonString());
@@ -98,6 +106,16 @@ while (await Console.In.ReadLineAsync() is { } line)
     if (id == null) continue;
     var fields = input[claude ? "request" : "params"];
     string? method = claude ? (string?)fields?["subtype"] : (string?)input["method"];
+    if (method == "session/prompt" && (string?)fields?["prompt"]?[0]?["text"] is "Review trip")
+    {
+        planPrompt = id;
+        var plan = File.ReadAllText("plan.md");
+        Write(new { jsonrpc = "2.0", method = "_x.ai/exit_plan_mode", id = "rail-plan",
+            @params = new { sessionId = "native", toolCallId = "plan", planContent = plan } });
+        continue;
+    }
+    if (method == "_x.ai/interject" && (string?)fields?["sessionId"] == "native")
+        File.AppendAllText("interjections.log", fields["text"] + "\n");
     string? question = method switch
     {
         "thread/sample" when (string?)fields?["threadId"] == "native" &&

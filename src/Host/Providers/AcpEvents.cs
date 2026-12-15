@@ -146,10 +146,13 @@ internal partial class AcpSession
         pending.Add(key, (request, cancel => Pipe.ReplyAsync(id, answer("cancel"), cancel)));
         Approval(request, kind, choices, async (decision, cancel) =>
         {
-            await Pipe.ReplyAsync(id, answer(decision), cancel);
+            await ReplyToApprovalAsync(id, kind, answer(decision), cancel);
             pending.Remove(key);
         }, parent: parent);
     }
+
+    protected virtual Task ReplyToApprovalAsync(JsonNode id, JsonObject kind, JsonObject response, CancellationToken cancel)
+        => Pipe.ReplyAsync(id, response, cancel);
 
     protected void AskPlan(JsonNode id, JsonObject data, string field, JsonArray choices, Func<JsonNode?, JsonObject> answer)
     {

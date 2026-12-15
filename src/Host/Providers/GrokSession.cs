@@ -107,7 +107,7 @@ internal sealed partial class GrokSession(SessionBinding binding) : AcpSession(b
                 steers.Add((text, request));
                 try
                 {
-                    await Pipe.RequestAsync("_x.ai/interject", new JsonObject { ["sessionId"] = NativeId, ["text"] = text }, cancel);
+                    await InterjectAsync(text, cancel);
                 }
                 catch (RpcFailure e)
                 {
@@ -199,6 +199,19 @@ internal sealed partial class GrokSession(SessionBinding binding) : AcpSession(b
             });
         }
         return new JsonObject { ["files"] = new JsonObject { ["files"] = files }, ["conflicts"] = conflicts };
+    }
+
+    private Task InterjectAsync(string text, CancellationToken cancel)
+        => Pipe.RequestAsync("_x.ai/interject", new JsonObject { ["sessionId"] = NativeId, ["text"] = text }, cancel);
+
+    protected override async Task ReplyToApprovalAsync(JsonNode id, JsonObject kind, JsonObject response, CancellationToken cancel)
+    {
+        if (kind.Text("kind") == "plan" && kind.Trimmed("markdown") is null && response.Text("feedback") is { Length: > 0 } note)
+        {
+            await InterjectAsync(note, cancel);
+            response.Remove("feedback");
+        }
+        await base.ReplyToApprovalAsync(id, kind, response, cancel);
     }
 
     internal static JsonObject PlanDecision(JsonNode? decision)
