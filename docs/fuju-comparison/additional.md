@@ -4,6 +4,15 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Account-specific models and goal budgets
+
+On Linux, two pi homes served the same model ID. The favorites here belong to the Work account and to OpenCode over ACP. Codex followed the file and thread mentions against a local model endpoint and reported a two-token goal budget. Both layouts use the Fuju workspace.
+
+| Light | Dark |
+| --- | --- |
+| [![Favorite models for Work and an ACP agent, light](additional/RailAccount-favorites-light.png)](additional/RailAccount-favorites-light.png) | [![Favorite models for Work and an ACP agent, dark](additional/RailAccount-favorites-dark.png)](additional/RailAccount-favorites-dark.png) |
+| [![Kyoto file and thread links and the reached token budget, light](additional/RailGoal-budget-light.png)](additional/RailGoal-budget-light.png) | [![Kyoto file and thread links and the reached token budget, dark](additional/RailGoal-budget-dark.png)](additional/RailGoal-budget-dark.png) |
+
 ## Quit with one running thread
 
 Claude Code 2.1.346 has one live turn against the local endpoint. A scheduled message in a second thread is waiting for its due time. The quit prompt counts the running turn once. These are mounted Linux desktop views.

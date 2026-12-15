@@ -892,10 +892,10 @@ additional	restored-hosts-light	1400	880	additional/restored-hosts-light.png	987
 additional	restored-hosts-dark	1400	880	additional/restored-hosts-dark.png	a3d5c888ad3975b86599e2c9611c83bcc46d4665f7627ea10d0012ecba3bcf5c
 additional	spread-agents-light	1470	1140	additional/spread-agents-light.png	7d504e2e62f93ea48b348ab24e371fceb88887e37dc4954af2fb9a74beea04e5
 additional	spread-agents-dark	1470	1140	additional/spread-agents-dark.png	767e639947d3b87e4ea7bf6a00252d24008a941e2c243abbb4a02d010b54ae4d
-additional	claude-task-card-light	1510	960	additional/claude-task-card-light.png	36b3ef6dd04e635599549b2037157e0a122ff54dc5144a4b955b25ea63f137c5
-additional	claude-task-card-dark	1510	960	additional/claude-task-card-dark.png	9272e444c2f5d7534fb95d5cf1e94df82b8f014adfad87887164ef2a85311897
-additional	claude-task-panel-light	1510	960	additional/claude-task-panel-light.png	3d60afcad8272d12d87ba8e1e0b2f54fbabca6cb02a725c5c6f799dd9148a567
-additional	claude-task-panel-dark	1510	960	additional/claude-task-panel-dark.png	85a6457af102322ffe1940aac146777d8fc5acf43bed4c4d4de564706f412d47
+additional	claude-task-card-light	1510	960	additional/claude-task-card-light.png	2ab8fd66c6a9a68216deb5b296dbb17377aeaa456e39fc51a40a37c95819bfb6
+additional	claude-task-card-dark	1510	960	additional/claude-task-card-dark.png	4eb30f9f32a0c26f8d76fb888bb4cba84d37830a18d7a8e3aa87376bfc9ab74a
+additional	claude-task-panel-light	1510	960	additional/claude-task-panel-light.png	b098983ab66d4255c1642733fd16653a39302eaf3a55b511c832cd760b8328e6
+additional	claude-task-panel-dark	1510	960	additional/claude-task-panel-dark.png	9a52470fb32ec98d03740d79a7bd32c2a50a05bbca194168757200a6a8d3af3c
 additional	narrow-window-chat-light	390	844	additional/narrow-window-chat-light.png	5fc02e14e583c802ae07e023b6ab31ec703e00d94d1eae36e27d9615d01e0d50
 additional	narrow-window-chat-dark	390	844	additional/narrow-window-chat-dark.png	95267f03d4c9d5b2c8754aff9fa05ff68e394fbaf8a603c96051ea8633d5add1
 additional	narrow-window-list-light	390	844	additional/narrow-window-list-light.png	2655eab5cd13559deb09fa8d95edb0a1167a217c4e1baa3adfb91dcb54cf2d21
@@ -924,3 +924,7 @@ additional	thread-flags-en-light	393	820	additional/thread-flags-en-light.png	31
 additional	thread-flags-en-dark	393	820	additional/thread-flags-en-dark.png	bd22e608476ce14433e4ecbc4f57c15c54cb7cfcd30f94972b7bfeccbe782491
 additional	agent-shelf-quit-light	1270	865	additional/agent-shelf-quit-light.png	60a5ab8c3b10cec3e8046d2df114cc5da72cfa45518c49419bf1de0f40e26e48
 additional	agent-shelf-quit-dark	1270	865	additional/agent-shelf-quit-dark.png	25af0a8e1855c382aa811989860f85ce7c9d9780355ec6e7fd5b690edc86310c
+additional	RailAccount-favorites-light	1350	914	additional/RailAccount-favorites-light.png	318e2bfb24d5c02b66a1274a180bb11eb1d0a754d85e2d9d71d9084034a42e79
+additional	RailAccount-favorites-dark	1350	914	additional/RailAccount-favorites-dark.png	90d95f8d3fdda872a26dfe645188cf810f289040c5bc687b7d76567424b0ecb1
+additional	RailGoal-budget-light	1350	914	additional/RailGoal-budget-light.png	fc109c9fc507915d7cbc0ed299ccefa940b7a2b2bbbd61f5746cf97a272275e5
+additional	RailGoal-budget-dark	1350	914	additional/RailGoal-budget-dark.png	4f602df279165f21b02a8b9c6bb698baee144663b996c0ecf9d6d7043c324485

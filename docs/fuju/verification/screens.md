@@ -217,3 +217,39 @@ Selected ticket.md through the Fuju file chooser on Linux, scheduled Find my tra
 Implementation · [ConversationCommands.cs](../../../src/Tcode/ConversationCommands.cs) · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [TurnInput.cs](../../../src/Host/Sessions/TurnInput.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs)
 
 Checks · [ConversationLogTests.cs](../../../tests/UI/ConversationLogTests.cs) · [ComposerMentionTests.cs](../../../tests/UI/ComposerMentionTests.cs) · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs) · [SessionCommandTests.cs](../../../tests/Host/Sessions/SessionCommandTests.cs)
+
+### U19
+
+**Live exercise** · Model picker searches choices and shows loading, unavailable and empty states. Favorites distinguish accounts and ACP. Collaboration choices share the picker.
+
+With pi 1.10.0 on Linux, used two separate homes exposing the same model ID with different labels. After selecting Work, Refresh originally returned no match. Refreshed again on the repaired build, starred only the Work and OpenCode 2.5.1 ACP models, reopened Favorites and searched each. The three real agent requests reached /business/v1/responses, /agent/v1/chat/completions and /v1/responses respectively. Expanded 12 more rows in Settings and changed the pi catalog on disk. A refresh showed the new label while keeping an unsubmitted model ID and the open list.
+
+**Limits** · Local model endpoints. Missing programs, cached rows, account mismatch, disabling and re-enabling were checked separately. See the [captured picker](../../fuju-comparison/additional.md#account-specific-models-and-goal-budgets).
+
+Implementation · [ConversationCatalog.cs](../../../src/Tcode/ConversationCatalog.cs) · [ConversationModels.cs](../../../src/Tcode/ConversationModels.cs) · [SettingsModelPicker.cs](../../../src/Tcode/SettingsModelPicker.cs) · [SettingsHarnessModels.cs](../../../src/Tcode/SettingsHarnessModels.cs) · [CatalogRefresh.cs](../../../src/Host/Providers/CatalogRefresh.cs) · [CatalogStore.cs](../../../src/Host/Providers/CatalogStore.cs)
+
+Checks · [ModelPickerTests.cs](../../../tests/UI/ModelPickerTests.cs) · [HarnessPagesTests.cs](../../../tests/UI/HarnessPagesTests.cs) · [CatalogRefreshTests.cs](../../../tests/Host/Providers/CatalogRefreshTests.cs)
+
+### U20
+
+**Live exercise** · Compact controls include effort and permissions. Traits, fast mode and restart hints reflect advertised capabilities. Running, pending and unconfirmed options remain distinct.
+
+On Linux, changed Claude Code 2.1.346 effort from Medium to Low with an HTTP request still open. The following request carried low. A separate run on the same native session applied effort without a relaunch and a window change with a relaunch. Paired a second Fuju client over iroh to a shared space with unrestricted approvals disabled. Bypass was disabled. A press left Manual selected and the next prompt completed. The compact and advertised speed cases cycle only the choices offered by a descriptor.
+
+**Limits** · Speed tiers and the unconfirmed option state used controlled data. No paid fast-mode request.
+
+Implementation · [ConversationTraits.cs](../../../src/Tcode/ConversationTraits.cs) · [ConversationPermissions.cs](../../../src/Tcode/ConversationPermissions.cs) · [ComposerOptions.cs](../../../src/Tcode/ComposerOptions.cs) · [SessionSelection.cs](../../../src/Host/Sessions/SessionSelection.cs) · [ClaudeSession.cs](../../../src/Host/Providers/ClaudeSession.cs)
+
+Checks · [ComposerOptionTests.cs](../../../tests/UI/ComposerOptionTests.cs) · [SessionSelectionTests.cs](../../../tests/Host/Sessions/SessionSelectionTests.cs) · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs)
+
+### U21
+
+**Live exercise** · Context meter distinguishes unobserved usage from zero. Details include total processing and limits. Window editing supports advertised presets, defaults and bounded custom values.
+
+A fresh Claude Code 2.1.346 thread on Linux showed Unknown before the first request. Rejected 2k, set 400k during the request and inspected Pending and then the selected 400k entry. Restored Auto and sent a third prompt. The meter showed 127 of 1 million with less than 0.1% used. Total processing grew from 136 to 272 to 408. The transcript contained one 400k change after the repair, down from three.
+
+**Limits** · A local Anthropic-compatible endpoint supplied usage to the real CLI. A separate case distinguished an observed zero from a missing reading.
+
+Implementation · [ConversationContext.cs](../../../src/Tcode/ConversationContext.cs) · [ConversationContextEditor.cs](../../../src/Tcode/ConversationContextEditor.cs) · [ClaudeEvents.cs](../../../src/Host/Providers/ClaudeEvents.cs) · [SessionTimeline.cs](../../../src/Host/Sessions/SessionTimeline.cs) · [SessionSelection.cs](../../../src/Host/Sessions/SessionSelection.cs)
+
+Checks · [ContextWindowTests.cs](../../../tests/UI/ContextWindowTests.cs) · [ClaudeEventTests.cs](../../../tests/Host/Providers/ClaudeEventTests.cs) · [TimelineTests.cs](../../../tests/Host/Sessions/TimelineTests.cs)
