@@ -27,6 +27,11 @@ public sealed class StartupNavigationTests
         Assert.AreEqual((ushort)31419, server.Hosting().Port);
         Assert.Throws<ArgumentException>(() => new DesktopOptions(["--listen", "::1"]));
         Assert.Throws<ArgumentException>(() => new DesktopOptions(["--web", "--listen", "invalid"]).Hosting());
+        var browser = new DesktopOptions(["pair", "--browser", "--space", "team"]);
+        Assert.AreEqual("pair", browser.Command);
+        Assert.AreEqual("team", browser["--space"]);
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["serve", "--browser"]));
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["pair", "--space", "team"]));
     }
 
     [TestMethod]

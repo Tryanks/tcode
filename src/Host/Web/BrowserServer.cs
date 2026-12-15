@@ -116,6 +116,8 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
             }
             if (path == "/auth/state" && HttpMethods.IsGet(request.Method))
             {
+                if (device?.SpaceId is { } space && !await host.OnHostAsync(() => host.Remote?.GetSpacePeer(space) != null))
+                    device = null;
                 await JsonAsync(context, 200, State(device));
                 return;
             }
@@ -167,6 +169,8 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
             body["host_name"] = accounts.Name;
             body["device_id"] = device.Id;
             body["device_name"] = device.Name;
+            body["view_only"] = device.ViewOnly;
+            body["space_id"] = device.SpaceId;
             body["protocol_version"] = Wire.Version;
         }
         return body;
@@ -208,6 +212,17 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
         await JsonAsync(context, 200, body);
     }
 
+    private Task<HostPeer?> AttachAsync(BrowserAccounts.Device device, CancellationTokenSource exit)
+        => host.OnHostAsync(() =>
+        {
+            var id = "web:" + Guid.NewGuid().ToString("N");
+            var peer = device.SpaceId is { } space
+                ? host.Remote?.GetSpacePeer(space) is { } scope
+                    ? scope with { Id = id, DeviceId = device.Id, Name = device.Name } : null
+                : new HostPeer(id, device.Id, ViewOnly: device.ViewOnly, Name: device.Name);
+            return peer != null && accounts.Attach(device, peer, exit) ? peer : null;
+        });
+
     private async Task ConnectAsync(HttpContext context, BrowserAccounts.Device? device)
     {
         if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
@@ -221,7 +236,8 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
             device = accounts.Authenticate(secret);
         string? reason = (string?)hello["type"] != "hello" || (int?)hello["protocol_version"] != Wire.Version ? "protocol" :
             device == null || (string?)hello["device_id"] is { } id && id != device.Id ? "token" : null;
-        if (reason != null || !accounts.Attach(device!, exit))
+        var peer = reason == null ? await AttachAsync(device!, exit) : null;
+        if (peer == null)
         {
             await stream.SendAsync(new() { ["type"] = "hello_error", ["reason"] = reason ?? "token" }, timeout.Token);
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Sign in", timeout.Token);
@@ -232,7 +248,6 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
             var response = State(device);
             response["type"] = "hello_ok";
             await stream.SendAsync(response, timeout.Token);
-            var peer = new HostPeer("web:" + Guid.NewGuid().ToString("N"), device!.Id, ViewOnly: device.ViewOnly, Name: device.Name);
             await host.ServeAsync(peer, stream, stream, exit.Token);
             if (socket.State == WebSocketState.CloseReceived)
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, exit.Token);
@@ -247,10 +262,10 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
         if (device == null) { context.Response.StatusCode = 401; return; }
         var target = JsonNode.Parse(context.Request.Query["target"].ToString()) as JsonObject ?? throw new InvalidDataException();
         using var exit = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping.Token, host.Stopping);
-        if (!accounts.Attach(device, exit)) { context.Response.StatusCode = 401; return; }
+        var peer = await AttachAsync(device, exit);
+        if (peer == null) { context.Response.StatusCode = 401; return; }
         try
         {
-            var peer = new HostPeer("web:" + Guid.NewGuid().ToString("N"), device.Id, ViewOnly: device.ViewOnly, Name: device.Name);
             await using var original = await host.OpenOriginalAsync(peer, target, exit.Token);
             context.Response.ContentType = "application/octet-stream";
             context.Response.Headers.ContentDisposition = "attachment";

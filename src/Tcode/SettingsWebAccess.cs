@@ -34,14 +34,35 @@ public sealed partial class Workspace
         rows.Add(SettingsDivider());
         rows.Add(SettingRow("web_access.password.title", Button(L(configured ? "web_access.change" : "web_auth.setup"),
             async ct => await BrowserPassword(configured))));
+        if (enabled && configured)
+        {
+            var choices = Entries(Hosting?["spaces"]).Select(space =>
+            {
+                var id = Field(space, "id");
+                var name = Field(space, "name");
+                return MenuFlyoutItem(name, () => _ = BrowserInvite(id, name));
+            }).Prepend(MenuFlyoutItem(L("web_access.view"), () => _ = BrowserInvite(null, L("web_access.view")))).ToArray();
+            rows.Add(SettingsDivider());
+            rows.Add(SettingRow("web_access.guest.title", DropDownButton(L("web_access.invite"), choices)));
+            if ((long?)state["invite_expires_unix"] is { } expiry)
+            {
+                string time = DateTimeOffset.FromUnixTimeSeconds(expiry).ToLocalTime().ToString("t");
+                rows.Add(Row(SettingsDetailText(L("web_access.pending").Replace("%{time}", time)).Grow(),
+                    Button(L("web_access.cancel"), () => _ = ConfigureBrowser("cancel_invitation")))
+                    .AlignItems(Align.Center).Gap(8).Padding(12));
+            }
+        }
         foreach (var device in Entries(state["devices"]))
         {
             var id = Field(device, "id");
             var name = Field(device, "name");
             var created = DateTimeOffset.FromUnixTimeSeconds((long?)device["created_unix"] ?? 0).ToLocalTime();
             var status = L((bool?)device["online"] == true ? "web_access.connected" : "remote.path.offline");
+            var role = (string?)device["space_id"] is { } space
+                ? (string?)HostedSpace(space)?["name"] ?? space
+                : L((bool?)device["view_only"] == true ? "web_access.view" : "web_access.full");
             rows.Add(SettingsDivider());
-            rows.Add(Row(Column(SettingsBodyText(name), SettingsDetailText($"{status} · {created:g}")).Gap(4).Grow(),
+            rows.Add(Row(Column(SettingsBodyText(name).Wrap(), SettingsDetailText($"{role} · {status} · {created:g}").Wrap()).Gap(4).Grow(),
                 Button(L("remote.devices.revoke"), async ct =>
                 {
                     if (await Dialog.Show(L("remote.devices.revoke_title").Replace("%{name}", name),
@@ -51,6 +72,30 @@ public sealed partial class Workspace
         }
         return SettingGroup("web_access.section", rows.ToArray());
     });
+
+    private async Task BrowserInvite(string? space, string name)
+    {
+        if (!IsLocalHost || !HasHostSettings) return;
+        try
+        {
+            var response = await Query("browser_invitation",
+                new() { ["access"] = space == null ? "view" : "space", ["space_id"] = space });
+            if ((string?)response?["content"]?["code"] is not { } code || Unmounted.IsCancellationRequested) return;
+            await SettingsDialog(L("web_access.code"), close => Column(
+                SettingsBodyText(name).Wrap(), SettingsDetailText(L("web_access.redeem")).Wrap(),
+                TextField(code).ReadOnly(true).AccessibleName(L("web_access.code")),
+                Row(AccentButton(L("edit_menu.copy"), async ct =>
+                {
+                    if (window.Clipboard != null)
+                    {
+                        await window.Clipboard.SetTextAsync(code);
+                        close(true);
+                    }
+                }).Enabled(() => window.Clipboard != null)).Justify(Justify.End))
+                .AlignItems(Align.Stretch).Gap(12));
+        }
+        catch (Exception error) when (!Unmounted.IsCancellationRequested) { Error = error.Message; }
+    }
 
     private async Task ConfigureBrowser(string action, string? password = null, string? id = null)
     {

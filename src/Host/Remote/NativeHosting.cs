@@ -89,6 +89,7 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
             {
                 host.Invalidate("hosting");
                 host.SessionsDriver?.RefreshPolicy();
+                if (Registry != null) host.NotifySpacesChanged();
                 GroupChanged?.Invoke();
             }
         }
@@ -136,6 +137,7 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
                 if (!JsonNode.DeepEquals(before.Spaces, next.Spaces))
                 {
                     host.SessionsDriver?.RefreshPolicy();
+                    host.NotifySpacesChanged();
                     host.Invalidate("scope");
                     host.Invalidate("space_index");
                 }

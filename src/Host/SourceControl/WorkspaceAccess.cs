@@ -12,7 +12,7 @@ internal sealed class WorkspaceAccess
     {
         attachments = Path.Combine(host.DataDirectory, "attachments");
         local = peer.IsLocal;
-        if (peer.SpaceId == null) return;
+        if (peer.SpaceId == null && !peer.ViewOnly) return;
         var sessions = host.Sessions.Values.Where(session => peer.AllowsProject(session.ProjectId)).ToArray();
         sessionFolders = sessions.Select(session => Path.Combine(attachments, session.Id)).ToArray();
         workspaces = host.Projects.Where(pair => peer.AllowsProject(pair.Key)).Select(pair => pair.Value.Required("root"))

@@ -1882,7 +1882,17 @@ mobile:
   more_actions: "更多操作"
 
 web_access:
-  revoke: "此浏览器会立即断开连接。再次登录需要输入主机密码。"
+  revoke: "此浏览器会立即断开连接，再次访问时需要重新登录。"
+  guest:
+    title: "访客权限"
+    description: "可允许只读访问所有项目，或选择一个空间并沿用其权限。生成新邀请码会让旧码失效。"
+  invite: "邀请浏览器"
+  view: "所有项目（只读）"
+  full: "完整访问"
+  pending: "邀请码有效期至 %{time}"
+  cancel: "取消邀请码"
+  code: "浏览器一次性邀请码"
+  redeem: "请仅将邀请码发送给受邀者。10 分钟内在浏览器的密码框中输入，只能使用一次。"
   section: "浏览器访问"
   title: "允许浏览器访问"
   description: "通过 HTTPS 在浏览器中打开此主机。登录前请核对证书指纹。"
@@ -1895,14 +1905,15 @@ web_access:
   logout: "退出登录"
 
 web_auth:
+  sign_in: "输入主机密码或浏览器一次性邀请码。"
   setup: "设置密码"
   login: "登录"
-  description: "输入密码以使用这台主机上的 Tcode。"
+  description: "设置密码以获取这台主机的完整访问权限。"
   password: "密码"
   confirm: "再次输入密码"
   minimum: "至少 8 个字符"
   mismatch: "两次输入的密码不一致"
-  failed: "密码错误或暂时锁定，请稍后重试。"
+  failed: "密码错误、邀请码无效或尝试次数过多，请稍后再试。"
   conflict: "密码已设置，请使用该密码登录。"
   network: "无法连接，请重试。"
 

@@ -5,7 +5,7 @@ using Tcode.Remote;
 
 namespace Tcode.Host.Web;
 
-internal sealed class BrowserAccounts
+internal sealed partial class BrowserAccounts
 {
     private const string FileName = "remote.json";
     private readonly RemoteDirectory data;
@@ -14,14 +14,15 @@ internal sealed class BrowserAccounts
     private JsonObject settings;
     private int attempts;
     private long retryAfter;
-    private readonly Dictionary<string, HashSet<CancellationTokenSource>> active = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<CancellationTokenSource, HostPeer>> active = new(StringComparer.Ordinal);
     internal event Action? Changed;
     internal string HostId { get; }
     internal string Name { get; }
     internal bool Configured { get { lock (gate) return settings["password"] != null; } }
 
-    internal BrowserAccounts(string root, string name)
+    internal BrowserAccounts(string root, string name, TimeProvider? time = null)
     {
+        clock = time ?? TimeProvider.System;
         data = new RemoteDirectory(root);
         Name = name;
         settings = data.Read(FileName)?.AsObject() ?? new JsonObject
@@ -29,8 +30,11 @@ internal sealed class BrowserAccounts
             ["host_id"] = Guid.NewGuid().ToString(), ["host_name"] = name, ["devices"] = new JsonArray()
         };
         HostId = settings.Required("host_id");
-        if (settings["devices"] == null) settings["devices"] = new JsonArray();
-        if (settings["devices"] is not JsonArray) throw new InvalidDataException("Invalid browser device directory.");
+        foreach (var field in new[] { "devices", "guests" })
+        {
+            settings[field] ??= new JsonArray();
+            if (settings[field] is not JsonArray) throw new InvalidDataException("Invalid browser device directory.");
+        }
     }
 
     internal static void Validate(string password)
@@ -79,8 +83,13 @@ internal sealed class BrowserAccounts
             {
                 var next = (JsonObject)settings.DeepClone();
                 next["password"] = descriptor;
-                if (revoke) next["devices"] = new JsonArray();
+                if (revoke)
+                {
+                    next["devices"] = new JsonArray();
+                    next["guests"] = new JsonArray();
+                }
                 Save(next);
+                invitation = null;
                 attempts = 0;
                 retryAfter = 0;
                 if (revoke) foreach (var id in active.Keys.ToArray()) Disconnect(id);
@@ -90,11 +99,13 @@ internal sealed class BrowserAccounts
         Changed?.Invoke();
     }
 
-    internal sealed record Device(string Id, string Name, long Expiry, bool ViewOnly);
+    internal sealed record Device(string Id, string Name, long Expiry, bool ViewOnly, string? SpaceId = null);
     internal sealed record Grant(Device Device, string Secret);
-    private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private readonly TimeProvider clock;
+    private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
     private static string Digest(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-    private static JsonArray Devices(JsonObject store) => store["devices"]!.AsArray();
+    private static IEnumerable<JsonObject> Devices(JsonObject store) =>
+        store["devices"]!.AsArray().Concat(store["guests"]!.AsArray()).OfType<JsonObject>();
     private static long Expires(JsonObject row) => (long?)row["expires_unix"] ?? long.MaxValue;
 
     internal async Task<Grant?> LoginAsync(bool setup, string password, string name, string? platform,
@@ -106,15 +117,18 @@ internal sealed class BrowserAccounts
         try
         {
             JsonObject? expected;
+            Invitation? ticket;
             lock (gate)
             {
                 if (Environment.TickCount64 < retryAfter) return null;
                 expected = settings["password"] as JsonObject;
+                ticket = !setup && invitation is { } pending && pending.Expires > Now && pending.Matches(password)
+                    ? pending : null;
             }
             if (setup && expected != null) throw new ProtocolException("already_configured", "A password is already configured.");
             if (!setup && expected == null) return null;
             JsonObject? descriptor = setup ? await Task.Run(() => Password(password), cancel).ConfigureAwait(false) : null;
-            if (!setup && !await Task.Run(() => Verify(password, expected!), cancel).ConfigureAwait(false))
+            if (!setup && ticket == null && !await Task.Run(() => Verify(password, expected!), cancel).ConfigureAwait(false))
             {
                 lock (gate)
                 {
@@ -128,23 +142,31 @@ internal sealed class BrowserAccounts
             }
             cancel.ThrowIfCancellationRequested();
             var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            var device = new Device(Guid.NewGuid().ToString(), name, Now + 30 * 86400, false);
+            var device = new Device(Guid.NewGuid().ToString(), name, Now + 30 * 86400,
+                ticket is { SpaceId: null }, ticket?.SpaceId);
             lock (gate)
             {
+                if (ticket != null && (!ReferenceEquals(ticket, invitation) || ticket.Expires <= Now)) return null;
                 var prior = Authenticate(previous);
                 var next = (JsonObject)settings.DeepClone();
                 if (descriptor != null) next["password"] = descriptor;
-                var devices = Devices(next);
-                for (int i = devices.Count - 1; i >= 0; --i)
-                    if (devices[i] is JsonObject row && (Expires(row) <= Now || prior != null && row.Required("id") == prior.Id))
-                        devices.RemoveAt(i);
-                if (devices.Count >= 256) throw new ProtocolException("limit", "Remove unused browsers before adding another device.");
-                devices.Add(new JsonObject
+                foreach (var row in Devices(next).ToArray())
+                    if (Expires(row) <= Now || prior != null && row.Required("id") == prior.Id)
+                        row.Parent!.AsArray().Remove(row);
+                if (Devices(next).Count() >= 256) throw new ProtocolException("limit", "Remove unused browsers before adding another device.");
+                var record = new JsonObject
                 {
                     ["id"] = device.Id, ["name"] = name, ["created_unix"] = Now, ["expires_unix"] = device.Expiry,
                     ["token_sha256_hex"] = Digest(secret), ["platform"] = platform
-                });
+                };
+                if (ticket != null)
+                {
+                    record["view_only"] = device.ViewOnly;
+                    record["space_id"] = device.SpaceId;
+                }
+                next[ticket == null ? "devices" : "guests"]!.AsArray().Add(record);
                 Save(next);
+                if (ticket != null) invitation = null;
                 attempts = 0;
                 retryAfter = 0;
                 if (prior != null) Disconnect(prior.Id);
@@ -162,10 +184,13 @@ internal sealed class BrowserAccounts
         lock (gate)
         {
             if (settings["password"] == null) return null;
-            foreach (var row in Devices(settings).OfType<JsonObject>())
+            foreach (var row in Devices(settings))
             {
                 if ((string?)row["token_sha256_hex"] != digest || Expires(row) <= Now) continue;
-                return new(row.Required("id"), row.Required("name"), Expires(row), (bool?)row["view_only"] == true);
+                bool viewer = (bool?)row["view_only"] == true;
+                var space = (string?)row["space_id"];
+                if (row.Parent == settings["guests"] && (viewer == (space != null) || space == "")) return null;
+                return new(row.Required("id"), row.Required("name"), Expires(row), viewer, space);
             }
             return null;
         }
@@ -176,7 +201,7 @@ internal sealed class BrowserAccounts
         lock (gate)
         {
             var result = new JsonArray();
-            foreach (var row in Devices(settings).OfType<JsonObject>())
+            foreach (var row in Devices(settings))
             {
                 if (Expires(row) <= Now) continue;
                 var id = row.Required("id");
@@ -184,7 +209,7 @@ internal sealed class BrowserAccounts
                 {
                     ["id"] = id, ["name"] = row.Required("name"), ["platform"] = row["platform"]?.DeepClone(),
                     ["created_unix"] = row["created_unix"]?.DeepClone(), ["view_only"] = (bool?)row["view_only"] == true,
-                    ["online"] = active.ContainsKey(id)
+                    ["space_id"] = row["space_id"]?.DeepClone(), ["online"] = active.ContainsKey(id)
                 });
             }
             return result;
@@ -196,10 +221,9 @@ internal sealed class BrowserAccounts
         lock (gate)
         {
             var next = (JsonObject)settings.DeepClone();
-            var devices = Devices(next);
-            if (devices.OfType<JsonObject>().FirstOrDefault(device => (string?)device["id"] == id) is not { } entry)
+            if (Devices(next).FirstOrDefault(device => (string?)device["id"] == id) is not { } entry)
                 return false;
-            devices.Remove(entry);
+            entry.Parent!.AsArray().Remove(entry);
             Save(next);
             Disconnect(id);
         }
@@ -210,17 +234,17 @@ internal sealed class BrowserAccounts
     private void Disconnect(string id)
     {
         if (active.Remove(id, out var connected))
-            foreach (var source in connected) _ = source.CancelAsync();
+            foreach (var source in connected.Keys) _ = source.CancelAsync();
     }
 
-    internal bool Attach(Device device, CancellationTokenSource exit)
+    internal bool Attach(Device device, HostPeer peer, CancellationTokenSource exit)
     {
         lock (gate)
         {
-            if (device.Expiry <= Now || !Devices(settings).OfType<JsonObject>().Any(row => (string?)row["id"] == device.Id))
+            if (device.Expiry <= Now || !Devices(settings).Any(row => (string?)row["id"] == device.Id))
                 return false;
             if (!active.TryGetValue(device.Id, out var peers)) active.Add(device.Id, peers = []);
-            peers.Add(exit);
+            peers.Add(exit, peer);
             if (device.Expiry < long.MaxValue) exit.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, device.Expiry - Now)));
         }
         Changed?.Invoke();

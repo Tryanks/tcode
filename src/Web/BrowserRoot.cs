@@ -56,7 +56,7 @@ internal sealed partial class BrowserRoot : Component
     {
         bool setup = BrowserSession.Setup;
         var panel = Column(Text("Tcode").Font(Design.Sans).FontSize(30).FontWeight(600).Color(Design.Ink),
-            Text(Label("description")).Color(Design.Muted).FontSize(14).LineHeight(21).Wrap())
+            Text(Label(setup ? "description" : "sign_in")).Color(Design.Muted).FontSize(14).LineHeight(21).Wrap())
             .AlignItems(Align.Stretch).Gap(16).MaxWidth(384).Padding(24);
         Node Error() => Show(() => Failure.Length > 0, () => Text(() => Failure).Color(Design.Negative).Wrap().FontSize(14));
         if (Checked)

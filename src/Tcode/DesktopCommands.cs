@@ -20,7 +20,7 @@ internal static class DesktopCommands
         }
         if (options.Command == "pair")
         {
-            await InvitationAsync();
+            await InvitationAsync(options);
             return 0;
         }
         if (options.Command == "set-password")
@@ -53,18 +53,26 @@ internal static class DesktopCommands
         return -1;
     }
 
-    private static async Task InvitationAsync()
+    private static async Task InvitationAsync(DesktopOptions options)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var endpoint = await LocalEndpoint.ConnectAsync(ProfilePaths.DataDirectory, 500, timeout.Token)
             ?? throw new IOException("Start Tcode serve or enable remote access on this computer first.");
-        var query = Wire.Tag("hosting", new JsonObject { ["action"] = Wire.Tag("state") });
+        var space = options["--space"];
+        var query = options.Has("--browser")
+            ? Wire.Tag("browser_invitation", new JsonObject { ["access"] = space == null ? "view" : "space", ["space_id"] = space })
+            : Wire.Tag("hosting", new JsonObject { ["action"] = Wire.Tag("state") });
         var request = new JsonObject { ["id"] = 1, ["payload"] = Wire.Tag("query", query) };
         await endpoint.WriteAsync(Encoding.UTF8.GetBytes(request.ToJsonString() + "\n"), timeout.Token);
         using var reader = new StreamReader(endpoint);
         var response = JsonNode.Parse(await reader.ReadLineAsync(timeout.Token) ?? throw new EndOfStreamException());
         var result = response?["content"]?["result"];
         if (result?["Err"] is { } error) throw new IOException((string?)error["message"] ?? "Remote hosting is unavailable.");
+        if (options.Has("--browser"))
+        {
+            Console.WriteLine((string?)result?["Ok"]?["content"]?["code"] ?? throw new IOException("No browser code was issued."));
+            return;
+        }
         var link = (string?)result?["Ok"]?["content"]?["invite"]
             ?? throw new IOException("No current invitation. Create one under Settings → Remote.");
         var code = QrCode.EncodeText(link, QrCode.Ecc.Medium);

@@ -38,7 +38,11 @@ Starting another window with `--web` also works when the host is already running
 
 Open **Settings → Remote** on the host to manage browser access and revoke individual browser devices. The default address is `https://127.0.0.1:47420/`. Verify the SHA-256 fingerprint shown by the running host against the certificate in the browser. A fresh loopback profile offers password setup on first use. To set the password before listening, run `Tcode set-password --password-stdin` with the password on standard input.
 
-A signed-in browser can use the host's projects, agents and terminal. Each browser receives a revocable device credential in a secure HTTP-only cookie. Treat the password as access to the host account. Use separate hosts, profiles and OS accounts where different users need isolation. Do not share links containing credentials.
+Keep the password private. It gives full access to the host's projects, agents and terminal. To share a more limited view, choose **Invite a browser** under **Settings → Remote**. Select read-only access to all projects or an existing space. A space uses the same project list, model restrictions, approval rules and tool permissions as a native connection.
+
+You can also run `Tcode pair --browser` for read-only access or `Tcode pair --browser --space ID` for a space on the running host. Send the code privately. The guest enters it in the password field within ten minutes. Each code works once and issuing one cancels the previous code. Share the HTTPS address separately. Never put credentials in a URL.
+
+Each new browser receives a revocable device credential in a secure HTTP-only cookie for 30 days. Revoking the device disconnects its open tabs. Changing a space drops old connections so they must refresh their permissions. Deleting a space removes its browser grants. Spaces restrict what the Tcode client can do. Agents and terminals still run under the host account. Use separate hosts, profiles and OS accounts for users who need operating-system isolation.
 
 ## Run without a window
 

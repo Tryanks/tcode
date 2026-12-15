@@ -10,12 +10,12 @@ internal sealed class RemoteAccess(HostRuntime host, Func<RemoteRegistry?> regis
 
     internal bool Current(HostPeer peer)
     {
+        if (peer.SpaceId is { } space && peer.Id.StartsWith("web:", StringComparison.Ordinal))
+            return peer.HasSameScope(registry()?.SpacePeer(space));
         if (!peer.Id.StartsWith("iroh:", StringComparison.Ordinal)) return true;
         if (peer.MachineId is string machine) return registry()?.Machine(machine) != null;
         if (peer.DeviceId is not string device || registry()?.Admit(device, peer.Id) is not { } active) return false;
-        return active.SpaceId == peer.SpaceId && active.ViewOnly == peer.ViewOnly && active.SpaceName == peer.SpaceName
-            && (active.ProjectIds == null || peer.ProjectIds != null && active.ProjectIds.SetEquals(peer.ProjectIds))
-            && JsonNode.DeepEquals(active.Policy, peer.Policy);
+        return peer.HasSameScope(active);
     }
 
     internal bool AllowsTurn(SessionState session, string? spaceId)

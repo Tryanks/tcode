@@ -8,13 +8,16 @@ namespace Tcode.Published.Tests;
 public sealed class BrowserTests
 {
     [TestMethod]
-    public async Task ChromiumSignsInAndReceivesTheSessionIndexAtBothSizes()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ChromiumSignsInAndReceivesTheSessionIndexAtBothSizes(bool guest)
     {
         await using var app = new Package();
         var password = Guid.NewGuid().ToString("N");
         var initialized = await app.Run("server", password, "set-password", "--password-stdin");
         Assert.AreEqual(0, initialized.Code, initialized.Error);
         await app.Start(native: false);
+        string credential = guest ? await app.Command("server", "pair", "--browser") : password;
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new()
         {
@@ -51,9 +54,12 @@ public sealed class BrowserTests
         await field.WaitForAsync();
         var login = page.WaitForResponseAsync(app.Origin + "auth/login");
         await field.ClickAsync();
-        await page.Keyboard.TypeAsync(password);
+        await page.Keyboard.TypeAsync(credential);
         await page.Keyboard.PressAsync("Enter");
-        Assert.IsTrue((await login).Ok);
+        var signedIn = await login;
+        Assert.IsTrue(signedIn.Ok);
+        var state = await signedIn.JsonAsync();
+        Assert.AreEqual(guest, state!.Value.GetProperty("view_only").GetBoolean());
         Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
         var cookie = (await context.CookiesAsync()).Single();
         Assert.IsTrue(cookie.HttpOnly && cookie.Secure && cookie.SameSite == SameSiteAttribute.Strict);

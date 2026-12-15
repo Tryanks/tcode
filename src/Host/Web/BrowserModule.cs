@@ -10,6 +10,7 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
     private BrowserAccounts? accounts;
     private readonly SemaphoreSlim configuring = new(1);
     private string? problem;
+    private Timer? expiration;
 
     private BrowserAccounts Accounts
     {
@@ -27,10 +28,41 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
         host = runtime;
         host.Topic("browser_access", Status);
         host.Query("browser_access", Status);
+        host.Query("browser_invitation", Invite);
+        host.SpacesChanged += RefreshSpaces;
         host.Command("configure_browser", ConfigureAsync);
     }
 
     private void Notify() => host.Post(() => host.Invalidate("browser_access"));
+
+    private void RefreshSpaces()
+    {
+        if (accounts == null || host.Remote == null) return;
+        try { accounts.RefreshSpaces(host.Remote.GetSpacePeer); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            problem = error.Message;
+            Notify();
+        }
+    }
+
+    private JsonObject Invite(HostCall call)
+    {
+        RequireOwner(call);
+        if (server == null) throw new ProtocolException("invalid_state", "Enable browser access first.");
+        var space = call.Args.Required("access") switch
+        {
+            "view" => null,
+            "space" => call.Args.Required("space_id"),
+            _ => throw new ProtocolException("decode_error", "Choose read-only access or a space.")
+        };
+        if (space != null && host.Remote?.GetSpacePeer(space) == null)
+            throw new ProtocolException("unknown_space", "This space no longer exists.");
+        var code = Accounts.Invite(space);
+        expiration ??= new Timer(_ => Notify());
+        expiration.Change(TimeSpan.FromMinutes(10), Timeout.InfiniteTimeSpan);
+        return Wire.Tag("browser_invitation", new JsonObject { ["code"] = code, ["expires_unix"] = Accounts.PendingUntil });
+    }
 
     internal async Task StartAsync(CancellationToken cancel)
     {
@@ -73,7 +105,7 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
         {
             ["enabled"] = server != null, ["configured"] = Accounts.Configured,
             ["address"] = server?.Address?.AbsoluteUri, ["fingerprint"] = server?.Fingerprint, ["error"] = problem,
-            ["devices"] = Accounts.List()
+            ["devices"] = Accounts.List(), ["invite_expires_unix"] = Accounts.PendingUntil
         });
     }
 
@@ -117,6 +149,9 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
                 case "revoke":
                     Accounts.Revoke(call.Args.Required("id"));
                     break;
+                case "cancel_invitation":
+                    Accounts.CancelInvitation();
+                    break;
                 default: throw new ProtocolException("decode_error", "Unknown browser access action.");
             }
             host.Changed();
@@ -131,11 +166,14 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
     {
         if (server is not { } listener) return;
         server = null;
+        accounts?.CancelInvitation();
         await listener.DisposeAsync();
     }
 
     public async ValueTask DisposeAsync()
     {
+        host.SpacesChanged -= RefreshSpaces;
+        if (expiration != null) await expiration.DisposeAsync();
         if (accounts != null) accounts.Changed -= Notify;
         await StopAsync();
         configuring.Dispose();

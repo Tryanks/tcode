@@ -41,6 +41,11 @@ public sealed record HostPeer(
     public bool Full => SpaceId is null && MachineId is null && !ViewOnly;
     public bool AllowsProject(string? projectId)
         => SpaceId is null || projectId is not null && ProjectIds?.Contains(projectId) == true;
+
+    internal bool HasSameScope(HostPeer? other)
+        => other != null && SpaceId == other.SpaceId && ViewOnly == other.ViewOnly && SpaceName == other.SpaceName
+            && (ProjectIds == null ? other.ProjectIds == null : other.ProjectIds != null && ProjectIds.SetEquals(other.ProjectIds))
+            && JsonNode.DeepEquals(Policy, other.Policy);
 }
 
 public sealed record HostCall(HostPeer Peer, string Type, JsonObject Args, CancellationToken Cancel = default,

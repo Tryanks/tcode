@@ -8,7 +8,7 @@ using Tcode.Host.Web;
 namespace Tcode.Host.Tests;
 
 [TestClass]
-public sealed class BrowserServerTests
+public sealed partial class BrowserServerTests
 {
     private static string AddSite(TemporaryProfile profile)
     {

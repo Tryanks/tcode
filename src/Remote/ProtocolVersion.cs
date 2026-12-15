@@ -2,7 +2,8 @@ namespace Tcode.Remote;
 
 // Unreleased
 // - #1250 adds authenticated browser access and per-device revocation,
-//   browser_access subscriptions, profile migration and richer review events.
+//   browser_access subscriptions and one-use browser_invitation grants for
+//   read-only or space access, profile migration and richer review events.
 // - #1255 adds ask_side_question, side_answer and the side_questions flag.
 // Bump once when cutting a release with changed wire behaviour (principle 9).
 internal static class ProtocolVersion

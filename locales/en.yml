@@ -1889,7 +1889,17 @@ mobile:
   more_actions: "More actions"
 
 web_access:
-  revoke: "This browser will be disconnected. It will need the host password to log in again."
+  revoke: "This browser will be disconnected and must sign in again."
+  guest:
+    title: "Guest access"
+    description: "Share all projects read-only, or grant access to one space under its existing permissions. A new code cancels the previous code."
+  invite: "Invite a browser"
+  view: "All projects · read-only"
+  full: "Full access"
+  pending: "Code valid until %{time}"
+  cancel: "Cancel code"
+  code: "One-time browser code"
+  redeem: "Share this code privately. Enter it in the browser password field within 10 minutes. It works once."
   section: "Browser access"
   title: "Enable browser access"
   description: "Use HTTPS to open this host in a browser. Verify the certificate fingerprint before signing in."
@@ -1902,14 +1912,15 @@ web_access:
   logout: "Sign out"
 
 web_auth:
+  sign_in: "Enter the host password or a one-time browser code."
   setup: "Set a password"
   login: "Log in"
-  description: "Open Tcode on this machine with its password."
+  description: "Set a password for full access to this host."
   password: "Password"
   confirm: "Confirm password"
   minimum: "At least 8 characters"
   mismatch: "Passwords do not match"
-  failed: "Wrong password or temporarily locked. Try again later."
+  failed: "Incorrect password, invalid code or too many attempts. Try again later."
   conflict: "A password is already set. Log in with that password."
   network: "Could not connect. Try again."
 

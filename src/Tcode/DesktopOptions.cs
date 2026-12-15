@@ -16,7 +16,8 @@ internal sealed class DesktopOptions
                     [--browser-listen IP:PORT] [--browser-name HOSTNAME]
                     [--browser-cert CERT.pfx | --browser-cert CERT.pem --browser-key KEY.pem]
                     [--browser-only | --no-web] [--password-stdin]
-        Tcode pair | status
+        Tcode pair [--browser [--space ID]]
+        Tcode status
         Tcode set-password [--password-stdin] [--revoke-tokens]
 
         Use --data-dir DIRECTORY with any command to select the profile.
@@ -28,6 +29,8 @@ internal sealed class DesktopOptions
         With serve, --port sets the iroh UDP port. The desktop --web and --browser-only
         shortcuts retain the original HTTPS port syntax. status checks the local host.
         pair displays the active single-use invitation of a running host.
+        pair --browser creates a one-use code for read-only access or the specified space.
+        Enter it in the browser password field within 10 minutes. Each code replaces the previous one.
         """;
     private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
     private readonly List<string> sources = [];
@@ -62,14 +65,14 @@ internal sealed class DesktopOptions
             {
                 case "--data-dir": case "--connect": case "--pair": case "--address": case "--forget":
                 case "--password": case "--listen": case "--browser-listen": case "--browser-cert": case "--browser-key":
-                case "--browser-name": case "--name": case "--port": case "--traverse":
+                case "--browser-name": case "--name": case "--port": case "--traverse": case "--space":
                     if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]))
                         throw new ArgumentException($"{key} needs a value.");
                     if (forward) Forward.Add(args[i]);
                     if (key == "--traverse") sources.Add(args[i]);
                     else if (!values.TryAdd(key, args[i])) throw new ArgumentException($"Supply {key} only once.");
                     break;
-                case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only":
+                case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only": case "--browser":
                 case "--open-latest": case "--list-hosts": case "--password-stdin": case "--revoke-tokens":
                 case "--no-advertise": case "--cu-smoke": case "--version": case "-V": case "-h": case "--help":
                     values[key] = "";
@@ -82,6 +85,8 @@ internal sealed class DesktopOptions
                     break;
             }
         }
+        if (Has("--browser") && Command != "pair" || Has("--space") && !Has("--browser"))
+            throw new ArgumentException("Use Tcode pair --browser [--space ID].");
         browserShortcut = Command is "desktop" or "--gui-host" && (Has("--web") || Has("--browser-only")) && !Has("--browser-listen");
         if (Has("--listen") && !browserShortcut)
             throw new ArgumentException("Use --listen with the --web or --browser-only shortcut, or use --browser-listen IP:PORT.");
