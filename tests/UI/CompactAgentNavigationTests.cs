@@ -64,6 +64,8 @@ public sealed class CompactAgentNavigationTests
         }
     }
 
+    private const string ChildTitle = "General purpose agent preparing the weekend departure timetable";
+
     private static TimelineFixture Family()
     {
         static string Note(int i) => $$$"""{"type":"item_completed","id":"n-{{{i}}}","content":{"kind":"assistant_message","text":"Notes {{{i}}}: Where the project stands and what remains to be done."}}""";
@@ -73,6 +75,7 @@ public sealed class CompactAgentNavigationTests
             var page = JsonNode.Parse(File.ReadAllText(path))!;
             var rows = page["sessions"]!.AsArray();
             rows[1]!["parent_session_id"] = "lead";
+            rows[1]!["title"] = ChildTitle;
             rows[2]!["parent_session_id"] = "child";
             File.WriteAllText(path, page.ToJsonString());
         }, ("lead", Enumerable.Range(0, 68).Select(Note).ToArray()),
@@ -108,7 +111,7 @@ public sealed class CompactAgentNavigationTests
     private static void WaitForThread(UITest app, string id)
     {
         app.RunUntil(() => app.FindAll<TextNode>().Any(node => node.TestIdentifier == "header-thread-title" &&
-            node.Content == "Thread • " + id) && Timeline(app) is { Count: > 0 });
+            node.Content == (id == "child" ? ChildTitle : "Thread • " + id)) && Timeline(app) is { Count: > 0 });
         app.RunUntilIdle();
     }
 
@@ -188,6 +191,7 @@ public sealed class CompactAgentNavigationTests
         Swipe(app, distance: 45);
         Swipe(app, vertical: 136);
         app.ExpectText("Thread • grandchild").IsVisible();
+        Assert.IsTrue(app.FindByTestId("compact-back").BoundsInWindow.Right <= app.FindByTestId("header-thread-title").BoundsInWindow.X);
         Click(app, "compact-back");
         WaitForThread(app, "child");
         Swipe(app);

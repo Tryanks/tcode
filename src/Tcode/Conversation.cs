@@ -559,8 +559,8 @@ public sealed partial class Workspace
         surface.SetForm(form);
         surface.Enabled(() => ComposerEditable);
         if (!Design.Compact) return Column(completions, surface).AlignItems(Align.Stretch);
-        return Column(completions, surface, Show(() => ComposerEditable,
-                () => Dynamic(() => { _ = ConversationControlsRevision; return CompactComposerDrawer(); })))
+        return Column(completions, surface,
+                Dynamic(() => { _ = ConversationControlsRevision; return CompactComposerDrawer(); }))
             .AlignItems(Align.Stretch);
     }
 
@@ -595,11 +595,6 @@ public sealed partial class Workspace
         if (Design.Compact)
         {
             if (traits.Length > 0) controls.Add(TraitsChip(traits, false));
-            if (Flag(SessionStatus, "conversation_read_only") || ViewOnly)
-            {
-                controls.Add(ContextMeter());
-                if (permission != null) controls.Add(PermissionChip(permission));
-            }
             return controls;
         }
         if (!narrow)
@@ -629,7 +624,7 @@ public sealed partial class Workspace
             .Background(Design.Secondary).TestId("composer-settings-drawer");
         var permission = Elements(SessionStatus?["provider_option_descriptors"]).FirstOrDefault(option => Field(option, "role") == "permission");
         if (permission != null && Elements(permission["options"]).Any())
-            drawer.Add(PermissionChip(permission).Height(44).MaxWidth(210));
+            drawer.Add(PermissionChip(permission).Height(44).MaxWidth(210).Enabled(() => ComposerEditable));
         else if (Field(SessionStatus, "provider") == "pi")
             drawer.Add(Row(Design.Icon("lock", 14), Text(locale.FromEnglish("permission.notice", "No permission control")).FontSize(14))
                 .AlignItems(Align.Center).Gap(6).Padding(8, 4).Foreground(Design.Muted));

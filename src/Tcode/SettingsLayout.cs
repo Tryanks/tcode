@@ -87,8 +87,8 @@ public sealed partial class Workspace
         {
             string label = parent();
             var button = Row(Design.Icon("chevron-left", 16),
-                    Show(() => window.Size.Width >= 408, () => Text(label).FontSize(16).MaxLines(1).MinWidth(0)))
-                .Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clickable(back)
+                    Show(() => window.Size.Width >= 408, () => Text(label).FontSize(16).MaxLines(1).MinWidth(0).Grow()))
+                .Width(SideWidth).Height(44).Padding(12, 0).AlignItems(Align.Center).Gap(8).Clip().Clickable(back)
                 .Focusable().Role(SemanticRole.Button).AccessibleName(label).TestId("compact-back");
             window.Post(() => { if (button.IsMounted && window.FocusedNode == null) button.Focus(); });
             return button;

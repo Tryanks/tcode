@@ -145,6 +145,7 @@ chat:
   report_reminder: "報告するよう促しました"
   orchestrate_callback_empty: "（出力なし）"
   callback_card:
+    show_request: "リクエストを表示"
     reported: "報告済み"
     updated: "報告を更新"
     unreported: "報告せずに終了"

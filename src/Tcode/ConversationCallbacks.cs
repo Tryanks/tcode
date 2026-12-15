@@ -121,7 +121,9 @@ public sealed partial class Workspace
         string state = answer == null && (live != null || notice.Actor.Machine != null || SessionStatus == null)
             ? notice.State : approval ? "asked_approval" : "asked_question";
         var body = Column(Text(Label(state)).FontSize(12).Color(Design.Muted)).AlignItems(Align.Stretch).Gap(4);
-        if (live != null) body.Add(approval ? ApprovalPanel(child, live) : QuestionPanel(child, live));
+        if (live != null)
+            body.Add(SubtleButton(Label("show_request"), () => RevealRequest(child, request))
+                .AlignSelf(Align.Start).TestId("callback-request-" + child + "/" + request));
         else
         {
             if (notice.Body.Length > 0) body.Add(Text(notice.Body).Wrap().Selectable());

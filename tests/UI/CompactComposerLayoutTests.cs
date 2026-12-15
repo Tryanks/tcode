@@ -10,13 +10,16 @@ namespace Tcode.Tests;
 public sealed class CompactComposerLayoutTests
 {
     [TestMethod]
-    public void CompactComposerSeparatesLivePermissionAndUsageControlsFromSending() => WithChat(app =>
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CompactComposerSeparatesLivePermissionAndUsageControlsFromSending(bool mirror) => WithChat(app =>
     {
         var permission = app.FindByTestId("composer-permissions").BoundsInWindow;
         var model = app.FindByTestId("composer-model").BoundsInWindow;
         var ring = app.FindByTestId("composer-context-meter").BoundsInWindow;
         var send = app.FindByTestId("send-message").BoundsInWindow;
         Assert.IsTrue(ring.Y >= send.Bottom && permission.Y >= model.Bottom);
+        Assert.IsTrue(model.Right <= send.X);
         Assert.AreEqual(44, send.Width, 1);
         Assert.AreEqual(44, ring.Width, 1);
         ClickControl(app, "composer-context-meter");
@@ -32,9 +35,13 @@ public sealed class CompactComposerLayoutTests
         ClickControl(app, "composer-context-meter");
         app.Press(Key.Escape);
         ClickControl(app, "composer-permissions");
-        app.Expect("permission-options").IsVisible();
-        app.Press(Key.Escape);
-    });
+        if (mirror) app.Expect("permission-options").IsAbsent();
+        else
+        {
+            app.Expect("permission-options").IsVisible();
+            app.Press(Key.Escape);
+        }
+    }, mirror: mirror);
 
     [TestMethod]
     public void ModelSheetCanBeDraggedOffScreenAndResizePreservesTheDraft() => WithChat(app =>
@@ -131,7 +138,7 @@ public sealed class CompactComposerLayoutTests
         app.RunUntilIdle();
     }
 
-    private static void WithChat(Action<UITest> verify, string? restore = null, int width = 390)
+    private static void WithChat(Action<UITest> verify, string? restore = null, int width = 390, bool mirror = false)
     {
         var directory = Directory.CreateTempSubdirectory("tcode-touch-composer-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -154,7 +161,7 @@ public sealed class CompactComposerLayoutTests
                 ["projects"] = new JsonArray(new JsonObject { ["id"] = "notes", ["name"] = "Notes", ["root"] = project, ["created_at"] = 100 }),
                 ["sessions"] = new JsonArray(new JsonObject { ["id"] = restore == "settled" ? "settled" : "original", ["title"] = "Compact composer",
                     ["settled_at"] = restore == "settled" ? 102 : null, ["settled_override"] = restore == "settled" ? "settled" : null,
-                    ["provider"] = "codex", ["cwd"] = project, ["project_id"] = "notes", ["created_at"] = 100, ["updated_at"] = 101 })
+                    ["native_subagent"] = mirror ? "research" : null, ["provider"] = "codex", ["cwd"] = project, ["project_id"] = "notes", ["created_at"] = 100, ["updated_at"] = 101 })
             }.ToJsonString());
             var ws = new Workspace("", () => {});
             using var app = UITest.Mount(() => ws, new Size(width, 844));

@@ -39,6 +39,7 @@ public sealed partial class Workspace
         internal readonly Signal<bool> Sending = new(false);
         internal readonly Questionnaire Answers = new();
         internal string SentRevision { get; set; } = "";
+        internal WeakReference<Node>? Surface { get; set; }
     }
 
     private QuestionPage RequestPage(string session, string request, bool expanded = true)
@@ -137,8 +138,22 @@ public sealed partial class Workspace
         return true;
     }
 
-    private static Node RequestSurface(Node body) => Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
-        .Border(1, WaitingBorder).Padding(1).CornerRadius(14).Clip();
+    private static Node RequestSurface(QuestionPage page, Node body)
+    {
+        var panel = Column(body).AlignItems(Align.Stretch).Background(WaitingFill)
+            .Border(1, WaitingBorder).Padding(1).CornerRadius(14).Clip().Focusable();
+        page.Surface = new(panel);
+        return panel;
+    }
+
+    private void RevealRequest(string child, string request)
+    {
+        if (!requestPages.TryGetValue((HostId, child, request), out var page) || page.Owner != SessionId ||
+            page.Surface == null || !page.Surface.TryGetTarget(out var surface) || !surface.IsMounted) return;
+        page.Expanded.Value = true;
+        surface.Focus();
+        Scroller.BringIntoView(surface);
+    }
 
     private static readonly ColorToken RequestTileFill = ColorToken.Define(
         Theme.Light.Get(Design.Ink).WithAlpha(.07f), Theme.Dark.Get(Design.Ink).WithAlpha(.07f));
@@ -206,7 +221,7 @@ public sealed partial class Workspace
         body.Add(Stack().Height(1).Background(Design.Border));
         body.Add(Row(options, ApprovalButton(L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), ghost: true))
             .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(CanDecide).Opacity(() => CanDecide() ? 1 : .5f));
-        return RequestSurface(body);
+        return RequestSurface(page, body);
     }
 
     private static Node ApprovalButton(string label, Action click, bool ghost = false)
@@ -228,7 +243,7 @@ public sealed partial class Workspace
         var page = RequestPage(session, requestId, blocking);
         bool Answered(int i) => Flag(questions[i], "optional") || page.Answers.For(questions[i]).HasValue;
         void Advance(int i) => AdvanceQuestion(session, requestId, page, questions, i);
-        return RequestSurface(Dynamic(() =>
+        return RequestSurface(page, Dynamic(() =>
         {
             int i = Math.Clamp(page.Answers.Index.Value, 0, questions.Length - 1);
             var question = questions[i];
@@ -270,7 +285,7 @@ public sealed partial class Workspace
                         () => Stack().Width(8).Height(8).CornerRadius(4).Background(Design.Blue))).AlignItems(Align.Center);
                 optionRows.Add(Row(Column(markView).Padding(0, 2, 0, 0), labels).Gap(8).Padding(8, 4).AlignItems(Align.Start).CornerRadius(8)
                     .Hover(s => s.Background(Design.Hover)).Role(Fuju.Accessibility.SemanticRole.Button)
-                    .AccessibleName(label).AccessibleDescription(hint).Clickable(() =>
+                    .AccessibleName(label).AccessibleDescription(hint).Focusable().Clickable(() =>
                     {
                         answer.Toggle(label, multi);
                         if (!multi) Advance(i);

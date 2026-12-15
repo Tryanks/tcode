@@ -101,8 +101,8 @@ public sealed partial class Workspace
             string backLabel = lead?.Title ?? chat.L("mobile.threads");
             string action = lead == null ? backLabel : chat.L("agents.back_to_parent").Replace("%{title}", backLabel);
             var back = Row(Design.Icon("chevron-left", 16),
-                    Show(() => owner.window.Size.Width >= 360, () => Text(backLabel).FontSize(16).LineHeight(24).MaxLines(1).MinWidth(0)))
-                .Gap(6).Padding(10, 0).Height(44).AlignItems(Align.Center).CornerRadius(8)
+                    Show(() => owner.window.Size.Width >= 360, () => Text(backLabel).FontSize(16).LineHeight(24).MaxLines(1).MinWidth(0).Grow()))
+                .Gap(6).Padding(10, 0).Width(SideWidth).Height(44).AlignItems(Align.Center).CornerRadius(8).Clip()
                 .Focusable().Clickable(chat.FollowLead).Role(SemanticRole.Button).AccessibleName(action).TestId("compact-back");
             var tools = Design.IconButton("panel-right", chat.L("chat.panels"), chat.OpenCompactPanels, 16, 44)
                 .TestId("compact-panels");
@@ -111,7 +111,7 @@ public sealed partial class Workspace
             if ((string?)project?["name"] is { } projectName)
                 heading.Add(Text(projectName).FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
             float SideWidth() => Math.Clamp(owner.window.Size.Width * .27f, 92, 156);
-            return Column(Row(Row(back).Width(SideWidth).Clip(), heading,
+            return Column(Row(back, heading,
                     Row(Design.IconButton("search", chat.L("palette.actions"), owner.OpenPalette, 16, 44), tools)
                         .Width(SideWidth).Gap(4).Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Grow(),
                 Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch).Height(52);

@@ -145,6 +145,7 @@ chat:
   report_reminder: "已提醒汇报"
   orchestrate_callback_empty: "（无输出）"
   callback_card:
+    show_request: "查看请求"
     reported: "已汇报"
     updated: "更新了汇报"
     unreported: "未汇报就结束"

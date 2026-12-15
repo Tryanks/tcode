@@ -145,6 +145,7 @@ chat:
   report_reminder: "Reminded to report"
   orchestrate_callback_empty: "(no output)"
   callback_card:
+    show_request: "Show request"
     reported: "Reported"
     updated: "Updated its report"
     unreported: "Ended without a report"

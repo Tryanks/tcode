@@ -12,7 +12,7 @@ public sealed class CompactNavigationTests
     {
         bool wentBack = false;
         using var app = UITest.Mount(() => Column(
-            Workspace.CompactNavigationBar(() => "Add a machine", () => "Machines", () => wentBack = true,
+            Workspace.CompactNavigationBar(() => "Add a machine", () => "Machines paired on this device", () => wentBack = true,
                 () => true, () => Row().Width(44).Height(44).TestId("trailing")))
             .AlignItems(Align.Stretch), new Size(320, 640));
         foreach (int width in new[] { 320, 390, 412, 760, 280 })

@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Testing;
+using Tcode.Host;
 
 namespace Tcode.Tests;
 
@@ -75,6 +77,43 @@ public sealed class ConversationCallbackTests
         app.RunUntil(() => Shows("Working notes"));
         if (!DesignWindow.MobileLayout) app.ExpectText("Language · Japanese").IsVisible();
     }
+
+    [TestMethod]
+    public Task TheLeadHasOneAnswerSurfaceForEachPendingChildQuestion() => PairedHosts.Run((hosts, ids) =>
+    {
+        var host = hosts[0];
+        using var app = UITest.Mount(() => new Workspace(ids[0], () => { }), new Size(1200, 800));
+        var workspace = app.Find<Workspace>();
+        var limit = TimeSpan.FromSeconds(20);
+        bool Has(string id) => app.TryFind(node => node.TestIdentifier == id && node.IsMounted) != null;
+        void Publish(string requests) => app.Await(host.OnHostAsync(() =>
+            host.Publish("session_status", Wire.Tag("session_status_replaced", new JsonObject
+            {
+                ["session_id"] = "review", ["child_requests"] = JsonNode.Parse(requests)
+            }), call => call.SessionId == "review")), limit);
+        try
+        {
+            app.Await(host.OnHostAsync(() => host.Append(host.Session("review"), new(AgentKind.ItemCompleted,
+                new() { ["id"] = "p", ["content"] = new JsonObject { ["kind"] = "user_message", ["text"] = Question } }))), limit);
+            app.RunUntil(() => workspace.GroupThreads("Studio").Any(), limit);
+            workspace.RequestThread("review", null);
+            app.RunUntil(() => app.FindAllContainingText("No longer waiting").Any(), limit);
+            Publish("""
+                [{"child_id":"child","approvals":[],"user_input":{"request_id":"q1","delivery":"async",
+                  "questions":[{"id":"lang","header":"Language","question":"Choose one",
+                    "options":[{"label":"Japanese"},{"label":"English"}]}]}}]
+                """);
+            const string link = "callback-request-child/q1";
+            app.RunUntil(() => Has(link), limit);
+            app.Click(link);
+            app.RunUntil(() => app.FindAllContainingText("Japanese").Any(), limit);
+            Assert.HasCount(1, app.FindAll<TextNode>().Where(node => node.Content == "Japanese").ToArray());
+            Publish("[]");
+            app.RunUntil(() => !Has(link) && !app.FindAllContainingText("Japanese").Any(), limit);
+            Assert.IsEmpty(workspace.Error, workspace.Error);
+        }
+        finally { app.Await(workspace.ShutDownForQuit(), limit); }
+    });
 
     [TestMethod]
     public void ExpiredAndRemoteRequestsHaveDifferentStates()
