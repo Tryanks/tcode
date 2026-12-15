@@ -253,3 +253,75 @@ A fresh Claude Code 2.1.346 thread on Linux showed Unknown before the first requ
 Implementation · [ConversationContext.cs](../../../src/Tcode/ConversationContext.cs) · [ConversationContextEditor.cs](../../../src/Tcode/ConversationContextEditor.cs) · [ClaudeEvents.cs](../../../src/Host/Providers/ClaudeEvents.cs) · [SessionTimeline.cs](../../../src/Host/Sessions/SessionTimeline.cs) · [SessionSelection.cs](../../../src/Host/Sessions/SessionSelection.cs)
 
 Checks · [ContextWindowTests.cs](../../../tests/UI/ContextWindowTests.cs) · [ClaudeEventTests.cs](../../../tests/Host/Providers/ClaudeEventTests.cs) · [TimelineTests.cs](../../../tests/Host/Sessions/TimelineTests.cs)
+
+### U22
+
+**Live exercise** · Workspace and branch controls distinguish checkout from a draft's worktree base and show read-only or blocked state. Relay confirmation names both providers.
+
+In a Linux Git repository I selected a new worktree and changed its base from main to notes, which had its own tip. A Claude Code turn created tcode/trip at that tip. The primary checkout stayed on main. The disabled branch button ignored a click during the turn. I selected Codex and cancelled the relay. The dialog named both agents, the draft stayed in place and no new prompt reached the endpoint. Confirming sent the prior fare inquiry and the new seat request to Codex on the same worktree.
+
+**Limits** · Real Git, Claude Code and Codex CLI with local model responses. Shared-space write restrictions were exercised separately.
+
+Implementation · [ConversationQueue.cs](../../../src/Tcode/ConversationQueue.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [SessionSelection.cs](../../../src/Host/Sessions/SessionSelection.cs) · [SessionRelay.cs](../../../src/Host/Sessions/SessionRelay.cs) · [SessionProjects.cs](../../../src/Host/Sessions/SessionProjects.cs) · [SessionProjections.cs](../../../src/Host/Sessions/SessionProjections.cs)
+
+Checks · [CheckoutMenuTests.cs](../../../tests/UI/CheckoutMenuTests.cs) · [WorktreeTests.cs](../../../tests/Host/SourceControl/WorktreeTests.cs) · [RelayTests.cs](../../../tests/Traverse/RelayTests.cs)
+
+### U23
+
+**Live exercise** · Submit accepts text or ready attachments and contexts. Chips remove individual terminal selections and review comments. Enter and secondary Enter distinguish queue and steer. Phone release position also allows cancellation.
+
+On Linux I removed one of two identical review chips, then sent the other alone. Repeated with duplicate two-line selections on a real shell. Only the second selection ID remained. Claude Code received one numbered excerpt. Enter queued text while Ctrl+Enter, clicking Steer and accessibility activation produced three steer requests. In a 390 × 844 Fuju client a tap and an accessibility activation both queued. Releasing below retained the typed message, releasing above steered it once. The local model endpoint received all intended messages.
+
+**Limits** · The terminal range was supplied through capture_terminal_selection. Mobile gestures used the mounted compact shell on Linux. A first scratch script hit Escape before Enter and returned to Threads, as intended on a phone. The repeat used the visible send arrow.
+
+Implementation · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [ConversationPrimaryAction.cs](../../../src/Tcode/ConversationPrimaryAction.cs) · [ConversationQueue.cs](../../../src/Tcode/ConversationQueue.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs) · [TurnInput.cs](../../../src/Host/Sessions/TurnInput.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs)
+
+Checks · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [DiffContextTests.cs](../../../tests/UI/DiffContextTests.cs) · [SessionEventTests.cs](../../../tests/Host/Sessions/SessionEventTests.cs)
+
+### U24
+
+**Live exercise** · Queue rows show held status and allow steer, edit or drop as permitted. Editing and dragging wait for host removal before refill and guard in-flight actions.
+
+While Claude Code was busy on Linux I queued a platform, ferry and train in the mounted Fuju window and dropped the train above the first item. I delayed host processing, edited the platform entry and continued typing during the wait. Only the restored words were selected. A second client identity saw train then ferry. I steered the ferry into the running turn. After releasing the local model response the endpoint saw both remaining messages, the queue emptied and the partial draft survived.
+
+**Limits** · The second reader subscribed through the host protocol on the same machine. A paused host command loop supplied the delay. A separate two-client run dropped a message, replayed a delivery key on reconnect and confirmed the accepted order.
+
+Implementation · [ConversationQueue.cs](../../../src/Tcode/ConversationQueue.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs) · [SessionProjections.cs](../../../src/Host/Sessions/SessionProjections.cs)
+
+Checks · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [SessionEventTests.cs](../../../tests/Host/Sessions/SessionEventTests.cs)
+
+### U25
+
+**Live exercise** · Stop restores returned unsent text, images and files alongside current typing. Force termination needs confirmation if interruption goes unanswered.
+
+On Linux I delayed initialization of a separate C# ACP process, dropped station.png and fares.md into Fuju, submitted, continued typing and pressed Stop. The old process exited before delivery. Both chips and both texts returned. After resubmitting I checked the PNG byte for byte in the ACP prompt and the Markdown path. I then had the process ignore session/cancel. After 15 seconds I kept waiting, confirmed the parent and child were still running, then confirmed Force terminate. Both exited and the visible thread said Interrupted.
+
+**Limits** · The deliberately slow ACP program ran as a child with a real descendant. Its text-only mode received file paths. The second run advertised image support. Linux user processes only. I also forced a real Claude Code turn and saw a pending steer rejected and retained.
+
+Implementation · [ConversationInterrupt.cs](../../../src/Tcode/ConversationInterrupt.cs) · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [TurnCommands.cs](../../../src/Host/Sessions/TurnCommands.cs) · [ProviderLifecycle.cs](../../../src/Host/Sessions/ProviderLifecycle.cs)
+
+Checks · [InterruptedInputTests.cs](../../../tests/UI/InterruptedInputTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [ThreadManagementTests.cs](../../../tests/Host/Sessions/ThreadManagementTests.cs)
+
+### U26
+
+**Live exercise** · Files arrive from picker, paste or drop. Local folders and large files become paths. Remote uploads chunk, report failures, support retry and reject folders or over-limit files. Drop targeting uses the pane under the pointer.
+
+I kept a partial message in the right pane, dropped a folder and a CSV just over 10 MiB in the inactive left pane, pasted a Markdown file and submitted without text. The Linux Claude Code request carried both paths and the Markdown reference. The right draft remained unchanged. In a paired iroh space I tried a folder and a sparse 256 MiB plus one byte file. The client refused both. I interrupted a 1,048,605-byte read after the first chunk, attempted Enter, changed threads and retried on return. The host had one identical file. Removing it cleared the upload and left the second draft intact.
+
+**Limits** · The failed read came from a controlled storage stream. The devices were two profiles connected over the Linux loopback interface. The picker and mixed image run is recorded separately.
+
+Implementation · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [AttachmentUpload.cs](../../../src/Tcode/AttachmentUpload.cs) · [AttachmentImage.cs](../../../src/Tcode/AttachmentImage.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [TurnInput.cs](../../../src/Host/Sessions/TurnInput.cs)
+
+Checks · [AttachmentUploadTests.cs](../../../tests/UI/AttachmentUploadTests.cs) · [ClipboardAttachmentTests.cs](../../../tests/UI/ClipboardAttachmentTests.cs) · [AttachmentImageTests.cs](../../../tests/UI/AttachmentImageTests.cs)
+
+### U27
+
+**Live exercise** · Image preparation retains GIF and qualifying bytes, resizes oversized stills and supports transfer confirmation. Pending thumbnails reflect ongoing reads.
+
+In a paired Linux space I cancelled a 3 MiB file at the large transfer prompt and found no host copy. Picked a screenshot, a 2100 × 8 GIF and a 4096 × 128 JPEG. While the first read waited all three pending names appeared. Enter showed a warning, left the text intact and delivered nothing. Switched threads, finished the reads, returned and saw the original order. PNG and GIF matched byte for byte on the host. The JPEG was 2048 × 64. The first send was refused. After correcting the host read scope, history preserved the order and Claude Code delivered all three images.
+
+**Limits** · Fuju's mounted file picker returned real files or streams. I used a controlled direct route label for the confirmation and a paused stream for the long read. The iroh connection ran over loopback. The CLI performed its own conversion at the model boundary, delivering PNG at 1350 × 914, PNG at 2000 × 8 and JPEG at 2000 × 63.
+
+Implementation · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [AttachmentUpload.cs](../../../src/Tcode/AttachmentUpload.cs) · [AttachmentImage.cs](../../../src/Tcode/AttachmentImage.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [HostFiles.cs](../../../src/Host/SourceControl/HostFiles.cs) · [WorkspaceAccess.cs](../../../src/Host/SourceControl/WorkspaceAccess.cs)
+
+Checks · [AttachmentImageTests.cs](../../../tests/UI/AttachmentImageTests.cs) · [ClipboardAttachmentTests.cs](../../../tests/UI/ClipboardAttachmentTests.cs) · [AttachmentUploadTests.cs](../../../tests/UI/AttachmentUploadTests.cs) · [SpaceSessionTests.cs](../../../tests/Host/Remote/SpaceSessionTests.cs)
