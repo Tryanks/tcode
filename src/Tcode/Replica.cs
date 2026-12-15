@@ -28,6 +28,7 @@ internal sealed class Replica
     internal JsonObject? SettledCounts { get; private set; }
     private JsonObject? summary;
 
+    internal bool HasIndex => summary != null;
     internal string? KnownIndex => summary == null ? null : IndexFingerprint.Compute(summary, Sessions.Values, Projects.Values);
 
     private void ReadSummary(JsonNode? data)

@@ -15,12 +15,14 @@ public sealed class IndexResumeTests
             ["event"] = new JsonObject { ["type"] = type, ["content"] = JsonNode.Parse(body) }
         });
         Apply("scope_snapshot", """{"scope":{"type":"full"}}""");
+        Assert.IsFalse(replica.HasIndex);
         Assert.IsNull(replica.KnownIndex);
         Apply("index_snapshot", """
             {"projects":[{"id":"A"},{"id":"B"}],"sessions":[{"id":"s","title":"Hello"}],
              "activity":{"s":{"working":true}},"title_generating":["s","t"],"archived_revision":7}
             """);
         var prior = replica.KnownIndex;
+        Assert.IsTrue(replica.HasIndex);
         Apply("index_activities_changed", """{"upserts":{"s":{"working":false}}}""");
         Assert.AreNotEqual(prior, replica.KnownIndex);
         Apply("index_remove_project", """{"project_id":"B"}""");
@@ -32,7 +34,15 @@ public sealed class IndexResumeTests
             """)!.AsObject();
         Assert.AreEqual(IndexFingerprint.Compute(fresh), replica.KnownIndex);
         Apply("scope_snapshot", """{"scope":{"type":"space","content":{"space_id":"Z"}}}""");
+        Assert.IsFalse(replica.HasIndex);
         Assert.IsNull(replica.KnownIndex);
         Assert.IsEmpty(replica.Sessions);
+        Apply("index_snapshot", """{"projects":[],"sessions":[]}""");
+        Assert.IsFalse(replica.HasIndex);
+        Assert.IsTrue(replica.Accept(JsonNode.Parse("""
+            {"topic":{"type":"space_index","content":{"space_id":"Z"}},
+             "event":{"type":"index_snapshot","content":{"projects":[],"sessions":[]}}}
+            """)!));
+        Assert.IsTrue(replica.HasIndex);
     }
 }

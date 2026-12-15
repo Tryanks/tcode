@@ -35,6 +35,24 @@ public sealed class StartupNavigationTests
     }
 
     [TestMethod]
+    public void ALocalWindowDoesNotAnnounceReadOnlyAccessWhileWaitingForItsScope()
+    {
+        WithLibrary(profile =>
+        {
+            File.WriteAllText(Path.Combine(profile.FullName, "sessions.json"), """{"projects":[],"sessions":[]}""");
+            return new DesktopOptions([]);
+        }, (app, _) =>
+        {
+            app.RunUntil(() =>
+            {
+                Assert.IsEmpty(app.FindAllContainingText("View only"));
+                Assert.IsEmpty(app.FindAllContainingText("only lets other devices view"));
+                return app.TryFind(n => n.TestIdentifier == "draft-project-picker") != null;
+            }, TimeSpan.FromSeconds(25));
+        });
+    }
+
+    [TestMethod]
     [DataRow("alpha", false, "Alpha notes", null)]
     [DataRow("alpha", true, null, "First note")]
     [DataRow("new", true, "new", null)]

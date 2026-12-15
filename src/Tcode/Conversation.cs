@@ -235,22 +235,33 @@ public sealed partial class Workspace
             !Elements(SessionStatus?["queued_messages"]).Any() && Transcript().Count == 0;
     }
 
+    private string ViewOnlyNotice()
+    {
+        var name = (paneOwner ?? this).HostLabel?.Invoke() ?? (string?)Hosting?["host_name"];
+        return L("machines.access.composer").Replace("%{machine}",
+            string.IsNullOrWhiteSpace(name) ? L(IsLocalHost ? "hosts.this_computer" : "hosts.title") : name);
+    }
+
+    private Node EmptyConversation()
+    {
+        _ = (paneOwner ?? this).IndexRevision;
+        if (Scope == null || !Common.HasIndex) return Stack().Grow();
+        bool limited = Field(Scope, "type") == "space";
+        if (!limited && !ViewOnly && !Design.Compact) return Stack().Grow();
+        bool empty = Common.Projects.Count == 0;
+        string title = L(!empty ? "panes.waiting" : limited ? "member.empty_title" :
+            ViewOnly ? "machines.access.mark" : "mobile.projects_empty");
+        var message = Column(Design.Icon("folder", 32), Text(title).Wrap().FontSize(18).FontWeight(600))
+            .AlignItems(Align.Center).Justify(Justify.Center).Gap(8).Grow();
+        if (ViewOnly || empty)
+            message.Add(Text(ViewOnly ? ViewOnlyNotice() : L(limited ? "member.empty_description" : "mobile.projects_help"))
+                .Wrap().FontSize(14).Color(Design.Muted));
+        return message;
+    }
+
     private Node Conversation(Signal<bool>? inlineTools = null)
     {
-        if (SessionId.Length == 0)
-        {
-            if (Field(Scope, "type") == "space" || ViewOnly || Design.Compact)
-            {
-                bool limited = Field(Scope, "type") == "space";
-                string title = L(limited ? "member.empty_title" : ViewOnly ? "machines.access.mark" : "mobile.projects_empty");
-                string detail = L(limited ? "member.empty_description" : ViewOnly ? "machines.access.composer" : "mobile.projects_help")
-                    .Replace("%{machine}", Field(Hosting, "name"));
-                return Column(Design.Icon("folder", 32), Text(title).FontSize(18).FontWeight(600),
-                        Text(detail).Wrap().FontSize(14).Color(Design.Muted))
-                    .AlignItems(Align.Center).Justify(Justify.Center).Gap(8).Grow();
-            }
-            return Stack().Grow();
-        }
+        if (SessionId.Length == 0) return Dynamic(EmptyConversation);
         var content = Column(
             Show(EmptyDesktopDraft, () => Stack().Grow()),
             Show(EmptyDesktopDraft, DraftGreeting),
@@ -391,9 +402,7 @@ public sealed partial class Workspace
         _ = ConversationControlsRevision;
         var owner = paneOwner ?? this;
         _ = owner.SettingsRevision;
-        if (ViewOnly)
-            return L("machines.access.composer").Replace("%{machine}", owner.HostLabel?.Invoke() ??
-                (IsLocalHost ? L("hosts.this_computer") : Field(Hosting, "name")));
+        if (ViewOnly) return ViewOnlyNotice();
         if (Flag(SessionStatus, "conversation_read_only") || SessionMeta?["native_subagent"] != null)
             return L("agents.readonly");
         if (!Online && connection is { CanRetry: false }) return L("mobile.offline_message");
