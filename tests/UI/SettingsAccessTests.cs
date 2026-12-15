@@ -69,12 +69,15 @@ public sealed class SettingsAccessTests
             try
             {
                 bool Has(string id) => app.TryFind(n => n.TestIdentifier == id && n.IsMounted && n.IsVisible) != null;
-                void Click(string id)
+                Node Click(string id)
                 {
-                    app.RunUntil(() => Has(id));
-                    var bounds = app.Find(n => n.TestIdentifier == id && n.IsVisible && n.Bounds.Width > 0).BoundsInWindow;
+                    Node? target = null;
+                    app.RunUntil(() => (target = app.TryFind(n => n.TestIdentifier == id && n.IsMounted &&
+                        n.IsVisible && n.Bounds.Width > 0 && n.Bounds.Height > 0)) != null, TimeSpan.FromSeconds(30));
+                    var bounds = target!.BoundsInWindow;
                     app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
                     app.RunUntilIdle();
+                    return target;
                 }
                 try { app.RunUntil(() => views.All(v => v.Online), TimeSpan.FromSeconds(30)); }
                 catch (UITestException e)
@@ -83,8 +86,7 @@ public sealed class SettingsAccessTests
                 }
                 views[0].Page = "settings";
                 Click("settings-nav-threads");
-                var anchor = app.FindByTestId("settings-host-selector");
-                Click("settings-host-selector");
+                var anchor = Click("settings-host-selector");
                 foreach (var view in views) view.OnSettingsEvent(new JsonObject
                 {
                     ["event"] = new JsonObject { ["type"] = "providers_replaced" }

@@ -73,11 +73,11 @@ jobs:
           for launch in {1..5}; do
             dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~PartialMermaidPreservesTheNativePreviewUntilTheReplyEnds'
           done
-      - name: Check the settlement control across five independent cold launches
+      - name: Check settlement and multi-host navigation across five independent cold launches
         if: runner.os == 'macOS'
         run: |
           for launch in {1..5}; do
-            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests'
+            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests|FullyQualifiedName~SwitchingConnectedWorkspaces'
           done
       - name: Exercise the native WebKit viewport, element and full page captures
         if: runner.os == 'Linux'
