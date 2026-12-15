@@ -89,17 +89,15 @@ public sealed class BrowserTests
         try
         {
             await SignIn(app, page, password, false);
-            await Button("Thread Notebook search").ClickAsync(new() { Force = true });
-            await Button("Add").WaitForAsync();
-            var target = await Button("Add").BoundingBoxAsync();
-            Assert.IsNotNull(target);
+            await Click(Button("Thread Notebook search"));
+            var target = await SurfacePoint(Button("Add"));
             string file = Path.Join(app.BrowserHome, name);
             await File.WriteAllBytesAsync(file, bytes, app.Token);
             var driver = await page.Context.NewCDPSessionAsync(page);
             foreach (string type in new[] { "dragEnter", "dragOver", "drop" })
                 await driver.SendAsync("Input.dispatchDragEvent", new Dictionary<string, object>
                 {
-                    ["type"] = type, ["x"] = target.X + target.Width / 2, ["y"] = target.Y + target.Height / 2,
+                    ["type"] = type, ["x"] = target.X, ["y"] = target.Y,
                     ["data"] = new { items = Array.Empty<object>(), files = new[] { file }, dragOperationsMask = 1 }
                 });
             await driver.DetachAsync();
@@ -110,7 +108,7 @@ public sealed class BrowserTests
             await remove.WaitForAsync();
             while (new FileInfo(path).Length != bytes.Length) await Task.Delay(20, app.Token);
             CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(path, app.Token));
-            await remove.ClickAsync(new() { Force = true });
+            await Click(remove);
             while (File.Exists(path)) await Task.Delay(20, app.Token);
             Assert.IsEmpty(errors);
         }
@@ -229,12 +227,34 @@ public sealed class BrowserTests
     private static ILocator Thread(IPage page, string title) =>
         page.GetByRole(AriaRole.Button, new() { Name = "Thread " + title, Exact = true });
 
+    private static async Task<(float X, float Y)> SurfacePoint(ILocator control)
+    {
+        var visible = control.Filter(new() { Visible = true });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        (float X, float Y, float Width, float Height)? previous = null;
+        while (clock.ElapsedMilliseconds < 12000)
+        {
+            var box = await visible.BoundingBoxAsync(new() { Timeout = Math.Max(1, 12000 - clock.ElapsedMilliseconds) });
+            if (box is { Width: > 0, Height: > 0 } && previous == (box.X, box.Y, box.Width, box.Height))
+                return (box.X + box.Width / 2, box.Y + box.Height / 2);
+            previous = box == null ? null : (box.X, box.Y, box.Width, box.Height);
+            await Task.Delay(16);
+        }
+        throw new TimeoutException($"No stable position for {control} on the Fuju surface.");
+    }
+
+    private static async Task Click(ILocator control, MouseButton button = MouseButton.Left)
+    {
+        var point = await SurfacePoint(control);
+        await control.Page.Mouse.ClickAsync(point.X, point.Y, new() { Button = button });
+    }
+
     private static async Task RenameOffline(IPage page, string name)
     {
         await page.BringToFrontAsync();
         await page.GetByText("Reconnecting", new() { Exact = true }).First.WaitForAsync(new() { State = WaitForSelectorState.Attached });
-        await Thread(page, name).ClickAsync(new() { Button = MouseButton.Right, Force = true });
-        await page.GetByRole(AriaRole.Menuitem, new() { Name = "Rename thread", Exact = true }).ClickAsync(new() { Force = true });
+        await Click(Thread(page, name), MouseButton.Right);
+        await Click(page.GetByRole(AriaRole.Menuitem, new() { Name = "Rename thread", Exact = true }));
         var input = page.GetByTestId("thread-rename-input");
         await input.WaitForAsync();
         await page.Keyboard.PressAsync("Control+a");
@@ -264,7 +284,6 @@ public sealed class BrowserTests
     private static async Task RefreshReview(IPage page)
     {
         ILocator Button(string label) => page.GetByRole(AriaRole.Button, new() { Name = label, Exact = true });
-        async Task Click(ILocator control) => await control.ClickAsync(new() { Force = true, Timeout = 12000 });
         await Click(Button("Thread Notebook search"));
         await Click(Button("Toggle diff panel"));
         await Click(page.GetByRole(AriaRole.Tab, new() { Name = "Pull requests" }));
@@ -275,7 +294,8 @@ public sealed class BrowserTests
                 await Click(Button("Normalize search"));
                 await Button("Retry").WaitForAsync(new() { Timeout = 12000 });
                 var refresh = Button("Refresh");
-                await refresh.HoverAsync(new() { Force = true, Timeout = 12000 });
+                var point = await SurfacePoint(refresh);
+                await page.Mouse.MoveAsync(point.X, point.Y);
                 await page.GetByRole(AriaRole.Tooltip, new() { Name = "Refresh" }).WaitForAsync(new() { Timeout = 8000 });
                 await using var previous = await refresh.ElementHandleAsync();
                 await Click(refresh);
