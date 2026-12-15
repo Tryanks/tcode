@@ -7,6 +7,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private const int CompactThreadHeight = 84;
     private static readonly ColorToken WaitingDot = ColorToken.Define(Color.Hex(0xFF9500), Color.Hex(0xFF9F0A));
 
     private string ThreadAge(long timestamp)
@@ -108,11 +109,11 @@ public sealed partial class Workspace
         row.Add(top);
         row.Add(editor is null ? titleText : editor);
         row.Add(details);
-        row.Height(compact ? 84 : 74).Padding(compact ? 20 : 10, 4, compact ? 20 : 10, 4)
+        row.Height(compact ? CompactThreadHeight : 74).Padding(compact ? 20 : 10, 4, compact ? 20 : 10, 4)
             .Gap(compact ? 4 : 3).Justify(Justify.Center);
         if (!compact) return row;
         return Stack(row.AlignSelf(Align.Stretch, Align.Stretch),
             Column(Spacer().Height(1).Background(Design.Border).Opacity(.45f)).Padding(20, 0).AlignItems(Align.Stretch).AlignSelf(Align.Stretch, Align.End))
-            .Height(84);
+            .Height(CompactThreadHeight);
     }
 }

@@ -421,8 +421,8 @@ public sealed partial class Workspace
             return ThreadSurface(id, Title(meta), meta, sourceHost);
         })).AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
             .TestId("thread-" + id).Role(SemanticRole.Button)
-            .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()))
-            .ToolTip(() => Text(CurrentTitle).Wrap());
+            .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()));
+        if (!Design.Compact) row.ToolTip(() => Text(CurrentTitle).Wrap());
         bool Open(Point? position, bool pointer = false)
         {
             var bounds = row.BoundsInWindow;

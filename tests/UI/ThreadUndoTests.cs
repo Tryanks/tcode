@@ -114,6 +114,30 @@ public sealed class ThreadUndoTests
 
 #if TCODE_VISUAL_PHONE
     [TestMethod]
+    public void CompactSwipeShowsTheActionInTheRevealedAreaAndCancels()
+    {
+        using var ui = new Sidebar(new Size(390, 844));
+        ui.Ready();
+        var row = ui.App.FindByTestId("thread-a");
+        var box = row.BoundsInWindow;
+        var press = new PointerEvent(PointerEventKind.Down, new Point(300, box.Y + box.Height / 2), PointerButton.Primary)
+            { PointerId = 7, PointerType = PointerType.Touch };
+        ui.App.Window.Pointer(press);
+        ui.App.Window.Pointer(new PointerEvent(PointerEventKind.Move, new Point(120, press.Position.Y), PointerButton.None)
+            { PointerId = 7, PointerType = PointerType.Touch });
+        ui.App.RunUntilIdle();
+        var label = ui.App.FindByText("Settle").BoundsInWindow;
+        Assert.IsTrue(label.X > row.BoundsInWindow.Right && label.Right <= box.Right,
+            $"Settle spans {label.X} to {label.Right}, row ends at {row.BoundsInWindow.Right} in a {box.Width} px window");
+        Assert.AreEqual(box.Y + box.Height / 2, label.Y + label.Height / 2, 19);
+        ui.App.Window.Pointer(press with { Kind = PointerEventKind.Cancel });
+        ui.App.RunUntilIdle();
+        Assert.AreEqual(box, row.BoundsInWindow);
+        Assert.IsTrue(ui.Ordered());
+        Assert.IsFalse(ui.Text("Settle") || ui.Text("Undo"));
+    }
+
+    [TestMethod]
     public void CompactSwipeHonorsTheThresholdAndReopensSettledThreads()
     {
         using var ui = new Sidebar(new Size(390, 844));

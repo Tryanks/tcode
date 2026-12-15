@@ -33,9 +33,7 @@ public sealed partial class Workspace
             if (settle || reopen)
                 hint.Add(Design.Icon(settle ? "check" : "undo-2", 18).Foreground(settle ? Design.Positive : Design.Blue));
             hint.Add(Text(L("sidebar." + label)).Foreground(Design.Ink).FontSize(12).MaxLines(2).Wrap());
-            return Row(hint.MaxWidth(106)).AlignItems(Align.Center).Justify(Justify.End).Padding(12, 0)
-                .Background(settle ? Design.SuccessFill : reopen ? Design.InfoFill : Design.MutedSurface)
-                .TestId("swipe-hint-" + id);
+            return hint.Width(112).Padding(10, 0);
         });
         row.Background(DesignWindow.CompactPageSurface).Draggable(e =>
         {
@@ -62,6 +60,13 @@ public sealed partial class Workspace
             if (label == "settle") _ = ChangeThread("settle_session", meta);
             else Command("unsettle_session", SessionFields(id));
         }, threshold: 8, axis: Orientation.Horizontal, pointers: DragPointers.Touch, direction: DragDirection.Backward);
-        return Stack(underlay, row).Clip();
+        var strip = Row(Spacer().Grow(), underlay).AlignItems(Align.Center).Height(CompactThreadHeight)
+            .Background(() => offer.Value switch
+            {
+                "settle" => Design.SuccessFill,
+                "unsettle" => Design.InfoFill,
+                _ => Design.MutedSurface
+            });
+        return Stack(strip, row).Height(CompactThreadHeight).AlignItems(Align.Stretch).Clip();
     }
 }
