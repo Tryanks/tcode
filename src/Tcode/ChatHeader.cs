@@ -8,7 +8,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, Func<List<MenuEntry>> paneMenus) : Component
+    private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, Func<bool, List<MenuEntry>> paneMenus) : Component
     {
         private readonly Signal<float> measuredWidth = new(0);
         private float nextWidth;
@@ -53,19 +53,46 @@ public sealed partial class Workspace
                 string id = chat.SessionId;
                 if (menuSession != null && menuSession != id) MenuBehaviour.Of(menuAnchor)?.Close();
             });
+            Effect.Start(UpdateActions);
             var header = Dynamic(() =>
             {
-                _ = owner.IndexRevision;
-                _ = chat.Revision;
-                _ = chat.ToolRevision;
-                var state = chat.SessionStatus;
-                bool draft = (bool?)state?["draft"] == true;
-                string title = draft ? chat.L("chat.new_thread") : (string?)state?["title"] ?? (string?)chat.SessionMeta?["title"] ?? chat.L("chat.no_active_thread");
-                var projectId = (string?)state?["project_id"] ?? (string?)chat.SessionMeta?["project_id"];
-                var project = projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null;
-                return Design.Compact ? Compact(title, project) : Desktop(title, draft, project);
+                _ = chat.LanguageRevision;
+                if (!Design.Compact) return Desktop();
+                var (title, _, project) = Heading();
+                return Compact(title, project);
             }).Height(52).AlignSelf(Align.Stretch);
             return Column(header, menuAnchor).Height(52).AlignSelf(Align.Stretch);
+        }
+
+        private readonly record struct ToolsAvailable(bool Terminal, bool Agents, bool Preview, bool PullRequests, bool Spread);
+        private readonly Signal<ToolsAvailable> available = new(default);
+        private readonly Signal<GitControls?> git = new(null);
+        private readonly Signal<string?> editor = new(null);
+
+        private void UpdateActions()
+        {
+            _ = owner.IndexRevision;
+            _ = chat.Revision;
+            _ = chat.ToolRevision;
+            available.Value = new(chat.ToolAllowed("terminals"), chat.AgentRoster().Count > 0,
+                chat.PreviewEnabled && chat.ToolAllowed("preview"), ToolItems(chat.SessionMeta?["pull_requests"]).Any(),
+                owner.CanSpread(slot));
+            editor.Value = chat.CanOpenEditor ? chat.EditorDirectory : null;
+            var next = !chat.ViewOnly && chat.gitStatus?["status"] is { } status ? GitActions(status) : null;
+            var previous = git.Peek();
+            if (next?.Primary != previous?.Primary || next != null && !next.Menu.SequenceEqual(previous!.Menu))
+                git.Value = next;
+        }
+
+        private (string Title, bool Draft, JsonNode? Project) Heading()
+        {
+            _ = owner.IndexRevision;
+            _ = chat.Revision;
+            var state = chat.SessionStatus;
+            bool draft = (bool?)state?["draft"] == true;
+            string title = draft ? chat.L("chat.new_thread") : (string?)state?["title"] ?? (string?)chat.SessionMeta?["title"] ?? chat.L("chat.no_active_thread");
+            var projectId = (string?)state?["project_id"] ?? (string?)chat.SessionMeta?["project_id"];
+            return (title, draft, projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null);
         }
 
         private Node Compact(string title, JsonNode? project)
@@ -92,13 +119,14 @@ public sealed partial class Workspace
 
         private IEnumerable<(string Mode, string Icon, string Key)> Tools()
         {
-            if (chat.ToolAllowed("terminals")) yield return ("terminal", "panel-bottom", "chat.toggle_terminal");
+            var shown = available.Value;
+            if (shown.Terminal) yield return ("terminal", "panel-bottom", "chat.toggle_terminal");
             yield return ("tasks", "map", "chat.toggle_tasks");
-            if (chat.AgentRoster().Count > 0)
+            if (shown.Agents)
                 yield return ("agents", "users", "agents.toggle");
-            if (chat.PreviewEnabled && chat.ToolAllowed("preview")) yield return ("preview", "globe", "chat.toggle_preview");
+            if (shown.Preview) yield return ("preview", "globe", "chat.toggle_preview");
             yield return ("diff", "panel-right", "chat.toggle_diff");
-            if (ToolItems(chat.SessionMeta?["pull_requests"]).Any())
+            if (shown.PullRequests)
                 yield return ("pull_requests", "git-pull-request", "pull_requests.toggle");
         }
 
@@ -147,7 +175,7 @@ public sealed partial class Workspace
             return items.ToArray();
         }
 
-        private Node Desktop(string title, bool draft, JsonNode? project)
+        private Node Desktop()
         {
             bool session = chat.SessionId.Length > 0;
             float caption = chat.HasCaption && !chat.SideDockOpen ? Design.CaptionWidth : 0;
@@ -159,6 +187,40 @@ public sealed partial class Workspace
                 .AlignItems(Align.Center);
             bar.Add(Design.IconButton(owner.SidebarHidden ? "panel-left-open" : "panel-left",
                 chat.L(owner.SidebarHidden ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));
+            bar.Add(Dynamic(() => ThreadPath(session)).Grow().MinWidth(0));
+            if (session) bar.Add(Dynamic(() => git.Value is { } actions ? Git(actions, labels) : null));
+            var menu = Design.IconButton(overflow ? "ellipsis" : "columns-2",
+                chat.L(overflow ? "chat.header_more" : "panes.menu"), () => { }, 14, 24)
+                .TestId("pane-menu-" + slot.Id);
+            if (session && !overflow)
+            {
+                bar.Add(Dynamic(() => Editor(labels)));
+                foreach (var tool in Tools())
+                {
+                    var control = Design.IconButton(tool.Icon, chat.L(tool.Key), () => chat.ToggleTool(tool.Mode), 14, 24);
+                    if (chat.IsToolOpen(tool.Mode)) control.Background(Design.Active);
+                    if (tool.Mode == "terminal") control.TestId("toggle-terminal-dock");
+                    if (tool.Mode == "diff") control.TestId("open-tools-dock");
+                    bar.Add(control);
+                }
+            }
+            var paneMenu = paneMenus(available.Value.Spread);
+            var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
+            slot.FocusTarget = menu;
+            if (session || owner.MultiplePanes) bar.Add(HeaderMenu(menu, entries));
+            if (owner.MultiplePanes)
+                bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
+                {
+                    owner.ActivePaneId = slot.Id;
+                    owner.CloseActivePane(false);
+                }, 14, 24));
+            if (caption > 0) bar.Add(Design.Caption());
+            return bar;
+        }
+
+        private Node ThreadPath(bool session)
+        {
+            var (title, draft, project) = Heading();
             var path = Row().Gap(6).AlignItems(Align.Center).MinWidth(0).Grow().Clip().WindowDrag();
             if (owner.SharedArea && owner.HostLabel?.Invoke() is { } machine)
                 path.Add(Text(machine).MaxLines(1).MaxWidth(98).FontSize(12).Foreground(Design.Muted)
@@ -182,63 +244,37 @@ public sealed partial class Workspace
                     e.Handled = true;
                 });
             path.Add(label);
-            bar.Add(path);
-
-            if (session && !chat.ViewOnly && chat.gitStatus?["status"] is { } status)
-                bar.Add(Git(status, labels));
-            var menu = Design.IconButton(overflow ? "ellipsis" : "columns-2",
-                chat.L(overflow ? "chat.header_more" : "panes.menu"), () => { }, 14, 24)
-                .TestId("pane-menu-" + slot.Id);
-            if (session && !overflow)
-            {
-                if (chat.CanOpenEditor && chat.EditorDirectory is { } directory)
-                {
-                    string open = chat.L(chat.IsLocalHost ? "chat.open_zed" : "chat.open_zed_remote");
-                    MenuEntry Item(string label, Action action) => MenuFlyoutItem(label, WindowMenuAnchor.Action(chat.window, action));
-                    bar.Add(Segments("external-link", chat.L("chat.open"), labels, true, () => _ = chat.OpenEditor(),
-                    [
-                        Item(open, () => _ = chat.OpenEditor()),
-                        Item(chat.L("chat.reveal_in_file_manager"), () => chat.RevealProject(directory)),
-                        Item(chat.L("chat.copy_path"), () =>
-                        {
-                            if (chat.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(directory);
-                        })
-                    ]));
-                }
-                foreach (var tool in Tools())
-                {
-                    var control = Design.IconButton(tool.Icon, chat.L(tool.Key), () => chat.ToggleTool(tool.Mode), 14, 24);
-                    if (chat.IsToolOpen(tool.Mode)) control.Background(Design.Active);
-                    if (tool.Mode == "terminal") control.TestId("toggle-terminal-dock");
-                    if (tool.Mode == "diff") control.TestId("open-tools-dock");
-                    bar.Add(control);
-                }
-            }
-            var paneMenu = paneMenus();
-            var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
-            slot.FocusTarget = menu;
-            if (session || owner.MultiplePanes) bar.Add(HeaderMenu(menu, entries));
-            if (owner.MultiplePanes)
-                bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
-                {
-                    owner.ActivePaneId = slot.Id;
-                    owner.CloseActivePane(false);
-                }, 14, 24));
-            if (caption > 0) bar.Add(Design.Caption());
-            return bar;
+            return path;
         }
 
-        private Node Git(JsonNode status, bool labels)
+        private Node? Editor(bool labels)
         {
-            GitControls Available(JsonNode state) => GitControls.For(state, ToolBool(chat.gitStatus, "busy"), chat.ToolAllowed("git_remote"));
-            var actions = Available(status);
+            if (editor.Value is not { } directory) return null;
+            string open = chat.L(chat.IsLocalHost ? "chat.open_zed" : "chat.open_zed_remote");
+            MenuEntry Item(string label, Action action) => MenuFlyoutItem(label, WindowMenuAnchor.Action(chat.window, action));
+            return Segments("external-link", chat.L("chat.open"), labels, true, () => _ = chat.OpenEditor(),
+            [
+                Item(open, () => _ = chat.OpenEditor()),
+                Item(chat.L("chat.reveal_in_file_manager"), () => chat.RevealProject(directory)),
+                Item(chat.L("chat.copy_path"), () =>
+                {
+                    if (chat.window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(directory);
+                })
+            ]);
+        }
+
+        private GitControls GitActions(JsonNode status) =>
+            GitControls.For(status, ToolBool(chat.gitStatus, "busy"), chat.ToolAllowed("git_remote"));
+
+        private Node Git(GitControls actions, bool labels)
+        {
             var action = actions.Primary;
             string Explain(GitChoice item) => item.Hint == null ? chat.L(item.Label) :
                 chat.L(item.Label) + " · " + chat.L("git.hint." + item.Hint);
             void Run(GitChoice choice)
             {
                 if (chat.ViewOnly || chat.gitStatus?["status"] is not { } state || !choice.Enabled) return;
-                var current = Available(state);
+                var current = GitActions(state);
                 if (current.Primary != choice && !current.Menu.Contains(choice)) return;
                 if (chat.conversationScope is not { IsDisposed: false } lifetime) return;
                 lifetime.Run(() =>

@@ -26,8 +26,17 @@ public sealed class ToolDockTests
             .TryFind(n => n.TestIdentifier == id && n.BoundsInWindow.Width > 0);
         Workspace South() => app.FindAll<Workspace>().Single(w => w != ui.Shell);
         ui.Wait(() => In(0, "open-tools-dock") != null && In(1, "open-tools-dock") != null);
-        app.Click(In(1, "open-tools-dock")!);
+        var tools = In(1, "open-tools-dock")!.BoundsInWindow;
+        var press = new Point(tools.X + tools.Width / 2, tools.Y + tools.Height / 2);
+        app.Window.Move(press);
+        app.Window.Down(press, PointerButton.Primary);
+        var reply = app.Await(ui.Shell.SendCommand("rename_session", new() { ["session_id"] = "a", ["title"] = "North platform" }));
+        Assert.AreEqual("unit", (string?)reply?["type"]);
+        ui.Wait(() => app.Within("pane-content-0").FindAll<TextNode>().Any(text =>
+            text.TestIdentifier == "header-thread-title" && text.Content == "North platform"));
+        app.Window.Up(press, PointerButton.Primary);
         ui.Wait(() => In(1, "tool-tasks") != null);
+        Assert.IsFalse(ui.Shell.IsToolOpen("diff"));
         app.Click(In(1, "tool-tasks")!);
         app.Click(In(0, "open-tools-dock")!);
         ui.Wait(() => In(0, "conversation-side-dock") != null && In(1, "conversation-side-dock") != null);

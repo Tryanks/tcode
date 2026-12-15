@@ -366,7 +366,7 @@ public sealed partial class Workspace
             owner.GroupWindow?.ActivateClient(owner);
             if (owner.ActivePaneId != slot.Id) owner.ActivePaneId = slot.Id;
         }
-        List<MenuEntry> Menus()
+        List<MenuEntry> Menus(bool spread)
         {
             var menus = new List<MenuEntry>
             {
@@ -386,7 +386,7 @@ public sealed partial class Workspace
             }
             foreach (var (count, key) in new[] { (1, "single"), (2, "columns"), (3, "one_beside_two"), (4, "grid") })
                 if (owner.CanPreset(count, slot)) Add("panes.layout_" + key, () => owner.Preset(count));
-            if (owner.CanSpread(slot)) Add("panes.spread_agents", () => _ = owner.SpreadThreads());
+            if (spread) Add("panes.spread_agents", () => _ = owner.SpreadThreads());
             return menus;
         }
         Node Header() => new ChatHeader(this, owner, slot, Menus);
