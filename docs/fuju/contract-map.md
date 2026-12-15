@@ -80,4 +80,6 @@ The following table indexes the pinned protocol by the C# module responsible for
 
 ### Additions after the baseline
 
+An optional `profile_id` on `refresh_models` selects the account to probe. Omitting it keeps the existing provider-wide command. Full peers see loading and errors for additional accounts and ACP in `catalog_status`, keyed by account ID or `acp:<agent ID>`. The provider-keyed fields retain their original shape. A failed refresh preserves the last usable catalog.
+
 [Main at 5ecd08a7](https://github.com/Tryanks/tcode/tree/5ecd08a77e9a6bf05bb0630eb1ade7abf20bc0a6) also has `AskSideQuestion`, the private `SideAnswer` reply and the `side_questions` session flag. See [P55](providers-map.md). The host checks access both before dispatch and before returning the answer. The command has no durable receipt and cannot be replayed on reconnect.

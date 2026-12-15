@@ -56,19 +56,20 @@ public sealed partial class Workspace
                         .Enabled(() => locked?.Invoke() != true))
                     .Padding(8).AlignSelf(Align.End, Align.Start));
             var card = surface
-                .Width(bottom ? window.Size.Width : Math.Min(anchor.HasValue ? popoverWidth : wide ? 640 : 448, Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
+                .Width(() => bottom ? window.Size.Width : Math.Min(anchor.HasValue ? popoverWidth : wide ? 640 : 448,
+                    Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)
                 .CornerRadius(14).Elevation(Design.OverlayShadow).Clip().Role(SemanticRole.Dialog).AccessibleName(title);
             var scrim = Spacer().AlignSelf(Align.Stretch, Align.Stretch)
                 .Background(() => anchor.HasValue && !bottom ? Color.Transparent : window.Theme.Get(Design.Scrim))
                 .OnPointerPressed(e => { e.Handled = true; if (!alert) Dismiss(); });
-            float top = window.Size.Height / 10 + 16 * host.OverlayRoots.Length;
+            float offset = 16 * host.OverlayRoots.Length;
             if (bottom) card.CornerRadius(new CornerRadii(14, 14, 0, 0));
             if (anchor is { } bounds && !bottom)
                 layer = new ComposerPopoverPlacement(scrim, card, bounds, popoverWidth, below: true, rightAligned: alignPopoverRight);
             else
             {
                 var placement = bottom ? Column(Spacer().Grow(), card).AlignItems(Align.Stretch)
-                    : Column(card).AlignItems(Align.Center).Padding(inset, top, inset, inset);
+                    : Column(card).AlignItems(Align.Center).Padding(() => new Insets(inset, window.Size.Height / 10 + offset, inset, inset));
                 layer = Stack(scrim, placement).AlignItems(Align.Stretch);
             }
             layer.Focusable().FocusScope(contain: true)

@@ -94,12 +94,17 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             if (startChecks && profile.Kind != "acp") CheckProfile(profile);
             Run(ReloadAsync(profile));
         }
+        else
+        {
+            requestedListings.Remove(slot);
+            enabledListings.Remove(slot);
+        }
     }
 
     private async Task ReloadAsync(HarnessProfile profile)
     {
         await catalog.ReadAsync(profile);
-        if (profiles.Current(profile) && (startChecks || requestedListings.Contains(profile.Slot)) && (profile.Builtin || profile.Kind == "acp"))
+        if (profiles.Current(profile) && TrackListing(profile))
             BeginListing(profile);
         Publish();
     }
@@ -136,6 +141,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
         {
             ["model_catalogs"] = catalog.Models.Copy(), ["models_loading"] = modelLoading.Copy(),
             ["profile_model_catalogs"] = peer.Full ? catalog.AccountModels.Copy() : new JsonObject(),
+            ["catalog_status"] = peer.Full ? catalogStatus.Copy() : new JsonObject(),
             ["model_errors"] = peer.Full ? modelErrors.Copy() : new JsonObject(),
             ["model_problems"] = peer.Full ? modelProblems.Copy() : new JsonObject(), ["acp_models"] = catalog.AcpModels.Copy(),
             ["provider_versions"] = peer.Full ? versions.Copy() : new JsonObject(), ["update_run"] = peer.Full ? updateRun?.State.Copy() : null,
@@ -204,6 +210,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             else if (message.Kind == AgentKind.ProviderModels && message.Fields["models"] is JsonArray { Count: > 0 } models)
             {
                 if (profile.Builtin && !modelLoading.Flag(profile.Kind)) modelErrors.Remove(profile.Kind);
+                if (!profile.Builtin && !listings.ContainsKey(profile.Slot)) catalogStatus.Remove(profile.Slot);
                 Run(catalog.SetModelsAsync(profile, models, live: true));
                 RefreshDrafts(profile);
             }

@@ -76,9 +76,7 @@ public sealed partial class Workspace
             }
             if (rows.Children.IsEmpty)
             {
-                string error = active.Id == BuiltinProfile(active.Kind) ? Field(Providers?["model_errors"], active.Kind) : "";
-                string message = error.Length > 0 ? L("model_picker.models_unlisted").Replace("%{error}", error)
-                    : L(adding ? "model_picker.all_added" : "model_picker.no_models");
+                string message = CatalogMessage(active.Kind, active.Id) ?? L(adding ? "model_picker.all_added" : "model_picker.no_models");
                 rows.Add(Text(message).FontSize(14).Wrap().Padding(12).Color(Design.Muted));
             }
             content.Add(SettingsDivider());

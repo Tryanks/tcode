@@ -203,7 +203,7 @@ public sealed partial class ProviderModule
         snapshots.Remove(profile.Id);
         CancelUsage(profile.Id);
         if (statusChecks.Remove(profile.Id, out var old)) old.Cancel();
-        if (profile.Builtin) BeginListing(profile);
+        BeginListing(profile);
         CheckProfile(profile);
         BeginUsage(profile, true);
         Publish();

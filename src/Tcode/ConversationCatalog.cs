@@ -42,6 +42,27 @@ public sealed partial class Workspace
     private static string ModelGroup(string provider, string? profile, string? acp) =>
         acp != null ? "acp/" + acp : profile != null && profile != BuiltinProfile(provider) ? "profile/" + profile : provider;
 
+    private void RefreshModels(string provider, string? profile, string? acp = null)
+    {
+        if (acp != null) Command("refresh_acp_catalog", new() { ["id"] = acp });
+        else
+        {
+            var request = new JsonObject { ["provider"] = provider };
+            if (profile != null && profile != BuiltinProfile(provider)) request["profile_id"] = profile;
+            Command("refresh_models", request);
+        }
+    }
+
+    private string? CatalogMessage(string provider, string? profile, string? acp = null)
+    {
+        var slot = acp != null ? "acp:" + acp : profile == BuiltinProfile(provider) ? null : profile;
+        var status = slot != null ? Providers?["catalog_status"]?[slot] : null;
+        if (slot == null ? Flag(Providers?["models_loading"], provider) : Flag(status, "loading"))
+            return L("composer.loading_models");
+        string error = slot == null ? Field(Providers?["model_errors"], provider) : Field(status, "error");
+        return error.Length == 0 ? null : L("composer.models_unlisted").Replace("%{error}", error);
+    }
+
     internal static ConversationModel[] ResolveCatalog(string provider, string? profile, string? acp, string source,
         JsonNode? catalog, JsonNode? config, JsonNode? favorites)
     {

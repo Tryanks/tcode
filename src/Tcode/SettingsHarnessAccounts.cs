@@ -25,16 +25,18 @@ public sealed partial class Workspace
         }
         var page = Column(HarnessLive(() => [Providers?["provider_snapshots"]?[id]], Status)).AlignItems(Align.Stretch);
         if (endpoint) page.Add(HarnessEndpoint(id, harness["endpoint"]!).Padding(0, 0, 0, 24));
-        page.Add(HarnessLive(() => [profile()], () => HarnessAccountOptions(kind, id, profile(), harness, endpoint, back)));
+        var options = Column().AlignItems(Align.Stretch).Gap(24);
+        options.Add(HarnessLive(() => [profile()?["display_name"], profile()?["accent_color"]],
+            () => HarnessAccountName(kind, id, profile())));
+        if (!endpoint) options.Add(HarnessModels(kind, id));
+        options.Add(HarnessLive(() => [profile()], () => HarnessAccountOptions(kind, id, profile(), harness, endpoint, back)));
+        page.Add(options);
         return page;
     }
 
-    private Node HarnessAccountOptions(string kind, string id, JsonNode? profile, JsonNode harness, bool endpoint, Action back)
+    private Node HarnessAccountName(string kind, string id, JsonNode? profile)
     {
-        bool builtin = id == BuiltinProfile(kind);
         var snapshot = Providers?["provider_snapshots"]?[id];
-        var panel = Column().AlignItems(Align.Stretch).Gap(24);
-        string name = (string?)profile?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
         var colors = Row().AlignItems(Align.Center).Gap(8);
         foreach (string hex in new[] { "#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2" })
         {
@@ -47,11 +49,17 @@ public sealed partial class Workspace
             if (active) swatch.Border(2, Design.Ink);
             colors.Add(swatch);
         }
-        panel.Add(HarnessGroup(L("providers.harness.name"), [
+        return HarnessGroup(L("providers.harness.name"), [
             HarnessField(id, profile, "display_name", "set_display_name", L("providers.harness.name"),
                 L("providers.harness.shown_as").Replace("%{name}", HarnessDisplayName(kind, id, profile, snapshot))),
-            HarnessRow(L("providers.accent"), null, colors)]));
-        if (!endpoint) panel.Add(HarnessModels(kind, id, profile));
+            HarnessRow(L("providers.accent"), null, colors)]);
+    }
+
+    private Node HarnessAccountOptions(string kind, string id, JsonNode? profile, JsonNode harness, bool endpoint, Action back)
+    {
+        bool builtin = id == BuiltinProfile(kind);
+        var panel = Column().AlignItems(Align.Stretch).Gap(24);
+        string name = (string?)profile?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
         var advanced = new List<Node>();
         if ((string?)harness["config_dir_env"] is {} variable)
         {

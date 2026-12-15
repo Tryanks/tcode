@@ -80,8 +80,7 @@ public sealed partial class Workspace
         void Refresh(ModelSource source)
         {
             if (limited || source.Provider == null || !ComposerEditable) return;
-            if (source.Agent != null) Command("refresh_acp_catalog", new() { ["id"] = source.Agent });
-            else Command("refresh_models", new() { ["provider"] = source.Provider });
+            RefreshModels(source.Provider, source.Profile, source.Agent);
         }
         void Choose(ConversationModel model)
         {
@@ -162,7 +161,8 @@ public sealed partial class Workspace
             var heading = Row(Text(source.Label).FontSize(12).Color(Design.Muted).MaxLines(1).MinWidth(0).Grow())
                 .Padding(8, 0).MinHeight(compact ? 44 : 30).AlignItems(Align.Center);
             if (!limited && source.Provider != null)
-                heading.Add(Design.IconButton("rotate-ccw", L("providers.refresh"), () => Refresh(source), 12, compact ? 44 : 24));
+                heading.Add(Design.IconButton("rotate-ccw", L("providers.refresh"), () => Refresh(source), 12, compact ? 44 : 24)
+                    .TestId("model-refresh"));
             if (source.Key == "collaboration")
                 heading.Add(Design.IconButton("plus", L("collaborations.new"), () =>
                 {
@@ -170,15 +170,15 @@ public sealed partial class Workspace
                     window.Post(() => { if (session == SessionId && HasHostSettings) _ = EditCollaboration(null); });
                 }, 14, compact ? 44 : 24));
             body.Add(heading);
+            if (!limited && source.Provider != null && CatalogMessage(source.Provider, source.Profile, source.Agent) is { } status)
+            {
+                body.Add(Text(status).TestId("model-status").FontSize(13).Color(Design.Muted).Padding(8, 4)
+                    .Wrap().MaxLines(3).ToolTip(status));
+                if (visible.Length == 0) return body;
+            }
             if (visible.Length == 0)
             {
                 string message = L(source.Key == "collaboration" && source.Models.Length == 0 ? "collaborations.empty" : "composer.no_models");
-                if (source.Provider != null && source.Models.Length == 0 && query.Length == 0)
-                {
-                    if (Flag(Providers?["models_loading"], source.Provider)) message = L("composer.loading_models");
-                    else if (Field(Providers?["model_errors"], source.Provider) is { Length: > 0 } error)
-                        message = L("composer.models_unlisted").Replace("%{error}", error);
-                }
                 body.Add(Text(message).FontSize(14).Color(Design.Muted).Padding(8).Wrap());
                 return body;
             }

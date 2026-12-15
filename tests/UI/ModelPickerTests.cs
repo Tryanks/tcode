@@ -93,6 +93,14 @@ public sealed class ModelPickerTests
                 Open();
                 Click("model-source-profile/work");
                 app.RunUntil(() => Has("model-star-1"));
+                Click("model-refresh");
+                bool Failed() => app.FindAll<TextNode>().Any(node => node.TestIdentifier == "model-status" &&
+                    node.Content.Contains("Cannot find an executable", StringComparison.Ordinal));
+                app.RunUntil(Failed);
+                Click("model-source-acp/custom:local");
+                app.RunUntil(() => !Has("model-status"));
+                Click("model-source-profile/work");
+                app.RunUntil(Failed);
                 Assert.IsNotNull(app.Within("model-option-1").FindByText("Ticket search"));
                 Click("model-star-1");
                 app.RunUntil(() => Star("profile_id", 0) == "work");

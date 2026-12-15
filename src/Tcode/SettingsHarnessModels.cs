@@ -6,28 +6,45 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node HarnessModels(string kind, string id, JsonNode? profile) =>
-        HarnessLive(() => [ModelCatalog(kind, id), Settings?["favorite_models"]], () => HarnessModelRows(kind, id, profile));
-
-    private Node HarnessModelRows(string kind, string id, JsonNode? profile)
+    private Node HarnessModels(string kind, string id)
     {
-        var catalog = Entries(ModelCatalog(kind, id)).Where(model => Field(model, "id").Length > 0)
-            .DistinctBy(model => Field(model, "id")).ToDictionary(model => Field(model, "id"));
-        var custom = Entries(profile?["custom_models"]).Select(m => m.ToString()).ToArray();
-        var hidden = Entries(profile?["hidden_models"]).Select(m => m.ToString()).ToArray();
-        var modelIds = catalog.Keys.Concat(custom).Distinct().ToArray();
+        bool builtin = id == BuiltinProfile(kind);
+        JsonNode? Profile() => builtin ? Settings?["providers"]?[ProviderKey(kind)] : Settings?["profiles"]?[id];
         var more = new Signal<bool>(false);
         var error = new Signal<string>("");
         var add = HarnessInput("", L("providers.harness.model_id"), L("providers.harness.model_id"), _ => {});
         void Add()
         {
             string model = add.Text.Trim();
-            error.Value = model.Length == 0 ? L("providers.models.err_empty") : catalog.ContainsKey(model) ? L("providers.models.err_builtin")
+            var custom = Entries(Profile()?["custom_models"]).Select(m => m.ToString()).ToArray();
+            error.Value = model.Length == 0 ? L("providers.models.err_empty")
+                : Entries(ModelCatalog(kind, id)).Any(item => Field(item, "id") == model) ? L("providers.models.err_builtin")
                 : custom.Contains(model) ? L("providers.models.err_saved") : "";
             if (error.Value.Length != 0) return;
             ProfilePatch(id, "set_custom_models", ToStringArray(custom.Append(model)));
             add.Text = "";
         }
+        var models = HarnessLive(() => [ModelCatalog(kind, id), Settings?["favorite_models"], Profile()?["custom_models"], Profile()?["hidden_models"]],
+            () => HarnessModelRows(kind, id, Profile(), more));
+        var form = Row(add.Grow(), HarnessButton(L("providers.models.add"), Add, "plus", outlined: true))
+            .Padding(12, 10).Gap(8).AlignItems(Align.Center);
+        var refresh = builtin ? null : Design.IconButton("rotate-ccw", L("providers.refresh"), () => RefreshModels(kind, id), 14,
+            Design.Compact ? 44 : 24).Enabled(() => { _ = SettingsRevision; return (bool?)Profile()?["enabled"] != false; });
+        return Column(HarnessGroup(L("providers.models.title"), [models, form], refresh), Dynamic(() =>
+        {
+            _ = SettingsRevision;
+            return CatalogMessage(kind, id) is { } message
+                ? SettingsDetailText(message).Wrap().MaxLines(3).ToolTip(message) : Spacer().Height(0);
+        }), Dynamic(() => error.Value.Length == 0 ? Spacer().Height(0) : SettingsDetailText(error.Value).Color(Design.Negative))).AlignItems(Align.Stretch);
+    }
+
+    private Node HarnessModelRows(string kind, string id, JsonNode? profile, Signal<bool> more)
+    {
+        var catalog = Entries(ModelCatalog(kind, id)).Where(model => Field(model, "id").Length > 0)
+            .DistinctBy(model => Field(model, "id")).ToDictionary(model => Field(model, "id"));
+        var custom = Entries(profile?["custom_models"]).Select(m => m.ToString()).ToArray();
+        var hidden = Entries(profile?["hidden_models"]).Select(m => m.ToString()).ToArray();
+        var modelIds = catalog.Keys.Concat(custom).Distinct().ToArray();
         Node Model(string model)
         {
             var info = catalog.GetValueOrDefault(model);
@@ -57,14 +74,23 @@ public sealed partial class Workspace
                 ProfilePatch(id, "set_hidden_models", ToStringArray(shown ? hidden.Where(m => m != model) : hidden.Append(model)))));
             return row;
         }
-        return Column(Dynamic(() =>
+        return Dynamic(() =>
         {
             bool folded = !more.Value && modelIds.Length > 6;
-            var rows = (folded ? modelIds.Take(5) : modelIds).Select(Model).ToList();
-            if (folded) rows.Add(HarnessButton(L("providers.harness.more_models").Replace("%{count}", (modelIds.Length - 5).ToString()), () => more.Value = true, "chevron-down").Height(24));
-            rows.Add(Row(add.Grow(), HarnessButton(L("providers.models.add"), Add, "plus", outlined: true)).Padding(12, 10).Gap(8).AlignItems(Align.Center));
-            return HarnessGroup(L("providers.models.title"), rows);
-        }), Dynamic(() => error.Value.Length == 0 ? Spacer().Height(0) : SettingsDetailText(error.Value).Color(Design.Negative))).AlignItems(Align.Stretch);
+            var rows = Column().AlignItems(Align.Stretch);
+            foreach (var model in folded ? modelIds.Take(5) : modelIds)
+            {
+                if (!rows.Children.IsEmpty) rows.Add(SettingsDivider());
+                rows.Add(Model(model));
+            }
+            if (folded)
+            {
+                rows.Add(SettingsDivider());
+                rows.Add(HarnessButton(L("providers.harness.more_models").Replace("%{count}", (modelIds.Length - 5).ToString()),
+                    () => more.Value = true, "chevron-down").Height(24));
+            }
+            return rows;
+        });
     }
 
     private Node HarnessCreate(string kind, JsonNode harness, bool endpoint, Action<string> select, Action back)

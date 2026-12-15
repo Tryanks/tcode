@@ -8,6 +8,7 @@ public sealed partial class ProviderModule
 {
     private readonly Dictionary<string, CancellationTokenSource> listings = [];
     private readonly HashSet<string> requestedListings = [];
+    private readonly JsonObject catalogStatus = new();
     private readonly Dictionary<string, bool> enabledListings = [];
     private bool checksEnabled;
     private bool catalogStarted;
@@ -20,9 +21,11 @@ public sealed partial class ProviderModule
             var provider = call.Args.Required("provider");
             if (provider != "acp")
             {
-                var harness = Harness.Get(provider);
-                requestedListings.Add(harness.Id);
-                BeginListing(profiles.Resolve(harness.Id));
+                var profile = profiles.Resolve(call.Args.Text("profile_id") ?? Harness.Get(provider).Id);
+                if (profile.Kind != provider)
+                    throw new ProtocolException("invalid_profile", "The selected account belongs to another provider.");
+                requestedListings.Add(profile.Slot);
+                BeginListing(profile);
             }
             return Wire.Unit();
         });
@@ -49,19 +52,21 @@ public sealed partial class ProviderModule
         }
     }
 
-    private bool CanList(HarnessProfile profile) => profile.Kind == "acp"
-        ? profile.Enabled && !ProviderNames.NativeDuplicate(profile.Id)
-        : profiles.All().Any(other => other.Kind == profile.Kind && other.Enabled);
+    private bool CanList(HarnessProfile profile) => profile.Builtin
+        ? profiles.All().Any(other => other.Kind == profile.Kind && other.Enabled)
+        : profile.Enabled && (profile.Kind != "acp" || !ProviderNames.NativeDuplicate(profile.Id));
+
+    private bool TrackListing(HarnessProfile profile) =>
+        requestedListings.Contains(profile.Slot) || startChecks && (profile.Builtin || profile.Kind == "acp");
 
     private void RelistEnabled()
     {
         if (!catalogStarted) return;
-        foreach (var profile in profiles.All().Where(p => p.Builtin || p.Kind == "acp").ToArray())
+        foreach (var profile in profiles.All().Where(TrackListing).ToArray())
         {
             var enabled = CanList(profile);
             var changed = enabledListings.TryGetValue(profile.Slot, out bool previous) && previous != enabled;
             enabledListings[profile.Slot] = enabled;
-            if (!startChecks && !requestedListings.Contains(profile.Slot)) continue;
             if (changed || profile.Kind == "claude_code" && checksEnabled != CheckForUpdates) BeginListing(profile);
         }
         checksEnabled = CheckForUpdates;
@@ -72,20 +77,18 @@ public sealed partial class ProviderModule
         if (listings.Remove(slot, out var current)) current.Cancel();
         if (ProviderCapabilities.Native.FirstOrDefault(provider => ProviderCapabilities.Builtin(provider) == slot) is { } kind)
             modelLoading[kind] = false;
-        if (slot.StartsWith("acp:", StringComparison.Ordinal) && !profiles.Agents.ContainsKey(slot[4..]))
-        {
-            requestedListings.Remove(slot);
-            enabledListings.Remove(slot);
-        }
+        else catalogStatus.Remove(slot);
     }
 
     private void BeginListing(HarnessProfile profile)
     {
         CancelListing(profile.Slot);
-        if (!CanList(profile) || stopping || host.Stopping.IsCancellationRequested) { Publish(); return; }
+        bool enabled = enabledListings[profile.Slot] = CanList(profile);
+        if (!enabled || stopping || host.Stopping.IsCancellationRequested) { Publish(); return; }
         var job = CancellationTokenSource.CreateLinkedTokenSource(host.Stopping);
         listings.Add(profile.Slot, job);
         if (profile.Builtin) modelLoading[profile.Kind] = true;
+        else catalogStatus[profile.Slot] = new JsonObject { ["loading"] = true };
         Publish();
         Run(ListAsync(profile, job));
     }
@@ -123,7 +126,7 @@ public sealed partial class ProviderModule
             string message = error is OperationCanceledException ? $"Timed out while reading {profile.Harness.Name} models."
                 : command?.Redact(error.Message) ?? error.Message;
             if (profile.Builtin) modelErrors[profile.Kind] = message;
-            else Console.Error.WriteLine($"Could not list models for {profile.Id}. {message}");
+            else catalogStatus[profile.Slot] = new JsonObject { ["error"] = message };
         }
         catch (Exception) when (job.IsCancellationRequested) { }
         finally
@@ -132,7 +135,9 @@ public sealed partial class ProviderModule
             {
                 listings.Remove(profile.Slot);
                 if (profile.Builtin) modelLoading[profile.Kind] = false;
-                if (profile.Kind == "codex" && modelErrors[profile.Kind] is not null && command?.Resolve() is not null)
+                else if (catalogStatus[profile.Slot].Flag("loading")) catalogStatus.Remove(profile.Slot);
+                var failed = profile.Builtin ? modelErrors[profile.Kind] : catalogStatus[profile.Slot]?["error"];
+                if (profile.Kind == "codex" && failed is not null && command?.Resolve() is not null)
                     BeginUsage(profile);
                 Publish();
             }

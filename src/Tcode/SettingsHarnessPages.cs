@@ -73,7 +73,7 @@ public sealed partial class Workspace
         async Task Dialog()
         {
             await SettingsDialog(caption, done => ScrollView(Body(() => done(false)))
-                .MaxHeight(Math.Max(120, window.Size.Height * .88f - 86)), wide: true, titleContent: () => Column(Header()).AlignItems(Align.Stretch));
+                .MaxHeight(() => Math.Max(80, window.Size.Height * .9f - 120)), wide: true, titleContent: () => Column(Header()).AlignItems(Align.Stretch));
             SelectedProfile = null;
         }
     }
@@ -115,8 +115,7 @@ public sealed partial class Workspace
                 Command("refresh_provider_status");
                 Command("check_provider_versions");
                 Command("refresh_acp_registry");
-                if (kind == "acp") Command("refresh_acp_catalog", new() { ["id"] = id });
-                else Command("refresh_models", new() { ["provider"] = kind });
+                RefreshModels(kind, id, kind == "acp" ? id : null);
             }, 14, 20))).AlignItems(Align.Center).Gap(12);
     }
 
@@ -161,7 +160,7 @@ public sealed partial class Workspace
         return Row(labels.Grow(), control).MinHeight(44).Padding(12, 10).Gap(12).AlignItems(Align.Center);
     }
 
-    private Node HarnessGroup(string title, IEnumerable<Node> rows)
+    private Node HarnessGroup(string title, IEnumerable<Node> rows, Node? action = null)
     {
         var list = Column().AlignItems(Align.Stretch);
         foreach (var row in rows)
@@ -169,7 +168,9 @@ public sealed partial class Workspace
             if (!list.Children.IsEmpty) list.Add(SettingsDivider());
             list.Add(row);
         }
-        return Column(SettingsCaption(title), SettingsCard(list)).AlignItems(Align.Stretch);
+        var caption = SettingsCaption(title);
+        Node header = action == null ? caption : Row(caption, action).Gap(4).AlignItems(Align.Center);
+        return Column(header, SettingsCard(list)).AlignItems(Align.Stretch);
     }
 
     private TextEditorNode HarnessInput(string initial, string placeholder, string name, Action<string> change,
@@ -265,7 +266,7 @@ public sealed partial class Workspace
         else
         {
             if (HarnessSignIn(kind, id, harness, snapshot) is {} login) sections.Add(login);
-            sections.Add(HarnessModels(kind, id, profile));
+            sections.Add(HarnessModels(kind, id));
         }
         var run = new List<Node>();
         string? sharedHint = shared ? L("providers.harness.all_accounts") : null;

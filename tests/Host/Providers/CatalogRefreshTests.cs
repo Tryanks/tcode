@@ -52,6 +52,60 @@ public sealed class CatalogRefreshTests
     }
 
     [TestMethod]
+    public async Task RefreshReportsOnlyTheRequestedAccountOrAgentAndKeepsCachedRows()
+    {
+        await using var host = new HostRuntime(root);
+        var path = Path.Combine(root, "models-profile-" + Convert.ToHexStringLower("work"u8) + ".json");
+        await File.WriteAllTextAsync(path, """[{"id":"work/saved","display_name":"Travel"}]""");
+        host.Settings["providers"] = new JsonObject
+        {
+            ["pi"] = new JsonObject { ["binary_path"] = Path.Combine(root, "no-pi") }
+        };
+        host.Settings["profiles"] = JsonNode.Parse("""
+            {"work":{"kind":"pi","enabled":true},"home":{"kind":"pi","enabled":true}}
+            """);
+        host.Settings["acp_agents"] = JsonNode.Parse("""
+            {"custom:offline":{"id":"custom:offline","enabled":true,"launch":{"kind":"custom","command":"tcode-no-such-agent"}}}
+            """);
+        var module = new ProviderModule();
+        host.Register(module);
+        await host.StartAsync();
+        await WaitAsync(host, state => state.Object("profile_model_catalogs").Rows("work").Any());
+        Task Refresh(string provider, string id) => host.InvokeAsync(HostPeer.Local, "command", "refresh_models",
+            new JsonObject { ["provider"] = provider, ["profile_id"] = id });
+        var mismatch = await Assert.ThrowsExactlyAsync<ProtocolException>(() => Refresh("codex", "work"));
+        Assert.AreEqual("invalid_profile", mismatch.Code);
+        await Refresh("pi", "work");
+        await Refresh("pi", "work");
+        await host.InvokeAsync(HostPeer.Local, "command", "refresh_acp_catalog", new JsonObject { ["id"] = "custom:offline" });
+        var result = await WaitAsync(host, state => state["catalog_status"]?["work"]?["error"] != null &&
+            state["catalog_status"]?["acp:custom:offline"]?["error"] != null);
+        Assert.IsFalse(result["catalog_status"]!["work"].Flag("loading"));
+        Assert.IsNull(result["catalog_status"]!["home"]);
+        Assert.IsNull(result["model_errors"]!["pi"]);
+        Assert.IsNull(result["models_loading"]!["pi"]);
+        Assert.AreEqual("work/saved", result.Object("profile_model_catalogs").Rows("work").Single().Text("id"));
+        await host.OnHostAsync(() =>
+        {
+            var limited = module.Snapshot(new HostPeer("viewer", ViewOnly: true));
+            Assert.IsEmpty(limited.Object("catalog_status")!);
+            Assert.IsEmpty(limited.Object("profile_model_catalogs")!);
+            return Task.CompletedTask;
+        });
+        Task Enable(bool enabled) => host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings", new JsonObject
+        {
+            ["profile_id"] = "work",
+            ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["value"] = new JsonObject { ["enabled"] = enabled } }
+        });
+        await Enable(false);
+        await Refresh("pi", "work");
+        var disabled = await WaitAsync(host, state => state["catalog_status"]?["work"] == null);
+        Assert.IsNotNull(disabled["catalog_status"]?["acp:custom:offline"]?["error"]);
+        await Enable(true);
+        await WaitAsync(host, state => state["catalog_status"]?["work"]?["error"] != null);
+    }
+
+    [TestMethod]
     public async Task DisabledAcpCatalogRetainsTheOriginalDefaultWhenALiveSessionSelectsAnotherModel()
     {
         await using var host = new HostRuntime(root);

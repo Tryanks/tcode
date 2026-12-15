@@ -26,7 +26,11 @@ public sealed class HarnessPagesTests
                     ["id"] = "fixture-local", ["name"] = "Notebook helper", ["version"] = "1.0",
                     ["launch"] = new JsonObject { ["kind"] = "custom", ["command"] = "fixture-command" }, ["enabled"] = false
                 } },
-                ["profiles"] = new JsonObject { ["fixture-notes"] = new JsonObject { ["kind"] = "codex", ["display_name"] = "Field Notes account" } }
+                ["profiles"] = new JsonObject { ["fixture-notes"] = new JsonObject
+                {
+                    ["kind"] = "codex", ["display_name"] = "Field Notes account",
+                    ["custom_models"] = new JsonArray("one", "two", "three", "four", "five", "six", "seven", "eight")
+                } }
             }.ToJsonString());
             using var app = UITest.Mount(() => new Machines(), new Size(1200, 1000));
             var workspace = app.Find<Workspace>();
@@ -64,6 +68,8 @@ public sealed class HarnessPagesTests
                 app.RunUntilIdle();
                 var small = app.FindByRole(SemanticRole.Menu, "Default permissions").BoundsInWindow;
                 Assert.IsTrue(small.X >= 8 && small.Right <= 382);
+                var dialog = app.FindByRole(SemanticRole.Dialog, "Codex").BoundsInWindow;
+                Assert.IsTrue(dialog.X >= 8 && dialog.Right <= 382 && dialog.Bottom <= 844);
                 Assert.IsTrue(app.FindAll<TextNode>().Any(node => node.Content?.Contains("read-only sandbox") == true &&
                     node.BoundsInWindow.Right <= small.Right && node.Bounds.Height > 16));
                 app.Window.Resize(new Size(1200, 800), 1);
@@ -82,6 +88,12 @@ public sealed class HarnessPagesTests
                 Wait("Advanced");
                 scope = app.Within(app.Host.OverlayRoots[^1]);
                 Assert.IsNotNull(scope.FindByLabel("Name"));
+                var input = (TextEditorNode)scope.FindByLabel("Model ID");
+                app.Fill(input, "notes/draft");
+                app.Click(scope.FindByRole(SemanticRole.Button, "3 more models"));
+                Wait("eight");
+                Assert.AreSame(input, scope.FindByLabel("Model ID"));
+                Assert.AreEqual("notes/draft", input.Text);
                 app.Click(scope.FindByRole(SemanticRole.Button, "Codex"));
                 Wait("Default permissions");
                 app.Click(app.Within(app.Host.OverlayRoots[^1]).FindByLabel("Sign in to another account"));
