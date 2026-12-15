@@ -33,8 +33,9 @@ internal static class HostSettings
         if (settings["github"]?["hosts"] is JsonObject legacy)
         {
             var hosts = settings["source_control"]!["hosts"]!.AsObject();
-            foreach (var (host, value) in legacy)
+            foreach (var (name, value) in legacy)
             {
+                string host = name.Trim().ToLowerInvariant();
                 if (value is not JsonObject fields || hosts.ContainsKey(host)) continue;
                 var account = (JsonObject)fields.DeepClone();
                 account["kind"] = "github";
@@ -50,6 +51,15 @@ internal static class HostSettings
             var profile = (settings["providers"]![provider] ??= new JsonObject()).AsObject();
             profile["binary_path"] ??= binary.DeepClone();
             settings.Remove(provider + "_binary");
+        }
+        if (settings["profiles"] is not JsonObject profiles || settings["providers"] is not JsonObject providers)
+            return settings;
+        foreach (var (_, entry) in profiles)
+        {
+            if (entry is not JsonObject profile || profile["kind"] is not JsonValue value ||
+                !value.TryGetValue<string>(out var kind) || providers[ProviderCapabilities.Key(kind)] is not JsonObject shared) continue;
+            foreach (string field in new[] { "binary_path", "launch_args" })
+                if (JsonNode.DeepEquals(profile[field], shared[field])) profile.Remove(field);
         }
         return settings;
     }

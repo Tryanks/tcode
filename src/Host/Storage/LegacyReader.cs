@@ -22,6 +22,10 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         var library = ProfilePaths.PrototypeFile(Root);
         var settings = Path.Combine(Root, "settings.json");
         host.Settings = HostSettings.Load(File.Exists(settings) ? ReadObject(settings) : null);
+        if (host.Settings["providers"]?["claude"] is JsonObject builtin) MigrateClaudeHome(builtin);
+        if (host.Settings["profiles"] is JsonObject profiles)
+            foreach (var (_, profile) in profiles)
+                if (profile is JsonObject card && (string?)card["kind"] == "claude_code") MigrateClaudeHome(card);
         if (!ProfileRelocation.HasData(Root) && library == null) return;
         progress?.Invoke(new() { ["state"] = "migrating", ["root"] = Root });
         Report("scanning", 0, 0);
@@ -36,6 +40,36 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         }
         if (library is not null) PrototypeReader.Import(host, library, cancel);
         Report("publishing", host.Sessions.Count, host.Sessions.Count);
+    }
+
+    private static void MigrateClaudeHome(JsonObject profile)
+    {
+        if ((string?)profile["home_path"] is not { Length: > 0 } home || !Path.IsPathFullyQualified(home)) return;
+        string config = Path.Combine(home, ".claude");
+        if (!Directory.Exists(config) || Path.Exists(Path.Combine(home, "projects"))) return;
+        string seed = Path.Combine(home, ".claude.json");
+        string target = Path.Combine(config, ".claude.json");
+        if (File.Exists(seed) && !File.Exists(target))
+        {
+            try
+            {
+                if (new DirectoryInfo(config).LinkTarget != null || new FileInfo(seed).LinkTarget != null) return;
+                string staging = $"{target}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.Copy(seed, staging);
+                    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    File.Move(staging, target);
+                }
+                finally { File.Delete(staging); }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Cannot migrate the Claude Code configuration: {error.Message}");
+                return;
+            }
+        }
+        profile["home_path"] = config;
     }
 
     private void Report(string phase, int done, int total, long bytes = 0, long length = 0)

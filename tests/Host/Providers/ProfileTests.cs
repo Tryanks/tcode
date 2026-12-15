@@ -146,6 +146,63 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    public async Task ImportRecognisesOldClaudeHomesAndKeepsExplicitOverridesWhenTheHarnessChanges()
+    {
+        string Home(string id)
+        {
+            var home = Path.Combine(root, id);
+            Directory.CreateDirectory(Path.Combine(home, ".claude"));
+            return home;
+        }
+
+        var old = Home("old-home");
+        var configured = Home("configured");
+        var other = Home("other");
+        Directory.CreateDirectory(Path.Combine(configured, "projects"));
+        const string flags = """{"hasCompletedOnboarding":true}""";
+        File.WriteAllText(Path.Combine(old, ".claude.json"), flags);
+        var settings = JsonNode.Parse("""
+            {
+              "claude_binary":"first",
+              "github":{"hosts":{" GitHub.COM ":{"enabled":true}}},
+              "providers":{"claude":{"launch_args":"--quiet","default_permission":"manual"}},
+              "profiles":{
+                "one":{"kind":"claude_code","binary_path":"first","launch_args":"--quiet","future":{"enabled":true}},
+                "two":{"kind":"claude_code","binary_path":"custom"},
+                "three":{"kind":"codex"}
+              }
+            }
+            """)!;
+        settings["providers"]!["claude"]!["home_path"] = old;
+        settings["profiles"]!["one"]!["home_path"] = old;
+        settings["profiles"]!["two"]!["home_path"] = configured;
+        settings["profiles"]!["three"]!["home_path"] = other;
+        string file = Path.Combine(root, "settings.json");
+        File.WriteAllText(file, settings.ToJsonString());
+        await using (var host = await ApplicationHost.OpenAsync(root))
+        {
+            await host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings", JsonNode.Parse("""
+                {"profile_id":"claude","patch":{"kind":"set_binary_path","value":"second"}}
+                """)!.AsObject());
+        }
+        await using var restored = await ApplicationHost.OpenAsync(root);
+        var profiles = ((IProviderCatalog)restored.Providers!).Catalog.Profiles;
+        HarnessProfile Find(string id) => profiles.Single(p => p.Id == id);
+        var first = Find("one");
+        Assert.AreEqual("second", first.Command(new(), root, false).Program);
+        Assert.AreEqual("manual", first.DefaultPermission);
+        Assert.AreEqual("custom", Find("two").Command(new(), root, false).Program);
+        Assert.AreEqual(Path.Combine(old, ".claude"), (string?)Find("claude").Settings["home_path"]);
+        Assert.AreEqual(Path.Combine(old, ".claude"), (string?)first.Settings["home_path"]);
+        Assert.AreEqual(configured, (string?)Find("two").Settings["home_path"]);
+        Assert.AreEqual(other, (string?)Find("three").Settings["home_path"]);
+        Assert.AreEqual(flags, File.ReadAllText(Path.Combine(old, ".claude", ".claude.json")));
+        Assert.IsTrue((bool?)first.Settings["future"]!["enabled"]);
+        Assert.AreEqual("github", (string?)restored.Settings["source_control"]!["hosts"]!["github.com"]!["kind"]);
+        Assert.AreEqual(settings.ToJsonString(), File.ReadAllText(file));
+    }
+
+    [TestMethod]
     public async Task LegacyAcpRowsAndAccountSecretsStayScopedAcrossChanges()
     {
         await using var host = new HostRuntime(root);
