@@ -4,6 +4,17 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Narrow windows and independent drawers
+
+The Linux desktop keeps the composer usable at 390 px. Widening the same window shows the plan for the first thread and a local Git diff for the second. At 1120 px Escape dismisses the right overlay and returns input there. The first conversation replays a Claude Code 2.1.346 run against a controlled endpoint. The second uses a sample itinerary and a temporary Git repository.
+
+| Light | Dark |
+| --- | --- |
+| [![Chat and an unsent edit at 390 px, light](additional/narrow-window-chat-light.png)](additional/narrow-window-chat-light.png) | [![Chat and an unsent edit at 390 px, dark](additional/narrow-window-chat-dark.png)](additional/narrow-window-chat-dark.png) |
+| [![Thread list above the same draft, light](additional/narrow-window-list-light.png)](additional/narrow-window-list-light.png) | [![Thread list above the same draft, dark](additional/narrow-window-list-dark.png)](additional/narrow-window-list-dark.png) |
+| [![Plan and local changes in two threads, light](additional/two-drawers-light.png)](additional/two-drawers-light.png) | [![Plan and local changes in two threads, dark](additional/two-drawers-dark.png)](additional/two-drawers-dark.png) |
+| [![Right composer after pressing Escape, light](additional/escape-drawer-light.png)](additional/escape-drawer-light.png) | [![Right composer after pressing Escape, dark](additional/escape-drawer-dark.png)](additional/escape-drawer-dark.png) |
+
 ## Claude Code tasks after a restart
 
 Fuju on Linux replaying a local Claude Code 2.1.346 session with scripted model responses. After the restart Claude starts the ferry reservation and removes the completed tide check. Both the plan card and the expanded panel show the one remaining task.

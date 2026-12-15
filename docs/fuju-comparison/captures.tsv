@@ -896,3 +896,11 @@ additional	claude-task-card-light	1510	960	additional/claude-task-card-light.png
 additional	claude-task-card-dark	1510	960	additional/claude-task-card-dark.png	9272e444c2f5d7534fb95d5cf1e94df82b8f014adfad87887164ef2a85311897
 additional	claude-task-panel-light	1510	960	additional/claude-task-panel-light.png	3d60afcad8272d12d87ba8e1e0b2f54fbabca6cb02a725c5c6f799dd9148a567
 additional	claude-task-panel-dark	1510	960	additional/claude-task-panel-dark.png	85a6457af102322ffe1940aac146777d8fc5acf43bed4c4d4de564706f412d47
+additional	narrow-window-chat-light	390	844	additional/narrow-window-chat-light.png	5fc02e14e583c802ae07e023b6ab31ec703e00d94d1eae36e27d9615d01e0d50
+additional	narrow-window-chat-dark	390	844	additional/narrow-window-chat-dark.png	95267f03d4c9d5b2c8754aff9fa05ff68e394fbaf8a603c96051ea8633d5add1
+additional	narrow-window-list-light	390	844	additional/narrow-window-list-light.png	2655eab5cd13559deb09fa8d95edb0a1167a217c4e1baa3adfb91dcb54cf2d21
+additional	narrow-window-list-dark	390	844	additional/narrow-window-list-dark.png	1f3787d2446ae9348d97b9f2b1d26b0985ce16396743b5d5364b433fca61f3ad
+additional	two-drawers-light	1920	940	additional/two-drawers-light.png	2b32b1ed85652d6370945e75aa837cb57dce25fecf0aa62fdc28ac90d62ed533
+additional	two-drawers-dark	1920	940	additional/two-drawers-dark.png	52662d9b1a84066562517a46948141463162695cb24cd85847477d04024d9722
+additional	escape-drawer-light	1120	844	additional/escape-drawer-light.png	343529067e4a7eaf1f2d14a2da46d7bd1315da9ec8b8cca0394dcc2ac00665cb
+additional	escape-drawer-dark	1120	844	additional/escape-drawer-dark.png	30623fcff0b9ac662b7f6ab21a127b80db2967f6487c9a665d395e960f10fb9c
