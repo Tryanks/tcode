@@ -97,3 +97,9 @@ With the mobile layout enabled, EditingAGoalSelectsOnlyTheOldObjective and Editi
 ## Questionnaire actions
 
 Fuju found two controls named “Submit custom answer” during a real Claude Code three-question request. One was the main composer and one belonged to the question. A multi-select question also had two “Next question” buttons, one for paging and one for confirming a selection. The two composer and confirmation actions now have distinct accessible names in all three languages. In a repeat run, a custom answer, two checked options plus an extra response, and a time reached the next Claude Code request after paging back and forward. A separate ACP form rejected platform 55, accepted 5 and skipped the optional notes. A Codex asynchronous question could be collapsed and reopened while a separate draft remained in the composer.
+
+## Proposed changes and the activity log
+
+When Claude Code asked to create seats.md, “View diff” opened the working tree and reported that the project was outside Git. No file existed yet. The diff now identifies a pending operation by both its session and its request. It reads that proposal without fetching the host file or sending line comments to the parent thread. A resolved proposal disappears and the panel reports that it is unavailable. A separate paired space could preview the change, but the owner-only decision controls were dimmed and ignored all three attempts to act. Rejecting on the owner side dismissed the other client's preview and left the file absent.
+
+An individual edit also had no target and could open a different turn. The mounted regression uses a one-line edit followed by the two-line turn summary for the same path. The journal creates a summary automatically, so I scoped the two “View diff” clicks to their respective cards. The first opened one line and the second opened both. Branch selection, a turn, an individual edit and a pending approval now have distinct scope keys.

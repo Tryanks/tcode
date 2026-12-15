@@ -4,6 +4,17 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Answering a request in a conversation
+
+Claude Code ran against a local model endpoint. The proposed edit is visible before any write. In a shared space the host owner can answer it while the paired reviewer can inspect the details.
+
+| Light | Dark |
+| --- | --- |
+| [![Return to a multi-select answer with custom text, light](additional/TravellerTrip-choices-light.png)](additional/TravellerTrip-choices-light.png) | [![Return to a multi-select answer with custom text, dark](additional/TravellerTrip-choices-dark.png)](additional/TravellerTrip-choices-dark.png) |
+| [![Inspect the proposed change before accepting or declining, light](additional/TravellerTrip-diff-light.png)](additional/TravellerTrip-diff-light.png) | [![Inspect the proposed change before accepting or declining, dark](additional/TravellerTrip-diff-dark.png)](additional/TravellerTrip-diff-dark.png) |
+| [![Restricted approval from the paired client, light](additional/SpaceReview-approval-light.png)](additional/SpaceReview-approval-light.png) | [![Restricted approval from the paired client, dark](additional/SpaceReview-approval-dark.png)](additional/SpaceReview-approval-dark.png) |
+| [![Send feedback on a plan, light](additional/NorthPlan-proposal-light.png)](additional/NorthPlan-proposal-light.png) | [![Send feedback on a plan, dark](additional/NorthPlan-proposal-dark.png)](additional/NorthPlan-proposal-dark.png) |
+
 ## Account-specific models and goal budgets
 
 On Linux, two pi homes served the same model ID. The favorites here belong to the Work account and to OpenCode over ACP. Codex followed the file and thread mentions against a local model endpoint and reported a two-token goal budget. Both layouts use the Fuju workspace.

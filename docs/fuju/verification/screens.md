@@ -325,3 +325,39 @@ In a paired Linux space I cancelled a 3 MiB file at the large transfer prompt an
 Implementation · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [AttachmentUpload.cs](../../../src/Tcode/AttachmentUpload.cs) · [AttachmentImage.cs](../../../src/Tcode/AttachmentImage.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [HostFiles.cs](../../../src/Host/SourceControl/HostFiles.cs) · [WorkspaceAccess.cs](../../../src/Host/SourceControl/WorkspaceAccess.cs)
 
 Checks · [AttachmentImageTests.cs](../../../tests/UI/AttachmentImageTests.cs) · [ClipboardAttachmentTests.cs](../../../tests/UI/ClipboardAttachmentTests.cs) · [AttachmentUploadTests.cs](../../../tests/UI/AttachmentUploadTests.cs) · [SpaceSessionTests.cs](../../../tests/Host/Remote/SpaceSessionTests.cs)
+
+### U28
+
+**Live exercise** · Approval details show command and directory, file reads or changes, tools and plans. Options and restrictions preserve request and option IDs, cancellation and space policy. Plan feedback accepts prose in the composer.
+
+On Debian Claude Code asked to create seats.md. With no Git repository the diff showed the proposed line before the write. Denying left the file absent and removed the preview. Repeated with a paired iroh space set to reviewed only. Tried Allow, Deny and Cancel from the guest. The owner still saw the exact request, and denying on the host dismissed it on the other screen. Typed plan feedback about Osaka appeared once in the next Claude request. An external ACP process offered only an always choice on a file read and received rail-r. Cancelling its next command returned cancelled for cancel-92.
+
+**Limits** · Claude Code ran with a local model. The ACP process was a controlled C# peer. The restricted guest had project access with owner-only approvals. A separate host test covers read-only devices and plan review. The light and dark captures show both roles.
+
+Implementation · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ConversationTimeline.cs](../../../src/Tcode/ConversationTimeline.cs) · [ToolsChangesPanel.cs](../../../src/Tcode/ToolsChangesPanel.cs) · [ToolsDiffSelection.cs](../../../src/Tcode/ToolsDiffSelection.cs) · [ClaudeRequests.cs](../../../src/Host/Providers/ClaudeRequests.cs) · [RemoteAccess.cs](../../../src/Host/Remote/RemoteAccess.cs)
+
+Checks · [DiffReviewTests.cs](../../../tests/UI/DiffReviewTests.cs) · [SpaceSessionTests.cs](../../../tests/Host/Remote/SpaceSessionTests.cs) · [AcpTests.cs](../../../tests/Host/Providers/AcpTests.cs) · [ClaudePlanTests.cs](../../../tests/Host/Providers/ClaudePlanTests.cs)
+
+### U29
+
+**Live exercise** · Questions distinguish asynchronous and blocking prompts, collapse and multi-select. Answer assembly handles single, multiple and typed answers. Optional replies may be empty.
+
+In a three-part Claude Code form I typed Neither, chose Westbound, selected Wi-Fi and lunch, toggled luggage on and off, added bike space and paged back. The next CLI request had Westbound, Wi-Fi, Lunch, Bike space and Noon 12:10 with no luggage. The external ACP form rejected 55, accepted platform 5 as a number and omitted blank optional notes. In Codex I collapsed and reopened the asynchronous request, answered West and kept the next draft. The reply contained request_user_input_async, call_rail1 and index 0.
+
+**Limits** · Real Codex and Claude Code executables used local responses. The ACP form used a separate controlled process.
+
+Implementation · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ConversationPrimaryAction.cs](../../../src/Tcode/ConversationPrimaryAction.cs) · [Questionnaire.cs](../../../src/Tcode/Questionnaire.cs) · [ClaudeRequests.cs](../../../src/Host/Providers/ClaudeRequests.cs) · [AcpEvents.cs](../../../src/Host/Providers/AcpEvents.cs)
+
+Checks · [QuestionnaireTests.cs](../../../tests/UI/QuestionnaireTests.cs) · [AcpFormTests.cs](../../../tests/Host/Providers/AcpFormTests.cs)
+
+### U30
+
+**Controlled case** · Dictation uses the device recognizer, including iOS, macOS and Windows. Revisions replace tentative words, preserve edits and wait for final speech before submit.
+
+Mounted the Linux composer in en, ja and zh-CN. Supplied denied, ready, partial, final and finished recognition events to its voice controller. The denial notice used each locale. Editing inside a tentative word stopped replacement. Typing before it shifted the range. Pressing Send waited for final recognition. I read the decoded message delivered through Claude Code and found the final phrase in each language with no tentative text.
+
+**Limits** · The recognizer and permission events were supplied by a driver. Linux has no native mic button. No physical Windows, macOS or iOS microphone, OS permission flow or acoustic accuracy check.
+
+Implementation · [ConversationDictation.cs](../../../src/Tcode/ConversationDictation.cs) · [ConnectionDictation.cs](../../../src/Tcode/ConnectionDictation.cs) · [AppleDictation.cs](../../../src/Tcode/AppleDictation.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs)
+
+Checks · [DictationTests.cs](../../../tests/UI/DictationTests.cs)
