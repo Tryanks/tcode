@@ -939,7 +939,10 @@ providers:
       remove_marketplace_failed: "マーケットプレイス %{name} を削除できませんでした"
       cancel: "キャンセル"
       cancelled: "%{name} の変更を中止しました"
-    harness_summary: "%{accounts} アカウント · %{plugins} プラグイン"
+    account_count_one: "%{count} アカウント"
+    account_count_many: "%{count} アカウント"
+    plugin_count_one: "%{count} プラグイン"
+    plugin_count_many: "%{count} プラグイン"
     other_harnesses: "その他のハーネス"
     unmanaged:
       editor_only: "%{name} のプラグインはエディターからのみインストールできます。"

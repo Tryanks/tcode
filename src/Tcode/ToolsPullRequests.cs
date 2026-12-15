@@ -168,6 +168,16 @@ public sealed partial class Workspace
         }
     }
 
+    private void RefreshReview(JsonNode key)
+    {
+        var generation = prGeneration;
+        window.Post(() =>
+        {
+            if (generation == prGeneration && JsonNode.DeepEquals(key, selectedPrKey) && !Unmounted.IsCancellationRequested)
+                _ = ReadPullRequest(key, true);
+        });
+    }
+
     private Node PrDetails(JsonNode key)
     {
         var link = ToolItems(SessionMeta?["pull_requests"]).FirstOrDefault(item => JsonNode.DeepEquals(item["key"], key));
@@ -178,7 +188,7 @@ public sealed partial class Workspace
         var primary = PrPrimary(key, link, snapshot);
         var bar = Row(back, Spacer().Grow());
         if (!compact && primary != null) bar.Add(primary);
-        bar.Add(Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => window.Post(() => _ = ReadPullRequest(key, true)), 14));
+        bar.Add(Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"), () => RefreshReview(key), 14));
         if (link?["url"] is { } url) bar.Add(Design.IconButton("external-link", L("pull_requests.media.open_in_browser"), () => _ = OpenExternal(url.ToString()), 14));
         if (link != null) bar.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()), () => { }, 14)
             .MenuFlyout(PrLinkMenu(link, key)));
@@ -279,7 +289,7 @@ public sealed partial class Workspace
         if (Design.Compact)
         {
             Node refresh = Design.IconButton("refresh-cw", L("pull_requests.detail.refresh_unloaded"),
-                () => window.Post(() => _ = ReadPullRequest(key, true)), 16);
+                () => RefreshReview(key), 16);
             var actions = new List<Node> { refresh };
             if (link != null)
                 actions.Add(Design.IconButton("ellipsis", L("pull_requests.actions_for").Replace("%{number}", key["number"]?.ToString()),

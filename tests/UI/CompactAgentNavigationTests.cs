@@ -61,6 +61,30 @@ public sealed class CompactAgentNavigationTests
         app.FindAll<ListNode<ConversationPresentation.Row, string>>().FirstOrDefault(l => l.TestIdentifier == "conversation-timeline");
 
     [TestMethod]
+    public void PanelsRevealTheActiveTabWhenAToolIsOpenedAndRefreshed()
+    {
+        using var family = Family();
+        var app = family.App;
+        foreach (int width in new[] { 390, 320 })
+        {
+            app.Window.Resize(new Size(width, 844), 1);
+            foreach (var panel in new[] { "pull_requests", "diff", "agents" })
+            {
+                family.Shell.OpenTool(panel);
+                void CheckTab()
+                {
+                    app.RunUntilIdle();
+                    var tab = app.FindByTestId("compact-panel-" + panel).BoundsInWindow;
+                    Assert.IsTrue(tab.Width > 0 && tab.X >= 15 && tab.Right <= width - 15, $"{panel}: {tab} in {width}");
+                }
+                CheckTab();
+                family.Shell.PullRequestVersion++;
+                CheckTab();
+            }
+        }
+    }
+
+    [TestMethod]
     public void NestedAgentEdgeSwipeAndBackButtonRestoreTheLeadsReadingPosition()
     {
         using var family = Family();

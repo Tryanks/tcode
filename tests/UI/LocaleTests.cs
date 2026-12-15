@@ -7,6 +7,14 @@ namespace Tcode.Tests;
 public sealed class LocaleTests
 {
     [TestMethod]
+    [DataRow("en", 1, 0, "1 account · 0 plugins")]
+    [DataRow("en", 2, 1, "2 accounts · 1 plugin")]
+    [DataRow("zh-CN", 1, 1, "1 个账号 · 1 个插件")]
+    [DataRow("ja", 2, 1, "2 アカウント · 1 プラグイン")]
+    public void PluginSummaryCountsAccountsAndInstallationsIndependently(string language, int accounts, int plugins, string text)
+        => Assert.AreEqual(text, new Locale(language).PluginSummary(accounts, plugins));
+
+    [TestMethod]
     [DataRow("zh-CN", "请求批准", "完全访问", "推理强度")]
     [DataRow("ja", "承認を求める", "フルアクセス", "推論")]
     public void OfficialHarnessAndPermissionLabelsTranslateWithoutChangingCustomNames(

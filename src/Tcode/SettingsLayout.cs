@@ -221,7 +221,7 @@ public sealed partial class Workspace
     private Node SettingRow(string key, Node control, Node? reset = null, bool inlineControl = false)
     {
         var caption = Design.WrappedLabel(L(key)).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20).FontWeight(400).Color(Design.Ink);
-        Node title = reset == null ? caption : Row(caption, reset).AlignItems(Align.Center).Gap(4);
+        Node title = reset == null ? caption : Row(caption.Grow(), reset).AlignItems(Align.Center).Gap(4);
         var labels = Column(title).AlignItems(Align.Stretch).Gap(2);
         var descKey = key == "settings.reset_all" ? "settings.restore_description" : key.EndsWith(".title", StringComparison.Ordinal) ? key[..^5] + "description" : key + "_description";
         if (L(descKey) != descKey) labels.Add(SettingsDetailText(L(descKey)));

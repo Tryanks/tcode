@@ -45,6 +45,13 @@ internal sealed class Locale
     internal IReadOnlyDictionary<string, string> Strings { get; }
     internal string Get(string key) => Strings.GetValueOrDefault(key) ?? English.Value.GetValueOrDefault(key, key);
 
+    internal string PluginSummary(int accounts, int plugins)
+    {
+        string Count(string noun, int count) => Get("providers.plugins." + noun + (count == 1 ? "_one" : "_many"))
+            .Replace("%{count}", count.ToString(CultureInfo.CurrentCulture));
+        return Count("account_count", accounts) + " · " + Count("plugin_count", plugins);
+    }
+
     internal string FromEnglish(string key, string source)
     {
         if (source.Length == 0) return source;

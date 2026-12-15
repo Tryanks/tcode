@@ -61,8 +61,7 @@ public sealed partial class Workspace
             var accounts = PluginProfiles(kind).ToArray();
             if (accounts.Length == 0) continue;
             string name = ProviderTitle(kind);
-            string summary = L("providers.plugins.harness_summary")
-                .Replace("%{accounts}", accounts.Length.ToString()).Replace("%{plugins}", InstalledUserPlugins(accounts).ToString());
+            string summary = locale.PluginSummary(accounts.Length, InstalledUserPlugins(accounts));
             if (!links.Children.IsEmpty) links.Add(SettingsDivider());
             links.Add(Row(PluginOverviewText(name, summary).Grow(), Design.Icon("chevron-right", 16).Foreground(Design.Muted))
                 .AlignItems(Align.Center).Padding(16, 8).MinHeight(60).Gap(8)

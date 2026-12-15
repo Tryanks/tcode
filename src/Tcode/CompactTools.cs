@@ -32,12 +32,14 @@ public sealed partial class Workspace
             return PrDetails(key).Background(DesignWindow.CompactPageSurface).Grow();
 
         var track = Row().AlignItems(Align.Center).Gap(0).Padding(2).CornerRadius(9).Background(Design.Secondary);
+        Node? active = null;
         void Tab(ToolPage page, string mode, string label)
         {
             var segment = Row(Text(L(label)).FontSize(16).MaxLines(1))
                 .Justify(Justify.Center).AlignItems(Align.Center).Padding(16, 0).Height(44)
-                .CornerRadius(7).Clickable(() => { if (selected != page) OpenTool(mode); }).AccessibleName(L(label));
-            if (selected == page) segment.Background(Design.Paper);
+                .CornerRadius(7).Clickable(() => { if (selected != page) OpenTool(mode); }).AccessibleName(L(label))
+                .TestId("compact-panel-" + mode);
+            if (selected == page) active = segment.Background(Design.Paper);
             track.Add(segment);
         }
         if (ToolAllowed("terminals")) Tab(ToolPage.Terminal, "terminal", "terminal.title");
@@ -48,8 +50,10 @@ public sealed partial class Workspace
         Tab(ToolPage.PullRequests, "pull_requests", "pull_requests.title");
         if (PreviewEnabled && ToolAllowed("preview")) Tab(ToolPage.Preview, "preview", "preview.title");
 
+        var tabs = ScrollView(track, ScrollAxes.Horizontal).Height(48);
+        if (active != null) tabs.ScrollIntoView(active);
         var page = Column(CompactToolHeader(L("chat.panels"), L("mobile.thread"), () => SetToolScreen("chat")),
-            Column(ScrollView(track, ScrollAxes.Horizontal).Height(48)).Padding(16, 8).AlignItems(Align.Stretch)).AlignItems(Align.Stretch).Grow();
+            Column(tabs).Padding(16, 8).AlignItems(Align.Stretch)).AlignItems(Align.Stretch).Grow();
         if (!ViewOnly && SessionStatus is { } status && status["git_branch"] != null)
             page.Add(Column(CheckoutFooter(panelsHead: true)).Padding(8, 0, 8, 8).AlignItems(Align.Stretch));
 

@@ -932,7 +932,10 @@ providers:
       remove_marketplace_failed: "无法移除插件市场 %{name}"
       cancel: "取消"
       cancelled: "已停止对 %{name} 的更改"
-    harness_summary: "%{accounts} 个账号 · %{plugins} 个插件"
+    account_count_one: "%{count} 个账号"
+    account_count_many: "%{count} 个账号"
+    plugin_count_one: "%{count} 个插件"
+    plugin_count_many: "%{count} 个插件"
     other_harnesses: "其他 Harness"
     unmanaged:
       editor_only: "%{name} 插件只能在它的编辑器中安装。"

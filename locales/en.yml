@@ -939,7 +939,10 @@ providers:
       remove_marketplace_failed: "Could not remove marketplace %{name}"
       cancel: "Cancel"
       cancelled: "Stopped the change to %{name}"
-    harness_summary: "%{accounts} accounts · %{plugins} plugins"
+    account_count_one: "%{count} account"
+    account_count_many: "%{count} accounts"
+    plugin_count_one: "%{count} plugin"
+    plugin_count_many: "%{count} plugins"
     other_harnesses: "Other Harnesses"
     unmanaged:
       editor_only: "%{name} plugins can only be installed from its editor."
