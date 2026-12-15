@@ -91,6 +91,23 @@ public sealed class WaylandPreviewTests
             var ready = await page.WaitFor(new() { ["selector"] = "button", ["text"] = "Preview" },
                 current => current == address, () => view.Failure, token);
             Assert.IsTrue((bool?)ready["matched"], ready.ToJsonString());
+            await ExpectVisibility("visible");
+            view.SetVisible(false);
+            await ExpectVisibility("hidden");
+            view.SetVisible(true);
+            await ExpectVisibility("visible");
+
+            async Task ExpectVisibility(string state)
+            {
+                var started = TimeProvider.System.GetTimestamp();
+                while (TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+                {
+                    if ((string?)await view.Script("return document.visibilityState", false) == state) return;
+                    await Task.Delay(25, token);
+                }
+                Assert.AreEqual(state, (string?)await view.Script("return document.visibilityState", false));
+            }
+
             var fullscreen = await view.Script("return document.fullscreenEnabled || document.webkitFullscreenEnabled || false", false);
             Assert.AreEqual(false, (bool?)fullscreen);
             var outline = (string)(await page.Invoke("snapshot", new(), token))["outline"]!;

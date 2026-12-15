@@ -8,8 +8,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    // WebKit hands the compositor its frames. The native Fuju WebView node
-    // receives focus, input, gestures, IME, clipping and layout like any pane.
     internal sealed class WaylandPreview : LinuxWebKit, IPreviewSurface
     {
         private readonly Signal<Size> size = new(new Size(1, 1));
@@ -41,7 +39,12 @@ public sealed partial class Workspace
             ? handle : throw new InvalidOperationException("The WPE page is unavailable.");
 
         public void Move(Rect rect, float scale, float windowHeight) => size.Value = new Size(rect.Width, rect.Height);
-        public void SetVisible(bool visible) => shown.Value = visible;
+        public void SetVisible(bool visible)
+        {
+            shown.Value = visible;
+            page.Instance?.SetVisible(visible);
+        }
+
         public void Navigate(string address) => page.Navigate(address);
         public string? Address => page.Uri?.AbsoluteUri;
         public void Back() => page.GoBack();
