@@ -41,6 +41,7 @@ public sealed class MobileLifecycleTests
             CollectionAssert.AreEqual(new[] { 1, 1 }, sessions);
             foreach (var w in views)
             {
+                Assert.AreEqual("LAN · Connected", w.MachineStatus);
                 w.UpdateVisibility(AppState.Inactive);
                 Assert.IsTrue(w.Online);
                 w.UpdateVisibility(AppState.Background);
@@ -78,6 +79,7 @@ public sealed class MobileLifecycleTests
                 app.RunUntil(() => app.FindAllContainingText(message).Count > 0, Limit);
                 Assert.AreEqual(1, app.FindAllContainingText(message).Count);
                 Assert.AreEqual(2, Volatile.Read(ref sessions[i]));
+                Assert.AreEqual("LAN · Connected", views[i].MachineStatus);
                 Assert.AreEqual(1, Volatile.Read(ref writes[i]));
                 Assert.IsFalse(views[i].GroupThreads("Pending " + (1 - i)).Any());
             }

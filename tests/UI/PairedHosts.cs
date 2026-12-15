@@ -43,7 +43,7 @@ internal static class PairedHosts
             Advertise: false, Name: name, Traverse: []));
     }
 
-    private static async Task<string> Pair(HostRuntime host)
+    internal static async Task<string> Pair(HostRuntime host)
     {
         var answer = await host.InvokeAsync(HostPeer.Local, "query", "hosting",
             new JsonObject { ["action"] = Wire.Tag("new_invitation") });

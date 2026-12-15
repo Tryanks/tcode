@@ -413,9 +413,12 @@ public sealed partial class Machines : Component
 
     private Node MachineRow(string id, string? group)
     {
-        Node DesktopRow() => MachineButton("monitor", HostName(id), () => ShowHost(id));
+        var active = id.Length > 0 ? workspaces.GetValueOrDefault(id) : null;
+        Node DesktopRow() => MachineButton("monitor", HostName(id), () => ShowHost(id), active?.MachineStatus);
         if (id.Length == 0) return Design.Compact ? CompactMachineRow(id, []) : DesktopRow();
         var entries = new List<MachineAction>();
+        if (active?.NeedsPairing == true)
+            entries.Add(new MachineAction(locale.Get("hosts.pair_again"), OpenPair));
         bool hidden = hiddenMembers.Contains(id);
         if (group != null && LookupHost(id) is { } machine)
         {
@@ -527,7 +530,6 @@ public sealed partial class Machines : Component
 
     private async Task OpenPairedHost(string id, CancellationToken lifetime)
     {
-        // The form that submitted the invitation may be replaced while the host responds.
         await ReadMachines().ConfigureAwait(false);
         if (lifetime.IsCancellationRequested) return;
         window.Post(() =>
@@ -535,6 +537,7 @@ public sealed partial class Machines : Component
             if (lifetime.IsCancellationRequested) return;
             Invitation = Address = Failure = "";
             PairBusy = PairNeedsAddress = PairPage = false;
+            workspaces.GetValueOrDefault(id)?.PairedAgain();
             if (LookupHost(id) is { } host && host["space_id"] == null && (string?)host["group_id"] is { } group)
                 ShowGroup(group, id);
             else ShowHost(id);
@@ -585,10 +588,21 @@ public sealed partial class Machines : Component
 
     [State] private partial bool PairPage { get; set; }
 
-    private static Node MachineButton(string icon, string label, Action select) =>
-        Row(Design.Icon(icon), Text(label).FontSize(16).FontWeight(500).Grow(), Design.Icon("chevron-right", 14))
+    private static Node MachineButton(string icon, string label, Action select, string? status = null)
+    {
+        var title = Column(Text(label).FontSize(16).FontWeight(500).MaxLines(1)).AlignItems(Align.Stretch).Gap(2).Grow();
+        if (status != null) title.Add(Text(status).FontSize(12).Color(Design.Muted).Wrap());
+        return Row(Design.Icon(icon), title, Design.Icon("chevron-right", 14))
             .AlignItems(Align.Center).Gap(12).MinHeight(44).Padding(12, 8, 12, 8).Foreground(Design.Ink)
             .CornerRadius(10).Hover(style => style.Background(Design.Hover)).Clickable(select).AccessibleName(label);
+    }
+
+    private void OpenPair()
+    {
+        Failure = Address = Invitation = "";
+        PairNeedsAddress = false;
+        PairPage = true;
+    }
 
     private Node MachineSection(string key, Node body) => Design.Compact
         ? Column(Workspace.SettingsCaption(locale.Get(key)), Workspace.SettingsCard(body)).AlignItems(Align.Stretch)
@@ -639,7 +653,6 @@ public sealed partial class Machines : Component
         if (!OperatingSystem.IsBrowser())
         {
             content.Add(Dynamic(MachineRows));
-            void OpenPair() { Failure = Address = Invitation = ""; PairNeedsAddress = false; PairPage = true; }
             string paste = locale.Get("hosts.pair.paste");
             content.Add(MachineSection("hosts.pair.title", Design.Compact ?
                 CompactMachineEntry(paste, OpenPair, Design.Icon("chevron-right", 16).Foreground(Design.Muted)) :

@@ -40,6 +40,7 @@ public sealed partial class Machines
         if ((string?)host?["space_name"] is { Length: > 0 } space)
             descriptions.Add(locale.Get("member.space").Replace("%{space}", space));
         if (hiddenMembers.Contains(id)) descriptions.Add(locale.Get("hosts.hidden_in_group"));
+        if (id.Length > 0 && workspaces.TryGetValue(id, out var active)) descriptions.Add(active.MachineStatus);
         var tail = Row().AlignItems(Align.Center).Gap(8);
         if (open.Contains(id)) tail.Add(Design.Icon("check", 16).Foreground(Design.Muted));
         if (entries.Length > 0)

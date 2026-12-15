@@ -56,9 +56,8 @@ internal sealed partial class Connection
             }
             receive = remote.Input;
             send = remote.Output;
-            var route = Route(remote.Path);
-            Volatile.Write(ref transportPath, route);
-            MobileDiagnostics.Record(route switch
+            UpdateRoute(remote.Path);
+            MobileDiagnostics.Record(Path switch
             {
                 "lan" => "route-lan", "direct" => "route-tunnel", _ => "route-relay"
             });
@@ -78,8 +77,19 @@ internal sealed partial class Connection
 #endif
     }
 
-    private static string Route(JsonObject path) => (bool?)path["lan"] == true ? "lan"
-        : (bool?)path["direct"] == true ? "direct" : (string?)path["relay"] ?? "relay";
+    private MachineRoute? currentRoute;
+
+    private void UpdateRoute(JsonObject path)
+    {
+        var route = MachineRoute.From(path);
+        Volatile.Write(ref transportPath, route.Kind switch
+        {
+            "lan" => "lan", "tunnel" => "direct", _ => (string?)path["relay"] ?? "relay"
+        });
+        if (currentRoute == route) return;
+        currentRoute = route;
+        RouteChanged?.Invoke(this, route);
+    }
 
     private async Task HeartbeatAsync(CancellationToken cancel)
     {
@@ -89,7 +99,7 @@ internal sealed partial class Connection
             while (await tick.WaitForNextTickAsync(cancel).ConfigureAwait(false))
             {
                 await ProbeAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-                if (remote != null) Volatile.Write(ref transportPath, Route(remote.Path));
+                if (remote != null) UpdateRoute(remote.Path);
             }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }

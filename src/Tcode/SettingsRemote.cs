@@ -70,17 +70,7 @@ public sealed partial class Workspace
                     rows.Add(InvitationRow(link.ToString(), L("hosts.invite.description")));
             }
             rows.Add(Text(L("remote.devices.section")));
-            foreach (var device in Entries(Hosting["devices"]))
-            {
-                string id = device["id"]!.ToString();
-                string name = device["name"]?.ToString() ?? id;
-                rows.Add(Row(Text(name).Grow(), Button(L("remote.devices.revoke"), async ct =>
-                {
-                    if (await Dialog.Show(L("remote.devices.revoke_title").Replace("%{name}", name),
-                        L("remote.devices.revoke_description"), L("remote.devices.revoke"), close: L("settings.cancel")) ==
-                        ContentDialogResult.Primary) await ChangeHosting("revoke_device", id);
-                })).Gap(8));
-            }
+            rows.AddRange(PairedDevices(Hosting));
             return rows;
         })
     );
@@ -274,9 +264,7 @@ public sealed partial class Workspace
             var others = Entries(Hosting?["spaces"]).Where(other => Field(other, "id") != id).Select(other =>
                 MenuFlyoutItem(Field(other, "name"), () => _ = ChangeHosting("move_member", new JsonObject
                     { ["device_id"] = device, ["space_id"] = Field(other, "id") }, "spaces"))).ToArray();
-            var path = member["path"];
-            string kind = path == null ? "offline" : (bool?)path["direct"] == true ? ((bool?)path["lan"] == true ? "lan" : "tunnel") : "relay";
-            row.Add(SettingsDetailText(L("remote.path." + kind)));
+            row.Add(SettingsDetailText(MachineRoute.From(member["path"]).Label(locale)));
             if (others.Length > 0) row.Add(DropDownButton(L("spaces.members.move"), others));
             row.Add(HostingActionButton("spaces.members.remove", async () =>
             {

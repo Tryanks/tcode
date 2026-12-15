@@ -95,7 +95,7 @@ internal static class SidebarChrome
         });
     }
 
-    internal static Node Machine(string label, string name, Action choose, bool? online)
+    internal static Node Machine(string label, string name, Action choose, bool? online, string? status = null)
     {
         var line = Row().Height(32).Padding(12, 0, 12, 0).Gap(8).AlignItems(Align.Center).Grow();
         if (online.HasValue) line.Add(Spacer().Width(8).Height(8).CornerRadius(4)
@@ -104,7 +104,7 @@ internal static class SidebarChrome
         line.Add(Design.Icon("chevron-right", 14).Foreground(Design.Muted));
         return Column(line
             .CornerRadius(7).Hover(s => s.Background(Design.Hover)).Clickable(choose)
-            .Role(SemanticRole.Button).AccessibleName(label).ToolTip(name)).Padding(8, 0, 8, 4);
+            .Role(SemanticRole.Button).AccessibleName(label).ToolTip(status == null ? name : $"{name} · {status}")).Padding(8, 0, 8, 4);
     }
 
     internal static Node Section(string name, params Node[] controls)

@@ -22,6 +22,12 @@ public sealed partial class Workspace
             section.Add(SettingGroup("remote.invite.title",
                 new BrowserInvitation(this, (string?)host["invite"], (string?)host["group"]?["name"], Common.HostingReceivedAt.AddSeconds(expires))));
         }
+        section.Add(SettingGroup("remote.devices.section", PairedDevices(host)));
+        return section;
+    });
+
+    private Node[] PairedDevices(JsonNode host)
+    {
         var devices = new List<Node>();
         foreach (var device in Entries(host["devices"]))
         {
@@ -37,15 +43,7 @@ public sealed partial class Workspace
                     .AlignItems(Align.Center).Gap(4).Padding(8, 1).MaxWidth(160)
                     .Background(Design.MutedSurface).CornerRadius(10).Clip());
             var info = device["path"];
-            string path = info == null ? "offline" : (bool?)info["direct"] == true
-                ? ((bool?)info["lan"] == true ? "lan" : "tunnel") : "relay";
-            string pathLabel = L("remote.path." + path);
-            if (path == "relay" && Uri.TryCreate(Field(info, "relay"), UriKind.Absolute, out var relay) && relay.Host.Length > 0)
-            {
-                const string suffix = ".relay.n0.iroh.link";
-                string region = relay.Host.EndsWith(suffix, StringComparison.Ordinal) ? relay.Host[..^suffix.Length] : relay.Host;
-                pathLabel = L("remote.path.relay_region").Replace("%{region}", region);
-            }
+            string pathLabel = MachineRoute.From(info).Label(locale);
             var group = (string?)host["group"]?["name"];
             bool groupDevice = group != null && (string?)device["access"]?["type"] == "full" &&
                 id.Length == 64 && id.All(char.IsAsciiHexDigit);
@@ -64,9 +62,8 @@ public sealed partial class Workspace
             devices.Add(row.Padding(12, 10).MinHeight(44));
         }
         if (devices.Count == 0) devices.Add(SettingsDetailText(L("remote.devices.empty")).Padding(12));
-        section.Add(SettingGroup("remote.devices.section", devices.ToArray()));
-        return section;
-    });
+        return devices.ToArray();
+    }
 
     private sealed class BrowserInvitationLayout : Layout
     {

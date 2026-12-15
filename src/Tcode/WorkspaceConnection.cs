@@ -22,7 +22,14 @@ public sealed partial class Workspace
     {
         if (parked || Unmounted.IsCancellationRequested) return;
         var old = connection;
-        var current = new Connection(delivery);
+        var current = new Connection(delivery)
+        {
+            RouteChanged = (source, route) => window.Post(() =>
+            {
+                if (Current(source)) ActiveRoute = route;
+            })
+        };
+        ActiveRoute = null;
 #if !IOS && !ANDROID && !TCODE_BROWSER
         if (IsLocalHost)
         {
@@ -80,7 +87,7 @@ public sealed partial class Workspace
         catch (Exception error)
         {
             MobileDiagnostics.Record("disconnected", error);
-            window.Post(() => Disconnected(current, error.Message));
+            window.Post(() => Disconnected(current, error.Message, error is TimeoutException));
         }
     }
 
@@ -88,17 +95,23 @@ public sealed partial class Workspace
     {
         if (!Current(current)) return;
         Online = online;
+        if (online) MachineFailure = null;
         var reconnecting = L("remote.state.reconnecting");
         if (!online && Error.Length == 0) Error = reconnecting;
         else if (online && Error == reconnecting) Error = "";
     }
 
-    private void Disconnected(Connection current, string error)
+    private void Disconnected(Connection current, string error, bool timedOut = false)
     {
         if (!Current(current)) return;
         Online = false;
         ClearRuntimeCards();
-        Error = error;
+        if (HostId.Length > 0 && !OperatingSystem.IsBrowser())
+        {
+            MachineFailure = timedOut ? "timeout" : MachineConnection.Failure(error);
+            Error = L("remote.failure." + MachineFailure);
+        }
+        else Error = error;
         if (reconnectScheduled || !current.CanRetry || IsLocalHost) return;
         reconnectScheduled = true;
         if (connectedAt != 0 && Stopwatch.GetElapsedTime(connectedAt) >= TimeSpan.FromSeconds(30)) failures = 0;

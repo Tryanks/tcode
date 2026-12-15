@@ -24,6 +24,7 @@ internal sealed partial class Connection : IAsyncDisposable
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? transportPath;
     internal string? Path => Volatile.Read(ref transportPath);
+    internal Action<Connection, MachineRoute>? RouteChanged { get; init; }
     private bool available = !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
     internal bool Available => Volatile.Read(ref available);
     internal bool Closed => lifetime.IsCancellationRequested;

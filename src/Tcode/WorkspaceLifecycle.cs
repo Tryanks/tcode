@@ -29,8 +29,9 @@ public sealed partial class Workspace
             MobileDiagnostics.Record("parked");
             if (connection != null) _ = connection.DisposeAsync();
         }
-        else if (connection?.CanRetry != false)
+        else if (pairedWhileParked || connection?.CanRetry != false)
         {
+            pairedWhileParked = false;
             if (connection != null) MobileDiagnostics.Record("resuming");
             failures = 0;
             _ = Connect();

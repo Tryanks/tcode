@@ -257,7 +257,8 @@ public sealed partial class Workspace
         {
             _ = Revision;
             return SidebarChrome.Machine(L("hosts.title"), HostLabel?.Invoke() ??
-                (IsLocalHost ? L("hosts.this_computer") : (string?)Hosting?["name"] ?? L("hosts.title")), showMachines, Online);
+                (IsLocalHost ? L("hosts.this_computer") : (string?)Hosting?["name"] ?? L("hosts.title")), showMachines, Online,
+                HostId.Length > 0 ? MachineStatus : null);
         }));
         content.Add(Dynamic(SidebarHeader));
         content.Add(Column(
