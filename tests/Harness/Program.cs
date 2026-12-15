@@ -26,9 +26,31 @@ if (args is ["plugin", "install", "digest@field-notes"])
 if (args.FirstOrDefault() == "serve") { await Serve(); return; }
 
 JsonObject? held = null;
+int turn = 0;
 while (await Console.In.ReadLineAsync() is { } line)
 {
     var input = JsonNode.Parse(line)!.AsObject();
+    if ((string?)input["type"] == "user")
+    {
+        Write(new { type = "control_request", request_id = "outline", request = new
+        {
+            subtype = "can_use_tool", tool_name = "ExitPlanMode", tool_use_id = "write",
+            input = new { plan = "Add a table of contents" }
+        } });
+        continue;
+    }
+    if ((string?)input["type"] == "control_response" && (string?)input["response"]?["request_id"] == "outline")
+    {
+        File.AppendAllText("approval.log", (string?)input["response"]?["response"]?["behavior"] + "\n");
+        Write(new { type = "result", subtype = "success", is_error = false, result = "Done" });
+        continue;
+    }
+    if (input["id"]?.ToString() == "shared-approval" && input["result"] is { } decision)
+    {
+        File.AppendAllText("approval.log", (string?)decision["decision"] + "\n");
+        Write(new { method = "turn/completed", @params = new { turn = new { id = $"turn{turn}", status = "completed" } } });
+        continue;
+    }
     bool claude = (string?)input["type"] == "control_request";
     var id = input[claude ? "request_id" : "id"];
     if (id == null) continue;
@@ -46,7 +68,13 @@ while (await Console.In.ReadLineAsync() is { } line)
     string? text = question == "empty" ? "  " : question == null ? null : $"Answered **{question}**";
     object response = method switch
     {
-        "thread/start" or "thread/resume" => new { thread = new { id = "native", historyMode = "paginated" }, model = "local" },
+        "thread/start" or "thread/resume" => new
+        {
+            thread = new { id = "native", historyMode = "paginated" }, model = "local",
+            sandbox = new { type = "workspaceWrite" }, approvalPolicy = "on-request",
+            approvalsReviewer = (string?)fields?["approvalsReviewer"] ?? "user"
+        },
+        "turn/start" => new { turn = new { id = $"turn{++turn}" } },
         "thread/turns/list" when (string?)fields?["threadId"] == "native" && (int?)fields?["limit"] == 1 &&
             (string?)fields?["itemsView"] == "notLoaded" && (string?)fields?["sortDirection"] == "desc"
             => new { data = new[] { new { id = "latest" } } },
@@ -88,6 +116,15 @@ while (await Console.In.ReadLineAsync() is { } line)
         continue;
     }
     Write(reply);
+    if (method == "turn/start" && fields?["input"]?[0]?["text"] is { } message)
+    {
+        File.AppendAllText("turns.log", message + "\n");
+        if (message.ToString() == "Check the notebook")
+            Write(new { id = "shared-approval", method = "item/commandExecution/requestApproval",
+                @params = new { threadId = "native", turnId = $"turn{turn}", itemId = "tool", command = "echo notes" } });
+    }
+    if (method == "turn/interrupt")
+        Write(new { method = "turn/completed", @params = new { turn = new { id = $"turn{turn}", status = "interrupted" } } });
     if (question == "second" && held != null) { Write(held); held = null; }
 }
 

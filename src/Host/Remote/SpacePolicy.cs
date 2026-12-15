@@ -99,12 +99,14 @@ internal static class SpacePolicy
         if ((string?)meta["provider"] is not string provider) return false;
         if (!Model(host, policy, provider, (string?)meta["profile_id"], (string?)meta["model"], (string?)meta["acp_agent_id"])
             || !Permission(policy, provider, meta["option_selections"] as JsonArray)) return false;
-        if (session.Status["provider_option_selections"] is JsonArray { Count: > 0 } active
-            && !Permission(policy, provider, active)) return false;
-        if ((bool?)session.Status["model_pending_restart"] == true &&
-            !Model(host, policy, provider, (string?)session.Extras["live_profile_id"] ?? (string?)meta["profile_id"], (string?)session.Status["running_model"],
-                (string?)meta["acp_agent_id"])) return false;
-        return true;
+        if (session.ActiveLaunch is not { } live) return true;
+        var model = (string?)session.Status["running_model"] ?? live.Model;
+        if (!Model(host, policy, live.Provider, live.ProfileId, model, live.AcpAgentId)) return false;
+        var options = session.Status["provider_option_selections"] as JsonArray;
+        var key = (string?)ProviderCapabilities.Permission(live.Provider)?["id"];
+        if (live.Provider != provider || options?.Any(o => (string?)o?["id"] == key) != true)
+            options = live.Options;
+        return Permission(policy, live.Provider, options);
     }
 
     internal static void Fit(HostRuntime host, JsonObject policy, SessionState session)

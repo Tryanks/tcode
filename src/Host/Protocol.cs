@@ -61,6 +61,7 @@ public interface IHostModule
 
 public sealed class SessionState(string id)
 {
+    internal ProviderLaunch? ActiveLaunch { get; set; }
     public string Id { get; } = id;
     public JsonObject Meta { get; set; } = new() { ["id"] = id };
     public JsonObject Status { get; set; } = new() { ["session_id"] = id };

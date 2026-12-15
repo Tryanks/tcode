@@ -59,7 +59,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         internal long Generation;
         internal IProviderSession? Process;
         internal CancellationTokenSource? Lifetime;
-        internal ProviderLaunch? Binding;
+        internal ProviderLaunch? Binding { get => State.ActiveLaunch; set => State.ActiveLaunch = value; }
         internal Task? Launch;
         internal Task? Retiring;
         internal string? BoundSpace;
