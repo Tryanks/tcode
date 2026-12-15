@@ -11,30 +11,13 @@ public sealed class ProviderUpdatesTests
     public async Task StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking()
     {
         var root = Directory.CreateTempSubdirectory("tcode-updates-");
-        var prefix = root.FullName;
-        string FileAt(string name) => Path.Join(prefix, name);
-        string InstallRunner(string folder, string name)
-        {
-            Directory.CreateDirectory(folder);
-            const string fixture = "Tcode.HarnessFixture";
-            var extension = OperatingSystem.IsWindows() ? ".exe" : "";
-            var executable = Path.Join(folder, name + extension);
-            File.Copy(Path.Join(AppContext.BaseDirectory, fixture + extension), executable);
-            foreach (var suffix in new[] { ".dll", ".runtimeconfig.json", ".deps.json" })
-                File.Copy(Path.Join(AppContext.BaseDirectory, fixture + suffix), Path.Join(folder, fixture + suffix));
-            return executable;
-        }
+        var prefix = Path.Join(AppContext.BaseDirectory, "update-fixture");
+        string FileAt(string name) => Path.Join(root.FullName, name);
         try
         {
             var modules = Path.Join(prefix, OperatingSystem.IsWindows() ? "" : "lib", "node_modules");
-            var package = Path.Join(modules, "@openai", "codex");
-            var executable = InstallRunner(package, "codex");
-            File.WriteAllText(Path.Join(package, "package.json"), new JsonObject
-            {
-                ["name"] = "@openai/codex", ["bin"] = Path.GetFileName(executable)
-            }.ToJsonString());
+            var executable = Path.Join(modules, "@openai", "codex", OperatingSystem.IsWindows() ? "codex.exe" : "codex");
             var tools = Path.Join(prefix, "tools");
-            InstallRunner(tools, "npm");
             await using var host = new HostRuntime(FileAt("data"));
             var providers = host.Settings.Ensure("providers");
             foreach (string kind in ProviderCapabilities.Native)
@@ -43,6 +26,7 @@ public sealed class ProviderUpdatesTests
             {
                 ["binary_path"] = executable,
                 ["shared_env"] = new JsonArray(new JsonObject { ["name"] = "PATH", ["value"] = tools },
+                    new JsonObject { ["name"] = "TCODE_FIXTURE_STATE", ["value"] = root.FullName },
                     new JsonObject { ["name"] = "TCODE_FIXTURE_PREFIX", ["value"] = prefix })
             };
             host.Register(new ProviderModule());

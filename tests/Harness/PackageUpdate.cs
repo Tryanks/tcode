@@ -2,7 +2,8 @@ internal static class PackageUpdate
 {
     internal static async Task<int> RunAsync(string prefix, string[] args)
     {
-        string FileAt(string name) => Path.Join(prefix, name);
+        var state = Environment.GetEnvironmentVariable("TCODE_FIXTURE_STATE") ?? throw new InvalidOperationException();
+        string FileAt(string name) => Path.Join(state, name);
         switch (args)
         {
             case ["--version"]:

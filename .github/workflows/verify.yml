@@ -66,6 +66,13 @@ jobs:
         run: dotnet test --project tests/UI -c Release --no-build
       - if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test --project tests/UI -c Release --no-build
+      - name: Check provider update cancellation across ten independent Windows processes
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for launch in {1..10}; do
+            dotnet test --project tests/Host -c Release --no-build -- --filter 'FullyQualifiedName~StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking'
+          done
       - name: Stream a Mermaid reply across five independent Windows processes
         if: runner.os == 'Windows'
         shell: bash
