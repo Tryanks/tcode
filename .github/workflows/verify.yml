@@ -79,6 +79,15 @@ jobs:
           for launch in {1..5}; do
             dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests|FullyQualifiedName~SwitchingConnectedWorkspaces'
           done
+      - name: Upgrade a paired v0.5.8 host and sign in with its original browser password
+        if: runner.os == 'Linux'
+        run: |
+          release="$(mktemp -d)"
+          curl -fsSL https://github.com/Tryanks/tcode/releases/download/v0.5.8/tcode-headless-0.5.8-linux-x64.tar.gz -o "$release/archive.tar.gz"
+          echo "85437f34b4ea7506869b5f047039b583fcfa986529ff8bb1fd0839a9f7f714b6  $release/archive.tar.gz" | sha256sum -c -
+          tar -xzf "$release/archive.tar.gz" -C "$release" tcode-headless
+          export TCODE_RELEASE_058="$release/tcode-headless"
+          xvfb-run -a dotnet test --project tests/UI -c Release -- --filter 'FullyQualifiedName~PreviousReleaseTests'
       - name: Exercise the native WebKit viewport, element and full page captures
         if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'

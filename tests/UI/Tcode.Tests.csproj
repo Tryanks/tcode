@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="LinuxTypographyTests.cs" Condition="!$([MSBuild]::IsOSPlatform('Linux'))" />
+    <Compile Remove="PreviousReleaseTests.cs" Condition="'$(TCODE_RELEASE_058)' == ''" />
     <ProjectReference Include="../../src/Tcode/Tcode.csproj" />
     <ProjectReference Include="../Harness/Tcode.HarnessFixture.csproj" />
     <PackageReference Include="Fuju.Testing" Version="0.1.0-preview.18" GeneratePathProperty="true" />
