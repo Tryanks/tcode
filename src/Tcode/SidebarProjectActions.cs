@@ -59,10 +59,15 @@ public sealed partial class Workspace
 
     private async Task ArchiveProjectThreads(IReadOnlyList<string> ids)
     {
+        int access = threadAccessRevision;
         if (!await Form(L("sidebar.archive_all_title"),
             Text(L("sidebar.archive_all_description").Replace("%{count}", ids.Count.ToString())).Wrap(), "sidebar.archive_all_action")) return;
         foreach (var id in ids)
-            await SendCommand("archive_session", SessionFields(id));
+        {
+            if (ViewOnly || access != threadAccessRevision) break;
+            if (Common.Sessions.GetValueOrDefault(id) is { } meta && meta["archived_at"] == null)
+                await ChangeThread("archive_session", meta);
+        }
     }
 
     private void RevealProject(string root)

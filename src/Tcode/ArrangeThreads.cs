@@ -107,12 +107,12 @@ public sealed partial class Workspace
         if (to == ArrangeSection.Settled)
         {
             if (!IsRowSettled(moved) && (bool?)Common.Activity?[id]?["settle_blocked"] != true)
-                Command("settle_session", SessionFields(id));
+                _ = ChangeThread("settle_session", moved);
             return;
         }
         if (to == ArrangeSection.Active)
         {
-            if (wasPinned) Command("unpin_session", SessionFields(id));
+            if (wasPinned) _ = ChangeThread("unpin_session", moved);
             else if (IsRowSettled(moved)) Command("unsettle_session", SessionFields(id));
             return;
         }

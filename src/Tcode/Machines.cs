@@ -271,6 +271,7 @@ public sealed partial class Machines : Component
             ProjectPickerHosts = () => (Group.Length > 0 ? members : open).Where(workspaces.ContainsKey)
                 .Select(key => workspaces[key]).ToArray(),
             CompactGroupSidebar = GroupSidebar,
+            GroupNavigation = GroupNavigation,
             MachinePicker = Picker,
             CloseMachinePicker = () => { if (PairPage) ClosePair(); else ClosePicker(); },
             ActivateRemoteThread = (machine, thread, position) =>
@@ -351,10 +352,19 @@ public sealed partial class Machines : Component
     private IEnumerable<(string Host, string Id)> GroupThreads() => members
         .SelectMany(id => WorkspaceFor(id).GroupThreads(GroupSearch).Select(thread => (Host: id, Thread: thread)))
         .OrderByDescending(row => row.Thread["pinned_at"] != null)
+        .ThenBy(row => row.Thread["pinned_at"] != null && row.Thread["pin_order"] == null)
+        .ThenBy(row => row.Thread["pinned_at"] == null ? null : (string?)row.Thread["pin_order"], StringComparer.Ordinal)
         .ThenByDescending(row => (long?)row.Thread["updated_at"] ?? 0)
         .ThenBy(row => row.Host, StringComparer.Ordinal)
         .ThenBy(row => (string?)row.Thread["id"], StringComparer.Ordinal)
         .Select(row => (row.Host, row.Thread["id"]!.ToString())).ToArray();
+
+    private IEnumerable<(Workspace Host, string Id)> GroupNavigation()
+    {
+        if (!GroupByProject || GroupSearch.Trim().Length != 0)
+            return GroupThreads().Select(row => (WorkspaceFor(row.Host), row.Id));
+        return members.Where(id => !collapsed.Contains(id)).Select(WorkspaceFor).SelectMany(host => host.VisibleThreads(true));
+    }
 
     private Node GroupSidebar()
     {

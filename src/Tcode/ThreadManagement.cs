@@ -25,6 +25,7 @@ public sealed partial class Workspace
         if (kind == "scope_snapshot")
         {
             threadAccessRevision++;
+            RemoveCard(ThreadUndoKey);
             browsedThreads.Clear();
             sidebarSettledPages.Clear();
             sharedWorktrees.Clear();
@@ -38,6 +39,7 @@ public sealed partial class Workspace
             generatingTitles.Clear();
             generatingTitles.UnionWith(Entries(content?["title_generating"]).Select(n => n.ToString()));
         }
+        if (kind == "index_upsert_session" && content != null) ReconcileThreadUndo(content);
         if (kind == "index_remove_session" && (string?)content?["session_id"] is { } id) browsedThreads.Remove(id);
     }
 
@@ -131,12 +133,15 @@ public sealed partial class Workspace
 
     private async Task ArchiveThread(JsonNode meta)
     {
+        int access = threadAccessRevision;
         PopupNode.Current?.Close();
         await Task.Yield();
         string id = (string)meta["id"]!;
-        if (await Form(L("sidebar.archive_title"), Text(L("sidebar.archive_description")
-                .Replace("%{title}", (string?)meta["title"] ?? id)).Wrap(), "sidebar.archive_action", confirmation: true) && !ViewOnly)
-            await SendCommand("archive_session", SessionFields(id));
+        if ((bool?)Settings?["skip_delete_confirmation"] != true &&
+            !await Form(L("sidebar.archive_title"), Text(L("sidebar.archive_description")
+                .Replace("%{title}", (string?)meta["title"] ?? id)).Wrap(), "sidebar.archive_action", confirmation: true)) return;
+        if (!ViewOnly && access == threadAccessRevision && ThreadMeta(id) is { } current && current["archived_at"] == null)
+            await ChangeThread("archive_session", current);
     }
 
     private static HashSet<string> Descendants(IEnumerable<JsonNode> rows, IEnumerable<string> roots)
@@ -152,11 +157,11 @@ public sealed partial class Workspace
 
     private async Task DeleteThread(JsonNode meta)
     {
+        int access = threadAccessRevision;
         PopupNode.Current?.Close();
         await Task.Yield();
-        if (ViewOnly || (string?)Scope?["type"] != "full") return;
+        if (access != threadAccessRevision || ViewOnly || (string?)Scope?["type"] != "full") return;
         string id = (string)meta["id"]!;
-        int access = threadAccessRevision;
         var archive = (await Query("archived_sessions"))?["content"];
         if (archive == null || access != threadAccessRevision) return;
         var all = Common.Sessions.Values.Concat(Entries(archive["sessions"]));
@@ -192,7 +197,11 @@ public sealed partial class Workspace
                 L("sidebar.worktree_cleanup_remove"), danger: true);
         }
         if (Unmounted.IsCancellationRequested || access != threadAccessRevision || ViewOnly) return;
-        await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = remove });
+        if (!archived && meta["draft_text"] != null && ThreadMeta(id)?["draft_text"] == null) return;
+        if (!archived && !remove && count == 1 && !string.IsNullOrWhiteSpace((string?)meta["draft_text"]))
+            await ChangeThread("delete_session", meta);
+        else
+            await SendCommand("delete_session", new() { ["session_id"] = id, ["remove_worktree"] = remove });
         if (Page == "settings" && SettingsSection == "settings.archived") await LoadArchive();
     }
 }

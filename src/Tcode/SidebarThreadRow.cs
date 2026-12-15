@@ -58,7 +58,7 @@ public sealed partial class Workspace
             }
             var line = Row().AlignItems(Align.Center).Gap(5).Grow();
             if (unread || verb != null) line.Add(Lamp());
-            if (pinned) line.Add(Design.Icon("pin", 12).Foreground(Design.Muted));
+            if (pinned) line.Add(Design.Icon("pin", 12).Foreground(Design.Muted).TestId("thread-pin-" + id));
             if (meta["worktree"] != null) line.Add(Design.Icon("git-branch", 12).Foreground(Design.Muted));
             line.Add(SidebarChrome.ThreadLabel(title, settled ? Design.Muted : Design.SidebarInk,
                 verb == null ? null : L("sidebar." + verb), color));
@@ -78,7 +78,7 @@ public sealed partial class Workspace
             top.Add(Text(host == null ? name : name + " · " + host).FontSize(compact ? 12 : 11).MaxLines(1).MinWidth(0).Grow()
                 .Foreground(Design.Muted));
         }
-        if (pinned) top.Add(Design.Icon("pin", 12).Foreground(Design.Muted));
+        if (pinned) top.Add(Design.Icon("pin", 12).Foreground(Design.Muted).TestId("thread-pin-" + id));
         if (meta["worktree"] != null) top.Add(Design.Icon("git-branch", 12).Foreground(Design.Muted));
         top.Add(time);
         var details = Row().AlignItems(Align.Center).Gap(4).MinWidth(0);

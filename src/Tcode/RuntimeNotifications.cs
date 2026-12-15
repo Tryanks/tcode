@@ -9,7 +9,7 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     private sealed record RuntimeCard(string Key, string Message, InfoBarSeverity Severity,
-        string? Details, string? Label, Action? Action, long Order);
+        string? Details, string? Label, Action? Action, long Order, ThreadUndo? Undo);
     private readonly Dictionary<string, RuntimeCard> runtimeCards = [];
     private readonly Signal<int> runtimeRevision = new(0);
     private long runtimeSequence;
@@ -27,12 +27,12 @@ public sealed partial class Workspace
     }
 
     private void Card(string key, string message, InfoBarSeverity severity, string? details = null,
-        string? label = null, Action? action = null, bool running = false)
+        string? label = null, Action? action = null, bool running = false, ThreadUndo? undo = null)
     {
         if (message.Length == 0) return;
         if (runtimeCards.Count >= 32 && !runtimeCards.ContainsKey(key))
             RemoveCard(runtimeCards.Values.MinBy(card => card.Order)!.Key);
-        var card = new RuntimeCard(key, message, severity, details, label, action, System.Diagnostics.Stopwatch.GetTimestamp());
+        var card = new RuntimeCard(key, message, severity, details, label, action, System.Diagnostics.Stopwatch.GetTimestamp(), undo);
         runtimeCards[key] = card;
         runtimeRevision.Value++;
         if (!running) _ = ExpireCard(card);
@@ -79,7 +79,7 @@ public sealed partial class Workspace
                 action: actions.Count == 0 ? null : Row(actions.ToArray()).AlignItems(Align.Center).Gap(6))
                 .Background(Design.Popover).CornerRadius(6).Elevation(Design.OverlayShadow);
         }).ToArray()).AlignItems(Align.Stretch).Gap(8).Width(Math.Clamp(window.Size.Width - 32, 160, 434))
-            .Padding(4).AlignSelf(Align.End, Align.Start);
+            .Padding(4).AlignSelf(Align.End, Design.Compact && MainPage is "threads" or "arrange" ? Align.End : Align.Start);
     });
 
     private async Task RuntimeDetails(string heading, string details)

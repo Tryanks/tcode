@@ -436,7 +436,7 @@ public sealed partial class Workspace
         }
         row.OnContextRequested(e => e.Handled = Open(e.Position, e.Source == Fuju.Input.ContextRequestSource.Pointer))
             .Semantics(new ThreadMenuSemantics(() => Open(null)));
-        var display = Column(row).AlignItems(Align.Stretch)
+        var display = Column(Design.Compact ? SwipeThread(row, id) : row).AlignItems(Align.Stretch)
             .Padding(() => new Insets(0, 0, 0, GroupedSidebar && sourceHost == null || Design.Compact ? 0 : 6))
             .Visible(() => !IsEditing());
         var editor = Show(IsEditing, () =>

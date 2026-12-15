@@ -45,4 +45,7 @@ internal static class ProfileReadback
 
     internal static JsonNode? Project(DirectoryInfo root, string id) =>
         Read(root, "SELECT body FROM projects WHERE id=$id", id) is { } json ? JsonNode.Parse(json) : null;
+
+    internal static JsonNode? Session(DirectoryInfo root, string id) =>
+        Read(root, "SELECT meta FROM sessions WHERE id=$id", id) is { } json ? JsonNode.Parse(json) : null;
 }

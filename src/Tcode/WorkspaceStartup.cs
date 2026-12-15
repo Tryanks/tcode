@@ -60,6 +60,7 @@ public sealed partial class Workspace
             var draft = await command.ConfigureAwait(false);
             window.Post(() =>
             {
+                if (directory == null && !latest && Design.CompactFor(window)) return;
                 if (StillWaiting() && (string?)draft?["type"] == "session_id" && (string?)draft["content"] is { } created)
                     SelectPaneSession(created, slot, newlyCreated: true);
             });

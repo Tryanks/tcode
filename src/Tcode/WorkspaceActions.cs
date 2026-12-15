@@ -124,9 +124,34 @@ public sealed partial class Workspace
         return FormattableString.Invariant($"{bytes / (1024d * 1024 * 1024):0.0} GB");
     }
 
+    internal Func<IEnumerable<(Workspace Host, string Id)>>? GroupNavigation { get; init; }
+
+    internal IEnumerable<(Workspace Host, string Id)> VisibleThreads(bool sectioned)
+    {
+        if (sectioned && (!Online || (string?)Scope?["type"] != "full")) return [];
+        return SidebarEntries(sectioned).Where(row => row.ThreadId != null).Select(row => (this, row.ThreadId!));
+    }
+
+    private void NavigateThread(int index, int step = 0)
+    {
+        var rows = (groupSidebar?.Invoke() == true && GroupNavigation != null ? GroupNavigation() : VisibleThreads(false)).ToList();
+        if (rows.Count == 0) return;
+        if (step != 0)
+        {
+            string active = ActivePane.Thread.SessionId;
+            var visited = new HashSet<string>();
+            while (visited.Add(active) && ThreadMeta(active)?["parent_session_id"] is { } parent) active = parent.ToString();
+            int current = rows.FindIndex(row => row.Host == this && row.Id == active);
+            index = current < 0 ? (step > 0 ? 0 : rows.Count - 1) : (current + step + rows.Count) % rows.Count;
+        }
+        if (index >= rows.Count) return;
+        var (host, id) = rows[index];
+        OnPaletteHost(host, () => host.SelectSession(id));
+    }
+
     private Node WithShortcuts(Node node) => node.OnKeyDown(e =>
     {
-        if (MigrationState.Length > 0) return;
+        if (e.Handled || MigrationState.Length > 0 || window.FocusedNode is TerminalViewport) return;
         if (e.Matches(new KeyChord('k', KeyModifiers.Primary)))
         {
             if (Page == "palette") DismissPalette(); else OpenPalette();
@@ -136,12 +161,19 @@ public sealed partial class Workspace
         {
             if (!BackPage(Design.CompactFor(window))) return;
         }
+        else if (Page is "palette" or "settings" or "family" or "settled") return;
+        else if (e.Matches(new KeyChord('z', KeyModifiers.Primary)))
+        {
+            if (window.FocusedNode is TextEditorNode || !UndoLastThreadAction()) return;
+        }
+        else if (e.Matches(new KeyChord(Key.Tab, KeyModifiers.Control))) NavigateThread(0, 1);
+        else if (e.Matches(new KeyChord(Key.Tab, KeyModifiers.Control | KeyModifiers.Shift))) NavigateThread(0, -1);
         else
         {
             for (int i = 1; i <= 9; i++)
             {
                 if (!e.Matches(new KeyChord((char)('0' + i), KeyModifiers.Primary))) continue;
-                if (FilteredSessions().ElementAtOrDefault(i - 1) is { } row) SelectSession(row["id"]!.ToString());
+                NavigateThread(i - 1);
                 e.Handled = true;
                 break;
             }

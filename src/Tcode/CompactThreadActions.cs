@@ -68,10 +68,10 @@ public sealed partial class Workspace
         Separate();
         bool settled = IsRowSettled(meta);
         bool pinned = !settled && meta["pinned_at"] != null;
-        Add(pinned ? "sidebar.ctx_unpin" : "sidebar.ctx_pin", () => Command(pinned ? "unpin_session" : "pin_session", SessionFields(id)));
-        Add(settled ? "sidebar.ctx_unsettle" : "sidebar.ctx_settle",
-            () => Command(settled ? "unsettle_session" : "settle_session", SessionFields(id)),
-            settled || (bool?)activity?["settle_blocked"] != true);
+        if (pinned) Add("sidebar.ctx_unpin", () => _ = ChangeThread("unpin_session", meta));
+        else Add("sidebar.ctx_pin", () => Command("pin_session", SessionFields(id)));
+        if (settled) Add("sidebar.ctx_unsettle", () => Command("unsettle_session", SessionFields(id)));
+        else Add("sidebar.ctx_settle", () => _ = ChangeThread("settle_session", meta), (bool?)activity?["settle_blocked"] != true);
         if (full && pinned && !GroupedSidebar)
         {
             string? project = OptionalValue(ProjectFilter);
