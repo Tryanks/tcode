@@ -433,3 +433,27 @@ Copied the prompt in a real Claude Code session, forked the first of two replies
 Implementation · [ConversationRewind.cs](../../../src/Tcode/ConversationRewind.cs) · [ConversationTurns.cs](../../../src/Tcode/ConversationTurns.cs) · [ClaudeSession.cs](../../../src/Host/Providers/ClaudeSession.cs) · [OpenCodeSession.cs](../../../src/Host/Providers/OpenCodeSession.cs) · [SessionTimeline.cs](../../../src/Host/Sessions/SessionTimeline.cs) · [SessionRewind.cs](../../../src/Host/Sessions/SessionRewind.cs)
 
 Checks · [ConversationRewindTests.cs](../../../tests/UI/ConversationRewindTests.cs) · [SessionIntegrationTests.cs](../../../tests/Host/Sessions/SessionIntegrationTests.cs) · [ConversationViewportTests.cs](../../../tests/UI/ConversationViewportTests.cs)
+
+### U37
+
+**Live exercise** · Typed work logs distinguish commands, edits, reads, searches, web, scripts, computer, preview, thread, harness, questions, visualization and unknown calls. Original output remains retrievable and copyable. Consecutive computer calls share the latest screenshot.
+
+Ran seq 1 1400 in Codex's read-only sandbox, copied the command and all 5,893 output characters, switched threads and copied back identical contents. Opened one of two running commands from the rail. With Claude Code approved two successive preview_screenshot calls. A second Tcode connection rendered a real page in WebKitGTK, first with Train 612 and then Train 825. Both steps appeared and the latest thumbnail opened Train 825 at 100%. Expanded an unknown FindNearestStation call and copied both JSON fields and the original rejection.
+
+**Limits** · Debian x64, Codex CLI and Claude Code 2.1.346 with local model endpoints. A dedicated X11 renderer used the application's WebKit surface and the normal preview request and reply path. Tested a local page in a network namespace with loopback only. The placeholder-only capture was replaced after enabling native decoding in the test window and waiting for the image.
+
+Implementation · [ConversationWorkLog.cs](../../../src/Tcode/ConversationWorkLog.cs) · [ConversationTool.cs](../../../src/Tcode/ConversationTool.cs) · [ConversationToolDetails.cs](../../../src/Tcode/ConversationToolDetails.cs) · [ConversationCommand.cs](../../../src/Tcode/ConversationCommand.cs) · [ConversationCommandScreen.cs](../../../src/Tcode/ConversationCommandScreen.cs) · [HistoryModule.cs](../../../src/Host/History/HistoryModule.cs) · [McpPreview.cs](../../../src/Host/Tools/Mcp/McpPreview.cs)
+
+Checks · [CommandCardTests.cs](../../../tests/UI/CommandCardTests.cs) · [ToolCardTests.cs](../../../tests/UI/ToolCardTests.cs) · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs) · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs)
+
+### U38
+
+**Live exercise** · Activity rail shows goals, plans, agents, commands, screen, changes, PRs and thread details when available. Short rails count overflow. Changed-file cards mark partial results and open diffs. Live command views subscribe at display width until closed.
+
+With two real Codex read-only background commands and a later reply visible, opened the command by name from the rail. Observed one matching command_output subscription. Changed the width from 1540 to 825 and 1500. Columns went from 81 to 61 and back to 81. The rail hid and returned. Collapsing the card left zero subscriptions. Stopped one job, then the other. Confirmed 2, 1 and 0 active tasks with both light and dark appearances. In a separate 18-command history a 388px high window showed the nine newest plus 9 more. A 966px window exposed all 18. Jumped past intervening replies to command 15 and copied Platform-15.
+
+**Limits** · Debian, Codex CLI 0.172.0-alpha.2 with the local model endpoint. The two running jobs were independent sleeps. The 18-command overflow case used a saved JSONL fixture and the normal host and Fuju client.
+
+Implementation · [ToolsRail.cs](../../../src/Tcode/ToolsRail.cs) · [ToolsRailActivity.cs](../../../src/Tcode/ToolsRailActivity.cs) · [ConversationWorkLog.cs](../../../src/Tcode/ConversationWorkLog.cs) · [ConversationCommandScreen.cs](../../../src/Tcode/ConversationCommandScreen.cs) · [ConversationActivity.cs](../../../src/Tcode/ConversationActivity.cs) · [TerminalCommandFeed.cs](../../../src/Host/Tools/Terminals/TerminalCommandFeed.cs)
+
+Checks · [CommandCardTests.cs](../../../tests/UI/CommandCardTests.cs) · [ActivityRailTests.cs](../../../tests/UI/ActivityRailTests.cs)

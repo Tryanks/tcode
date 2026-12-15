@@ -4,6 +4,16 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Commands and preview results
+
+Codex ran two tasks at once. In a separate Claude Code session, the browser preview showed two successive departures. The viewer opens the second capture, with train 825 at 08:15.
+
+| Light | Dark |
+| --- | --- |
+| [![Running commands and individual stop controls, light](additional/RailBusy-running-light.png)](additional/RailBusy-running-light.png) | [![Running commands and individual stop controls, dark](additional/RailBusy-running-dark.png)](additional/RailBusy-running-dark.png) |
+| [![Both preview steps with the latest screenshot, light](additional/RailSnapshots-steps-light.png)](additional/RailSnapshots-steps-light.png) | [![Both preview steps with the latest screenshot, dark](additional/RailSnapshots-steps-dark.png)](additional/RailSnapshots-steps-dark.png) |
+| [![Original image from the second preview call, light](additional/RailSnapshots-image-light.png)](additional/RailSnapshots-image-light.png) | [![Original image from the second preview call, dark](additional/RailSnapshots-image-dark.png)](additional/RailSnapshots-image-dark.png) |
+
 ## Rewinding a shared thread
 
 Claude Code previewed a change to one file across two turns. In a separate run, another participant sent a message during the preview. The client replaced the stale confirmation with a notice.
