@@ -8,6 +8,28 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class PluginTests
 {
     [TestMethod]
+    public void AvailableDirectoryMergesEntriesByExactIdWithoutLosingInstalledScopes()
+    {
+        var rows = JsonNode.Parse("""
+            {
+              "installed":[{"id":"notes@lab","scope":"user","version":"1","enabled":false}],
+              "available":[
+                {"pluginId":"notes@lab","name":"notes","marketplaceName":"lab","description":"Local notes"},
+                {"pluginId":"notes@other","name":"notes","marketplaceName":"other"},
+                {"pluginId":"notes@other","name":"notes","marketplaceName":"other","description":"Independent listing"}
+              ]
+            }
+            """)!.AsObject();
+        var result = PluginDriver.ClaudePlugins(rows, [], null).Entries;
+        Assert.HasCount(2, result);
+        Assert.AreEqual("Local notes", result[0].Text("description"));
+        Assert.AreEqual(false, (bool?)result[0].Rows("installations").Single()["scope_enabled"]);
+        Assert.AreEqual("Independent listing", result[1].Text("description"));
+        Assert.IsEmpty(result[1].Rows("installations"));
+        Assert.AreEqual("install", result[1].Rows("actions").Single().Text("type"));
+    }
+
+    [TestMethod]
     public void ClaudeDistinguishesUserProjectManagedAndOtherInstallations()
     {
         var rows = JsonNode.Parse("""

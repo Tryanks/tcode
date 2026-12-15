@@ -104,6 +104,7 @@ internal sealed partial class PluginDriver
                 Installed(entry, scope, install.Text("installPath"), install.Text("version"), enabled, elsewhere);
             }
         }
+        var byId = result.Entries.ToDictionary(entry => entry.Required("id"), StringComparer.Ordinal);
         foreach (var row in list.Rows("available"))
         {
             string id = row.Required("pluginId");
@@ -121,12 +122,12 @@ internal sealed partial class PluginDriver
                 },
                 _ => "unknown"
             };
-            if (result.Entries.FirstOrDefault(entry => entry.Text("id") == id) is { } installed)
+            if (byId.TryGetValue(id, out var installed))
             {
                 installed["description"] = row.Text("description");
                 installed.Ensure("source")["kind"] = kind;
             }
-            else result.Add(id, row.Required("name"), kind, market, row.Text("version"), row.Text("description"));
+            else byId.Add(id, result.Add(id, row.Required("name"), kind, market, row.Text("version"), row.Text("description")));
         }
         string[] scopes = cwd is null ? ["user"] : ["user", "project", "local"];
         foreach (var entry in result.Entries)

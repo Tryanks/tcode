@@ -24,8 +24,6 @@ public sealed partial class Workspace
     private static bool CanChangeMarketplace(PluginAccount account) =>
         Entries(account.User?["marketplace_actions"]).Any(action => (string?)action["type"] == "add");
 
-    // GPUI stacks the plugin content in narrow desktop windows while retaining
-    // the desktop harness tabs and text sizes.
     private bool StackedPlugins => Design.Compact || window.Size.Width < 1000;
 
     private Node InstalledPluginSettings() => Show(() => StackedPlugins,
@@ -285,7 +283,8 @@ public sealed partial class Workspace
         var expanded = new Signal<bool>(false);
         var title = Row(Text(name).FontSize(compact ? 16 : 14).FontWeight(500).Color(Design.Ink),
                 Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)))
-            .AlignItems(Align.Center).Gap(8).Focusable().AccessibleName(PluginLabel("more", name))
+            .AlignItems(Align.Center).Gap(8).Focusable()
+            .AccessibleName(() => name + " · " + L(expanded.Value ? "toast.hide_details" : "toast.show_details"))
             .Clickable(() => expanded.Value = !expanded.Value);
         var summary = Column(title).AlignItems(Align.Stretch).Gap(2).Grow();
         if ((string?)entry["description"] is { Length: > 0 } desc)

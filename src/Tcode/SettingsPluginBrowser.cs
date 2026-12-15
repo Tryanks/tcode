@@ -1,18 +1,24 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Fluent;
 using static Fuju.UI;
 
 namespace Tcode;
 
 internal sealed class PluginBrowseIndex
 {
+    private const int PageSize = 24;
+    private readonly Dictionary<JsonNode, Dictionary<string, JsonNode>> catalogsById = [];
     public IReadOnlyList<JsonNode> Entries { get; }
     public IReadOnlyList<JsonNode> Matches { get; }
     public IReadOnlyList<(string Name, int Count)> Marketplaces { get; }
     public string? Filter { get; }
     public bool Loading { get; }
+    internal int PageCount => (Matches.Count + PageSize - 1) / PageSize;
+    internal int Page { get; }
+    internal IEnumerable<JsonNode> Visible => Matches.Skip(Page * PageSize).Take(PageSize);
 
-    public PluginBrowseIndex(IEnumerable<JsonNode?> catalogs, string? marketplace, string query)
+    public PluginBrowseIndex(IEnumerable<JsonNode?> catalogs, string? marketplace, string query, int page = 0)
     {
         var entries = new List<JsonNode>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -21,10 +27,9 @@ internal sealed class PluginBrowseIndex
             var items = catalog?["entries"] as JsonArray;
             if (catalog == null || (bool?)catalog["loading"] == true && items is not { Count: > 0 })
                 Loading = true;
-            if (items == null) continue;
-            foreach (var entry in items)
-                if (entry != null && (string?)entry["id"] is { } id && seen.Add(id))
-                    entries.Add(entry);
+            if (catalog == null || items == null) continue;
+            foreach (var (id, entry) in Index(catalog))
+                if (seen.Add(id)) entries.Add(entry);
         }
 
         Entries = entries;
@@ -36,6 +41,21 @@ internal sealed class PluginBrowseIndex
             (Filter == null || (string?)entry["source"]?["marketplace"] == Filter) &&
             (query.Length == 0 || ((string?)entry["name"])?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
                                   ((string?)entry["description"])?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)).ToArray();
+        Page = Math.Clamp(page, 0, Math.Max(0, PageCount - 1));
+    }
+
+    internal JsonNode? Lookup(JsonNode? catalog, string id) =>
+        catalog == null ? null : Index(catalog).GetValueOrDefault(id);
+
+    private Dictionary<string, JsonNode> Index(JsonNode catalog)
+    {
+        if (catalogsById.TryGetValue(catalog, out var indexed)) return indexed;
+        indexed = new(StringComparer.Ordinal);
+        if (catalog["entries"] is JsonArray items)
+            foreach (var entry in items)
+                if (entry != null && (string?)entry["id"] is { } id) indexed.TryAdd(id, entry);
+        catalogsById.Add(catalog, indexed);
+        return indexed;
     }
 }
 
@@ -53,6 +73,12 @@ public sealed partial class Workspace
     private Node PluginBrowser()
     {
         string harness = ProviderTitle(PluginHarness);
+        var page = new Signal<int>(0);
+        void SelectPage(int next)
+        {
+            page.Value = next;
+            settingsScroll?.ScrollTo(0, 0, animate: false);
+        }
         Node Back(bool stacked) => Row(Design.Icon("chevron-left", stacked ? 16 : 14),
                 Text(harness).FontSize(stacked ? 16 : 14)).Height(stacked ? 32 : 28).Gap(stacked ? 8 : 4)
             .Padding(stacked ? 12 : 8, 0).AlignItems(Align.Center).AlignSelf(Align.Start).CornerRadius(6)
@@ -60,18 +86,18 @@ public sealed partial class Workspace
         return Column(
             Show(() => StackedPlugins, () => Back(true), () => Back(false)),
             Text(L("providers.plugins.browse_title").Replace("%{name}", harness)).FontSize(16).FontWeight(500).Color(Design.Ink),
-            CollaborationField(TextField(() => PluginSearch, value => PluginSearch = value), 1, 1)
+            CollaborationField(TextField(() => PluginSearch, value => { PluginSearch = value; page.Value = 0; }), 1, 1)
                 .Placeholder(L("providers.plugins.search")).AccessibleName(L("providers.plugins.search")).AlignSelf(Align.Stretch),
             DataSettings(() =>
             {
                 var accounts = PluginProfiles(PluginHarness).ToArray();
-                var index = new PluginBrowseIndex(accounts.Select(id => PluginCatalog(id, null)), PluginMarketplace, PluginSearch);
-                var filters = Row().AlignItems(Align.Stretch).Padding(2).Gap(2).CornerRadius(8).Background(Design.Secondary);
+                var index = new PluginBrowseIndex(accounts.Select(id => PluginCatalog(id, null)), PluginMarketplace, PluginSearch, page.Value);
+                var filters = Wrap().AlignItems(Align.Center).Padding(2).Gap(2).CornerRadius(8).Background(Design.Secondary);
                 void AddFilter(string? key, string label, int count)
                 {
-                    var item = Row(Text(label).FontSize(13), Text(count.ToString()).FontSize(12).Color(Design.Muted))
-                        .AlignItems(Align.Center).Justify(Justify.Center).Gap(6).Grow().Height(26).CornerRadius(6)
-                        .Focusable().AccessibleName(label).Clickable(() => PluginMarketplace = key);
+                    var item = Row(Text(label).FontSize(13).MaxLines(1).MaxWidth(180), Text(count.ToString()).FontSize(12).Color(Design.Muted))
+                        .AlignItems(Align.Center).Justify(Justify.Center).Gap(6).Padding(10, 0).Height(Design.Compact ? 40 : 28).CornerRadius(6)
+                        .Focusable().AccessibleName(label).Clickable(() => { PluginMarketplace = key; SelectPage(0); });
                     if (index.Filter == key) item.Background(Design.Popover).Elevation(ComposerElevation);
                     filters.Add(item);
                 }
@@ -79,13 +105,18 @@ public sealed partial class Workspace
                 foreach (var (name, count) in index.Marketplaces) AddFilter(name, name, count);
 
                 var rows = new List<Node>();
-                foreach (var entry in index.Matches) rows.Add(PluginBrowseRow(entry, accounts));
+                foreach (var entry in index.Visible) rows.Add(PluginBrowseRow(entry, accounts, index));
                 if (rows.Count == 0)
                 {
                     string key = index.Entries.Count > 0 ? "no_matches" : index.Loading ? "listing" : "no_available";
                     rows.Add(Text(L("providers.plugins." + key)).FontSize(12).LineHeight(18).Color(Design.Muted).Wrap().Padding(12));
                 }
-                var output = new List<Node> { filters, SettingsCard(Column(rows.ToArray()).AlignItems(Align.Stretch)) };
+                Node Pager() => FluentUI.PagerControl(index.PageCount, () => index.Page, SelectPage,
+                    PagerControlDisplayMode.Auto, prefixText: "", suffixText: $"/ {index.PageCount}").AlignSelf(Align.Center);
+                var output = new List<Node> { filters };
+                if (index.PageCount > 1) output.Add(Pager());
+                output.Add(SettingsCard(Column(rows.ToArray()).AlignItems(Align.Stretch)));
+                if (index.PageCount > 1) output.Add(Pager());
                 var challenges = Entries(Providers?["plugins"])
                     .Where(catalog => accounts.Contains((string?)catalog["profile_id"]) &&
                         ((string?)catalog["context_cwd"] == null || (string?)catalog["context_cwd"] == PluginProject))
@@ -96,7 +127,7 @@ public sealed partial class Workspace
         ).AlignItems(Align.Stretch).Gap(12).TestId("plugin-browser");
     }
 
-    private Node PluginBrowseRow(JsonNode entry, string[] accounts)
+    private Node PluginBrowseRow(JsonNode entry, string[] accounts, PluginBrowseIndex index)
     {
         string id = (string)entry["id"]!, name = (string?)entry["name"] ?? id;
         string? market = (string?)entry["source"]?["marketplace"];
@@ -111,7 +142,7 @@ public sealed partial class Workspace
             foreach (var project in new string?[] { null, PluginProject }.Distinct())
             {
                 var catalog = PluginCatalog(account, project);
-                var item = Entries(catalog?["entries"]).FirstOrDefault(e => (string?)e["id"] == id);
+                var item = index.Lookup(catalog, id);
                 if (item == null) continue;
                 if (project == null && Entries(item["installations"]).Any(i => (string?)i["scope"] == "user"))
                     title.Add(Text(L("providers.plugins.installed_in").Replace("%{name}", PluginAccountName(account))).FontSize(12).Color(Design.Positive));

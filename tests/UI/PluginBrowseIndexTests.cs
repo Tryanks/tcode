@@ -9,6 +9,29 @@ public sealed class PluginBrowseIndexTests
         new JsonObject { ["loading"] = loading, ["entries"] = JsonNode.Parse(entries) };
 
     [TestMethod]
+    public void LargeDirectoryPagesAndSearchRetainTheAccountAndProjectEntry()
+    {
+        var entries = new JsonArray();
+        for (int i = 0; i < 5093; i++)
+            entries.Add((JsonNode)new JsonObject { ["id"] = i.ToString(), ["name"] = "Notebook " + i });
+        var catalog = new JsonObject { ["entries"] = entries };
+        var account = Catalog("""[{"id":"5092","name":"Personal"}]""");
+        var project = Catalog("""[{"id":"5092","name":"Project"}]""");
+        var index = new PluginBrowseIndex([catalog, account], null, "", 213);
+        Assert.AreEqual(213, index.PageCount);
+        Assert.AreEqual(212, index.Page);
+        Assert.AreEqual(5, index.Visible.Count());
+        Assert.AreSame(entries[5092], index.Visible.Last());
+        Assert.AreEqual("Personal", (string?)index.Lookup(account, "5092")?["name"]);
+        Assert.AreEqual("Project", (string?)index.Lookup(project, "5092")?["name"]);
+        Assert.IsNull(index.Lookup(project, "5091"));
+        var search = new PluginBrowseIndex([catalog], null, "notebook 5092", index.Page);
+        Assert.AreEqual(0, search.Page);
+        Assert.AreSame(entries[5092], search.Visible.Single());
+        Assert.AreEqual(24, new PluginBrowseIndex([catalog], null, "", 1).Visible.Count());
+    }
+
+    [TestMethod]
     public void SharedPluginsKeepTheirFirstEntryAndAppearOnceInMarketCounts()
     {
         var primary = Catalog("""
