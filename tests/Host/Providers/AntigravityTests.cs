@@ -15,6 +15,38 @@ public sealed class AntigravityTests
     public void Clean() => Directory.Delete(root, true);
 
     [TestMethod]
+    public async Task LazyMcpUsesTheSameServerAndArgumentsForApprovalStreamingAndCompletion()
+    {
+        var events = new List<AgentEvent>();
+        await using var agy = new AntigravitySession(ProviderRecording.Bind("antigravity", events));
+        var start = JsonNode.Parse("""
+            {"sessionUpdate":"tool_call","toolCallId":"c","kind":"execute","title":"MCP Tool visualize",
+             "rawInput":{"ServerName":"tcode_visualize","ToolName":"visualize","Arguments":{"title":"Trip","html":"<b>West</b>"}}}
+            """)!.AsObject();
+        agy.ReceiveNotification("session/update", new JsonObject { ["sessionId"] = "trip", ["update"] = start });
+        agy.ReceiveNotification("session/update", JsonNode.Parse("""
+            {"sessionId":"trip","update":{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed",
+             "rawOutput":{"rendered":true,"title":"Trip"}}}
+            """)!.AsObject());
+        var chart = events.Single(e => e.Kind == AgentKind.ItemCompleted).Fields["content"]!;
+        Assert.AreEqual("tool_call", chart.Text("kind"));
+        Assert.AreEqual("tcode_visualize/visualize", chart.Text("name"));
+        Assert.AreEqual("<b>West</b>", chart["input"].Text("html"));
+        var opened = events.Single(e => e.Kind == AgentKind.ItemStarted).Fields["content"]!;
+        Assert.IsTrue(JsonNode.DeepEquals(opened["input"], chart["input"]));
+        var approval = agy.PermissionKind(start);
+        Assert.AreEqual("tool_use", approval.Text("kind"));
+        Assert.AreEqual(chart.Text("name"), approval.Text("name"));
+        Assert.IsTrue(JsonNode.DeepEquals(chart["input"], approval["input"]));
+        Assert.IsNotNull(start["rawInput"]!["Arguments"]);
+        start["title"] = "Run echo";
+        start["rawInput"]!["command"] = "echo hello";
+        var shell = agy.PermissionKind(start);
+        Assert.AreEqual("exec_command", shell.Text("kind"));
+        Assert.AreEqual("echo hello", shell.Text("command"));
+    }
+
+    [TestMethod]
     public void AppendAndPerSessionToolsAreNegotiatedWithoutDuplicatingLaunchFlags()
     {
         CollectionAssert.AreEqual(new[] { "acp", "--process-per-session", "--dangerously-skip-permissions" },

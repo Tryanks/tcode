@@ -209,7 +209,7 @@ internal sealed partial class AntigravitySession
             case "PLANNER_RESPONSE":
                 ResumeChild(child);
                 child.Error = null;
-                child.Model = step.Trimmed("model") ?? child.Model;
+                if (step.Trimmed("model") is { } model) child.Model = AntigravityRecord.Model(model);
                 if (step.Text("thinking") is { Length: > 0 } thought) Item(id + ":thought", TextItem(thought, true), true, child.ItemId);
                 var calls = step.Rows("tool_calls").ToList();
                 for (int i = 0; i < calls.Count; i++)
@@ -217,7 +217,9 @@ internal sealed partial class AntigravitySession
                     var entry = calls[i];
                     var input = Decode(entry.Object("args"));
                     string name = entry.Text("name") ?? "";
-                    var task = new ChildTool($"{id}:t{i}", McpName(name, knownServers) ?? name, input);
+                    var lazy = LazyMcp(name, input);
+                    var task = new ChildTool($"{id}:t{i}", lazy?.Name ?? McpName(name, knownServers) ?? name,
+                        lazy?.Input as JsonObject ?? input);
                     child.Pending.Enqueue(task);
                     if (name == "invoke_subagent" && Spawn(task.Id, new(), input, child.ItemId)) continue;
                     if (name == "send_message" && input.Trimmed("Message") is { } report) child.Report = report;

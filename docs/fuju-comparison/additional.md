@@ -157,3 +157,11 @@ The views replay the agents' turn, item and text events with a sample project an
 | --- | --- |
 | [![Grok and the route on desktop](additional/grok-visualize.png)](additional/grok-visualize.png) | [![Codex and the route on desktop](additional/codex-visualize.png)](additional/codex-visualize.png) |
 | [![Grok in a narrow window](additional/grok-visualize-narrow.png)](additional/grok-visualize-narrow.png) | [![Codex in a narrow window](additional/codex-visualize-narrow.png)](additional/codex-visualize-narrow.png) |
+
+## Visualize through Antigravity
+
+On Debian 13, Antigravity 1.5.31 presented `call_mcp_tool` as an execution request. Tcode recovered `tcode_visualize/visualize` and its arguments from the agent's envelope. With a scripted local Gemini response, the live approval and final card had identical arguments. One server receipt and one chart remained. The following Fuju replays use the same sample project and timestamp treatment as the Grok and Codex captures. Copy HTML reproduced the input.
+
+| Desktop | Narrow window |
+| --- | --- |
+| [![Antigravity and the route on desktop](additional/antigravity-visualize.png)](additional/antigravity-visualize.png) | [![Antigravity in a narrow window](additional/antigravity-visualize-narrow.png)](additional/antigravity-visualize-narrow.png) |

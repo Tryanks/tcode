@@ -101,19 +101,23 @@ internal partial class AcpSession
 
     private static JsonObject Cancelled() => new() { ["outcome"] = new JsonObject { ["outcome"] = "cancelled" } };
 
-    private void Permission(JsonNode id, JsonObject data)
+    internal JsonObject PermissionKind(JsonObject call)
     {
-        var call = data.Object("toolCall") ?? new();
         var title = call.Text("title") ?? "";
         var changes = FileChanges(call);
-        var name = ToolName(call);
-        var kind = call.Text("kind") switch
+        var tool = DescribeTool(call);
+        return tool.Kind switch
         {
             "execute" => new JsonObject { ["kind"] = "exec_command", ["command"] = CommandText(call), ["cwd"] = null },
             _ when changes.Count > 0 => new JsonObject { ["kind"] = "file_change", ["changes"] = changes },
             "read" or "search" or "fetch" => new JsonObject { ["kind"] = "file_read", ["detail"] = title },
-            _ => ToolApproval(name, SessionEntry.McpArguments(name, call["rawInput"]) ?? call["rawInput"], title)
+            _ => ToolApproval(tool.Name, tool.Input, title)
         };
+    }
+
+    private void Permission(JsonNode id, JsonObject data)
+    {
+        var call = data.Object("toolCall") ?? new();
         var options = data.Rows("options").Where(choice => choice.Text("optionId") is not null).Select(choice =>
             ApprovalChoice(choice.Required("optionId"), choice.Text("name") ?? choice.Required("optionId"), choice.Text("kind") switch
             {
@@ -126,8 +130,9 @@ internal partial class AcpSession
             if (!Calls.TryGetValue(key, out var target)) Calls[key] = target = new();
             foreach (var (field, value) in call)
                 if (value is not null) target[field] = value.DeepClone();
+            call = target;
         }
-        AskApproval(id, kind, options, decision => PermissionAnswer(options, decision), parent);
+        AskApproval(id, PermissionKind(call), options, decision => PermissionAnswer(options, decision), parent);
     }
 
     internal static JsonObject PermissionAnswer(JsonArray options, JsonNode? decision)
@@ -265,13 +270,21 @@ internal partial class AcpSession
         return command.Length > 0 ? command : tool.Text("title") ?? "";
     }
 
-    protected virtual string ToolName(JsonObject tool)
+    protected readonly record struct ToolDetails(string Name, JsonNode? Input, string? Kind);
+
+    protected virtual ToolDetails DescribeTool(JsonObject tool)
     {
         var input = tool.Object("rawInput");
         var name = tool.Object("_meta").Object("x.ai/tool").Text("name");
-        if (name == "use_tool") return SessionEntry.McpToolName(input.Trimmed("tool_name") ?? name);
-        if (input.Text("providerIdentifier") is { } server && input.Text("toolName") is { } action) return $"{server}/{action}";
-        return name ?? input.Text("_toolName") ?? tool.Text("title") ?? tool.Text("kind") ?? "tool";
+        if (name == "use_tool" && input.Trimmed("tool_name") is { } wire)
+        {
+            name = SessionEntry.McpToolName(wire);
+            return new(name, SessionEntry.McpArguments(name, input) ?? input, "other");
+        }
+        if (input.Text("providerIdentifier") is { } server && input.Text("toolName") is { } action)
+            return new($"{server}/{action}", input?["args"], "other");
+        var kind = tool.Text("kind");
+        return new(name ?? input.Text("_toolName") ?? tool.Text("title") ?? kind ?? "tool", tool["rawInput"], kind);
     }
 
     protected virtual void Written(string file, string? before, string after)
@@ -343,19 +356,16 @@ internal partial class AcpSession
             var streams = string.Join('\n', new[] { raw.Text("stdout"), raw.Text("stderr") }.Where(text => text?.Length > 0));
             output.Add(streams.Length > 0 ? streams : result.DeepClone());
         }
-        var input = tool.Object("rawInput");
-        var arguments = input.Text("providerIdentifier") is not null && input.Text("toolName") is not null ?
-            input?["args"] : tool["rawInput"];
-        var name = ToolName(tool);
-        var item = ToolItem(name, SessionEntry.McpArguments(name, arguments) ?? arguments, output.Count > 0 ? output : null, status);
+        var details = DescribeTool(tool);
+        var item = ToolItem(details.Name, details.Input, output.Count > 0 ? output : null, status);
         var changes = FileChanges(tool);
-        if (tool.Text("kind") == "execute") item = CommandItem(CommandText(tool), item.Text("output") ?? "", status, exit);
-        else if (tool.Text("kind") == "think") item = TextItem(item.Text("output") ?? tool.Text("title") ?? "", true);
+        if (details.Kind == "execute") item = CommandItem(CommandText(tool), item.Text("output") ?? "", status, exit);
+        else if (details.Kind == "think") item = TextItem(item.Text("output") ?? tool.Text("title") ?? "", true);
         else if (changes.Count > 0) item = new JsonObject
         {
             ["kind"] = "file_change", ["changes"] = changes, ["status"] = status, ["output"] = item.Text("output")
         };
-        else if (tool.Text("kind") == "read" && tool.Rows("locations").FirstOrDefault() is { } location)
+        else if (details.Kind == "read" && tool.Rows("locations").FirstOrDefault() is { } location)
             item["family"] = new JsonObject { ["type"] = "read", ["path"] = location.Text("path"), ["first_line"] = location.Number("line") };
         PresentTool(id, item, status != "in_progress", parent);
     }

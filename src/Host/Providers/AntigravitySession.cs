@@ -256,7 +256,20 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
         return null;
     }
 
-    protected override string ToolName(JsonObject tool) => McpName(tool.Text("title") ?? "", knownServers) ?? base.ToolName(tool);
+    private static ToolDetails? LazyMcp(string title, JsonObject? input)
+    {
+        if (input.Trimmed("ServerName") is not { } server || input.Trimmed("ToolName") is not { } action ||
+            title is not ("call_mcp_tool" or "Run call_mcp_tool") && title != "MCP Tool " + action ||
+            input?["Arguments"] is not JsonObject args) return null;
+        return new ToolDetails($"{server}/{action}", args, "other");
+    }
+
+    protected override ToolDetails DescribeTool(JsonObject tool)
+    {
+        string title = tool.Text("title") ?? "";
+        if (LazyMcp(title, tool.Object("rawInput")) is { } lazy) return lazy;
+        return McpName(title, knownServers) is { } name ? new(name, tool["rawInput"], "other") : base.DescribeTool(tool);
+    }
 
     protected override void MapTool(string id, JsonObject tool, string? parent)
     {
