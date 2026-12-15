@@ -264,9 +264,12 @@ internal abstract class ProviderSession : IProviderSession
 
     protected JsonObject? Content(string id) => items.GetValueOrDefault(id).Object("content");
 
-    protected void Background(string id, string? parent = null)
+    protected IEnumerable<string> RunningCommands => started.Where(id =>
+        items[id]["parent_item_id"] == null && Content(id).Text("kind") == "command_execution");
+
+    protected void Background(string id, string? parent = null, bool keepOpen = false)
     {
-        started.Remove(id);
+        if (!keepOpen) started.Remove(id);
         Emit(AgentKind.ItemBackgrounded, new JsonObject { ["item_id"] = id, ["parent_item_id"] = parent });
     }
 

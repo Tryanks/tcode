@@ -85,9 +85,12 @@ internal sealed partial class CodexSession
                 }
                 if (LastUsage is not null) LastUsage["duration_ms"] = finished.Number("durationMs");
                 ClearPendingInput();
-                if (status == "completed")
+                if (status == "completed" && !Interrupted)
+                {
+                    foreach (var commandId in RunningCommands) DetachCommand(commandId);
                     foreach (var childItem in parents.Values.Distinct())
                         if (Content(childItem).Text("status") == "in_progress") Background(childItem);
+                }
                 Finish(status, continuing ? null : previousTurn);
                 continuing = false;
                 Observe(LoadBackgroundAsync(afterTurn: true));

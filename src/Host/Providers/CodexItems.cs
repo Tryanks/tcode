@@ -10,7 +10,11 @@ internal sealed partial class CodexSession
     {
         if (source.Text("id") is not { } id) return;
         var body = ItemContent(source, done, Content(id), done && stoppedCommands.Remove(id));
-        if (done) inputBuffer.Remove(id);
+        if (done)
+        {
+            inputBuffer.Remove(id);
+            if (detachedCommands.Remove(id)) refreshTerminals?.TrySetResult();
+        }
         Item(id, body, done, parent);
         if (done && parent is null && source.Text("type") == "agentMessage" && source["questions"] is JsonArray { Count: > 0 })
             AsyncQuestions(source);

@@ -15,7 +15,8 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
     private string? lastEffort;
     private bool continuing;
     private string? previousTurn;
-    private bool checkingBackground;
+    private TaskCompletionSource? refreshTerminals;
+    private readonly HashSet<string> detachedCommands = [];
     private JsonArray background = [];
     private readonly HashSet<string> stoppedCommands = [];
     private readonly List<(string Id, string Text)> steers = [];
@@ -111,23 +112,39 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
         if (state.ContainsKey("goal")) Goal(state.Object("goal"));
     }
 
+    protected override bool OutlivesTurn(string id, JsonObject entry) => detachedCommands.Contains(id);
+
+    private void DetachCommand(string id)
+    {
+        if (detachedCommands.Add(id)) Background(id, keepOpen: true);
+    }
+
     private async Task LoadBackgroundAsync(bool afterTurn = false)
     {
         if (afterTurn) await Task.Delay(TimeSpan.FromSeconds(1), Stopping);
-        if (checkingBackground) return;
-        checkingBackground = true;
+        if (refreshTerminals != null)
+        {
+            refreshTerminals.TrySetResult();
+            return;
+        }
         try
         {
             do
             {
+                var refresh = refreshTerminals = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 var state = await Pipe.RequestAsync("thread/backgroundTerminals/list", Thread, Stopping);
+                if (refresh.Task.IsCompleted) continue;
                 var tasks = new JsonArray();
                 foreach (var entry in state.Rows("data"))
                 {
                     if (entry.Trimmed("processId") is not { } process) continue;
                     var known = background.FirstOrDefault(row => row.Text("id") == process);
                     string? item = entry.Text("itemId");
-                    if (item is not null && !background.Any(row => row.Text("item_id") == item)) Background(item);
+                    if (item is not null && !background.Any(row => row.Text("item_id") == item))
+                    {
+                        if (Content(item).Text("status") == "in_progress") DetachCommand(item);
+                        else Background(item);
+                    }
                     tasks.Add(new JsonObject
                     {
                         ["id"] = process, ["name"] = entry.Text("command") ?? process, ["item_id"] = item,
@@ -141,11 +158,12 @@ internal sealed partial class CodexSession(SessionBinding binding) : PipeSession
                     Emit(AgentKind.BackgroundTasksChanged, new JsonObject { ["count"] = tasks.Count });
                 }
                 if (tasks.Count == 0) break;
-                await Task.Delay(TimeSpan.FromSeconds(5), Stopping);
+                try { await refresh.Task.WaitAsync(TimeSpan.FromSeconds(5), Stopping); }
+                catch (TimeoutException) { }
             }
             while (!Closed);
         }
-        finally { checkingBackground = false; }
+        finally { refreshTerminals = null; }
     }
 
     internal override Task<JsonObject> UsageAsync(CancellationToken cancel)

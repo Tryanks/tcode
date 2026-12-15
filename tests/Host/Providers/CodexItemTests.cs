@@ -8,6 +8,49 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class CodexItemTests
 {
     [TestMethod]
+    public async Task BackgroundShellRetainsItsOutputUntilTheNativeCompletionArrives()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new CodexSession(ProviderRecording.Bind("codex", events));
+        ValueTask Receive(string json) => session.ReceiveAsync(JsonNode.Parse(json)!.AsObject());
+        await Receive("""{"method":"turn/started","params":{"turn":{"id":"a"}}}""");
+        await Receive("""
+            {"method":"item/started","params":{"item":{"id":"run","type":"commandExecution","command":"collect","status":"inProgress"}}}
+            """);
+        await Receive("""{"method":"item/commandExecution/outputDelta","params":{"itemId":"run","delta":"one"}}""");
+        await Receive("""{"method":"turn/completed","params":{"turn":{"id":"a","status":"completed"}}}""");
+        Assert.IsFalse(events.Any(e => e.Kind == AgentKind.ItemCompleted));
+        Assert.AreEqual("run", events.Single(e => e.Kind == AgentKind.ItemBackgrounded).Fields.Text("item_id"));
+        await Receive("""{"method":"turn/started","params":{"turn":{"id":"b"}}}""");
+        await Receive("""{"method":"turn/completed","params":{"turn":{"id":"b","status":"interrupted"}}}""");
+        await Receive("""{"method":"item/commandExecution/outputDelta","params":{"itemId":"run","delta":" two"}}""");
+        await Receive("""
+            {"method":"item/completed","params":{"item":{"id":"run","type":"commandExecution","status":"completed","exitCode":0}}}
+            """);
+        Assert.AreEqual(1, events.Count(e => e.Kind == AgentKind.ItemStarted));
+        Assert.AreEqual(1, events.Count(e => e.Kind == AgentKind.ItemBackgrounded));
+        var command = events.Single(e => e.Kind == AgentKind.ItemCompleted).Fields.Object("content");
+        Assert.AreEqual("collect", command.Text("command"));
+        Assert.AreEqual("one two", command.Text("output"));
+        Assert.AreEqual(0L, command.Number("exit_code"));
+    }
+
+    [TestMethod]
+    public async Task InterruptedForegroundCommandDoesNotBecomeABackgroundTask()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new CodexSession(ProviderRecording.Bind("codex", events));
+        foreach (string json in new[]
+        {
+            """{"method":"turn/started","params":{"turn":{"id":"a"}}}""",
+            """{"method":"item/started","params":{"item":{"id":"run","type":"commandExecution","command":"collect"}}}""",
+            """{"method":"turn/completed","params":{"turn":{"id":"a","status":"interrupted"}}}"""
+        }) await session.ReceiveAsync(JsonNode.Parse(json)!.AsObject());
+        Assert.IsFalse(events.Any(e => e.Kind == AgentKind.ItemBackgrounded));
+        Assert.AreEqual("interrupted", events.Single(e => e.Kind == AgentKind.ItemCompleted).Fields["content"].Text("status"));
+    }
+
+    [TestMethod]
     public void ToolOutputPreservesDistinctStructuredResultsAndIdentifiesActualImageFormats()
     {
         var source = JsonNode.Parse("""
