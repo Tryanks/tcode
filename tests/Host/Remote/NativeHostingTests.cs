@@ -28,7 +28,7 @@ public partial class NativeHostingTests
         root.Delete(true);
     }
 
-    private async Task<HostRuntime> StartAsync(string name, bool enabled = true)
+    private async Task<HostRuntime> StartAsync(string name, bool enabled = true, ushort port = 0)
     {
         var host = new HostRuntime(Folder(name));
         host.Settings = new JsonObject
@@ -37,7 +37,7 @@ public partial class NativeHostingTests
             ["traverse"] = new JsonObject { ["mode"] = "off" }
         };
         host.Register(new HistoryModule());
-        host.Register(new RemoteModule(port: 0, advertise: false));
+        host.Register(new RemoteModule(port: port, advertise: false));
         host.Query("ping", _ => Wire.Tag("pong"));
         await host.StartAsync();
         return host;
@@ -278,6 +278,55 @@ public partial class NativeHostingTests
         await Hosting(host, Wire.Tag("group", Wire.Tag("set_device_access", "none")));
         var closed = await Assert.ThrowsAsync<IOException>(() => client.ConnectAsync(id, Cancel));
         Assert.AreEqual("AccessClosed", closed.Message);
+    }
+
+    [TestMethod]
+    public async Task AReturningMachinePicksUpOfflineEditsAndPreservesLaterDirectPairing()
+    {
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        Task<JsonObject> Change(HostRuntime server, string operation, JsonNode value) =>
+            Hosting(server, Wire.Tag("group", Wire.Tag(operation, value)));
+        async Task Until(HostRuntime server, Func<JsonObject, bool> visible)
+        {
+            while (!visible(await Hosting(server, Wire.Tag("state")))) await Task.Delay(40, Cancel);
+        }
+        await using var desktop = await StartAsync("desktop");
+        await using var phone = new RemoteClient(Folder("phone"), "Study phone");
+        var group = await Change(desktop, "create", new JsonObject { ["name"] = "Office" });
+        string first = group.Required("host_id");
+        string second, device;
+        ushort port;
+        await using (var studio = await StartAsync("studio"))
+        {
+            var link = await Invite(studio);
+            port = Invitation.Parse(link).Port;
+            second = (await phone.PairAsync(link, "127.0.0.1", Cancel)).Required("host_id");
+            var joined = await Change(studio, "join", new JsonObject
+            {
+                ["link"] = await Invite(desktop), ["address"] = "127.0.0.1"
+            });
+            device = joined["devices"]!.AsArray().OfType<JsonObject>().Single(d => (string?)d["name"] == "Study phone").Required("id");
+            await using var connected = await phone.ConnectAsync(second, Cancel);
+            Assert.AreEqual(2, phone.List().Count);
+        }
+        JsonNode? Label(JsonObject state) => state["group"]!["machines"]!.AsArray().Single(x => (string?)x!["id"] == second)!["label"];
+        bool Admitted(JsonObject state) => state["devices"]!.AsArray().Any(x => (string?)x!["id"] == device);
+        await Change(desktop, "set_label", new JsonObject { ["machine"] = second, ["label"] = "Recording room" });
+        await Hosting(desktop, Wire.Tag("revoke_device", device));
+        await using var returned = await StartAsync("studio", port: port);
+        await Until(returned, state => (string?)Label(state) == "Recording room" && !Admitted(state));
+        var refused = await Assert.ThrowsAsync<IOException>(() => phone.ConnectAsync(second, Cancel));
+        Assert.AreEqual("AuthenticationRejected", refused.Message);
+        await phone.PairAsync(await Invite(returned), "127.0.0.1", Cancel);
+        await Change(returned, "set_label", new JsonObject { ["machine"] = second, ["label"] = "" });
+        await Until(desktop, state => Label(state) == null && Admitted(state));
+        await using (var other = await phone.ConnectAsync(first, Cancel))
+            Assert.AreEqual("pong", (string?)(await Call(other, 1, "ping"))["Ok"]?["type"]);
+        await Change(desktop, "remove_machine", second);
+        await Until(returned, state => state["group"] == null);
+        await using var direct = await phone.ConnectAsync(second, Cancel);
+        Assert.AreEqual("pong", (string?)(await Call(direct, 2, "ping"))["Ok"]?["type"]);
+        Assert.IsNull(phone.List().Single(h => (string?)h!["host_id"] == second)!["group_id"]);
     }
 
     [TestMethod]

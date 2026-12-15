@@ -107,6 +107,14 @@ public sealed class SpaceSessionTests
     private async Task<string> Draft(RemoteConnection device) =>
         (string)(await Call(device, "start_draft", new() { ["project_id"] = project, ["cwd"] = checkout }))!;
 
+    private async Task ExpectClosed(RemoteConnection link)
+    {
+        string? line;
+        try { line = await readers[link].ReadLineAsync(Cancel); }
+        catch (IOException) { return; }
+        Assert.IsNull(line);
+    }
+
     private async Task Wait(string id, Func<SessionState, bool> ready)
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
@@ -189,6 +197,65 @@ public sealed class SpaceSessionTests
         await Grant(policy);
         await using var restricted = await Open(tablet);
         await Call(restricted, "terminal", new() { ["terminal_id"] = tab }, "space_policy", "subscribe");
+    }
+
+    [TestMethod]
+    public async Task AGroupMemberRequiresAdmissionAndAViewDowngradeDoesNotAffectSpaceGuests()
+    {
+        async Task<JsonObject> Host(HostRuntime server, JsonObject action) =>
+            (await server.InvokeAsync(HostPeer.Local, "query", "hosting", new() { ["action"] = action }, Cancel))["content"]!.AsObject();
+        Task<JsonObject> Group(string operation, JsonNode value) => Host(host, Wire.Tag("group", Wire.Tag(operation, value)));
+        await using var studio = await ApplicationHost.OpenAsync(Folder("studio"),
+            options: new(Port: 0, Name: "Studio", RemoteEnabled: true, Advertise: false, Traverse: []));
+        await Host(studio, Wire.Tag("group", Wire.Tag("create", new JsonObject { ["name"] = "Office" })));
+        var state = await Group("join", new JsonObject
+        {
+            ["link"] = (await Host(studio, Wire.Tag("new_invitation"))).Required("invite"), ["address"] = "127.0.0.1"
+        });
+        Assert.AreEqual(true, (bool?)state["group"]?["accept_threads"]);
+        Assert.AreEqual(false, (bool?)state["group"]?["accept_projects"]);
+        await Host(host, Wire.Tag("set_enabled", false));
+        await using var reader = new RemoteClient(Folder("reader"), "Reader");
+        await reader.PairAsync((await Host(studio, Wire.Tag("new_invitation"))).Required("invite"), "127.0.0.1", Cancel);
+        do
+        {
+            state = await Host(host, Wire.Tag("state"));
+            if (state["group"]!["declined"]!.AsArray().Count > 0) break;
+            await Task.Delay(30, Cancel);
+        } while (true);
+        var guest = (string)state["group"]!["declined"]!.AsArray().Single()!["id"]!;
+        await Host(host, Wire.Tag("set_enabled", true));
+        var refusal = await Assert.ThrowsAsync<IOException>(() => Open(reader));
+        Assert.AreEqual("AuthenticationRejected", refusal.Message);
+        await Group("admit", guest);
+        await Grant(Accounts("codex"));
+        await using var member = await Open(phone);
+        var id = await Draft(member);
+        await Call(member, "send_turn", new() { ["session_id"] = id, ["text"] = "Public outline" });
+        await Wait(id, s => s.Records.Any(x => (string?)x["event"]?["type"] == "turn_started"));
+        await using var operatorLink = await Open(reader);
+        await Call(operatorLink, "rename_session", new() { ["session_id"] = id, ["title"] = "Review" });
+        await Group("set_accept_projects", true);
+        state = await Group("set_device_access", "view");
+        await ExpectClosed(operatorLink);
+        Assert.AreEqual(false, (bool?)state["group"]?["accept_threads"]);
+        Assert.AreEqual(false, (bool?)state["group"]?["accept_projects"]);
+        await using var viewer = await Open(reader);
+        var scope = await Call(viewer, "scope", new(), kind: "subscribe");
+        Assert.AreEqual(true, (bool?)scope?["view_only"]);
+        var history = await Call(viewer, "session_history_page", new() { ["session_id"] = id }, kind: "query");
+        StringAssert.Contains(history!.ToJsonString(), "Public outline");
+        await Call(viewer, "rename_session", new() { ["session_id"] = id, ["title"] = "Edited" }, "view_only");
+        await Call(viewer, "terminal", new() { ["terminal_id"] = 1 }, "out_of_scope", "subscribe");
+        await Call(viewer, "begin_upload", new() { ["session_id"] = id }, "out_of_scope", "query");
+        await Call(viewer, "hosting", new() { ["action"] = Wire.Tag("state") }, "out_of_scope", "query");
+        await Group("set_device_access", "none");
+        await ExpectClosed(viewer);
+        var closed = await Assert.ThrowsAsync<IOException>(() => Open(reader));
+        Assert.AreEqual("AccessClosed", closed.Message);
+        await Call(member, "rename_session", new() { ["session_id"] = id, ["title"] = "Finished" });
+        await using var current = await Open(tablet);
+        Assert.AreEqual("space", (string?)(await Call(current, "scope", new(), kind: "subscribe"))?["scope"]?["type"]);
     }
 
     [TestMethod]
