@@ -15,15 +15,20 @@ public sealed partial class Workspace
         {
             entries.Add(MenuFlyoutItem(L("project_icon.title"), () => _ = ChooseProjectIcon(id, root)));
             entries.Add(MenuFlyoutItem(L("sidebar.change_project_root"), () => _ = ChangeProjectRoot(project)));
-            if (Entries(Hosting?["group"]?["machines"]).Any(m => (bool?)m["this_machine"] != true))
+            if (canMoveProjects)
                 entries.Add(MenuFlyoutItem(L("machines.move.menu_item"), () => _ = MoveProjectToMachine(id, name)));
             entries.Add(MenuFlyoutItem(L("sidebar.project_thread_rules"), () => _ = EditProjectThreadRules(project)));
         }
         if (!ViewOnly)
         {
-            var ids = Common.Sessions.Values.Where(m => (string?)m["project_id"] == id && m["archived_at"] == null)
-                .Select(m => (string)m["id"]!).ToList();
-            entries.Add(MenuFlyoutItem(L("sidebar.archive_all"), () => _ = ArchiveProjectThreads(ids), isEnabled: () => ids.Count > 0));
+            IEnumerable<string> Threads()
+            {
+                _ = IndexRevision;
+                return Common.Sessions.Values.Where(m => (string?)m["project_id"] == id && m["archived_at"] == null)
+                    .Select(m => (string)m["id"]!);
+            }
+            entries.Add(MenuFlyoutItem(L("sidebar.archive_all"), () => _ = ArchiveProjectThreads(Threads().ToList()),
+                isEnabled: () => Threads().Any()));
             if ((string?)Scope?["type"] == "full")
                 entries.Add(TcodeFluentDesign.DestructiveItem(L("sidebar.remove_project"), () => _ = RemoveProject(project)));
         }
@@ -31,10 +36,11 @@ public sealed partial class Workspace
             entries.Add(MenuFlyoutItem(L("sidebar.reveal_project"), () => RevealProject(root), isEnabled: () => Directory.Exists(root)));
         if (!ViewOnly && (string?)Scope?["type"] == "full" && CanManageHosting)
         {
-            foreach (var space in Entries(Hosting?["spaces"]))
+            foreach (var (spaceId, spaceName) in shareTargets ?? [])
             {
-                string spaceId = (string)space["id"]!, spaceName = (string)space["name"]!;
-                entries.Add(MenuFlyoutItem(L("spaces.share.to").Replace("%{name}", spaceName), () => ToggleProjectShare(spaceId, id)));
+                entries.Add(ToggleMenuFlyoutItem(L("spaces.share.to").Replace("%{name}", spaceName),
+                    () => Entries(HostedSpace(spaceId)?["project_ids"]).Any(value => (string?)value == id),
+                    _ => ToggleProjectShare(spaceId, id)));
             }
             entries.Add(MenuFlyoutItem(L("spaces.share.new"), () => _ = ShareInNewSpace(id)));
         }
@@ -71,12 +77,5 @@ public sealed partial class Workspace
 #endif
     }
 
-    private async Task ShareInNewSpace(string project)
-    {
-        var name = TextField().Placeholder(L("spaces.create.placeholder"));
-        if (!await Form(L("spaces.create.share_title"), name, "spaces.create.action") || OptionalValue(name.Text) is not { } label) return;
-        var response = await Query("hosting", new() { ["action"] = SettingsTag("spaces", SettingsTag("create", new JsonObject { ["name"] = label })) });
-        if ((string?)response?["content"]?["created_space_id"] is { } space)
-            await ChangeHosting("set_projects", new JsonObject { ["id"] = space, ["project_ids"] = new JsonArray(JsonValue.Create(project)) }, "spaces");
-    }
+    private Task ShareInNewSpace(string project) => OpenHostingForm(HostingForm.CreateSpace, project);
 }

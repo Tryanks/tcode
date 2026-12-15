@@ -249,12 +249,15 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 if (replica.Sessions.Count > 0) MobileDiagnostics.Record("threads");
                 OpenRequestedThread();
                 ChooseInitialThread();
+                goto case "index_upsert_project";
+            case "index_upsert_project":
+            case "index_remove_project":
+                ProjectSectionsRevision++;
                 goto case "index_upsert_session";
             case "index_remove_session":
                 if ((string?)data?["session_id"] is { } removed) threadDiffOptions.Remove(removed);
                 goto case "index_upsert_session";
-            case "index_upsert_session": case "index_upsert_project":
-            case "index_remove_project":
+            case "index_upsert_session":
             case "index_summary_replaced": case "index_activities_changed":
                 IndexRevision++;
                 break;

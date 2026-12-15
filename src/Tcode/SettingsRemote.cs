@@ -143,10 +143,25 @@ public sealed partial class Workspace
         }, wide: true, titleContent: () => Text(Name).FontSize(18).LineHeight(28).FontWeight(600));
     }
 
-    private Node SpaceControls(JsonNode space)
+    private Task OpenSharedLink(string id, string name, string project) =>
+        SettingsDialog(L("spaces.shared.title").Replace("%{name}", name), done =>
+        {
+            var body = Dynamic(() =>
+            {
+                var space = HostedSpace(id);
+                if (space == null || !Entries(space["project_ids"]).Any(value => (string?)value == project))
+                    return SettingsDetailText(L("spaces.missing"));
+                var label = (string?)Common.Projects.GetValueOrDefault(project)?["name"] ?? project;
+                return SpaceLink(space, L("spaces.shared.description").Replace("%{project}", label));
+            });
+            return Column(ScrollView(body).MaxHeight(Math.Max(80, window.Size.Height - 196)),
+                Row(AlertButton(L("spaces.done"), () => done(true), primary: true)).Justify(Justify.End))
+                .AlignItems(Align.Stretch).Gap(12);
+        }, wide: true);
+
+    private Node SpaceLink(JsonNode space, string description)
     {
-        string id = Field(space, "id"), name = Field(space, "name");
-        var items = new List<Node>();
+        string id = Field(space, "id");
         void Act(string action, JsonObject fields)
         {
             fields["id"] = id;
@@ -156,12 +171,9 @@ public sealed partial class Workspace
         var link = Column().AlignItems(Align.Stretch).Gap(8);
         if (space["link"]?.ToString() is { } invitation)
         {
-            var controls = Column(SettingsDetailText(L("spaces.link.description").Replace("%{name}", name)),
-                Wrap(HostingActionButton("spaces.link.copy", () =>
-                    {
-                        if (window.Clipboard != null) _ = window.Clipboard.SetTextAsync(invitation);
-                        _ = ShowWorkspaceNotice(L("spaces.link.copied"), success: true);
-                    }, outline: true), HostingActionButton("spaces.link.regenerate", () => Act("regenerate_link", new()), outline: true)).Gap(8))
+            var controls = Column(SettingsDetailText(description),
+                Wrap(HostingActionButton("spaces.link.copy", () => _ = CopyInvitation(invitation, "spaces.link.copied"), outline: true),
+                    HostingActionButton("spaces.link.regenerate", () => Act("regenerate_link", new()), outline: true)).Gap(8))
                 .AlignItems(Align.Stretch).Gap(12);
             link.Add(new InvitationLayout(controls, new InvitationCode(invitation)));
         }
@@ -176,7 +188,19 @@ public sealed partial class Workspace
         }
         link.Add(SettingsCard(SettingToggle("spaces.link.enabled", () => (bool?)space["link_enabled"] == true,
             value => Act("set_link_enabled", new() { ["enabled"] = value }), includeLabel: true)));
-        items.Add(link);
+        return link;
+    }
+
+    private Node SpaceControls(JsonNode space)
+    {
+        string id = Field(space, "id"), name = Field(space, "name");
+        string machine = OptionalValue((string?)Hosting?["host_name"] ?? "") ?? L("spaces.machine_unnamed");
+        void Act(string action, JsonObject fields)
+        {
+            fields["id"] = id;
+            _ = ChangeHosting(action, fields, "spaces");
+        }
+        var items = new List<Node> { SpaceLink(space, L("spaces.link.description").Replace("%{name}", name)) };
         var displayed = Entries(space["project_ids"]).Select(p => p.ToString()).ToList();
         void ToggleProject(string projectId)
         {

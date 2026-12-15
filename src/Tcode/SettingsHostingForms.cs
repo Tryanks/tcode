@@ -23,7 +23,6 @@ public sealed partial class Workspace
         else if (primary) button.Background(Design.Blue);
         else button.Hover(style => style.Background(Design.Hover));
         if (outline) button.Border(1, Design.Border);
-        // Host snapshots can replace the launching row while its modal is open.
         return button.Clickable(() =>
         {
             if (conversationScope is { IsDisposed: false } owner) owner.Run(action);
@@ -65,13 +64,13 @@ public sealed partial class Workspace
         return HostingWarning(list);
     }
 
-    private async Task OpenHostingForm(HostingForm form)
+    private async Task OpenHostingForm(HostingForm form, string? share = null)
     {
         bool space = form == HostingForm.CreateSpace, join = form == HostingForm.JoinGroup;
         string prefix = space ? "spaces.create." : join ? "group.join." : "group.create.";
         string action = L(prefix + (space ? "action" : "confirm"));
         string value = "", address = "";
-        bool submitted = await SettingsDialog(L(prefix + "title"), done =>
+        bool submitted = await SettingsDialog(L(prefix + (share == null ? "title" : "share_title")), done =>
         {
             void Submit()
             {
@@ -113,11 +112,21 @@ public sealed partial class Workspace
         try
         {
             var result = await client.RequestAsync("query", "hosting", new JsonObject { ["action"] = command }, Unmounted).ConfigureAwait(false);
+            var state = result?["content"];
+            if (share != null && (string?)state?["created_space_id"] is { } created)
+            {
+                var add = SettingsTag("spaces", SettingsTag("set_projects", new JsonObject
+                    { ["id"] = created, ["project_ids"] = new JsonArray(JsonValue.Create(share)) }));
+                await client.RequestAsync("query", "hosting", new JsonObject { ["action"] = add }, Unmounted).ConfigureAwait(false);
+            }
             window.Post(() =>
             {
                 if (!Current(client)) return;
-                var state = result?["content"];
-                if (space && (string?)state?["created_space_id"] is { } id) _ = OpenSpaceDetails(id, value.Trim());
+                if (space && (string?)state?["created_space_id"] is { } id)
+                {
+                    if (share == null) _ = OpenSpaceDetails(id, value.Trim());
+                    else _ = OpenSharedLink(id, value.Trim(), share);
+                }
                 if (join && (string?)state?["group"]?["name"] is { } name)
                     _ = ShowWorkspaceNotice(L("group.join.joined").Replace("%{name}", name), success: true);
             });

@@ -16,6 +16,20 @@ public sealed partial class Workspace
             Common.HostingReceivedAt.AddSeconds(expires));
     }
 
+    private async Task CopyInvitation(string link, string success)
+    {
+        if (window.Clipboard is not { } clipboard) return;
+        try
+        {
+            await clipboard.SetTextAsync(link);
+            if (!Unmounted.IsCancellationRequested) await ShowWorkspaceNotice(L(success), success: true);
+        }
+        catch (Exception error)
+        {
+            if (!Unmounted.IsCancellationRequested) await ShowWorkspaceNotice(error.Message);
+        }
+    }
+
     private sealed class InvitationCode(string link) : Component
     {
         protected override Node Build()
@@ -30,7 +44,7 @@ public sealed partial class Workspace
             int module = Math.Clamp((int)(AppWindow.Current.Size.Width - 48) / width, 1, preferred);
             int side = width * module;
             return Image(ImageSource.FromBytes(code.ToPngBitmap(quietZone, module))).Width(side).Height(side)
-                .AlignSelf(Align.Center).CornerRadius(8).Background(Color.White).Border(1, Design.Border);
+                .AlignSelf(Align.Center).CornerRadius(8).Background(Color.White).Border(1, Design.Border).TestId("invitation-qr");
         }
     }
 
@@ -101,14 +115,8 @@ public sealed partial class Workspace
                         string countdown = time.TotalHours >= 1 ? $"{(long)time.TotalHours}:{time.Minutes:D2}:{time.Seconds:D2}" : $"{time.Minutes}:{time.Seconds:D2}";
                         return owner.L("remote.invite.expires").Replace("%{time}", countdown);
                     }).FontSize(12).LineHeight(16).Color(Design.Muted));
-                details.Add(Wrap(owner.HostingActionButton("remote.invite.copy", () =>
-                    {
-                        if (host.Clipboard is { } clipboard)
-                        {
-                            _ = clipboard.SetTextAsync(link);
-                            _ = owner.ShowWorkspaceNotice(owner.L("remote.invite.copied"), success: true);
-                        }
-                    }, outline: true), Renew()).Gap(8));
+                details.Add(Wrap(owner.HostingActionButton("remote.invite.copy",
+                    () => _ = owner.CopyInvitation(link, "remote.invite.copied"), outline: true), Renew()).Gap(8));
                 details.AlignItems(Align.Stretch).Gap(12).MinWidth(200).Grow();
                 return new InvitationLayout(details, new InvitationCode(link)).Padding(12);
             }, () => Row(SettingsBodyText(owner.L("remote.invite.expired")).Wrap().Grow(), Renew(primary: true))

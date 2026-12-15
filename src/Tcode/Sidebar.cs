@@ -18,16 +18,24 @@ public sealed partial class Workspace
     private readonly Dictionary<string, bool> settledOpen = [];
     private HashSet<string> hiddenFromThreads = [];
     private Dictionary<string, string[]> sharedProjects = [];
+    private (string Id, string Name)[]? shareTargets;
+    private bool canMoveProjects;
 
     private void UpdateSharedProjects()
     {
-        var sharing = Entries(Hosting?["spaces"]).SelectMany(space => Entries(space["project_ids"])
+        var spaces = Entries(Hosting?["spaces"]).ToArray();
+        var targets = Hosting == null ? null : spaces.Select(space => (Field(space, "id"), Field(space, "name"))).ToArray();
+        var movable = Entries(Hosting?["group"]?["machines"]).Any(m => (bool?)m["this_machine"] != true);
+        var sharing = spaces.SelectMany(space => Entries(space["project_ids"])
             .Select(id => (Id: id.ToString(), Name: Field(space, "name"), Hidden: Flag(space, "hidden_from_threads")))).ToArray();
         var hidden = sharing.Where(item => item.Hidden).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         var names = sharing.GroupBy(item => item.Id).ToDictionary(g => g.Key, g => g.Select(item => item.Name).ToArray());
         bool visibilityChanged = !hiddenFromThreads.SetEquals(hidden);
-        if (!visibilityChanged && sharedProjects.Count == names.Count &&
+        bool targetsChanged = shareTargets == null ? targets != null : targets == null || !shareTargets.SequenceEqual(targets);
+        if (!visibilityChanged && !targetsChanged && movable == canMoveProjects && sharedProjects.Count == names.Count &&
             names.All(item => sharedProjects.TryGetValue(item.Key, out var old) && item.Value.SequenceEqual(old))) return;
+        shareTargets = targets;
+        canMoveProjects = movable;
         sharedProjects = names;
         hiddenFromThreads = hidden;
         ProjectSectionsRevision++;
@@ -161,7 +169,7 @@ public sealed partial class Workspace
         if (entry.Key == "hidden") return SettingsDetailText(entry.Title).Padding(12);
         return Dynamic(() =>
         {
-            _ = IndexRevision;
+            if (!entry.Key.StartsWith("project/", StringComparison.Ordinal)) _ = IndexRevision;
             _ = ProjectSectionsRevision;
             return SidebarHeading(entry, activate);
         });
