@@ -9,6 +9,46 @@ namespace Tcode.Host.Tests;
 public sealed class ProfileStoreTests
 {
     [TestMethod]
+    public async Task ClearingDraftTextRemovesTheStoredRowUnlessTheDraftStillHasWork()
+    {
+        using var profile = new TemporaryProfile();
+        string cwd = Directory.CreateDirectory(Path.Combine(profile.Root, "notes")).FullName;
+        string cleared, scheduled;
+        await using (var first = await ApplicationHost.OpenAsync(profile.Root))
+        {
+            Task<JsonObject> Command(string op, JsonObject data) => first.InvokeAsync(HostPeer.Local, "command", op, data);
+            string project = (await Command("create_project", new() { ["root"] = cwd })).Required("content");
+            async Task<string> Draft(string text)
+            {
+                string id = (await Command("start_draft", new() { ["project_id"] = project })).Required("content");
+                await Command("set_draft_text", new() { ["session_id"] = id, ["text"] = text });
+                return id;
+            }
+            cleared = await Draft("北駅");
+            scheduled = await Draft("To send");
+        }
+        await using (var second = await ApplicationHost.OpenAsync(profile.Root))
+        {
+            Assert.AreEqual("北駅", second.Session(cleared).Meta.Required("draft_text"));
+            await second.InvokeAsync(HostPeer.Local, "command", "set_draft_workspace", new()
+            {
+                ["session_id"] = scheduled, ["mode"] = new JsonObject { ["kind"] = "new_worktree", ["base"] = "main" }
+            });
+            await second.InvokeAsync(HostPeer.Local, "command", "schedule_turn", new()
+            {
+                ["session_id"] = scheduled, ["text"] = "Later", ["attachment_paths"] = new JsonArray(),
+                ["due"] = new JsonObject { ["after_secs"] = 3600 }
+            });
+            foreach (string id in new[] { cleared, scheduled })
+                await second.InvokeAsync(HostPeer.Local, "command", "set_draft_text", new() { ["session_id"] = id, ["text"] = " " });
+            Assert.IsTrue(second.Sessions.ContainsKey(cleared));
+        }
+        await using var third = await ApplicationHost.OpenAsync(profile.Root);
+        Assert.IsFalse(third.Sessions.ContainsKey(cleared));
+        Assert.AreEqual("Later", third.Session(scheduled).Extras["queue"]?[0]?["text"]?.ToString());
+    }
+
+    [TestMethod]
     public async Task ARedundantParentPathFromAnEarlierDesktopRemainsOpenable()
     {
         using var profile = new TemporaryProfile();

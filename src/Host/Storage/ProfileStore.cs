@@ -239,6 +239,14 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             || Sessions.Count > 0 || RemovedSessions.Length > 0;
     }
 
+    private static bool TemporaryDraft(SessionState session) =>
+        (string?)session.Meta["draft_text"] == "" && session.Records.Count == 0 &&
+        session.Meta["worktree"] == null && session.Meta["resume_cursor"] == null &&
+        session.Meta["archived_at"] == null && session.Meta["parent_session_id"] == null &&
+        session.Extras["queue"] is not JsonArray { Count: > 0 } &&
+        session.Extras["pending_steers"] is not JsonObject { Count: > 0 } &&
+        session.Extras["review_comments"] is not JsonArray { Count: > 0 };
+
     private Batch Capture()
     {
         var configuration = (JsonObject)host.Settings.DeepClone();
@@ -255,8 +263,11 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             if (projects.GetValueOrDefault(id) != body) updates.Add(id, body);
         }
         var sessions = new List<Delta>();
+        var removed = previous.Keys.ToHashSet(StringComparer.Ordinal);
         foreach (var (id, session) in host.Sessions)
         {
+            if (TemporaryDraft(session)) continue;
+            removed.Remove(id);
             var log = session.Records;
             var current = new Snapshot(log, log.Revision, log.Count, session.Meta.ToJsonString(), session.Extras.ToJsonString());
             var known = previous.TryGetValue(id, out var prior);
@@ -268,7 +279,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             sessions.Add(new(id, start, events, current, replace));
         }
         return new(version, nextSettings, nextGlobals, updates, projects.Keys.Except(host.Projects.Keys).ToArray(),
-            sessions, previous.Keys.Except(host.Sessions.Keys).ToArray(), nextSettings != settings || nextGlobals != globals);
+            sessions, removed.ToArray(), nextSettings != settings || nextGlobals != globals);
     }
 
     private void Commit(Batch batch, CancellationToken cancel)
