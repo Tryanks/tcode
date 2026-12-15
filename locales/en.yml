@@ -1746,6 +1746,10 @@ remote:
     add_title: "Add self-hosted Traverse"
     add: "Add"
     remove: "Remove this Traverse instance"
+    edit: "Edit Traverse URL"
+    save: "Save"
+    checked: "checked %{time}"
+    removed: "This source was removed while you were editing it."
     chip:
       live: "Live"
       cached: "Cached"

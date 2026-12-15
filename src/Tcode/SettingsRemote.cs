@@ -70,45 +70,6 @@ public sealed partial class Workspace
         })
     );
 
-    private JsonArray TraverseSources() => ReadSetting("traverse.sources")?.DeepClone() as JsonArray ??
-        new JsonArray(new JsonObject { ["kind"] = "official", ["enabled"] = true });
-
-    private Node TraverseSettings()
-    {
-        var add = TextField().Placeholder(L("remote.traverse.url_placeholder")).AccessibleName(L("remote.traverse.add_title"));
-        void Insert()
-        {
-            if (!Uri.TryCreate(add.Text.Trim(), UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("https" or "http"))
-            { Error = L("remote.traverse.invalid_url"); return; }
-            var sources = TraverseSources();
-            if (Entries(sources).Any(s => Uri.TryCreate((string?)s["url"], UriKind.Absolute, out var saved) && saved == uri))
-            { Error = L("remote.traverse.duplicate"); return; }
-            sources.Add((JsonNode)new JsonObject { ["kind"] = "custom", ["url"] = uri.AbsoluteUri, ["enabled"] = true });
-            PatchSetting("traverse", new JsonObject { ["sources"] = sources });
-        }
-        return Column(SettingGroup("remote.traverse.section", DataSettings(() =>
-            Entries(TraverseSources()).Select(source =>
-            {
-                string? url = (string?)source["url"];
-                string title = url ?? L("remote.traverse.official");
-                void Change(bool? enabled)
-                {
-                    var sources = TraverseSources();
-                    if (Entries(sources).FirstOrDefault(s => (string?)s["url"] == url) is not { } entry) return;
-                    if (enabled is bool on) entry["enabled"] = on; else sources.Remove(entry);
-                    PatchSetting("traverse", new JsonObject { ["sources"] = sources });
-                }
-                var row = Row(Text(title).FontSize(14).Grow(), SettingToggle(title,
-                    () => (bool?)source["enabled"] == true, on => Change(on))).AlignItems(Align.Center).Gap(8).Padding(12, 10);
-                if (url != null) row.Add(Design.IconButton("trash", L("remote.traverse.remove"), () => Change(null)));
-                return row;
-            })),
-            Row(Column(Text(L("remote.traverse.add_title")).FontSize(14),
-                    Text(L("remote.traverse.url_description")).FontSize(12).Wrap().Color(Design.Muted)).Grow(),
-                add.Width(210), Button(L("remote.traverse.add"), Insert).FontSize(12)).Padding(12).Gap(8).AlignItems(Align.Center)),
-            SettingFootnote(L("remote.traverse.description"))).AlignItems(Align.Stretch).Gap(8);
-    }
-
     private Node SpaceSettings() => DataSettings(() =>
     {
         if (!CanManageHosting || Hosting == null)

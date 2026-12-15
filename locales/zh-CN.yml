@@ -1739,6 +1739,10 @@ remote:
     add_title: "添加自建 Traverse"
     add: "添加"
     remove: "移除这个 Traverse 实例"
+    edit: "编辑 Traverse 地址"
+    save: "保存"
+    checked: "检查于 %{time}"
+    removed: "这个来源已在编辑期间被移除。"
     chip:
       live: "实时"
       cached: "缓存"

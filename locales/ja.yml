@@ -1746,6 +1746,10 @@ remote:
     add_title: "セルフホストの Traverse を追加"
     add: "追加"
     remove: "この Traverse インスタンスを削除"
+    edit: "Traverse URL を編集"
+    save: "保存"
+    checked: "確認日時 %{time}"
+    removed: "編集中にこのソースが削除されました。"
     chip:
       live: "ライブ"
       cached: "キャッシュ"
