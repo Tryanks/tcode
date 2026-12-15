@@ -2,6 +2,7 @@ pub(crate) type ToggleHandler = std::rc::Rc<dyn Fn(&bool, &mut gpui::Window, &mu
 
 pub mod breathing;
 pub mod button;
+pub(crate) mod caret_blink;
 pub mod checkbox;
 pub mod choice;
 pub(crate) mod clock;

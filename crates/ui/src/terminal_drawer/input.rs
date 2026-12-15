@@ -59,7 +59,7 @@ impl InputHandler for TerminalInputHandler {
         let text = text.to_string();
         self.drawer.update(cx, |drawer, cx| {
             drawer.marked_text = None;
-            drawer.restart_blink();
+            drawer.restart_blink(cx);
             drawer.bell_tabs.remove(&terminal_id);
             if !text.is_empty() {
                 drawer.send_committed_text(terminal_id, &text, cx);

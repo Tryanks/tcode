@@ -1,16 +1,17 @@
 use crate::motion::Instant;
 use crate::ui_prelude::*;
+use crate::widgets::caret_blink::CaretBlink;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::widgets::tabs::{TabBar, TabItem};
 use gpui::{
     Bounds, ClipboardItem, ContentMask, ExternalPaths, FocusHandle, Focusable, FontFeatures,
     FontStyle, FontWeight, Hsla, InputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Point, Role, ScrollEvent, Task, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, canvas, fill, font, point, rgb, size,
+    MouseMoveEvent, MouseUpEvent, Point, Role, ScrollEvent, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, canvas, fill, font, point, rgb, size,
 };
 use gpui_base::{ElementExt as _, h_resizable, resizable_panel, v_resizable};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
@@ -349,10 +350,7 @@ pub struct TerminalDrawer {
     hovered_link: Option<(u64, HyperlinkMatch)>,
     pressed_link: Option<(u64, String)>,
     last_link_hover: Option<Instant>,
-    cursor_phase: bool,
-    caret_blinks: Cell<bool>,
-    blink_drawn: bool,
-    blink: Option<Task<()>>,
+    caret_blink: Entity<CaretBlink>,
     terminal_focused: bool,
     current_size: Option<(f32, f32)>,
     _store_subscriptions: Vec<gpui::Subscription>,
@@ -428,6 +426,8 @@ impl TerminalDrawer {
                 this.focus_handle.focus(window, cx);
             },
         );
+        let caret_blink = cx.new(|_| CaretBlink::new());
+        cx.observe(&caret_blink, |_, _, cx| cx.notify()).detach();
         let scene = crate::motion::Epoch::default();
         scene.show(session_id.as_deref());
         Self {
@@ -456,10 +456,7 @@ impl TerminalDrawer {
             hovered_link: None,
             pressed_link: None,
             last_link_hover: None,
-            cursor_phase: true,
-            caret_blinks: Cell::new(false),
-            blink_drawn: false,
-            blink: None,
+            caret_blink,
             terminal_focused: false,
             current_size: None,
             _store_subscriptions: vec![notice_observer],
@@ -812,7 +809,7 @@ impl TerminalDrawer {
     }
 
     fn note_input(&mut self, cx: &mut Context<Self>) {
-        self.restart_blink();
+        self.restart_blink(cx);
         if let Some(id) = self
             .workspace_store
             .read(cx)
@@ -828,43 +825,8 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    fn restart_blink(&mut self) {
-        self.cursor_phase = true;
-        self.blink = None;
-    }
-
-    fn sync_blink(&mut self, cx: &mut Context<Self>) {
-        let blinks = self.caret_blinks.replace(false);
-        let Some(interval) = blink_interval(cx).filter(|_| blinks) else {
-            self.restart_blink();
-            return;
-        };
-        self.blink_drawn = true;
-        if self.blink.is_none() {
-            self.blink = Self::blink(interval, cx);
-        }
-    }
-
-    fn blink(mut interval: Duration, cx: &mut Context<Self>) -> Option<Task<()>> {
-        Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(interval).await;
-                let next = this.update(cx, |this, cx| {
-                    if !std::mem::take(&mut this.blink_drawn) {
-                        this.restart_blink();
-                        return None;
-                    }
-                    let next = blink_interval(cx);
-                    this.cursor_phase = next.is_none() || !this.cursor_phase;
-                    cx.notify();
-                    next
-                });
-                match next {
-                    Ok(Some(next)) => interval = next,
-                    _ => break,
-                }
-            }
-        }))
+    fn restart_blink(&self, cx: &mut Context<Self>) {
+        self.caret_blink.update(cx, |blink, _| blink.restart());
     }
 
     fn whole_lines(&mut self, terminal_id: u64, pixels: f32) -> i32 {
@@ -942,12 +904,11 @@ impl TerminalDrawer {
             .as_ref()
             .filter(|(id, _)| *id == terminal_id)
             .map(|(_, link)| link);
-        let blink_phase = self.cursor_phase;
         let blinks = state.cursor_blinking()
             && marked_text.is_none()
             && state.cursor_shape() != CursorShape::Hidden
             && state.cursor().is_some();
-        self.caret_blinks.set(self.caret_blinks.get() || blinks);
+        let blink_phase = !blinks || self.caret_blink.update(cx, |blink, cx| blink.draw(cx));
         let paint_data = layout_grid_cached(
             &mut self.row_layout_cache.borrow_mut(),
             terminal_id,
@@ -1325,7 +1286,7 @@ impl Render for TerminalDrawer {
         let header = self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx);
         let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
-        let drawer = kids!(
+        kids!(
             crate::on_actions!(
                 v_flex()
                     .id(self.scene.id("terminal-scene"))
@@ -1363,17 +1324,8 @@ impl Render for TerminalDrawer {
                 cx,
             )
             .map(|shown| shown.fold(self.key_bar.clone()))
-        );
-        self.sync_blink(cx);
-        drawer
+        )
     }
-}
-
-fn blink_interval(cx: &App) -> Option<Duration> {
-    cx.try_global::<gpui_base::Theme>()
-        .map(|theme| theme.cursor_blink)
-        .unwrap_or_default()
-        .interval()
 }
 
 fn split_glide(scene: &crate::motion::Epoch) -> crate::motion::resize_glide::ResizeGlide {
