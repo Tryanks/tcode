@@ -327,18 +327,33 @@ public sealed partial class Workspace
 
     internal Func<string>? HostLabel { get; init; }
 
-    private IEnumerable<JsonNode> OrderActiveThreads(IEnumerable<JsonNode> rows)
+    private readonly record struct ListedThread(Workspace Host, JsonNode Meta)
+    {
+        internal string Id => (string)Meta["id"]!;
+        internal string? PinOrder => (string?)Meta["pin_order"];
+        internal bool Pinned => Meta["pinned_at"] != null && !IsRowSettled(Meta);
+        internal bool Matches(ListedThread other) => Host == other.Host && Id == other.Id;
+    }
+
+    private IEnumerable<JsonNode> OrderActiveThreads(IEnumerable<JsonNode> rows) =>
+        OrderThreads(rows.Select(row => new ListedThread(this, row))).Select(entry => entry.Meta);
+
+    internal static IEnumerable<(string Host, string Id)> OrderedGroupThreads(IEnumerable<Workspace> hosts, string query) =>
+        OrderThreads(hosts.SelectMany(host => host.GroupThreads(query).Select(row => new ListedThread(host, row))))
+            .Select(entry => (entry.Host.HostId, entry.Id)).ToArray();
+
+    private static IEnumerable<ListedThread> OrderThreads(IEnumerable<ListedThread> rows)
     {
         static long Milliseconds(JsonNode? timestamp) => Math.Min((long?)timestamp ?? 0, long.MaxValue / 1000) * 1000;
-        var ranked = rows.Select(row =>
+        var ranked = rows.Select(entry =>
         {
-            string id = (string)row["id"]!;
+            var (host, row) = entry;
             bool settled = IsRowSettled(row);
-            bool pinned = !settled && row["pinned_at"] != null;
-            string? pin = pinned ? (string?)row["pin_order"] : null;
-            var state = Common.Activity?[id];
-            bool unread = ViewOnly || (string?)Scope?["type"] == "space"
-                ? !settled && row["draft_text"] == null && (long?)row["updated_at"] > LastRead(id)
+            bool pinned = entry.Pinned;
+            string? pin = pinned ? entry.PinOrder : null;
+            var state = host.Common.Activity?[entry.Id];
+            bool unread = host.ViewOnly || (string?)host.Scope?["type"] == "space"
+                ? !settled && row["draft_text"] == null && (long?)row["updated_at"] > host.LastRead(entry.Id)
                 : (bool?)state?["unread"] == true;
             int attention = pinned || settled ? 0 :
                 (bool?)state?["waiting_for_approval"] == true || (bool?)state?["waiting_for_input"] == true ? 0 :
@@ -346,11 +361,12 @@ public sealed partial class Workspace
             long timestamp = settled ? Milliseconds(row["settled_at"] ?? row["updated_at"]) :
                 pinned ? Milliseconds(row["created_at"]) : Math.Max(Milliseconds(row["unsettled_at"]),
                     (long?)state?["last_activity_at"] ?? Milliseconds(row["updated_at"]));
-            return (row, id, section: settled ? 2 : pinned ? 0 : 1, pin, attention, timestamp);
+            return (entry, section: settled ? 2 : pinned ? 0 : 1, pin, attention, timestamp);
         });
         return ranked.OrderBy(key => key.section).ThenBy(key => key.pin == null)
             .ThenBy(key => key.pin, StringComparer.Ordinal).ThenBy(key => key.attention)
-            .ThenByDescending(key => key.timestamp).ThenBy(key => key.id, StringComparer.Ordinal).Select(key => key.row);
+            .ThenByDescending(key => key.timestamp).ThenBy(key => key.entry.Host.HostId, StringComparer.Ordinal)
+            .ThenBy(key => key.entry.Id, StringComparer.Ordinal).Select(key => key.entry);
     }
 
     private IEnumerable<JsonNode> FilteredSessions()
@@ -422,7 +438,11 @@ public sealed partial class Workspace
         })).AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
             .TestId("thread-" + id).Role(SemanticRole.Button)
             .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()));
-        if (!Design.Compact) row.ToolTip(() => Text(CurrentTitle).Wrap());
+        if (!Design.Compact)
+        {
+            row.ToolTip(() => Text(CurrentTitle).Wrap());
+            DesktopThreadDrag(row, id);
+        }
         bool Open(Point? position, bool pointer = false)
         {
             var bounds = row.BoundsInWindow;

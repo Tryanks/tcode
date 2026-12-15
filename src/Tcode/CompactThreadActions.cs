@@ -75,9 +75,8 @@ public sealed partial class Workspace
         if (full && pinned && !GroupedSidebar)
         {
             string? project = OptionalValue(ProjectFilter);
-            var rows = OrderedPinned(Common.Sessions.Values.Where(row => InThreadRoster(row) && !IsRowSettled(row) &&
-                InThreadList(row, project))).Select(row => (string)row["id"]!).ToList();
-            int index = rows.IndexOf(id);
+            var rows = OrderThreads(ArrangeList(project).Where(row => row.Pinned)).ToList();
+            int index = rows.FindIndex(row => row.Host == this && row.Id == id);
             if (index >= 0)
             {
                 Add("sidebar.ctx_move_up", () => PlaceArrangedThread(id, ArrangeSection.Pinned, rows[index - 1], false, project), index > 0);

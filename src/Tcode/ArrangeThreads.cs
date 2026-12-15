@@ -11,7 +11,7 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     private enum ArrangeSection { Pinned, Active, Settled }
-    private sealed record ThreadDrag(string Host, string Session);
+    private sealed record ThreadDrag(Workspace Host, string Session, int Access);
     private static readonly DataFormat ArrangeFormat = DataFormat.Custom("application/x-tcode-arrange-thread");
     private string? arrangeProject;
     private string arrangeOrigin = "threads";
@@ -19,11 +19,12 @@ public sealed partial class Workspace
 
     private void OpenArrangeThreads(string id)
     {
-        // The flyout closes after its action returns. Keep its owner mounted until that completes.
         window.Post(() =>
         {
             if (Unmounted.IsCancellationRequested || ViewOnly || ThreadMeta(id) is not { } row) return;
-            arrangeOrigin = Page;
+            if (!HostIsVisible && groupSidebar?.Invoke() == true) ActivateForNotification?.Invoke();
+            if (!HostIsVisible) return;
+            arrangeOrigin = groupSidebar?.Invoke() == true ? "threads" : Page;
             arrangeProject = GroupedSidebar ? (string?)row["project_id"] : null;
             ArrangeSettledOpen = false;
             Page = "arrange";
@@ -41,19 +42,62 @@ public sealed partial class Workspace
             .Background(DesignWindow.CompactPageSurface).Grow().TestId("arrange-threads");
     }
 
+    private IReadOnlyList<Workspace> ArrangeHosts(string? project)
+    {
+        if (project != null || groupSidebar?.Invoke() != true) return [this];
+        return PaletteHosts().Where(host => host.IsMounted && host.Online && (string?)host.Scope?["type"] == "full").ToList();
+    }
+
+    private IEnumerable<ListedThread> ArrangeList(string? project)
+    {
+        foreach (var host in ArrangeHosts(project))
+        {
+            _ = host.IndexRevision;
+            _ = host.ThreadBrowserRevision;
+            _ = host.ProjectSectionsRevision;
+            var items = host.Common.Sessions.Values.Concat(host.SidebarSettled(project)).DistinctBy(row => (string?)row["id"]);
+            foreach (var row in items)
+                if (InThreadRoster(row) && host.InThreadList(row, project)) yield return new(host, row);
+        }
+    }
+
+    private void DragThread(Node node, string id) => node.DragSource(() =>
+    {
+        var drag = new ThreadDrag(this, id, threadAccessRevision);
+        return new DragContent { AllowedEffects = DragEffects.Move }.Add(ArrangeFormat, () => drag);
+    });
+
+    private void DesktopThreadDrag(Node node, string id)
+    {
+        DragThread(node, id);
+        node.DropTarget(DragEffects.Move, ArrangeFormat).DragOver(style => style.Background(Design.Active))
+            .OnDrop(e =>
+            {
+                if (e.Data.GetLocal(ArrangeFormat) is not ThreadDrag drag || ThreadMeta(id) is not { } row) return;
+                string? project = GroupedSidebar ? (string?)row["project_id"] : OptionalValue(ProjectFilter);
+                var section = IsRowSettled(row) ? ArrangeSection.Settled :
+                    row["pinned_at"] != null ? ArrangeSection.Pinned : ArrangeSection.Active;
+                DropThread(drag, section, new ListedThread(this, row), e.LocalPosition.Y >= node.Bounds.Height / 2, project);
+            });
+    }
+
+    private void DropThread(ThreadDrag drag, ArrangeSection section, ListedThread? at, bool after, string? project)
+    {
+        var host = drag.Host;
+        if (ViewOnly || !Online || !host.Online || host.ViewOnly || !host.IsMounted ||
+            host.threadAccessRevision != drag.Access || !ArrangeHosts(project).Contains(host) ||
+            at is { } target && (target.Host == host && target.Id == drag.Session || !target.Host.Online)) return;
+        host.PlaceArrangedThread(drag.Session, section, at, after, project);
+    }
+
     private Node ArrangeRows()
     {
-        _ = IndexRevision;
-        _ = ThreadBrowserRevision;
-        _ = ProjectSectionsRevision;
-        var all = Common.Sessions.Values.Concat(SidebarSettled(arrangeProject)).DistinctBy(t => (string?)t["id"])
-            .Where(t => InThreadRoster(t) && InThreadList(t, arrangeProject)).ToList();
-        var pinned = OrderedPinned(all.Where(t => !IsRowSettled(t))).ToList();
-        var active = OrderActiveThreads(all.Where(t => t["pinned_at"] == null && !IsRowSettled(t))).ToList();
-        var settled = all.Where(IsRowSettled)
-            .OrderByDescending(t => (long?)(t["settled_at"] ?? t["updated_at"])).ToList();
+        var all = OrderThreads(ArrangeList(arrangeProject)).ToList();
+        var pinned = all.Where(t => t.Pinned).ToList();
+        var active = all.Where(t => !t.Pinned && !IsRowSettled(t.Meta)).ToList();
+        var settled = all.Where(t => IsRowSettled(t.Meta)).ToList();
         var rows = Column().AlignItems(Align.Stretch);
-        void Group(List<JsonNode> items, ArrangeSection section, string countKey)
+        void Group(List<ListedThread> items, ArrangeSection section, string countKey)
         {
             string count = L("sidebar." + countKey).Replace("%{count}", items.Count.ToString());
             Node caption = Text(count).FontSize(12).LineHeight(16).FontWeight(500).Foreground(Design.Muted).Padding(16, 12, 16, 4);
@@ -65,44 +109,42 @@ public sealed partial class Workspace
             if (section == ArrangeSection.Pinned && items.Count == 0)
                 rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(12).LineHeight(16).Foreground(Design.Muted).Padding(12, 16).Wrap(), section));
             if (section == ArrangeSection.Settled && !ArrangeSettledOpen) return;
-            foreach (var row in items)
+            foreach (var entry in items)
             {
-                string id = (string)row["id"]!;
+                var (host, row) = entry;
+                string id = entry.Id;
                 string label = (string?)row["title"] ?? id;
                 var handle = Row(Design.Icon("grip-vertical", 20)).Width(44).Height(44).AlignItems(Align.Center)
                     .Justify(Justify.Center).Foreground(Design.Muted).Role(SemanticRole.Button)
                     .AccessibleName(L("sidebar.arrange_handle").Replace("%{title}", label)).TestId("arrange-handle-" + id);
-                if (!ViewOnly) handle.DragSource(() => new DragContent { AllowedEffects = DragEffects.Move }
-                    .Add(ArrangeFormat, () => new ThreadDrag(HostId, id)));
+                if (!host.ViewOnly) host.DragThread(handle, id);
                 var text = Column(Text(label).FontSize(16).LineHeight(24).MaxLines(2)
                     .Foreground(section == ArrangeSection.Settled ? Design.Muted : Design.Ink)).Gap(2).MinWidth(0).Grow();
-                if (Common.Projects.GetValueOrDefault((string?)row["project_id"] ?? "") is { } project)
-                    text.Add(Text((string?)project["name"] ?? "").FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
-                rows.Add(Target(Row(text, handle).Padding(16, 8, 4, 8).Gap(12).MinHeight(56).AlignItems(Align.Center), section, id));
+                string? project = (string?)host.Common.Projects.GetValueOrDefault((string?)row["project_id"] ?? "")?["name"];
+                string? name = groupSidebar?.Invoke() == true ? host.HostLabel?.Invoke() : null;
+                string location = string.Join(" · ", new[] { project, name }.Where(s => !string.IsNullOrEmpty(s)));
+                if (location.Length > 0)
+                    text.Add(Text(location).FontSize(14).LineHeight(20).Foreground(Design.Muted).MaxLines(1));
+                rows.Add(Target(Row(text, handle).Padding(16, 8, 4, 8).Gap(12).MinHeight(56).AlignItems(Align.Center), section, entry));
             }
         }
-        Node Target(Node node, ArrangeSection section, string? at = null) =>
+        Node Target(Node node, ArrangeSection section, ListedThread? at = null) =>
             node.DropTarget(DragEffects.Move, ArrangeFormat).DragOver(style => style.Background(Design.Hover))
                 .OnDrop(e =>
                 {
-                    if (ViewOnly || Page != "arrange" || e.Data.GetLocal(ArrangeFormat) is not ThreadDrag drag ||
-                        drag.Host != HostId || drag.Session == at) return;
-                    PlaceArrangedThread(drag.Session, section, at, e.LocalPosition.Y >= node.Bounds.Height / 2, arrangeProject);
+                    if (Page == "arrange" && e.Data.GetLocal(ArrangeFormat) is ThreadDrag drag)
+                        DropThread(drag, section, at, e.LocalPosition.Y >= node.Bounds.Height / 2, arrangeProject);
                 });
         Group(pinned, ArrangeSection.Pinned, "pinned_count");
         Group(active, ArrangeSection.Active, "active_count");
-        if (settled.Count > 0) Group(settled, ArrangeSection.Settled, "settled_count");
+        Group(settled, ArrangeSection.Settled, "settled_count");
         return rows;
     }
 
-    private static IOrderedEnumerable<JsonNode> OrderedPinned(IEnumerable<JsonNode> rows) => rows
-        .Where(row => row["pinned_at"] != null).OrderBy(row => row["pin_order"] == null)
-        .ThenBy(row => (string?)row["pin_order"], StringComparer.Ordinal)
-        .ThenByDescending(row => (long?)row["created_at"]).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
-
-    private void PlaceArrangedThread(string id, ArrangeSection to, string? at, bool after, string? project)
+    private void PlaceArrangedThread(string id, ArrangeSection to, ListedThread? at, bool after, string? project)
     {
-        if (ThreadMeta(id) is not { } moved || project != null && (string?)moved["project_id"] != project) return;
+        if (!Online || ViewOnly || ThreadMeta(id) is not { } moved || !InThreadRoster(moved) ||
+            !InThreadList(moved, project)) return;
         bool wasPinned = moved["pinned_at"] != null;
         if (to == ArrangeSection.Settled)
         {
@@ -116,14 +158,17 @@ public sealed partial class Workspace
             else if (IsRowSettled(moved)) Command("unsettle_session", SessionFields(id));
             return;
         }
-        var all = OrderedPinned(Common.Sessions.Values).Where(row => (string?)row["id"] != id).ToList();
-        var visible = all.Where(row => project == null || (string?)row["project_id"] == project).ToList();
-        int index = at == null ? 0 : visible.FindIndex(row => (string?)row["id"] == at);
+        var source = new ListedThread(this, moved);
+        var visible = OrderThreads(ArrangeList(project).Where(row => row.Pinned && !row.Matches(source))).ToList();
+        int index = at is { } anchor ? visible.FindIndex(row => row.Matches(anchor)) : 0;
         if (index < 0) return;
         if (at != null && after) index++;
-        var reserved = all.Except(visible).Select(row => (string?)row["pin_order"]).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        string? before = index == 0 ? "" : (string?)visible[index - 1]["pin_order"];
-        string? next = index == visible.Count ? "" : (string?)visible[index]["pin_order"];
+        var included = visible.Select(row => (row.Host, row.Id)).ToHashSet();
+        var reserved = ArrangeHosts(project).SelectMany(host => host.Common.Sessions.Values
+            .Where(row => row["pinned_at"] != null && !included.Contains((host, (string)row["id"]!)))
+            .Select(row => (string?)row["pin_order"])).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        string? before = index == 0 ? "" : visible[index - 1].PinOrder;
+        string? next = index == visible.Count ? "" : visible[index].PinOrder;
         static bool ValidKey(string? key) => key != null &&
             (key.Length == 0 || key[^1] != 'a' && key.All(c => c is >= 'a' and <= 'z'));
         if (before != null && next != null && ValidKey(before) && ValidKey(next) &&
@@ -134,8 +179,8 @@ public sealed partial class Workspace
             SavePinnedRank(id, key, wasPinned);
             return;
         }
-        // Legacy clients can leave pinned threads without a fractional key.
-        visible.Insert(index, moved);
+        if (visible.Any(row => row.Host.ViewOnly)) return;
+        visible.Insert(index, source);
         long slots = 26 * 26;
         int width = 2;
         int count = visible.Count + reserved.Count;
@@ -150,8 +195,7 @@ public sealed partial class Workspace
             string key = new(chars);
             if (reserved.Contains(key)) continue;
             var row = visible[cursor++];
-            if ((string?)row["pin_order"] != key || row["pinned_at"] == null)
-                SavePinnedRank((string)row["id"]!, key, row["pinned_at"] != null);
+            if (row.PinOrder != key || !row.Pinned) row.Host.SavePinnedRank(row.Id, key, row.Pinned);
         }
     }
 

@@ -349,15 +349,8 @@ public sealed partial class Machines : Component
         SaveWorkspace();
     }
 
-    private IEnumerable<(string Host, string Id)> GroupThreads() => members
-        .SelectMany(id => WorkspaceFor(id).GroupThreads(GroupSearch).Select(thread => (Host: id, Thread: thread)))
-        .OrderByDescending(row => row.Thread["pinned_at"] != null)
-        .ThenBy(row => row.Thread["pinned_at"] != null && row.Thread["pin_order"] == null)
-        .ThenBy(row => row.Thread["pinned_at"] == null ? null : (string?)row.Thread["pin_order"], StringComparer.Ordinal)
-        .ThenByDescending(row => (long?)row.Thread["updated_at"] ?? 0)
-        .ThenBy(row => row.Host, StringComparer.Ordinal)
-        .ThenBy(row => (string?)row.Thread["id"], StringComparer.Ordinal)
-        .Select(row => (row.Host, row.Thread["id"]!.ToString())).ToArray();
+    private IEnumerable<(string Host, string Id)> GroupThreads() =>
+        Workspace.OrderedGroupThreads(members.Select(WorkspaceFor), GroupSearch);
 
     private IEnumerable<(Workspace Host, string Id)> GroupNavigation()
     {

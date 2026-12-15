@@ -8,7 +8,7 @@ internal static class PairedHosts
     internal static Task Run(Action<HostRuntime[], string[]> exercise)
         => RunAsync((hosts, ids) => { exercise(hosts, ids); return Task.CompletedTask; });
 
-    internal static async Task RunAsync(Func<HostRuntime[], string[], Task> exercise)
+    internal static async Task RunAsync(Func<HostRuntime[], string[], Task> exercise, Func<string[], Task>? afterClose = null)
     {
         var root = Directory.CreateTempSubdirectory("tcode-phone-");
         var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -17,11 +17,16 @@ internal static class PairedHosts
             string profile = root.CreateSubdirectory("client").FullName;
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile);
             File.WriteAllText(Path.Join(profile, "mobile.json"), """{"language":"en"}""");
-            await using var studio = await Open(root, "Studio");
-            await using var laptop = await Open(root, "Laptop");
-            var ids = new[] { await Pair(studio), await Pair(laptop) };
-            Assert.AreNotEqual(ids[0], ids[1]);
-            await exercise([studio, laptop], ids);
+            string[] paths;
+            await using (var studio = await Open(root, "Studio"))
+            await using (var laptop = await Open(root, "Laptop"))
+            {
+                var ids = new[] { await Pair(studio), await Pair(laptop) };
+                Assert.AreNotEqual(ids[0], ids[1]);
+                paths = [studio.DataDirectory, laptop.DataDirectory];
+                await exercise([studio, laptop], ids);
+            }
+            if (afterClose != null) await afterClose(paths);
         }
         finally
         {

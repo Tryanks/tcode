@@ -219,7 +219,7 @@ public sealed class SidebarIntegrationTests
                 var press = new PointerEvent(PointerEventKind.Down, point, PointerButton.Primary)
                     { PointerType = PointerType.Touch, PointerId = 1 };
                 app.Window.Pointer(press);
-                app.AdvanceTime(TimeSpan.FromSeconds(1));
+                for (int i = 0; i < 12; i++) app.AdvanceTime(TimeSpan.FromMilliseconds(100));
                 app.Window.Pointer(press with { Kind = PointerEventKind.Up });
                 app.RunUntilIdle();
                 Assert.AreEqual(1, app.Window.LongPressFeedbacks);
