@@ -103,7 +103,7 @@ public sealed partial class Workspace
         }
 
         private IEnumerable<MenuEntry> ToolMenu() => Tools().Select(tool =>
-            MenuFlyoutItem(chat.L(tool.Key), WindowMenuAnchor.Action(chat.window, () => chat.OpenTool(tool.Mode))));
+            MenuFlyoutItem(chat.L(tool.Key), WindowMenuAnchor.Action(chat.window, () => chat.ToggleTool(tool.Mode))));
 
         private MenuEntry[] TitleMenu(string title, bool draft)
         {
@@ -207,7 +207,7 @@ public sealed partial class Workspace
                 }
                 foreach (var tool in Tools())
                 {
-                    var control = Design.IconButton(tool.Icon, chat.L(tool.Key), () => chat.OpenTool(tool.Mode), 14, 24);
+                    var control = Design.IconButton(tool.Icon, chat.L(tool.Key), () => chat.ToggleTool(tool.Mode), 14, 24);
                     if (chat.IsToolOpen(tool.Mode)) control.Background(Design.Active);
                     if (tool.Mode == "terminal") control.TestId("toggle-terminal-dock");
                     if (tool.Mode == "diff") control.TestId("open-tools-dock");

@@ -132,8 +132,8 @@ public sealed partial class Workspace
             JsonValue.Create(WindowHost.Current?.Theme.IsDark == true ? "light" : "dark"), "appearance"));
         if (ActivePane.Thread.SessionId.Length > 0)
         {
-            Command("palette.toggle_diff", "panel-right", () => active.OpenTool("diff"));
-            if (active.ToolAllowed("terminals")) Command("palette.toggle_terminal", "square-terminal", () => active.OpenTool("terminal"));
+            Command("palette.toggle_diff", "panel-right", () => active.ToggleTool("diff"));
+            if (active.ToolAllowed("terminals")) Command("palette.toggle_terminal", "square-terminal", () => active.ToggleTool("terminal"));
             if (active.PreviewEnabled && active.ToolAllowed("preview")) Command("palette.open_preview", "globe", () => active.OpenTool("preview"));
         }
         if (!Design.Compact)

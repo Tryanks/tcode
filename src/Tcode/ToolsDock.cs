@@ -94,6 +94,12 @@ public sealed partial class Workspace
             Command("toggle_terminal_panel", ToolSession(SessionId));
     }
 
+    private void ToggleTool(string mode)
+    {
+        if (!Design.CompactFor(window) && IsToolOpen(mode)) CloseTool(ToolMode(mode) == ToolPage.Terminal);
+        else OpenTool(mode);
+    }
+
     internal void OpenTool(string mode)
     {
         var tool = ToolMode(mode);
@@ -102,7 +108,7 @@ public sealed partial class Workspace
             SideDockOpen = tool != ToolPage.Terminal;
             TerminalDockOpen = tool == ToolPage.Terminal;
         }
-        else if (IsToolOpen(mode)) { CloseTool(tool == ToolPage.Terminal); return; }
+        else if (IsToolOpen(mode)) return;
         if (tool == ToolPage.Terminal)
         {
             TerminalDockOpen = true;

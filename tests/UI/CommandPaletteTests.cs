@@ -12,6 +12,24 @@ public sealed class CommandPaletteTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     [TestMethod]
+    public void EscapeReturnsToTheThreadAfterOpeningSettingsFromThePalette()
+    {
+        using var ui = new ThreadSidebar();
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        app.Click("sidebar-search");
+        ui.Wait(() => ui.Has("palette-query"));
+        app.Type("Open settings");
+        app.Press(Key.Enter);
+        ui.Wait(() => ui.Shell.Page == "settings");
+        app.RunUntilIdle();
+        app.Press(Key.Escape);
+        Assert.AreNotEqual("settings", ui.Shell.Page);
+        ui.Wait(() => ui.Title("North"));
+    }
+
+    [TestMethod]
     public Task ADelayedAnswerCannotReplaceANewerQueryOrReopenADismissedPalette() =>
         PairedHosts.Run((hosts, ids) =>
         {

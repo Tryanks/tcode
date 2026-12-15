@@ -55,11 +55,19 @@ public sealed partial class Workspace
         () => Row(Column(Row(Text(L("app.name")).FontSize(14).FontWeight(400).Color(Design.SidebarInk))
                     .Padding(Math.Max(8, Design.TrafficInset), 0, 8, 0).Height(52).AlignItems(Align.Center),
                 SettingsNavigation(false),
-                Row(Design.Icon("arrow-left", 14).Foreground(Design.Muted), Text(L("settings.back")).FontSize(14)).Gap(8).Height(40).Padding(20, 0).AlignItems(Align.Center)
-                    .Hover(style => style.Background(Design.Hover)).Clickable(() => SettingsBack()).AccessibleName(L("settings.back")))
+                SettingsBackButton())
                 .Width(255).AlignItems(Align.Stretch).Background(Design.Sidebar),
             Column(SettingsHeader(false), SettingsContent()).AlignItems(Align.Stretch).Grow().Background(DesignWindow.PageSurface))
             .AlignItems(Align.Stretch).Grow()).Grow();
+
+    private Node SettingsBackButton()
+    {
+        var button = Row(Design.Icon("arrow-left", 14).Foreground(Design.Muted), Text(L("settings.back")).FontSize(14))
+            .Gap(8).Height(40).Padding(20, 0).AlignItems(Align.Center).Hover(style => style.Background(Design.Hover))
+            .Clickable(() => SettingsBack()).Focusable().Role(SemanticRole.Button).AccessibleName(L("settings.back"));
+        window.Post(() => { if (button.IsMounted && window.FocusedNode == null) button.Focus(); });
+        return button;
+    }
 
     private Node SettingsHeader(bool compact)
     {
@@ -85,8 +93,6 @@ public sealed partial class Workspace
             window.Post(() => { if (button.IsMounted && window.FocusedNode == null) button.Focus(); });
             return button;
         }));
-        // Reserve equal side slots. A translated parent label must never paint
-        // over the title when the keyboard or a split view narrows the window.
         float SideWidth() => window.Size.Width < 408 ? 52 : Math.Min(160, window.Size.Width * .30f);
         var heading = Text(title).FontSize(16).FontWeight(500).Color(Design.Ink).MaxLines(1)
             .Grow().MinWidth(0).TextAlign(TextAlignment.Center).Padding(4, 0).Clip().TestId("compact-heading");

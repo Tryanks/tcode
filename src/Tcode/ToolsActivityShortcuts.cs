@@ -105,7 +105,7 @@ public sealed partial class Workspace
             if (Design.Compact)
                 OpenConversationPopover(button, L(titleKey), id + "-sheet", panel);
             else
-                OpenTool(mode);
+                ToggleTool(mode);
         });
     }
 
