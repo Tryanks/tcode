@@ -1,4 +1,7 @@
+using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
+using Fuju.Platform;
 using Fuju.Testing;
 
 namespace Tcode.Tests;
@@ -7,6 +10,30 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class ThreadSettingsIntegrationTests
 {
+    [TestMethod]
+    public void ASettingsRefreshDuringPressKeepsTheProjectOverrideMenuReachable()
+    {
+        using var ui = new ThreadSidebar(new Size(1360, 1050));
+        ui.Ready();
+        ui.Shell.Page = "settings";
+        var app = ui.App;
+        ui.Wait(() => ui.Has("settings-nav-threads"));
+        app.Click("settings-nav-threads");
+        ui.Wait(() => app.FindAll<TextNode>().Any(n => n.Content == "Add project…"));
+        var button = app.FindByText("Add project…");
+        Scroller.BringIntoView(button);
+        app.RunUntilIdle();
+        var bounds = button.BoundsInWindow;
+        var point = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+        app.Window.Down(point, PointerButton.Primary);
+        ui.Shell.OnSettingsEvent(new JsonObject { ["event"] = new JsonObject { ["type"] = "providers_replaced" } });
+        app.RunUntilIdle();
+        app.Window.Up(point, PointerButton.Primary);
+        app.RunUntilIdle();
+        app.Click(app.FindByRole(SemanticRole.MenuItem, "Notes"));
+        ui.Wait(() => app.FindAll<TextNode>().Any(n => n.Content == "Use default (3 days)"));
+    }
+
     [TestMethod]
     public void InactiveThreadSettlementShowsItsInlineThresholdAndStartsAtThreeDaysWhenEnabledAgain()
     {

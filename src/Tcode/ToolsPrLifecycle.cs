@@ -147,7 +147,7 @@ public sealed partial class Workspace
         var git = Settings?["source_control"];
         string kind = (string?)(git?["hosts"]?[host]?["kind"] ?? git?["status"]?[host]?["kind"])
             ?? GitKinds.FirstOrDefault(item => GitPublicHost(item) == host) ?? "";
-        return (kind is "" or "forgejo" or "gitea" ? host : GitKindName(kind), kind == "gitlab" ? "gitlab" : "github");
+        return (kind is "" or "forgejo" or "gitea" ? host : GitKindName(kind), GitKinds.Contains(kind) ? GitKindKey(kind) : "github");
     }
 
     private string PrLabel(JsonNode key, string label)

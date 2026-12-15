@@ -26,11 +26,12 @@ public sealed partial class Workspace
     {
         string id = Field(descriptor, "id");
         var state = ActiveOption(id);
-        string label = locale.FromEnglish("permission.controls." + id, Field(descriptor, "label"));
+        string Label() => locale.FromEnglish("permission.controls." + id, Field(descriptor, "label"));
+        string label = Label();
         var selected = Elements(descriptor["options"]).FirstOrDefault(row => JsonNode.DeepEquals(row["value"], state.Shown));
         Node? chip = null;
         chip = ChatAction("lock", selected == null ? label : PermissionText(id, selected).Label,
-            () => OpenConversationPermissions(chip!, id, label), chevron: true, secondary: true, chip: true)
+            () => OpenConversationPermissions(chip!, id, Label), chevron: true, secondary: true, chip: true)
             .MaxWidth(148).AccessibleName(label).ToolTip(label).TestId("composer-permissions");
         return chip;
     }
@@ -69,7 +70,7 @@ public sealed partial class Workspace
         }
     }
 
-    private void OpenConversationPermissions(Node anchor, string id, string label)
+    private void OpenConversationPermissions(Node anchor, string id, Func<string> label)
     {
         if (!ComposerEditable) return;
         string session = SessionId;

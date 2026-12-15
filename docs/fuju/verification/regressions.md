@@ -143,3 +143,11 @@ The read-only grandchild also placed the Manual permission label over Send. The 
 `OpeningMachinesLoadsSavedGroupsAfterItsThreadButtonUnmounts` failed once in the compact suite and passed alone five times. Fuju's node-based test click pumps another frame after resolving the label. That left it pointing at a removed control. A separate physical input sequence exposed a product issue too. Sending pointer down, refreshing an unrelated workspace revision, then sending pointer up did not open Remove. The picker observed every thread update through its machine group.
 
 The picker now observes group and management changes directly. An unchanged list of paired devices also keeps its rows. The test drives a press across a refresh at screen coordinates, then checks cancellation and confirmation. The 38-case compact suite, the separate pointer reproduction and 15 consecutive fresh processes for this case passed on Debian.
+
+## Updating open controls when changing language
+
+Changing the device language with the palette open left the placeholder, grouping and footer in English. The permission dialog also retained an English accessible title. The device settings regression first failed on the Japanese title. Now both surfaces follow the language revision without replacing the search field. The two device settings cases passed in ten consecutive Debian launches. An HTTPS request for a missing pull request on a local Gitea server also exposed the GitHub noun in the Chinese message. The client now uses the configured forge's translation. I retried the request in all three languages and both appearances.
+
+## Adding project rules during a host refresh
+
+A click on Add project sometimes failed to show the menu on a paired machine. Replaying a provider update between pointer down and up consistently lost the press. The project override list now observes changes to project choices and overrides only. The integration test exercises the interrupted press and checks the actual menu item. All four affected cases passed in ten consecutive Debian launches.

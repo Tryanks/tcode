@@ -19,10 +19,25 @@ public sealed partial class Workspace
         return SettingRow(key, box.Width(144));
     }
 
-    private Node ProjectThreadRules() => DataSettings(() =>
+    private Node ProjectThreadRules()
     {
-        var projects = Projects.OrderBy(p => (string?)p["name"], StringComparer.CurrentCultureIgnoreCase).ToArray();
-        var rules = ReadSetting("project_settlement_overrides");
+        var projects = new Signal<IReadOnlyList<JsonNode>>([]);
+        var overrides = new Signal<JsonNode?>(null);
+        var same = EqualityComparer<JsonNode>.Create(JsonNode.DeepEquals);
+        Effect.Start(() =>
+        {
+            _ = ProjectSectionsRevision;
+            var current = Projects;
+            if (!projects.Peek().SequenceEqual(current, same)) projects.Value = current;
+            var rules = ReadSetting("project_settlement_overrides");
+            if (!JsonNode.DeepEquals(overrides.Peek(), rules)) overrides.Value = rules;
+        });
+        return Dynamic(() => ProjectRulesList(projects.Value, overrides.Value));
+    }
+
+    private Node ProjectRulesList(IReadOnlyList<JsonNode> available, JsonNode? rules)
+    {
+        var projects = available.OrderBy(p => (string?)p["name"], StringComparer.CurrentCultureIgnoreCase).ToArray();
         var choices = projects.Where(p => rules?[p["id"]!.ToString()] == null).Select(p =>
             MenuFlyoutItem((string)p["name"]!, () => _ = EditProjectThreadRules(p))).ToArray();
         var rows = new List<Node> { SettingRow("settings.auto_settle.overrides", Design.Compact ? Spacer() :
@@ -48,8 +63,8 @@ public sealed partial class Workspace
             if (Design.Compact) row.Clickable(async () => await EditProjectThreadRules(p));
             rows.Add(row);
         }
-        return rows;
-    });
+        return Column(rows.ToArray()).AlignItems(Align.Stretch);
+    }
 
     private string OnOff(bool on) => L("settings.auto_settle." + (on ? "on" : "off"));
     private string DaysLabel(double? value) => value switch

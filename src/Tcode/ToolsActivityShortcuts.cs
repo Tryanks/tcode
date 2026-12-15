@@ -29,7 +29,7 @@ public sealed partial class Workspace
                     .Width(340).AlignItems(Align.Stretch).Gap(4);
             });
             items.Add(Design.Compact
-                ? button.Clickable(() => OpenConversationPopover(button, L("background.title"), "activity-background-sheet", _ => Body()))
+                ? button.Clickable(() => OpenConversationPopover(button, () => L("background.title"), "activity-background-sheet", _ => Body()))
                 : button.Flyout(Body));
         }
         if ((Design.Compact || !IsToolOpen("agents")) && AgentActivityShortcut() is { } agents) items.Add(agents);
@@ -103,7 +103,7 @@ public sealed partial class Workspace
         return button.Clickable(() =>
         {
             if (Design.Compact)
-                OpenConversationPopover(button, L(titleKey), id + "-sheet", panel);
+                OpenConversationPopover(button, () => L(titleKey), id + "-sheet", panel);
             else
                 ToggleTool(mode);
         });

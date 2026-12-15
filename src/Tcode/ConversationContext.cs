@@ -55,7 +55,7 @@ public sealed partial class Workspace
     private void OpenContextUsage(Node anchor)
     {
         string session = SessionId;
-        OpenConversationPopover(anchor, L("composer.context_window_title"), "context-usage", close =>
+        OpenConversationPopover(anchor, () => L("composer.context_window_title"), "context-usage", close =>
             Dynamic(() =>
             {
                 _ = Revision;
@@ -68,7 +68,7 @@ public sealed partial class Workspace
             }));
     }
 
-    private void OpenConversationPopover(Node anchor, string title, string testId, Func<Action, Node> build, float width = 266)
+    private void OpenConversationPopover(Node anchor, Func<string> title, string testId, Func<Action, Node> build, float width = 266)
     {
         if (WindowHost is not { } host || conversationScope is not { IsDisposed: false } scope) return;
         string session = SessionId;
@@ -87,7 +87,16 @@ public sealed partial class Workspace
                 life.Dispose();
                 if (anchor.IsMounted) anchor.Focus();
             }
-            var body = build(Close);
+            string Title()
+            {
+                _ = LanguageRevision;
+                return title();
+            }
+            var body = Dynamic(() =>
+            {
+                _ = LanguageRevision;
+                return build(Close);
+            });
             var dismiss = Stack().AlignSelf(Align.Stretch, Align.Stretch)
                 .Background(Design.Compact ? window.Theme.Get(Design.Scrim) : Color.Transparent)
                 .OnPointerPressed(e => e.Handled = true)
@@ -95,9 +104,9 @@ public sealed partial class Workspace
             Node surface;
             if (Design.Compact)
             {
-                var cancel = SubtleButton(L("mobile.cancel"), Close).Height(44);
-                var header = Row(Text(title).FontSize(16).LineHeight(24).FontWeight(500).Grow(), cancel)
-                    .Padding(16, 0).Height(48).AlignItems(Align.Center);
+                var header = Dynamic(() => Row(Text(Title()).FontSize(16).LineHeight(24).FontWeight(500).Grow(),
+                        SubtleButton(L("mobile.cancel"), Close).Height(44))
+                    .Padding(16, 0).Height(48).AlignItems(Align.Center));
                 surface = Column(ContextSheetHandle(window, Close), header, SettingsDivider(),
                     ScrollView(Column(body).AlignItems(Align.Stretch).Padding(16)).MaxHeight(Math.Max(32, window.Size.Height - 96)))
                     .AlignItems(Align.Stretch).CornerRadius(new CornerRadii(14, 14, 0, 0))
@@ -111,7 +120,7 @@ public sealed partial class Workspace
                     .CornerRadius(12).Elevation(Design.OverlayShadow).Clip();
                 layer = new ComposerPopoverPlacement(dismiss, surface, anchor.BoundsInWindow, width);
             }
-            surface.Role(SemanticRole.Dialog).AccessibleName(title).TestId(testId);
+            surface.Role(SemanticRole.Dialog).AccessibleName(Title).TestId(testId);
             layer.Focusable().FocusScope(contain: true).Font(Design.Sans).OnKeyDown(e =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }

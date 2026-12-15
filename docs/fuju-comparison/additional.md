@@ -4,6 +4,27 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Device preferences, machine settings and localization
+
+The first profile owns two machines and can read a shared workspace. The final three pairs show how an unavailable pull request appears on a private Gitea server.
+
+| Light | Dark |
+| --- | --- |
+| [![Device preferences in a shared space, light](additional/RailDevices-reader-light.png)](additional/RailDevices-reader-light.png) | [![Device preferences in a shared space, dark](additional/RailDevices-reader-dark.png)](additional/RailDevices-reader-dark.png) |
+| [![Advanced machine settings, light](additional/RailDevices-advanced-light.png)](additional/RailDevices-advanced-light.png) | [![Advanced machine settings, dark](additional/RailDevices-advanced-dark.png)](additional/RailDevices-advanced-dark.png) |
+| [![Chinese command palette with an existing query, light](additional/RailLanguages-palette-zh-CN-light.png)](additional/RailLanguages-palette-zh-CN-light.png) | [![Chinese command palette with an existing query, dark](additional/RailLanguages-palette-zh-CN-dark.png)](additional/RailLanguages-palette-zh-CN-dark.png) |
+| [![Japanese Claude Code permissions, light](additional/RailLanguages-permission-ja-light.png)](additional/RailLanguages-permission-ja-light.png) | [![Japanese Claude Code permissions, dark](additional/RailLanguages-permission-ja-dark.png)](additional/RailLanguages-permission-ja-dark.png) |
+| [![Japanese palette retaining the same query, light](additional/RailLanguages-palette-ja-light.png)](additional/RailLanguages-palette-ja-light.png) | [![Japanese palette retaining the same query, dark](additional/RailLanguages-palette-ja-dark.png)](additional/RailLanguages-palette-ja-dark.png) |
+| [![Chinese Claude Code permissions, light](additional/RailLanguages-permission-zh-CN-light.png)](additional/RailLanguages-permission-zh-CN-light.png) | [![Chinese Claude Code permissions, dark](additional/RailLanguages-permission-zh-CN-dark.png)](additional/RailLanguages-permission-zh-CN-dark.png) |
+| [![Project exempt from age limits, light](additional/RailRules-never-light.png)](additional/RailRules-never-light.png) | [![Project exempt from age limits, dark](additional/RailRules-never-dark.png)](additional/RailRules-never-dark.png) |
+| [![Project with a custom age limit, light](additional/RailRules-specific-light.png)](additional/RailRules-specific-light.png) | [![Project with a custom age limit, dark](additional/RailRules-specific-dark.png)](additional/RailRules-specific-dark.png) |
+| [![Title generation model selector, light](additional/RailBehavior-models-light.png)](additional/RailBehavior-models-light.png) | [![Title generation model selector, dark](additional/RailBehavior-models-dark.png)](additional/RailBehavior-models-dark.png) |
+| [![Project chooser at the configured start folder, light](additional/RailBehavior-picker-light.png)](additional/RailBehavior-picker-light.png) | [![Project chooser at the configured start folder, dark](additional/RailBehavior-picker-dark.png)](additional/RailBehavior-picker-dark.png) |
+| [![Bulk deletion counts an active child, light](additional/RailArchive-family-light.png)](additional/RailArchive-family-light.png) | [![Bulk deletion counts an active child, dark](additional/RailArchive-family-dark.png)](additional/RailArchive-family-dark.png) |
+| [![Unavailable Gitea request in Chinese, light](additional/RailMissing-missing-zh-CN-light.png)](additional/RailMissing-missing-zh-CN-light.png) | [![Unavailable Gitea request in Chinese, dark](additional/RailMissing-missing-zh-CN-dark.png)](additional/RailMissing-missing-zh-CN-dark.png) |
+| [![Unavailable Gitea request in Japanese, light](additional/RailMissing-missing-ja-light.png)](additional/RailMissing-missing-ja-light.png) | [![Unavailable Gitea request in Japanese, dark](additional/RailMissing-missing-ja-dark.png)](additional/RailMissing-missing-ja-dark.png) |
+| [![Unavailable Gitea request in English, light](additional/RailMissing-missing-en-light.png)](additional/RailMissing-missing-en-light.png) | [![Unavailable Gitea request in English, dark](additional/RailMissing-missing-en-dark.png)](additional/RailMissing-missing-en-dark.png) |
+
 ## Child sessions and large records
 
 A paired client handles a Claude Code questionnaire, opens its source and follows two levels of native agents. The last two views use imported history with a large attachment record and a quota reset.

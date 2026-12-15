@@ -19,7 +19,7 @@ public sealed partial class Workspace
         Node? chip = null;
         string title = L("composer.more_controls");
         string label = collapsed ? "" : TraitLabel(traits);
-        void Open() => OpenConversationPopover(chip!, title, "composer-traits-panel", close =>
+        void Open() => OpenConversationPopover(chip!, () => L("composer.more_controls"), "composer-traits-panel", close =>
         {
             var descriptors = new Signal<string>("");
             Effect.Start(() =>

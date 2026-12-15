@@ -44,14 +44,20 @@ public sealed partial class Workspace
             if (selected.Value < options.Count && options[selected.Value] is { IsMounted: true } item)
                 scroll?.ScrollIntoView(item);
         }
-        string placeholder = L(picker ? "palette.projects_placeholder" : "palette.placeholder");
+        string Label(string key)
+        {
+            _ = LanguageRevision;
+            return L("palette." + key);
+        }
+        string Placeholder() => Label(picker ? "projects_placeholder" : "placeholder");
         var input = TextField(() => search.Value, SearchFor)
-            .Placeholder(placeholder).AccessibleName(placeholder).TestId("palette-query").Height(38).Grow()
+            .Placeholder(Placeholder).AccessibleName(Placeholder).TestId("palette-query").Height(38).Grow()
             .Foreground(Design.Ink).Font(Design.Sans).FontSize(14).Background(Color.Transparent).Border(0, Color.Transparent)
             .Hover(s => s.Background(Color.Transparent).BorderWidth(0))
             .Focused(s => s.Background(Color.Transparent).BorderWidth(0));
         var results = scroll = ScrollView(Dynamic(() =>
         {
+            _ = LanguageRevision;
             options.Clear();
             var items = Matches();
             var rows = Column().AlignItems(Align.Stretch).Padding(Design.Compact ? 16 : 8, 8);
@@ -119,9 +125,9 @@ public sealed partial class Workspace
             .Elevation(Design.OverlayShadow).Clip().FocusScope(contain: true).TestId("command-palette");
         if (!Design.Compact)
         {
-            var footer = Row(Text(L("palette.navigate")), Text(L("palette.select")), Text(L("palette.close")))
+            var footer = Row(Text(() => Label("navigate")), Text(() => Label("select")), Text(() => Label("close")))
                 .FontSize(12).Foreground(Design.Muted).Gap(12).Padding(8, 0).Height(28).AlignItems(Align.Center);
-            if (picker) { footer.Add(Spacer().Grow()); footer.Add(Text(L("palette.recent_first"))); }
+            if (picker) { footer.Add(Spacer().Grow()); footer.Add(Text(() => Label("recent_first"))); }
             card.Add(footer);
         }
         card.Width(() => Design.Compact ? window.Size.Width : Math.Min(640, Math.Max(120, window.Size.Width - 32)))

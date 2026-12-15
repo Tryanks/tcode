@@ -122,6 +122,37 @@ public sealed class DeviceSettingsTests
     }
 
     [TestMethod]
+    public void OpenPaletteAndPermissionsFollowTheDeviceLanguageWithoutLosingTheQuery()
+    {
+        using var ui = new ThreadSidebar(new Size(1480, 960));
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        app.Click("sidebar-search");
+        ui.Wait(() => ui.Has("palette-query"));
+        app.Type("North");
+        DevicePreferences.Save("ja", "language");
+        var japanese = new Locale("ja");
+        ui.Wait(() => ControlStrings.Current.Copy == japanese.Get("edit_menu.copy"));
+        var query = (TextEditorNode)app.FindByTestId("palette-query");
+        Assert.AreEqual("North", query.Text);
+        Assert.AreSame(query, app.Host.AppWindow.FocusedNode);
+        Assert.AreEqual(japanese.Get("palette.placeholder"), query.PlaceholderText);
+        Assert.IsNotNull(app.Within("command-palette").FindByText(japanese.Get("palette.navigate")));
+        Assert.IsNotNull(app.Within("command-palette").FindByText(japanese.Get("palette.threads")));
+        app.Press(Key.Escape);
+        ui.Wait(() => ui.Has("composer-permissions"));
+        app.Click("composer-permissions");
+        DevicePreferences.Save("zh-CN", "language");
+        var chinese = new Locale("zh-CN");
+        ui.Wait(() => ControlStrings.Current.Copy == chinese.Get("edit_menu.copy"));
+        Assert.IsNotNull(app.FindByRole(SemanticRole.Dialog, chinese.Get("permission.controls.permissions")));
+        Assert.IsNotNull(app.Within("permission-options").FindByText(chinese.Get("permission.recommended")));
+        app.Press(Key.Escape);
+        Assert.IsFalse(ui.Has("permission-options"));
+    }
+
+    [TestMethod]
     public void LanguageAndThemePickersApplyToTheOpenWindowAndSurviveNewHostSnapshots()
     {
         using var fixture = Open();

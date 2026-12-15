@@ -493,3 +493,75 @@ Connected a separate device profile over iroh to a shared checkout. Loaded a wit
 Implementation · [ConversationNotices.cs](../../../src/Tcode/ConversationNotices.cs) · [ConversationRecovery.cs](../../../src/Tcode/ConversationRecovery.cs) · [ConversationWithheld.cs](../../../src/Tcode/ConversationWithheld.cs) · [HistoryWindow.cs](../../../src/Host/History/HistoryWindow.cs) · [ConnectionOriginal.cs](../../../src/Tcode/ConnectionOriginal.cs)
 
 Checks · [OriginalStreamTests.cs](../../../tests/UI/OriginalStreamTests.cs) · [TimelineNoticeTests.cs](../../../tests/UI/TimelineNoticeTests.cs)
+
+### U42
+
+**Live exercise** · Settings sections separate device and machine scope, apply capability and access filters and limit restricted views to General and Archived. Host switching carries eligible sections. Compact settings fold advanced entries.
+
+Switched between two full hosts while editing a padded device name, reopened Threads on the first host and checked the trimmed name. A shared workspace offered General and Archived only. Advanced sections appeared again on the full host. No device fields reached the three machine profiles.
+
+**Limits** · Linux desktop with three local iroh hosts.
+
+Implementation · [Settings.cs](../../../src/Tcode/Settings.cs) · [SettingsAccess.cs](../../../src/Tcode/SettingsAccess.cs) · [SettingsLayout.cs](../../../src/Tcode/SettingsLayout.cs)
+
+Checks · [SettingsAccessTests.cs](../../../tests/UI/SettingsAccessTests.cs) · [ThreadSettingsIntegrationTests.cs](../../../tests/UI/ThreadSettingsIntegrationTests.cs)
+
+### U43
+
+**Live exercise** · General exposes device name, remote attachment ceiling, desktop notifications and system, light or dark appearance. Older profiles adopt preferences once and surface unreadable device files.
+
+Tried six invalid ceilings including a fractional value and a 32-bit overflow. The saved cap remained 12 MiB. Toggled notifications, reset them and selected dark, light and system. Reopened an adopted Japanese profile twice and checked that overrides and an unknown preference survived. A malformed file stayed intact and produced an error.
+
+**Limits** · The notification control was exercised without a system tray daemon.
+
+Implementation · [SettingsDevice.cs](../../../src/Tcode/SettingsDevice.cs) · [DevicePreferences.cs](../../../src/Tcode/DevicePreferences.cs)
+
+Checks · [DevicePreferencesTests.cs](../../../tests/UI/DevicePreferencesTests.cs) · [DeviceSettingsTests.cs](../../../tests/UI/DeviceSettingsTests.cs)
+
+### U44
+
+**Live exercise** · English, Simplified Chinese and Japanese follow system locale or an override. CJK font fallbacks and permission translation support localized UI. Live changes update open controls.
+
+Switched an open palette and Claude Code permission dialog from English to Chinese, Japanese and back. Checked CJK rendering, keyboard focus and the retained Kyoto query. Requested missing PR 9009 over HTTPS from a local Gitea server in each language. Corrected stale controls and the wrong Chinese noun.
+
+**Limits** · Linux fonts, both appearances. Permission options from the client catalog. No inference required. Automated coverage checks pass-through diagnostics.
+
+Implementation · [PaletteView.cs](../../../src/Tcode/PaletteView.cs) · [ConversationPermissions.cs](../../../src/Tcode/ConversationPermissions.cs) · [Locale.cs](../../../src/Tcode/Locale.cs) · [ToolsPrLifecycle.cs](../../../src/Tcode/ToolsPrLifecycle.cs)
+
+Checks · [DeviceSettingsTests.cs](../../../tests/UI/DeviceSettingsTests.cs) · [LocaleTests.cs](../../../tests/UI/LocaleTests.cs)
+
+### U45
+
+**Live exercise** · Thread behavior covers title model selection, delete confirmation, scroll on send, long commands, background behavior on steer and resuming at limit reset. Project and panel options set creation and start directories, live commands and wrapping.
+
+Changed the thread and panel switches on Studio, reset only deletion confirmation and checked that Laptop kept its own values. Selected Claude Sonnet 5.5 and restored Automatic. Set separate creation and browsing directories and found the marker folder in the project chooser.
+
+**Limits** · Exercised the title model selection and host persistence without requesting a generated title.
+
+Implementation · [Settings.cs](../../../src/Tcode/Settings.cs) · [SettingsModelPicker.cs](../../../src/Tcode/SettingsModelPicker.cs) · [SettingsProjects.cs](../../../src/Tcode/SettingsProjects.cs)
+
+Checks · [ThreadSettingsIntegrationTests.cs](../../../tests/UI/ThreadSettingsIntegrationTests.cs)
+
+### U46
+
+**Live exercise** · Settlement offers off, suggest and explicit signals, age and merge rules. Project overrides include inherited, never and explicit days.
+
+Tried all three settlement modes. Checked the 7.5-day fallback after invalid input, the 90-day ceiling, a Never override and a 4.25-day override with inherited merge behavior. Removed the override. Fixed a lost press when a host refresh landed while adding a project.
+
+**Limits** · Real paired hosts with host tests for effective rule evaluation.
+
+Implementation · [SettingsThreadRules.cs](../../../src/Tcode/SettingsThreadRules.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
+
+Checks · [ThreadSettingsIntegrationTests.cs](../../../tests/UI/ThreadSettingsIntegrationTests.cs) · [SettlementTests.cs](../../../tests/Host/Preferences/SettlementTests.cs)
+
+### U47
+
+**Live exercise** · Archive pages group entries by project with creation and archive dates, restore and permanent deletion. Bulk confirmation counts unarchived descendants. Worktree cleanup honors the host's sharing result.
+
+Paged through 51 archives, restored one and cancelled bulk deletion of 50 remaining archives and an active child. Deleted an archived thread sharing a Git worktree. The other session, checkout and unsaved file survived.
+
+**Limits** · Temporary repository and isolated profile. Separate tests cover unshared cleanup.
+
+Implementation · [SettingsArchive.cs](../../../src/Tcode/SettingsArchive.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
+
+Checks · [ArchiveIntegrationTests.cs](../../../tests/UI/ArchiveIntegrationTests.cs) · [ArchiveWorkflowTests.cs](../../../tests/UI/ArchiveWorkflowTests.cs) · [ThreadDeletionTests.cs](../../../tests/UI/ThreadDeletionTests.cs)
