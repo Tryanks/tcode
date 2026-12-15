@@ -114,18 +114,30 @@ public sealed partial class Workspace
                 if (current == null) return;
                 string? next = OptionalValue(text);
                 if (secret && next == null) return;
-                var entries = current["env"]?.DeepClone() as JsonArray ?? new();
-                var previous = Entries(entries).LastOrDefault(e => (string?)e["name"] == variable);
+                var previous = Entries(current["env"]).LastOrDefault(e => (string?)e["name"] == variable);
                 if (secret && (bool?)previous?["sensitive"] == true)
                 {
                     await SetKey(next);
                     return;
                 }
+                if ((bool?)endpoint["field_updates"] == true)
+                {
+                    var edit = new JsonObject { ["field"] = type, ["text"] = secret ? null : next };
+                    var saved = await SendCommand("update_profile_settings", new() { ["profile_id"] = id,
+                        ["patch"] = new JsonObject { ["kind"] = "set_endpoint_field", ["value"] = edit } }).ConfigureAwait(false);
+                    if (secret && saved != null) await SetKey(next).ConfigureAwait(false);
+                    return;
+                }
+                await SaveLegacy(current, (string?)previous?["value"], next);
+            }
+            async Task SaveLegacy(JsonNode current, string? previous, string? next)
+            {
+                var entries = current["env"]?.DeepClone() as JsonArray ?? new();
                 JsonArray? choices = null;
                 if (type == "model")
                 {
                     var models = Entries(current["custom_models"]).Select(m => m.ToString())
-                        .Where(m => m != (string?)previous?["value"]).ToList();
+                        .Where(m => m != previous).ToList();
                     if (next != null && !models.Contains(next)) models.Add(next);
                     choices = ToStringArray(models);
                 }

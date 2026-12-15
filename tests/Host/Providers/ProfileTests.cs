@@ -203,6 +203,51 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    public async Task EndpointEditsMergeOnTheHostAndChangeTheModelAndPickerTogether()
+    {
+        await using var host = new HostRuntime(root);
+        host.Settings = JsonNode.Parse("""
+            {"profiles":{"rail":{"kind":"claude_code","custom_models":["a","b","other"],
+                "env":[{"name":"ANTHROPIC_MODEL","value":"a"},{"name":"TRAIN","value":"north"}]}}}
+            """)!.AsObject();
+        var profiles = new HarnessProfiles(host);
+        profiles.Register();
+        await host.StartAsync();
+        Task Edit(string field, string? text) => host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings",
+            new JsonObject
+            {
+                ["profile_id"] = "rail",
+                ["patch"] = new JsonObject { ["kind"] = "set_endpoint_field",
+                    ["value"] = new JsonObject { ["field"] = field, ["text"] = text } }
+            });
+        await Edit("base_url", "https://models.example/v2/");
+        await Edit("model", "c");
+        var account = profiles.Resolve("rail");
+        var launched = await profiles.CommandAsync(account, root, true);
+        Assert.AreEqual("https://models.example/v2/", launched.Environment["ANTHROPIC_BASE_URL"]);
+        Assert.AreEqual("north", launched.Environment["TRAIN"]);
+        Assert.AreEqual("c", launched.Environment["ANTHROPIC_MODEL"]);
+        CollectionAssert.AreEqual(new[] { "b", "other", "c" }, account.Settings.Strings("custom_models").ToArray());
+
+        await Edit("model", "b");
+        await Edit("model", "b");
+        CollectionAssert.AreEqual(new[] { "b", "other" }, profiles.Resolve("rail").Settings.Strings("custom_models").ToArray());
+        await Edit("model", null);
+        account = profiles.Resolve("rail");
+        CollectionAssert.AreEqual(new[] { "other" }, account.Settings.Strings("custom_models").ToArray());
+        Assert.IsFalse(account.Settings.Rows("env").Any(row => row.Text("name") == "ANTHROPIC_MODEL"));
+        await Assert.ThrowsExactlyAsync<ProtocolException>(() => Edit("key", "never store in profile"));
+        await Assert.ThrowsExactlyAsync<ProtocolException>(() => Edit("base_url", "https://user:password@models.example/"));
+        await Assert.ThrowsExactlyAsync<ProtocolException>(() => Edit("TRAIN", "south"));
+        await Edit("key", null);
+        var marker = profiles.Resolve("rail").Settings.Rows("env").Single(entry => entry.Text("name") == "ANTHROPIC_API_KEY");
+        Assert.IsTrue(marker.Flag("sensitive"));
+        Assert.AreEqual("", marker.Text("value"));
+        Assert.AreEqual("https://models.example/v2/", (await profiles.CommandAsync(profiles.Resolve("rail"), root, true)).Environment["ANTHROPIC_BASE_URL"]);
+        Assert.DoesNotContain("never store in profile", host.Settings.ToJsonString());
+    }
+
+    [TestMethod]
     public async Task LegacyAcpRowsAndAccountSecretsStayScopedAcrossChanges()
     {
         await using var host = new HostRuntime(root);

@@ -43,6 +43,15 @@ internal sealed record Harness(string Kind, string Name, string? Program, string
         "claude_code" => "ANTHROPIC_API_KEY", "codex" => "OPENAI_API_KEY", "antigravity" => "GEMINI_API_KEY", _ => null
     };
 
+    internal string? EndpointVariable(string field) => (Kind, field) switch
+    {
+        ("claude_code", "base_url") => "ANTHROPIC_BASE_URL",
+        ("codex", "base_url") => "OPENAI_BASE_URL",
+        ("claude_code", "model") => "ANTHROPIC_MODEL",
+        (_, "key") => ApiKey,
+        _ => null
+    };
+
     internal bool AccountAvailable(IEnumerable<JsonObject> rows)
     {
         if (ApiKey is null) return false;
@@ -82,8 +91,8 @@ internal sealed record Harness(string Kind, string Name, string? Program, string
             ["sign_in_command"] = SignIn, ["config_dir_env"] = ConfigKey, ["default_config_dir"] = DefaultHome,
             ["endpoint"] = ApiKey is null ? null : new JsonObject
             {
-                ["base_url_env"] = Kind switch { "claude_code" => "ANTHROPIC_BASE_URL", "codex" => "OPENAI_BASE_URL", _ => "" },
-                ["key_env"] = ApiKey, ["model_env"] = Kind == "claude_code" ? "ANTHROPIC_MODEL" : null,
+                ["base_url_env"] = EndpointVariable("base_url") ?? "", ["field_updates"] = true,
+                ["key_env"] = ApiKey, ["model_env"] = EndpointVariable("model"),
                 ["profiles"] = Kind == "claude_code",
                 ["presets"] = Kind == "claude_code" ? new JsonArray(new JsonObject
                 {

@@ -193,6 +193,35 @@ internal sealed class HarnessProfiles(HostRuntime host)
         return result;
     }
 
+    private static void ValidateEndpoint(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
+            throw new ProtocolException("invalid_endpoint", "Choose a valid HTTP endpoint without embedded credentials.");
+    }
+
+    private static void UpdateEndpoint(JsonObject target, Harness harness, JsonObject edit)
+    {
+        var field = edit.Required("field");
+        var name = harness.EndpointVariable(field);
+        if (name == null || !edit.ContainsKey("text") || edit["text"] != null && (field == "key" || edit.Text("text") == null))
+            throw new ProtocolException("invalid_patch", "Expected a supported endpoint field without credentials.");
+        var text = edit.Trimmed("text");
+        if (field == "base_url" && text != null) ValidateEndpoint(text);
+        var entries = target["env"]?.DeepClone() as JsonArray ?? new();
+        var matches = entries.OfType<JsonObject>().Where(row => row.Text("name") == name).ToArray();
+        var previous = matches.LastOrDefault().Text("value");
+        foreach (var old in matches) entries.Remove(old);
+        if (text != null || field == "key")
+            entries.Add(new JsonObject { ["name"] = name, ["value"] = text ?? "", ["sensitive"] = field == "key" });
+        if (field == "model" && previous != text)
+        {
+            var models = target.Strings("custom_models").Where(model => model != previous).ToList();
+            if (text != null && !models.Contains(text)) models.Add(text);
+            target["custom_models"] = StringArray(models);
+        }
+        target["env"] = entries;
+    }
+
     private JsonObject Patch(HostCall call)
     {
         var profile = Resolve(call.Args.Required("profile_id"));
@@ -209,6 +238,9 @@ internal sealed class HarnessProfiles(HostRuntime host)
                 break;
             case "set_enabled": target["enabled"] = value.Flag("enabled"); break;
             case "set_env": target["env"] = EnvironmentRows(value); break;
+            case "set_endpoint_field" when !profile.Builtin && value is JsonObject edit:
+                UpdateEndpoint(target, profile.Harness, edit);
+                break;
             case "set_shared_env" when profile.Builtin: target["shared_env"] = EnvironmentRows(value); break;
             case "set_toggle" when profile.Builtin && profile.Kind == "pi" && value.Text("id") == "trust_project_extensions":
                 target["pi_trust_project_extensions"] = value.Flag("enabled");
@@ -239,8 +271,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
         if (endpoint)
         {
             var url = call.Args.Required("base_url").Trim();
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
-                throw new ProtocolException("invalid_endpoint", "Choose a valid HTTP endpoint without embedded credentials.");
+            ValidateEndpoint(url);
             var env = new JsonArray(new JsonObject { ["name"] = "ANTHROPIC_BASE_URL", ["value"] = url },
                 new JsonObject { ["name"] = harness.ApiKey, ["sensitive"] = true, ["value"] = "" });
             if (call.Args.Trimmed("model") is { } model)
