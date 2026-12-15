@@ -32,6 +32,25 @@ internal static class StaticVisual
         var result = new JsonObject { ["rendered"] = true, ["title"] = title };
         if (ContainsScript(page))
             result["note"] = "JavaScript (<script>) is not executed. Only static HTML, CSS, and inline SVG are rendered.";
+        cancel.ThrowIfCancellationRequested();
+        if (host.Sessions.GetValueOrDefault(session.Id) == session)
+        {
+            var history = host.SessionsDriver?.Timeline(session) ?? SessionTimeline.Fold(session.Records);
+            if (history.FindVisual(args, fromGateway: false) is null)
+            {
+                string source = string.IsNullOrWhiteSpace(Text(args["html"])) ? "path" : "html";
+                var input = new JsonObject { ["title"] = title, [source] = args[source]?.DeepClone() };
+                host.Append(session, new AgentEvent(AgentKind.ItemCompleted, new JsonObject
+                {
+                    ["id"] = $"visualize-{Guid.NewGuid():N}", ["from_visualize"] = true,
+                    ["content"] = new JsonObject
+                    {
+                        ["kind"] = "tool_call", ["name"] = "tcode_visualize/visualize", ["input"] = input,
+                        ["status"] = "completed", ["output"] = result.ToJsonString()
+                    }
+                }));
+            }
+        }
         return result;
     }
 

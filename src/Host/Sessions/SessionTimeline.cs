@@ -128,6 +128,30 @@ public sealed class SessionTimeline
     public SessionTurn? Current => turns.Count == 0 ? null : turns[^1];
     public SessionEntry? Last(string id) => latest.GetValueOrDefault(id);
 
+    private static JsonObject? VisualInput(JsonObject content)
+    {
+        var name = content["name"]?.ToString();
+        return name is "mcp__tcode_visualize__visualize" or "tcode_visualize/visualize"
+            || name == "visualize" && content["server"]?.ToString() == "tcode_visualize"
+            ? content["input"] as JsonObject : null;
+    }
+
+    internal SessionEntry? FindVisual(JsonObject input, bool fromGateway)
+    {
+        var html = input["html"]?.ToString();
+        string key = string.IsNullOrWhiteSpace(html) ? "path" : "html";
+        for (int i = entries.Count - 1; i >= 0 && entries[i].Turn == turns.Count - 1; i--)
+        {
+            var entry = entries[i];
+            if (entry.Kind != "tool_call" || entry.Finished != fromGateway) continue;
+            if (fromGateway && entry.Event["from_visualize"] is null) break;
+            if (VisualInput(entry.Content) is { } source &&
+                source["title"]?.ToString().Trim() == input["title"]?.ToString().Trim() &&
+                JsonNode.DeepEquals(source[key], input[key])) return entry;
+        }
+        return null;
+    }
+
     public static SessionTimeline Fold(IReadOnlyList<JsonObject> records)
     {
         var result = new SessionTimeline();
@@ -529,6 +553,14 @@ public sealed class SessionTimeline
     private SessionEntry Merge(string id, int row, long? ts, JsonObject data, string kind, bool complete)
     {
         SessionEntry? entry = Last(id);
+        if (kind == "tool_call" && data["from_visualize"] is null && data["content"] is JsonObject content &&
+            content["status"]?.ToString() is "completed" or "in_progress" && VisualInput(content) is { } input &&
+            FindVisual(input, fromGateway: true) is { } fallback &&
+            (entry is null ? complete : entry.Row < fallback.Row))
+        {
+            entries.Remove(fallback);
+            Reindex();
+        }
         if (entry == null || entry.Finished && !entry.Background && entry.Turn < turns.Count - 1)
         {
             if (kind == "user_message") CloseUndo();

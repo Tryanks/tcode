@@ -57,6 +57,64 @@ internal sealed class ToolClient(McpEndpoint endpoint) : IDisposable
 public sealed class McpTests
 {
     [TestMethod]
+    public async Task WrappedVisualCallsAppearOnceEvenWhenDirectEventsArriveLate()
+    {
+        await using var profile = new ToolProfile();
+        var host = profile.Host;
+        var session = profile.Add(provider: "open_code");
+        await host.StartAsync();
+        var endpoints = await host.OnHostAsync(() => host.Tools!.AttachAsync(session, default));
+        using var client = new ToolClient(endpoints.Single(e => e.Name == "tcode_visualize"));
+        var input = new JsonObject { ["title"] = "Transit", ["html"] = "<p>Gate 5</p>" };
+        Task Emit(AgentKind kind, string id, string name) => host.OnHostAsync(() => host.Append(session,
+            new AgentEvent(kind, new JsonObject
+            {
+                ["id"] = id, ["content"] = new JsonObject
+                {
+                    ["kind"] = "tool_call", ["name"] = name,
+                    ["input"] = name == "execute" ? new JsonObject() : input.DeepClone(),
+                    ["status"] = kind == AgentKind.ItemStarted ? "in_progress" : "completed"
+                }
+            })));
+        Task<JsonObject> Render() => client.Data("visualize", (JsonObject)input.DeepClone());
+        SessionTimeline History() => SessionTimeline.Fold(session.Records);
+        await Emit(AgentKind.ItemStarted, "task", "execute");
+        var receipt = await Render();
+        Assert.IsTrue(Flag(receipt["rendered"]));
+        Assert.IsFalse(receipt.ContainsKey("html"));
+        await Emit(AgentKind.ItemCompleted, "task", "execute");
+        var wrapped = History().Entries.Single(entry => entry.Id != "task");
+        Assert.AreEqual("tcode_visualize/visualize", Text(wrapped.Content["name"]));
+        Assert.AreEqual("<p>Gate 5</p>", Text(wrapped.Content["input"]?["html"]));
+        await Emit(AgentKind.ItemStarted, "direct", "mcp__tcode_visualize__visualize");
+        int count = session.Records.Count;
+        await Render();
+        Assert.AreEqual(count, session.Records.Count);
+        await Emit(AgentKind.ItemCompleted, "direct", "mcp__tcode_visualize__visualize");
+        Assert.AreEqual(3, History().Entries.Count);
+        input["title"] = "Another departure";
+        await Render();
+        await Emit(AgentKind.ItemCompleted, "late", "tcode_visualize/visualize");
+        Assert.AreEqual(4, History().Entries.Count);
+        Assert.AreEqual("late", History().Entries.Last().Id);
+        input["title"] = "Platform";
+        await host.OnHostAsync(() => host.Append(session, new AgentEvent(AgentKind.ItemStarted, new JsonObject
+        {
+            ["id"] = "partial", ["content"] = new JsonObject
+            {
+                ["kind"] = "tool_call", ["name"] = "tcode_visualize/visualize", ["status"] = "in_progress", ["input"] = new JsonObject()
+            }
+        })));
+        await Render();
+        await Emit(AgentKind.ItemUpdated, "partial", "tcode_visualize/visualize");
+        await Emit(AgentKind.ItemCompleted, "partial", "tcode_visualize/visualize");
+        Assert.AreEqual(5, History().Entries.Count);
+        Assert.AreEqual("partial", History().Entries.Last().Id);
+        Assert.IsTrue(Flag((await client.Call("visualize", new() { ["title"] = " ", ["html"] = "No" }))["isError"]));
+        Assert.AreEqual(5, History().Entries.Count);
+    }
+
+    [TestMethod]
     public async Task ScopedMcpListenerNegotiatesAndRevokesTools()
     {
         await using var profile = new ToolProfile();
@@ -171,12 +229,19 @@ public sealed class McpTests
         Assert.IsTrue(Flag(result["rendered"]));
         Assert.IsNull(result["note"]);
         Assert.DoesNotContain("private", result.ToJsonString());
+        var projected = SessionTimeline.Fold(session.Records).Entries.Single().Content;
+        Assert.AreEqual(file, Text(projected["input"]?["path"]));
+        Assert.IsNull(projected["input"]?["html"]);
+        Assert.DoesNotContain("private", projected.ToJsonString());
         await File.WriteAllBytesAsync(file, [0xff, 0xff]);
         await Rejected("invalid_argument", () => Render());
         await File.WriteAllBytesAsync(file, new byte[StaticVisual.Limit + 1]);
         await Rejected("too_large", () => Render());
         Assert.IsTrue(Flag((await Render("<strong>inline</strong>"))["rendered"]));
         await Rejected("too_large", () => Render(new string('界', StaticVisual.Limit / 3 + 1)));
+        var inline = SessionTimeline.Fold(session.Records).Entries;
+        Assert.HasCount(2, inline);
+        Assert.IsNull(inline[^1].Content["input"]?["path"]);
     }
 
     [TestMethod]
