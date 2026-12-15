@@ -42,9 +42,7 @@ public sealed partial class Workspace
     internal Node HostInvitation(Action openSettings) => Dynamic(() =>
     {
         _ = SettingsRevision;
-        string? invite = CanManageHosting && (bool?)Hosting?["enabled"] == true ? (string?)Hosting?["invite"] : null;
-        if (!string.IsNullOrEmpty(invite))
-            return InvitationRow(invite, L("hosts.invite.description"));
+        if (CanManageHosting && (bool?)Hosting?["enabled"] == true) return InvitationRow(Hosting);
         return Row(Text(L(CanManageHosting ? "hosts.invite.pairing_off" : "hosts.invite.disabled")).FontSize(14).Wrap().Grow(),
             Button(L("hosts.invite.open_settings"), openSettings).FontSize(12)).AlignItems(Align.Center).Gap(8).Padding(12);
     });
@@ -63,12 +61,7 @@ public sealed partial class Workspace
             if (!CanManageHosting || Hosting == null) return rows;
             rows.Add(SettingRow("remote.pairing.title", SettingToggle("remote.pairing.title", () => (bool?)Hosting?["enabled"] ?? false,
                 value => _ = ChangeHosting("set_enabled", value))));
-            if ((bool?)Hosting["enabled"] == true)
-            {
-                rows.Add(Button(L("remote.invite.new"), async ct => await ChangeHosting("new_invitation")));
-                if (Hosting["invite"] is { } link)
-                    rows.Add(InvitationRow(link.ToString(), L("hosts.invite.description")));
-            }
+            if ((bool?)Hosting["enabled"] == true) rows.Add(InvitationRow(Hosting));
             rows.Add(Text(L("remote.devices.section")));
             rows.AddRange(PairedDevices(Hosting));
             return rows;
@@ -207,7 +200,7 @@ public sealed partial class Workspace
                         _ = ShowWorkspaceNotice(L("spaces.link.copied"), success: true);
                     }, outline: true), HostingActionButton("spaces.link.regenerate", () => Act("regenerate_link", new()), outline: true)).Gap(8))
                 .AlignItems(Align.Stretch).Gap(12);
-            link.Add(new BrowserInvitationLayout(controls, new InvitationCode(invitation)));
+            link.Add(new InvitationLayout(controls, new InvitationCode(invitation)));
         }
         else
         {

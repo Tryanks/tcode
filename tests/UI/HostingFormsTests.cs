@@ -78,6 +78,17 @@ public sealed class HostingFormsTests
                 WaitFor(() => Shows("Leave «Notebook Team»?"));
                 app.Press(Key.Escape);
                 WaitFor(() => !Shows("Leave «Notebook Team»?") && Shows("Notebook Team"));
+                Click("Remote");
+                WaitFor(() => Shows("New invitation"));
+                Click("New invitation");
+                WaitFor(() => Shows("Expires in ") && Shows("joins «Notebook Team»"));
+                string Invite() => ((TextEditorNode)app.FindByLabel("INVITATION")).Text;
+                var first = Invite();
+                StringAssert.StartsWith(first, "tcode://");
+                Assert.IsTrue(Shows("Copy invitation link"));
+                Click("New invitation");
+                WaitFor(() => Invite() != first);
+                StringAssert.StartsWith(Invite(), "tcode://");
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
         }
