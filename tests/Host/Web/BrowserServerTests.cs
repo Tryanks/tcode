@@ -20,6 +20,30 @@ public sealed class BrowserServerTests
     private static StringContent Data(JsonObject fields) => new(fields.ToJsonString(), Encoding.UTF8, "application/json");
 
     [TestMethod]
+    public async Task ALocalSecondWindowCanRequestWebAccessWithoutChangingTheNextLaunch()
+    {
+        using var profile = new TemporaryProfile();
+        var config = new HostOptions(BrowserOptions.Local with { Bundle = AddSite(profile) }, Advertise: false);
+        await using (var host = await ApplicationHost.OpenAsync(profile.Root, options: config))
+        {
+            Task<JsonObject> Start(HostPeer peer, string? address) => host.InvokeAsync(peer, "command",
+                "configure_browser", new() { ["action"] = "start_once", ["listen"] = address });
+            await Assert.ThrowsAsync<ProtocolException>(() => Start(new("web", "visitor"), "127.0.0.1:0"));
+            var started = await Start(HostPeer.Local, "127.0.0.1:0");
+            var uri = new Uri(started["content"]!.AsObject().Required("address"));
+            Assert.AreEqual("https", uri.Scheme);
+            Assert.IsTrue(uri.Port > 0);
+            await Assert.ThrowsAsync<ProtocolException>(() => Start(HostPeer.Local, "[::1]:0"));
+            var stillRunning = await Start(HostPeer.Local, null);
+            Assert.AreEqual(uri.AbsoluteUri, (string?)stillRunning["content"]?["address"]);
+            Assert.IsNull(host.Extras["browser_access_enabled"]);
+        }
+        await using var next = await ApplicationHost.OpenAsync(profile.Root, options: config);
+        var state = await next.InvokeAsync(HostPeer.Local, "query", "browser_access", new());
+        Assert.AreEqual(false, (bool?)state["content"]?["enabled"]);
+    }
+
+    [TestMethod]
     public async Task RemoteAccessNeedsBothAnOperatorCertificateAndAnEstablishedPassword()
     {
         using var profile = new TemporaryProfile();

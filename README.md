@@ -34,6 +34,8 @@ dotnet publish src/Tcode -c Release -r linux-x64 --self-contained true -o artifa
 artifacts/Tcode/Tcode --web
 ```
 
+Starting another window with `--web` also works when the host is already running. It enables HTTPS for that host's lifetime. It keeps any existing listener and leaves the saved startup preference unchanged. To choose a port, use `--browser-listen 127.0.0.1:47420`. The earlier shortcuts `Tcode --web --listen 127.0.0.1 --port 47420` and `Tcode --browser-only` also use HTTPS. For `Tcode serve`, `--port` selects the native iroh UDP port.
+
 Open **Settings → Remote** on the host to manage browser access and revoke individual browser devices. The default address is `https://127.0.0.1:47420/`. Verify the SHA-256 fingerprint shown by the running host against the certificate in the browser. A fresh loopback profile offers password setup on first use. To set the password before listening, run `Tcode set-password --password-stdin` with the password on standard input.
 
 A signed-in browser can use the host's projects, agents and terminal. Each browser receives a revocable device credential in a secure HTTP-only cookie. Treat the password as access to the host account. Use separate hosts, profiles and OS accounts where different users need isolation. Do not share links containing credentials.

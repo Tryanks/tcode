@@ -35,6 +35,8 @@ internal static class DesktopHost
             var disconnected = child ? Task.Run(() => WatchParentAsync(exit)) : null;
             var options = args.Hosting();
             await using var host = await ApplicationHost.OpenAsync(root, Progress, exit.Token, options, password);
+            if (args.Command == "serve" && args.Directory is { } rootFolder)
+                await host.InvokeAsync(HostPeer.Local, "command", "create_project", new() { ["root"] = rootFolder }, exit.Token);
             if (args.Command == "--stdio")
             {
                 await host.ServeStdioAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(), exit.Token);

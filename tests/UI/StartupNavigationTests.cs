@@ -10,6 +10,26 @@ namespace Tcode.Tests;
 public sealed class StartupNavigationTests
 {
     [TestMethod]
+    public void ExistingDesktopAndBrowserOnlyShortcutsStillSetTheHttpsPort()
+    {
+        var desktop = new DesktopOptions(["--web", "--listen", "::1", "--port", "48284"]);
+        Assert.AreEqual("[::1]:48284", desktop.Hosting().Browser!.Listen.ToString());
+        Assert.AreEqual(desktop.Hosting().Browser, new DesktopOptions(desktop.Forward.ToArray()).Hosting().Browser);
+        Assert.IsNull(desktop.Hosting().Port);
+        Assert.AreEqual("[::1]:48284", (string?)desktop.TakeBrowserRequest()?["listen"]);
+        Assert.IsNull(desktop.TakeBrowserRequest());
+        var only = new DesktopOptions(["--browser-only", "--port", "0"]);
+        Assert.AreEqual("serve", only.Command);
+        Assert.AreEqual(0, only.Hosting().Browser!.Listen.Port);
+        Assert.AreEqual(false, only.Hosting().RemoteEnabled);
+        var server = new DesktopOptions(["serve", "--port", "31419", "--browser-listen", "127.0.0.1:47555"]);
+        Assert.AreEqual(47555, server.Hosting().Browser!.Listen.Port);
+        Assert.AreEqual((ushort)31419, server.Hosting().Port);
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["--listen", "::1"]));
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["--web", "--listen", "invalid"]).Hosting());
+    }
+
+    [TestMethod]
     [DataRow("alpha", false, "Alpha notes", null)]
     [DataRow("alpha", true, null, "First note")]
     [DataRow("new", true, "new", null)]

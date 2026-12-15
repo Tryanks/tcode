@@ -57,6 +57,13 @@ internal sealed partial class Connection : IAsyncDisposable
             await OpenAsync(hostId, lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
             pump = ReadLoopAsync(onEvent, onError, onAvailability);
+#if TCODE_DESKTOP
+            if (machine == "local" && DesktopMain.Options.TakeBrowserRequest() is { } web && hostProcess == null)
+            {
+                try { await RequestCoreAsync("command", "configure_browser", web, lifetime.Token, null, null).ConfigureAwait(false); }
+                catch (Rejected error) { onDeliveryError?.Invoke(error.Message); }
+            }
+#endif
             await delivery.Attach(this, onDeliveryError).ConfigureAwait(false);
         }
         finally { startup.Release(); }

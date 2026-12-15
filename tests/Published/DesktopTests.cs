@@ -1,5 +1,7 @@
 #if DESKTOP_TESTS
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace Tcode.Published.Tests;
@@ -29,6 +31,7 @@ public sealed class DesktopTests
                 await Task.Delay(250, app.Token);
             }
             Assert.IsTrue(ready, "No window and running host were observed together.");
+            await EnableWebFromAnotherWindow(app);
             if (OperatingSystem.IsWindows())
             {
                 Assert.IsTrue(client.CloseMainWindow());
@@ -40,6 +43,42 @@ public sealed class DesktopTests
         {
             if (!client.HasExited) client.Kill(entireProcessTree: true);
             await client.WaitForExitAsync();
+            await output;
+        }
+    }
+
+    private static async Task EnableWebFromAnotherWindow(Package app)
+    {
+        using var free = new TcpListener(IPAddress.Loopback, 0);
+        free.Start();
+        var address = (IPEndPoint)free.LocalEndpoint;
+        free.Stop();
+        using var sibling = app.Launch("desktop", "--web", "--listen", "127.0.0.1", "--port", address.Port.ToString());
+        var errors = sibling.StandardError.ReadToEndAsync(app.Token);
+        var output = sibling.StandardOutput.BaseStream.CopyToAsync(Stream.Null, app.Token);
+        try
+        {
+            for (int attempt = 0; attempt < 80; attempt++)
+            {
+                if (sibling.HasExited) Assert.Fail($"Second window exited with {sibling.ExitCode}. {await errors}");
+                if (await WindowVisible(sibling))
+                {
+                    using var client = new TcpClient();
+                    try
+                    {
+                        await client.ConnectAsync(address.Address, address.Port, app.Token);
+                        return;
+                    }
+                    catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionRefused) { }
+                }
+                await Task.Delay(250, app.Token);
+            }
+            Assert.Fail("Second window did not start browser access on the running desktop host.");
+        }
+        finally
+        {
+            if (!sibling.HasExited) sibling.Kill(entireProcessTree: true);
+            await sibling.WaitForExitAsync();
             await output;
         }
     }

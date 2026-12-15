@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 
 namespace Tcode.Host.Web;
@@ -42,10 +43,15 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
         }
     }
 
-    private async Task ListenAsync(CancellationToken cancel)
+    private async Task ListenAsync(CancellationToken cancel, BrowserOptions? requested = null)
     {
-        if (server != null) return;
-        var listener = new BrowserServer(host, Accounts, options ?? BrowserOptions.Local);
+        if (server != null)
+        {
+            if (requested != null && server.Options != requested)
+                throw new ProtocolException("invalid_state", "Browser access is already running with different settings. Stop it on this computer before changing the listener.");
+            return;
+        }
+        var listener = new BrowserServer(host, Accounts, requested ?? options ?? BrowserOptions.Local);
         try
         {
             await listener.StartAsync(cancel);
@@ -79,6 +85,23 @@ internal sealed class BrowserModule(BrowserOptions? options, bool? enabled) : IH
         {
             switch (call.Args.Required("action"))
             {
+                case "start_once":
+                    BrowserOptions? requested = null;
+                    if ((string?)call.Args["listen"] is { } address)
+                    {
+                        var name = (string?)call.Args["name"];
+                        if (!IPEndPoint.TryParse(address, out var listen) ||
+                            name != null && Uri.CheckHostName(name) == UriHostNameType.Unknown)
+                            throw new ProtocolException("decode_error", "Invalid browser address.");
+                        requested = (options ?? BrowserOptions.Local) with
+                        {
+                            Listen = listen, PublicName = name, Certificate = (string?)call.Args["certificate"],
+                            Key = (string?)call.Args["key"]
+                        };
+                    }
+                    await ListenAsync(call.Cancel, requested);
+                    host.Invalidate("browser_access");
+                    return Status(call);
                 case "enable":
                     await ListenAsync(call.Cancel);
                     host.Extras["browser_access_enabled"] = true;

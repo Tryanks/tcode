@@ -60,7 +60,6 @@ public static class ProfilePaths
     {
         CreatePrivateDirectory(directory);
         try { return Exclusive(Path.Combine(directory, "tcode.starting")); }
-        // Only retry sharing violations (ERROR_SHARING_VIOLATION or EWOULDBLOCK).
         catch (IOException error) when (OperatingSystem.IsWindows()
             ? (error.HResult & 0xffff) == 32
             : error.HResult == (OperatingSystem.IsMacOS() ? 35 : 11)) { return null; }

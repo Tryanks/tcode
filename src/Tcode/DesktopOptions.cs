@@ -10,6 +10,7 @@ internal sealed class DesktopOptions
 {
     internal const string Help = """
         Tcode [folder] [--open-latest] [--connect ID] [--web]
+        Tcode [folder] --web | --browser-only [--listen IP] [--port PORT]
         Tcode --pair LINK [--address ADDRESS] | --list-hosts | --forget ID
         Tcode serve [--name NAME] [--port PORT] [--traverse official|off|URL]...
                     [--browser-listen IP:PORT] [--browser-name HOSTNAME]
@@ -24,12 +25,15 @@ internal sealed class DesktopOptions
         fingerprint on this computer. Other addresses need a certificate and a password.
         A new local profile can set its password on first visit. To provision an existing
         password, use --password-stdin or TCODE_PASSWORD_FILE (or TCODE_PASSWORD).
-        --port sets the iroh UDP port. status checks the local host without reading a pairing link.
+        With serve, --port sets the iroh UDP port. The desktop --web and --browser-only
+        shortcuts retain the original HTTPS port syntax. status checks the local host.
         pair displays the active single-use invitation of a running host.
         """;
     private readonly Dictionary<string, string> values = new(StringComparer.Ordinal);
     private readonly List<string> sources = [];
     internal readonly List<string> Forward = ["--gui-host"];
+    private readonly bool browserShortcut;
+    private int browserRequested;
     internal string? Directory { get; private set; }
     internal string? ProxyHost { get; }
     internal string Command { get; }
@@ -51,13 +55,13 @@ internal sealed class DesktopOptions
         {
             var key = args[i];
             if (key is "--gui-host" or "--stdio") Command = key;
-            bool forward = key is "--web" or "--browser-listen" or "--browser-cert" or "--browser-key"
+            bool forward = key is "--web" or "--listen" or "--browser-listen" or "--browser-cert" or "--browser-key"
                 or "--browser-name" or "--name" or "--port" or "--traverse" or "--no-web" or "--no-advertise";
             if (forward) Forward.Add(key);
             switch (key)
             {
                 case "--data-dir": case "--connect": case "--pair": case "--address": case "--forget":
-                case "--password": case "--browser-listen": case "--browser-cert": case "--browser-key":
+                case "--password": case "--listen": case "--browser-listen": case "--browser-cert": case "--browser-key":
                 case "--browser-name": case "--name": case "--port": case "--traverse":
                     if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]))
                         throw new ArgumentException($"{key} needs a value.");
@@ -78,6 +82,10 @@ internal sealed class DesktopOptions
                     break;
             }
         }
+        browserShortcut = Command is "desktop" or "--gui-host" && (Has("--web") || Has("--browser-only")) && !Has("--browser-listen");
+        if (Has("--listen") && !browserShortcut)
+            throw new ArgumentException("Use --listen with the --web or --browser-only shortcut, or use --browser-listen IP:PORT.");
+        if (Command == "desktop" && Has("--browser-only")) Command = "serve";
         if (Has("--password") && Has("--password-stdin"))
             throw new ArgumentException("Use just one password input.");
         if (Command is not ("serve" or "set-password") && (Has("--password") || Has("--password-stdin")))
@@ -118,15 +126,41 @@ internal sealed class DesktopOptions
         ushort? port = null;
         if (this["--port"] is { } text)
         {
-            if (!ushort.TryParse(text, out var parsed) || parsed == 0) throw new ArgumentException("--port must be 1-65535.");
+            if (!ushort.TryParse(text, out var parsed) || parsed == 0 && !browserShortcut)
+                throw new ArgumentException(browserShortcut ? "--port must be 0-65535." : "--port must be 1-65535.");
             port = parsed;
+        }
+        if (browserShortcut)
+        {
+            var ip = IPAddress.Loopback;
+            if (this["--listen"] is { } requested && !IPAddress.TryParse(requested, out ip))
+                throw new ArgumentException("--listen requires an IP address.");
+            listen = new IPEndPoint(ip, port ?? listen.Port);
+            port = null;
         }
         return new(BrowserOptions.Local with
         {
-            Listen = listen, Certificate = this["--browser-cert"], Key = this["--browser-key"], PublicName = name
+            Listen = listen, Certificate = this["--browser-cert"] is { } cert ? Path.GetFullPath(cert) : null,
+            Key = this["--browser-key"] is { } key ? Path.GetFullPath(key) : null, PublicName = name
         }, browser, port, serving ? !Has("--browser-only") : null, Advertise: !Has("--no-advertise"),
             Name: this["--name"], Traverse: Traverse(),
             StartChecks: Command != "--stdio" && Environment.GetEnvironmentVariable("TCODE_DISABLE_STARTUP_CHECKS") != "1");
+    }
+
+    internal JsonObject? TakeBrowserRequest()
+    {
+        if (Command != "desktop" || !Has("--web") && !Has("--browser-listen") ||
+            Interlocked.Exchange(ref browserRequested, 1) != 0) return null;
+        var options = Hosting().Browser!;
+        var request = new JsonObject { ["action"] = "start_once" };
+        if (Has("--browser-listen") || Has("--listen") || Has("--port") || options.Certificate != null || options.PublicName != null)
+        {
+            request["listen"] = options.Listen.ToString();
+            request["certificate"] = options.Certificate;
+            request["key"] = options.Key;
+            request["name"] = options.PublicName;
+        }
+        return request;
     }
 
     private JsonArray? Traverse()

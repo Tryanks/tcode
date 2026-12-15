@@ -27,6 +27,7 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
     private readonly CancellationTokenSource stopping = new();
     private BrowserAssets assets = null!;
     private string cookie = "";
+    internal BrowserOptions Options => options;
     internal Uri? Address { get; private set; }
     internal string? Fingerprint => certificate?.GetCertHashString(HashAlgorithmName.SHA256);
 
