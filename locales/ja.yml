@@ -1398,6 +1398,8 @@ userinput:
   question_count: "%{index}/%{total}"
   custom_placeholder: "回答を自由に入力…"
   submit_custom: "入力した回答を送信"
+  submit_message: "メッセージ欄の回答を送信"
+  confirm_next: "確定して次へ"
   multi_hint: "1 つ以上選択してください。"
   previous: "前へ"
   next_question: "次の質問"

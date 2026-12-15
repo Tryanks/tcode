@@ -17,7 +17,7 @@ public sealed partial class Workspace
         bool feedback = Elements(SessionStatus?["pending_approvals"]).Any(row => Field(row["kind"], "kind") == "plan");
         bool queue = running && !relay && !question && !feedback;
         bool steerable = queue && Flag(SessionStatus, "supports_steering");
-        string label = L(question ? "userinput.submit_custom" : relay ? "composer.relay_confirm" : "composer.send");
+        string label = L(question ? "userinput.submit_message" : relay ? "composer.relay_confirm" : "composer.send");
 
         Node Stop(float side) => Design.IconButton("square", L("composer.stop"),
             () => _ = InterruptTurn(host, id, draft), 13, side)

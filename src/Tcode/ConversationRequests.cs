@@ -283,7 +283,7 @@ public sealed partial class Workspace
                     () => Advance(i), 12, Design.Compact ? 44 : 24).Enabled(() => Answered(i)).AlignSelf(Align.End))).MinHeight(38).AlignItems(Align.Center)
                 .Padding(8, 0, 0, 0).Gap(8).Background(Design.Canvas).Border(1, Design.Input).CornerRadius(10));
             if (multi) body.Add(Row(Text(L("userinput.multi_hint")).Color(Design.Muted).FontSize(12).Grow(),
-                ChatAction("", L(i == questions.Length - 1 ? "userinput.done" : "userinput.next_question"), () => Advance(i))
+                ChatAction("", L(i == questions.Length - 1 ? "userinput.done" : "userinput.confirm_next"), () => Advance(i))
                     .Enabled(() => Answered(i))).Gap(8).AlignItems(Align.Center));
             else if (!blocking) body.Add(Text(L("userinput.async_hint")).Color(Design.Muted).FontSize(12).Wrap());
             panel.Add(body.Enabled(() => !ViewOnly && !page.Sending.Value));

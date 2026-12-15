@@ -1391,6 +1391,8 @@ userinput:
   question_count: "%{index}/%{total}"
   custom_placeholder: "输入自定义答案…"
   submit_custom: "提交自定义答案"
+  submit_message: "提交消息框里的回答"
+  confirm_next: "确认并继续"
   multi_hint: "选择一个或多个选项。"
   previous: "上一个"
   next_question: "下一个问题"
