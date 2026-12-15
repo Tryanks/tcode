@@ -57,7 +57,7 @@ Choose one `serve` command per host. The first runs HTTPS only. The second runs 
 
 Supervisors can start `Tcode serve --exit-on-stdin-close` with an input pipe. Keep it open for the lifetime of the server, even if the first line supplies a password. Close the pipe and wait for Tcode to exit before reusing the profile. Normal `serve` processes keep running after end of input.
 
-Native clients use encrypted iroh connections. `Tcode pair` prints a short-lived single-use invitation when pairing is enabled on the running host. Scan the QR code or add the invitation from Machines. Use the host's access settings to manage devices, spaces and permissions. Operators can also [run their own Traverse service](src/Traverse/README.md).
+Native clients use encrypted iroh connections. `Tcode pair` prints a short-lived single-use invitation when pairing is enabled on the running host. Use `Tcode pair --new` to replace an expired, consumed or unshared native invitation without restarting the host. This immediately invalidates the previous invitation. Scan the QR code or add the invitation from Machines. Use the host's access settings to manage devices, spaces and permissions. Operators can also [run their own Traverse service](src/Traverse/README.md).
 
 For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).
 

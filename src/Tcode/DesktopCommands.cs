@@ -61,7 +61,7 @@ internal static class DesktopCommands
         var space = options["--space"];
         var query = options.Has("--browser")
             ? Wire.Tag("browser_invitation", new JsonObject { ["access"] = space == null ? "view" : "space", ["space_id"] = space })
-            : Wire.Tag("hosting", new JsonObject { ["action"] = Wire.Tag("state") });
+            : Wire.Tag("hosting", new JsonObject { ["action"] = Wire.Tag(options.Has("--new") ? "new_invitation" : "state") });
         var request = new JsonObject { ["id"] = 1, ["payload"] = Wire.Tag("query", query) };
         await endpoint.WriteAsync(Encoding.UTF8.GetBytes(request.ToJsonString() + "\n"), timeout.Token);
         using var reader = new StreamReader(endpoint);
@@ -74,7 +74,7 @@ internal static class DesktopCommands
             return;
         }
         var link = (string?)result?["Ok"]?["content"]?["invite"]
-            ?? throw new IOException("No current invitation. Create one under Settings → Remote.");
+            ?? throw new IOException("No current invitation. Enable pairing under Settings → Remote and run Tcode pair --new.");
         var code = QrCode.EncodeText(link, QrCode.Ecc.Medium);
         for (int y = -4; y < code.Size + 4; y += 2)
         {

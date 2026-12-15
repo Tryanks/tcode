@@ -246,19 +246,7 @@ jobs:
             adb logcat -d -b crash
             adb shell pidof com.tryanks.tcode
             adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep com.tryanks.tcode
-            adb shell am force-stop com.tryanks.tcode
-            adb shell run-as com.tryanks.tcode touch files/diagnostics.enabled
-            dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll pair | tail -1 > "$RUNNER_TEMP/android-pair"
-            echo 10.0.2.2 >> "$RUNNER_TEMP/android-pair"
-            adb shell -T run-as com.tryanks.tcode tee files/pair-once < "$RUNNER_TEMP/android-pair" > /dev/null
-            adb shell am start -W -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
-            for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -Eq '^(threads|pairing-failed)' && break; sleep 1; done
-            adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-connection"
-            cat "$RUNNER_TEMP/android-connection"
-            grep -qx paired "$RUNNER_TEMP/android-connection"
-            grep -qx paired-endpoint "$RUNNER_TEMP/android-connection"
-            grep -q ^connected "$RUNNER_TEMP/android-connection"
-            grep -q ^threads "$RUNNER_TEMP/android-connection"
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-pair "$(cat artifacts/activity.txt)" src/Tcode/bin/Debug/net11.0/Tcode.dll
             adb exec-out run-as com.tryanks.tcode cat files/hosts.json | grep -q host_id
             sleep 4
             adb shell pidof com.tryanks.tcode

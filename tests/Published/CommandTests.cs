@@ -19,6 +19,13 @@ public sealed class CommandTests
         StringAssert.StartsWith(hosts, host + "\t");
         Assert.AreNotEqual(0, (await app.Run("server", null, "pair")).Code);
         Assert.AreNotEqual(0, (await app.Run("second", null, "--pair", invite, "--address", "127.0.0.1")).Code);
+        var superseded = (await app.Command("server", "pair", "--new")).Split('\n')[^1];
+        var renewed = (await app.Command("server", "pair", "--new")).Split('\n')[^1];
+        Assert.IsTrue(renewed.StartsWith("tcode://", StringComparison.Ordinal) && superseded != renewed);
+        Assert.AreNotEqual(0, (await app.Run("server", null, "pair", "--new", "--browser")).Code);
+        Assert.AreNotEqual(0, (await app.Run("second", null, "--pair", superseded, "--address", "127.0.0.1")).Code);
+        Assert.AreEqual(host, await app.Command("second", "--pair", renewed, "--address", "127.0.0.1"));
+        Assert.AreNotEqual(0, (await app.Run("server", null, "pair")).Code);
         await app.Command("device", "--forget", host);
         Assert.AreEqual("", await app.Command("device", "--list-hosts"));
         await app.Stop();

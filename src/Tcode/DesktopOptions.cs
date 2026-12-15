@@ -16,7 +16,7 @@ internal sealed class DesktopOptions
                     [--browser-listen IP:PORT] [--browser-name HOSTNAME]
                     [--browser-cert CERT.pfx | --browser-cert CERT.pem --browser-key KEY.pem]
                     [--browser-only | --no-web] [--password-stdin] [--exit-on-stdin-close]
-        Tcode pair [--browser [--space ID]]
+        Tcode pair [--new | --browser [--space ID]]
         Tcode status
         Tcode set-password [--password-stdin] [--revoke-tokens]
 
@@ -30,6 +30,7 @@ internal sealed class DesktopOptions
         With serve, --port sets the iroh UDP port. The desktop --web and --browser-only
         shortcuts retain the original HTTPS port syntax. status checks the local host.
         pair displays the active single-use invitation of a running host.
+        pair --new replaces the current native invitation and prints its replacement.
         pair --browser creates a one-use code for read-only access or the specified space.
         Enter it in the browser password field within 10 minutes. Each code replaces the previous one.
         """;
@@ -73,7 +74,7 @@ internal sealed class DesktopOptions
                     if (key == "--traverse") sources.Add(args[i]);
                     else if (!values.TryAdd(key, args[i])) throw new ArgumentException($"Supply {key} only once.");
                     break;
-                case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only": case "--browser":
+                case "--stdio": case "--gui-host": case "--web": case "--no-web": case "--browser-only": case "--browser": case "--new":
                 case "--open-latest": case "--list-hosts": case "--password-stdin": case "--revoke-tokens": case "--exit-on-stdin-close":
                 case "--no-advertise": case "--cu-smoke": case "--version": case "-V": case "-h": case "--help":
                     values[key] = "";
@@ -88,6 +89,8 @@ internal sealed class DesktopOptions
         }
         if (Has("--browser") && Command != "pair" || Has("--space") && !Has("--browser"))
             throw new ArgumentException("Use Tcode pair --browser [--space ID].");
+        if (Has("--new") && (Command != "pair" || Has("--browser")))
+            throw new ArgumentException("Use Tcode pair --new for native invitations.");
         browserShortcut = Command is "desktop" or "--gui-host" && (Has("--web") || Has("--browser-only")) && !Has("--browser-listen");
         if (Has("--listen") && !browserShortcut)
             throw new ArgumentException("Use --listen with the --web or --browser-only shortcut, or use --browser-listen IP:PORT.");
