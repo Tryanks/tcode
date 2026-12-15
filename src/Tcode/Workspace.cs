@@ -135,14 +135,15 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 () => Row(Text(() => Error).Wrap().Grow(),
                 Button(L("hosts.local.retry"), Connect).Visible(() => !Online),
                 SubtleButton("×", () => Error = "").AccessibleName(L("hosts.close"))).Gap(8).Padding(8)),
-            Dynamic(() =>
+            Stack(Dynamic(() =>
             {
                 _ = LanguageRevision;
-                return Stack(Show(() => MainPage == "settings", SettingsView, WorkspaceShell),
-                    Show(() => Page == "palette", PaletteView),
-                    Show(() => WorkspaceNotice.Length > 0, () => Column(WorkspaceNotification())
-                        .Padding(16).AlignSelf(Align.End, Align.Start))).AlignItems(Align.Stretch).Grow();
-            }).Visible(() => MigrationState.Length == 0).Grow()
+                return Show(() => MainPage == "settings", SettingsView, WorkspaceShell).Grow();
+            }).Grow(),
+                Show(() => Page == "palette", PaletteView),
+                Show(() => WorkspaceNotice.Length > 0, () => Column(WorkspaceNotification())
+                    .Padding(16).AlignSelf(Align.End, Align.Start)))
+                .AlignItems(Align.Stretch).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
         return CompactBackGesture(workspace, window, Back);
     }
