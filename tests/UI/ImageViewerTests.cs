@@ -17,7 +17,6 @@ public sealed class ImageViewerTests
         Assert.Throws<EndOfStreamException>(partial.VerifyComplete);
         Assert.Throws<InvalidDataException>(() => partial.Receive(4));
         partial.Receive(3).VerifyComplete();
-        // Hosts deployed before the metadata envelope stream directly from block to completion.
         new ImageTransferProgress(0, null, null, null).Receive(5).VerifyComplete();
     }
 
@@ -29,7 +28,7 @@ public sealed class ImageViewerTests
         try
         {
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
-            using var app = UITest.Mount(() => new Machines(), new Size(390, 844));
+            using var app = UITest.Mount(() => UI.Stack(new Machines(), Fuju.Fluent.FluentUI.ProgressRing()), new Size(390, 844));
             var workspace = app.Find<Workspace>();
             try
             {
@@ -40,6 +39,14 @@ public sealed class ImageViewerTests
                     """);
                 workspace.OpenImage("Notebook cover", original);
                 var stage = app.Find<ImageViewerStage>();
+                void Zoom(char key, int percent, float width)
+                {
+                    app.Press(key);
+                    app.AdvanceTime(TimeSpan.FromMilliseconds(200));
+                    Assert.AreEqual(percent, stage.Percent.Value);
+                    Assert.AreEqual(width, stage.Picture.BoundsInWindow.Width, .01);
+                }
+
                 app.RunUntil(() => stage.Percent.Value == 50);
                 var initial = stage.Picture.BoundsInWindow;
                 Assert.AreEqual(16, initial.X, .01);
@@ -57,9 +64,7 @@ public sealed class ImageViewerTests
                 Assert.AreEqual(8, app.FindByTestId("image-viewer-toolbar").BoundsInWindow.X);
                 app.Window.SetSafeAreaInsets(default);
                 app.RunUntil(() => stage.Percent.Value == 50);
-                app.Press('1');
-                app.RunAnimations();
-                app.RunUntil(() => stage.Percent.Value == 100);
+                Zoom('1', 100, 716);
                 app.Window.Scroll(new Point(120, 422), 0, -48, precise: false);
                 app.RunUntil(() => stage.Percent.Value == 125);
                 var enlarged = stage.Picture.BoundsInWindow;
@@ -88,9 +93,7 @@ public sealed class ImageViewerTests
                 Assert.AreEqual(edge - 10, stage.Picture.BoundsInWindow.X, .01,
                     "Reversing a drag at the edge must move immediately.");
                 app.Window.Up(new Point(375, 422));
-                app.Press('0');
-                app.RunAnimations();
-                app.RunUntil(() => stage.Percent.Value == 50);
+                Zoom('0', 50, 358);
                 var stationary = new PointerEvent(PointerEventKind.Down, new Point(150, 422), PointerButton.Primary)
                     { PointerType = PointerType.Touch, PointerId = 1 };
                 var moving = stationary with { Position = new Point(210, 422), PointerId = 2 };
@@ -103,9 +106,7 @@ public sealed class ImageViewerTests
                     "The pixel under the stationary finger must remain under that finger.");
                 app.Window.Pointer(moving with { Kind = PointerEventKind.Up });
                 app.Window.Pointer(stationary with { Kind = PointerEventKind.Up });
-                app.Press('0');
-                app.RunAnimations();
-                app.RunUntil(() => stage.Percent.Value == 50);
+                Zoom('0', 50, 358);
                 app.Window.Click(new Point(195, 100));
                 app.RunUntil(() => !app.FindAll<Node>().Any(node => node.TestIdentifier == "image-viewer"));
                 app.RunUntil(() => workspace.Online, TimeSpan.FromSeconds(30));
