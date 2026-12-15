@@ -918,3 +918,9 @@ additional	narrow-direct-transfer-light	376	812	additional/narrow-direct-transfe
 additional	narrow-direct-transfer-dark	376	812	additional/narrow-direct-transfer-dark.png	180b94bb4c9fdbad1dcc2d1c74e19b780f31f218f07f70d2cbbc6979e9464992
 additional	narrow-direct-resize-light	320	568	additional/narrow-direct-resize-light.png	3795dcfd576b5434af08a96da89dd75c971ca8388807218a4fb396e7722e2373
 additional	narrow-direct-resize-dark	320	568	additional/narrow-direct-resize-dark.png	6b190437a917b2ae057ac7b416218a7a7a9975746a638c4331e4aa189dc1bcca
+additional	agent-shelf-light	393	820	additional/agent-shelf-light.png	5a8baaa0b69f69ba0bb0a5010be4c164e907f7d2e5c3c1c7a9c0ad0c44a5f431
+additional	agent-shelf-dark	393	820	additional/agent-shelf-dark.png	ecc0cb7d3968d3c180954c2ea743509215da36f36a753556f5ec29676a65003b
+additional	thread-flags-en-light	393	820	additional/thread-flags-en-light.png	31ff8b80f7dd1ad78f4cb0665282b468939c7d72ea26c2b36aa2f01a22164508
+additional	thread-flags-en-dark	393	820	additional/thread-flags-en-dark.png	bd22e608476ce14433e4ecbc4f57c15c54cb7cfcd30f94972b7bfeccbe782491
+additional	agent-shelf-quit-light	1270	865	additional/agent-shelf-quit-light.png	60a5ab8c3b10cec3e8046d2df114cc5da72cfa45518c49419bf1de0f40e26e48
+additional	agent-shelf-quit-dark	1270	865	additional/agent-shelf-quit-dark.png	25af0a8e1855c382aa811989860f85ce7c9d9780355ec6e7fd5b690edc86310c

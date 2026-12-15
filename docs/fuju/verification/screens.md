@@ -121,3 +121,63 @@ On Linux browsed and moved an actual folder, repaired a missing root during a Cl
 Implementation · [SidebarProjectActions.cs](../../../src/Tcode/SidebarProjectActions.cs) · [ProjectRootDialog.cs](../../../src/Tcode/ProjectRootDialog.cs) · [ProjectIconPicker.cs](../../../src/Tcode/ProjectIconPicker.cs) · [ProjectMoveDialog.cs](../../../src/Tcode/ProjectMoveDialog.cs) · [SettingsProjects.cs](../../../src/Tcode/SettingsProjects.cs)
 
 Checks · [ProjectPickerTests.cs](../../../tests/UI/ProjectPickerTests.cs) · [ProjectIconPickerTests.cs](../../../tests/UI/ProjectIconPickerTests.cs) · [ProjectMoveTests.cs](../../../tests/UI/ProjectMoveTests.cs) · [SharedProjectVisibilityTests.cs](../../../tests/UI/SharedProjectVisibilityTests.cs) · [HostingFormsTests.cs](../../../tests/UI/HostingFormsTests.cs)
+
+### U11
+
+**Live exercise** · Recent and grouped lists preserve layout. Settled shelves page independently by project and preserve scroll. Status rows identify work, background activity and the waiting agent.
+
+On Linux opened two project shelves holding 61 and 38 old conversations with five IDs per timestamp. Paged through all 99 in order. At an 11 px inset renamed one from the host, switched to Recents and back and measured the same Y. On a 393 px compact client held an actual Claude Code 2.1.346 request open beside an unread thread and a scheduled message, then let the turn finish. Observed Working clear and Waiting persist. Replayed nested approvals, questions and background counts at 320 and 393 px in en, ja and zh-CN.
+
+**Limits** · Child and task badges used controlled host updates. The compact layout ran on Linux.
+
+Implementation · [Sidebar.cs](../../../src/Tcode/Sidebar.cs) · [SidebarChrome.cs](../../../src/Tcode/SidebarChrome.cs) · [SidebarThreadRow.cs](../../../src/Tcode/SidebarThreadRow.cs) · [ThreadBrowser.cs](../../../src/Tcode/ThreadBrowser.cs) · [SessionProjections.cs](../../../src/Host/Sessions/SessionProjections.cs)
+
+Checks · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [CompactAgentNavigationTests.cs](../../../tests/UI/CompactAgentNavigationTests.cs) · [GroupThreadOrderTests.cs](../../../tests/UI/GroupThreadOrderTests.cs)
+
+### U12
+
+**Live exercise** · Arrange supports pin, unpin, settle and reopen. Dragging and undo preserve order. Phone swipes respect view-only, rename, draft and busy states.
+
+Opened Arrange without first loading the settled list. Expanded 10 and fetched 4 more. Dragged the first settled thread to pinned, unpinned it, moved an active thread to settled and undid that move. Swiped live Claude Code work and scheduled work. Neither moved. Checked short, reversed and committed swipes, draft protection and reopening. Sent two touch drags across a change to read-only, with zero settlement commands. Reopened both paired pin owners on disk in L12.
+
+**Limits** · The read-only transition came from a controlled host. Touch input used the compact Linux window.
+
+Implementation · [ArrangeThreads.cs](../../../src/Tcode/ArrangeThreads.cs) · [CompactThreadSwipe.cs](../../../src/Tcode/CompactThreadSwipe.cs) · [ThreadBrowser.cs](../../../src/Tcode/ThreadBrowser.cs) · [ThreadUndo.cs](../../../src/Tcode/ThreadUndo.cs)
+
+Checks · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [GroupThreadOrderTests.cs](../../../tests/UI/GroupThreadOrderTests.cs)
+
+### U13
+
+**Live exercise** · Thread menus rename, generate or stop a title, mark unread, fork, merge, move, link a PR, adjust follow-up or auto-settle, park, stop watches, archive, delete and copy path or ID. Undo tracks reversible actions.
+
+On the Linux compact client opened a real Claude Code conversation, started a new title, cancelled it, copied the exact thread ID and checkout path and marked unread. Waited for the list to reorder and obtained a replacement title on the second generation. On desktop cancelled an inline edit, split North and South, archived North and invoked Undo from the other side. Both titles returned to their original panes. Also checked directed moves, follow-up, park and settlement, checkout deletion, forks and watches in the host exercises.
+
+**Limits** · The menu flow used a local model endpoint. Host-level exercises do not cover every menu combination.
+
+Implementation · [CompactThreadActions.cs](../../../src/Tcode/CompactThreadActions.cs) · [CompactThreadMenu.cs](../../../src/Tcode/CompactThreadMenu.cs) · [ThreadManagement.cs](../../../src/Tcode/ThreadManagement.cs) · [ThreadUndo.cs](../../../src/Tcode/ThreadUndo.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
+
+Checks · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [ThreadDeletionTests.cs](../../../tests/UI/ThreadDeletionTests.cs) · [ThreadManagementTests.cs](../../../tests/Host/Sessions/ThreadManagementTests.cs)
+
+### U14
+
+**Live exercise** · Markdown or JSONL exports use the host artifact. Delivery shows size and name and offers copy, device download or disk save where supported.
+
+Paired two Linux iroh hosts with the same review ID and selected the Laptop thread. Its Markdown (504 bytes) and JSONL (629 bytes) matched the remote artifacts in the chooser output and clipboard. Cancelling left both unchanged. Also exported a different thread through authenticated Chromium over HTTPS. The browser downloaded 660 and 1,038 bytes and each hash matched its clipboard text.
+
+**Limits** · The native chooser was driven through Fuju's test platform. The browser used Chromium on Linux.
+
+Implementation · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [BrowserDownloads.cs](../../../src/BrowserPlatform/BrowserDownloads.cs) · [ThreadExport.cs](../../../src/Host/History/ThreadExport.cs) · [HistoryModule.cs](../../../src/Host/History/HistoryModule.cs)
+
+Checks · [ThreadExportTests.cs](../../../tests/UI/ThreadExportTests.cs) · [BrowserTests.cs](../../../tests/Published/BrowserTests.cs)
+
+### U15
+
+**Live exercise** · Shared draft edits protect active IME composition and dictation. Destination switches, rewind prefill and edit history preserve local typing. Tapping in the marked text repositions the caret without ending composition.
+
+Paired a Linux Fuju window and a second client to the same host over iroh. Wrote 時刻表, started きょうと, observed 遠隔地からの更新 arrive during composition and kept the marked text. Committed 京都, undid and redid the edit against the host, typed 発 and switched threads immediately. A further remote update appeared on return. With Claude Code and two subscribers only the requester got the prompt after rewind. File-only rewind sent neither client a prefill.
+
+**Limits** · Used the platform text-input boundary for composition and marked caret taps. Native dictation needs an enabled device.
+
+Implementation · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [ConversationDictation.cs](../../../src/Tcode/ConversationDictation.cs) · [ConversationRewind.cs](../../../src/Tcode/ConversationRewind.cs) · [SessionRewind.cs](../../../src/Host/Sessions/SessionRewind.cs)
+
+Checks · [PreeditTests.cs](../../../tests/UI/PreeditTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [ConversationRewindTests.cs](../../../tests/UI/ConversationRewindTests.cs)

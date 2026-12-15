@@ -40,9 +40,9 @@ Checks · [PreviousReleaseTests.cs](../../../tests/UI/PreviousReleaseTests.cs) �
 
 **Live exercise** · Quit warning for active and background work, shutdown barrier.
 
-Closed two windows with a third still connected. The host served HTTPS until the last client closed. Sent EOF to a supervised server, then immediately reopened and queried its profile in twelve independent runs. Reproduced the Windows last-window failure with a locked profile on Linux. After changing the shutdown acknowledgement, closed the child owner first, queried the survivor and reopened the profile immediately in ten consecutive local runs.
+Closed two windows with a third still connected. The host served HTTPS until the last client closed. Sent EOF to a supervised server, then immediately reopened and queried its profile in twelve independent runs. Reproduced the Windows last-window failure with a locked profile on Linux. After changing the shutdown acknowledgement, closed the child owner first, queried the survivor and reopened the profile immediately in ten consecutive local runs. With a real Claude Code request held at a local endpoint and a separate message scheduled for later, the Fuju quit prompt counted one active thread. Cancel and Quit returned the expected decisions. After completion the scheduled message alone did not trigger a warning.
 
-**Limits** · A live paid turn and a native quit prompt with a background provider task remain untested.
+**Limits** · The prompt ran in a mounted Linux view. Paid provider calls and background-only OS shutdown remain unverified.
 
 Implementation · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [DesktopHost.cs](../../../src/Tcode/DesktopHost.cs) · [LocalEndpoint.cs](../../../src/Host/Transport/LocalEndpoint.cs)
 

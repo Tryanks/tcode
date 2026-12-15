@@ -4,6 +4,23 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Quit with one running thread
+
+Claude Code 2.1.346 has one live turn against the local endpoint. A scheduled message in a second thread is waiting for its due time. The quit prompt counts the running turn once. These are mounted Linux desktop views.
+
+| Light | Dark |
+| --- | --- |
+| [![Quit while the agent is working, light](additional/agent-shelf-quit-light.png)](additional/agent-shelf-quit-light.png) | [![Quit while the agent is working, dark](additional/agent-shelf-quit-dark.png)](additional/agent-shelf-quit-dark.png) |
+
+## Session status on a phone
+
+The first row shows an unread conversation, a request in progress in Claude Code 2.1.346 and a message scheduled for an hour later. The CLI used a local model endpoint. The second row uses controlled host updates for nested approvals, questions and background work. Both use the compact layout on Linux at 393 × 820.
+
+| Light | Dark |
+| --- | --- |
+| [![Unread, running and scheduled conversations, light](additional/agent-shelf-light.png)](additional/agent-shelf-light.png) | [![Unread, running and scheduled conversations, dark](additional/agent-shelf-dark.png)](additional/agent-shelf-dark.png) |
+| [![Questions from agents, background work and watches, light](additional/thread-flags-en-light.png)](additional/thread-flags-en-light.png) | [![Questions from agents, background work and watches, dark](additional/thread-flags-en-dark.png)](additional/thread-flags-en-dark.png) |
+
 ## Project import in the compact client
 
 I used the project button on the Threads page at 376 × 812 and the same host commands as on desktop. These Linux compact captures also show a transfer prompt after a resize to 320 × 568.
