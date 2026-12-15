@@ -73,11 +73,11 @@ jobs:
           for launch in {1..5}; do
             dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~PartialMermaidPreservesTheNativePreviewUntilTheReplyEnds'
           done
-      - name: Check settlement and multi-host navigation across five independent cold launches
+      - name: Check settlement, invitation cancellation and multi-host navigation across five independent cold launches
         if: runner.os == 'macOS'
         run: |
           for launch in {1..5}; do
-            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests|FullyQualifiedName~SwitchingConnectedWorkspaces'
+            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests|FullyQualifiedName~SwitchingConnectedWorkspaces|FullyQualifiedName~PairLinksTests|FullyQualifiedName~MachineConnectionTests'
           done
       - name: Upgrade a paired v0.5.8 host and sign in with its original browser password
         if: runner.os == 'Linux'

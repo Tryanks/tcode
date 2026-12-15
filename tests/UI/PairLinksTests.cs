@@ -1,8 +1,60 @@
+using System.Net;
+using System.Net.Sockets;
+using Fuju;
+using Fuju.Testing;
+
 namespace Tcode.Tests;
 
-[TestClass]
+[TestClass, DoNotParallelize]
 public sealed class PairLinksTests
 {
+    [TestMethod]
+    public void ReplacingAnInvitationAndClosingThePickerBothStopDiscoveryWithoutSavingTheMachine()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-link-cancellation-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Join(directory.FullName, "mobile.json"), """{"language":"en"}""");
+            using var lookup = new TcpListener(IPAddress.Loopback, 0);
+            lookup.Start();
+            string Invite(char key, string name) =>
+                $"tcode://pair?v=3&id={new string(key, 64)}&secret=AAAAAAAAAAAAAAAAAAAAAA&port=49222&traverse=" +
+                Uri.EscapeDataString($"http://{lookup.LocalEndpoint}/{name}");
+            var machines = new Machines(["Tcode", "--pair", Invite('a', "first"), "--address", "127.0.0.1"]);
+            var limit = TimeSpan.FromSeconds(10);
+            using var app = UITest.Mount(() => machines, new Size(1200, 800));
+            void CancelDiscovery(string path, Action cancel)
+            {
+                using var request = app.Await(lookup.AcceptTcpClientAsync(), limit);
+                using var reader = new StreamReader(request.GetStream());
+                StringAssert.StartsWith(app.Await(reader.ReadLineAsync(), limit)!, $"GET /{path}/relays.json ");
+                while (app.Await(reader.ReadLineAsync(), limit) is { Length: > 0 }) { }
+                cancel();
+                Assert.IsNull(app.Await(reader.ReadLineAsync(), limit));
+                Assert.IsEmpty(app.Await(Connection.ListHostsAsync(), limit));
+                Assert.AreEqual("", machines.Failure);
+            }
+            try
+            {
+                string next = Invite('b', "replacement");
+                CancelDiscovery("first", () => PairLinks.Receive(next));
+                app.RunUntil(() => machines.Invitation == next, limit);
+                Assert.IsEmpty(app.FindAllContainingText("Machine's IP address"));
+                app.Click(app.FindByLabel("Connect"));
+                CancelDiscovery("replacement", () => app.Click(app.FindByLabel("Back")));
+                Assert.AreEqual("", machines.Invitation);
+            }
+            finally { app.Await(machines.ConfirmQuit(), limit); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(true);
+        }
+    }
+
     [TestMethod]
     public void AnInvitationCanArriveBeforeTheWindowAndIsDeliveredOnlyOnce()
     {
