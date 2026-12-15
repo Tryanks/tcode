@@ -66,6 +66,12 @@ jobs:
         run: dotnet test --project tests/UI -c Release --no-build
       - if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test --project tests/UI -c Release --no-build
+      - name: Check the settlement control across five independent cold launches
+        if: runner.os == 'macOS'
+        run: |
+          for launch in {1..5}; do
+            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~ThreadSettingsIntegrationTests'
+          done
       - name: Exercise the native WebKit viewport, element and full page captures
         if: runner.os == 'Linux'
         run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'
@@ -117,6 +123,11 @@ jobs:
             !artifacts/**/*.pdb
           if-no-files-found: error
           retention-days: 7
+
+      - name: Check the iOS client on the same Xcode runner
+        if: runner.os == 'macOS' && !cancelled()
+        timeout-minutes: 45
+        uses: ./.github/actions/verify-ios
 
   arm64:
     needs: browser
@@ -264,106 +275,5 @@ jobs:
         with:
           name: Android-simulator
           path: artifacts/android-*.png
-          if-no-files-found: error
-          retention-days: 7
-
-  ios:
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 11.0.x
-      - run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
-          dotnet workload install ios --skip-manifest-update
-      - name: Build for the iOS simulator
-        run: dotnet build src/Mobile -c Debug -f net11.0-ios -r iossimulator-arm64
-      - name: Build the host for a local iroh connection
-        run: dotnet build src/Tcode -c Debug
-      - name: Install and open a pairing link on iPhone
-        run: |
-          device=$(xcrun simctl create "Tcode" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
-          trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
-          xcrun simctl bootstatus "$device" -b
-          mkdir -p artifacts
-          xcrun simctl install "$device" "$(find src/Mobile/bin/Debug -name 'Tcode.app' -type d -print -quit)"
-          container=$(xcrun simctl get_app_container "$device" com.tryanks.tcode data)
-          profile="$container/Library/Application Support/tcode"
-          mkdir -p "$profile"
-          touch "$profile/diagnostics.enabled"
-          trace="$profile/connection.log"
-          wait_for() {
-            for attempt in {1..90}; do
-              if test -s "$trace" && grep -q "^$1" "$trace"; then return; fi
-              if test -s "$trace" && grep -q '^pairing-failed' "$trace"; then break; fi
-              sleep 1
-            done
-            # Only stage names and exception types. No invitations, credentials or identity files.
-            if test -s "$trace"; then cat "$trace"; fi
-            xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode || true
-            exit 1
-          }
-          xcrun simctl launch "$device" com.tryanks.tcode
-          wait_for mounted
-          sleep 5
-          xcrun simctl io "$device" screenshot artifacts/ios-start.png
-          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
-          : > "$trace"
-          xcrun simctl launch --terminate-running-process "$device" com.tryanks.tcode 'tcode://pair?v=1'
-          wait_for mounted
-          sleep 4
-          xcrun simctl io "$device" screenshot artifacts/ios-pair.png
-          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
-          export TCODE_DATA_DIR="$RUNNER_TEMP/phone-host"
-          dotnet run --project tests/Harness -- --previous-profile "$TCODE_DATA_DIR"
-          host=src/Tcode/bin/Debug/net11.0/Tcode.dll
-          dotnet "$host" serve --no-web --no-advertise --traverse off --name "Studio" 2>"$RUNNER_TEMP/phone-host.log" &
-          host_pid=$!
-          trap 'kill "$host_pid" || true; xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
-          for attempt in {1..60}; do
-            if grep -q 'Remote access is running' "$RUNNER_TEMP/phone-host.log"; then break; fi
-            sleep 1
-          done
-          invitation=$(dotnet "$host" pair | tail -1)
-          test -n "$invitation"
-          echo "::add-mask::$invitation"
-          : > "$trace"
-          xcrun simctl launch --terminate-running-process "$device" com.tryanks.tcode --pair "$invitation" --address 127.0.0.1
-          wait_for paired
-          grep -q 'host_id' "$profile/hosts.json"
-          wait_for connected
-          wait_for threads
-          sleep 4
-          xcrun simctl io "$device" screenshot artifacts/ios-connected.png
-          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
-          xcrun simctl terminate "$device" com.tryanks.tcode
-          dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --restore-location "$profile/mobile.json"
-          : > "$trace"
-          xcrun simctl launch "$device" com.tryanks.tcode
-          wait_for connected
-          wait_for history
-          sleep 3
-          xcrun simctl io "$device" screenshot artifacts/ios-history.png
-          : > "$trace"
-          xcrun simctl launch "$device" com.apple.Preferences
-          wait_for parked
-          xcrun simctl launch "$device" com.tryanks.tcode
-          wait_for restored-scope
-          cat "$trace"
-          for stage in parked resuming connected restored-scope; do test "$(grep -cx "$stage" "$trace")" = 1; done
-          sleep 2
-          xcrun simctl io "$device" screenshot artifacts/ios-foreground.png
-          xcrun simctl openurl "$device" 'tcode://pair?v=1'
-          sleep 2
-          xcrun simctl io "$device" screenshot artifacts/ios-system-open.png
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: iOS-simulator
-          path: artifacts/ios-*.png
           if-no-files-found: error
           retention-days: 7
