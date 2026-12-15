@@ -54,6 +54,7 @@ public sealed partial class Workspace
     private void RevealMessageHit()
     {
         if (messageHit is not { } hit || hit.Session != SessionId || messageList is not { IsMounted: true } list) return;
+        if (list.Parent is BottomAlignedHistory history && !history.CanReveal(hit.Session)) return;
         if (hit.Turn == null && hit.Entry.StartsWith('#') && long.TryParse(hit.Entry.AsSpan(1), out var target) && target >= HistoryFrom &&
             replica.HistoryEnd > target)
         {

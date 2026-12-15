@@ -57,6 +57,21 @@ public sealed class HistoryPagingTests
     }
 
     [TestMethod]
+    public void ALinkIntoANewThreadWinsOverFollowingItsTailOnFirstLayout()
+    {
+        using var fixture = new TimelineFixture(("source", [
+            """{"type":"item_completed","id":"link","content":{"kind":"assistant_message","text":"[Review stop](tcode-thread://route#93)"}}"""
+        ]), ("route", Enumerable.Range(0, 160).Select(index =>
+            $$$"""{"type":"item_completed","id":"station-{{{index}}}","content":{"kind":"assistant_message","text":"Arrival gate {{{index}}}"}}""").ToArray()));
+        fixture.ClickText("Review stop");
+        var app = fixture.App;
+        app.RunUntil(() => app.FindAll<ListNode>().Any(l => l.TestIdentifier == "conversation-timeline" && l.Count == 160));
+        app.RunUntilIdle();
+        app.ExpectText("Arrival gate 93").IsVisible();
+        app.Expect("scroll-to-end").IsVisible();
+    }
+
+    [TestMethod]
     public void AThreadLinkCanSeekAnEarlierTurnEvenWhenTheHostCombinedDeltas()
     {
         using var fixture = new TimelineFixture(("long", Journal()));

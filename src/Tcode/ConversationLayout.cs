@@ -87,6 +87,7 @@ public sealed partial class Workspace
         private Size? available;
         private float? previousMaximum;
         private long? loadingBefore;
+        internal bool CanReveal(string id) => session == id && available.HasValue;
 
         internal BottomAlignedHistory(Workspace owner, ListNode<ConversationPresentation.Row, string> content, Node jump)
         {
@@ -124,6 +125,7 @@ public sealed partial class Workspace
             if (list.Count > 0)
             {
                 available = size;
+                if (first && view.messageHit != null) view.window.Post(view.RevealMessageHit);
                 bool contentChanged = previousMaximum != list.MaxScrollOffset.Y;
                 if (previous != null && list.IndexOf(previous.Key) is >= 0 and var index)
                 {
