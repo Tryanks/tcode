@@ -31,7 +31,7 @@ public sealed partial class Workspace
         };
     }
 
-    private bool CanPreset(int count, Pane active) => (count > 1 || PaneList.Count() > 1) &&
+    private bool CanPreset(int count, Pane active) => (count > 1 || MultiplePanes) &&
         FitsPaneLayout(PresetLayout(count, active, () => WaitingPane));
 
     private void Preset(int count)
@@ -55,7 +55,7 @@ public sealed partial class Workspace
         if (id.Length == 0) return;
         var response = await Query("thread_family", SessionFields(id));
         if (lead.Thread.SessionId != id || response?["content"]?["sessions"] is not JsonArray family) return;
-        var children = family.OfType<JsonNode>().Where(m => (string?)m["parent_session_id"] == id).Select(m => m["id"]!.ToString()).Take(5).ToList();
+        var children = family.OfType<JsonNode>().Where(m => (string?)m["parent_session_id"] == id).Select(m => m["id"]!.ToString()).Take(TileBudget - 1).ToList();
         if (children.Count == 0) return;
         var participants = new List<Pane> { lead };
         foreach (var child in children)
@@ -128,7 +128,7 @@ public sealed partial class Workspace
         else if (e.Matches(new KeyChord('d', mod | KeyModifiers.Shift))) SplitActivePane(true);
         else if (e.Matches(new KeyChord('w', mod | KeyModifiers.Shift))) CloseActivePane(false);
         else if (e.Matches(new KeyChord('w', chords))) CloseActivePane(true);
-        else if (e.Matches(new KeyChord(Key.Enter, mod | KeyModifiers.Shift)) && PaneList.Skip(1).Any()) PaneZoom = !PaneZoom;
+        else if (e.Matches(new KeyChord(Key.Enter, mod | KeyModifiers.Shift)) && MultiplePanes) ToggleZoom();
         else if (e.Matches(new KeyChord(']', chords))) FocusNextPane(1);
         else if (e.Matches(new KeyChord('[', chords))) FocusNextPane(-1);
         else if (e.Key.Named is NamedKey.ArrowLeft or NamedKey.ArrowRight or NamedKey.ArrowUp or NamedKey.ArrowDown)

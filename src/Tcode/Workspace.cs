@@ -34,7 +34,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     public bool Online { get => paneOwner?.Online ?? HostOnline; set => HostOnline = value; }
     [State] public partial int IndexRevision { get; set; }
     [State] public partial int LanguageRevision { get; set; }
-    private string HostId => hostId;
+    internal string HostId => hostId;
+    internal Machines? GroupWindow { get; init; }
     private bool HostIsVisible => hostVisible?.Invoke() ?? true;
     private bool IsLocalHost => hostId.Length == 0 && !OperatingSystem.IsBrowser() && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
     [State] private partial string SessionId { get; set; } = "";
@@ -125,6 +126,13 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         Effect.Start(AcknowledgeVisibleThread);
         if (DesignWindow.MobileLayout) Effect.Start(CompactAncestors);
         if (paneOwner != null) return BuildChildPane();
+        if (GroupWindow is { } group)
+            Effect.Start(() =>
+            {
+                TileWidth = group.GroupWidth(this);
+                TileZoom = group.Enlarged(this);
+                TileBudget = group.PanelLimit(this);
+            });
         BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
         ObserveDevicePreferences();

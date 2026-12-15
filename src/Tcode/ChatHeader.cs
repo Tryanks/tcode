@@ -160,6 +160,9 @@ public sealed partial class Workspace
             bar.Add(Design.IconButton(owner.SidebarCollapsed ? "panel-left-open" : "panel-left",
                 chat.L(owner.SidebarCollapsed ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));
             var path = Row().Gap(6).AlignItems(Align.Center).MinWidth(0).Grow().Clip().WindowDrag();
+            if (owner.SharedArea && owner.HostLabel?.Invoke() is { } machine)
+                path.Add(Text(machine).MaxLines(1).MaxWidth(98).FontSize(12).Foreground(Design.Muted)
+                    .ToolTip(machine).TestId("pane-host-" + owner.HostId));
             if (chat.LeadLink() is { } lead)
                 path.Add(Design.IconButton("corner-left-up", chat.L("agents.back_to_parent").Replace("%{title}", lead.Title),
                     chat.FollowLead, 14, 24).TestId("thread-back-to-parent"));
@@ -214,8 +217,8 @@ public sealed partial class Workspace
             var paneMenu = paneMenus();
             var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
             slot.FocusTarget = menu;
-            if (session || owner.PaneList.Count() > 1) bar.Add(HeaderMenu(menu, entries));
-            if (owner.PaneList.Count() > 1)
+            if (session || owner.MultiplePanes) bar.Add(HeaderMenu(menu, entries));
+            if (owner.MultiplePanes)
                 bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
                 {
                     owner.ActivePaneId = slot.Id;

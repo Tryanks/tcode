@@ -69,10 +69,23 @@ public sealed partial class Workspace
     private const float SingleColumnWidth = 490;
     private static readonly Pane WaitingPane = new(-1, new Replica());
 
-    private bool FitsPaneLayout(PaneLayout tree, string? incoming = null)
+    internal int PanelCount { get { _ = PaneRevision; return PaneList.Count(); } }
+    internal float MinimumTileWidth { get { _ = PaneRevision; _ = IndexRevision; return PaneWidth(LayoutTree, SplitPaneWidth, null); } }
+    [State] private partial float? TileWidth { get; set; }
+    [State] private partial int TileBudget { get; set; } = 6;
+    [State] private partial bool TileZoom { get; set; }
+    private bool SharedArea => TileWidth != null;
+    private bool MultiplePanes => PaneList.Skip(1).Any() || SharedArea;
+    private bool Zoomed => PaneZoom || TileZoom;
+
+    private void ToggleZoom()
     {
-        if (Design.CompactFor(window)) return false;
-        float floor = tree is Pane ? SingleColumnWidth : SplitPaneWidth;
+        if (SharedArea) GroupWindow!.ToggleClientZoom(this);
+        if (PaneList.Skip(1).Any()) PaneZoom = !PaneZoom;
+    }
+
+    private float PaneWidth(PaneLayout tree, float floor, string? incoming)
+    {
         float Width(PaneLayout node, bool leftEdge)
         {
             if (node is Split split)
@@ -87,8 +100,17 @@ public sealed partial class Workspace
                 ((string?)thread?["parent_session_id"] is { } parent && ThreadMeta(parent) != null);
             return floor + (parentLink ? 28 : 0) + (leftEdge && SidebarCollapsed ? Design.TrafficInset : 0);
         }
+        return Width(tree, true);
+    }
+
+    private bool FitsPaneLayout(PaneLayout tree, string? incoming = null)
+    {
+        if (Design.CompactFor(window) || Leaves(tree).Count() > TileBudget) return false;
+        if (TileWidth is { } assigned)
+            return PaneWidth(tree, SplitPaneWidth, incoming) <= assigned;
         float sidebar = SidebarCollapsed ? 0 : sidebarWidth.Value;
-        return Math.Max(SingleColumnWidth, Width(tree, true)) <= window.Size.Width - sidebar;
+        return Math.Max(SingleColumnWidth, PaneWidth(tree, tree is Pane ? SingleColumnWidth : SplitPaneWidth, incoming)) <=
+            window.Size.Width - sidebar;
     }
 
     private bool CanSplitPane(Pane from, bool vertical) => PaneList.Count() < 6 &&
@@ -126,10 +148,17 @@ public sealed partial class Workspace
     private void FocusNextPane(int direction)
     {
         var panes = PaneList.ToArray();
-        int current = Array.IndexOf(panes, ActivePane);
-        ActivePaneId = panes[(current + direction % panes.Length + panes.Length) % panes.Length].Id;
-        Page = "chat";
-        var active = ActivePane;
+        int next = Array.IndexOf(panes, ActivePane) + direction;
+        var host = this;
+        if ((uint)next >= panes.Length && GroupWindow?.NextClient(this, direction) is { } neighbor)
+        {
+            host = neighbor;
+            panes = host.PaneList.ToArray();
+            next = direction > 0 ? 0 : panes.Length - 1;
+        }
+        var active = panes[(next + panes.Length) % panes.Length];
+        host.ActivePaneId = active.Id;
+        host.Page = "chat";
         window.Post(() => active.FocusTarget?.Focus());
     }
 
@@ -165,6 +194,8 @@ public sealed partial class Workspace
     private void CloseActivePane(bool others)
     {
         var active = ActivePane;
+        if (SharedArea && (others || !PaneList.Skip(1).Any())) GroupWindow!.CloseClient(this, others);
+        else if (TileZoom) GroupWindow!.ToggleClientZoom(this);
         if (layout == null || PaneList.Count() == 1) return;
         layout = others ? active : ChangePane(LayoutTree, active, null);
         if (!PaneList.Any(p => p.Id == 0) && SessionId.Length != 0) SelectThisPane("");
@@ -282,12 +313,12 @@ public sealed partial class Workspace
         var count = PaneList.Count();
         if (CanSplitPane(ActivePane, false)) yield return ("panes.split_right", "columns-2", () => SplitActivePane(false));
         if (CanSplitPane(ActivePane, true)) yield return ("panes.split_down", "rows-2", () => SplitActivePane(true));
-        if (count > 1)
+        if (count > 1 || SharedArea)
         {
             yield return ("panes.close", "close", () => CloseActivePane(false));
             yield return ("panes.close_others", "close", () => CloseActivePane(true));
-            yield return (PaneZoom ? "panes.unzoom" : "panes.zoom", PaneZoom ? "minimize-2" : "maximize-2", () => PaneZoom = !PaneZoom);
-            if (!PaneZoom)
+            yield return (Zoomed ? "panes.unzoom" : "panes.zoom", Zoomed ? "minimize-2" : "maximize-2", ToggleZoom);
+            if (!Zoomed)
             {
                 foreach (var (side, key) in new[] { ("left", NamedKey.ArrowLeft), ("right", NamedKey.ArrowRight),
                     ("up", NamedKey.ArrowUp), ("down", NamedKey.ArrowDown) })
@@ -314,6 +345,7 @@ public sealed partial class Workspace
         var owner = paneOwner ?? this;
         void Activate()
         {
+            owner.GroupWindow?.ActivateClient(owner);
             if (owner.ActivePaneId != slot.Id) owner.ActivePaneId = slot.Id;
         }
         List<MenuEntry> Menus()
@@ -326,9 +358,9 @@ public sealed partial class Workspace
             void Add(string key, Action action) => menus.Add(MenuFlyoutItem(L(key), WindowMenuAnchor.Action(window, () => { Activate(); action(); })));
             if (owner.CanSplitPane(slot, false)) Add("panes.split_right", () => owner.SplitActivePane(false));
             if (owner.CanSplitPane(slot, true)) Add("panes.split_down", () => owner.SplitActivePane(true));
-            if (owner.PaneList.Count() > 1)
+            if (owner.MultiplePanes)
             {
-                Add(owner.PaneZoom ? "panes.unzoom" : "panes.zoom", () => owner.PaneZoom = !owner.PaneZoom);
+                Add(owner.Zoomed ? "panes.unzoom" : "panes.zoom", owner.ToggleZoom);
                 Add("panes.focus_next", () => owner.FocusNextPane(1));
                 Add("panes.focus_previous", () => owner.FocusNextPane(-1));
                 Add("panes.close", () => owner.CloseActivePane(false));

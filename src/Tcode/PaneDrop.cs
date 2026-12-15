@@ -8,7 +8,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private enum Landing { Center, Left, Right, Top, Bottom }
+    internal enum Landing { Center, Left, Right, Top, Bottom }
 
     private static Landing LandingAt(Point p, Rect bounds)
     {
@@ -44,12 +44,20 @@ public sealed partial class Workspace
         {
             if (commit) preview.Value = null;
             e.Effect = DragEffects.None;
-            if (e.Data.GetLocal(ArrangeFormat) is not ThreadDrag drag || drag.Host != this ||
-                !Online || !HostIsVisible || !IsMounted || PaneZoom || Design.CompactFor(window) ||
-                drag.Access != threadAccessRevision || !ReferenceEquals(surface, target.Surface) ||
-                !PaneList.Contains(target) || ThreadMeta(drag.Session) == null ||
-                PaneList.Any(p => p.Thread.SessionId == drag.Session)) return;
+            if (e.Data.GetLocal(ArrangeFormat) is not ThreadDrag drag || !drag.Host.Online || !drag.Host.IsMounted ||
+                !Online || !HostIsVisible || !IsMounted || Zoomed || Design.CompactFor(window) ||
+                drag.Access != drag.Host.threadAccessRevision || !ReferenceEquals(surface, target.Surface) ||
+                !PaneList.Contains(target) || drag.Host.ThreadMeta(drag.Session) == null) return;
             var place = LandingAt(e.LocalPosition, surface.Bounds);
+            if (drag.Host != this)
+            {
+                if (GroupWindow?.DropClient(this, drag.Host, place, commit) != true) return;
+                e.Effect = DragEffects.Move;
+                if (!commit) preview.Value = place;
+                else drag.Host.SelectSession(drag.Session);
+                return;
+            }
+            if (PaneList.Any(p => p.Thread.SessionId == drag.Session)) return;
             Split Beside(Pane incoming) => place is Landing.Top or Landing.Left
                 ? new Split(incoming, target, place == Landing.Top)
                 : new Split(target, incoming, place == Landing.Bottom);

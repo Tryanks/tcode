@@ -114,14 +114,10 @@ public sealed partial class Machines : Component
                 (Mobile || DevicePreferences.Read("workspace") != null || DevicePreferences.LastHost != null))
                 _ = RestoreWorkspace();
         }
-        bool GroupRail() => !Choosing && Group.Length > 0 &&
-            (!workspaces.TryGetValue(Selected, out var active) || active.ShowsGroupSidebar);
-        var clients = For(() => open, id => id, id => WorkspaceFor(id)
-            .Visible(() => !Choosing && Selected == id).Grow());
         return Column(
             Show(() => Choosing, () => Column(Dynamic(() => { _ = MachineLanguageRevision; return Workspace.CompactBackGesture(Picker(), window, Back); }).Grow()).AlignItems(Align.Stretch).Grow()).Grow(),
-            Row(Show(() => GroupRail() && !Design.Compact, GroupSidebar),
-                Column(clients).AlignItems(Align.Stretch).Grow()).Visible(() => !Choosing).AlignItems(Align.Stretch).Grow()
+            Row(Show(() => GroupRail && !Design.Compact, GroupSidebar),
+                ClientSurface()).Visible(() => !Choosing).AlignItems(Align.Stretch).Grow()
         ).Font(Design.Sans).FontSize(14).Foreground(Design.Ink).Background(DesignWindow.Canvas).AlignItems(Align.Stretch).Grow();
     }
 
@@ -250,6 +246,8 @@ public sealed partial class Machines : Component
         ClosePicker();
         userSwitched = true;
         Group = "";
+        Arrangement = null;
+        EnlargeMachine = false;
         if (!order.Contains(id)) order.Add(id);
         if (!open.Contains(id)) open.Add(id);
         Selected = id;
@@ -261,10 +259,11 @@ public sealed partial class Machines : Component
     private Workspace WorkspaceFor(string id)
     {
         if (workspaces.TryGetValue(id, out var existing)) return existing;
-        var workspace = new Workspace(id, ShowMachines, () => !Choosing && Selected == id,
+        var workspace = machineScope!.Run(() => new Workspace(id, ShowMachines, () => IsClientVisible(id),
             () => Group.Length > 0)
         {
             HostLabel = () => HostName(id),
+            GroupWindow = this,
             PendingPair = pendingPair,
             ReloadMachines = () => _ = ReadMachines(),
             DeviceHost = () => workspaces.GetValueOrDefault(""),
@@ -284,7 +283,7 @@ public sealed partial class Machines : Component
                 if (Group.Length > 0 && members.Contains(id)) { SelectGroupHost(id); Choosing = false; }
                 else ShowHost(id);
             }
-        };
+        });
         workspaces[id] = workspace;
         return workspace;
     }
@@ -336,6 +335,7 @@ public sealed partial class Machines : Component
         foreach (var id in available)
             if (!order.Contains(id)) order.Add(id);
         available.Sort((a, b) => order.IndexOf(a).CompareTo(order.IndexOf(b)));
+        if (Group != group) { Arrangement = null; EnlargeMachine = false; }
         members.Clear();
         foreach (var id in available)
         {
@@ -491,6 +491,8 @@ public sealed partial class Machines : Component
     private void CloseHost(string id)
     {
         if (id.Length == 0) return;
+        if (Arrangement != null && workspaces.TryGetValue(id, out var closed) && Views(Arrangement).Contains(closed))
+            CloseClient(closed, false);
         if (open.Contains(id)) open.Remove(id);
         workspaces.Remove(id);
         if (members.Contains(id)) members.Remove(id);
