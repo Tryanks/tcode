@@ -69,7 +69,7 @@ public sealed partial class SessionModule
                 }), r.Id);
                 return;
             case AgentKind.ProviderCommands:
-                if (r.Binding == null || r.Binding.Provider == r.Provider)
+                if (!r.SwitchingHarness)
                 {
                     r.Extras["provider_commands"] = data["commands"]?.DeepClone() ?? new JsonArray();
                     r.Status["provider_commands"] = r.Extras["provider_commands"]!.DeepClone();
@@ -81,7 +81,7 @@ public sealed partial class SessionModule
                 Signal(r);
                 return;
             case AgentKind.ProviderOptions:
-                if (r.Binding == null || r.Binding.Provider == r.Provider)
+                if (!r.SwitchingHarness)
                 {
                     AdoptOptions(r, data);
                     Signal(r);
@@ -101,7 +101,7 @@ public sealed partial class SessionModule
                 r.Meta.Remove("pending_fork");
                 r.ModelKnown = true;
                 r.ConfirmedModel = (string?)data["model"];
-                if (r.Meta["model"] == null && (r.Binding == null || r.Binding.Provider == r.Provider))
+                if (r.Meta["model"] == null && !r.SwitchingHarness)
                 {
                     r.Meta["model"] = r.ConfirmedModel;
                     if (r.Binding != null) r.Binding = r.Binding with { Model = r.ConfirmedModel };

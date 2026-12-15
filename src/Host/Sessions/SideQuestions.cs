@@ -26,8 +26,7 @@ public sealed partial class SessionModule
         long generation = r.Generation;
         var process = Live(r);
         if (process is not ISideQuestions source || r.BoundSpace != space || !Allowed(r, space) ||
-            r.Binding?.Provider != r.Provider || r.Binding?.ProfileId != (string?)r.Meta["profile_id"] ||
-            r.Binding?.Cwd != r.State.Cwd || process.ConfigurationChanged)
+            r.SwitchingHarness || r.Binding?.Cwd != r.State.Cwd || process.ConfigurationChanged)
             throw Unavailable("This thread cannot take a side question with the current account.");
         process.RequireInputAllowed();
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(call.Cancel, r.Lifetime?.Token ?? host.Stopping);

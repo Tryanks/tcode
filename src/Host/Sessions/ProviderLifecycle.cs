@@ -64,8 +64,7 @@ public sealed partial class SessionModule
                     continue;
                 }
                 if (restart && (r.Process.ConfigurationChanged || r.Binding is not { } bound ||
-                    bound.Provider != r.Provider || bound.ProfileId != (string?)r.Meta["profile_id"] ||
-                    bound.AcpAgentId != (string?)r.Meta["acp_agent_id"] || bound.Cwd != r.State.Cwd ||
+                    r.SwitchingHarness || bound.Cwd != r.State.Cwd ||
                     r.LaunchedBrief != CollaborationBrief(r))) break;
                 r.Process.RequireInputAllowed();
                 var text = NativeSkill(r, OutgoingText(r, item));
@@ -142,8 +141,7 @@ public sealed partial class SessionModule
         if (r.Binding is not { } live || r.Process == null) return false;
         var m = r.Meta;
         var caps = Caps(r.Provider);
-        if (r.Process.ConfigurationChanged || live.Provider != r.Provider || live.ProfileId != (string?)m["profile_id"] ||
-            live.AcpAgentId != (string?)m["acp_agent_id"] || r.BoundSpace != (string?)r.Extras["turn_space"] ||
+        if (r.Process.ConfigurationChanged || r.SwitchingHarness || r.BoundSpace != (string?)r.Extras["turn_space"] ||
             live.Cwd != r.State.Cwd && (!Flag(caps["session_move"]) || m["moved_from"] != null) ||
             r.LaunchedBrief != CollaborationBrief(r)) return true;
         if (live.Model == (string?)m["model"] && !ChangedOptions(r)) return false;
@@ -293,7 +291,7 @@ public sealed partial class SessionModule
             r.Process = process;
             r.StartFailed = false;
             while (r.Process == process && r.StartupEvents.TryDequeue(out var message)) Receive(r.State, message);
-            if (r.Process == process && Permission(r) is { } permission)
+            if (r.Process == process && !r.SwitchingHarness && Permission(r) is { } permission)
             {
                 string key = permission.Required("id");
                 var selected = Value(r.Meta["option_selections"], key);
@@ -350,6 +348,7 @@ public sealed partial class SessionModule
         finally
         {
             lifetime?.Dispose();
+            if (r.SwitchingHarness) r.Options = null;
             r.Binding = null;
             r.BoundSpace = null;
             r.ConfirmedModel = null;

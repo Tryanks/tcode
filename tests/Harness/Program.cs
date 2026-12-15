@@ -7,6 +7,7 @@ if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profil
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
 if (args is ["--mode", "rpc", ..]) { await PiRpc.RunAsync(); return; }
 if (args is ["--acp-forms"]) { await AcpForms.RunAsync(); return; }
+if (args is ["--acp-route", var route]) { await AcpRoute.RunAsync(route); return; }
 if (args is ["--editor-streams"])
 {
     var diagnostics = new byte[1_048_593];

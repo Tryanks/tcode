@@ -51,7 +51,7 @@ public sealed partial class SessionModule
 
     private void SeedAcp(Resident r)
     {
-        if (r.Provider != "acp" || r.Process != null || r.Meta["acp_agent_id"] is not { } agent) return;
+        if (r.Provider != "acp" || r.Process != null && !r.SwitchingHarness || r.Meta["acp_agent_id"] is not { } agent) return;
         if (r.Meta["option_selections"] is JsonArray options &&
             Choice(options, Providers.AcpOptions.ModelId) is { } legacy)
         {
@@ -60,6 +60,7 @@ public sealed partial class SessionModule
         }
         if (host.Providers is not { } providers) return;
         r.Meta["model"] ??= Model(r.Meta)?["id"]?.DeepClone();
+        if (r.SwitchingHarness) return;
         var descriptors = ProviderCatalog.AcpOptions(providers, agent.ToString());
         if (descriptors.Count != 0 || r.Draft) r.Options = descriptors;
     }
@@ -152,15 +153,16 @@ public sealed partial class SessionModule
     private JsonArray Descriptors(Resident r)
     {
         var descriptors = new JsonArray();
+        var options = r.SwitchingHarness ? null : r.Options;
         bool wire = (string?)Caps(r.Provider)["option_descriptors"] == "wire";
-        if (r.Provider == "acp" && r.Options == null && r.Meta["acp_agent_id"] is { } id && host.Providers != null)
+        if (r.Provider == "acp" && options == null && r.Meta["acp_agent_id"] is { } id && host.Providers != null)
             descriptors = (JsonArray)ProviderCatalog.AcpOptions(host.Providers, id.ToString()).DeepClone();
-        else if ((!wire && r.Meta["model"] != null || wire && r.Binding == null && r.Options is not { Count: > 0 }) &&
+        else if ((!wire && r.Meta["model"] != null || wire && (r.Binding == null || r.SwitchingHarness) && options is not { Count: > 0 }) &&
             Model(r.Meta)?["options"] is JsonArray catalog)
             descriptors = (JsonArray)catalog.DeepClone();
         if (ProviderCapabilities.Permission(r.Provider) is { } permission && Choice(descriptors, permission.Required("id")) == null)
             descriptors.Add(permission);
-        MergeDescriptors(descriptors, r.Options);
+        MergeDescriptors(descriptors, options);
         return descriptors;
     }
 
@@ -177,13 +179,14 @@ public sealed partial class SessionModule
     private static JsonObject? Permission(Resident r)
     {
         var builtin = ProviderCapabilities.Permission(r.Provider);
+        if (r.SwitchingHarness) return builtin;
         return builtin == null ? Rows(r.Options).FirstOrDefault(d => (string?)d["role"] == "permission")
             : Choice(r.Options, builtin.Required("id")) ?? builtin;
     }
 
     private bool ChangedOptions(Resident r)
     {
-        if (r.Binding == null) return false;
+        if (r.Binding == null || r.SwitchingHarness) return false;
         var caps = Caps(r.Provider);
         var permission = Permission(r);
         string? permissionId = (string?)permission?["id"];
@@ -216,11 +219,12 @@ public sealed partial class SessionModule
         var requested = ArrayAt(r.Meta, "option_selections");
         var descriptors = Descriptors(r);
         var unconfirmed = new JsonArray();
-        var selected = r.Binding == null ? (JsonArray)requested.DeepClone() : new JsonArray();
+        var binding = r.SwitchingHarness ? null : r.Binding;
+        var selected = binding == null ? (JsonArray)requested.DeepClone() : new JsonArray();
         foreach (var d in Rows(descriptors))
         {
             string id = d.Required("id");
-            if (r.Binding == null)
+            if (binding == null)
             {
                 if (Choice(selected, id) == null) Select(selected, id, d["default_value"]);
             }
@@ -237,16 +241,16 @@ public sealed partial class SessionModule
                     }
                 }
                 unconfirmed.Add(id);
-                Select(selected, id, Value(r.Binding.Options, id));
+                Select(selected, id, Value(binding.Options, id));
             }
         }
         s["provider_option_descriptors"] = descriptors;
         s["provider_option_selections"] = selected;
         s["provider_option_requested_selections"] = requested.DeepClone();
         s["provider_option_unconfirmed"] = unconfirmed;
-        Put(s, "running_model", r.Binding == null ? r.Meta["model"] : r.ModelKnown ? r.ConfirmedModel ?? r.Binding.Model : null);
-        s["model_unconfirmed"] = r.Binding != null && r.ModelKnown && r.ConfirmedModel == null;
-        s["model_pending_restart"] = r.Binding != null && (string?)r.Meta["model"] != r.Binding.Model;
+        Put(s, "running_model", binding == null ? r.Meta["model"] : r.ModelKnown ? r.ConfirmedModel ?? binding.Model : null);
+        s["model_unconfirmed"] = binding != null && r.ModelKnown && r.ConfirmedModel == null;
+        s["model_pending_restart"] = binding != null && (string?)r.Meta["model"] != binding.Model;
         s["options_pending_restart"] = ChangedOptions(r);
         var descriptor = Rows(descriptors).FirstOrDefault(d => (string?)d["role"] == "context_window");
         if ((Window(Value(requested, "contextWindow")) ?? Window(descriptor?["default_value"])) is long window &&
@@ -339,8 +343,11 @@ public sealed partial class SessionModule
         }
         if (!same || r.Process == null)
         {
-            r.Options = null;
-            r.Confirmed = null;
+            if (r.Binding == null)
+            {
+                r.Options = null;
+                r.Confirmed = null;
+            }
             SeedAcp(r);
             SeedCommands(r.State);
         }
@@ -372,7 +379,7 @@ public sealed partial class SessionModule
         bool restart = RestartRequired(descriptor, value) || RestartRequired(descriptor, Value(r.Binding?.Options, id));
         Select(selections, id, value);
         r.Refused = null;
-        if (r.Process != null && !restart && value != null && r.Binding?.Provider == r.Provider &&
+        if (r.Process != null && !restart && value != null && r.Binding != null && !r.SwitchingHarness &&
             (permission || ProviderCapabilities.PushesLive(r.Provider, id)))
         {
             var binding = r.Binding;
@@ -406,7 +413,7 @@ public sealed partial class SessionModule
             var value = row["value"];
             if (Choice(r.Confirmed, id) is { } old) r.Confirmed.Remove(old);
             r.Confirmed.Add(row.DeepClone());
-            if (!wire || value == null || r.Binding != null && r.Binding.Provider != r.Provider) continue;
+            if (!wire || value == null || r.SwitchingHarness) continue;
             var active = r.Binding?.Options;
             var requested = ArrayAt(r.Meta, "option_selections");
             var proposed = Value(requested, id) ?? permission?["default_value"];

@@ -106,8 +106,7 @@ public sealed partial class SessionModule
         try
         {
             if (r.Process != null && (r.BoundSpace != space || usesModel && r.Process.ConfigurationChanged ||
-                r.Binding?.ProfileId != (string?)r.Meta["profile_id"] || r.Binding?.Provider != r.Provider ||
-                r.Binding?.Cwd != r.State.Cwd))
+                r.SwitchingHarness || r.Binding?.Cwd != r.State.Cwd))
             {
                 if (RestartBlocked(r)) throw Busy();
                 await StopAsync(r.State, call.Cancel);
@@ -120,8 +119,7 @@ public sealed partial class SessionModule
             ValidateTarget(r, false);
             ValidateSelection(r);
             var process = Live(r);
-            if (r.BoundSpace != space || !Allowed(r, space) || r.Binding?.Provider != r.Provider ||
-                r.Binding?.ProfileId != (string?)r.Meta["profile_id"] || r.Binding?.Cwd != r.State.Cwd)
+            if (r.BoundSpace != space || !Allowed(r, space) || r.SwitchingHarness || r.Binding?.Cwd != r.State.Cwd)
                 throw Unavailable("The selected provider or workspace changed while the operation was starting.");
             if (usesModel) process.RequireInputAllowed();
             await process.SendAsync(new(verb, fields), call.Cancel);

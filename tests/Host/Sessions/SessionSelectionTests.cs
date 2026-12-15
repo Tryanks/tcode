@@ -11,6 +11,69 @@ public sealed class SessionSelectionTests
         .AsArray().SingleOrDefault(item => (string?)item?["id"] == name)?["value"];
 
     [TestMethod]
+    public async Task ChangingAnotherAcpAgentBeforeRelayCannotReconfigureTheRunningAgent()
+    {
+        await using var f = new SessionFixture();
+        f.Host.Register(new ProviderModule());
+        await f.Host.StartAsync();
+        foreach (string route in new[] { "east", "west" })
+        {
+            await f.Command("add_custom_acp_agent", new JsonObject
+            {
+                ["name"] = route, ["args"] = new JsonArray("--acp-route", route),
+                ["command"] = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""))
+            });
+        }
+        Task Select(string session, string route) => f.Command("set_active_acp_agent", new JsonObject
+        {
+            ["session_id"] = session, ["id"] = "custom:" + route
+        });
+        async Task<string> Send(string route)
+        {
+            var id = await f.Draft();
+            await Select(id, route);
+            await f.Command("send_turn", id, """{"text":"Schedule","attachment_paths":[]}""");
+            await f.WaitUntil(() => f.Host.Sessions[id].Records.Any(row => row["event"]?["type"]?.ToString() == "turn_completed"));
+            var status = await f.Topic("session_status", id);
+            Assert.AreEqual(route, (string?)status["provider_commands"]?[0]?["name"]);
+            return id;
+        }
+        await Send("east");
+        string source = await Send("west");
+        await f.Command("set_active_option", source, """{"id":"acp:mode","value":"plan"}""");
+        await f.WaitUntil(() => Selection(f.Host.Sessions[source].Status, "acp:mode") == "plan");
+        await Select(source, "east");
+        await f.Command("set_active_option", source, """{"id":"acp:mode","value":"code"}""");
+        await f.Host.OnHostAsync(() =>
+        {
+            var session = f.Host.Sessions[source];
+            f.Sessions.Receive(session, new(AgentKind.ProviderCommands, Data("""{"commands":[{"name":"late-west"}]}""")));
+            f.Sessions.Receive(session, new(AgentKind.ProviderOptions, Data("""
+                {"descriptors":[{"id":"acp:mode","kind":"select","label":"Mode","default_value":"ask"}],
+                 "selections":[{"id":"acp:mode","value":"ask"}]}
+                """)));
+        });
+        var pending = await f.Topic("session_status", source);
+        var sent = File.ReadAllLines(Path.Combine(f.Project, "west.modes"));
+        CollectionAssert.AreEqual(new[] { "plan" }, sent);
+        Assert.AreEqual("east", (string?)pending["provider_commands"]?[0]?["name"]);
+        Assert.AreEqual("code", Selection(pending, "acp:mode"));
+        await Select(source, "west");
+        var restored = await f.Topic("session_status", source);
+        Assert.IsNull(restored["relay_confirmation"]);
+        Assert.AreEqual("west-model", (string?)restored["running_model"]);
+        Assert.AreEqual("plan", Selection(restored, "acp:mode"));
+        Assert.AreEqual("west", (string?)restored["provider_commands"]?[0]?["name"]);
+        await f.Host.OnHostAsync(() => f.Sessions.StopAsync(f.Host.Sessions[source], default));
+        await f.Command("send_turn", source, """{"text":"Return","attachment_paths":[]}""");
+        await f.WaitUntil(() => f.Host.Sessions[source].Records.Count(row => row["event"]?["type"]?.ToString() == "turn_completed") == 2);
+        var reopened = await f.Topic("session_status", source);
+        Assert.AreEqual("west-model", (string?)reopened["running_model"]);
+        Assert.AreEqual("plan", Selection(reopened, "acp:mode"));
+        Assert.AreEqual("west", (string?)reopened["provider_commands"]?[0]?["name"]);
+    }
+
+    [TestMethod]
     public async Task AcpCatalogPopulatesEmptyDraftsWithoutReplacingTheSavedModel()
     {
         await using var f = new SessionFixture();

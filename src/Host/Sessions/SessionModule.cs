@@ -60,6 +60,8 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         internal IProviderSession? Process;
         internal CancellationTokenSource? Lifetime;
         internal ProviderLaunch? Binding { get => State.ActiveLaunch; set => State.ActiveLaunch = value; }
+        internal bool SwitchingHarness => Binding is { } live && (live.Provider != Provider ||
+            live.ProfileId != (string?)Meta["profile_id"] || live.AcpAgentId != (string?)Meta["acp_agent_id"]);
         internal Task? Launch;
         internal Task? Retiring;
         internal string? BoundSpace;
