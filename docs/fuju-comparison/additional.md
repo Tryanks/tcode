@@ -4,6 +4,15 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Formulas and diagrams during streaming
+
+A Claude Code reply updates the formula and diagram over several chunks. The last complete graph stays visible while an edge is unfinished. When the block closes without a destination, the source and the parser's diagnostic replace the graph.
+
+| Light | Dark |
+| --- | --- |
+| [![Last drawable diagram while the next edge is arriving, light](additional/RailGraph-unclosed-light.png)](additional/RailGraph-unclosed-light.png) | [![Last drawable diagram while the next edge is arriving, dark](additional/RailGraph-unclosed-dark.png)](additional/RailGraph-unclosed-dark.png) |
+| [![Final diagram error and source, light](additional/RailGraph-error-light.png)](additional/RailGraph-error-light.png) | [![Final diagram error and source, dark](additional/RailGraph-error-dark.png)](additional/RailGraph-error-dark.png) |
+
 ## Answering a request in a conversation
 
 Claude Code ran against a local model endpoint. The proposed edit is visible before any write. In a shared space the host owner can answer it while the paired reviewer can inspect the details.

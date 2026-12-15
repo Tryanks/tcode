@@ -361,3 +361,63 @@ Mounted the Linux composer in en, ja and zh-CN. Supplied denied, ready, partial,
 Implementation · [ConversationDictation.cs](../../../src/Tcode/ConversationDictation.cs) · [ConnectionDictation.cs](../../../src/Tcode/ConnectionDictation.cs) · [AppleDictation.cs](../../../src/Tcode/AppleDictation.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs)
 
 Checks · [DictationTests.cs](../../../tests/UI/DictationTests.cs)
+
+### U31
+
+**Live exercise** · Timeline follow stops when the reader scrolls up. Jump and send can return to the tail. Paging preserves anchors and expanded rows despite repeated IDs.
+
+Seeded 223 turns with the same lookup and answer IDs, including coalescible deltas. In a paired Fuju window I submitted another turn through Claude Code. While the reply streamed I scrolled to an older command, expanded it and received 35 new paragraphs. The first visible turn stayed at 640 px. Loading older records grew the list from 174 to 287 visible-source rows with the same key and expanded command. Jumped to the end, closed the first client and connected afresh. The final 1,139 characters matched exactly.
+
+**Limits** · Debian and loopback iroh. The old journal and timing of the model response were controlled. Fuju.Testing mounts one application at a time, so the second connection followed disposal of the first.
+
+Implementation · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [ConversationLayout.cs](../../../src/Tcode/ConversationLayout.cs) · [ConversationLog.cs](../../../src/Tcode/ConversationLog.cs) · [ConversationPresentation.cs](../../../src/Tcode/ConversationPresentation.cs) · [HistoryWindow.cs](../../../src/Host/History/HistoryWindow.cs)
+
+Checks · [ConversationViewportTests.cs](../../../tests/UI/ConversationViewportTests.cs) · [HistoryPagingTests.cs](../../../tests/UI/HistoryPagingTests.cs) · [TimelineProjectionTests.cs](../../../tests/UI/TimelineProjectionTests.cs)
+
+### U32
+
+**Live exercise** · Answers handle append, rewrite, shrink and clear. Markdown supports incremental parsing. Tables, lists, highlighted code and images coexist with selectable text.
+
+Streamed a heading, C# block, table, prose and links into a paired Linux client through Codex. Changed April in the streamed heading to October in the final response. Checked the rendered correction, HTML table and exact Markdown on Ctrl+A and Ctrl+C. After reconnecting to the same host I repeated the copy and compared all 275 characters with the final answer.
+
+**Limits** · The Codex CLI used a local Responses endpoint with six timed releases. Empty replacement and shrinking were exercised in the separate mounted stream tests.
+
+Implementation · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [ConversationPresentation.cs](../../../src/Tcode/ConversationPresentation.cs) · [SyntaxHighlighting.cs](../../../src/Tcode/SyntaxHighlighting.cs)
+
+Checks · [MarkdownStreamTests.cs](../../../tests/UI/MarkdownStreamTests.cs) · [SyntaxHighlightingTests.cs](../../../tests/UI/SyntaxHighlightingTests.cs)
+
+### U33
+
+**Live exercise** · Math switches between rendering and TeX. Formula menus copy source. Mermaid keeps the last diagram during partial input and offers code or final errors.
+
+On Debian Claude Code streamed a fraction in three pieces. I switched to source, copied LaTeX and switched back. Opened Mermaid source, returned to the drawing, then held a new edge without a target. The prior graph stayed visible. Closing the unfinished diagram displayed its source and the parser's line 3 error. A first raster capture had empty boxes even though the SVG contained both labels. With the bundled typeface registered the dark and light captures show Kyoto and Osaka.
+
+**Limits** · Used local response timing and advanced the Fuju animation clock between pieces. This covers the Linux renderer and the shown graph, not font coverage for every script.
+
+Implementation · [ConversationMath.cs](../../../src/Tcode/ConversationMath.cs) · [FormulaDrawing.cs](../../../src/Tcode/FormulaDrawing.cs) · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [ConversationMermaid.cs](../../../src/Tcode/ConversationMermaid.cs) · [MermaidDrawing.cs](../../../src/Tcode/MermaidDrawing.cs)
+
+Checks · [MarkdownStreamTests.cs](../../../tests/UI/MarkdownStreamTests.cs) · [MermaidDrawingTests.cs](../../../tests/UI/MermaidDrawingTests.cs) · [FormulaDrawingTests.cs](../../../tests/UI/FormulaDrawingTests.cs)
+
+### U34
+
+**Live exercise** · Links distinguish websites, host files and local or machine thread anchors. Menus and drag selection copy across mixed blocks in reading order. Phone long press offers copy, select all and link actions.
+
+From a Codex reply on a paired host I dragged across prose, code, table cells and the next sentence. Clipboard order matched and ended inside that sentence. A link with an encoded space, line, column and fragment opened the host file. The link to position 93 initially opened the tail. With deferred positioning I reached Arrival gate 93 in the 160-entry remote thread. Tested the same navigation in ten independent local launches.
+
+**Limits** · Used the real iroh client on loopback, a project file and a seeded destination journal. Touch context actions also have mounted coverage.
+
+Implementation · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [MarkdownTarget.cs](../../../src/Tcode/MarkdownTarget.cs) · [ConversationLayout.cs](../../../src/Tcode/ConversationLayout.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs)
+
+Checks · [MarkdownNavigationTests.cs](../../../tests/UI/MarkdownNavigationTests.cs) · [MarkdownTargetTests.cs](../../../tests/UI/MarkdownTargetTests.cs) · [MarkdownContextTests.cs](../../../tests/UI/MarkdownContextTests.cs) · [HistoryPagingTests.cs](../../../tests/UI/HistoryPagingTests.cs)
+
+### U35
+
+**Live exercise** · Image viewer opens a preview while fetching the original. Fit, actual size, zoom keys, wheel, drag and pinch preserve the intended focal point. Cancel and retry handle slow transfers.
+
+A real Claude Code reply linked an inline 2200 × 1100 PNG in an iroh space. Opened by pressing Enter on Platform map, kept the preview while receiving bytes, cancelled, then retried and received all 3,386,542 bytes. Fit was 60%, actual size 100%, mouse-wheel 125%. Checked the pointer and stationary finger anchors, panned, refit and pinched to 120%. Reopened with a pointer and pressed Escape while downloading. Both interruptions disposed the source after 131,072 bytes.
+
+**Limits** · Debian, local model endpoint and paired client. The test host wrapped its normal original with a measured delayed stream. Touch points came from Fuju.Testing. The first accessible-name lookup failed, leading to a fix to the bounds and the alternate text.
+
+Implementation · [ImageViewer.cs](../../../src/Tcode/ImageViewer.cs) · [ImageViewerStage.cs](../../../src/Tcode/ImageViewerStage.cs) · [ImageThumbnail.cs](../../../src/Tcode/ImageThumbnail.cs) · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [ConnectionOriginal.cs](../../../src/Tcode/ConnectionOriginal.cs) · [RemoteStreams.cs](../../../src/Host/Remote/RemoteStreams.cs)
+
+Checks · [ImageViewerTests.cs](../../../tests/UI/ImageViewerTests.cs) · [RemoteViewerTests.cs](../../../tests/UI/RemoteViewerTests.cs) · [OriginalStreamTests.cs](../../../tests/UI/OriginalStreamTests.cs) · [MarkdownNavigationTests.cs](../../../tests/UI/MarkdownNavigationTests.cs)

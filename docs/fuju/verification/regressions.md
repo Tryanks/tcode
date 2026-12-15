@@ -103,3 +103,15 @@ Fuju found two controls named “Submit custom answer” during a real Claude Co
 When Claude Code asked to create seats.md, “View diff” opened the working tree and reported that the project was outside Git. No file existed yet. The diff now identifies a pending operation by both its session and its request. It reads that proposal without fetching the host file or sending line comments to the parent thread. A resolved proposal disappears and the panel reports that it is unavailable. A separate paired space could preview the change, but the owner-only decision controls were dimmed and ignored all three attempts to act. Rejecting on the owner side dismissed the other client's preview and left the file absent.
 
 An individual edit also had no target and could open a different turn. The mounted regression uses a one-line edit followed by the two-line turn summary for the same path. The journal creates a summary automatically, so I scoped the two “View diff” clicks to their respective cards. The first opened one line and the second opened both. Branch selection, a turn, an individual edit and a pending approval now have distinct scope keys.
+
+## Anchored links in newly opened threads
+
+A Codex reply linked to entry 93 in a 160-entry iroh thread. Opening it showed entries 145–159. A second local run reproduced this with a link in a one-message source. Waiting only when the visible list already had items still lost the target. I checked the event order. At the first navigation callback the host replica held all 160 records while the target list still had zero rows. The failed lookup discarded the target and the first layout followed the tail.
+
+The target now waits for a measured history belonging to its destination. The remote link reached 93. The independent local test, earlier-history paging, viewport and patch review checks passed across ten launches. After reconnecting I compared the copied Markdown from the source to the corrected Codex message, including a table, code block and both links.
+
+## Labels in graphics and embedded images
+
+The generated Mermaid SVG had both station names, but the Linux renderer showed blank boxes. The app now loads its existing DM Sans font into the SVG renderer and requests that family in the diagram. I checked the rasterized station names in both themes.
+
+I could click an inline map with a pointer but could not find its accessible button. Accessibility was attached to a dynamic node with zero bounds and the text object exposed the path. The measured tile now carries the action. The alternative text and control name use the same formatted image description. Rechecked with a 680-pixel-wide map, first opening with Enter and then with a pointer. Cancel and Escape both released the iroh host's throttled original stream well before the end. Retry delivered the entire file. My initial retry check sampled the dimensions from the header before decode and layout. The corrected driver checked the host read, full decode and completion before testing fit.
