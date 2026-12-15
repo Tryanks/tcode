@@ -31,7 +31,7 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         internal JsonArray? PreviousCheckouts;
         internal bool MirrorReported;
         internal long? Deadline;
-        internal readonly SessionTimeline History = new();
+        internal readonly SessionTimeline History = new() { Superseded = state.Records.Compact };
         internal JsonObject Meta => State.Meta;
         internal JsonObject Status => State.Status;
         internal JsonObject Extras => State.Extras;
@@ -210,7 +210,8 @@ public sealed partial class SessionModule : IHostModule, ISessionDriver, IAsyncD
         var r = new Resident(session);
         sessions[session.Id] = r;
         Reparent(r, (string?)r.Meta["parent_session_id"]);
-        foreach (var record in session.Records) r.Apply(record);
+        for (int i = 0; i < session.Records.Count; i++) r.Apply(session.Records[i]);
+        if (session.Records.Compacted.Count > 0) host.Changed();
         if (r.Meta["settled_override"] == null && r.Meta["settled_at"] != null)
             r.Meta["settled_override"] = "settled";
         if (r.Meta["pending_fork"] is JsonValue fork && fork.TryGetValue<bool>(out var whole))

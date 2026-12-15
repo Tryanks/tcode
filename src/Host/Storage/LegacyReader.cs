@@ -262,9 +262,7 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
             {
                 cancel.ThrowIfCancellationRequested();
                 var position = rows.GetInt64(0) - first;
-                var encoded = rows.GetFieldValue<byte[]>(1);
-                restored[position] = codec.Decode(encoded, out bool missing);
-                if (missing) restored[position]["recovery"] = Convert.ToBase64String(encoded);
+                restored[position] = codec.Restore(rows.GetFieldValue<byte[]>(1));
             }
             session.Records.AddRange(restored.Values);
             Report("importing", ++done, threads.Count);
@@ -283,7 +281,7 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
 
     internal void Repair()
     {
-        var missing = host.Sessions.Values.Where(s => s.Records.Any(r => r["missing_blobs"] != null)).ToArray();
+        var missing = host.Sessions.Values.Where(s => s.Records.Any(r => r["missing_blobs"] != null || r["recovery"] != null)).ToArray();
         if (missing.Length == 0) return;
         var sourceFile = Path.Combine(Root, "tcode.db");
         using var db = File.Exists(sourceFile) ? ReadDatabase(sourceFile) : null;
@@ -293,13 +291,17 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
             for (int row = 0; row < session.Records.Count; row++)
             {
                 var record = session.Records[row];
-                if (record["missing_blobs"] is null) continue;
-                if (record["recovery"] is { } encoded && codec != null)
+                if (record["recovery"] is JsonValue encoded && codec != null &&
+                    encoded.TryGetValue<string>(out var bytes))
                 {
-                    var updated = codec.Decode(Convert.FromBase64String(encoded.GetValue<string>()), out bool damaged);
-                    if (!damaged) session.Records[row] = updated;
+                    try
+                    {
+                        var updated = codec.Restore(Convert.FromBase64String(bytes));
+                        if (updated["recovery"] == null) session.Records[row] = updated;
+                    }
+                    catch (FormatException) { }
                 }
-                else PrototypeReader.Repair(record);
+                else if (record["missing_blobs"] != null && record["recovery"] == null) PrototypeReader.Repair(record);
             }
         }
     }

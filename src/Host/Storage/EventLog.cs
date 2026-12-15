@@ -6,6 +6,22 @@ namespace Tcode.Host;
 public sealed class EventLog : Collection<JsonObject>
 {
     internal long Revision { get; private set; }
+    internal List<int> Compacted { get; } = [];
+
+    internal void Compact(int row)
+    {
+        var original = this[row];
+        if (original["missing_blobs"] != null || original["recovery"] != null) return;
+        var data = original["event"]!;
+        bool delta = (string?)data["type"] == "delta";
+        if (!delta && (data["changes"] is not JsonArray files ||
+            !files.OfType<JsonObject>().Any(f => f["diff"] != null))) return;
+        var record = original.DeepClone().AsObject();
+        if (delta) record["event"]!["text"] = "";
+        else foreach (var file in record["event"]!["changes"]!.AsArray().OfType<JsonObject>()) file.Remove("diff");
+        base.SetItem(row, record);
+        Compacted.Add(row);
+    }
 
     protected override void SetItem(int index, JsonObject item)
     {

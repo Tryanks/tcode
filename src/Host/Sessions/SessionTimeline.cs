@@ -15,6 +15,7 @@ public sealed class SessionTurn(int startRow, long? startedAt)
     public string? ServedModel { get; internal set; }
     public bool Running { get; internal set; }
     public JsonObject? Changes { get; internal set; }
+    internal int? ChangesRow;
     public JsonObject? Relay { get; internal set; }
     public JsonObject? Usage { get; internal set; }
     public Dictionary<string, string> SteerCheckpoints { get; } = [];
@@ -104,6 +105,7 @@ public sealed class SessionEntry(string id, int turn, int row, long? startedAt, 
     public long? Elided { get; internal set; }
     public bool Accepted { get; internal set; }
     internal bool Finished { get; set; }
+    internal List<int>? StreamRows;
     public string? UndoToken { get; internal set; }
     public string? Branch { get; internal set; }
     public IReadOnlyList<SessionEntry> Removed { get; internal set; } = [];
@@ -114,6 +116,7 @@ public sealed class SessionEntry(string id, int turn, int row, long? startedAt, 
 
 public sealed class SessionTimeline
 {
+    internal Action<int>? Superseded { get; init; }
     private readonly List<SessionEntry> entries = [];
     private readonly List<SessionTurn> turns = [];
     private readonly Dictionary<string, SessionEntry> latest = [];
@@ -371,7 +374,12 @@ public sealed class SessionTimeline
                 var target = turns.LastOrDefault(t => providerId != null && t.ProviderId == providerId) ?? turns[^1];
                 if (!string.IsNullOrEmpty(providerId) || type == "turn_checkpoint") target.ProviderId = providerId;
                 if (type == "turn_checkpoint") target.Checkpoint = checkpoint;
-                else target.Changes = data;
+                else
+                {
+                    if (target.ChangesRow is { } prior && data["changes"] is JsonArray) Superseded?.Invoke(prior);
+                    target.Changes = data;
+                    target.ChangesRow = row;
+                }
                 break;
             case "steer_checkpoint":
                 if (users.TryGetValue(request, out var steer) && checkpoint != null)
@@ -411,6 +419,8 @@ public sealed class SessionTimeline
                 break;
             case "delta":
                 added = Delta(data, row, ts);
+                if (Superseded != null && added != null && (string?)data["text"] is { Length: > 0 })
+                    (added.StreamRows ??= []).Add(row);
                 break;
             case "item_backgrounded":
                 if (parent == null && Last((string?)data["item_id"] ?? "") is { } background)
@@ -611,7 +621,11 @@ public sealed class SessionTimeline
                         case "command_execution":
                             var key = SessionEntry.TextField(kind);
                             string old = (string?)before[SessionEntry.TextField(entry.Kind)] ?? "";
-                            if (old.StartsWith((string?)next[key] ?? "", StringComparison.Ordinal)) next[key] = old;
+                            string replacement = (string?)next[key] ?? "";
+                            if (complete && entry.StreamRows != null && replacement.Length != 0 &&
+                                replacement.StartsWith(old, StringComparison.Ordinal))
+                                foreach (int position in entry.StreamRows) Superseded?.Invoke(position);
+                            if (old.StartsWith(replacement, StringComparison.Ordinal)) next[key] = old;
                             break;
                         case "plan_mode_entered":
                             next["reason"] ??= before["reason"]?.DeepClone();
@@ -631,6 +645,7 @@ public sealed class SessionTimeline
                 entry.Event = incoming;
             }
         }
+        entry.StreamRows = null;
         if (complete)
         {
             entry.Finished = true;

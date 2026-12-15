@@ -47,9 +47,24 @@ internal sealed class LegacyCodec(string root) : IDisposable
         }
     }
 
-    internal JsonObject Decode(byte[] encoded, out bool missing)
+    internal JsonObject Restore(byte[] encoded)
     {
-        missing = false;
+        JsonObject record;
+        try
+        {
+            record = Decode(encoded);
+            if (record["missing_blobs"] == null) return record;
+        }
+        catch (Exception error) when (error is InvalidDataException or ZstdException or OverflowException)
+        {
+            record = Unreadable(error.Message);
+        }
+        record["recovery"] = Convert.ToBase64String(encoded);
+        return record;
+    }
+
+    private JsonObject Decode(byte[] encoded)
+    {
         var reader = new Cursor(encoded);
         var header = reader.Take(3);
         if (header[0] != 2) throw new InvalidDataException($"Unknown record format {header[0]}.");
@@ -86,11 +101,7 @@ internal sealed class LegacyCodec(string root) : IDisposable
         }
         stream.Write(data[offset..]);
         var record = ParseRecord(stream.GetBuffer().AsSpan(0, checked((int)stream.Length)));
-        if (unavailable.Count > 0)
-        {
-            missing = true;
-            record["missing_blobs"] = unavailable;
-        }
+        if (unavailable.Count > 0) record["missing_blobs"] = unavailable;
         return record;
     }
 
@@ -117,12 +128,14 @@ internal sealed class LegacyCodec(string root) : IDisposable
             }
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException) { }
-        return new JsonObject
-        {
-            ["ts"] = null,
-            ["event"] = new JsonObject { ["type"] = "unreadable_record", ["line"] = Encoding.UTF8.GetString(bytes) }
-        };
+        return Unreadable(Encoding.UTF8.GetString(bytes));
     }
+
+    internal static JsonObject Unreadable(string line) => new()
+    {
+        ["ts"] = null,
+        ["event"] = new JsonObject { ["type"] = "unreadable_record", ["line"] = line }
+    };
 
     public void Dispose()
     {

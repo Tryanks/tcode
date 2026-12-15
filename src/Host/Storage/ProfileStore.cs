@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -21,7 +22,9 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
     private string? settings;
     private readonly Dictionary<string, string> projects = new(StringComparer.Ordinal);
     private readonly record struct Snapshot(EventLog Source, long Revision, int Count, string Meta, string Extras);
-    private sealed record Delta(string Id, int Start, List<byte[]> Events, Snapshot Header, bool Replace);
+    private readonly ConditionalWeakTable<JsonObject, byte[]> unreadable = new();
+    private readonly record struct Row(int Position, byte[] Bytes, bool Encoded);
+    private sealed record Delta(string Id, List<Row> Events, Snapshot Header, bool Replace, int Compacted);
 
     private ProfileStore(HostRuntime runtime, FileStream file, SqliteConnection database)
     {
@@ -183,9 +186,22 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             cancel.ThrowIfCancellationRequested();
             string id = events.GetString(0);
             var records = host.Sessions[id].Records;
-            if (events.GetInt64(1) != records.Count) throw new InvalidDataException($"Missing history for {id} at {records.Count}.");
-            var bytes = decoder.Unwrap(events.GetFieldValue<byte[]>(2), 512 * 1024 * 1024);
-            records.Add(LegacyCodec.ParseRecord(bytes));
+            long position = events.GetInt64(1);
+            if (position < records.Count || position - records.Count > 4096)
+                throw new InvalidDataException($"Invalid history position for {id} at {position}.");
+            while (position > records.Count) records.Add(LegacyCodec.Unreadable($"Missing record {records.Count}"));
+            var encoded = events.GetFieldValue<byte[]>(2);
+            try
+            {
+                var bytes = decoder.Unwrap(encoded, 512 * 1024 * 1024);
+                records.Add(LegacyCodec.ParseRecord(bytes));
+            }
+            catch (ZstdException error)
+            {
+                var damaged = LegacyCodec.Unreadable(error.Message);
+                unreadable.Add(damaged, encoded);
+                records.Add(damaged);
+            }
         }
         foreach (var (id, session) in host.Sessions)
             previous[id] = previous[id] with { Count = session.Records.Count };
@@ -227,6 +243,8 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             var batch = Capture();
             if (batch.Changes)
                 await Task.Run(() => Commit(batch, cancel), cancel);
+            foreach (var change in batch.Sessions)
+                change.Header.Source.Compacted.RemoveRange(0, change.Compacted);
             persisted = batch.Version;
         }
         finally { writing.Release(); }
@@ -271,12 +289,22 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             var log = session.Records;
             var current = new Snapshot(log, log.Revision, log.Count, session.Meta.ToJsonString(), session.Extras.ToJsonString());
             var known = previous.TryGetValue(id, out var prior);
-            if (known && prior == current) continue;
+            if (known && prior == current && log.Compacted.Count == 0) continue;
             bool replace = known && (prior.Source != log || prior.Revision != log.Revision || prior.Count > current.Count);
             int start = replace ? 0 : prior.Count;
-            var events = new List<byte[]>(log.Count - start);
-            for (int row = start; row < log.Count; row++) events.Add(Encoding.UTF8.GetBytes(log[row].ToJsonString()));
-            sessions.Add(new(id, start, events, current, replace));
+            var events = new List<Row>(log.Count - start);
+            foreach (int row in log.Compacted)
+                if (row < start) CaptureRow(row);
+            for (int row = start; row < log.Count; row++) CaptureRow(row);
+            sessions.Add(new(id, events, current, replace, log.Compacted.Count));
+
+            void CaptureRow(int row)
+            {
+                var record = log[row];
+                events.Add(unreadable.TryGetValue(record, out var encoded)
+                    ? new(row, encoded, true)
+                    : new(row, Encoding.UTF8.GetBytes(record.ToJsonString()), false));
+            }
         }
         return new(version, nextSettings, nextGlobals, updates, projects.Keys.Except(host.Projects.Keys).ToArray(),
             sessions, removed.ToArray(), nextSettings != settings || nextGlobals != globals);
@@ -302,12 +330,13 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
                 ON CONFLICT(id) DO UPDATE SET meta=excluded.meta, extras=excluded.extras
                 """, item.Id, item.Header.Meta, item.Header.Extras);
             if (item.Replace) Run("DELETE FROM history WHERE id=$a", item.Id);
-            long index = item.Start;
-            foreach (var bytes in item.Events)
+            foreach (var row in item.Events)
             {
                 cancel.ThrowIfCancellationRequested();
-                Run("INSERT INTO history(id,position,event) VALUES ($a,$b,$c)", item.Id, index++,
-                    compressor.Wrap(bytes).ToArray());
+                Run("""
+                    INSERT INTO history(id,position,event) VALUES ($a,$b,$c)
+                    ON CONFLICT(id,position) DO UPDATE SET event=excluded.event
+                    """, item.Id, row.Position, row.Encoded ? row.Bytes : compressor.Wrap(row.Bytes).ToArray());
             }
         }
         cancel.ThrowIfCancellationRequested();

@@ -166,6 +166,117 @@ public sealed class ProfileStoreTests
     }
 
     [TestMethod]
+    public async Task ATornLegacyRecordCanBeInspectedWithoutDiscardingTheRestOfTheUpgrade()
+    {
+        using var profile = new TemporaryProfile();
+        var source = MixedDatabase(profile.Root);
+        using (var db = Database(source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO events VALUES((5 << 32) + 3, x'0201');
+                INSERT INTO events VALUES((5 << 32) + 4, CAST(x'0200000000' || '{"type":"turn_completed","status":"completed"}' AS BLOB));
+                """;
+            command.ExecuteNonQuery();
+        }
+        var original = SHA256.HashData(File.ReadAllBytes(source));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            await using var host = new HostRuntime(profile.Root);
+            await ProfileStore.OpenAsync(host);
+            var records = host.Session("thread").Records;
+            Assert.AreEqual("测试带图的历史记录", (string?)records[1]["event"]!["content"]!["text"]);
+            Assert.AreEqual("unreadable_record", (string?)records[3]["event"]!["type"]);
+            Assert.AreEqual("AgE=", (string?)records[3]["recovery"]);
+            Assert.AreEqual("turn_completed", (string?)records[4]["event"]!["type"]);
+        }
+        CollectionAssert.AreEqual(original, SHA256.HashData(File.ReadAllBytes(source)));
+    }
+
+    [TestMethod]
+    public async Task CompactionAcrossFlushesRetainsPositionsUncoveredOutputAndLateTurnChanges()
+    {
+        using var profile = new TemporaryProfile();
+        var path = Path.Combine(profile.Root, "notes.jsonl");
+        File.WriteAllText(path, """
+            {"ts":1,"event":{"type":"turn_started","turn_id":"a"}}
+            {"ts":2,"event":{"type":"delta","item_id":"first","kind":"assistant_text","text":"前"}}
+            {"ts":3,"event":{"type":"item_completed","id":"first","content":{"kind":"assistant_message","text":"前文"}}}
+            {"ts":4,"event":{"type":"turn_changes_updated","turn_id":"a","changes":[{"path":"one","diff":"old"}]}}
+            {"ts":5,"event":{"type":"turn_completed","status":"completed"}}
+            """);
+        await using (var host = await ApplicationHost.OpenAsync(profile.Root))
+        {
+            var thread = host.Session("notes");
+            void Append(AgentKind kind, string json) => host.Append(thread, new(kind, JsonNode.Parse(json)!.AsObject()),
+                timestamp: 1 + thread.Records.Count);
+            await host.OnHostAsync(() =>
+            {
+                Append(AgentKind.TurnStarted, """{"turn_id":"b"}""");
+                Append(AgentKind.Delta, """{"item_id":"work","kind":"command_output","text":"full output"}""");
+                Append(AgentKind.Delta, """{"item_id":"reply","kind":"assistant_text","text":"first "}""");
+                Append(AgentKind.TurnChangesUpdated, """{"turn_id":"b","changes":[{"path":"one","diff":"other"}]}""");
+                Append(AgentKind.Delta, """{"item_id":"reply","kind":"assistant_text","text":"part"}""");
+            });
+            await host.Persistence!.FlushAsync(default);
+            await host.OnHostAsync(() =>
+            {
+                Append(AgentKind.ItemCompleted, """{"id":"work","content":{"kind":"command_execution","command":"build","status":"completed","output":"full"}}""");
+                Append(AgentKind.ItemCompleted, """{"id":"reply","content":{"kind":"assistant_message","text":"first part!"}}""");
+                Append(AgentKind.TurnChangesUpdated, """{"turn_id":"a","changes":[{"path":"one","diff":"final"}]}""");
+                Append(AgentKind.TurnCompleted, """{"status":"completed"}""");
+            });
+        }
+        await using var restored = new HostRuntime(profile.Root);
+        await ProfileStore.OpenAsync(restored);
+        var log = restored.Session("notes").Records;
+        CollectionAssert.AreEqual(Enumerable.Range(1, 14).ToArray(), log.Select(r => (int)r["ts"]!).ToArray());
+        foreach (int row in new[] { 1, 7, 9 }) Assert.AreEqual("", (string?)log[row]["event"]!["text"]);
+        Assert.AreEqual("full output", (string?)log[6]["event"]!["text"]);
+        Assert.IsNull(log[3]["event"]!["changes"]![0]!["diff"]);
+        Assert.AreEqual("one", (string?)log[3]["event"]!["changes"]![0]!["path"]);
+        var timeline = SessionTimeline.Fold(log);
+        Assert.AreEqual("前文", (string?)timeline.Last("first")!.Content["text"]);
+        Assert.AreEqual(8L, timeline.Last("reply")!.StartedAt);
+        Assert.AreEqual("first part!", (string?)timeline.Last("reply")!.Content["text"]);
+        Assert.AreEqual("full output", (string?)timeline.Last("work")!.Content["output"]);
+        Assert.AreEqual("final", (string?)timeline.Turns[0].Changes!["changes"]![0]!["diff"]);
+        Assert.AreEqual("other", (string?)timeline.Turns[1].Changes!["changes"]![0]!["diff"]);
+    }
+
+    [TestMethod]
+    public async Task AGapAndADamagedFrameDoNotHideLaterRowsOrDestroyTheDamagedBytes()
+    {
+        using var profile = new TemporaryProfile();
+        File.WriteAllText(Path.Combine(profile.Root, "notes.jsonl"), """
+            {"type":"warning","message":"before"}
+            {"type":"warning","message":"removed"}
+            {"type":"warning","message":"damaged"}
+            {"type":"warning","message":"after"}
+            """);
+        await using (var host = new HostRuntime(profile.Root)) await ProfileStore.OpenAsync(host);
+        string database = Path.Combine(profile.Root, "managed", "profile.sqlite3");
+        using (var db = Database(database))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = "DELETE FROM history WHERE position=1; UPDATE history SET event=x'12AB34' WHERE position=2";
+            command.ExecuteNonQuery();
+        }
+        await using (var host = await ApplicationHost.OpenAsync(profile.Root))
+        {
+            var log = host.Session("notes").Records;
+            Assert.AreEqual("before", (string?)log[0]["event"]!["message"]);
+            foreach (int row in new[] { 1, 2 }) Assert.AreEqual("unreadable_record", (string?)log[row]["event"]!["type"]);
+            Assert.AreEqual("after", (string?)log[3]["event"]!["message"]);
+            await host.OnHostAsync(() => log[0] = JsonNode.Parse("""{"event":{"type":"warning","message":"edited"}}""")!.AsObject());
+        }
+        using var check = Database(database);
+        using var query = check.CreateCommand();
+        query.CommandText = "SELECT hex(event) FROM history WHERE position=2";
+        Assert.AreEqual("12AB34", query.ExecuteScalar());
+    }
+
+    [TestMethod]
     public async Task InterruptedUpgradeIsRetryableAndCannotPublishASecondWriter()
     {
         using var profile = new TemporaryProfile();
