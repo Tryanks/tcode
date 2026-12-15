@@ -118,6 +118,137 @@ public sealed class ProfileStoreTests
         return path;
     }
 
+    private static string VersionOne(string root)
+    {
+        var path = Path.Combine(root, "tcode.db");
+        using var db = Database(path);
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            PRAGMA user_version=1;
+            CREATE TABLE projects(id TEXT PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE sessions(id TEXT PRIMARY KEY, body BLOB NOT NULL);
+            CREATE TABLE events(session_id TEXT, position INTEGER, line BLOB NOT NULL);
+            INSERT INTO sessions VALUES('thread',CAST('{"id":"thread","title":"First","provider":"codex","cwd":"/repo"}' AS BLOB));
+            WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n < 2048)
+            INSERT INTO events SELECT 'thread',n,CAST('{"type":"delta","text":"part '||n||'"}' AS BLOB) FROM seq;
+            INSERT INTO events VALUES('other',0,CAST('{"type":"turn_started","turn_id":"other"}' AS BLOB));
+            """;
+        command.ExecuteNonQuery();
+        return path;
+    }
+
+    [TestMethod]
+    public async Task UnfinishedHistoryRejectsChangedSourcesAndKeepsNewMessagesAcrossRestart()
+    {
+        using var profile = new TemporaryProfile();
+        var path = VersionOne(profile.Root);
+        await using (var first = new HostRuntime(profile.Root))
+        {
+            await ProfileStore.OpenAsync(first);
+            first.Register(new PreferencesModule());
+            var progress = await first.InvokeAsync(HostPeer.Local, "subscribe", "storage_migration", new());
+            Assert.AreEqual(2050L, (long)progress["content"]!["total"]!);
+            var thread = first.Session("thread");
+            thread.Meta["title"] = "On the way";
+            thread.Records.Compact(1700);
+            thread.Records.Add(new() { ["event"] = new JsonObject { ["type"] = "turn_started", ["turn_id"] = "new" } });
+            first.Sessions.Remove("other");
+        }
+        using (var db = Database(Path.Combine(profile.Root, "managed", "profile.sqlite3")))
+        {
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT count(*) FROM history";
+            Assert.AreEqual(2L, query.ExecuteScalar());
+            query.CommandText = "PRAGMA user_version";
+            Assert.AreEqual(2L, query.ExecuteScalar());
+        }
+        void EditSource(string text)
+        {
+            using var source = Database(path);
+            using var edit = source.CreateCommand();
+            edit.CommandText = "UPDATE events SET line=$line WHERE session_id='thread' AND position=0";
+            edit.Parameters.AddWithValue("$line", Encoding.UTF8.GetBytes(new JsonObject
+                { ["type"] = "delta", ["text"] = text }.ToJsonString()));
+            edit.ExecuteNonQuery();
+        }
+        EditSource("changed");
+        await using (var rejected = new HostRuntime(profile.Root))
+            await Assert.ThrowsAsync<InvalidDataException>(() => ProfileStore.OpenAsync(rejected));
+        EditSource("part 0");
+        await using (var restored = new HostRuntime(profile.Root))
+        {
+            await ProfileStore.OpenAsync(restored);
+            Assert.IsFalse(restored.Sessions.ContainsKey("other"));
+            var thread = restored.Session("thread");
+            Assert.AreEqual("On the way", (string?)thread.Meta["title"]);
+            Assert.AreEqual(2050, thread.Records.Count);
+            Assert.AreEqual("", (string?)thread.Records[1700]["event"]!["text"]);
+            Assert.AreEqual("part 2048", (string?)thread.Records[2048]["event"]!["text"]);
+            Assert.AreEqual("new", (string?)thread.Records[2049]["event"]!["turn_id"]);
+            thread.Records.RemoveRange(2, thread.Records.Count - 2);
+        }
+        File.Move(path, path + ".backup");
+        await using var rewind = new HostRuntime(profile.Root);
+        var store = await ProfileStore.OpenAsync(rewind);
+        Assert.IsNull(store.StorageMigration);
+        Assert.AreEqual(2, rewind.Session("thread").Records.Count);
+    }
+
+    [TestMethod]
+    public async Task TheStoragePassAllowsLiveWritesAndNeverDropsHistoryWhenSpaceIsLow()
+    {
+        using var profile = new TemporaryProfile();
+        var source = VersionOne(profile.Root);
+        var original = SHA256.HashData(File.ReadAllBytes(source));
+        var complete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updates = new List<long>();
+        await using (var host = new HostRuntime(profile.Root))
+        {
+            await ProfileStore.OpenAsync(host);
+            host.Register(new PreferencesModule());
+            await host.OnHostAsync(() => host.Subscribe(new HostCall(HostPeer.Local, "storage_migration", new()), change =>
+            {
+                if (change["content"] is not { } progress)
+                {
+                    complete.TrySetResult(true);
+                    return;
+                }
+                if (updates.Count == 0)
+                {
+                    var log = host.Session("thread").Records;
+                    log.Compact(1900);
+                    log.Add(new() { ["event"] = new JsonObject { ["type"] = "turn_started", ["turn_id"] = "live" } });
+                    host.Changed();
+                }
+                updates.Add((long)progress["moved"]!);
+                if ((bool)progress["waiting_for_space"]!) complete.TrySetResult(false);
+            }));
+            await host.StartAsync();
+            bool finished = await complete.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (finished)
+            {
+                CollectionAssert.AreEqual(new long[] { 1, 1025, 2049 }, updates);
+                File.Move(source, source + ".backup");
+                source += ".backup";
+            }
+            else
+            {
+                Assert.IsTrue(new DriveInfo(profile.Root).AvailableFreeSpace < 2L * 1024 * 1024 * 1024 + 4 * 1024 * 1024);
+                await host.InvokeAsync(HostPeer.Local, "command", "measure_disk_usage", new());
+            }
+        }
+        CollectionAssert.AreEqual(original, SHA256.HashData(File.ReadAllBytes(source)));
+        await using var next = new HostRuntime(profile.Root);
+        await ProfileStore.OpenAsync(next);
+        var records = next.Session("thread").Records;
+        Assert.AreEqual(2050, records.Count);
+        Assert.AreEqual("part 0", (string?)records[0]["event"]!["text"]);
+        Assert.AreEqual("", (string?)records[1900]["event"]!["text"]);
+        Assert.AreEqual("part 2048", (string?)records[2048]["event"]!["text"]);
+        Assert.AreEqual("live", (string?)records[2049]["event"]!["turn_id"]);
+        Assert.AreEqual("other", (string?)next.Session("other").Records[0]["event"]!["turn_id"]);
+    }
+
     [TestMethod]
     public async Task UpgradeBridgesUnfinishedDatabaseMigrationAndRecoversRestoredImage()
     {

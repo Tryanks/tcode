@@ -151,3 +151,13 @@ Changing the device language with the palette open left the placeholder, groupin
 ## Adding project rules during a host refresh
 
 A click on Add project sometimes failed to show the menu on a paired machine. Replaying a provider update between pointer down and up consistently lost the press. The project override list now observes changes to project choices and overrides only. The integration test exercises the interrupted press and checks the actual menu item. All four affected cases passed in ten consecutive Debian launches.
+
+## Maintenance and account usage
+
+Restoring defaults reset the sidebar layout and discarded provider configuration. The paired view reproduced the layout change and a restart test failed on the missing providers. The host now follows the original reset scope, preserving accounts, installed agents, navigation, favorites and unknown fields. The confirmation explains that a change to the remote listener can close an active connection. Device preferences are reset in one file update.
+
+The first disk check waited for the measurement time to increase. Two measurements within a second returned the same whole-second timestamp even though the screen already showed the larger attachment total. The field check now compares the byte counts. The release database was exercised on both sides of the free-space reserve. Host tests also cover deletion, revision changes, compaction, a changed legacy database and a new message during the copy.
+
+The background frame preference used to be stored without affecting rendering. The desktop now uses Fuju's delayed frame request for unfocused windows. A clock-driven window test covers delayed painting, refocusing and disabling the limit. Two native Linux windows were used for the timing comparison in U48.
+
+Disabling the built-in Claude Code account hid another enabled account on the Usage page. The host also queried the disabled one on refresh. The paired client reproduced the missing card and the host test observed a fresh usage error for the disabled account. The client now evaluates each profile independently, and the host skips disabled profiles in both the listing and refresh paths.

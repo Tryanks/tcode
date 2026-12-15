@@ -69,7 +69,7 @@ internal static class DesktopMain
 #if !TCODE_WINDOWS && !TCODE_MACOS
         DesignWindow.Wayland = platform.Backend == Fuju.Linux.LinuxBackend.Wayland;
 #endif
-        try { return App.Run(new MainApp(), platform); }
+        try { return App.Run(new MainApp(), new DesktopFrames(platform)); }
         finally
         {
             if (EditorService.IsValueCreated) Editor.DisposeAsync().AsTask().GetAwaiter().GetResult();

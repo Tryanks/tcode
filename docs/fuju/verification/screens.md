@@ -565,3 +565,27 @@ Paged through 51 archives, restored one and cancelled bulk deletion of 50 remain
 Implementation · [SettingsArchive.cs](../../../src/Tcode/SettingsArchive.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
 
 Checks · [ArchiveIntegrationTests.cs](../../../tests/UI/ArchiveIntegrationTests.cs) · [ArchiveWorkflowTests.cs](../../../tests/UI/ArchiveWorkflowTests.cs) · [ThreadDeletionTests.cs](../../../tests/UI/ThreadDeletionTests.cs)
+
+### U48
+
+**Live exercise** · Maintenance shows storage migration progress and space waits, plus inactive frame throttling. Disk measurement retains previous per-host and provider totals on refresh. Confirmed reset touches host and device preferences.
+
+The maintenance view showed a space wait on a live copy of the released database. Added 512 KiB of attachments, remeasured and checked the increase from 132 to 644 KiB while retaining the worktree and provider breakdown. Cancelled reset and verified the attachment ceiling. Confirmed reset on an isolated host and checked navigation, favorites, unknown keys and project survival. Two X11 windows received continuous updates for 1.5 s per phase. The active, throttled, unrestricted and refocused windows drew 89, 16, 89 and 90 frames respectively.
+
+**Limits** · Debian 13. Reset can disconnect remote hosts when listener settings change. The prompt warns about this. Frame counts describe X11 only.
+
+Implementation · [Settings.cs](../../../src/Tcode/Settings.cs) · [SettingsDiskUsage.cs](../../../src/Tcode/SettingsDiskUsage.cs) · [DesktopFrames.cs](../../../src/Tcode/DesktopFrames.cs) · [DevicePreferences.cs](../../../src/Tcode/DevicePreferences.cs) · [HostSettings.cs](../../../src/Host/Preferences/HostSettings.cs) · [PreferencesModule.cs](../../../src/Host/Preferences/PreferencesModule.cs) · [HistoryMigration.cs](../../../src/Host/Storage/HistoryMigration.cs)
+
+Checks · [DiskUsageTests.cs](../../../tests/Host/Preferences/DiskUsageTests.cs) · [ResetSettingsTests.cs](../../../tests/Host/Preferences/ResetSettingsTests.cs) · [ProfileStoreTests.cs](../../../tests/Host/Storage/ProfileStoreTests.cs) · [DesktopFramesTests.cs](../../../tests/UI/DesktopFramesTests.cs)
+
+### U49
+
+**Live exercise** · Usage cards refresh supported enabled profiles, display host-relative freshness and distinguish no profiles. Application update opens the release URL for the announced version.
+
+Used two Claude Code homes on a paired Linux machine. Disabled West and kept East visible. Disabled East, checked the empty page, enabled East and refreshed. Kept the 27% and 40% windows through a failed refresh. Recovered and confirmed there was no West entry. Followed View release through Fuju's URI launcher and matched its address against GitHub's v0.5.8 release.
+
+**Limits** · Local account subprocess with controlled limits. The announced version came from an injected older installation and release snapshot. Fuju recorded the target without opening the operating system browser.
+
+Implementation · [SettingsProviders.cs](../../../src/Tcode/SettingsProviders.cs) · [ApplicationUpdates.cs](../../../src/Tcode/ApplicationUpdates.cs) · [ProfileUsage.cs](../../../src/Host/Providers/ProfileUsage.cs) · [CatalogRefresh.cs](../../../src/Host/Providers/CatalogRefresh.cs) · [ReleaseChecks.cs](../../../src/Host/Preferences/ReleaseChecks.cs)
+
+Checks · [ProfileCheckTests.cs](../../../tests/Host/Providers/ProfileCheckTests.cs) · [AccountUsageTests.cs](../../../tests/Host/Providers/AccountUsageTests.cs) · [ReleaseChecksTests.cs](../../../tests/Host/Preferences/ReleaseChecksTests.cs)

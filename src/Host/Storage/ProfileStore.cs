@@ -6,7 +6,7 @@ using ZstdSharp;
 
 namespace Tcode.Host;
 
-public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposable
+public sealed partial class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposable
 {
     private readonly FileStream ownership;
     private readonly SqliteConnection db;
@@ -81,6 +81,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
     {
         runtime.Persistence = this;
         runtime.StateChanged += Schedule;
+        runtime.Started += StartMigration;
     }
 
     private void Initialize(Action<JsonObject>? progress, CancellationToken cancel)
@@ -89,7 +90,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         using var schema = db.CreateCommand();
         schema.CommandText = "PRAGMA user_version;";
         int revision = Convert.ToInt32(schema.ExecuteScalar());
-        if (revision is not (0 or 1)) throw new InvalidDataException($"Unsupported managed profile version {revision}.");
+        if (revision is not (0 or 1 or 2)) throw new InvalidDataException($"Unsupported managed profile version {revision}.");
         schema.CommandText = """
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
@@ -102,9 +103,23 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
                 event BLOB NOT NULL,
                 PRIMARY KEY(id,position)
             ) WITHOUT ROWID;
-            PRAGMA user_version=1;
+            CREATE TABLE IF NOT EXISTS history_import(
+                id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                moved INTEGER NOT NULL CHECK(moved >= 0 AND moved <= total),
+                total INTEGER NOT NULL CHECK(total > 0),
+                fingerprint BLOB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS pending_import ON history_import(id) WHERE moved < total;
             """;
         schema.ExecuteNonQuery();
+        if (revision == 0)
+        {
+            schema.CommandText = "PRAGMA user_version=1";
+            schema.ExecuteNonQuery();
+        }
+        migration = ReadProgress();
+        if ((revision == 2) != (migration != null))
+            throw new InvalidDataException("Incomplete history migration metadata.");
         var reader = new LegacyReader(host, progress, cancel);
         schema.CommandText = "SELECT settings,extras FROM profile WHERE id=1";
         using (var row = schema.ExecuteReader())
@@ -117,16 +132,18 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         }
         if (settings == null)
         {
+            if (migration != null) throw new InvalidDataException("Missing profile during history migration.");
             reader.Load();
             NormalizeWorkspaces();
             reader.AssignProjects();
-            Commit(Capture(), cancel);
+            Commit(Capture(reader.Sources), cancel, reader.Sources);
+            migration = ReadProgress();
         }
         else
         {
             host.Settings = HostSettings.Load(JsonNode.Parse(settings)!.AsObject());
             host.Extras = JsonNode.Parse(globals!)!.AsObject();
-            LoadState(cancel);
+            LoadState(reader, cancel);
             NormalizeWorkspaces();
             reader.AssignProjects();
             reader.Repair();
@@ -147,7 +164,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         }
     }
 
-    private void LoadState(CancellationToken cancel)
+    private void LoadState(LegacyReader reader, CancellationToken cancel)
     {
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT id,body FROM projects ORDER BY rowid";
@@ -178,6 +195,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
                 previous.Add(id, new(session.Records, 0, 0, meta, extras));
             }
         }
+        if (migration != null) ResumeMigration(reader);
         cmd.CommandText = "SELECT id,position,event FROM history ORDER BY id,position";
         using var events = cmd.ExecuteReader();
         using var decoder = new Decompressor();
@@ -187,24 +205,26 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             string id = events.GetString(0);
             var records = host.Sessions[id].Records;
             long position = events.GetInt64(1);
-            if (position < records.Count || position - records.Count > 4096)
+            if (position < 0 || position - records.Count > 4096)
                 throw new InvalidDataException($"Invalid history position for {id} at {position}.");
             while (position > records.Count) records.Add(LegacyCodec.Unreadable($"Missing record {records.Count}"));
             var encoded = events.GetFieldValue<byte[]>(2);
+            JsonObject record;
             try
             {
                 var bytes = decoder.Unwrap(encoded, 512 * 1024 * 1024);
-                records.Add(LegacyCodec.ParseRecord(bytes));
+                record = LegacyCodec.ParseRecord(bytes);
             }
             catch (ZstdException error)
             {
-                var damaged = LegacyCodec.Unreadable(error.Message);
-                unreadable.Add(damaged, encoded);
-                records.Add(damaged);
+                record = LegacyCodec.Unreadable(error.Message);
+                unreadable.Add(record, encoded);
             }
+            if (position == records.Count) records.Add(record);
+            else records[(int)position] = record;
         }
         foreach (var (id, session) in host.Sessions)
-            previous[id] = previous[id] with { Count = session.Records.Count };
+            previous[id] = previous[id] with { Count = session.Records.Count, Revision = session.Records.Revision };
     }
 
     private void Schedule()
@@ -243,6 +263,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             var batch = Capture();
             if (batch.Changes)
                 await Task.Run(() => Commit(batch, cancel), cancel);
+            if (migration != null && batch.DiscardHistory) PublishMigration(ReadProgress());
             foreach (var change in batch.Sessions)
                 change.Header.Source.Compacted.RemoveRange(0, change.Compacted);
             persisted = batch.Version;
@@ -253,6 +274,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
     private sealed record Batch(long Version, string Settings, string Globals, Dictionary<string, string> Projects,
         string[] RemovedProjects, List<Delta> Sessions, string[] RemovedSessions, bool RootChanged)
     {
+        internal bool DiscardHistory => RemovedSessions.Length > 0 || Sessions.Any(item => item.Replace);
         internal bool Changes => RootChanged || Projects.Count > 0 || RemovedProjects.Length > 0
             || Sessions.Count > 0 || RemovedSessions.Length > 0;
     }
@@ -265,7 +287,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         session.Extras["pending_steers"] is not JsonObject { Count: > 0 } &&
         session.Extras["review_comments"] is not JsonArray { Count: > 0 };
 
-    private Batch Capture()
+    private Batch Capture(Dictionary<string, LegacyReader.Source>? sources = null)
     {
         var configuration = (JsonObject)host.Settings.DeepClone();
         if (configuration["source_control"] is JsonObject source) source.Remove("status");
@@ -292,6 +314,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             if (known && prior == current && log.Compacted.Count == 0) continue;
             bool replace = known && (prior.Source != log || prior.Revision != log.Revision || prior.Count > current.Count);
             int start = replace ? 0 : prior.Count;
+            if (sources != null && sources.TryGetValue(id, out var history)) start = history.Count;
             var events = new List<Row>(log.Count - start);
             foreach (int row in log.Compacted)
                 if (row < start) CaptureRow(row);
@@ -310,7 +333,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             sessions, removed.ToArray(), nextSettings != settings || nextGlobals != globals);
     }
 
-    private void Commit(Batch batch, CancellationToken cancel)
+    private void Commit(Batch batch, CancellationToken cancel, Dictionary<string, LegacyReader.Source>? sources = null)
     {
         using var transaction = db.BeginTransaction();
         using var cmd = db.CreateCommand();
@@ -329,7 +352,14 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
                 INSERT INTO sessions(id,meta,extras) VALUES ($a,$b,$c)
                 ON CONFLICT(id) DO UPDATE SET meta=excluded.meta, extras=excluded.extras
                 """, item.Id, item.Header.Meta, item.Header.Extras);
-            if (item.Replace) Run("DELETE FROM history WHERE id=$a", item.Id);
+            if (item.Replace)
+            {
+                Run("DELETE FROM history WHERE id=$a", item.Id);
+                Run("DELETE FROM history_import WHERE id=$a", item.Id);
+            }
+            if (sources != null && sources.TryGetValue(item.Id, out var source))
+                Run("INSERT INTO history_import(id,moved,total,fingerprint) VALUES ($a,0,$b,$c)",
+                    item.Id, source.Count, source.Fingerprint);
             foreach (var row in item.Events)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -338,6 +368,12 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
                     ON CONFLICT(id,position) DO UPDATE SET event=excluded.event
                     """, item.Id, row.Position, row.Encoded ? row.Bytes : compressor.Wrap(row.Bytes).ToArray());
             }
+        }
+        if (sources is { Count: > 0 }) SetMigrationVersion(cmd, true);
+        else if (migration != null && batch.DiscardHistory)
+        {
+            cmd.CommandText = "SELECT 1 FROM history_import WHERE moved < total LIMIT 1";
+            if (cmd.ExecuteScalar() == null) SetMigrationVersion(cmd, false);
         }
         cancel.ThrowIfCancellationRequested();
         transaction.Commit();
@@ -364,9 +400,11 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         if (closed) return;
         closed = true;
         host.StateChanged -= Schedule;
+        host.Started -= StartMigration;
         await finish.CancelAsync();
         try
         {
+            if (moving != null) await moving;
             if (background != null) await background;
             await FlushAsync();
         }
@@ -376,6 +414,7 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
             await ownership.DisposeAsync();
             finish.Dispose();
             writing.Dispose();
+            retrySpace.Dispose();
         }
     }
 }

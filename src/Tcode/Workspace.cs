@@ -110,6 +110,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 Column(For(() => SidebarEntries(sectioned: true), row => row.Key, row => SidebarItem(row, activate))).AlignItems(Align.Stretch)))
             .AlignItems(Align.Stretch);
     }
+#if TCODE_DESKTOP
+    private WindowFrames? frames;
+#endif
     private void Refresh() => Revision++;
     private void OpenConversation()
     {
@@ -124,6 +127,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     {
         window = AppWindow.Current;
         conversationScope = Fuju.Scope.CurrentScope;
+#if TCODE_DESKTOP
+        frames = WindowHost.Current?.GetExtension(WindowFrames.Slot);
+#endif
         focus = WindowHost.Current?.GetOrCreateExtension(FocusSlot, host => new WindowFocus(host.IsFocused));
         Effect.Start(AcknowledgeVisibleThread);
         if (DesignWindow.MobileLayout) Effect.Start(CompactAncestors);
@@ -285,6 +291,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 break;
             case "settings_snapshot":
             case "settings_replaced":
+#if TCODE_DESKTOP
+                if (IsLocalHost && frames != null) frames.Throttle = !ToolBool(Settings, "inactive_frame_throttle_disabled");
+#endif
                 defaultDiffWrap.Value = ToolBool(Settings, "word_wrap_diffs");
                 ProjectSectionsRevision++;
                 AdoptDevicePreferences();

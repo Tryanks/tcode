@@ -554,11 +554,11 @@ Checks · [ProfileStoreTests.cs](../../../tests/Host/Storage/ProfileStoreTests.c
 
 **Live exercise** · Released database formats include old event positions and current keyed rows. The event codec references SHA-256 blobs and decodes Zstandard rows with optional dictionaries. Background upgrades coexist with new writes.
 
-On Linux the released Rust host wrote v3 metadata, Zstandard events, an 8,960-byte image blob and a Japanese/Chinese draft. Imported real copies plus a mixed v1/v3 copy with a stale overlapping row. Interrupted each upgrade, appended a turn on first open, compared eight exported rows across restart and verified the database and image hashes.
+On Linux the released host wrote v3 metadata, Zstandard events, an 8,960-byte image and a Japanese/Chinese draft. Imported real copies plus a mixed v1/v3 copy with a stale overlapping row. With 665 MB free, saw 5 rows waiting and appended a complete turn. Compared all 16,143 JSONL bytes including 8 events and the image before and after restart, after resuming on a larger volume, and on a final restart without the old database. Source database and image hashes were unchanged.
 
-**Limits** · Import finishes before accepting new writes. Missing blobs can be restored later.
+**Limits** · Startup reads legacy events before the background copy begins. Originals are needed until the copy finishes. Missing images can be restored later.
 
-Implementation · [LegacyReader.cs](../../../src/Host/Storage/LegacyReader.cs) · [LegacyCodec.cs](../../../src/Host/Storage/LegacyCodec.cs) · [ProfileStore.cs](../../../src/Host/Storage/ProfileStore.cs) · [ThreadExport.cs](../../../src/Host/History/ThreadExport.cs)
+Implementation · [LegacyReader.cs](../../../src/Host/Storage/LegacyReader.cs) · [LegacyCodec.cs](../../../src/Host/Storage/LegacyCodec.cs) · [ProfileStore.cs](../../../src/Host/Storage/ProfileStore.cs) · [HistoryMigration.cs](../../../src/Host/Storage/HistoryMigration.cs) · [ThreadExport.cs](../../../src/Host/History/ThreadExport.cs)
 
 Checks · [ProfileStoreTests.cs](../../../tests/Host/Storage/ProfileStoreTests.cs)
 

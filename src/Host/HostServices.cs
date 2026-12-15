@@ -15,6 +15,8 @@ public interface IOriginalSource
 
 public interface IHostPersistence
 {
+    JsonObject? StorageMigration { get; }
+    void RecheckSpace();
     Task FlushAsync(CancellationToken cancel);
 }
 

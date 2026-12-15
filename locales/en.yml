@@ -590,7 +590,8 @@ settings:
   back: "Back"
   restore: "Restore defaults"
   restore_title: "Restore default settings?"
-  restore_description: "Reset every setting of this machine to its default, plus this device's language, theme, device name and attachment limit. Harness settings and accounts, installed ACP Harnesses, favorite models and the sidebar layout are kept; projects and threads are not affected."
+  restore_description: "Reset every setting of this machine to its default, plus this device's language, theme, device name, attachment limit and notification preferences. Harness settings and accounts, installed ACP Harnesses, favorite models and the sidebar layout are kept. Projects and threads are not affected."
+  restore_remote: "This also resets remote access. The connection to this machine may close."
   reset_item: "Restore default"
   reset_all: "Restore all defaults"
   cancel: "Cancel"
@@ -660,7 +661,7 @@ settings:
     rest: "Everything else"
   inactive_frame_throttle:
     title: "Background frame throttle"
-    description: "Lower the frame rate while the window is unfocused to save energy. Takes effect after restart."
+    description: "Reduce power use by drawing fewer frames when the desktop window loses focus."
   background_commands_on_steer:
     title: "Move running commands to the background when steering"
     description: "When you steer while the turn is waiting on a command, move that command to the background so the steer reaches the model sooner. Applies where the harness can move a command to the background."
@@ -1507,7 +1508,7 @@ usage:
   refresh: "Refresh usage"
   checking: "Checking…"
   no_data: "No usage data yet"
-  no_profiles: "Enable Claude Code or Codex to see account usage."
+  no_profiles: "Enable a Claude Code, Codex or Antigravity account to see usage."
   unavailable: "Usage unavailable"
   resets_in: "Resets in %{duration}"
   resets_now: "Resets now"

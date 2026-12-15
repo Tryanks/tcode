@@ -2,7 +2,7 @@
 
 Tcode is a native GUI for terminal coding agents. A host owns the projects, agents, transcripts, settings, terminals and access policy. Windows and signed-in browsers are views of that host. The desktop starts its host in a separate process using the same Tcode executable.
 
-**This branch is under active review in [#1250](https://github.com/Tryanks/tcode/pull/1250).** The [audit](docs/fuju/audit.md), [feature inventory](docs/fuju/feature-map.md) and [verification record](docs/fuju/verification/README.md) track the migration from v0.5.8. The [screenshot gallery](docs/fuju-comparison/README.md) contains 409 before-and-after pairs and 173 additional Fuju captures. Back up your profile before testing a development build.
+**This branch is under active review in [#1250](https://github.com/Tryanks/tcode/pull/1250).** The [audit](docs/fuju/audit.md), [feature inventory](docs/fuju/feature-map.md) and [verification record](docs/fuju/verification/README.md) track the migration from v0.5.8. The [screenshot gallery](docs/fuju-comparison/README.md) contains 409 before-and-after pairs and 189 additional Fuju captures. Back up your profile before testing a development build.
 
 ## Run from source
 
@@ -64,6 +64,8 @@ For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).
 ## Existing profiles
 
 The default profile is `~/.tcode`. Use `--data-dir` or `TCODE_DATA_DIR` for a separate profile. Close the previous host before switching versions. To try an upgrade, copy the **whole** profile, including attachments, before opening the copy. First launch reads the previous database or file index, compressed history, settings and device data. The earlier Fuju development build's `library.json` and adjacent images are also recognized. Managed project state and history are recorded in `managed/profile.sqlite3`. The old host does not read new changes made there.
+
+For a legacy SQLite profile, keep `tcode.db`, any `tcode.db.v1` and the `blobs` directory with the profile. After reading the original history the host accepts new messages while it copies older rows in the background. Settings → Advanced → Maintenance shows progress. The copy pauses to leave 2 GiB free. Free some space and select **Measure again** to retry, or wait up to 15 minutes. You can close Tcode and reopen the same profile. While the copy is pending, keep the original database intact and use the current build. Tcode checks the source of every unfinished thread before combining it with later messages.
 
 When the default directory is empty, Tcode looks for an earlier platform data directory named `tcode`. It locks both profiles and copies the files, leaving the originals in place. Start the app once before pairing or changing the browser password. If interrupted, restart with the same directories. Tcode verifies files already transferred and stops on conflicting changes. Abandoned staging files are kept under `managed/interrupted-*`. Use `TCODE_DATA_DIR` to select an existing managed profile directly.
 

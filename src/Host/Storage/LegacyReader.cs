@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -215,13 +217,13 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         }
     }
 
-    private void LoadDatabase()
+    internal sealed record Source(int Count, byte[] Fingerprint);
+
+    internal Dictionary<string, Source> Sources { get; } = new(StringComparer.Ordinal);
+
+    private void LoadIndex(SqliteConnection db, int version)
     {
-        using var db = ReadDatabase(Path.Combine(Root, "tcode.db"));
         using var command = db.CreateCommand();
-        command.CommandText = "PRAGMA user_version";
-        var version = Convert.ToInt32(command.ExecuteScalar());
-        if (version is not (1 or 3)) throw new InvalidDataException($"Unsupported Tcode database schema {version}.");
         foreach (var table in new[] { "projects", "sessions" })
         {
             command.CommandText = table == "projects" ? "SELECT body FROM projects" : "SELECT body FROM sessions";
@@ -234,19 +236,7 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
             }
         }
         LoadTransfers(db);
-        if (version == 1)
-        {
-            command.CommandText = "SELECT session_id, line FROM events ORDER BY session_id, position";
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                cancel.ThrowIfCancellationRequested();
-                FindOrRecover(reader.GetString(0)).Records.Add(LegacyCodec.ParseRecord(reader.GetFieldValue<byte[]>(1)));
-            }
-            return;
-        }
-
-        using var codec = Dictionaries(db);
+        if (version == 1) return;
         command.CommandText = "SELECT path FROM kept_worktrees";
         using (var kept = command.ExecuteReader())
         {
@@ -254,13 +244,61 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
             while (kept.Read()) paths.Add(kept.GetString(0));
             host.Extras["kept_worktrees"] = paths;
         }
+    }
 
+    internal void Resume(IReadOnlyDictionary<string, Source> pending)
+    {
+        if (pending.Count == 0) return;
+        LoadDatabase(pending);
+        foreach (var (id, expected) in pending)
+            if (!Sources.TryGetValue(id, out var actual) || expected.Count != actual.Count ||
+                !expected.Fingerprint.AsSpan().SequenceEqual(actual.Fingerprint))
+                throw new InvalidDataException($"The source history for {id} changed during migration. Restore the original Tcode database before reopening this profile.");
+    }
+
+    private void LoadDatabase(IReadOnlyDictionary<string, Source>? pending = null)
+    {
+        using var db = ReadDatabase(Path.Combine(Root, "tcode.db"));
+        using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA user_version";
+        var version = Convert.ToInt32(command.ExecuteScalar());
+        if (version is not (1 or 3)) throw new InvalidDataException($"Unsupported Tcode database schema {version}.");
+        if (pending == null) LoadIndex(db, version);
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        if (version == 1)
+        {
+            command.CommandText = "SELECT session_id, line FROM events ORDER BY session_id, position";
+            using var reader = command.ExecuteReader();
+            SessionState? current = null;
+            while (reader.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                var id = reader.GetString(0);
+                if (pending != null && !pending.ContainsKey(id)) continue;
+                if (current?.Id != id)
+                {
+                    if (current != null) RecordSource(current);
+                    current = FindOrRecover(id);
+                }
+                var line = reader.GetFieldValue<byte[]>(1);
+                Hash(current.Records.Count, line);
+                current.Records.Add(LegacyCodec.ParseRecord(line));
+            }
+            if (current != null) RecordSource(current);
+            return;
+        }
+
+        using var codec = Dictionaries(db);
         var threads = new List<(long Key, string Id, string? OldId, long Start, long End)>();
         command.CommandText = "SELECT key,id,old_id,moved,old_end FROM threads ORDER BY key";
         using (var index = command.ExecuteReader())
             while (index.Read())
-                threads.Add((index.GetInt64(0), index.GetString(1), index.IsDBNull(2) ? null : index.GetString(2),
+            {
+                var id = index.GetString(1);
+                if (pending != null && !pending.ContainsKey(id)) continue;
+                threads.Add((index.GetInt64(0), id, index.IsDBNull(2) ? null : index.GetString(2),
                     index.GetInt64(3), index.GetInt64(4)));
+            }
 
         using var earlier = threads.Any(t => t.OldId != null && t.End > t.Start)
             ? ReadDatabase(Path.Combine(Root, "tcode.db.v1")) : null;
@@ -283,7 +321,10 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
                 while (previous.Read())
                 {
                     cancel.ThrowIfCancellationRequested();
-                    restored.Add(previous.GetInt64(0), LegacyCodec.ParseRecord(previous.GetFieldValue<byte[]>(1)));
+                    var position = previous.GetInt64(0);
+                    var line = previous.GetFieldValue<byte[]>(1);
+                    Hash(position, line);
+                    restored.Add(position, LegacyCodec.ParseRecord(line));
                 }
             }
             command.Parameters.Clear();
@@ -296,10 +337,28 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
             {
                 cancel.ThrowIfCancellationRequested();
                 var position = rows.GetInt64(0) - first;
-                restored[position] = codec.Restore(rows.GetFieldValue<byte[]>(1));
+                var line = rows.GetFieldValue<byte[]>(1);
+                Hash(position, line);
+                restored[position] = codec.Restore(line);
             }
             session.Records.AddRange(restored.Values);
+            RecordSource(session);
             Report("importing", ++done, threads.Count);
+        }
+
+        void Hash(long position, byte[] line)
+        {
+            Span<byte> header = stackalloc byte[12];
+            BinaryPrimitives.WriteInt64LittleEndian(header, position);
+            BinaryPrimitives.WriteInt32LittleEndian(header[8..], line.Length);
+            digest.AppendData(header);
+            digest.AppendData(line);
+        }
+
+        void RecordSource(SessionState session)
+        {
+            if (session.Records.Count > 0)
+                Sources.Add(session.Id, new(session.Records.Count, digest.GetHashAndReset()));
         }
     }
 

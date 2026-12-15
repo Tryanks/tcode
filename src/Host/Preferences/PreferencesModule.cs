@@ -31,7 +31,7 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
         host.Topic("scope", Scope);
         host.Topic("settings", call => Wire.Tag("settings_snapshot", HostSettings.ForPeer(host.Settings, call.Peer)));
         host.Topic("runtime_events", static _ => (JsonObject?)null);
-        host.Topic("storage_migration", _ => Wire.Tag("storage_migration_replaced", null));
+        host.Topic("storage_migration", _ => Wire.Tag("storage_migration_replaced", host.Persistence?.StorageMigration));
         host.Topic("disk_usage", DiskUsage);
     }
 
@@ -106,7 +106,7 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
     private JsonObject Reset(HostCall call)
     {
         Full(call);
-        host.Settings = HostSettings.Load(null);
+        host.Settings = HostSettings.Reset(host.Settings);
         host.NotifySettingsChanged();
         host.Notify("effect", Wire.Tag("apply_locale", new JsonObject { ["language"] = null }));
         return Wire.Unit();
@@ -176,6 +176,7 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
     private void BeginMeasure(HostCall call)
     {
         Full(call);
+        host.Persistence?.RecheckSpace();
         if (measuring is { IsCompleted: false }) return;
         var accounts = new List<UsageDirectory>();
         if (host.Providers is IProviderCatalog providers)

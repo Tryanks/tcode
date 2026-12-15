@@ -269,10 +269,9 @@ public sealed partial class Workspace
         SettingGroup("settings.performance_section", SettingSwitch("settings.inactive_frame_throttle.title", "inactive_frame_throttle_disabled", "inactive_frame_throttle_disabled", inverse: true)),
         SettingGroup("settings.reset_section", SettingRow("settings.reset_all",
         AlertButton(L("settings.restore"), () => _ = ConfirmSetting(L("settings.restore_title"),
-            L("settings.restore_description"), "settings.restore", () =>
+            L("settings.restore_description") + (IsLocalHost ? "" : "\n\n" + L("settings.restore_remote")), "settings.restore", () =>
             {
-                foreach (var key in new[] { "appearance", "language", "device_name", "remote_attachment_limit_mib", "system_notifications" })
-                    DevicePreferences.Save(null, key);
+                DevicePreferences.RestoreDefaults();
                 Command("reset_settings");
             }, danger: true), danger: true, outline: true)))
     ).AlignItems(Align.Stretch).Gap(24);

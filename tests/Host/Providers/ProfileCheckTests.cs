@@ -71,12 +71,21 @@ public sealed class ProfileCheckTests
             Assert.AreEqual("Opus", usage.Rows("windows").Last().Text("scope"));
             Assert.AreEqual(new DateTimeOffset(2027, 5, 20, 13, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
                 usage.Rows("windows").First().Number("resets_at"));
+            await Command("refresh_provider_usage");
+            await Until(s => s["provider_usage"]?["claude"] != null && s["usage_checking"] is JsonArray { Count: 0 });
+            await host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings", new()
+            {
+                ["profile_id"] = "claude",
+                ["patch"] = new JsonObject { ["kind"] = "set_enabled", ["value"] = new JsonObject { ["enabled"] = false } }
+            }, cancel);
             await File.WriteAllTextAsync(Path.Combine(east, "offline"), "", cancel);
             await Command("refresh_provider_usage");
             var stale = (await Until(s => s.Object("provider_usage").Object("east").Text("error") != null))
                 .Object("provider_usage").Object("east")!;
             Assert.IsTrue(JsonNode.DeepEquals(usage["windows"], stale["windows"]));
             Assert.AreEqual(usage.Number("fetched_at"), stale.Number("fetched_at"));
+            var refreshed = await Until(s => s["usage_checking"] is JsonArray { Count: 0 });
+            Assert.IsNull(refreshed["provider_usage"]?["claude"]);
             await Command("logout_provider");
             await Until(s => East(s).Object("auth").Text("status") == "Unauthenticated");
             var after = await Read(new HostPeer("tablet", DeviceId: "tablet"));

@@ -336,8 +336,8 @@ public sealed partial class Workspace
         {
             string kind = (string)harness["provider"]!;
             var builtin = Settings?["providers"]?[ProviderKey(kind)];
-            if ((bool?)builtin?["enabled"] == false) continue;
-            if (SupportsUsage(kind, harness["endpoint"], builtin, builtin)) profiles[BuiltinProfile(kind)] = kind;
+            if ((bool?)builtin?["enabled"] != false && SupportsUsage(kind, harness["endpoint"], builtin, builtin))
+                profiles[BuiltinProfile(kind)] = kind;
             foreach (var profile in Fields(Settings?["profiles"]).Where(p => (string?)p.Value?["kind"] == kind && (bool?)p.Value?["enabled"] != false))
                 if (SupportsUsage(kind, harness["endpoint"], builtin, profile.Value)) profiles[profile.Key] = kind;
         }
@@ -347,7 +347,7 @@ public sealed partial class Workspace
         if (updated != 0) heading.Add(SettingsDetailText(L("usage.updated").Replace("%{when}", TimeLabel(updated))));
         var checking = Entries(Providers?["usage_checking"]).Select(it => it.ToString()).ToHashSet();
         heading.Add(Design.IconButton("rotate-ccw", L("usage.refresh"), () => Command("refresh_provider_usage"), 12, 20)
-            .Enabled(() => checking.Count == 0));
+            .Enabled(() => profiles.Count > 0 && !profiles.Keys.Any(checking.Contains)));
         var cards = new List<Node> { heading };
         if (profiles.Count == 0)
             cards.Add(SettingsCard(SettingsDetailText(L("usage.no_profiles")).Padding(12, 10)));

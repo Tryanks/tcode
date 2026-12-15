@@ -4,6 +4,28 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Per-account usage and app releases
+
+Two local Claude Code test accounts provide controlled limits. Disabling one leaves the other visible. When refresh fails, the last limits remain on screen.
+
+| Light | Dark |
+| --- | --- |
+| [![Both Claude Code accounts, light](additional/RailUsage-checked-light.png)](additional/RailUsage-checked-light.png) | [![Both Claude Code accounts, dark](additional/RailUsage-checked-dark.png)](additional/RailUsage-checked-dark.png) |
+| [![Remaining enabled profile, light](additional/RailUsage-one-light.png)](additional/RailUsage-one-light.png) | [![Remaining enabled profile, dark](additional/RailUsage-one-dark.png)](additional/RailUsage-one-dark.png) |
+| [![No account with usage enabled, light](additional/RailUsage-off-light.png)](additional/RailUsage-off-light.png) | [![No account with usage enabled, dark](additional/RailUsage-off-dark.png)](additional/RailUsage-off-dark.png) |
+| [![Offline refresh with last limits preserved, light](additional/RailUsage-offline-light.png)](additional/RailUsage-offline-light.png) | [![Offline refresh with last limits preserved, dark](additional/RailUsage-offline-dark.png)](additional/RailUsage-offline-dark.png) |
+| [![Release link for v0.5.8, light](additional/RailUsage-release-light.png)](additional/RailUsage-release-light.png) | [![Release link for v0.5.8, dark](additional/RailUsage-release-dark.png)](additional/RailUsage-release-dark.png) |
+
+## Storage, disk use and resetting preferences
+
+A previous release wrote the conversation database. The new host kept it readable while waiting for space. The second measurement includes an additional 512 KiB of attachments.
+
+| Light | Dark |
+| --- | --- |
+| [![Maintenance with migration paused for free space, light](additional/RailMaintenance-waiting-light.png)](additional/RailMaintenance-waiting-light.png) | [![Maintenance with migration paused for free space, dark](additional/RailMaintenance-waiting-dark.png)](additional/RailMaintenance-waiting-dark.png) |
+| [![Category totals after adding attachments, light](additional/RailMaintenance-measured-light.png)](additional/RailMaintenance-measured-light.png) | [![Category totals after adding attachments, dark](additional/RailMaintenance-measured-dark.png)](additional/RailMaintenance-measured-dark.png) |
+| [![Restoring defaults on a remote machine, light](additional/RailMaintenance-restore-light.png)](additional/RailMaintenance-restore-light.png) | [![Restoring defaults on a remote machine, dark](additional/RailMaintenance-restore-dark.png)](additional/RailMaintenance-restore-dark.png) |
+
 ## Device preferences, machine settings and localization
 
 The first profile owns two machines and can read a shared workspace. The final three pairs show how an unavailable pull request appears on a private Gitea server.

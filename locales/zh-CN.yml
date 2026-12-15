@@ -590,7 +590,8 @@ settings:
   back: "返回"
   restore: "恢复默认设置"
   restore_title: "恢复默认设置？"
-  restore_description: "将此主机的所有设置恢复为默认值，本设备的语言、主题、设备名称和附件上限也一并恢复。各 Harness 的设置与账号、已安装的 ACP Harness、收藏的模型和侧边栏布局会保留，项目和线程不受影响。"
+  restore_description: "将此主机的所有设置恢复为默认值，本设备的语言、主题、设备名称、附件上限和通知偏好也一并恢复。各 Harness 的设置与账号、已安装的 ACP Harness、收藏的模型和侧边栏布局会保留，项目和线程不受影响。"
+  restore_remote: "远程访问设置也会重置，当前主机的连接可能会断开。"
   reset_item: "恢复默认"
   reset_all: "恢复全部默认设置"
   cancel: "取消"
@@ -660,7 +661,7 @@ settings:
     rest: "其余"
   inactive_frame_throttle:
     title: "后台帧率限制"
-    description: "窗口失焦时降低刷新率以节省能耗。重启后生效。"
+    description: "桌面窗口失焦时降低刷新率以节省能耗。"
   background_commands_on_steer:
     title: "引导时把运行中的命令转入后台"
     description: "发送引导消息时，如果本轮正在等一条命令跑完，自动把它转入后台，让引导消息尽快送达。仅在 Harness 能把命令转入后台时生效。"
@@ -1500,7 +1501,7 @@ usage:
   refresh: "刷新用量"
   checking: "检查中…"
   no_data: "暂无用量数据"
-  no_profiles: "启用 Claude Code 或 Codex 后可查看账号用量。"
+  no_profiles: "启用 Claude Code、Codex 或 Antigravity 账号后可查看用量。"
   unavailable: "用量不可用"
   resets_in: "%{duration}后重置"
   resets_now: "即将重置"

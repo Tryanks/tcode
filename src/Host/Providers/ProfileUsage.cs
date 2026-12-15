@@ -10,6 +10,12 @@ public sealed partial class ProviderModule
 
     private void RegisterUsage()
     {
+        profiles.Published += () =>
+        {
+            if (readingUsage.Count == 0 && usage.Count == 0) return;
+            foreach (var profile in profiles.All())
+                if (!profile.Enabled && profile.Kind != "acp") CancelUsage(profile.Id);
+        };
         host.Command("refresh_provider_usage", call =>
         {
             CheckUsage();
@@ -19,7 +25,7 @@ public sealed partial class ProviderModule
 
     private void CheckUsage()
     {
-        foreach (var account in profiles.All().Where(profile => profile.AccountAvailable)) BeginUsage(account);
+        foreach (var account in profiles.All()) BeginUsage(account);
         Publish();
     }
 
@@ -31,7 +37,7 @@ public sealed partial class ProviderModule
 
     private void BeginUsage(HarnessProfile profile, bool staleOnly = false, string? sessionId = null)
     {
-        if (stopping || host.Stopping.IsCancellationRequested || !profile.AccountAvailable ||
+        if (stopping || host.Stopping.IsCancellationRequested || !profile.Enabled || !profile.AccountAvailable ||
             readingUsage.ContainsKey(profile.Id) || !profiles.Current(profile) ||
             profile.Builtin && profile.Kind == "codex" && modelLoading.Flag(profile.Kind) ||
             snapshots.Object(profile.Id) is { } row && !row.Flag("installed") && !row.Flag("checking") ||
@@ -85,7 +91,7 @@ public sealed partial class ProviderModule
 
     private void SaveUsage(HarnessProfile profile, JsonObject next)
     {
-        if (host.Stopping.IsCancellationRequested || !profiles.Current(profile)) return;
+        if (host.Stopping.IsCancellationRequested || !profiles.Current(profile) || !profiles.Resolve(profile.Id).Enabled) return;
         usage[profile.Id] = AccountUsage.Combine(next, usage.Object(profile.Id));
         Publish();
     }

@@ -92,6 +92,31 @@ internal static partial class DevicePreferences
     internal static void Save(JsonNode? value, params string[] path)
     {
         if (path.Length == 0) throw new ArgumentException("A preference path is required.", nameof(path));
+        Update(root =>
+        {
+            if (JsonNode.DeepEquals(Find(root, path), value)) return false;
+            var node = root;
+            foreach (var key in path.SkipLast(1))
+            {
+                if (node[key] == null) node[key] = new JsonObject();
+                node = node[key] as JsonObject ?? throw new InvalidDataException($"Invalid stored preference {key}.");
+            }
+            if (value == null) node.Remove(path[^1]);
+            else node[path[^1]] = value.DeepClone();
+            return true;
+        });
+    }
+
+    internal static void RestoreDefaults() => Update(root =>
+    {
+        bool changed = false;
+        foreach (var key in new[] { "appearance", "language", "device_name", "remote_attachment_limit_mib", "system_notifications" })
+            changed |= root.Remove(key);
+        return changed;
+    });
+
+    private static void Update(Func<JsonObject, bool> edit)
+    {
         lock (Gate)
         {
             try
@@ -100,15 +125,7 @@ internal static partial class DevicePreferences
                 using var guard = AcquireLock();
 #endif
                 var root = Load(force: true);
-                if (JsonNode.DeepEquals(Find(root, path), value)) return;
-                var node = root;
-                foreach (var key in path.SkipLast(1))
-                {
-                    if (node[key] == null) node[key] = new JsonObject();
-                    node = node[key] as JsonObject ?? throw new InvalidDataException($"Invalid stored preference {key}.");
-                }
-                if (value == null) node.Remove(path[^1]);
-                else node[path[^1]] = value.DeepClone();
+                if (!edit(root)) return;
 #if TCODE_BROWSER
                 BrowserStorage.Set("tcode.preferences", root.ToJsonString());
 #else
