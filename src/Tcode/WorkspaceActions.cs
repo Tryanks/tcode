@@ -25,11 +25,11 @@ public sealed partial class Workspace
         return await Dialog.Show(L("quit.title"), message, L("quit.confirm"), close: L("settings.cancel")) == ContentDialogResult.Primary;
     }
 
-    internal async Task ShutDownForQuit()
+    internal Task ShutDownForQuit()
     {
         var current = ownedConnection;
         ownedConnection = null;
-        if (current != null) await current.DisposeAsync().ConfigureAwait(false);
+        return ownedDelivery.FinishAsync(current);
     }
 
     private async Task ExportThread(string id, string format)
@@ -45,8 +45,6 @@ public sealed partial class Workspace
 
         try
         {
-            // The originating thread menu closes immediately. Bring the result back
-            // to the workspace even if its transient row has already unmounted.
             var result = await current.RequestAsync("query", "render_thread_export",
                 new JsonObject { ["session_id"] = id, ["format"] = format }, Unmounted).ConfigureAwait(false);
             if ((string?)result?["type"] == "thread_export" && result["content"] is JsonObject artifact)
@@ -98,7 +96,6 @@ public sealed partial class Workspace
                 string? directory = OperatingSystem.IsBrowser() ? null : IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
                 var options = new SaveFileOptions { SuggestedName = name, Owner = window,
                     StartIn = directory != null && Directory.Exists(directory) ? FolderItem.FromPath(directory) : null };
-                // Let the modal restore focus before the OS takes ownership of its save dialog.
                 close(true);
                 try
                 {

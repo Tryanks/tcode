@@ -219,6 +219,7 @@ internal sealed partial class Connection : IAsyncDisposable
             try { await CloseAsync().ConfigureAwait(false); }
             finally { startup.Release(); }
             if (pump != null) await pump.ConfigureAwait(false);
+            if (ownsDelivery) await delivery.FinishAsync().ConfigureAwait(false);
             stopped.TrySetResult();
         }
         catch (Exception error)

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
 
@@ -82,6 +83,40 @@ public sealed class StartupNavigationTests
             else WaitForTitle(app, title!);
             Assert.AreEqual(folder == "new" ? 3 : 2, ProfileReadback.ProjectCount(profile));
         });
+    }
+
+    [TestMethod]
+    public async Task QuitWaitsForTheOfflineEditToReachDiskWithoutWaitingForAHost()
+    {
+        var profile = Directory.CreateTempSubdirectory("tcode-quit-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", profile.FullName);
+            var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("local")));
+            var file = Path.Combine(profile.CreateSubdirectory("outbox").FullName, key + ".json");
+            var delivery = new Connection.Delivery();
+            Task<JsonNode?> reply;
+            Task quit;
+            using (File.Open(file + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                reply = delivery.Send("local", "rename_session", new JsonObject
+                {
+                    ["session_id"] = "a", ["title"] = "Last edit"
+                }, CancellationToken.None);
+                quit = delivery.FinishAsync();
+                Assert.IsFalse(quit.IsCompleted);
+            }
+            await quit;
+            var entries = JsonNode.Parse(File.ReadAllText(file))!.AsArray();
+            Assert.AreEqual("Last edit", (string?)entries.Single()?["command"]?["content"]?["title"]);
+            await Assert.ThrowsAsync<OperationCanceledException>(() => reply);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            profile.Delete(recursive: true);
+        }
     }
 
     [TestMethod]

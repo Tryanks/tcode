@@ -11,6 +11,8 @@ internal sealed partial class Connection
 
         private readonly SemaphoreSlim gate = new(1, 1);
         private readonly ConcurrentDictionary<string, Awaiting> waiting = new();
+        private readonly List<Task> replays = [];
+        private bool stopped;
         private Connection? active;
         private Action<string>? onError;
 
@@ -30,12 +32,11 @@ internal sealed partial class Connection
                     commands.Add(key, command);
                 }
                 PendingSession = LastSession(commands.Values);
-                // Another tab can acknowledge a command while this tab is reconnecting. Reuse
-                // its delivery key to recover the typed response for the caller still waiting here.
                 foreach (var request in waiting) commands.TryAdd(request.Key, request.Value.Command);
                 active = connection;
+                stopped = false;
                 onError = report;
-                foreach (var (key, command) in commands) _ = Replay(connection, key, command, report);
+                foreach (var (key, command) in commands) Replay(connection, key, command);
             }
             finally { gate.Release(); }
         }
@@ -59,6 +60,7 @@ internal sealed partial class Connection
             await gate.WaitAsync(cancel).ConfigureAwait(false);
             try
             {
+                if (stopped) return null;
                 var connection = active is { Closed: false } live ? live : null;
                 if (connection == null && active is { CanRetry: false })
                     throw new IOException("Pair with this machine again before sending a command.");
@@ -87,7 +89,7 @@ internal sealed partial class Connection
                 {
                     var result = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
                     waiting[key] = new(command, result);
-                    if (connection != null) _ = Replay(connection, key, command, onError);
+                    if (connection != null) Replay(connection, key, command);
                     response = result.Task;
                 }
             }
@@ -101,7 +103,35 @@ internal sealed partial class Connection
             foreach (var request in waiting.Values) request.Result.TrySetException(error);
         }
 
-        private async Task Replay(Connection connection, string key, JsonObject command, Action<string>? report)
+        internal async Task FinishAsync(Connection? current = null)
+        {
+            try
+            {
+                if (current != null) await current.DisposeAsync().ConfigureAwait(false);
+            }
+            finally { await DrainAsync().ConfigureAwait(false); }
+        }
+
+        private async Task DrainAsync()
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                stopped = true;
+                await Task.WhenAll(replays).ConfigureAwait(false);
+                replays.Clear();
+                foreach (var request in waiting.Values) request.Result.TrySetCanceled();
+            }
+            finally { gate.Release(); }
+        }
+
+        private void Replay(Connection connection, string key, JsonObject command)
+        {
+            replays.RemoveAll(static task => task.IsCompleted);
+            replays.Add(ReplayAsync(connection, key, command, onError));
+        }
+
+        private async Task ReplayAsync(Connection connection, string key, JsonObject command, Action<string>? report)
         {
             try
             {
@@ -117,7 +147,6 @@ internal sealed partial class Connection
             catch (OperationCanceledException) when (connection.lifetime.IsCancellationRequested) { }
             catch (Exception error)
             {
-                // Keep persisted commands in the outbox across an interrupted write or reply.
                 report?.Invoke(error.Message);
                 if (!connection.CanRetry && waiting.TryGetValue(key, out var request))
                     request.Result.TrySetException(error);
