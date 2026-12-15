@@ -34,7 +34,20 @@ public sealed partial class Machines : Component
 
     private readonly string? initialInvitation;
 
-    public Machines()
+    private static string[] LaunchArguments()
+    {
+#if IOS
+        return Foundation.NSProcessInfo.ProcessInfo.Arguments;
+#elif ANDROID && DEBUG
+        return MobileDiagnostics.LaunchArguments();
+#else
+        return Environment.GetCommandLineArgs();
+#endif
+    }
+
+    public Machines() : this(LaunchArguments()) { }
+
+    internal Machines(string[] args)
     {
         foreach (var host in Replica.Items(DevicePreferences.Read("workspace", "hosts")))
             if ((string?)host["host_id"] is { } key)
@@ -45,13 +58,6 @@ public sealed partial class Machines : Component
             }
         foreach (var id in Replica.Items(DevicePreferences.Read("workspace", "left")))
             hiddenMembers.Add(id.ToString());
-#if IOS
-        var args = Foundation.NSProcessInfo.ProcessInfo.Arguments;
-#elif ANDROID && DEBUG
-        var args = MobileDiagnostics.LaunchArguments();
-#else
-        var args = Environment.GetCommandLineArgs();
-#endif
         string? Argument(string name) => Array.IndexOf(args, name) is var index && index >= 0 && index + 1 < args.Length
             ? args[index + 1] : null;
         Selected = Argument("--connect") ?? "";
@@ -98,10 +104,14 @@ public sealed partial class Machines : Component
                 ShowMachines();
             }), Unmounted);
         }
-        if (initialInvitation != null && !OperatingSystem.IsBrowser()) _ = Pair();
-        else if (!OperatingSystem.IsBrowser() && Reactive.Untracked(() => !Choosing && Selected.Length == 0) &&
-            (Mobile || DevicePreferences.Read("workspace") != null || DevicePreferences.LastHost != null))
-            _ = RestoreWorkspace();
+        if (!OperatingSystem.IsBrowser())
+        {
+            if (initialInvitation != null) _ = Pair();
+            else if (Reactive.Untracked(() => Selected.Length > 0)) _ = ReadMachines();
+            else if (Reactive.Untracked(() => !Choosing) &&
+                (Mobile || DevicePreferences.Read("workspace") != null || DevicePreferences.LastHost != null))
+                _ = RestoreWorkspace();
+        }
         bool GroupRail() => !Choosing && Group.Length > 0 &&
             (!workspaces.TryGetValue(Selected, out var active) || active.ShowsGroupSidebar);
         var clients = For(() => open, id => id, id => WorkspaceFor(id)
@@ -206,7 +216,6 @@ public sealed partial class Machines : Component
         }
         catch (Exception ex) { apply = () => Failure = ex.Message; }
 
-        // Opening Machines replaces the compact thread list that initiated this read.
         if (lifetime.IsCancellationRequested) return;
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -284,7 +293,6 @@ public sealed partial class Machines : Component
     private string HostName(string id)
     {
 #if TCODE_BROWSER
-        // The empty workspace key identifies the authenticated serving host on Web.
         if (id.Length == 0 && Connection.ServingHostName is { Length: > 0 } name) return name;
 #endif
         var host = LookupHost(id);

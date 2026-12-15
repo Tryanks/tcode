@@ -28,6 +28,25 @@ public sealed class MachineConnectionTests
     }
 
     [TestMethod]
+    public Task ConnectNamesTheRequestedHostBeforeTheMachinePickerOpens() => PairedHosts.Run((_, ids) =>
+    {
+        DevicePreferences.LastHost = ids[1];
+        var machines = new Machines(["Tcode", "--connect", ids[0]]);
+        var limit = TimeSpan.FromSeconds(30);
+        using var app = UITest.Mount(() => machines, new Size(1200, 800));
+        try
+        {
+            app.RunUntil(() => app.FindAll<Workspace>().Any(w => w.GroupThreads("Studio").Any()), limit);
+            Assert.AreEqual(ids[0], machines.Selected);
+            Assert.IsFalse(machines.Choosing);
+            var selected = app.FindAll<Workspace>().Single(w => w.GroupThreads("Studio").Any());
+            Assert.AreEqual("Studio", selected.HostLabel!());
+            Assert.IsFalse(app.FindAll<TextNode>().Any(n => n.Content == ids[0]));
+        }
+        finally { app.Await(machines.ConfirmQuit(), limit); }
+    });
+
+    [TestMethod]
     public Task AReplacementInvitationRestoresTheRevokedWorkspaceEvenWhenParked() => PairedHosts.Run((hosts, ids) =>
     {
         var limit = TimeSpan.FromSeconds(30);
