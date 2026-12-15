@@ -47,7 +47,7 @@ public sealed partial class Workspace
 
         protected override Node Build()
         {
-            menuAnchor = Spacer().MenuFlyout(() => menuActions).Width(0).Height(0);
+            menuAnchor = Spacer().MenuFlyout(() => menuActions).TabStop(false).Width(0).Height(0);
             Effect.Start(() =>
             {
                 string id = chat.SessionId;

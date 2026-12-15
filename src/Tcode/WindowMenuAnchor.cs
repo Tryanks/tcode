@@ -4,8 +4,6 @@ using static Fuju.UI;
 
 namespace Tcode;
 
-// A Web menu owns a separate frame host. Its native anchor must survive both a
-// responsive header rebuild and navigation replacing the whole chat pane.
 internal sealed class WindowMenuAnchor : Layout
 {
     private readonly Node anchor;
@@ -14,7 +12,7 @@ internal sealed class WindowMenuAnchor : Layout
 
     internal WindowMenuAnchor(Node content)
     {
-        anchor = Spacer().MenuFlyout(() => entries);
+        anchor = Spacer().MenuFlyout(() => entries).TabStop(false);
         AddChild(content);
         AddChild(anchor);
     }
@@ -35,8 +33,6 @@ internal sealed class WindowMenuAnchor : Layout
         });
     }
 
-    // MenuBehaviour invokes the selected entry before closing its surface. Close
-    // it during the input callback, then navigate from the main window's context.
     internal static Action Action(AppWindow window, Action action) =>
         OperatingSystem.IsBrowser() ? () =>
         {

@@ -1,5 +1,6 @@
 using Fuju;
 using Fuju.Accessibility;
+using Fuju.Input;
 using Fuju.Platform;
 using Fuju.Testing;
 
@@ -70,6 +71,17 @@ public sealed class PaneDropTests
         ui.Wait(() => ui.Title("North lake"));
         app.Click(app.FindByRole(SemanticRole.MenuItem, "Zoom pane"));
         ui.Wait(() => !ui.Has("pane-content-1") && ui.Title("North lake"));
+        app.FindByTestId("pane-menu-0").Focus();
+        var visited = new HashSet<Node>();
+        while (app.FocusedNode?.TestIdentifier is not ("conversation-timeline" or "message-input"))
+        {
+            app.Press(Key.Tab);
+            app.RunUntilIdle();
+            var target = app.FocusedNode;
+            Assert.IsNotNull(target);
+            Assert.IsTrue(visited.Add(target));
+            Assert.IsTrue(target.BoundsInWindow.Width > 0 && target.BoundsInWindow.Height > 0);
+        }
         DragTo(app, app.FindByTestId("thread-draft"), Target(), .5f, .5f, DragEffects.None);
         Assert.IsTrue(ui.Title("North lake"));
         app.Click(app.FindByTestId("pane-menu-0"));
