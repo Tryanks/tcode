@@ -64,6 +64,8 @@ The real CLI supplied the catalog. A small local marketplace supplied the test p
 | --- | --- |
 | [![Plugin install](additional/plugin-install.png)](additional/plugin-install.png) | [![Plugin installed](additional/plugin-installed.png)](additional/plugin-installed.png) |
 
+The [same install dialog at 376 × 844](additional/plugin-install-narrow.png) shows how the scope, command and account wrap in a narrow browser. Cancelling left the package uninstalled.
+
 | Tag confirmed disabled · 1200 × 844 | Tag enabled · 1200 × 844 |
 | --- | --- |
 | [![Tag confirmed disabled](additional/tag-confirmed-disabled.png)](additional/tag-confirmed-disabled.png) | [![Tag enabled](additional/tag-enabled.png)](additional/tag-enabled.png) |

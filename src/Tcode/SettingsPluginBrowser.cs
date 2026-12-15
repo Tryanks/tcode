@@ -219,6 +219,6 @@ public sealed partial class Workspace
                 }).Enabled(() => AvailableScopes().Contains(scope.Value) &&
                     CanInstallPlugin(selected.Value, scope.Value == "user" ? null : PluginProject)))).Justify(Justify.End).Gap(8));
             return body;
-        }));
+        }), wide: true);
     }
 }
