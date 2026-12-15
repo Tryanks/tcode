@@ -8,6 +8,85 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class ProfileCheckTests
 {
     [TestMethod]
+    public async Task SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut()
+    {
+        var root = Directory.CreateTempSubdirectory("tcode-accounts-");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        var cancel = timeout.Token;
+        try
+        {
+            await using var host = new HostRuntime(root.FullName);
+            string west = root.CreateSubdirectory("West").FullName;
+            string east = root.CreateSubdirectory("East").FullName;
+            var cli = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            foreach (var provider in ProviderCapabilities.Native)
+                host.Settings.Ensure("providers")[ProviderCapabilities.Key(provider)] =
+                    new JsonObject { ["binary_path"] = Path.Combine(root.FullName, "missing") };
+            host.Settings["provider_update_checks_disabled"] = true;
+            host.Settings.Ensure("providers")["claude"] = new JsonObject
+            {
+                ["home_path"] = west, ["binary_path"] = cli,
+                ["shared_env"] = new JsonArray(new JsonObject { ["name"] = "TCODE_FIXTURE_CLAUDE", ["value"] = "yes" })
+            };
+            host.Settings.Ensure("profiles")["east"] = new JsonObject { ["kind"] = "claude_code", ["home_path"] = east };
+            host.Register(new ProviderModule());
+            await host.StartAsync();
+
+            Task<JsonObject> Command(string method, string? code = null) => host.InvokeAsync(HostPeer.Local, "command",
+                method, new JsonObject { ["profile_id"] = "east", ["code"] = code }, cancel);
+            async Task<JsonObject> Read(HostPeer peer) =>
+                (await host.InvokeAsync(peer, "subscribe", "providers", new(), cancel)).Object("content")!;
+            static JsonObject? East(JsonObject state) => state.Object("provider_snapshots").Object("east");
+            async Task<JsonObject> Until(Func<JsonObject, bool> ready)
+            {
+                while (true)
+                {
+                    var state = await Read(HostPeer.Local);
+                    if (ready(state)) return state;
+                    await Task.Delay(30, cancel);
+                }
+            }
+            bool Awaiting(JsonObject state) => East(state).Object("login").Text("type") == "awaiting_code";
+            await Command("refresh_provider_status");
+            await Until(s => !s.Flag("providers_checking"));
+            await Command("start_provider_login");
+            var prompt = await Until(Awaiting);
+            Assert.AreEqual("https://login.example/rail", East(prompt).Object("login").Object("content").Text("url"));
+            await Command("cancel_provider_login");
+            var expired = await Assert.ThrowsAsync<ProtocolException>(() => Command("submit_provider_login_code", "coast"));
+            Assert.AreEqual("login_expired", expired.Code);
+
+            await Command("start_provider_login");
+            await Until(Awaiting);
+            await Command("submit_provider_login_code", "coast");
+            var signed = await Until(s => East(s).Object("auth").Text("status") == "Authenticated" &&
+                s.Object("provider_usage").Object("east").Rows("windows").Any());
+            Assert.AreEqual("Claude Team Subscription", East(signed).Object("auth").Text("label"));
+            Assert.AreEqual(OperatingSystem.IsMacOS() ? "SharedCredentials" : null, East(signed).Text("diagnostic"));
+            var second = await Read(new HostPeer("tablet", DeviceId: "tablet"));
+            Assert.AreEqual("coast@example.org", East(second).Object("auth").Text("email"));
+            Assert.AreEqual("Unauthenticated", second.Object("provider_snapshots").Object("claude").Object("auth").Text("status"));
+            Assert.IsEmpty((await Read(new HostPeer("viewer", ViewOnly: true))).Object("provider_usage")!);
+            var usage = signed.Object("provider_usage").Object("east")!;
+            Assert.AreEqual("Opus", usage.Rows("windows").Last().Text("scope"));
+            Assert.AreEqual(new DateTimeOffset(2027, 5, 20, 13, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
+                usage.Rows("windows").First().Number("resets_at"));
+            await File.WriteAllTextAsync(Path.Combine(east, "offline"), "", cancel);
+            await Command("refresh_provider_usage");
+            var stale = (await Until(s => s.Object("provider_usage").Object("east").Text("error") != null))
+                .Object("provider_usage").Object("east")!;
+            Assert.IsTrue(JsonNode.DeepEquals(usage["windows"], stale["windows"]));
+            Assert.AreEqual(usage.Number("fetched_at"), stale.Number("fetched_at"));
+            await Command("logout_provider");
+            await Until(s => East(s).Object("auth").Text("status") == "Unauthenticated");
+            var after = await Read(new HostPeer("tablet", DeviceId: "tablet"));
+            Assert.IsNull(East(after).Object("auth").Text("email"));
+            Assert.IsFalse(after.Object("provider_usage").Object("east").Rows("windows").Any());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public void ProviderLabelsExposeOnlyThePublicAccountSummary()
     {
         var status = AccountStatus.Claude(JsonNode.Parse("""

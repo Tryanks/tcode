@@ -2,6 +2,12 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+if (Environment.GetEnvironmentVariable("TCODE_FIXTURE_CLAUDE") == "yes" &&
+    Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } accountHome)
+{
+    Environment.ExitCode = await ClaudeAccount.RunAsync(args, accountHome);
+    return;
+}
 if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity, 10); return; }
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
