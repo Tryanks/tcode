@@ -181,13 +181,8 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
         if (host.Providers is IProviderCatalog providers)
         {
             foreach (var profile in providers.Catalog.Profiles)
-            {
-                var path = (string?)profile.Settings["home_path"] ?? profile.Harness.DefaultHome;
-                if (string.IsNullOrWhiteSpace(path)) continue;
-                if (path.StartsWith("~/", StringComparison.Ordinal))
-                    path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]);
-                if (Path.IsPathFullyQualified(path)) accounts.Add(new(profile.Kind, profile.Id, path));
-            }
+                if (profile.Kind != "acp")
+                    accounts.Add(new(profile.Kind, profile.Id, profile.StateDirectories(host.DataDirectory)));
         }
         measuring = MeasureAsync(accounts);
         host.Invalidate("disk_usage");

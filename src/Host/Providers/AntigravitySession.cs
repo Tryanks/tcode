@@ -20,7 +20,7 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
     private bool resumed;
 
     protected override bool AcceptsMcp => true;
-    private string StateDirectory => Path.Combine(Profile.ConfigDirectory(Command), ".gemini", "antigravity-cli");
+    private string StateDirectory => Profile.StateDirectory(Command);
 
     internal static IReadOnlyList<string> LaunchArgs(bool servers, bool fullAccess, IReadOnlyList<string> extra)
     {

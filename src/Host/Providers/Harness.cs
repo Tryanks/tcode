@@ -185,10 +185,29 @@ internal sealed record HarnessProfile(Harness Harness, string Id, JsonObject Set
     }
 
     internal string ConfigDirectory(HarnessCommand command)
+        => ConfigDirectory(command, Harness.ConfigKey, Harness.DefaultHome ?? "");
+
+    private static string ConfigDirectory(HarnessCommand command, string? key, string fallback)
     {
-        string? Lookup(string key) => command.Environment.GetValueOrDefault(key) ?? Environment.GetEnvironmentVariable(key);
-        string home = Lookup(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (Harness.ConfigKey is { } key && Lookup(key) is { Length: > 0 } path) return Path.GetFullPath(path, command.Cwd);
-        return Path.Combine(home, (Harness.DefaultHome ?? "").TrimStart('~', '/'));
+        if (key != null && command.Variable(key) is { Length: > 0 } path) return Path.GetFullPath(path, command.Cwd);
+        string home = command.Variable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME")
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.GetFullPath(Path.Combine(home, fallback.TrimStart('~', '/')), command.Cwd);
+    }
+
+    internal string StateDirectory(HarnessCommand command) => Kind switch
+    {
+        "open_code" => Path.Combine(ConfigDirectory(command, "XDG_DATA_HOME", ".local/share"), "opencode"),
+        "antigravity" => Path.Combine(ConfigDirectory(command), ".gemini", "antigravity-cli"),
+        _ => ConfigDirectory(command)
+    };
+
+    internal string[] StateDirectories(string cwd)
+    {
+        var command = Command(new(), cwd, false);
+        string directory = StateDirectory(command);
+        return Kind == "cursor"
+            ? [directory, ConfigDirectory(command, "CURSOR_DATA_DIR", ".cursor")]
+            : [directory];
     }
 }
