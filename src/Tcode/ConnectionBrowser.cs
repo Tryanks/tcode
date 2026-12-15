@@ -50,6 +50,7 @@ internal sealed partial class Connection
             CanRetry = false;
             throw new IOException((string?)response?["reason"] ?? "Browser protocol mismatch.");
         }
+        Volatile.Write(ref transportPath, (string?)response["path"]);
     }
 
     private async Task WriteAsync(string line, CancellationToken cancel) =>

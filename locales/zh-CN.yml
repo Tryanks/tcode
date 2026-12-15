@@ -609,7 +609,7 @@ settings:
     placeholder: "我的设备"
   remote_attachment_limit:
     title: "互联网传输附件上限 (MB)"
-    description: "超过此大小的图片在互联网直连时会先询问，经中继时不会发送。局域网连接不受限制。"
+    description: "超过此大小的附件，互联网直连时会先询问，经中继时不会发送。局域网传输不受此项设置限制。"
   system_notifications:
     title: "系统通知"
     description: "当没有 Tcode 窗口处于活动状态、且有线程开始等待你的批准时，同时发送一条系统通知。点击通知会打开该线程。"
@@ -1595,6 +1595,7 @@ attach:
   photo_library: "相册"
   pick_failed: "无法打开相册：%{error}"
   relay_rejected: "'%{name}' 大小为 %{size}。当前设备经中继连接主机，超过 %{limit} 的附件不会经中继发送；请减小文件大小或在同一网络下连接。"
+  unknown_route: "暂时无法确定连接方式。“%{name}”大小为 %{size}，超过 %{limit} 的限制，请重新连接后发送。"
   tunnel_title: "附件较大"
   tunnel_body: "'%{name}' 大小为 %{size}，当前设备通过互联网直连主机，发送可能需要一些时间。"
   tunnel_confirm: "仍然发送"

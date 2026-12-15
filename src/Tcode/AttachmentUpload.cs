@@ -49,9 +49,15 @@ internal sealed class AttachmentTransfer(StorageItem item)
 
 internal static class AttachmentUpload
 {
+    internal enum Decision { Send, Confirm, Refuse, TooLarge }
     internal const int MaximumBytes = 256 * 1024 * 1024;
     internal const int WholeBytes = 10 * 1024 * 1024;
     private const int ChunkBytes = 512 * 1024;
+
+    internal static Decision Decide(string? path, long size, long limit) =>
+        size > MaximumBytes ? Decision.TooLarge :
+        size <= limit || path is "local" or "lan" ? Decision.Send :
+        path == "direct" ? Decision.Confirm : Decision.Refuse;
 
     internal static async Task<byte[]> ReadImage(FileItem item, Locale locale, CancellationToken cancel)
     {

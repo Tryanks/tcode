@@ -12,12 +12,20 @@ public sealed partial class Workspace
     private Task<bool> AllowAttachment(Connection machine, string host, string session, string name, long size,
         long limit, CancellationToken cancel)
     {
-        string Size(long bytes) => $"{bytes / 1024d / 1024d:0.##} MiB";
-        if (size > AttachmentUpload.MaximumBytes)
+        static string Size(long bytes)
+        {
+            double mib = bytes / 1048576d;
+            return Math.Round(mib, 2) < mib && Math.Round(mib, 2) == Math.Truncate(mib)
+                ? $"{bytes:N0} B" : $"{mib:0.##} MiB";
+        }
+        string? path = machine.Path;
+        var decision = AttachmentUpload.Decide(path, size, limit);
+        if (decision == AttachmentUpload.Decision.TooLarge)
             throw new IOException(L("attach.file_too_large").Replace("%{name}", name).Replace("%{limit}", Size(AttachmentUpload.MaximumBytes)));
-        if (machine.Path is "local" or "lan" || size <= limit) return Task.FromResult(true);
-        if (machine.Path != "direct")
-            throw new IOException(L("attach.relay_rejected").Replace("%{name}", name).Replace("%{size}", Size(size)).Replace("%{limit}", Size(limit)));
+        if (decision == AttachmentUpload.Decision.Send) return Task.FromResult(true);
+        if (decision == AttachmentUpload.Decision.Refuse)
+            throw new IOException(L(path == null ? "attach.unknown_route" : "attach.relay_rejected")
+                .Replace("%{name}", name).Replace("%{size}", Size(size)).Replace("%{limit}", Size(limit)));
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         window.Post(async () =>
         {
@@ -30,7 +38,8 @@ public sealed partial class Workspace
                 }
                 var result = await Dialog.Show(L("attach.tunnel_title"), L("attach.tunnel_body")
                     .Replace("%{name}", name).Replace("%{size}", Size(size)), L("attach.tunnel_confirm"), close: L("settings.cancel"));
-                answer.TrySetResult(result == ContentDialogResult.Primary && session == SessionId && host == HostId);
+                answer.TrySetResult(result == ContentDialogResult.Primary && session == SessionId && host == HostId &&
+                    machine == connection && AttachmentUpload.Decide(machine.Path, size, limit) != AttachmentUpload.Decision.Refuse);
             }
             catch (Exception error) { answer.TrySetException(error); }
         });

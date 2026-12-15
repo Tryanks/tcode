@@ -56,6 +56,71 @@ public sealed class BrowserTests
         Assert.IsEmpty(errors);
     }
 
+    [TestMethod]
+    public async Task LoopbackAttachmentAboveTwoMiBReachesTheSelectedThreadAndCanBeRemoved()
+    {
+        await using var app = new Package();
+        app.BrowserHome = Directory.CreateDirectory(app.Profile("browser-home")).FullName;
+        var config = Directory.CreateDirectory(Path.Join(app.BrowserHome, ".config")).FullName;
+        Directory.CreateDirectory(Path.Join(app.BrowserHome, "Documents"));
+        File.WriteAllText(Path.Join(config, "user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n");
+        SeedReview(app.Profile("server"));
+        string password = Guid.NewGuid().ToString("N");
+        var initialized = await app.Run("server", password, "set-password", "--password-stdin");
+        Assert.AreEqual(0, initialized.Code, initialized.Error);
+        await app.Start(native: false);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await OpenChromium(playwright, app);
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1200, Height = 800 }, Locale = "en-US" });
+        ILocator Button(string label) => page.GetByRole(AriaRole.Button, new() { Name = label, Exact = true });
+        const string name = "行程 notes.bin";
+        var bytes = new byte[(2 << 20) + 17];
+        Random.Shared.NextBytes(bytes);
+        var uploaded = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var errors = new ConcurrentQueue<string>();
+        page.PageError += (_, error) => errors.Enqueue(error);
+        page.WebSocket += (_, socket) => socket.FrameReceived += (_, frame) =>
+        {
+            if (frame.Text is not { } text || !text.Contains("\"upload_begun\"", StringComparison.Ordinal)) return;
+            using var packet = JsonDocument.Parse(text);
+            var result = packet.RootElement.GetProperty("content").GetProperty("result").GetProperty("Ok");
+            uploaded.TrySetResult(result.GetProperty("content").GetString()!);
+        };
+        try
+        {
+            await SignIn(app, page, password, false);
+            await Button("Thread Notebook search").ClickAsync(new() { Force = true });
+            await Button("Add").WaitForAsync();
+            var target = await Button("Add").BoundingBoxAsync();
+            Assert.IsNotNull(target);
+            string file = Path.Join(app.BrowserHome, name);
+            await File.WriteAllBytesAsync(file, bytes, app.Token);
+            var driver = await page.Context.NewCDPSessionAsync(page);
+            foreach (string type in new[] { "dragEnter", "dragOver", "drop" })
+                await driver.SendAsync("Input.dispatchDragEvent", new Dictionary<string, object>
+                {
+                    ["type"] = type, ["x"] = target.X + target.Width / 2, ["y"] = target.Y + target.Height / 2,
+                    ["data"] = new { items = Array.Empty<object>(), files = new[] { file }, dragOperationsMask = 1 }
+                });
+            await driver.DetachAsync();
+            var path = await uploaded.Task.WaitAsync(TimeSpan.FromSeconds(12), app.Token);
+            Assert.AreEqual(name, Path.GetFileName(path));
+            Assert.AreEqual("review", Directory.GetParent(path)?.Parent?.Name);
+            var remove = Button("Remove file " + name);
+            await remove.WaitForAsync();
+            while (new FileInfo(path).Length != bytes.Length) await Task.Delay(20, app.Token);
+            CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(path, app.Token));
+            await remove.ClickAsync(new() { Force = true });
+            while (File.Exists(path)) await Task.Delay(20, app.Token);
+            Assert.IsEmpty(errors);
+        }
+        catch
+        {
+            Console.Error.WriteLine(string.Join("\n", errors) + "\n" + await page.Locator("body").AriaSnapshotAsync());
+            throw;
+        }
+    }
+
     private static Task<IBrowser> OpenChromium(IPlaywright playwright, Package app) =>
         playwright.Chromium.LaunchAsync(new()
         {

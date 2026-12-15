@@ -609,7 +609,7 @@ settings:
     placeholder: "My device"
   remote_attachment_limit:
     title: "Attachment limit over the internet (MB)"
-    description: "Images larger than this ask before going over a direct internet path and are never sent through a relay. Local network connections are not limited."
+    description: "Larger attachments require confirmation on a direct internet connection and cannot go through a relay. This setting does not restrict local network transfers."
   system_notifications:
     title: "System notifications"
     description: "When no Tcode window is active and a thread starts waiting for your approval, also post a system notification. Clicking it opens the thread."
@@ -1602,6 +1602,7 @@ attach:
   photo_library: "Photo library"
   pick_failed: "Could not open the photo library: %{error}"
   relay_rejected: "'%{name}' is %{size}. This device reaches the machine through a relay, which does not carry attachments over %{limit}; reduce its size or connect on the same network."
+  unknown_route: "The connection type is unknown. Reconnect before sending '%{name}' (%{size}), which exceeds the %{limit} limit."
   tunnel_title: "Large attachment"
   tunnel_body: "'%{name}' is %{size} and this device reaches the machine across the internet, so sending it may take a while."
   tunnel_confirm: "Send anyway"

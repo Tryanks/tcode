@@ -10,6 +10,16 @@ internal sealed record Relay(string Url, ushort? QuicPort, string? Region);
 internal sealed record DialTarget(string Id, string? Relay, string[] Addresses);
 internal sealed record NetworkPath(bool Direct, bool Lan, string? Relay, bool Probing, string? Address, ulong Latency)
 {
+    internal static bool IsLocal(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address)) return true;
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (address.AddressFamily == AddressFamily.InterNetworkV6) return address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal;
+        var bytes = address.GetAddressBytes();
+        return bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
+            bytes[0] == 172 && bytes[1] is >= 16 and <= 31 || bytes[0] == 169 && bytes[1] == 254;
+    }
+
     internal JsonObject ToJson() => new()
     {
         ["direct"] = Direct, ["lan"] = Lan, ["relay"] = Relay, ["probing_direct"] = Probing
@@ -222,22 +232,12 @@ internal sealed class IrohLink : IDisposable
                 data.Read(9 * sizeof(ulong) + sizeof(uint));
                 if (!active) probing |= ip;
                 if (!active && selected != null) continue;
-                var local = ip && IPEndPoint.TryParse(address, out var remote) && IsLocal(remote.Address);
+                var local = ip && IPEndPoint.TryParse(address, out var remote) && NetworkPath.IsLocal(remote.Address);
                 selected = new NetworkPath(ip, local, relay ? address : null, false, ip ? address : null, latency);
             }
             return selected is not null ? selected with { Probing = !selected.Direct && probing }
                 : new NetworkPath(false, false, null, false, null, 0);
         }
-    }
-
-    private static bool IsLocal(IPAddress address)
-    {
-        if (IPAddress.IsLoopback(address)) return true;
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (address.AddressFamily == AddressFamily.InterNetworkV6) return address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal;
-        var bytes = address.GetAddressBytes();
-        return bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
-            bytes[0] == 172 && bytes[1] is >= 16 and <= 31 || bytes[0] == 169 && bytes[1] == 254;
     }
 
     internal async Task<IrohStream> OpenAsync(CancellationToken cancel)

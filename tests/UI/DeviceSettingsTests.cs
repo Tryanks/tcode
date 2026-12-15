@@ -8,6 +8,26 @@ namespace Tcode.Tests;
 [TestClass, DoNotParallelize]
 public sealed class DeviceSettingsTests
 {
+    [TestMethod]
+    public void SizeAndActiveRouteDetermineTheSameDecisionForImagesAndFiles()
+    {
+        const int limit = 2 << 20;
+        foreach (string? path in new[] { "local", "lan", "direct", "relay", null })
+        {
+            Assert.AreEqual(AttachmentUpload.Decision.Send, AttachmentUpload.Decide(path, limit, limit));
+            Assert.AreEqual(AttachmentUpload.Decision.TooLarge,
+                AttachmentUpload.Decide(path, AttachmentUpload.MaximumBytes + 1, long.MaxValue));
+            var expected = path switch
+            {
+                "local" or "lan" => AttachmentUpload.Decision.Send,
+                "direct" => AttachmentUpload.Decision.Confirm,
+                _ => AttachmentUpload.Decision.Refuse
+            };
+            Assert.AreEqual(expected, AttachmentUpload.Decide(path, limit + 17, limit));
+            Assert.AreEqual(AttachmentUpload.Decision.Send, AttachmentUpload.Decide(path, limit + 17, 3 << 20));
+        }
+    }
+
     private static TimelineFixture Open(string? preferences = null)
     {
         var fixture = new TimelineFixture((root, _) =>

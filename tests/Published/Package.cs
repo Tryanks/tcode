@@ -41,6 +41,11 @@ internal sealed class Package : IAsyncDisposable
         info.Environment["TCODE_DISABLE_STARTUP_CHECKS"] = "1";
         info.Environment["TCODE_DATA_DIR"] = Profile(profile);
         info.Environment["LEGACY_TCODE_DATA_DIR"] = EarlierProfile;
+        if (OperatingSystem.IsLinux() && BrowserHome != null)
+        {
+            info.Environment["HOME"] = BrowserHome;
+            info.Environment["XDG_CONFIG_HOME"] = Path.Join(BrowserHome, ".config");
+        }
         info.Environment.Remove("TCODE_PASSWORD");
         info.Environment.Remove("TCODE_PASSWORD_FILE");
         return Process.Start(info)!;
@@ -74,6 +79,8 @@ internal sealed class Package : IAsyncDisposable
         Assert.AreEqual(0, code, error);
         return output.Trim();
     }
+
+    internal string? BrowserHome { get; set; }
 
     internal async Task Start(bool native)
     {

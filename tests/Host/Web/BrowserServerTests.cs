@@ -10,6 +10,18 @@ namespace Tcode.Host.Tests;
 [TestClass]
 public sealed partial class BrowserServerTests
 {
+    [TestMethod]
+    public void BrowserTransfersUseBothEndsOfTheHttpsConnection()
+    {
+        Assert.AreEqual("local", BrowserServer.BrowserPath(IPAddress.Loopback, "localhost"));
+        Assert.AreEqual("local", BrowserServer.BrowserPath(IPAddress.IPv6Loopback, "[::1]"));
+        Assert.AreEqual("lan", BrowserServer.BrowserPath(IPAddress.Parse("::ffff:192.168.1.9"), "192.168.1.8"));
+        Assert.AreEqual("lan", BrowserServer.BrowserPath(IPAddress.Parse("fd10::2"), "[fd10::3]"));
+        Assert.AreEqual("direct", BrowserServer.BrowserPath(IPAddress.Parse("203.0.113.5"), "192.168.1.8"));
+        Assert.AreEqual("direct", BrowserServer.BrowserPath(IPAddress.Loopback, "tcode.example.org"));
+        Assert.IsNull(BrowserServer.BrowserPath(null, "localhost"));
+    }
+
     private static string AddSite(TemporaryProfile profile)
     {
         var root = Directory.CreateDirectory(Path.Combine(profile.Root, "wwwroot")).FullName;
@@ -132,6 +144,7 @@ public sealed partial class BrowserServerTests
         }
         var hello = await Exchange(new JsonObject { ["type"] = "hello", ["protocol_version"] = Wire.Version, ["device_id"] = id }.ToJsonString());
         Assert.AreEqual("hello_ok", (string?)hello["type"]);
+        Assert.AreEqual("local", (string?)hello["path"]);
         var pong = await Exchange("""{"id":1,"payload":{"type":"query","content":{"type":"ping"}}}""");
         Assert.AreEqual("pong", (string?)pong["content"]?["result"]?["Ok"]?["type"]);
         var denied = await Exchange("""{"id":2,"payload":{"type":"command","content":{"type":"configure_browser","content":{"action":"disable"}}}}""");

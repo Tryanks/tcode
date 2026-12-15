@@ -223,6 +223,15 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
             return peer != null && accounts.Attach(device, peer, exit) ? peer : null;
         });
 
+    internal static string? BrowserPath(IPAddress? peer, string host)
+    {
+        if (peer == null) return null;
+        if (IPAddress.IsLoopback(peer) && host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return "local";
+        if (!Remote.NetworkPath.IsLocal(peer) || !IPAddress.TryParse(host.Trim('[', ']'), out var address) ||
+            !Remote.NetworkPath.IsLocal(address)) return "direct";
+        return IPAddress.IsLoopback(peer) && IPAddress.IsLoopback(address) ? "local" : "lan";
+    }
+
     private async Task ConnectAsync(HttpContext context, BrowserAccounts.Device? device)
     {
         if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
@@ -247,6 +256,7 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
         {
             var response = State(device);
             response["type"] = "hello_ok";
+            response["path"] = BrowserPath(context.Connection.RemoteIpAddress, context.Request.Host.Host);
             await stream.SendAsync(response, timeout.Token);
             await host.ServeAsync(peer, stream, stream, exit.Token);
             if (socket.State == WebSocketState.CloseReceived)
