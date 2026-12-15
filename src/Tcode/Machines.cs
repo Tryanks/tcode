@@ -14,6 +14,7 @@ public sealed partial class Machines : Component
     [State] private partial int MachineLanguageRevision { get; set; }
     [State] private partial string GroupSearch { get; set; } = "";
     private readonly Dictionary<string, Workspace> workspaces = [];
+    private readonly Connection.Pairing pendingPair = new();
     private readonly StateList<string> open = new();
     private readonly StateList<JsonNode> paired = new();
     private readonly StateList<string> members = new();
@@ -96,6 +97,7 @@ public sealed partial class Machines : Component
         if (!OperatingSystem.IsBrowser())
         {
             Unmounted.Register(StopPairing);
+            Unmounted.Register(() => _ = pendingPair.DisposeAsync());
             PairLinks.Listen(link => window.Post(() =>
             {
                 if (Unmounted.IsCancellationRequested) return;
@@ -263,6 +265,7 @@ public sealed partial class Machines : Component
             () => Group.Length > 0)
         {
             HostLabel = () => HostName(id),
+            PendingPair = pendingPair,
             ReloadMachines = () => _ = ReadMachines(),
             DeviceHost = () => workspaces.GetValueOrDefault(""),
             ProjectPickerHosts = () => (Group.Length > 0 ? members : open).Where(workspaces.ContainsKey)
@@ -583,7 +586,7 @@ public sealed partial class Machines : Component
         try
         {
             MobileDiagnostics.Record("pairing");
-            string id = await Connection.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim(),
+            string id = await pendingPair.PairAsync(Invitation.Trim(), string.IsNullOrWhiteSpace(Address) ? null : Address.Trim(),
                 cancel).ConfigureAwait(false);
             if (cancel.IsCancellationRequested) return;
             MobileDiagnostics.Record("paired");

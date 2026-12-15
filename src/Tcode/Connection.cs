@@ -14,6 +14,7 @@ internal sealed partial class Connection : IAsyncDisposable
     private long nextRequest;
     private string machine = "local";
     internal Action? MachinesChanged { get; init; }
+    internal Pairing? PendingPair { get; init; }
     internal Connection(Delivery? deferred = null)
     {
         ownsDelivery = deferred == null;

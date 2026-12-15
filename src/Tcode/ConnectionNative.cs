@@ -38,7 +38,9 @@ internal sealed partial class Connection
 #if ANDROID
             await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel);
 #endif
-            devices = Client();
+            devices = PendingPair?.Take(hostId);
+            if (devices != null) MobileDiagnostics.Record("paired-endpoint");
+            devices ??= Client();
             devices.HostsChanged += MachinesChanged;
             try
             {
@@ -152,17 +154,85 @@ internal sealed partial class Connection
 
     internal static async Task<string> PairAsync(string invitation, string? address = null, CancellationToken cancel = default)
     {
+        await using var pairing = new Pairing();
+        return await pairing.PairAsync(invitation, address, cancel).ConfigureAwait(false);
+    }
+
+    internal sealed class Pairing : IAsyncDisposable
+    {
+        private sealed record Ready(string Id, RemoteClient Client);
+        private readonly Lock gate = new();
+        private Ready? ready;
+        private bool disposed;
+
+        internal RemoteClient? Take(string id)
+        {
+            lock (gate)
+            {
+                if (ready?.Id != id) return null;
+                var client = ready.Client;
+                ready = null;
+                return client;
+            }
+        }
+
+        private void Cancel(Ready attempt)
+        {
+            lock (gate)
+            {
+                if (ready != attempt) return;
+                ready = null;
+            }
+            _ = attempt.Client.DisposeAsync();
+        }
+
+        internal async Task<string> PairAsync(string invitation, string? address, CancellationToken cancel)
+        {
 #if TCODE_DESKTOP
-        Host.ProfilePaths.RequireRelocated(DeviceDataDirectory);
+            Host.ProfilePaths.RequireRelocated(DeviceDataDirectory);
 #elif ANDROID
-        if (!await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel) && (address != null ||
-            invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("local_network_denied");
+            if (!await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel) && (address != null ||
+                invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("local_network_denied");
 #endif
-        await using var client = Client();
-        using var network = AcquireDiscovery();
-        var data = await client.PairAsync(invitation, address, cancel).ConfigureAwait(false);
-        return (string?)data["host_id"] ?? throw new InvalidDataException("Missing paired machine ID.");
+            using var network = AcquireDiscovery();
+            var client = Client();
+            Ready attempt;
+            Ready? previous;
+            try
+            {
+                var data = await client.PairAsync(invitation, address, cancel).ConfigureAwait(false);
+                string id = (string?)data["host_id"] ?? throw new InvalidDataException("Missing paired machine ID.");
+                attempt = new(id, client);
+                lock (gate)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    previous = ready;
+                    ready = attempt;
+                }
+            }
+            catch
+            {
+                await client.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            cancel.Register(() => Cancel(attempt));
+            if (previous != null) await previous.Client.DisposeAsync().ConfigureAwait(false);
+            return attempt.Id;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Ready? remaining;
+            lock (gate)
+            {
+                disposed = true;
+                remaining = ready;
+                ready = null;
+            }
+            return remaining?.Client.DisposeAsync() ?? default;
+        }
     }
 
     internal static async Task<JsonArray> ListHostsAsync()

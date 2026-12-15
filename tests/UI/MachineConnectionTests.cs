@@ -75,6 +75,28 @@ public sealed class MachineConnectionTests
     });
 
     [TestMethod]
+    public Task PairingPassesTheEndpointOnceAndOnlyToTheMatchingWorkspace() => PairedHosts.RunAsync(async (hosts, ids) =>
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var invitation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        await using var pending = new Connection.Pairing();
+        async Task<string> Fresh(int index) => (string)(await hosts[index].InvokeAsync(HostPeer.Local, "query", "hosting",
+            new() { ["action"] = Wire.Tag("new_invitation") }, deadline.Token))["content"]!["invite"]!;
+        var one = await pending.PairAsync(await Fresh(0), "127.0.0.1", invitation.Token);
+        Assert.AreEqual(ids[0], one);
+        await invitation.CancelAsync();
+        Assert.IsNull(pending.Take(one));
+        var two = await pending.PairAsync(await Fresh(1), "127.0.0.1", deadline.Token);
+        Assert.IsNull(pending.Take(one));
+        await using var client = pending.Take(two);
+        Assert.IsNotNull(client);
+        Assert.IsNull(pending.Take(two));
+        await pending.DisposeAsync();
+        await using var session = await client.ConnectAsync(two, deadline.Token);
+        Assert.AreEqual(ids[1], session.HostId);
+    });
+
+    [TestMethod]
     public Task AReplacementInvitationCancelsThePendingLookupBeforeOpeningTheSelectedMachine() => PairedHosts.Run((hosts, ids) =>
     {
         using var lookup = new TcpListener(IPAddress.Loopback, 0);

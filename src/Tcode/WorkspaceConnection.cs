@@ -15,6 +15,7 @@ public sealed partial class Workspace
     private long connectedAt;
     private bool reconnectScheduled;
     internal Action? ReloadMachines { get; init; }
+    internal Connection.Pairing? PendingPair { get; init; }
 
     private bool parked;
     private bool Current(Connection current) => !parked && connection == current && !Unmounted.IsCancellationRequested;
@@ -25,6 +26,7 @@ public sealed partial class Workspace
         var old = connection;
         var current = new Connection(delivery)
         {
+            PendingPair = PendingPair,
             MachinesChanged = () => window.Post(() =>
             {
                 if (!Unmounted.IsCancellationRequested) ReloadMachines?.Invoke();

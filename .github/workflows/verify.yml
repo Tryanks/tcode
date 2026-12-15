@@ -248,7 +248,8 @@ jobs:
             for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -Eq '^(threads|pairing-failed)' && break; sleep 1; done
             adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-connection"
             cat "$RUNNER_TEMP/android-connection"
-            grep -q ^paired "$RUNNER_TEMP/android-connection"
+            grep -qx paired "$RUNNER_TEMP/android-connection"
+            grep -qx paired-endpoint "$RUNNER_TEMP/android-connection"
             grep -q ^connected "$RUNNER_TEMP/android-connection"
             grep -q ^threads "$RUNNER_TEMP/android-connection"
             adb exec-out run-as com.tryanks.tcode cat files/hosts.json | grep -q host_id

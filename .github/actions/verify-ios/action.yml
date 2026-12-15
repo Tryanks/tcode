@@ -29,7 +29,7 @@ runs:
         trace="$profile/connection.log"
         wait_for() {
           for attempt in {1..90}; do
-            if test -s "$trace" && grep -q "^$1" "$trace"; then return; fi
+            if test -s "$trace" && grep -qx "$1" "$trace"; then return; fi
             if test -s "$trace" && grep -q '^pairing-failed' "$trace"; then break; fi
             sleep 1
           done
@@ -65,6 +65,7 @@ runs:
         : > "$trace"
         xcrun simctl launch --terminate-running-process "$device" com.tryanks.tcode --pair "$invitation" --address 127.0.0.1
         wait_for paired
+        wait_for paired-endpoint
         grep -q 'host_id' "$profile/hosts.json"
         wait_for connected
         wait_for threads

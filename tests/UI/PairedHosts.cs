@@ -5,7 +5,10 @@ namespace Tcode.Tests;
 
 internal static class PairedHosts
 {
-    internal static async Task Run(Action<HostRuntime[], string[]> exercise)
+    internal static Task Run(Action<HostRuntime[], string[]> exercise)
+        => RunAsync((hosts, ids) => { exercise(hosts, ids); return Task.CompletedTask; });
+
+    internal static async Task RunAsync(Func<HostRuntime[], string[], Task> exercise)
     {
         var root = Directory.CreateTempSubdirectory("tcode-phone-");
         var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -18,7 +21,7 @@ internal static class PairedHosts
             await using var laptop = await Open(root, "Laptop");
             var ids = new[] { await Pair(studio), await Pair(laptop) };
             Assert.AreNotEqual(ids[0], ids[1]);
-            exercise([studio, laptop], ids);
+            await exercise([studio, laptop], ids);
         }
         finally
         {

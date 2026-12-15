@@ -77,8 +77,13 @@ internal sealed partial class Connection
         return Task.CompletedTask;
     }
 
-    internal static Task<string> PairAsync(string invitation, string? address = null, CancellationToken cancel = default) =>
-        Task.FromException<string>(new NotSupportedException("The browser connects to its serving machine."));
+    internal sealed class Pairing : IAsyncDisposable
+    {
+        internal Task<string> PairAsync(string invitation, string? address, CancellationToken cancel) =>
+            Task.FromException<string>(new NotSupportedException("The browser connects to its serving machine."));
+
+        public ValueTask DisposeAsync() => default;
+    }
 
     internal static Task ForgetAsync(string id)
         => Task.FromException(new NotSupportedException("The browser connects to its serving machine."));

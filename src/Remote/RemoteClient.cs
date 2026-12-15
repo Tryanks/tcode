@@ -11,6 +11,7 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
     private readonly SemaphoreSlim binding = new(1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<string, Binding> endpoints = [];
+    private Binding? pairedEndpoint;
     private readonly ConcurrentDictionary<RemoteConnection, string> live = new();
     private (byte[] Key, JsonObject Claim)? device;
     private int closed;
@@ -102,18 +103,27 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
                     .ConfigureAwait(false);
                 endpoints[id] = entry = new Binding(traverse, endpoint, device.Value.Claim, lifetime.Token);
             }
-            entry.Leases++;
+            if (entry == pairedEndpoint) pairedEndpoint = null;
+            else entry.Leases++;
             return entry;
         }
         finally { binding.Release(); }
     }
 
-    private async ValueTask ReleaseAsync(Binding entry)
+    private async ValueTask ReleaseAsync(Binding entry, bool reserveForSession = false)
     {
         await binding.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (--entry.Leases > 0 || closed != 0) return;
+            if (closed != 0) return;
+            if (reserveForSession)
+            {
+                var previous = pairedEndpoint;
+                pairedEndpoint = entry;
+                if (previous == null) return;
+                entry = previous;
+            }
+            if (--entry.Leases > 0) return;
             endpoints.Remove(endpoints.First(kv => kv.Value == entry).Key);
         }
         finally { binding.Release(); }
@@ -129,6 +139,7 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
         _ = directory.Hosts();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var entry = await AcquireAsync(invite.Traverse, stop.Token).ConfigureAwait(false);
+        bool paired = false;
         try
         {
             IrohLink connected;
@@ -181,9 +192,10 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
                     RemoteDirectory.ApplyRoster(hosts, invite.HostId, roster, directory.LocalId());
             });
             HostsChanged?.Invoke();
+            paired = true;
             return host.DeepClone().AsObject();
         }
-        finally { await ReleaseAsync(entry).ConfigureAwait(false); }
+        finally { await ReleaseAsync(entry, paired).ConfigureAwait(false); }
     }
 
     private static void Learn(JsonObject host, NetworkPath path, string[] typed)
@@ -254,6 +266,7 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
         {
             foreach (var entry in endpoints.Values) await entry.DisposeAsync().ConfigureAwait(false);
             endpoints.Clear();
+            pairedEndpoint = null;
             if (device.HasValue) CryptographicOperations.ZeroMemory(device.Value.Key);
             lifetime.Dispose();
         }

@@ -175,6 +175,52 @@ public partial class NativeHostingTests
     }
 
     [TestMethod]
+    public async Task FirstSessionUsesTheNetworkMappingEstablishedByPairing()
+    {
+        await using var host = await StartAsync("studio");
+        var invitation = Invitation.Parse(await Invite(host));
+        using var gateway = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        var port = checked((ushort)((IPEndPoint)gateway.Client.LocalEndPoint!).Port);
+        var server = new IPEndPoint(IPAddress.Loopback, invitation.Port);
+        var moved = new TaskCompletionSource<IPEndPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Forward()
+        {
+            IPEndPoint? phone = null;
+            while (!stop.IsCancellationRequested)
+            {
+                var packet = await gateway.ReceiveAsync(stop.Token);
+                var from = packet.RemoteEndPoint;
+                if (!server.Equals(from) && !(phone ??= from).Equals(from))
+                {
+                    moved.TrySetResult(from);
+                    return;
+                }
+                var target = server.Equals(from) ? phone! : server;
+                await gateway.SendAsync(packet.Buffer, target, stop.Token);
+            }
+        }
+        var forwarding = Forward();
+        try
+        {
+            await using var client = new RemoteClient(Folder("phone"));
+            var paired = await client.PairAsync((invitation with { Port = port }).Url(), "127.0.0.1", Cancel);
+            var dial = client.ConnectAsync(paired.Required("host_id"), Cancel);
+            var first = await Task.WhenAny(dial, moved.Task, forwarding);
+            if (first == forwarding) await forwarding;
+            Assert.IsFalse(moved.Task.IsCompleted, "A fresh socket discarded the working UDP mapping after pairing.");
+            await using var connection = await dial;
+            Assert.AreEqual("pong", (string?)(await Call(connection, 1, "ping"))["Ok"]?["type"]);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await forwarding; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+    }
+
+    [TestMethod]
     public async Task ParkAndRecreateTheTransportKeepsThePairedHostAndItsDirectRoute()
     {
         await using var host = await StartAsync("desk");
