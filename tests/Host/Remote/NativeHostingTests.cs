@@ -113,6 +113,25 @@ public partial class NativeHostingTests
     }
 
     [TestMethod]
+    public async Task ParkAndRecreateTheTransportKeepsThePairedHostAndItsDirectRoute()
+    {
+        await using var host = await StartAsync("desk");
+        var profile = Folder("phone");
+        string id;
+        await using (var first = new RemoteClient(profile, "Phone"))
+            id = (await first.PairAsync(await Invite(host), "127.0.0.1", Cancel)).Required("host_id");
+        for (int cycle = 1; cycle <= 10; cycle++)
+        {
+            await using var device = new RemoteClient(profile);
+            var known = device.List().Single();
+            Assert.AreEqual(id, (string?)known?["host_id"]);
+            await using var connection = await device.ConnectAsync(id, Cancel);
+            Assert.AreEqual("pong", (string?)(await Call(connection, cycle, "ping"))["Ok"]?["type"]);
+            Assert.IsTrue((bool?)connection.Path["lan"]);
+        }
+    }
+
+    [TestMethod]
     public async Task PairCompressedProtocolOriginalAndTunnelThenRevoke()
     {
         await using var host = await StartAsync("desk");

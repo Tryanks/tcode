@@ -50,15 +50,18 @@ internal static class AndroidWake
         {
             await Adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
             await Adb("shell", "input", "keyevent", "KEYCODE_HOME");
-            await WaitFor("parked", 20);
+            await WaitFor(round % 2 == 0 ? "transport-closed" : "parked", 20);
             await Adb("shell", "am", "start", "-W", "--activity-single-top", "-n", Package + "/" + activity,
                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER");
             var events = await WaitFor("restored-scope", 60);
             Console.WriteLine($"Android foreground {round}/{rounds} | {string.Join(", ", events)}");
             if (await Adb("shell", "pidof", Package) != pid) throw new IOException("Android relaunched the process.");
-            var expected = new[] { "parked", "resuming", "connected", "restored-scope" };
+            var expected = new[] { "parked", "resuming", "connected", "route-lan", "restored-scope" };
             if (!events.Where(expected.Contains).SequenceEqual(expected))
-                throw new IOException("Each foreground transition must reconnect and restore scope exactly once.");
+                throw new IOException("Each foreground transition must reconnect on the LAN and restore scope exactly once.");
+            if (events.Count(e => e == "transport-closed") != 1 ||
+                Array.IndexOf(events, "transport-closed") > Array.IndexOf(events, "connecting"))
+                throw new IOException("The previous endpoint must close before dialing its replacement.");
         }
     }
 }

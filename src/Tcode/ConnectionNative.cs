@@ -56,7 +56,12 @@ internal sealed partial class Connection
             }
             receive = remote.Input;
             send = remote.Output;
-            Volatile.Write(ref transportPath, Route(remote.Path));
+            var route = Route(remote.Path);
+            Volatile.Write(ref transportPath, route);
+            MobileDiagnostics.Record(route switch
+            {
+                "lan" => "route-lan", "direct" => "route-tunnel", _ => "route-relay"
+            });
         }
         reader = new StreamReader(receive, Encoding.UTF8, false, 16384, leaveOpen: true);
         output = new StreamWriter(send, new UTF8Encoding(false), 16384, leaveOpen: true) { NewLine = "\n" };

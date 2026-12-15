@@ -27,10 +27,7 @@ internal static class MobileDiagnostics
             if (!File.Exists(Path.Combine(root, "diagnostics.enabled"))) return;
             string line = stage;
             for (var e = error; e != null; e = e.InnerException)
-            {
-                var method = new StackTrace(e).GetFrame(0)?.GetMethod();
-                line += $" {e.GetType().Name} {method?.DeclaringType?.Name}.{method?.Name}";
-            }
+                line += $" {e.GetType().Name}";
             File.AppendAllText(Path.Combine(root, "connection.log"), line + "\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
