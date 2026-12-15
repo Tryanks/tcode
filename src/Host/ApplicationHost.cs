@@ -12,6 +12,7 @@ public static class ApplicationHost
     {
         ProfilePaths.CreatePrivateDirectory(directory);
         using var ownership = ProfilePaths.Own(directory);
+        ProfilePaths.RequireRelocated(directory);
         var accounts = new Web.BrowserAccounts(directory, Environment.MachineName);
         await accounts.SetPasswordAsync(password, revoke, cancel);
     }

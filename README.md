@@ -65,6 +65,8 @@ For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).
 
 The default profile is `~/.tcode`. Use `--data-dir` or `TCODE_DATA_DIR` for a separate profile. Close the previous host before switching versions. To try an upgrade, copy the **whole** profile, including attachments, before opening the copy. First launch reads the previous database or file index, compressed history, settings and device data. The earlier Fuju development build's `library.json` and adjacent images are also recognized. Managed project state and history are recorded in `managed/profile.sqlite3`. The old host does not read new changes made there.
 
+When the default directory is empty, Tcode looks for an earlier platform data directory named `tcode`. It locks both profiles and copies the files, leaving the originals in place. Start the app once before pairing or changing the browser password. If interrupted, restart with the same directories. Tcode verifies files already transferred and stops on conflicting changes. Abandoned staging files are kept under `managed/interrupted-*`. Use `TCODE_DATA_DIR` to select an existing managed profile directly.
+
 ## Development checks
 
 ```console

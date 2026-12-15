@@ -30,6 +30,22 @@ public sealed class ProfileStore : IHostModule, IHostPersistence, IAsyncDisposab
         db = database;
     }
 
+    internal static bool Initialized(string root)
+    {
+        var file = Path.Combine(root, "managed", "profile.sqlite3");
+        if (!File.Exists(file)) return false;
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = file, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        connection.Open();
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile'";
+        if (check.ExecuteScalar() == null) return false;
+        check.CommandText = "SELECT 1 FROM profile WHERE id = 1";
+        return check.ExecuteScalar() != null;
+    }
+
     public static async Task<ProfileStore> OpenAsync(HostRuntime runtime, Action<JsonObject>? progress = null,
         CancellationToken cancel = default)
     {

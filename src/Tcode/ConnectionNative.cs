@@ -151,7 +151,9 @@ internal sealed partial class Connection
 
     internal static async Task<string> PairAsync(string invitation, string? address = null)
     {
-#if ANDROID
+#if TCODE_DESKTOP
+        Host.ProfilePaths.RequireRelocated(DeviceDataDirectory);
+#elif ANDROID
         if (!await MobileDiscovery.RequestLocalNetwork() && (address != null ||
             invitation.Contains("traverse=off", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("local_network_denied");

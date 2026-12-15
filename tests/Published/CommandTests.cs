@@ -36,6 +36,28 @@ public sealed class CommandTests
     }
 
     [TestMethod]
+    public async Task PairAndSetPasswordWaitUntilThePreviousProfileIsSafe()
+    {
+        await using var app = new Package();
+        app.EarlierProfile = Directory.CreateDirectory(app.Profile("earlier")).FullName;
+        var original = Path.Combine(app.EarlierProfile, "settings.json");
+        File.WriteAllText(original, """{"locale":"ja"}""");
+        var failed = await app.Run("server", null, "--pair", "tcode://invalid");
+        Assert.AreNotEqual(0, failed.Code);
+        StringAssert.Contains(failed.Error, "previous Tcode profile");
+        var password = Guid.NewGuid().ToString("N");
+        failed = await app.Run("server", password, "set-password", "--password-stdin");
+        Assert.AreNotEqual(0, failed.Code);
+        StringAssert.Contains(failed.Error, "previous Tcode profile");
+        Assert.IsFalse(File.Exists(Path.Combine(app.Profile("server"), "device.json")));
+        Assert.IsFalse(File.Exists(Path.Combine(app.Profile("server"), "remote.json")));
+        await AssertCanReopen(app);
+        Assert.AreEqual(File.ReadAllText(original), File.ReadAllText(Path.Combine(app.Profile("server"), "settings.json")));
+        var changed = await app.Run("server", password, "set-password", "--password-stdin");
+        Assert.AreEqual(0, changed.Code, changed.Error);
+    }
+
+    [TestMethod]
     public async Task StdioRepliesBeforeEofAndPasswordIsReadOffTheCommandLine()
     {
         await using var app = new Package();

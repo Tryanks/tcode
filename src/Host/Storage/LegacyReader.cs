@@ -8,23 +8,21 @@ namespace Tcode.Host;
 internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progress, CancellationToken cancel)
 {
     private string Root => host.DataDirectory;
-    private static readonly string[] ProfileFiles = ["tcode.db", "sessions.json", "settings.json", "secrets.json", "device.json", "control_activity.json"];
 
     internal void Load()
     {
-        string? previous = ProfilePaths.EarlierDirectory(Root);
-        if (previous is not null && !Path.GetFullPath(previous).Equals(Root, StringComparison.Ordinal)
-            && HasData(previous) && !HasData(Root))
+        var relocation = new ProfileRelocation(Root, ProfilePaths.EarlierDirectory(Root));
+        if (relocation.Pending)
         {
-            using var ownership = ProfilePaths.Own(previous);
-            Relocate(previous);
+            progress?.Invoke(new() { ["state"] = "migrating", ["root"] = Root });
+            relocation.Run((copied, size) => Report("relocating", 0, 0, copied, size), cancel);
         }
 
         cancel.ThrowIfCancellationRequested();
         var library = ProfilePaths.PrototypeFile(Root);
         var settings = Path.Combine(Root, "settings.json");
         host.Settings = HostSettings.Load(File.Exists(settings) ? ReadObject(settings) : null);
-        if (!HasData(Root) && library == null) return;
+        if (!ProfileRelocation.HasData(Root) && library == null) return;
         progress?.Invoke(new() { ["state"] = "migrating", ["root"] = Root });
         Report("scanning", 0, 0);
         if (File.Exists(Path.Combine(Root, "tcode.db"))) LoadDatabase();
@@ -38,39 +36,6 @@ internal sealed class LegacyReader(HostRuntime host, Action<JsonObject>? progres
         }
         if (library is not null) PrototypeReader.Import(host, library, cancel);
         Report("publishing", host.Sessions.Count, host.Sessions.Count);
-    }
-
-    private static bool HasData(string path) => Directory.Exists(path) &&
-        (ProfileFiles.Any(file => File.Exists(Path.Combine(path, file))) || Directory.EnumerateFiles(path, "*.jsonl").Any());
-
-    private void Relocate(string previous)
-    {
-        progress?.Invoke(new() { ["state"] = "migrating", ["root"] = Root });
-        var stage = Path.Combine(Root, ".relocating");
-        ProfilePaths.CreatePrivateDirectory(stage);
-        var files = new DirectoryInfo(previous).EnumerateFiles("*", new EnumerationOptions
-        {
-            IgnoreInaccessible = false, RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint
-        }).Where(f => f.Name != "tcode.lock").ToArray();
-        long size = files.Sum(f => f.Length), copied = 0;
-        foreach (var source in files)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var name = Path.GetRelativePath(previous, source.FullName);
-            if (name.StartsWith("managed" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
-            var staged = Path.Combine(stage, name);
-            ProfilePaths.CreatePrivateDirectory(Path.GetDirectoryName(staged)!);
-            File.Copy(source.FullName, staged, overwrite: true);
-            copied += source.Length;
-            Report("relocating", 0, 0, copied, size);
-        }
-        foreach (var item in new DirectoryInfo(stage).EnumerateFileSystemInfos().OrderBy(f => f.Name == "tcode.db"))
-        {
-            var target = Path.Combine(Root, item.Name);
-            if (item is DirectoryInfo folder) folder.MoveTo(target);
-            else File.Move(item.FullName, target);
-        }
-        Directory.Delete(stage);
     }
 
     private void Report(string phase, int done, int total, long bytes = 0, long length = 0)

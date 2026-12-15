@@ -27,6 +27,13 @@ public static class ProfilePaths
         return home.Length > 0 ? Path.Combine(home, "tcode") : null;
     }
 
+    public static void RequireRelocated(string root)
+    {
+        var earlier = EarlierDirectory(root);
+        if (new ProfileRelocation(root, earlier).Pending && !ProfileStore.Initialized(root))
+            throw new IOException($"Finish moving the previous Tcode profile to {root} first. Start Tcode once, then try again.");
+    }
+
     internal static string? PrototypeFile(string root)
     {
         var file = Path.Combine(root, "library.json");
