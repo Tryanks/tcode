@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Platform;
 using Fuju.Testing;
 using static Fuju.UI;
@@ -55,6 +56,83 @@ public sealed class PluginResponsiveLayoutTests
     }
 
     [TestMethod]
+    public void InstallDialogShowsTheCommandForEachChosenAccountBeforeRequestingTrust()
+    {
+        var root = Directory.CreateTempSubdirectory("tcode-install-preview-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", root.FullName);
+            var cli = Path.Join(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            var config = new JsonObject
+            {
+                ["providers"] = new JsonObject
+                {
+                    ["claude"] = new JsonObject { ["enabled"] = false },
+                    ["grok"] = new JsonObject { ["binary_path"] = cli, ["home_path"] = root.CreateSubdirectory("personal").FullName }
+                },
+                ["profiles"] = new JsonObject
+                {
+                    ["office"] = new JsonObject
+                    {
+                        ["kind"] = "grok", ["display_name"] = "Train office", ["home_path"] = root.CreateSubdirectory("office").FullName
+                    }
+                }
+            };
+            File.WriteAllText(Path.Join(root.FullName, "mobile.json"), """{"language":"en"}""");
+            File.WriteAllText(Path.Join(root.FullName, "settings.json"), config.ToJsonString());
+            string gate = Path.Join(root.FullName, "office", "hold-listing");
+            File.WriteAllText(gate, "");
+            using var app = UITest.Mount(() => new Machines(), new Size(1200, 844));
+            var shell = app.Find<Workspace>();
+            var limit = TimeSpan.FromSeconds(25);
+            void Click(Node node)
+            {
+                var box = node.BoundsInWindow;
+                app.Window.Click(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
+            }
+            void Wait(string text) => app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == text), limit);
+            try
+            {
+                app.RunUntil(() => shell.Online, limit);
+                Click(app.FindByLabel("Settings"));
+                Wait("Plugins");
+                Click(app.FindByLabel("Plugins"));
+                Wait("Grok");
+                Click(app.FindByRole(SemanticRole.Tab, "Grok"));
+                Wait("Browse plugins");
+                Click(app.FindByText("Browse plugins"));
+                Wait("Install…");
+                Click(app.FindByText("Install…"));
+                Wait("Install for accounts");
+                var modal = app.Host.OverlayRoots[^1];
+                var personal = (TextNode)app.FindByTestId("plugin-install-command-native:grok");
+                StringAssert.EndsWith(personal.Content, " plugin install digest@field-notes");
+                Assert.DoesNotContain("--trust", personal.Content);
+                Assert.IsFalse(app.Within(modal).FindAll<TextNode>().Any(text => text.Content == "Train office"));
+                File.Delete(gate);
+                app.RunUntil(() => app.Within(modal).FindAll<TextNode>().Any(text => text.Content == "Train office"), limit);
+                Click(app.Within(modal).FindByLabel("Train office"));
+                Wait("Install for 2 accounts");
+                var office = (TextNode)app.FindByTestId("plugin-install-command-office");
+                Assert.AreEqual(personal.Content, office.Content);
+                Click(app.Within(modal).FindByLabel("Grok"));
+                app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "plugin-install-command-native:grok") == null, limit);
+                Wait("Runs in Train office's configuration directory");
+                app.Press(Key.Escape);
+                app.RunUntil(() => !modal.IsMounted, limit);
+                Wait("Install…");
+            }
+            finally { app.Await(shell.ShutDownForQuit(), limit); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            root.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public void DesktopPluginControlsStackWithoutLosingTheHarnessTabsBelowOneThousandPixels()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-plugin-layout-");
@@ -73,7 +151,6 @@ public sealed class PluginResponsiveLayoutTests
             Rect Description() => app.FindAllContainingText("Each account keeps its plugins").Single().BoundsInWindow;
             void ClickVisibleControl(string label)
             {
-                // A host snapshot can replace a sidebar row while pending UI work is being pumped.
                 var bounds = app.FindByLabel(label).BoundsInWindow;
                 Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0);
                 var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);

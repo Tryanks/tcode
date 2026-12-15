@@ -17,6 +17,18 @@ if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
 if (args is ["--mode", "rpc", ..]) { await PiRpc.RunAsync(); return; }
+if (args is ["install", var package, "-l", "--approve"])
+{
+    File.WriteAllText("project-package", package);
+    return;
+}
+if (args is ["list", "--approve"])
+{
+    var location = Path.GetFileName(Environment.CurrentDirectory);
+    Console.WriteLine($"Project packages:\n  npm:{location}");
+    if (File.Exists("project-package")) Console.WriteLine("  " + File.ReadAllText("project-package"));
+    return;
+}
 if (args is ["--acp-forms"]) { await AcpForms.RunAsync(); return; }
 if (args is ["--acp-route", var route]) { await AcpRoute.RunAsync(route); return; }
 if (args is ["--editor-streams"])
@@ -30,6 +42,29 @@ if (args is ["--editor-streams"])
 }
 
 if (args.Contains("--version")) { Console.WriteLine("99.0.0"); return; }
+if (args is ["debug", "paths", "config"]) { Console.WriteLine(Environment.CurrentDirectory); return; }
+if (args is ["debug", "config", "--standalone"])
+{
+    Write(new[] { new { type = "document", path = Path.GetFullPath("opencode.json"), info = new { plugins = new[] { "rail" } } } });
+    return;
+}
+if (args is ["--server", var url, "plugin", var verb, ..])
+{
+    var endpoint = new Uri(url);
+    if (!endpoint.IsLoopback || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENCODE_PASSWORD")))
+        throw new InvalidOperationException("Expected a private plugin server.");
+    using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = endpoint };
+    using var response = await client.GetAsync("/api/plugin");
+    response.EnsureSuccessStatusCode();
+    Console.WriteLine(verb switch
+    {
+        "list" => "ID    VERSION  SOURCE\nrail  1.2.0    rail\n-     1.1.0    rail-ui",
+        "check" => "Server\n  rail 1.2.0 (current)\nTUI\n  rail-ui 1.1.0 (update available)",
+        "update" when args is [.., "rail-ui"] => "Updated TUI plugin",
+        _ => throw new ArgumentException("Unknown plugin operation.")
+    });
+    return;
+}
 if (args is ["plugin", "marketplace", "list", "--json"])
 {
     Console.WriteLine("""[{"name":"field-notes","kind":"local","source":{"path":"."}}]""");
@@ -37,6 +72,11 @@ if (args is ["plugin", "marketplace", "list", "--json"])
 }
 if (args is ["plugin", "list", "--json", "--available"])
 {
+    if (Environment.GetEnvironmentVariable("GROK_HOME") is { } home)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (File.Exists(Path.Join(home, "hold-listing"))) await Task.Delay(10, timeout.Token);
+    }
     Console.WriteLine("""[{"status":"available","name":"digest","marketplace":"field-notes","version":"1.0"}]""");
     return;
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using static Tcode.Host.Providers.PluginListing;
 using static Tcode.Host.Providers.ProviderJson;
@@ -110,24 +111,39 @@ internal sealed partial class PluginDriver
         if (lines.Count > 0) result.Errors.Add($"{cmd} printed lines Tcode could not read.\n{string.Join('\n', lines)}");
     }
 
+    private async Task<JsonObject[]> OpenCodePluginFilesAsync(CancellationToken cancel)
+    {
+        var (path, documents) = await OpenCodeServer.GlobalConfigAsync(command, cancel);
+        if (!Path.IsPathFullyQualified(path)) return documents;
+        string cli = Path.Join(path, "cli.json");
+        if (!File.Exists(cli)) return documents;
+        var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        var info = JsonNode.Parse(await File.ReadAllTextAsync(cli, cancel), documentOptions: options) as JsonObject
+            ?? throw new InvalidDataException("Expected an OpenCode CLI configuration object.");
+        return [.. documents, info];
+    }
+
     private async Task<PluginListing> ListOpenCodeAsync(CancellationToken cancel)
     {
-        var documents = await NativeMcp.OpenCodeConfigAsync(command, cancel);
+        var documents = await OpenCodePluginFilesAsync(cancel);
         var configured = documents.SelectMany(doc => doc["plugins"] as JsonArray ?? [])
             .Select(plugin => plugin is JsonValue ? plugin.ToString() : plugin.Text("package")).OfType<string>().Where(id =>
                 !id.StartsWith('-') && id != "*" && !id.EndsWith(".*", StringComparison.Ordinal) && !id.StartsWith("opencode.", StringComparison.Ordinal))
-            .ToArray();
+            .Distinct(StringComparer.Ordinal).ToArray();
         if (configured.Length == 0) return new();
+        await using var server = new OpenCodeServer(command, [], cancel);
+        await server.StartAsync(cancel);
+        var client = server.Client();
         async Task<(string Text, string? Error)> ReadAsync(string action)
         {
             try
             {
-                var output = await command.Append("plugin", action).RunAsync(cancel);
+                var output = await client.Append("plugin", action).RunAsync(cancel);
                 return (action == "check" && output.Output.Length > 0 ? output.Output : Output(output), null);
             }
             catch (Exception e) when (!cancel.IsCancellationRequested)
             {
-                return ("", $"opencode plugin {action}. {command.Redact(e.Message)}");
+                return ("", $"opencode plugin {action}. {client.Redact(e.Message)}");
             }
         }
         var messages = await Task.WhenAll(ReadAsync("list"), ReadAsync("check"));

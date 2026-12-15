@@ -11,6 +11,7 @@ public sealed partial class Workspace
 
     [State] private partial long SettingsRevision { get; set; }
     private JsonNode? diskUsage, storageMigration;
+    private bool restorePluginProjects;
 
     internal void OnSettingsEvent(JsonNode envelope)
     {
@@ -32,6 +33,7 @@ public sealed partial class Workspace
                 SelectedProfile = null;
                 SettingsNested = null;
                 RoleTemplates = null;
+                restorePluginProjects = !ViewOnly && Page == "settings" && SettingsSection == "settings.plugins";
                 PermissionScopeReady();
                 break;
             case "storage_migration_replaced":
@@ -56,6 +58,12 @@ public sealed partial class Workspace
             case "settings_snapshot":
             case "settings_replaced":
             case "providers_replaced":
+                if (restorePluginProjects && Settings != null && Providers != null)
+                {
+                    restorePluginProjects = false;
+                    if (Page == "settings" && SettingsSection == "settings.plugins") RefreshPluginViews();
+                }
+                break;
             case "provider_usage_changed":
             case "hosting_replaced":
             case "browser_access_replaced":
@@ -99,12 +107,7 @@ public sealed partial class Workspace
                     (projects.Length == 1 ? projects[0] : null);
                 PluginProject = (string?)project?["root"];
             }
-            if (Design.Compact)
-            {
-                foreach (var harness in PluginHarnesses())
-                    RefreshPluginCatalogs((string)harness["provider"]!);
-            }
-            else LoadPlugins(PluginHarness);
+            RefreshPluginViews();
         }
         if (section == "settings.usage") Command("refresh_provider_usage");
         if (section == "settings.source_control") Command("refresh_host_credentials");

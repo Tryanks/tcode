@@ -219,6 +219,8 @@ public sealed partial class Workspace
             body.Add(Text(PluginLabel("add_to_accounts")));
             foreach (var account in accounts) body.Add(CheckBox(account.Name, () => selected.Value.Contains(account.Id), value =>
                 selected.Value = value ? selected.Value.Append(account.Id).Distinct().ToArray() : selected.Value.Where(id => id != account.Id).ToArray()));
+            body.Add(PluginCommandPreview(() => selected.Value, () => source.Value,
+                () => package && inProject.Value ? "project" : "user", !package));
             body.Add(Row(SubtleButton(L("settings.cancel"), () => done(false)), AccentButton(PluginLabel("add"), () =>
             {
                 string value = source.Value.Trim();
@@ -231,7 +233,8 @@ public sealed partial class Workspace
                     Command(package ? "install_provider_plugin" : "add_provider_marketplace", data);
                 }
                 done(true);
-            }).Enabled(() => !string.IsNullOrWhiteSpace(source.Value) && selected.Value.Length > 0)).Justify(Justify.End).Gap(8));
+            }).Enabled(() => !string.IsNullOrWhiteSpace(source.Value) &&
+                CanInstallPlugin(selected.Value, package && inProject.Value ? PluginProject : null))).Justify(Justify.End).Gap(8));
             return body;
         }, wide: true);
     }
@@ -251,7 +254,8 @@ public sealed partial class Workspace
                 var line = Row(Text(account.Name).Grow()).AlignItems(Align.Center).Gap(8);
                 if (added) line.Add(Text(PluginLabel("added")).FontSize(12).Color(Design.Positive));
                 else if (CanChangeMarketplace(account)) line.Add(PluginSmallButton(PluginLabel("add"), () => Command("add_provider_marketplace",
-                    new() { ["profile_id"] = account.Id, ["source"] = (string?)market["source"], ["cwd"] = null })).Enabled(!account.Busy));
+                    new() { ["profile_id"] = account.Id, ["source"] = (string?)market["source"], ["cwd"] = null }))
+                    .Enabled(!account.Busy && PluginCatalogReady(account.User)));
                 var remove = Entries(account.User?["marketplace_actions"]).FirstOrDefault(a =>
                     (string?)a["type"] == "remove" && (string?)a["marketplace"] == name);
                 if (remove != null)
@@ -259,14 +263,14 @@ public sealed partial class Workspace
                     string label = PluginLabel("menu.remove_marketplace", account.Name);
                     line.Add(Design.IconButton("trash-2", label, () =>
                         Command("remove_provider_marketplace", new() { ["profile_id"] = account.Id, ["name"] = name, ["cwd"] = null }), 14, 24)
-                        .Enabled(!account.Busy));
+                        .Enabled(!account.Busy && PluginCatalogReady(account.User)));
                 }
                 card.Add(line);
             }
             if (!rows.Children.IsEmpty) rows.Add(SettingsDivider());
             rows.Add(card);
         }
-        var addable = allAccounts.Where(a => CanChangeMarketplace(a) && !a.Busy).ToArray();
+        var addable = allAccounts.Where(a => CanChangeMarketplace(a) && !a.Busy && PluginCatalogReady(a.User)).ToArray();
         if (names.Length == 0 && addable.Length == 0)
         {
             bool loading = accounts.All(a => a.User == null || Flag(a.User, "loading"));
@@ -326,7 +330,7 @@ public sealed partial class Workspace
                 var holder = accounts.Select(AccountEntry).FirstOrDefault(cell => Installation(cell, target) != null);
                 if (holder == null) continue;
                 bool on = (bool?)Installation(holder, target)?["scope_enabled"] ?? (string?)holder["enabled"] == "yes";
-                var via = accounts.FirstOrDefault(a => Entries(AccountEntry(a)?["actions"]).Any(action =>
+                var via = accounts.FirstOrDefault(a => PluginCatalogReady(a.Project) && Entries(AccountEntry(a)?["actions"]).Any(action =>
                     (string?)action["type"] == (on ? "disable" : "enable") && (string?)action["scope"] == target));
                 string label = PluginLabel(target == "project" ? "this_project" : "local_only");
                 shared.Add(Row(Text(label).Grow(), ToggleSwitch(() => on, value =>
@@ -338,6 +342,7 @@ public sealed partial class Workspace
         foreach (var account in accounts)
         {
             var catalog = project ? account.Project : account.User;
+            bool writable = !account.Busy && PluginCatalogReady(catalog);
             var cell = AccountEntry(account);
             var installs = Entries(cell?["installations"]).Where(i => !Flag(i, "other_project") &&
                 ((string?)i["scope"] == scope || project && (string?)i["scope"] == "local")).ToArray();
@@ -365,7 +370,7 @@ public sealed partial class Workspace
                         if (op != (on ? "disable" : "enable")) continue;
                         toggle = ToggleSwitch(() => on, value => RunPluginAction(account.Id, id, value ? "enable" : "disable", actionScope))
                             .AccessibleName(name + " · " + account.Name)
-                            .Enabled(!account.Busy);
+                            .Enabled(writable);
                         if (!compact) controls.Add(toggle);
                     }
                     else
@@ -374,8 +379,8 @@ public sealed partial class Workspace
                         string label = op == "uninstall" && !compact
                             ? PluginLabel("menu.uninstall", account.Name) : PluginLabel("action." + op);
                         if (!compact && op == "uninstall")
-                            actions.Add(MenuFlyoutItem(label, () => RunPluginAction(account.Id, id, op, actionScope), isEnabled: () => !account.Busy));
-                        else controls.Add(PluginSmallButton(label, () => RunPluginAction(account.Id, id, op, actionScope)).Enabled(!account.Busy));
+                            actions.Add(MenuFlyoutItem(label, () => RunPluginAction(account.Id, id, op, actionScope), isEnabled: () => writable));
+                        else controls.Add(PluginSmallButton(label, () => RunPluginAction(account.Id, id, op, actionScope)).Enabled(writable));
                     }
                 }
             }

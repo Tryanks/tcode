@@ -153,7 +153,7 @@ public sealed partial class ProviderModule(bool startChecks = false) : IHostModu
             ["login_shell_unread"] = peer.Full ? host.Extras.Text("login_shell_unread") : null,
             ["secret_names"] = peer.Full ? profiles.SecretNames.Copy() : new JsonObject(),
             ["secrets_unreadable"] = peer.Full ? profiles.SecretsUnreadable : null,
-            ["plugins"] = peer.Full ? PluginCatalogs() : new JsonArray(), ["harnesses"] = harnesses
+            ["plugins"] = peer.Full ? PluginCatalogs(peer) : new JsonArray(), ["harnesses"] = harnesses
         };
     }
 

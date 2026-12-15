@@ -142,26 +142,9 @@ public sealed partial class Workspace
         if (market != null) source = kind == "unknown" ? market : market + " · " + source;
 
         var title = Wrap(Text(name).FontSize(14).FontWeight(500).Color(Design.Ink), Text(source).FontSize(12).Color(Design.Muted)).Gap(8);
-        var scopes = new Dictionary<string, List<string>>();
         foreach (string account in accounts)
-        {
-            foreach (var project in new string?[] { null, PluginProject }.Distinct())
-            {
-                var catalog = PluginCatalog(account, project);
-                var item = index.Lookup(catalog, id);
-                if (item == null) continue;
-                if (project == null && Entries(item["installations"]).Any(i => (string?)i["scope"] == "user"))
-                    title.Add(Text(L("providers.plugins.installed_in").Replace("%{name}", PluginAccountName(account))).FontSize(12).Color(Design.Positive));
-                if (Entries(catalog?["pending"]).Any()) continue;
-                foreach (var action in Entries(item["actions"]))
-                {
-                    if ((string?)action["type"] != "install" || (string?)action["scope"] is not { } scope ||
-                        (scope == "user") != (project == null)) continue;
-                    if (!scopes.TryGetValue(account, out var offered)) scopes.Add(account, offered = []);
-                    if (!offered.Contains(scope)) offered.Add(scope);
-                }
-            }
-        }
+            if (Entries(index.Lookup(PluginCatalog(account, null), id)?["installations"]).Any(i => (string?)i["scope"] == "user"))
+                title.Add(Text(L("providers.plugins.installed_in").Replace("%{name}", PluginAccountName(account))).FontSize(12).Color(Design.Positive));
 
         var info = Column(title).AlignItems(Align.Stretch).Gap(3).Grow();
         if ((string?)entry["description"] is { Length: > 0 } description)
@@ -174,22 +157,46 @@ public sealed partial class Workspace
         var row = Row().AlignItems(Align.Start).Gap(12).Padding(12);
         if (!Design.Compact) row.Add(Design.Icon("puzzle", 16).Foreground(Design.Muted));
         row.Add(info);
-        if (scopes.Count > 0) row.Add(Button(L("providers.plugins.install_more"), async ct => await ChoosePluginInstall(id, name, scopes)));
+        var first = InstallScopes(id, accounts, index).FirstOrDefault();
+        if (first.Key != null)
+            row.Add(Button(L("providers.plugins.install_more"), async ct => await ChoosePluginInstall(id, name, first.Key, first.Value[0])));
         return row;
     }
 
-    private async Task ChoosePluginInstall(string id, string name, Dictionary<string, List<string>> scopes)
+    private Dictionary<string, List<string>> InstallScopes(string id, IEnumerable<string> accounts, PluginBrowseIndex? index = null)
     {
-        string first = scopes.Keys.First();
-        var selected = new Signal<string[]>([first]);
-        var scope = new Signal<string>(scopes[first][0]);
-        IEnumerable<string> AvailableScopes() => scopes.Values.SelectMany(options => options).Distinct()
-            .Where(option => selected.Value.All(account => scopes[account].Contains(option)));
-
-        await SettingsDialog(L("providers.plugins.install_title").Replace("%{name}", name), done =>
+        var scopes = new Dictionary<string, List<string>>();
+        foreach (string account in accounts)
+        foreach (var project in new string?[] { null, PluginProject }.Distinct())
         {
+            var catalog = PluginCatalog(account, project);
+            if (!PluginCatalogReady(catalog)) continue;
+            var item = index != null ? index.Lookup(catalog, id) :
+                Entries(catalog?["entries"]).FirstOrDefault(entry => (string?)entry["id"] == id);
+            foreach (var action in Entries(item?["actions"]))
+            {
+                if ((string?)action["type"] != "install" || (string?)action["scope"] is not { } scope ||
+                    (scope == "user") != (project == null)) continue;
+                if (!scopes.TryGetValue(account, out var offered)) scopes.Add(account, offered = []);
+                if (!offered.Contains(scope)) offered.Add(scope);
+            }
+        }
+        return scopes;
+    }
+
+    private async Task ChoosePluginInstall(string id, string name, string first, string initialScope)
+    {
+        var selected = new Signal<string[]>([first]);
+        var scope = new Signal<string>(initialScope);
+        await SettingsDialog(L("providers.plugins.install_title").Replace("%{name}", name), done => Dynamic(() =>
+        {
+            _ = SettingsRevision;
+            var scopes = InstallScopes(id, PluginProfiles(PluginHarness));
+            IEnumerable<string> AvailableScopes() => scopes.Values.SelectMany(options => options).Distinct()
+                .Where(option => selected.Value.All(account => scopes.TryGetValue(account, out var choices) && choices.Contains(option)));
+
             var body = Column(Text(L("providers.plugins.install_accounts")).FontSize(14).FontWeight(500)).AlignItems(Align.Stretch).Gap(8);
-            foreach (var account in scopes.Keys)
+            foreach (var account in scopes.Keys.Union(selected.Peek()))
                 body.Add(CheckBox(PluginAccountName(account), () => selected.Value.Contains(account), add =>
                 {
                     selected.Value = add ? selected.Value.Append(account).Distinct().ToArray() :
@@ -198,16 +205,20 @@ public sealed partial class Workspace
                 }));
             body.Add(Text(L("providers.plugins.scope_title")).FontSize(14).FontWeight(500));
             body.Add(ComboBox(() => scope.Value, value => scope.Value = value, AvailableScopes, value => value,
-                value => L("providers.plugins.scope." + value)));
+                value => L("providers.plugins.install_scope." + value).Replace("%{project}", PluginProject ?? "")));
+            body.Add(PluginCommandPreview(() => selected.Value, () => id, () => scope.Value));
             body.Add(Row(SubtleButton(L("settings.cancel"), () => done(false)),
-                AccentButton(L("providers.plugins.action.install"), () =>
+                Dynamic(() => AccentButton(selected.Value.Length > 1 ?
+                    L("providers.plugins.install_to_count").Replace("%{count}", selected.Value.Length.ToString()) :
+                    L("providers.plugins.action.install"), () =>
                 {
                     foreach (string account in selected.Value)
                         Command("install_provider_plugin", new() { ["profile_id"] = account, ["entry_id"] = id,
                             ["scope"] = scope.Value, ["cwd"] = scope.Value == "user" ? null : PluginProject });
                     done(true);
-                }).Enabled(() => selected.Value.Length > 0 && AvailableScopes().Contains(scope.Value))).Justify(Justify.End).Gap(8));
+                }).Enabled(() => AvailableScopes().Contains(scope.Value) &&
+                    CanInstallPlugin(selected.Value, scope.Value == "user" ? null : PluginProject)))).Justify(Justify.End).Gap(8));
             return body;
-        });
+        }));
     }
 }

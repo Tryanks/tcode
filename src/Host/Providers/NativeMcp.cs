@@ -16,7 +16,7 @@ internal static class NativeMcp
         var home = profile.ConfigDirectory(command);
         if (profile.Kind == "open_code")
         {
-            var documents = await OpenCodeConfigAsync(command, cancel);
+            var (_, documents) = await OpenCodeServer.GlobalConfigAsync(command, cancel);
             return List(documents.SelectMany(d => d.Object("mcp").Object("servers") ?? new JsonObject()));
         }
         var path = profile.Kind switch
@@ -57,16 +57,6 @@ internal static class NativeMcp
                 servers[name] = fields;
             }
         return List(servers);
-    }
-
-    internal static async Task<JsonObject[]> OpenCodeConfigAsync(HarnessCommand command, CancellationToken cancel)
-    {
-        var path = (await command.Append("debug", "paths", "config").RunAsync(cancel)).RequireSuccess().Trim();
-        var config = (await command.Append("debug", "config", "--standalone").RunAsync(cancel)).RequireSuccess();
-        if (JsonNode.Parse(config) is not JsonArray sources)
-            throw new InvalidDataException("Expected OpenCode configuration sources.");
-        return sources.OfType<JsonObject>().Where(source => source.Text("type") == "document"
-            && Path.GetDirectoryName(source.Text("path")) == path).Select(source => source.Object("info")).OfType<JsonObject>().ToArray();
     }
 
     private static JsonArray List(IEnumerable<KeyValuePair<string, JsonNode?>> entries)

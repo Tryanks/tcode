@@ -11,6 +11,7 @@ internal sealed class OpenCodeServer : IAsyncDisposable
 {
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
     private readonly HarnessCommand launch;
+    private readonly HarnessCommand client;
     private readonly CancellationToken stopping;
     private HarnessProcess? process;
     private Task? drain;
@@ -25,7 +26,8 @@ internal sealed class OpenCodeServer : IAsyncDisposable
         var password = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
         var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes("opencode:" + password));
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", credentials);
-        var configured = command.WithEnv("OPENCODE_PASSWORD", password);
+        client = command.WithEnv("OPENCODE_PASSWORD", password);
+        var configured = client;
         if (servers.Count > 0)
         {
             var content = command.Environment.GetValueOrDefault("OPENCODE_CONFIG_CONTENT") ??
@@ -37,6 +39,17 @@ internal sealed class OpenCodeServer : IAsyncDisposable
             Arguments = ["serve", .. command.Arguments, "--stdio", "--hostname", "127.0.0.1"],
             Secrets = [.. configured.Secrets, credentials, .. servers.Select(server => server.Bearer)]
         };
+    }
+
+    internal static async Task<(string Root, JsonObject[] Documents)> GlobalConfigAsync(HarnessCommand command, CancellationToken cancel)
+    {
+        var path = (await command.Append("debug", "paths", "config").RunAsync(cancel)).RequireSuccess().Trim();
+        var config = (await command.Append("debug", "config", "--standalone").RunAsync(cancel)).RequireSuccess();
+        if (JsonNode.Parse(config) is not JsonArray sources)
+            throw new InvalidDataException("Expected OpenCode configuration sources.");
+        var documents = sources.OfType<JsonObject>().Where(source => source.Text("type") == "document"
+            && Path.GetDirectoryName(source.Text("path")) == path).Select(source => source.Object("info")).OfType<JsonObject>().ToArray();
+        return (path, documents);
     }
 
     internal static JsonObject MergeConfig(string? content, IReadOnlyList<McpEndpoint> servers)
@@ -54,6 +67,24 @@ internal sealed class OpenCodeServer : IAsyncDisposable
     }
 
     internal async Task StartAsync(CancellationToken cancel)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel, stopping);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        try
+        {
+            await ConnectAsync(timeout.Token);
+            while (!(await GetAsync("/api/plugin", timeout.Token)).Rows("data").Any())
+                while ((await NextAsync(timeout.Token)).Text("type") != "plugin.updated") { }
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested && !stopping.IsCancellationRequested)
+        {
+            throw new TimeoutException("OpenCode did not load its plugins within 60 seconds.");
+        }
+    }
+
+    internal HarnessCommand Client() => client.Append("--server", http.BaseAddress!.AbsoluteUri);
+
+    private async Task ConnectAsync(CancellationToken cancel)
     {
         process = await HarnessProcess.StartAsync(launch, stopping);
         var line = await process.Output.ReadLineAsync(cancel);

@@ -180,6 +180,109 @@ public sealed class PluginTests
         Assert.IsFalse(PluginChange.Parse("install_provider_plugin", fields).Offered("pi", pi, false));
         fields["entry_id"] = "--trust";
         Assert.IsNull(ProviderPluginCommand.Preview("pi", null, "install_provider_plugin", fields));
+        fields["entry_id"] = "rail-notes";
+        fields["scope"] = "user";
+        Assert.AreEqual("opencode plugin update rail-notes",
+            ProviderPluginCommand.Preview("open_code", null, "update_provider_plugin", fields));
+        Assert.AreEqual("opencode plugin add rail-notes",
+            ProviderPluginCommand.Preview("open_code", null, "install_provider_plugin", fields));
+        Assert.AreEqual("opencode plugin remove rail-notes",
+            ProviderPluginCommand.Preview("open_code", null, "uninstall_provider_plugin", fields));
+    }
+
+    [TestMethod]
+    public async Task OpenCodeChecksAndUpdatesServerAndTuiPackagesOnAPrivateEndpoint()
+    {
+        var root = Directory.CreateTempSubdirectory("opencode-plugins-");
+        try
+        {
+            var cli = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            var command = new HarnessCommand(cli, [], new Dictionary<string, string>(), root.FullName, []);
+            var profile = new HarnessProfile(Harness.Get("open_code"), "opencode", new(), new(), 0);
+            var driver = new PluginDriver(profile, command, false);
+            await File.WriteAllTextAsync(Path.Join(root.FullName, "cli.json"),
+                """{"plugins":["rail", {"package":"rail-ui"}, "-off", "opencode.*",],}""");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var listing = await driver.ListAsync(timeout.Token);
+            Assert.IsEmpty(listing.Errors);
+            CollectionAssert.AreEqual(new[] { "rail", "rail-ui" }, listing.Entries.Select(item => item.Text("id")).ToArray());
+            Assert.AreEqual("1.2.0", listing.Entries[0].Text("version"));
+            Assert.AreEqual("1.1.0", listing.Entries[1].Text("version"));
+            Assert.Contains("update available", listing.Entries[1].Strings("errors").Single());
+            var update = PluginChange.Parse("update_provider_plugin", new() { ["entry_id"] = "rail-ui", ["scope"] = "user" });
+            var result = await driver.ApplyAsync(update, null, timeout.Token);
+            Assert.AreEqual("Updated TUI plugin", result.Diagnostics[0]?[1]?.ToString());
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task TwoClientsKeepTheirProjectAndAProjectInstallRefreshesEachAccountUsingIt()
+    {
+        var root = Directory.CreateTempSubdirectory("tcode-project-plugins-");
+        try
+        {
+            var north = root.CreateSubdirectory("north").FullName;
+            var south = root.CreateSubdirectory("south").FullName;
+            var peer = new HostPeer("phone", DeviceId: "second");
+            await using var host = new HostRuntime(root.FullName);
+            var cli = Path.Join(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            host.Settings.Ensure("providers")["pi"] = new JsonObject { ["binary_path"] = cli };
+            host.Settings.Ensure("profiles")["work"] = new JsonObject
+            {
+                ["kind"] = "pi", ["home_path"] = root.CreateSubdirectory("work").FullName
+            };
+            var runtime = new ProviderModule();
+            host.Register(runtime);
+            await host.StartAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var token = timeout.Token;
+            Task List(HostPeer client, string cwd, string id = "pi") =>
+                host.InvokeAsync(client, "command", "refresh_provider_plugins", new() { ["profile_id"] = id, ["cwd"] = cwd }, token);
+            async Task<string[]> Packages(HostPeer client, string profile, string project)
+            {
+                while (true)
+                {
+                    var response = await host.InvokeAsync(client, "subscribe", "providers", new(), token);
+                    var row = response.Object("content").Rows("plugins").Single(p => p.Text("profile_id") == profile);
+                    Assert.AreEqual(project, row.Text("context_cwd"));
+                    if (!row.Flag("loading") && !row.Strings("pending").Any())
+                    {
+                        Assert.AreEqual("fresh", row.Object("state").Text("type"));
+                        return row.Rows("entries").Select(p => p.Required("id")).ToArray();
+                    }
+                    await Task.Delay(15, token);
+                }
+            }
+            await List(HostPeer.Local, north);
+            await List(peer, south);
+            await List(peer, north, "work");
+            Assert.AreEqual("npm:north", (await Packages(HostPeer.Local, "pi", north)).Single());
+            Assert.AreEqual("npm:south", (await Packages(peer, "pi", south)).Single());
+            Assert.AreEqual("npm:north", (await Packages(peer, "work", north)).Single());
+            var wrongProject = await Assert.ThrowsExactlyAsync<ProtocolException>(() =>
+                host.InvokeAsync(peer, "command", "install_provider_plugin", new()
+                {
+                    ["profile_id"] = "pi", ["entry_id"] = "npm:route", ["scope"] = "project", ["cwd"] = north
+                }, token));
+            Assert.AreEqual("plugin_catalog_stale", wrongProject.Code);
+            var store = ((IProviderCatalog)runtime).Catalog;
+            await host.OnHostAsync(async () =>
+                await store.SetCommandsAsync(store.Profiles.Single(p => p.Id == "work"), [new JsonObject { ["name"] = "old" }]));
+            await host.InvokeAsync(HostPeer.Local, "command", "install_provider_plugin", new()
+            {
+                ["profile_id"] = "pi", ["entry_id"] = "npm:route", ["scope"] = "project", ["cwd"] = north
+            }, token);
+            Assert.Contains("npm:route", await Packages(HostPeer.Local, "pi", north));
+            Assert.Contains("npm:route", await Packages(peer, "work", north));
+            Assert.AreEqual("npm:south", (await Packages(peer, "pi", south)).Single());
+            Assert.IsEmpty(await host.OnHostAsync(() => ProviderCatalog.Commands(runtime, "pi", "work", null)));
+            await List(peer, north);
+            Assert.Contains("npm:route", await Packages(peer, "pi", north));
+            await host.OnHostAsync(() => host.Disconnect(peer));
+            Assert.Contains("npm:route", await Packages(HostPeer.Local, "pi", north));
+        }
+        finally { root.Delete(true); }
     }
 
     [TestMethod]

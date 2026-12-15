@@ -6,12 +6,14 @@ namespace Tcode.Host;
 
 public sealed partial class ProviderModule
 {
-    private readonly Dictionary<(string Profile, bool Project), PluginCatalog> pluginCatalogs = [];
+    private readonly Dictionary<(string Profile, string? Cwd), PluginCatalog> pluginCatalogs = [];
 
     private sealed class PluginCatalog(HarnessProfile profile, string? cwd)
     {
         internal HarnessProfile Profile { get; } = profile;
         internal string? Cwd { get; } = cwd;
+        internal HashSet<string> Viewers { get; } = [];
+        internal bool VisibleTo(HostPeer peer) => Cwd is null || Viewers.Contains(peer.Id);
         internal PluginListing Listing { get; set; } = new();
         internal JsonObject State { get; set; } = Stale("not_loaded");
         internal CancellationTokenSource? Reading { get; set; }
@@ -53,12 +55,13 @@ public sealed partial class ProviderModule
         internal CancellationTokenSource? Running { get; set; }
     }
 
-    private JsonArray PluginCatalogs() => new(pluginCatalogs.Values.Where(row => profiles.Current(row.Profile))
+    private JsonArray PluginCatalogs(HostPeer peer) => new(pluginCatalogs.Values.Where(row => row.VisibleTo(peer) && profiles.Current(row.Profile))
         .OrderBy(row => row.Profile.Id, StringComparer.Ordinal).ThenBy(row => row.Cwd, StringComparer.Ordinal)
         .Select(row => (JsonNode)row.Snapshot()).ToArray());
 
     private void RegisterPlugins()
     {
+        host.Disconnected += peer => LeavePluginProjects(peer);
         foreach (var name in new[] { "install_provider_plugin", "uninstall_provider_plugin", "set_provider_plugin_enabled",
             "update_provider_plugin", "add_provider_marketplace", "remove_provider_marketplace", "refresh_provider_plugins",
             "cancel_plugin_operation", "stop_plugin_listing", "resolve_plugin_challenge" })
@@ -71,13 +74,13 @@ public sealed partial class ProviderModule
         var fields = call.Args;
         if (call.Type == "resolve_plugin_challenge")
         {
-            ResolveChallenge(fields.Number("op_id"), fields.Flag("accept"));
+            ResolveChallenge(call.Peer, fields.Number("op_id"), fields.Flag("accept"));
             return Wire.Unit();
         }
         string id = fields.Required("profile_id");
         if (call.Type is "stop_plugin_listing" or "cancel_plugin_operation")
         {
-            foreach (var item in pluginCatalogs.Values.Where(item => item.Profile.Id == id))
+            foreach (var item in pluginCatalogs.Values.Where(item => item.Profile.Id == id && item.VisibleTo(call.Peer)))
             {
                 if (call.Type == "stop_plugin_listing")
                 {
@@ -92,11 +95,12 @@ public sealed partial class ProviderModule
         if (!ProviderCapabilities.Plugins(profile.Kind).Strings("actions").Any())
             throw new ProtocolException("plugin_management_unsupported", "This provider's plugins cannot be managed from Tcode.");
         string? cwd = fields.Trimmed("cwd");
-        var key = (profile.Id, cwd is not null);
+        var key = (profile.Id, cwd);
         var current = pluginCatalogs.GetValueOrDefault(key);
         if (call.Type == "refresh_provider_plugins")
         {
-            if (current is null || current.Cwd != cwd || !profiles.Current(current.Profile))
+            if (cwd is not null) LeavePluginProjects(call.Peer, id, cwd);
+            if (current is null || !profiles.Current(current.Profile))
             {
                 if (current is not null)
                 {
@@ -105,11 +109,13 @@ public sealed partial class ProviderModule
                 }
                 current = pluginCatalogs[key] = new(profile, cwd);
             }
-            ReadPlugins(current);
+            if (cwd is not null) current.Viewers.Add(call.Peer.Id);
+            if (current.Reading == null) ReadPlugins(current);
             Publish();
             return Wire.Unit();
         }
-        if (current is null || current.Cwd != cwd || !profiles.Current(current.Profile) || current.State.Text("type") != "fresh")
+        if (current is null || !current.VisibleTo(call.Peer) || !profiles.Current(current.Profile) ||
+            current.Reading != null || current.State.Text("type") != "fresh")
             throw new ProtocolException("plugin_catalog_stale", "List this provider's plugins again before changing them.");
         if (pluginCatalogs.Values.Any(item => item.Profile.Id == id && item.Operation is not null))
             throw new ProtocolException("plugin_operation_in_flight", "Another plugin change for this provider is still running.");
@@ -121,6 +127,19 @@ public sealed partial class ProviderModule
         else ExecutePlugin(current, operation);
         Publish();
         return Wire.Unit();
+    }
+
+    private void LeavePluginProjects(HostPeer peer, string? profile = null, string? keep = null)
+    {
+        foreach (var (key, item) in pluginCatalogs.ToArray())
+        {
+            if (key.Cwd == null || key.Cwd == keep || profile != null && key.Profile != profile ||
+                !item.Viewers.Remove(peer.Id) || item.Viewers.Count > 0) continue;
+            if (item.Operation?.Running != null) continue;
+            CancelPlugin(item, false);
+            item.StopReading("context_changed");
+            pluginCatalogs.Remove(key);
+        }
     }
 
     private void DropPlugins(string slot)
@@ -210,10 +229,10 @@ public sealed partial class ProviderModule
         => op.Challenge = Challenge(item, op, Wire.Tag("confirm_destructive",
             new JsonObject { ["uninstalls"] = item.Listing.Removal(op.Change.Id)?.DeepClone() ?? new JsonArray() }));
 
-    private void ResolveChallenge(long? id, bool accept)
+    private void ResolveChallenge(HostPeer peer, long? id, bool accept)
     {
         if (id is null || pluginCatalogs.Values.FirstOrDefault(item => item.Operation?.Challenge.Number("op_id") == id) is not { } current ||
-            current.Operation is not { Challenge: { } challenge } op || !profiles.Current(current.Profile))
+            !current.VisibleTo(peer) || current.Operation is not { Challenge: { } challenge } op || !profiles.Current(current.Profile))
             throw new ProtocolException("unknown_plugin_challenge", "This confirmation is no longer pending.");
         if (!accept)
         {
@@ -295,6 +314,11 @@ public sealed partial class ProviderModule
                 stop.Dispose();
                 if (item.Operation == op && !host.Stopping.IsCancellationRequested)
                 {
+                    if (item.Cwd != null && item.Viewers.Count == 0)
+                    {
+                        pluginCatalogs.Remove((item.Profile.Id, item.Cwd));
+                        if (op.Challenge != null) CancelPlugin(item, false);
+                    }
                     if (op.Challenge is null)
                     {
                         item.Operation = null;
@@ -308,8 +332,10 @@ public sealed partial class ProviderModule
 
     private void RefreshAfterChange(PluginCatalog item, PluginChange change)
     {
-        Run(catalog.ClearCommandsAsync(item.Profile));
         bool shared = change.Scope is "project" or "local";
+        foreach (var affected in catalog.Profiles.Where(p => p.Kind == item.Profile.Kind &&
+            (shared || p.Settings.Text("home_path") == item.Profile.Settings.Text("home_path"))))
+            Run(catalog.ClearCommandsAsync(affected));
         foreach (var other in pluginCatalogs.Values)
         {
             if (other.Profile.Kind != item.Profile.Kind || other.Profile.Settings.Text("home_path") != item.Profile.Settings.Text("home_path") &&

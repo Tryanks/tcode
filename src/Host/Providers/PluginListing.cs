@@ -135,6 +135,12 @@ internal sealed partial class PluginDriver(HarnessProfile profile, HarnessComman
         var args = ProviderPluginCommand.Arguments(profile.Kind, change.Operation, change.Fields, accepted)
             ?? throw new InvalidOperationException("Unsupported plugin action.");
         if (profile.Kind == "codex") return await ApplyCodexAsync(change, token);
+        if (profile.Kind == "open_code" && change.Action == "update")
+        {
+            await using var server = new OpenCodeServer(command, [], token);
+            await server.StartAsync(token);
+            return PluginResult.Message(Output(await server.Client().Append(args).RunAsync(token, 600)));
+        }
         var result = await command.Append(args).RunAsync(token, 600);
         if (profile.Kind == "claude_code" && change.Action is not ("add_marketplace" or "remove_marketplace")) return ClaudeResult(result);
         if (profile.Kind == "grok")

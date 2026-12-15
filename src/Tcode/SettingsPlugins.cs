@@ -23,6 +23,51 @@ public sealed partial class Workspace
         RefreshPluginCatalogs(kind);
     }
 
+    private void RefreshPluginViews()
+    {
+        if (!Design.Compact) LoadPlugins(PluginHarness);
+        else foreach (var harness in PluginHarnesses()) RefreshPluginCatalogs((string)harness["provider"]!);
+    }
+
+    private static bool PluginCatalogReady(JsonNode? catalog) =>
+        (string?)catalog?["state"]?["type"] == "fresh" && !Flag(catalog, "loading") && !Entries(catalog?["pending"]).Any();
+
+    private bool CanInstallPlugin(string[] selected, string? project)
+    {
+        _ = SettingsRevision;
+        return selected.Length != 0 && selected.All(id => PluginCatalogReady(PluginCatalog(id, project)) &&
+            !Entries(PluginCatalog(id, null)?["pending"]).Any() && !Entries(PluginCatalog(id, PluginProject)?["pending"]).Any());
+    }
+
+    private Node PluginCommandPreview(Func<string[]> accounts, Func<string> source, Func<string> scope, bool market = false) =>
+        Dynamic(() =>
+        {
+            _ = SettingsRevision;
+            string value = source().Trim(), where = scope();
+            var result = Column().AlignItems(Align.Stretch).Gap(8);
+            if (string.IsNullOrEmpty(value) || accounts().Length == 0 || where.Length == 0) return result;
+            string kind = PluginHarness;
+            var fields = market ? new JsonObject { ["source"] = value } :
+                new JsonObject { ["entry_id"] = value, ["scope"] = where };
+            string operation = market ? "add_provider_marketplace" : "install_provider_plugin";
+            if (!market)
+                result.Add(Text(PluginLabel("install_scope." + where + "_help")).Wrap().FontSize(12).Color(Design.Muted));
+            foreach (string account in accounts())
+            {
+                var path = (string?)Settings?["profiles"]?[account]?["binary_path"] ??
+                    (string?)Settings?["providers"]?[ProviderKey(kind)]?["binary_path"];
+                var command = ProviderPluginCommand.Preview(kind, path?.Trim(), operation, fields);
+                if (command == null) continue;
+                var name = PluginAccountName(account);
+                var caption = where == "user" ? PluginLabel("runs_as", name) : name + " · " + PluginProject;
+                result.Add(Column(Text(command).Font(Design.Mono).FontSize(13).Wrap().Selectable()
+                        .TestId("plugin-install-command-" + account),
+                    Text(caption).FontSize(12).Color(Design.Muted).Wrap()).Gap(3)
+                    .AlignItems(Align.Stretch).Padding(10, 8).CornerRadius(8).Background(Design.Secondary));
+            }
+            return result;
+        });
+
     private void RefreshPluginCatalogs(string kind)
     {
         foreach (var profile in PluginProfiles(kind))

@@ -63,32 +63,16 @@ internal sealed partial class OpenCodeSession : ProviderSession
         return models;
     }
 
-    private async Task InitializeAsync(CancellationToken cancel)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel, Stopping);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        try
-        {
-            await server.StartAsync(timeout.Token);
-            while (!(await server.GetAsync("/api/plugin", timeout.Token)).Rows("data").Any())
-                while ((await server.NextAsync(timeout.Token)).Text("type") != "plugin.updated") { }
-        }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested && !Stopping.IsCancellationRequested)
-        {
-            throw new TimeoutException("OpenCode did not load its plugins within 60 seconds.");
-        }
-    }
-
     internal async Task<JsonArray> ProbeAsync(CancellationToken cancel)
     {
-        await InitializeAsync(cancel);
+        await server.StartAsync(cancel);
         var models = await server.GetAsync("/api/model", cancel);
         return Models(models, (await server.GetAsync("/api/model/default", cancel))["data"]);
     }
 
     internal override async Task StartAsync(CancellationToken cancel)
     {
-        await InitializeAsync(cancel);
+        await server.StartAsync(cancel);
         var requested = Reference(Model, variant);
         var selected = Options.Selected("agent");
         JsonObject result;
