@@ -33,8 +33,6 @@ public sealed class SideQuestionTests
         var first = Ask("first");
         await f.WaitUntil(() => first.IsCompleted || File.Exists(Path.Combine(f.Project, "question.pending")));
         if (first.IsCompleted) Assert.Fail("Unexpected immediate response: " + await first);
-        // Launch may announce a provider identity and rewind capability.
-        // No question, answer or new turn belongs in the event log.
         foreach (var row in session.Records.Skip(before))
             Assert.IsTrue((string?)row["event"]?["type"] is "session_started" or "rewind_availability", row.ToJsonString());
         int started = session.Records.Count;

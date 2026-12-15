@@ -3,7 +3,6 @@ using static Tcode.Host.Providers.ProviderJson;
 
 namespace Tcode.Host.Providers;
 
-// A side answer belongs to the requesting client. It is never a turn event.
 internal sealed record SideAnswer(string? Text, string? Instructions = null)
 {
     internal JsonObject Response()
@@ -32,8 +31,6 @@ internal sealed partial class CodexSession : ISideQuestions
 {
     public async Task<SideAnswer> AskAsync(string question, CancellationToken cancel)
     {
-        // A restored session might have no in-memory active turn ID. Sample the
-        // latest native turn and have the server reject a stale selection.
         var request = Thread;
         request["limit"] = 1;
         request["sortDirection"] = "desc";

@@ -17,8 +17,6 @@ public sealed partial class SessionModule
         ValidateSelection(r);
         string? space = call.Peer.SpaceId ?? (string?)r.Extras["turn_space"];
         if (!Allowed(r, space)) throw new ProtocolException("out_of_scope", "This operation is unavailable in this space.");
-        // Match an existing process exactly. Never interrupt a turn or rebind a
-        // shared session just to answer an auxiliary question.
         if (r.Process == null && r.Launch == null) Put(r.Extras, "turn_space", space);
         await EnsureStarted(r);
         if (!Alive(r)) throw Unanswered();
