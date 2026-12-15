@@ -98,13 +98,32 @@ public sealed class BrowserTests
         await Click(Button("Thread Notebook search"));
         await Click(Button("Toggle diff panel"));
         await Click(page.GetByRole(AriaRole.Tab, new() { Name = "Pull requests" }));
-        await Click(Button("Normalize search"));
-        var refresh = Button("Refresh");
-        await refresh.HoverAsync(new() { Force = true, Timeout = 12000 });
-        await page.GetByRole(AriaRole.Tooltip, new() { Name = "Refresh" }).WaitForAsync(new() { Timeout = 8000 });
-        await Click(refresh);
-        await Click(Button("Back to pull requests"));
-        await Button("Normalize search").WaitForAsync(new() { Timeout = 12000 });
+        for (int round = 0; round < 12; round++)
+        {
+            try
+            {
+                await Click(Button("Normalize search"));
+                await Button("Retry").WaitForAsync(new() { Timeout = 12000 });
+                var refresh = Button("Refresh");
+                await refresh.HoverAsync(new() { Force = true, Timeout = 12000 });
+                await page.GetByRole(AriaRole.Tooltip, new() { Name = "Refresh" }).WaitForAsync(new() { Timeout = 8000 });
+                await using var previous = await refresh.ElementHandleAsync();
+                await Click(refresh);
+                await previous.WaitForElementStateAsync(ElementState.Hidden, new() { Timeout = 12000 });
+                await Button("Retry").WaitForAsync(new() { Timeout = 12000 });
+                await Click(Button("Back to pull requests"));
+                await Button("Normalize search").WaitForAsync(new() { Timeout = 12000 });
+            }
+            catch
+            {
+                Console.Error.WriteLine($"Round {round + 1} {await page.Locator("body").AriaSnapshotAsync()}");
+                throw;
+            }
+        }
+        await Click(Button("Settings"));
+        await Click(Button("Remote"));
+        await page.GetByTestId("settings-content").Filter(new() { HasText = "This host is running in browser-only mode" })
+            .WaitForAsync(new() { Timeout = 12000 });
     }
 }
 #endif
