@@ -215,8 +215,14 @@ public sealed class SidebarIntegrationTests
             var index = new
             {
                 projects = new[] { new { id = "notes", name = "Notes", root = project, created_at = 100 } },
-                sessions = new[] { new { id = "hold", project_id = "notes", title = "Review notes",
-                    provider = "codex", cwd = project, created_at = 101, updated_at = 102 } }
+                sessions = new object[]
+                {
+                    new { id = "hold", project_id = "notes", title = "Review notes",
+                        provider = "codex", cwd = project, created_at = 101, updated_at = 102 },
+                    new { id = "past", project_id = "notes", title = "Signed notes",
+                        provider = "codex", cwd = project, created_at = 100, updated_at = 101,
+                        settled_at = 102, settled_override = "settled" }
+                }
             };
             File.WriteAllText(Path.Combine(directory.FullName, "sessions.json"), System.Text.Json.JsonSerializer.Serialize(index));
 
@@ -290,6 +296,11 @@ public sealed class SidebarIntegrationTests
                     app.RunUntil(() => Count("Pinned (1)") && Count("Active (0)"), TimeSpan.FromSeconds(10));
                     Assert.AreEqual(DragEffects.Move, app.DragAndDrop(Handle(), app.FindByText("Active (0)")));
                     app.RunUntil(() => Count("Pinned (0)") && Count("Active (1)"), TimeSpan.FromSeconds(10));
+                    app.Click(app.FindByText("Settled (1)"));
+                    app.RunUntil(() => Count("Signed notes"));
+                    Assert.AreEqual(DragEffects.Move, app.DragAndDrop(app.FindByTestId("arrange-handle-past"),
+                        app.FindByText("Active (1)")));
+                    app.RunUntil(() => Count("Active (2)") && Count("Settled (0)"));
                     app.Click("arrange-done");
                     app.RunUntil(() => workspace.Page == "threads");
                 }
@@ -349,6 +360,57 @@ public sealed class SidebarIntegrationTests
             Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
             directory.Delete(recursive: true);
         }
+    }
+
+    [TestMethod]
+    public void PagingOneShelfKeepsTheChatOtherProjectsAndReadingPosition()
+    {
+        using var view = new TimelineFixture((root, _) =>
+        {
+            string directory = Path.GetDirectoryName(root)!;
+            string file = Path.Join(directory, "sessions.json");
+            var index = JsonNode.Parse(File.ReadAllText(file))!;
+            string month = Directory.CreateDirectory(Path.Join(directory, "month")).FullName;
+            index["projects"]!.AsArray().Add(new JsonObject
+                { ["id"] = "month", ["name"] = "Month", ["root"] = month, ["created_at"] = 100 });
+            foreach (var (project, path, count) in new[] { ("journal", root, 36), ("month", month, 11) })
+                for (int i = 0; i < count; i++)
+                    index["sessions"]!.AsArray().Add(new JsonObject
+                    {
+                        ["id"] = $"{project}-{i:D2}", ["title"] = $"Notes {i}", ["provider"] = "codex",
+                        ["project_id"] = project, ["cwd"] = path, ["created_at"] = 100, ["updated_at"] = 101,
+                        ["settled_at"] = 102, ["settled_override"] = "settled"
+                    });
+            File.WriteAllText(file, index.ToJsonString());
+            File.WriteAllText(Path.Join(directory, "mobile.json"), """{"language":"en","sidebar_layout":"grouped"}""");
+        }, ("today", ["""{"type":"item_completed","id":"1","content":{"kind":"assistant_message","text":"Notes"}}"""]));
+        var app = view.App;
+        bool Shown(string id) => app.TryFind(node => node.TestIdentifier == "thread-" + id) != null;
+        ClickControl(app, app.FindByLabel("Settled 11"));
+        app.RunUntil(() => Shown("month-00"));
+        ClickControl(app, app.FindByLabel("Settled 36"));
+        app.RunUntil(() => Shown("journal-00"));
+        ClickControl(app, app.FindByTestId("more-settled-journal"));
+        app.RunUntil(() => Shown("journal-10") || view.Shell.Page != "chat");
+        Assert.AreEqual("chat", view.Shell.Page);
+        var list = (ListNode)app.FindByTestId("sidebar-threads");
+        list.ScrollToIndex(list.Count - 1);
+        app.RunUntilIdle();
+        Assert.IsTrue(Shown("journal-34"));
+        Assert.IsFalse(Shown("journal-35"));
+        Assert.IsTrue(Shown("month-09"));
+        Assert.IsFalse(Shown("month-10"));
+        list.ScrollToIndex(26);
+        app.RunUntilIdle();
+        list.ScrollBy(0, 11);
+        app.RunUntilIdle();
+        float top = app.FindByTestId("thread-journal-28").BoundsInWindow.Y;
+        ClickControl(app, app.FindByLabel("Switch to flat thread list"));
+        app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(b => b.Name == "Group by project"));
+        ClickControl(app, app.FindByLabel("Group by project"));
+        app.RunUntil(() => Shown("journal-28"));
+        app.RunUntilIdle();
+        Assert.AreEqual(top, app.FindByTestId("thread-journal-28").BoundsInWindow.Y, 1f);
     }
 
     [TestMethod]

@@ -56,6 +56,7 @@ internal static partial class Design
     internal static readonly ColorToken Positive = Colors["success.foreground"];
     internal static readonly ColorToken Negative = Colors["danger.foreground"];
     internal static readonly ColorToken Warning = Colors["warning.foreground"];
+    internal static readonly ColorToken Info = Colors["info.foreground"];
     internal static readonly ColorToken DangerFill = Colors["danger.background"];
     internal static readonly ColorToken WarningFill = Colors["warning.background"];
     internal static readonly ColorToken InfoFill = Colors["info.background"];

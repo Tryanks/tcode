@@ -109,6 +109,9 @@ public sealed class SessionCommandTests
         Assert.AreEqual(false, (bool?)status["draft"]);
         var queue = status["queued_messages"]!.AsArray();
         Assert.AreEqual(2, queue.Count);
+        Assert.AreEqual(false, (bool?)status["activity"]?["working"]);
+        Assert.AreEqual(true, (bool?)status["activity"]?["settle_blocked"]);
+        Assert.AreEqual((long?)queue[0]?["fire_at_unix_secs"], (long?)status["activity"]?["wakes"]?["scheduled_at"]);
         var first = queue[0]!.AsObject();
         StringAssert.Contains(first.Required("text"), "<terminal_context>\n- Build lines 3-4:\n  3 | a\n  4 | b");
         StringAssert.Contains(first.Required("text"), "filePath=\"quoted&quot;.cs\"");

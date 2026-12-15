@@ -20,6 +20,13 @@ public sealed partial class Workspace
         return Common.Sessions.GetValueOrDefault(id) ?? owner.browsedThreads.GetValueOrDefault(id);
     }
 
+    private string ThreadLead(string id)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (visited.Add(id) && ThreadMeta(id)?["parent_session_id"] is { } parent) id = parent.ToString();
+        return id;
+    }
+
     private void ObserveThreadManagement(string? kind, JsonNode? content)
     {
         if (kind == "scope_snapshot")
@@ -28,6 +35,7 @@ public sealed partial class Workspace
             RemoveCard(ThreadUndoKey);
             browsedThreads.Clear();
             sidebarSettledPages.Clear();
+            threadBrowserActivity.Clear();
             sharedWorktrees.Clear();
             generatingTitles.Clear();
             ResetThreadBrowser();
@@ -39,8 +47,18 @@ public sealed partial class Workspace
             generatingTitles.Clear();
             generatingTitles.UnionWith(Entries(content?["title_generating"]).Select(n => n.ToString()));
         }
+        if (kind is "index_snapshot" or "index_unchanged")
+            foreach (var (project, expanded) in settledOpen)
+            {
+                if (expanded && (project == "*" || Common.Projects.ContainsKey(project)))
+                    _ = FetchSidebarSettled(project == "*" ? null : project);
+            }
         if (kind == "index_upsert_session" && content != null) ReconcileThreadUndo(content);
-        if (kind == "index_remove_session" && (string?)content?["session_id"] is { } id) browsedThreads.Remove(id);
+        if (kind == "index_remove_session" && (string?)content?["session_id"] is { } id)
+        {
+            browsedThreads.Remove(id);
+            threadBrowserActivity.Remove(id);
+        }
     }
 
     private IEnumerable<MenuEntry> ThreadManagementActions(string id) =>

@@ -48,7 +48,11 @@ public sealed class BrowserTests
         Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
         var cookie = (await context.CookiesAsync()).Single();
         Assert.IsTrue(cookie.HttpOnly && cookie.Secure && cookie.SameSite == SameSiteAttribute.Strict);
-        if (!guest) await RefreshReview(page);
+        if (!guest)
+        {
+            await DownloadReview(page);
+            await RefreshReview(page);
+        }
         await page.SetViewportSizeAsync(390, 844);
         await page.ReloadAsync(new() { WaitUntil = WaitUntilState.NetworkIdle });
         Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
@@ -279,6 +283,21 @@ public sealed class BrowserTests
             sessions = new[] { new { id = "review", title = "Notebook search", provider = "codex", cwd = root,
                 project_id = "notes", created_at = 101, updated_at = 102, pull_requests = new[] { link } } }
         }));
+    }
+
+    private static async Task DownloadReview(IPage page)
+    {
+        await Click(Thread(page, "Notebook search"), MouseButton.Right);
+        await Click(page.GetByRole(AriaRole.Menuitem, new() { Name = "Export as Markdown", Exact = true }));
+        var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Export thread", Exact = true });
+        var notice = page.GetByRole(AriaRole.Alert).Filter(new() { HasText = "Notebook search.md" });
+        var download = await page.RunAndWaitForDownloadAsync(() =>
+            Task.WhenAll(notice.WaitForAsync(),
+                Click(dialog.GetByRole(AriaRole.Button, new() { Name = "Download", Exact = true }))));
+        Assert.AreEqual("Notebook search.md", download.SuggestedFilename);
+        using var reader = new StreamReader(await download.CreateReadStreamAsync());
+        StringAssert.Contains(await reader.ReadToEndAsync(), "# Notebook search");
+        await notice.WaitForAsync(new() { State = WaitForSelectorState.Detached, Timeout = 12000 });
     }
 
     private static async Task RefreshReview(IPage page)

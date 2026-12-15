@@ -40,7 +40,8 @@ public sealed partial class Workspace
         hiddenFromThreads = hidden;
         ProjectSectionsRevision++;
         if (!visibilityChanged) return;
-        sidebarSettledPages.Remove("");
+        sidebarSettledPages.Remove("*");
+        if (settledOpen.GetValueOrDefault("*")) _ = FetchSidebarSettled(null);
         IndexRevision++;
         if (Page == "settled" && settledProject == null) _ = LoadSettledRows(false);
     }
@@ -101,7 +102,7 @@ public sealed partial class Workspace
             openPaneLength: Math.Min(sidebarWidth.Value, 320), dimContentInOverlay: true).Grow();
     }
 
-    private sealed record SidebarEntry(string Key, string? ThreadId, string Title);
+    private sealed record SidebarEntry(string Key, string? ThreadId, string Title, bool Expanded = false);
     private IEnumerable<SidebarEntry> SidebarEntries() => SidebarEntries(false);
 
     private IEnumerable<SidebarEntry> SidebarEntries(bool sectioned)
@@ -114,14 +115,15 @@ public sealed partial class Workspace
         {
             var known = rows.ToArray();
             entries.AddRange(known.Where(t => !IsRowSettled(t)).Select(t => new SidebarEntry("thread/" + t["id"], (string?)t["id"], "")));
-            var settled = known.Where(t => IsRowSettled(t)).Concat(SidebarSettled(project))
+            var settled = known.Where(t => IsRowSettled(t)).Concat(SidebarSettled(project, selectedId))
                 .DistinctBy(t => (string?)t["id"]).Where(t => ((string?)t["title"] ?? "").Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase))
-                .OrderByDescending(t => (long?)t["settled_at"] ?? 0).ToList();
+                .OrderByDescending(t => (long?)(t["settled_at"] ?? t["updated_at"]) ?? 0)
+                .ThenBy(t => (string?)t["id"], StringComparer.Ordinal).ToList();
             int count = Math.Max(SidebarSettledCount(project), settled.Count);
             if (count == 0) return;
             string key = "settled/" + (project ?? "*");
-            bool open = settledOpen.GetValueOrDefault(key, settled.Any(t => (string?)t["id"] == selectedId));
-            entries.Add(new(key, null, count.ToString()));
+            bool open = settledOpen.GetValueOrDefault(project ?? "*", settled.Any(t => (string?)t["id"] == selectedId));
+            entries.Add(new(key, null, count.ToString(), open));
             if (!open && Search.Trim().Length == 0)
             {
                 if (settled.FirstOrDefault(t => (string?)t["id"] == selectedId) is { } selected)
@@ -129,7 +131,8 @@ public sealed partial class Workspace
                 return;
             }
             entries.AddRange(settled.Select(t => new SidebarEntry("thread/" + t["id"], (string?)t["id"], "")));
-            if (count > settled.Count) entries.Add(new("more/" + (project ?? "*"), null, (count - settled.Count).ToString()));
+            if (count > settled.Count)
+                entries.Add(new("more/" + (project ?? "*"), null, Math.Min(MoreSettledRows, count - settled.Count).ToString()));
         }
         if (!GroupedSidebar)
         {
@@ -210,11 +213,12 @@ public sealed partial class Workspace
             var projectKey = entry.Key[(entry.Key.IndexOf('/') + 1)..];
             string? scope = projectKey == "*" ? null : projectKey;
             if (entry.Key.StartsWith("more/", StringComparison.Ordinal))
-                return SubtleButton(L("sidebar.show_more_settled").Replace("%{count}", entry.Title), () => _ = OpenSettledBrowser(scope));
-            bool isOpen = settledOpen.GetValueOrDefault(entry.Key, SidebarSettled(scope).Any(t => (string?)t["id"] == (ActivePane.View?.SessionId ?? ActivePane.Thread.SessionId)));
+                return SubtleButton(L("sidebar.show_more_settled").Replace("%{count}", entry.Title),
+                    () => _ = FetchSidebarSettled(scope, more: true)).TestId("more-settled-" + projectKey);
+            bool isOpen = entry.Expanded;
             void ToggleSettled()
             {
-                settledOpen[entry.Key] = !isOpen;
+                settledOpen[projectKey] = !isOpen;
                 ProjectSectionsRevision++;
                 if (!isOpen) _ = FetchSidebarSettled(scope);
             }
@@ -281,7 +285,7 @@ public sealed partial class Workspace
         var layout = L(GroupedSidebar ? "sidebar.layout_flat" : "sidebar.layout_grouped");
         void ToggleLayout() => DevicePreferences.Save(JsonValue.Create(GroupedSidebar ? "flat" : "grouped"), "sidebar_layout");
         if (!Design.Compact) entries.Add(MenuFlyoutItem(layout, ToggleLayout));
-        entries.Add(MenuFlyoutItem(L("sidebar.settled"), () => _ = OpenSettledBrowser(OptionalValue(ProjectFilter))));
+        entries.Add(MenuFlyoutItem(L("sidebar.settled"), () => RunInConversation(() => OpenSettledBrowser(OptionalValue(ProjectFilter)))));
         bool canAdd = !ViewOnly && (string?)Scope?["type"] == "full";
         var mode = L((string?)Settings?["project_sort"] == "name_asc" ? "sidebar.sort_name" : "sidebar.sort_recent");
         var sort = L("sidebar.sort").Replace("%{mode}", mode);
@@ -321,6 +325,41 @@ public sealed partial class Workspace
         ? Show(() => groupSidebar?.Invoke() == true, CompactGroupSidebar, PersonalSidebar).Grow()
         : PersonalSidebar();
 
+    private readonly Dictionary<bool, (string Key, float Inset)> sidebarPositions = [];
+
+    private Node SidebarList()
+    {
+        bool grouped = GroupedSidebar;
+        var list = List(SidebarEntries, entry => entry.Key, entry => SidebarItem(entry).TestId("row/" + entry.Key));
+        float restore = 0;
+        if (sidebarPositions.TryGetValue(grouped, out var position) && list.IndexOf(position.Key) is >= 0 and var index)
+        {
+            list.ScrollToIndex(index);
+            restore = position.Inset;
+        }
+        Effect.Start(() =>
+        {
+            int first = list.FirstVisibleIndex;
+            float offset = list.ScrollOffset.Y;
+            if ((uint)first >= list.Count || list.ViewportSize.Height == 0) return;
+            if (restore > 0)
+            {
+                list.ScrollBy(0, restore);
+                restore = 0;
+                return;
+            }
+            string key = list[first].Key;
+            foreach (var item in list.Children)
+                if (item.TestIdentifier == "row/" + key)
+                {
+                    if (offset <= 0) sidebarPositions.Remove(grouped);
+                    else sidebarPositions[grouped] = (key, -item.Bounds.Y);
+                    break;
+                }
+        });
+        return list.TestId("sidebar-threads").Grow();
+    }
+
     private Node PersonalSidebar()
     {
         var content = Column().AlignItems(Align.Stretch);
@@ -346,7 +385,7 @@ public sealed partial class Workspace
             Show(() => MessageHits?["hits"] is JsonArray { Count: > 0 }, () =>
                 ScrollView(Dynamic(() => Column(Replica.Items(MessageHits?["hits"]).Select(hit =>
                     (Node)SubtleButton((string?)hit["snippet"] ?? "", () => OpenMessageHit(hit))).ToArray()))).Height(140)),
-            Column(List(SidebarEntries, entry => entry.Key, entry => SidebarItem(entry)).Grow())
+            Column(Dynamic(SidebarList).Grow())
                 .Padding(Design.Compact ? 0 : 8, 0, Design.Compact ? 0 : 8, 0).Grow(),
             Show(() => !Design.Compact, () => SidebarChrome.Footer(L("settings.title"), () => Page = "settings"))).Grow().AlignItems(Align.Stretch));
         if (Design.Compact) content.Background(DesignWindow.CompactPageSurface);
@@ -468,16 +507,23 @@ public sealed partial class Workspace
         string CurrentTitle() => Title(CurrentMeta());
         bool IsEditing() => RenamingThread?.Id == id;
 
-        var row = Column(Dynamic(() =>
-        {
-            var meta = CurrentMeta();
-            return ThreadSurface(id, Title(meta), meta, sourceHost);
-        })).AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
+        var row = Column().AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
             .TestId("thread-" + id).Role(SemanticRole.Button)
             .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()));
+        string description = "";
+        void Describe(string value)
+        {
+            description = value;
+            row.AccessibleDescription(value);
+        }
+        row.Add(Dynamic(() =>
+        {
+            var meta = CurrentMeta();
+            return ThreadSurface(id, Title(meta), meta, sourceHost, describe: Describe);
+        }));
         if (!Design.Compact)
         {
-            row.ToolTip(() => Text(CurrentTitle).Wrap());
+            row.ToolTip(() => Text(() => description.Length == 0 ? CurrentTitle() : CurrentTitle() + "\n" + description).Wrap());
             DesktopThreadDrag(row, id);
         }
         bool Open(Point? position, bool pointer = false)

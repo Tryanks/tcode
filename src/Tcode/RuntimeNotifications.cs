@@ -89,7 +89,7 @@ public sealed partial class Workspace
             Row(Button(L("toast.copy_error"), async ct =>
             {
                 if (window.Clipboard != null) await window.Clipboard.SetTextAsync(details);
-            }), AccentButton(L("hosts.close"), () => close(true))).Justify(Justify.End).Gap(8))
+            }), AccentButton(L("controls.close"), () => close(true))).Justify(Justify.End).Gap(8))
             .AlignItems(Align.Stretch).Gap(12));
     }
 

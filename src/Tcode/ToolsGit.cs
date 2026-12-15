@@ -154,11 +154,11 @@ public sealed partial class Workspace
         NoticeSuccess = success;
         NoticeAction = open;
         WorkspaceNotice = message;
-        try { await Task.Delay(TimeSpan.FromSeconds(5), Unmounted); }
+        try { await Task.Delay(TimeSpan.FromSeconds(5), Unmounted).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }
         window.Post(() =>
         {
-            if (sequence != noticeSequence) return;
+            if (sequence != noticeSequence || Unmounted.IsCancellationRequested) return;
             WorkspaceNotice = "";
             NoticeAction = null;
         });
@@ -179,7 +179,7 @@ public sealed partial class Workspace
                     NoticeAction?.Invoke();
                 }, outline: true)))
             .AlignItems(Align.Start).Gap(12).Padding(16, 16, 26, 16);
-        return Stack(details.AlignSelf(Align.Stretch, Align.Start), Design.IconButton("close", L("hosts.close"),
+        return Stack(details.AlignSelf(Align.Stretch, Align.Start), Design.IconButton("close", L("controls.close"),
                 () => WorkspaceNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))
             .AlignItems(Align.Stretch).Width(Math.Min(352, Math.Max(160, window.Size.Width - 32)))
             .Background(Design.Popover).CornerRadius(12).Border(1, Design.Border)

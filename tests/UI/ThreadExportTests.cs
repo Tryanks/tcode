@@ -11,7 +11,7 @@ namespace Tcode.Tests;
 public sealed class ThreadExportTests
 {
     [TestMethod]
-    public void ExportCopiesTheHostArtifactOnlyAfterConfirmation()
+    public void ExportSavesAndCopiesTheSameHostArtifactOnlyAfterConfirmation()
     {
         var profile = Directory.CreateTempSubdirectory("tcode-thread-export-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -45,10 +45,25 @@ public sealed class ThreadExportTests
                 app.Click(app.FindByText("Cancel"));
                 WaitFor(() => !app.FindAllAccessible(SemanticRole.Dialog).Any(dialog => dialog.Name == "Export thread"));
                 Assert.IsTrue(string.IsNullOrEmpty(app.Platform.TestClipboard.Text));
+                TestFilePicker Save()
+                {
+                    OpenExport();
+                    int count = app.Window.FilePickers.Count;
+                    app.Click(app.FindByText("Save…"));
+                    WaitFor(() => app.Window.FilePickers.Count > count &&
+                        !app.FindAllAccessible(SemanticRole.Dialog).Any(dialog => dialog.Name == "Export thread"));
+                    return app.Window.FilePickers.Last();
+                }
+                Save().Cancel();
+                var path = Path.Join(root, "Notebook draft.md");
+                Save().Choose(path);
+                WaitFor(() => Shows("Saved Notebook draft.md"));
+                Assert.IsTrue(string.IsNullOrEmpty(app.Platform.TestClipboard.Text));
                 OpenExport();
                 app.Click(app.FindByText("Copy"));
                 WaitFor(() => Shows("Export copied to the clipboard"));
                 StringAssert.Contains(app.Platform.TestClipboard.Text, "Notebook draft");
+                Assert.AreEqual(File.ReadAllText(path), app.Platform.TestClipboard.Text);
                 Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }

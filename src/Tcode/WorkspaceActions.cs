@@ -20,8 +20,9 @@ public sealed partial class Workspace
         int background = threads.Count(s => s["background"] is JsonObject jobs &&
             ((int?)jobs["agents"] > 0 || (int?)jobs["tasks"] > 0));
         if (working + background == 0) return true;
-        string message = L(working > 0 ? "quit.description" : "quit.description_background")
-            .Replace("%{count}", (working > 0 ? working : background).ToString());
+        int count = working > 0 ? working : background;
+        string key = working > 0 ? "quit.description" : "quit.description_background";
+        string message = L(count == 1 ? key + "_one" : key).Replace("%{count}", count.ToString());
         return await SettingsAlert(L("quit.title"), message, "quit.confirm", danger: true);
     }
 
@@ -90,11 +91,19 @@ public sealed partial class Workspace
 
             var actions = Row(AlertButton(L("export.cancel"), () => close(false)),
                     AlertButton(L("export.copy"), () => _ = Copy())).AlignItems(Align.Center).Justify(Justify.End).Gap(8);
-#if !IOS && !ANDROID
+#if TCODE_BROWSER
+            actions.Add(AlertButton(L("export.download"), () =>
+            {
+                if (!MayDeliver()) return;
+                BrowserDownloads.Offer(name, bytes);
+                close(true);
+                _ = owner.ShowWorkspaceNotice(L("export.downloaded").Replace("%{name}", name), success: true);
+            }, primary: true));
+#elif !IOS && !ANDROID
             async Task Save()
             {
                 if (!MayDeliver()) return;
-                string? directory = OperatingSystem.IsBrowser() ? null : IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
+                string? directory = IsLocalHost ? (string?)ThreadMeta(id)?["cwd"] : Environment.CurrentDirectory;
                 var options = new SaveFileOptions { SuggestedName = name, Owner = window,
                     StartIn = directory != null && Directory.Exists(directory) ? FolderItem.FromPath(directory) : null };
                 close(true);
@@ -107,7 +116,7 @@ public sealed partial class Workspace
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { window.Post(() => _ = owner.ShowWorkspaceNotice(ex.Message)); }
             }
-            actions.Add(AlertButton(L(OperatingSystem.IsBrowser() ? "export.download" : "export.save"), () => _ = Save(), primary: true));
+            actions.Add(AlertButton(L("export.save"), () => RunInConversation(Save), primary: true));
 #endif
             return Column(Text(summary).FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20)
                     .Color(Design.Muted).Wrap(), actions).AlignItems(Align.Stretch).Gap(16);
@@ -136,9 +145,7 @@ public sealed partial class Workspace
         if (rows.Count == 0) return;
         if (step != 0)
         {
-            string active = ActivePane.Thread.SessionId;
-            var visited = new HashSet<string>();
-            while (visited.Add(active) && ThreadMeta(active)?["parent_session_id"] is { } parent) active = parent.ToString();
+            string active = ThreadLead(ActivePane.Thread.SessionId);
             int current = rows.FindIndex(row => row.Host == this && row.Id == active);
             index = current < 0 ? (step > 0 ? 0 : rows.Count - 1) : (current + step + rows.Count) % rows.Count;
         }

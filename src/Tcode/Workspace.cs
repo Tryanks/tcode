@@ -152,7 +152,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 !(Design.Compact && MainPage == "threads" && groupSidebar?.Invoke() == true && !Online),
                 () => Row(Text(() => Error).Wrap().Grow(),
                 Show(() => !Online, () => Button(L("hosts.local.retry"), Connect)),
-                SubtleButton("×", () => Error = "").AccessibleName(L("hosts.close"))).Gap(8).Padding(8)),
+                SubtleButton("×", () => Error = "").AccessibleName(L("controls.close"))).Gap(8).Padding(8)),
             Stack(Dynamic(() =>
             {
                 _ = LanguageRevision;
@@ -235,6 +235,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             InvalidateArtwork();
             readThrough.Clear();
             localProjectFolds.Clear();
+            settledOpen.Clear();
+            sidebarPositions.Clear();
             threadDiffOptions.Clear();
             MessageHits = null;
             ProjectFilter = Search = Error = "";
@@ -242,7 +244,13 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             ResetPaneLayout();
         }
         if (type == "index_upsert_project" && (string?)data?["id"] is { } changedProject) InvalidateArtwork(changedProject);
-        if (type == "index_remove_project" && data is JsonValue removedProject) InvalidateArtwork(removedProject.ToString());
+        if (type == "index_remove_project" && (string?)data?["project_id"] is { } removedProject)
+        {
+            InvalidateArtwork(removedProject);
+            settledOpen.Remove(removedProject);
+            sidebarSettledPages.Remove(removedProject);
+            localProjectFolds.Remove(removedProject);
+        }
         if (topic == "terminal" || envelope["topic"]?["content"]?["session_id"] != null)
         {
             DeliverPaneEvents(envelope, threadEvent: true);
@@ -289,6 +297,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 goto case "index_upsert_project";
             case "index_upsert_project":
             case "index_remove_project":
+                if (ProjectFilter.Length > 0 && !replica.Projects.ContainsKey(ProjectFilter)) ProjectFilter = "";
                 ProjectSectionsRevision++;
                 goto case "index_upsert_session";
             case "index_remove_session":

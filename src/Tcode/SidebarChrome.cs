@@ -9,13 +9,11 @@ internal static class SidebarChrome
 {
     private static readonly ColorToken Online = ColorToken.Define(Color.Hex(0x34C759), Color.Hex(0x30D158));
 
-    // A truncated original thread label paints the last two ems at decreasing opacity.
-    // Clip the shaped text itself so the selected and hover fills show through the glyphs.
     internal static Node FadingLabel(string label, float fontSize, int weight, ColorToken color) =>
         FadingLine(label, fontSize, weight, color, null, color);
 
-    internal static Node ThreadLabel(string title, ColorToken color, string? status, ColorToken statusColor) =>
-        FadingLine(title, 14, 400, color, status, statusColor);
+    internal static Node ThreadLabel(string title, ColorToken color, string? status, ColorToken statusColor, bool unread) =>
+        FadingLine(title, 14, unread ? 600 : 400, color, status, statusColor);
 
     private static Node FadingLine(string title, float titleSize, int titleWeight, ColorToken color, string? status, ColorToken statusColor)
     {
@@ -24,7 +22,6 @@ internal static class SidebarChrome
             float width = context.Size.Width;
             float titleWidth = context.MeasureText(title, titleSize, titleWeight).Width;
             Draw(title, titleSize, titleWeight, color, 0, Math.Min(width, titleWidth));
-            // The status word gives up its width before the thread title does.
             if (status != null && titleWidth + 6 < width)
                 Draw(status, 12, 400, statusColor, titleWidth + 6, width - titleWidth - 6);
 

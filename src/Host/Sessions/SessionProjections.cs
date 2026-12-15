@@ -383,7 +383,8 @@ public sealed partial class SessionModule
 
     private JsonObject Activity(Resident r)
     {
-        bool working = r.HasWork || !r.StartFailed && r.Queue.OfType<JsonObject>().Any(q => (string?)q["origin"] == "human");
+        bool working = r.HasWork || !r.StartFailed &&
+            Rows(r.Queue).Any(q => (string?)q["origin"] == "human" && q["due"] == null);
         var caps = Caps(r.Provider);
         var activity = new JsonObject
         {

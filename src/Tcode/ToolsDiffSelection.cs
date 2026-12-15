@@ -92,7 +92,7 @@ public sealed partial class Workspace
                 .TestId("diff-copy-selected")).AlignItems(Align.Center).Padding(8, 0).Gap(6).Background(Design.Secondary);
         if (!ViewOnly) bar.Add(SubtleButton(L("diff.add_comment"), () => StartDiffComment(file, turn, selected))
             .TestId("diff-add-selected"));
-        bar.Add(Design.IconButton("close", L("hosts.close"), () => diffMark.Value = null, 14, size));
+        bar.Add(Design.IconButton("close", L("controls.close"), () => diffMark.Value = null, 14, size));
         return bar;
     });
 

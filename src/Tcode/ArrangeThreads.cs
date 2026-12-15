@@ -25,7 +25,8 @@ public sealed partial class Workspace
             if (!HostIsVisible && groupSidebar?.Invoke() == true) ActivateForNotification?.Invoke();
             if (!HostIsVisible) return;
             arrangeOrigin = groupSidebar?.Invoke() == true ? "threads" : Page;
-            arrangeProject = GroupedSidebar ? (string?)row["project_id"] : null;
+            arrangeProject = GroupedSidebar ? (string?)row["project_id"] :
+                groupSidebar?.Invoke() == true ? null : OptionalValue(ProjectFilter);
             ArrangeSettledOpen = false;
             Page = "arrange";
         });
@@ -96,15 +97,29 @@ public sealed partial class Workspace
         var pinned = all.Where(t => t.Pinned).ToList();
         var active = all.Where(t => !t.Pinned && !IsRowSettled(t.Meta)).ToList();
         var settled = all.Where(t => IsRowSettled(t.Meta)).ToList();
+        var loaded = settled.CountBy(thread => thread.Host).ToDictionary();
+        var remaining = ArrangeHosts(arrangeProject)
+            .Select(host => (Host: host, Count: host.SidebarSettledCount(arrangeProject) - loaded.GetValueOrDefault(host)))
+            .Where(page => page.Count > 0).ToArray();
+        void Fetch(bool more)
+        {
+            foreach (var page in remaining) _ = page.Host.FetchSidebarSettled(arrangeProject, more);
+        }
+        void ToggleSettled()
+        {
+            ArrangeSettledOpen = !ArrangeSettledOpen;
+            if (ArrangeSettledOpen) Fetch(false);
+        }
         var rows = Column().AlignItems(Align.Stretch);
         void Group(List<ListedThread> items, ArrangeSection section, string countKey)
         {
-            string count = L("sidebar." + countKey).Replace("%{count}", items.Count.ToString());
+            int total = items.Count + (section == ArrangeSection.Settled ? remaining.Sum(page => page.Count) : 0);
+            string count = L("sidebar." + countKey).Replace("%{count}", total.ToString());
             Node caption = Text(count).FontSize(12).LineHeight(16).FontWeight(500).Foreground(Design.Muted).Padding(16, 12, 16, 4);
             if (section == ArrangeSection.Settled)
                 caption = Row(Design.Icon(ArrangeSettledOpen ? "chevron-down" : "chevron-right", 12), Text(count))
                     .FontSize(12).Foreground(Design.Muted).Padding(16, 0).Gap(8).Height(44)
-                    .AlignItems(Align.Center).Role(SemanticRole.Button).Clickable(() => ArrangeSettledOpen = !ArrangeSettledOpen);
+                    .AlignItems(Align.Center).Role(SemanticRole.Button).AccessibleName(count).Clickable(ToggleSettled);
             rows.Add(Target(caption, section));
             if (section == ArrangeSection.Pinned && items.Count == 0)
                 rows.Add(Target(Text(L("sidebar.arrange_pinned_empty")).FontSize(12).LineHeight(16).Foreground(Design.Muted).Padding(12, 16).Wrap(), section));
@@ -138,6 +153,11 @@ public sealed partial class Workspace
         Group(pinned, ArrangeSection.Pinned, "pinned_count");
         Group(active, ArrangeSection.Active, "active_count");
         Group(settled, ArrangeSection.Settled, "settled_count");
+        if (ArrangeSettledOpen && remaining.Length > 0)
+        {
+            var batch = remaining.Sum(page => Math.Min(MoreSettledRows, page.Count));
+            rows.Add(SubtleButton(L("sidebar.show_more_settled").Replace("%{count}", batch.ToString()), () => Fetch(true)));
+        }
         return rows;
     }
 

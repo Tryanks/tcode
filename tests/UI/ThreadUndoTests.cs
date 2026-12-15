@@ -33,18 +33,27 @@ public sealed class ThreadUndoTests
     {
         using var ui = new ThreadSidebar();
         ui.Ready();
-        ui.Open("b", "South");
-        ui.Action("b", "Archive thread");
-        ui.Wait(() => !ui.Has("thread-b") && ui.Text("Thread archived"));
+        ui.Open("a", "North");
+        var app = ui.App;
+        PaneDropTests.DragTo(app, app.FindByTestId("thread-b"), app.FindByTestId("pane-content-0").BoundsInWindow,
+            .96f, .5f, DragEffects.Move);
+        ui.Wait(() => ui.Title("South") && ui.Title("North") && ui.Has("pane-content-1"));
+        ui.Action("a", "Archive thread");
+        ui.Wait(() => !ui.Has("thread-a") && ui.Text("Thread archived"));
+        var right = app.FindByTestId("pane-content-1").BoundsInWindow;
+        app.Window.Click(new Point(right.X + right.Width / 2, right.Y + right.Height / 2));
         ui.Undo();
-        ui.Wait(() => ui.Has("thread-b") && ui.Title("South"));
+        ui.Wait(() => ui.Has("thread-a") && ui.Title("North"));
+        var titles = app.FindAll<TextNode>().Where(n => n.TestIdentifier == "header-thread-title" && n.IsVisible)
+            .OrderBy(n => n.BoundsInWindow.X).Select(n => n.Content).ToArray();
+        CollectionAssert.AreEqual(new[] { "North", "South" }, titles);
         ui.Action("draft", "Delete");
         ui.Wait(() => !ui.Has("thread-draft") && ui.Text("Draft deleted"));
         ui.Undo();
         ui.Wait(() => ui.Has("thread-draft"));
         ui.Stop();
         Assert.AreEqual("到着時刻", ProfileReadback.Session(ui.Profile, "draft")?["draft_text"]?.ToString());
-        Assert.IsNull(ProfileReadback.Session(ui.Profile, "b")?["archived_at"]);
+        Assert.IsNull(ProfileReadback.Session(ui.Profile, "a")?["archived_at"]);
     }
 
     [TestMethod]

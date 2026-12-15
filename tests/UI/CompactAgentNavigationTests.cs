@@ -3,12 +3,67 @@ using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
 using Fuju.Platform;
+using Fuju.Accessibility;
+using Tcode.Host;
 
 namespace Tcode.Tests;
 
 [TestClass, DoNotParallelize]
 public sealed class CompactAgentNavigationTests
 {
+    [TestMethod]
+    public async Task ALeadNamesThePendingAgentAndKeepsTheModelVisibleOnANarrowPhone()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-asking-");
+        var previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Join(directory.FullName, "mobile.json"), """{"language":"en","sidebar_layout":"flat"}""");
+            await using var host = new HostRuntime(directory.FullName);
+            host.Query("ping", _ => Wire.Tag("pong"));
+            host.Topic("scope", _ => Wire.Tag("scope_snapshot", new JsonObject { ["scope"] = Wire.Tag("full") }));
+            foreach (var topic in new[] { "settings", "hosting", "browser_access", "providers", "runtime_events", "project_moves" })
+                host.Topic(topic, _ => (JsonObject?)null);
+            host.Topic("index", _ => Wire.Tag("index_snapshot", JsonNode.Parse("""
+                {"sessions":[
+                    {"id":"trip","title":"Trip","provider":"codex","model":"GPT-5.5"},
+                    {"id":"child","parent_session_id":"trip","title":"Guide"},
+                    {"id":"leaf","parent_session_id":"child","title":"Check the connection from Berlin to Prague via Dresden"},
+                    {"id":"mirror","parent_session_id":"trip","native_subagent":"task","title":"Mirror"}
+                ],"activity":{"trip":{"working":true},"child":{"waiting_for_input":true},
+                    "leaf":{"waiting_for_approval":true},"mirror":{"waiting_for_approval":true}}}
+                """)));
+            await host.StartAsync();
+            await using var endpoint = new LocalEndpoint(host);
+            using var app = UITest.Mount(() => new Workspace("", () => { }), new Size(320, 720));
+            var workspace = app.Find<Workspace>();
+            try
+            {
+                bool Names(string value) => app.FindAllAccessible(SemanticRole.Button)
+                    .Any(b => b.Name == "Thread Trip" && b.Description == value);
+                void Update(string changes) => app.Await(host.OnHostAsync(() =>
+                    host.Publish("index", Wire.Tag("index_activities_changed", JsonNode.Parse(changes)))));
+                app.RunUntil(() => Names("Needs your approval · Check the connection from Berlin to Prague via Dresden"));
+                var verb = app.FindByText("Needs your approval").BoundsInWindow;
+                var model = app.FindByText("GPT-5.5").BoundsInWindow;
+                Assert.IsTrue(model.Width > 0 && model.X > verb.Right && model.Right <= 320);
+                Update("""{"removed":["leaf"]}""");
+                app.RunUntil(() => Names("Needs your answer · Guide"));
+                Update("""{"upserts":{"trip":{"asking":[{"kind":"question","agent_type":"Reviewer"},{"kind":"approval","agent_type":"Editor"}]}}}""");
+                app.RunUntil(() => Names("Needs your approval · Editor"));
+                Update("""{"removed":["child"],"upserts":{"trip":{"background":{"tasks":1}}}}""");
+                app.RunUntil(() => Names("Background · 1 background task"));
+            }
+            finally { app.Await(workspace.ShutDownForQuit()); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            ProfileReadback.RemoveCheckout(directory);
+        }
+    }
+
     private static TimelineFixture Family()
     {
         static string Note(int i) => $$$"""{"type":"item_completed","id":"n-{{{i}}}","content":{"kind":"assistant_message","text":"Notes {{{i}}}: Where the project stands and what remains to be done."}}""";
