@@ -457,3 +457,39 @@ With two real Codex read-only background commands and a later reply visible, ope
 Implementation · [ToolsRail.cs](../../../src/Tcode/ToolsRail.cs) · [ToolsRailActivity.cs](../../../src/Tcode/ToolsRailActivity.cs) · [ConversationWorkLog.cs](../../../src/Tcode/ConversationWorkLog.cs) · [ConversationCommandScreen.cs](../../../src/Tcode/ConversationCommandScreen.cs) · [ConversationActivity.cs](../../../src/Tcode/ConversationActivity.cs) · [TerminalCommandFeed.cs](../../../src/Host/Tools/Terminals/TerminalCommandFeed.cs)
 
 Checks · [CommandCardTests.cs](../../../tests/UI/CommandCardTests.cs) · [ActivityRailTests.cs](../../../tests/UI/ActivityRailTests.cs)
+
+### U39
+
+**Live exercise** · Local and remote agents expose stop, settle, cancel or stop-background according to state. Agent cards open beside the lead. Phone navigation returns to the lead's reading position.
+
+Approved a nested Claude Code run from the lead and checked that two native Agent tool calls produced distinct linked child sessions. Opened the child and grandchild in desktop panes. At 390 × 844 opened both again, pressed Back and swiped from the left edge. The first visible lead record matched the one before leaving. Repeated this with both themes. Interrupted and settled dispatched work on a paired device via desktop actions and the compact menu. The row moved to Settled (1). A separate 68-record check started midway through the lead and kept the same visible record after returning.
+
+**Limits** · Debian x64, Linux text rendering, compact and desktop Fuju, local iroh, Claude Code 2.1.346 against a loopback model. The 68-record history is a fixture. No physical phone in this run. Cross-host dispatch and control are also covered in the remote inventory.
+
+Implementation · [AgentPanel.cs](../../../src/Tcode/AgentPanel.cs) · [AgentRoster.cs](../../../src/Tcode/AgentRoster.cs) · [CompactAgentNavigation.cs](../../../src/Tcode/CompactAgentNavigation.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs) · [SettingsLayout.cs](../../../src/Tcode/SettingsLayout.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [MachineCallbacks.cs](../../../src/Host/Remote/MachineCallbacks.cs)
+
+Checks · [AgentPanelTests.cs](../../../tests/UI/AgentPanelTests.cs) · [CompactAgentNavigationTests.cs](../../../tests/UI/CompactAgentNavigationTests.cs) · [CompactNavigationTests.cs](../../../tests/UI/CompactNavigationTests.cs) · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [AgentLifecycleTests.cs](../../../tests/Host/Sessions/AgentLifecycleTests.cs) · [MachineDeliveryTests.cs](../../../tests/Host/Tools/MachineDeliveryTests.cs)
+
+### U40
+
+**Live exercise** · Lead callback cards show reports, pending approval, questions, settled answers and requests handled elsewhere. Child responses can be delivered on the lead.
+
+From a paired shared space, opened Show request and chose West in the sole active form for a Claude Code question. Checked the tool result, one resolution on the child and one settlement on the lead. Opened the source beside the lead and checked Train · West. In a second run the owner answered East. The first device lost its answer controls and the host rejected the stale West reply with unknown_user_input. Settled the child and checked that completed work no longer offered stop or settle.
+
+**Limits** · Debian, Claude Code 2.1.346, loopback model and two real iroh endpoints. The parent link for the questionnaire was set in imported metadata. The nested approval in U39 used live Agent tool calls.
+
+Implementation · [ConversationCallbacks.cs](../../../src/Tcode/ConversationCallbacks.cs) · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ConversationNoticeParser.cs](../../../src/Tcode/ConversationNoticeParser.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [SessionProjections.cs](../../../src/Host/Sessions/SessionProjections.cs) · [TurnCommands.cs](../../../src/Host/Sessions/TurnCommands.cs)
+
+Checks · [ConversationCallbackTests.cs](../../../tests/UI/ConversationCallbackTests.cs) · [AgentLifecycleTests.cs](../../../tests/Host/Sessions/AgentLifecycleTests.cs) · [QuestionnaireTests.cs](../../../tests/UI/QuestionnaireTests.cs) · [AgentPanelTests.cs](../../../tests/UI/AgentPanelTests.cs)
+
+### U41
+
+**Live exercise** · Control, model and relay notices retain attribution and unreadable-record warnings. Withheld entries show size and available load, cancel, failure and retry states. Error cards offer copy, capacity retry or limit-reset scheduling and cancellation.
+
+Connected a separate device profile over iroh to a shared checkout. Loaded a withheld 16.0 MB record, cancelled after 131,072 bytes, and fetched the full 16,777,443 bytes on retry. Checked that the text replaced the placeholder. Opened a second thread with Codex to Claude Code handoff, expanded its original prompt, copied the quota error and scheduled a continuation. Cancelled from the host. The paired view removed the queued message and offered scheduling again. At 390 × 844 repeated cancellation after 262,144 bytes, retry, scheduling and removal from the other device.
+
+**Limits** · Debian, real application, renderer, iroh transport and storage. The large metadata field, handoff, error and reset time came from imported history. The source delayed its first read. No live vendor quota or reset was consumed.
+
+Implementation · [ConversationNotices.cs](../../../src/Tcode/ConversationNotices.cs) · [ConversationRecovery.cs](../../../src/Tcode/ConversationRecovery.cs) · [ConversationWithheld.cs](../../../src/Tcode/ConversationWithheld.cs) · [HistoryWindow.cs](../../../src/Host/History/HistoryWindow.cs) · [ConnectionOriginal.cs](../../../src/Tcode/ConnectionOriginal.cs)
+
+Checks · [OriginalStreamTests.cs](../../../tests/UI/OriginalStreamTests.cs) · [TimelineNoticeTests.cs](../../../tests/UI/TimelineNoticeTests.cs)

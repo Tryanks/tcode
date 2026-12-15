@@ -4,6 +4,19 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Child sessions and large records
+
+A paired client handles a Claude Code questionnaire, opens its source and follows two levels of native agents. The last two views use imported history with a large attachment record and a quota reset.
+
+| Light | Dark |
+| --- | --- |
+| [![One child question on the lead, light](additional/RailChildren-question-light.png)](additional/RailChildren-question-light.png) | [![One child question on the lead, dark](additional/RailChildren-question-dark.png)](additional/RailChildren-question-dark.png) |
+| [![Settled answer and source conversation, light](additional/RailChildren-result-light.png)](additional/RailChildren-result-light.png) | [![Settled answer and source conversation, dark](additional/RailChildren-result-dark.png)](additional/RailChildren-result-dark.png) |
+| [![Two native agents beside the lead, light](additional/RailNested-nested-light.png)](additional/RailNested-nested-light.png) | [![Two native agents beside the lead, dark](additional/RailNested-nested-dark.png)](additional/RailNested-nested-dark.png) |
+| [![Compact grandchild with a long parent title, light](additional/RailFamilyPhone-nested-light.png)](additional/RailFamilyPhone-nested-light.png) | [![Compact grandchild with a long parent title, dark](additional/RailFamilyPhone-nested-dark.png)](additional/RailFamilyPhone-nested-dark.png) |
+| [![Fetching the original withheld record, light](additional/RailRecords-progress-light.png)](additional/RailRecords-progress-light.png) | [![Fetching the original withheld record, dark](additional/RailRecords-progress-dark.png)](additional/RailRecords-progress-dark.png) |
+| [![Queued recovery after a quota error, light](additional/RailRecords-scheduled-light.png)](additional/RailRecords-scheduled-light.png) | [![Queued recovery after a quota error, dark](additional/RailRecords-scheduled-dark.png)](additional/RailRecords-scheduled-dark.png) |
+
 ## Commands and preview results
 
 Codex ran two tasks at once. In a separate Claude Code session, the browser preview showed two successive departures. The viewer opens the second capture, with train 825 at 08:15.

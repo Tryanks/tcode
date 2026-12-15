@@ -127,3 +127,19 @@ Two independent file previews could also replace the confirm button between poin
 The field driver initially clicked a command as Codex replaced its running state. The run also hit the outer cloud sandbox before `seq` could start. After waiting for the assistant reply and using the CLI's read-only sandbox in a disposable checkout, the two copies of the output matched. Two concurrent jobs started in different orders. The driver now checks the opened subscription against the command the user clicked, then collapses that specific card. A separate, saved 18-command history exercises overflow without starting extra processes.
 
 In the preview exercise, a short-lived WebKit test thread could exit with code 134 after all the UI assertions had passed. I moved the renderer back onto the test pool, waited for its explicit ready signal and ran each appearance in a fresh process. Ten consecutive Debian launches exited successfully. A visual check revealed that the test window lacked its native image decoder. With that installed, two further light and two dark runs verified decoded thumbnails, the full-size image and the unknown tool's failure text. This test used the preview broker, two local client connections, the actual WebKitGTK surface and a temporary loopback model endpoint with external networking disabled. [Screenshots](../../fuju-comparison/additional.md#commands-and-preview-results).
+
+## One answer per child request
+
+A Claude Code question on a paired lead exposed the same West option twice, once inside the transcript and once above the composer. Both copies were actionable. The inline callback now takes keyboard focus to the one live form. The form keeps the answer state and releases the control when the host resolves the request. A paired workspace regression checks that one choice is mounted and that the form disappears on a host update. The callback and agent panel suites passed in ten consecutive Debian processes. In a separate live run the host accepted an answer from the other device first and rejected the late response.
+
+## Long compact titles and read-only agents
+
+A 390-pixel viewport clipped the drawing of a long parent title, leaving a 319-pixel Back control behind a 105-pixel opening. A press at its advertised centre missed. The same error was reproducible with a long settings parent. Both controls now take their width from the navigation slot. Extending the navigation tests with those titles reproduced both failures before the fix.
+
+The read-only grandchild also placed the Manual permission label over Send. The existing compact layout test failed for a native mirror. The compact client now puts permissions and context below the input for both kinds of thread. A read-only user can inspect usage, but the permission selector stays disabled. All nine affected cases passed in ten successive Debian launches. A loopback Claude Code run also opened both levels, returned via Back and edge swipe and restored the leading record with Linux fonts in both appearances.
+
+## Saving a machine selection across host updates
+
+`OpeningMachinesLoadsSavedGroupsAfterItsThreadButtonUnmounts` failed once in the compact suite and passed alone five times. Fuju's node-based test click pumps another frame after resolving the label. That left it pointing at a removed control. A separate physical input sequence exposed a product issue too. Sending pointer down, refreshing an unrelated workspace revision, then sending pointer up did not open Remove. The picker observed every thread update through its machine group.
+
+The picker now observes group and management changes directly. An unchanged list of paired devices also keeps its rows. The test drives a press across a refresh at screen coordinates, then checks cancellation and confirmation. The 38-case compact suite, the separate pointer reproduction and 15 consecutive fresh processes for this case passed on Debian.

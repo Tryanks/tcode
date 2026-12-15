@@ -98,9 +98,9 @@ Checks · [MachineConnectionTests.cs](../../../tests/UI/MachineConnectionTests.c
 
 **Live exercise** · Original data streams, metadata, block reads and cancellation alongside bounded messages.
 
-Fetched a 9,000-byte original from the official host. Transferred 350,000 bytes over an independent native stream and checked every byte. A restricted device could not open an original. Mounted controls covered truncation, error and retry. Used a paused reader to disconnect a space mid-download and confirmed the concurrent request stream still responded beforehand.
+Fetched a 9,000-byte original from the official host. Transferred 350,000 bytes over an independent native stream and checked every byte. A restricted device could not open an original. Mounted controls covered truncation, error and retry. Used a paused reader to disconnect a space mid-download and confirmed the concurrent request stream still responded beforehand. In U41 a compact 390 × 844 paired client cancelled the delayed original after 262,144 bytes and retrieved 16,777,443 bytes on retry.
 
-**Limits** · A slow original cancelled midway over a mobile connection remains open.
+**Limits** · Compact Fuju on Debian with iroh over loopback. No cellular network or physical handset in the interruption exercise.
 
 Implementation · [ConnectionOriginal.cs](../../../src/Tcode/ConnectionOriginal.cs) · [RemoteConnection.cs](../../../src/Remote/RemoteConnection.cs) · [RemoteStreams.cs](../../../src/Host/Remote/RemoteStreams.cs)
 
