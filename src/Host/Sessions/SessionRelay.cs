@@ -95,6 +95,21 @@ public sealed partial class SessionModule
         return text[..end];
     }
 
+    private static string RelayExcerpt(string text, int budget)
+    {
+        const string marker = "\n[... text elided ...]\n";
+        if (budget <= marker.Length) return PrefixRunes(text, budget);
+        if (text.Length <= budget || text.EnumerateRunes().Count() <= budget) return text;
+        int kept = budget - marker.Length;
+        int tail = text.Length;
+        for (int i = 0; i < kept / 2; i++)
+        {
+            Rune.DecodeLastFromUtf16(text.AsSpan(0, tail), out _, out int length);
+            tail -= length;
+        }
+        return PrefixRunes(text, kept - kept / 2) + marker + text[tail..];
+    }
+
     internal static string RenderRelay(SessionTimeline history, string path, string provider, string? model, int maxChars = 60000)
     {
         var firstRelay = history.Turns.FirstOrDefault(t => t.Relay != null)?.Relay;
@@ -133,24 +148,27 @@ public sealed partial class SessionModule
             }
             blocks[^1] += plan.ToString();
         }
-        var full = header + "\n" + string.Join('\n', blocks) + closing;
-        if (full.EnumerateRunes().Count() <= maxChars) return full;
+        var framing = (header + closing).EnumerateRunes().Count();
+        if (framing + blocks.Sum(block => block.EnumerateRunes().Count() + 1L) <= maxChars)
+            return header + "\n" + string.Join('\n', blocks) + closing;
         string? original = (string?)history.Entries.FirstOrDefault(e => e.Kind == "user_message")?.Content["text"];
-        var opening = string.IsNullOrEmpty(original) ? "" : $"## First user message\n\n{original}\n\n";
-        int available = maxChars - (header + opening + closing).EnumerateRunes().Count() - 64;
+        int available = Math.Max(0, maxChars - framing - 64);
+        var opening = blocks.Count <= 1 || string.IsNullOrEmpty(original) ? "" :
+            RelayExcerpt($"## First user message\n\n{original}\n\n", available / 2);
+        available -= opening.EnumerateRunes().Count();
         var kept = new Stack<string>();
         for (int i = blocks.Count - 1; i >= 0; i--)
         {
             int length = blocks[i].EnumerateRunes().Count() + 1;
             if (length > available)
             {
-                if (kept.Count == 0 && available > 0) kept.Push(PrefixRunes(blocks[i], available));
+                if (kept.Count == 0 && available > 0) kept.Push(RelayExcerpt(blocks[i], available));
                 break;
             }
             kept.Push(blocks[i]);
             available -= length;
         }
-        var marker = $"[... {blocks.Count - kept.Count} earlier turns elided ...]\n\n";
+        var marker = blocks.Count == kept.Count ? "" : $"[... {blocks.Count - kept.Count} earlier turns elided ...]\n\n";
         return PrefixRunes(header + "\n" + opening + marker + string.Join('\n', kept) + closing, maxChars);
     }
 

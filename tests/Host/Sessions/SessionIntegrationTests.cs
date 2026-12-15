@@ -392,6 +392,27 @@ public sealed class SessionIntegrationTests
     }
 
     [TestMethod]
+    public void ALongOpeningAndAnOversizedLastTurnKeepBothEndsOfTheHandoff()
+    {
+        var source = new SessionState("history");
+        var large = string.Concat(Enumerable.Repeat("🚆", 1200));
+        AddTurn(source, 0, $"Original destination {large} via Lausanne");
+        AddTurn(source, 1, "Unrelated detour");
+        AddTurn(source, 2, $"Latest request {large} last constraint");
+        var relay = SessionModule.RenderRelay(SessionTimeline.Fold(source.Records), "/project", "claude_code", null, 900);
+        StringAssert.Contains(relay, "Original destination");
+        StringAssert.Contains(relay, "via Lausanne");
+        StringAssert.Contains(relay, "earlier turns elided");
+        Assert.DoesNotContain("Unrelated detour", relay);
+        StringAssert.Contains(relay, "Latest request");
+        StringAssert.Contains(relay, "last constraint");
+        StringAssert.Contains(relay, "Result 2");
+        StringAssert.EndsWith(relay, "This is where the previous agent left off.\n");
+        Assert.IsTrue(relay.EnumerateRunes().Count() <= 900);
+        Assert.DoesNotContain(0xfffd, relay.EnumerateRunes().Select(r => r.Value));
+    }
+
+    [TestMethod]
     public void TitleAndTranscriptTruncationRespectUnicodeAndExcludeReasoning()
     {
         var longTitle = string.Concat(Enumerable.Repeat("😺", 50));
