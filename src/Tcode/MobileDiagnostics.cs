@@ -4,6 +4,10 @@ namespace Tcode;
 
 internal static class MobileDiagnostics
 {
+#if (IOS || ANDROID) && DEBUG
+    private static readonly Lock Log = new();
+#endif
+
 #if ANDROID && DEBUG
     internal static string[] LaunchArguments()
     {
@@ -28,7 +32,7 @@ internal static class MobileDiagnostics
             string line = stage;
             for (var e = error; e != null; e = e.InnerException)
                 line += $" {e.GetType().Name}";
-            File.AppendAllText(Path.Combine(root, "connection.log"), line + "\n");
+            lock (Log) File.AppendAllText(Path.Combine(root, "connection.log"), line + "\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
 #endif

@@ -6,7 +6,7 @@ internal static class AndroidWake
 
     internal static async Task Check(string activity, int rounds)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var token = timeout.Token;
         async Task<string> Adb(params string[] args)
         {
@@ -30,8 +30,6 @@ internal static class AndroidWake
             }
         }
 
-        var pid = await Adb("shell", "pidof", Package);
-        if (pid.Length == 0) throw new IOException("The Android client is not running.");
         async Task<string[]> WaitFor(string stage, int seconds)
         {
             var start = Stopwatch.StartNew();
@@ -46,6 +44,21 @@ internal static class AndroidWake
             throw new TimeoutException($"Waiting for {stage}. Received {string.Join(", ", lines)}.");
         }
 
+        for (int round = 1; round <= rounds; round++)
+        {
+            await Adb("shell", "am", "force-stop", Package);
+            await Adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
+            await Adb("shell", "am", "start", "-W", "-n", Package + "/" + activity,
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER");
+            var events = await WaitFor("history", 90);
+            Console.WriteLine($"Android cold start {round}/{rounds} | {string.Join(", ", events)}");
+            var expected = new[] { "connecting", "connected", "route-lan" };
+            if (!events.Where(expected.Contains).SequenceEqual(expected))
+                throw new IOException("Cold start must restore history over a single LAN connection.");
+        }
+
+        var pid = await Adb("shell", "pidof", Package);
+        if (pid.Length == 0) throw new IOException("The Android client is not running.");
         for (int round = 1; round <= rounds; round++)
         {
             await Adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
