@@ -859,3 +859,7 @@ additional	move-repository	1200	900	additional/move-repository.png	9dfc967c3cce9
 additional	move-rejected	1200	900	additional/move-rejected.png	e79487e47f6360893f29911a685296beb0a618bb60bf65b9849ec323daffa190
 additional	move-complete	1200	900	additional/move-complete.png	4d810b290cc0b0890584285121b7785747a3e149f299abe8de33a06434fbe7de
 additional	move-open	1200	900	additional/move-open.png	11e0ec3e0ec70ab1d17ce0cc2f9f26600fb8c8ee085d029b21568fffe2812952
+additional	zed-atlas	1460	1000	additional/zed-atlas.png	896d39ee8ee54e5c80c2d1fa0d4b32c5388ca155708f2dfb2e149ffe4e0e2bbf
+additional	zed-boreal	1460	1000	additional/zed-boreal.png	6dd98661d13079e589d27cf76507fcce5075caa500d9918fa3ce8b93e53123e0
+additional	zed-notice	1200	800	additional/zed-notice.png	1e8f8d8ff76f424ef80e4b477e97c876488c98d38e1742178b4394dedf88887e
+additional	zed-read	1460	1000	additional/zed-read.png	f14973aa83bcd5dbaaaab4c482f21685420d418c64d051b393b0c9ee0fe342b2

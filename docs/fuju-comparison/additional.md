@@ -121,3 +121,17 @@ Linux, Fuju.Testing with two isolated profiles communicating over iroh on loopba
 | [![Correct the target](additional/move-rejected.png)](additional/move-rejected.png) | [![Open Studio](additional/move-complete.png)](additional/move-complete.png) |
 
 [![Original message and arrival notice on Studio](additional/move-open.png)](additional/move-open.png)
+
+## Opening remote projects in Zed
+
+On Debian 13 with X11, two Tcode host processes used separate test profiles and iroh over loopback. Both had a project called Field notes containing `notes/Agenda.md`. Zed 1.32.0 was already running, with an existing SSH entry and a comment in its settings. Reopening Atlas and switching to Boreal left the existing entry and exactly one alias per machine. The editor wrote different lines to the two files. A cold launch from another device profile read back the Atlas change.
+
+The Zed download service was unreachable from the isolated editor. Both hosts had the matching [official remote server](https://github.com/zed-industries/zed/releases/tag/v1.32.0) installed in their temporary home directories. The client and remote server archives matched the published SHA-256 digests. No system SSH server was used.
+
+| Saved on Atlas | Saved on Boreal |
+| --- | --- |
+| [![Agenda on Atlas](additional/zed-atlas.png)](additional/zed-atlas.png) | [![Agenda on Boreal](additional/zed-boreal.png)](additional/zed-boreal.png) |
+
+| The notice remains visible on a new device | Read back the saved line after a cold launch |
+| --- | --- |
+| [![Zed channel notice in Fuju](additional/zed-notice.png)](additional/zed-notice.png) | [![Reading Agenda from the second device](additional/zed-read.png)](additional/zed-read.png) |
