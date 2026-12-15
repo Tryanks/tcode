@@ -8,12 +8,11 @@ internal static class ThreadExport
 {
     private const int MaximumBytes = 8 * 1024 * 1024;
 
-    internal static JsonObject Render(SessionState session, SessionTimeline timeline, string format)
+    internal static JsonObject Render(JsonObject meta, JsonObject[] records, string format, CancellationToken cancel)
     {
-        if (session.Records.Any(record => record["missing_blobs"] != null))
+        if (records.Any(record => record["missing_blobs"] != null))
             throw new ProtocolException("missing_attachment", "An attachment is missing. Restore it before exporting the thread.");
         using var output = new MemoryStream();
-        var meta = session.Meta;
         string mime, extension;
         switch (format)
         {
@@ -22,14 +21,20 @@ internal static class ThreadExport
                 extension = "jsonl";
                 Write(new JsonObject
                 {
-                    ["type"] = "tcode_thread", ["version"] = 1, ["meta"] = meta.DeepClone(),
+                    ["type"] = "tcode_thread", ["version"] = 1, ["meta"] = meta,
                     ["attachments"] = "references_only", ["redaction"] = "none"
                 }.ToJsonString());
-                foreach (var record in session.Records) Write(record.ToJsonString());
+                foreach (var record in records) Write(record.ToJsonString());
                 break;
             case "markdown":
                 mime = "text/markdown";
                 extension = "md";
+                var timeline = new SessionTimeline();
+                foreach (var record in records)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    timeline.Apply(record);
+                }
                 Markdown(meta, timeline, Write);
                 break;
             default: throw new ProtocolException("invalid_format", "Use markdown or jsonl.");
@@ -46,6 +51,7 @@ internal static class ThreadExport
 
         void Write(string text)
         {
+            cancel.ThrowIfCancellationRequested();
             if (output.Length + Encoding.UTF8.GetByteCount(text) + 1 > MaximumBytes)
                 throw new ProtocolException("export_too_large", "The thread export exceeds 8 MiB.");
             output.Write(Encoding.UTF8.GetBytes(text));
@@ -74,7 +80,7 @@ internal static class ThreadExport
         var files = new HashSet<string>(StringComparer.Ordinal);
         foreach (var turn in timeline.Entries.GroupBy(item => item.Turn))
         {
-            bool incomplete = timeline.Turns.ElementAtOrDefault(turn.Key)?.EndedAt is null;
+            bool incomplete = timeline.Turns.ElementAtOrDefault(turn.Key)?.Closed != true;
             write($"\n### Turn {turn.Key + 1}{(incomplete ? " (incomplete)" : "")}");
             foreach (var item in turn)
             {
@@ -104,9 +110,16 @@ internal static class ThreadExport
                 write($"\n#### {heading}\n\n{text}");
                 if ((string?)data["output"] is { Length: > 0 } output)
                 {
-                    var fence = "~~~";
-                    while (output.Contains(fence, StringComparison.Ordinal)) fence += "~";
-                    write($"\n{fence}\n{output}\n{fence}");
+                    int run = 0, longest = 2;
+                    foreach (char c in output)
+                    {
+                        run = c == '~' ? run + 1 : 0;
+                        longest = Math.Max(longest, run);
+                    }
+                    string fence = new('~', longest + 1);
+                    write("\n" + fence);
+                    write(output);
+                    write(fence);
                 }
             }
         }

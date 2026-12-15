@@ -58,10 +58,21 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
         return HistoryWindow.Window(session, Timeline(session), call, page);
     }
 
-    private JsonObject Export(HostCall call)
+    private async Task<JsonObject> Export(HostCall call)
     {
         var session = Session(call);
-        return ThreadExport.Render(session, Timeline(session), call.Args.Required("format"));
+        string format = call.Args.Required("format");
+        var meta = session.Meta.DeepClone().AsObject();
+        var records = session.Records.ToArray();
+        try { await host.FlushAsync(call.Cancel); }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw new ProtocolException("store_flush_failed", error.Message);
+        }
+        var result = await Task.Run(() => ThreadExport.Render(meta, records, format, call.Cancel), call.Cancel);
+        host.AuthorizeOriginal(call);
+        if (Session(call) != session) throw new ProtocolException("session_not_found", "The thread was replaced while exporting.");
+        return result;
     }
 
     private JsonObject Anchor(HostCall call)

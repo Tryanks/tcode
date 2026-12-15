@@ -245,6 +245,47 @@ public sealed class ProfileStoreTests
     }
 
     [TestMethod]
+    public async Task ExportRequiresACommittedLogAndRecognizesCompletionWithoutATimestamp()
+    {
+        using var profile = new TemporaryProfile();
+        File.WriteAllText(Path.Combine(profile.Root, "notes.jsonl"), """
+            {"type":"item_completed","id":"question","content":{"kind":"user_message","text":"Lyon","attachments":["/ticket.png"]}}
+            {"type":"turn_completed","status":"completed"}
+            """);
+        await using var host = new HostRuntime(profile.Root);
+        await ProfileStore.OpenAsync(host);
+        host.Register(new HistoryModule());
+        using var connection = Database(Path.Combine(profile.Root, "managed", "profile.sqlite3"));
+        using var sql = connection.CreateCommand();
+        sql.CommandText = "CREATE TRIGGER full BEFORE INSERT ON history BEGIN SELECT RAISE(FAIL,'full'); END";
+        sql.ExecuteNonQuery();
+        await host.OnHostAsync(() => host.Append(host.Session("notes"), new(AgentKind.ItemCompleted, new()
+        {
+            ["id"] = "more", ["content"] = new JsonObject { ["kind"] = "user_message", ["text"] = "Marseille" }
+        })));
+        Task<JsonObject> Export(string format) => host.InvokeAsync(HostPeer.Local, "query", "render_thread_export",
+            new() { ["session_id"] = "notes", ["format"] = format });
+        try
+        {
+            var error = await Assert.ThrowsAsync<ProtocolException>(() => Export("jsonl"));
+            Assert.AreEqual("store_flush_failed", error.Code);
+        }
+        finally
+        {
+            sql.CommandText = "DROP TRIGGER full";
+            sql.ExecuteNonQuery();
+        }
+        var result = (await Export("markdown"))["content"]!;
+        sql.CommandText = "SELECT count(*) FROM history";
+        Assert.AreEqual(3L, sql.ExecuteScalar());
+        string text = Encoding.UTF8.GetString(Convert.FromBase64String((string)result["bytes"]!));
+        Assert.Contains("### Turn 1\n", text);
+        Assert.Contains("### Turn 2 (incomplete)", text);
+        Assert.Contains("Marseille", text);
+        Assert.Contains("/ticket.png", text);
+    }
+
+    [TestMethod]
     public async Task AGapAndADamagedFrameDoNotHideLaterRowsOrDestroyTheDamagedBytes()
     {
         using var profile = new TemporaryProfile();
