@@ -6,11 +6,11 @@ using Android.Views;
 using Android.Window;
 using Fuju;
 using Fuju.Android;
+using Java.Interop;
+using System.Runtime.InteropServices;
 
 namespace Tcode;
 
-// Keep the same window and configuration ownership as Fuju's generated activity.
-// Its popup handler registers later, so an open popup receives Back first.
 [Activity(MainLauncher = true, Exported = true,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout |
         ConfigChanges.SmallestScreenSize | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Keyboard |
@@ -20,7 +20,18 @@ public sealed class MainActivity : FujuActivity
     private Func<bool>? back;
     private BackCallback? callback;
 
-    protected override App CreateApp() => new MainApp();
+    [DllImport("iroh_ffi", EntryPoint = "Java_computer_iroh_IrohAndroid_installAndroidContext")]
+    private static extern void InstallAndroidContext(nint environment, nint type, nint application);
+
+    protected override App CreateApp()
+    {
+        var context = Android.App.Application.Context;
+        var type = context.Class;
+        InstallAndroidContext(JniEnvironment.EnvironmentPointer, type.Handle, context.Handle);
+        GC.KeepAlive(type);
+        GC.KeepAlive(context);
+        return new MainApp();
+    }
 
     internal static void BindBack(AppWindow window, Func<bool> navigate, CancellationToken unmounted)
     {
