@@ -99,13 +99,9 @@ public sealed partial class Workspace
             string status = ToolString(goal, "status");
             if (status != "complete" && (string?)goal["last_check"] is { Length: > 0 } check)
                 objective.Add(Text(L("composer.goal_last_check").Replace("%{reason}", check)).Wrap().MaxLines(3).FontSize(12).LineHeight(16).Color(Design.Muted));
-            var labels = new List<string> { L("composer.goal_" + status) };
-            if (goal["tokens_used"] is { } used)
-                labels.Add(L(goal["token_budget"] == null ? "composer.goal_tokens" : "composer.goal_tokens_of_budget")
-                    .Replace("%{used}", ContextTokens(ObservedTokenCount(used)))
-                    .Replace("%{budget}", ContextTokens(ObservedTokenCount(goal["token_budget"]))));
-            if (goal["checks"] is { } checks) labels.Add(L("composer.goal_checks").Replace("%{count}", checks.ToString()));
-            Card("circle-dot", "chat.rail_goal", null, [objective], string.Join(" · ", labels));
+            if (GoalUsage(goal) is { Length: > 0 } usage)
+                objective.Add(Text(usage).Wrap().FontSize(12).LineHeight(16).Color(Design.Muted));
+            Card("circle-dot", "chat.rail_goal", null, [objective], L("composer.goal_" + status));
         }
 
         var steps = ToolItems(Plan?["steps"]).ToList();

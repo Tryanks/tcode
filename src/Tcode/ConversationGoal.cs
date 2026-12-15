@@ -22,9 +22,10 @@ public sealed partial class Workspace
             _ => ("triangle-alert", Design.Warning)
         };
         float meta = compact ? 14 : 12;
-        var header = Row(Design.Icon(icon, 12).Foreground(color),
-            Text(L("composer.goal_header").Replace("%{status}", L("composer.goal_" + status))).FontSize(meta),
-            Text(GoalUsage(goal)).FontSize(meta).MaxLines(1).MinWidth(0).Grow()).Gap(4).AlignItems(Align.Center).Foreground(Design.Muted);
+        var details = Wrap(Text(L("composer.goal_header").Replace("%{status}", L("composer.goal_" + status)))
+            .FontSize(meta).Wrap()).AlignItems(Align.Center).Gap(4).MinWidth(0).Grow();
+        if (GoalUsage(goal) is { Length: > 0 } usage) details.Add(Text(usage).FontSize(meta).Wrap());
+        var header = Row(Design.Icon(icon, 12).Foreground(color), details).Gap(4).AlignItems(Align.Center).Foreground(Design.Muted);
         void Action(string name, string label, Action action) =>
             header.Add(Design.IconButton(name, L("composer.goal_" + label), action, 12, compact ? 44 : 20).Enabled(enabled));
         if (Flag(control, "pause") && status is "active" or "paused" or "blocked" or "usage_limited")

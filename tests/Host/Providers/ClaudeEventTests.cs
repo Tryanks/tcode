@@ -108,6 +108,15 @@ public sealed class ClaudeEventTests
         CollectionAssert.AreEqual(new[] { "msg:0", "msg:2" },
             events.Where(e => e.Kind == AgentKind.ItemCompleted).Select(e => e.Fields.Text("id")).ToArray());
         Assert.AreEqual(1_000_000L, events.Single(e => e.Kind == AgentKind.TurnCompleted).Fields.Object("usage").Number("context_window"));
+        int finished = events.Count;
+        session.ObserveWindow(Record("""{"maxTokens":0}"""));
+        session.ObserveWindow(Record("""{"maxTokens":400000}"""));
+        session.ObserveWindow(Record("""{"maxTokens":400000}"""));
+        var revised = events.Skip(finished).Single();
+        Assert.AreEqual(AgentKind.TokenUsage, revised.Kind);
+        Assert.AreEqual(400_000L, revised.Fields.Number("context_window"));
+        Assert.AreEqual(8L, revised.Fields.Number("turn_processed_tokens"));
+        Assert.AreEqual(1_000_000L, events.Single(e => e.Kind == AgentKind.TurnCompleted).Fields.Object("usage").Number("context_window"));
     }
 
     [TestMethod]

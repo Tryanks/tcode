@@ -25,6 +25,9 @@ public sealed class ContextWindowTests
     {
         var status = JsonNode.Parse("""{"context_window":100000,"usage":{"freshness":"current","used_tokens":2345,"context_window":200000}}""")!;
         Assert.AreEqual((2345UL, 100000UL, 2.345), Workspace.ContextUsage(status));
+        Assert.AreEqual("<0.1%", Workspace.ContextPercent(127d / 4000));
+        Assert.AreEqual("0%", Workspace.ContextPercent(0));
+        Assert.AreEqual("", Workspace.ContextPercent(null));
         status["usage"]!["freshness"] = "awaiting_observation";
         var unknown = Workspace.ContextUsage(status);
         Assert.IsNull(unknown.Used);

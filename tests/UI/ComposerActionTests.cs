@@ -9,6 +9,24 @@ namespace Tcode.Tests;
 public sealed class ComposerActionTests
 {
     [TestMethod]
+    public void LongGoalUsageStaysReadableBesideTheActionsWhenTheWindowNarrows()
+    {
+        using var fixture = new TimelineFixture(("trip", [
+            """{"type":"item_completed","id":"entry","content":{"kind":"user_message","text":"Plan a trip."}}""",
+            """{"type":"goal_updated","goal":{"objective":"Kyoto","status":"paused","tokens_used":127,"token_budget":400000,"checks":18}}"""
+        ]));
+        var app = fixture.App;
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "goal-strip") != null);
+        app.Window.Resize(new Size(390, 844), 1);
+        app.RunUntilIdle();
+        var strip = app.FindByTestId("goal-strip").BoundsInWindow;
+        var usage = app.Within("goal-strip").FindAll<TextNode>().Single(n => n.Content.Contains("127 / 400k tokens"));
+        var action = app.FindByLabel("Edit goal").BoundsInWindow;
+        Assert.IsTrue(usage.BoundsInWindow.Width > 0 && usage.BoundsInWindow.X >= strip.X && usage.BoundsInWindow.Right <= action.X);
+        Assert.IsTrue(action.Width > 0 && action.Right <= strip.Right);
+    }
+
+    [TestMethod]
     public void EditingAGoalSelectsOnlyTheOldObjective()
     {
         using var fixture = new TimelineFixture(("trip", [

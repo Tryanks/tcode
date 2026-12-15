@@ -95,7 +95,7 @@ internal static partial class Design
             .Set(ThemeColors.Surface, Popover).Set(ThemeColors.SurfaceBorder, Border)
             .Set(ThemeColors.Divider, Border).Set(ThemeColors.HoverFill, Hover)
             .Set(ThemeColors.PressedFill, Active).Set(ThemeColors.Accent, Blue)
-            .Set(ThemeColors.Link, Blue).Set(ThemeColors.FocusOuter, Blue)
+            .Set(ThemeColors.Link, Info).Set(ThemeColors.FocusOuter, Blue)
             .Set(ThemeColors.Success, Positive).Set(ThemeColors.Critical, Negative)
             .Set(ThemeColors.Caution, Warning).Set(ThemeTextStyles.Default, body)
             .Set(ThemeTextStyles.Small, caption).Set(ThemeMetrics.CornerRadius, 10)

@@ -21,6 +21,14 @@ public sealed partial class Workspace
         return (used, capacity, used.HasValue && capacity > 0 ? Math.Min(100d, 100d * used.Value / capacity.Value) : null);
     }
 
+    internal static string ContextPercent(double? percent) => percent switch
+    {
+        null => "",
+        > 0 and < 0.1 => "<0.1%",
+        < 10 => percent.Value.ToString("0.#", CultureInfo.InvariantCulture) + "%",
+        _ => Math.Round(percent.Value, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture) + "%"
+    };
+
     private string ContextTokens(ulong? value)
     {
         if (!value.HasValue) return L("composer.context_unknown");
@@ -126,8 +134,7 @@ public sealed partial class Workspace
         Node Secondary(string label) => Text(label).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted).Wrap();
         Node Caption(string label) => Text(label).FontSize(12).LineHeight(16).FontWeight(500).Color(Design.Muted);
         string amount = ContextTokens(used) + (capacity.HasValue ? "/" + ContextTokens(capacity) : "");
-        string pct = percent is double n ? (n < 10 ? n.ToString("0.#", CultureInfo.InvariantCulture)
-            : Math.Round(n, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture)) + "% · " : "";
+        string pct = percent.HasValue ? ContextPercent(percent) + " · " : "";
         var title = Row(Caption(L("composer.context_window_title"))).Grow().Gap(4).AlignItems(Align.Center);
         if (!ViewOnly && !Flag(SessionStatus, "conversation_read_only") && WindowDescriptor != null)
             title.Add(Design.IconButton("pencil", L("composer.context_window_edit"), edit, 12, compact ? 44 : 20).Focusable().TestId("context-edit"));

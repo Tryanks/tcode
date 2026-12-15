@@ -32,7 +32,8 @@ internal sealed partial class ClaudeSession
             case "control_cancel_request" when data.Text("request_id") is { } key: Withdraw(key); break;
             default:
                 Event(data);
-                if (data.Text("type") == "result") Observe(ReadWindowAsync());
+                if (data.Text("type") == "result" && TurnId is null && priorUsage is { } completed)
+                    Observe(ReadWindowAsync(completed));
                 break;
         }
     }
@@ -308,14 +309,20 @@ internal sealed partial class ClaudeSession
         foreach (var result in results) EndTool(result, data.Object("tool_use_result"), null);
     }
 
-    private async Task ReadWindowAsync()
+    private async Task ReadWindowAsync(JsonObject completed)
     {
         var response = await ControlAsync("get_context_usage", new(), Stopping);
-        if (response.Number("maxTokens") is { } limit && window != limit)
-        {
-            window = limit;
-            Emit(AgentKind.ContextWindowChanged, new JsonObject { ["window"] = window });
-        }
+        if (ReferenceEquals(completed, priorUsage)) ObserveWindow(response);
+    }
+
+    internal void ObserveWindow(JsonObject response)
+    {
+        if (TurnId is not null || priorUsage is null || response.Number("maxTokens") is not { } limit || limit <= 0) return;
+        window = limit;
+        if (priorUsage.Number("context_window") == limit) return;
+        priorUsage = priorUsage.Copy();
+        priorUsage["context_window"] = limit;
+        Usage(priorUsage);
     }
 
     private void Result(JsonObject data)
