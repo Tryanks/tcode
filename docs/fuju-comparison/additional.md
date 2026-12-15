@@ -90,6 +90,18 @@ The application loaded provider status and requested approval before the Grok CL
 | --- | --- |
 | [![Grok stopped](additional/grok-stopped.png)](additional/grok-stopped.png) | [![Grok cancelled](additional/grok-cancelled.png)](additional/grok-cancelled.png) |
 
+## Touch gestures in the thread list
+
+Chromium on Linux, 390 × 844, with touch input and a signed-in browser profile. The host starts with two active threads and one settled thread. Swiping the pinned thread moves it into the settled list. Undo puts the pin back. Cancelling the next swipe leaves it in place. Swiping the other settled thread reopens it. The action labels were captured while the finger was down.
+
+| Step | Light | Dark |
+| --- | --- | --- |
+| Reveal Settle | [![Reveal Settle, light](additional/swipe-settle-light.png)](additional/swipe-settle-light.png) | [![Reveal Settle, dark](additional/swipe-settle-dark.png)](additional/swipe-settle-dark.png) |
+| Undo offered | [![Undo offered, light](additional/swipe-undo-light.png)](additional/swipe-undo-light.png) | [![Undo offered, dark](additional/swipe-undo-dark.png)](additional/swipe-undo-dark.png) |
+| Original pin restored | [![Original pin restored, light](additional/swipe-restored-light.png)](additional/swipe-restored-light.png) | [![Original pin restored, dark](additional/swipe-restored-dark.png)](additional/swipe-restored-dark.png) |
+| Reveal Un-settle | [![Reveal Un-settle, light](additional/swipe-reopen-light.png)](additional/swipe-reopen-light.png) | [![Reveal Un-settle, dark](additional/swipe-reopen-dark.png)](additional/swipe-reopen-dark.png) |
+| Reopened thread in the active list | [![Reopened thread in the active list, light](additional/swipe-complete-light.png)](additional/swipe-complete-light.png) | [![Reopened thread in the active list, dark](additional/swipe-complete-dark.png)](additional/swipe-complete-dark.png) |
+
 ## Compact plugin controls
 
 Native compact layout on Linux with the same CLI catalog. The first row uses 320 logical pixels.
