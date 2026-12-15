@@ -313,6 +313,8 @@ public sealed partial class Workspace
                 owner.IndexRevision++;
             }
         }
+        if (beside && (Design.CompactFor(window) || mountedDock?.CoversChat == true) && SideDockOpen)
+            CloseTool();
         if (Here() && beside && position == null && !Design.CompactFor(window) &&
             (owner.PaneList.Any(p => p.Thread.SessionId == thread) || owner.CanSplitPane(owner.ActivePane, false)))
             owner.OpenBeside(thread);

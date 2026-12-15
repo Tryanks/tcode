@@ -27,7 +27,7 @@ public sealed partial class Workspace
         }
         if (directory == null && !latest)
         {
-            if (RestoreDeviceNavigation() || Design.CompactFor(window)) return;
+            if (RestoreDeviceNavigation() || Design.CompactFor(window) || FloatingSidebar && !SidebarCollapsed) return;
         }
         _ = OpenInitialThread(latest, directory);
     }

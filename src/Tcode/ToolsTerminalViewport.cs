@@ -42,7 +42,7 @@ public sealed partial class Workspace
             if (owner.IsLocalHost && !owner.ViewOnly)
                 canvas.DropTarget(DragEffects.Copy, DataFormat.Files).DragOver(style => style.Background(Design.Hover)).OnDrop(Drop);
             if (owner.ActiveTerminal == id && !owner.ViewOnly)
-                owner.window.Post(() => { if (IsMounted && Current && owner.ActiveTerminal == id) Focus(); });
+                owner.window.Post(() => { if (IsMounted && Current && owner.KeyboardPane && owner.ActiveTerminal == id) Focus(); });
             return Column(canvas, Show(() => focused.Value && (Design.Compact || owner.window.KeyboardInsets.Bottom > 0), KeyBar))
                 .Padding(7).AlignItems(Align.Stretch).Background(Design.Popover).Grow();
         }

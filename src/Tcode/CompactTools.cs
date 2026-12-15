@@ -51,7 +51,7 @@ public sealed partial class Workspace
 
     private Node CompactPanels() => Dynamic(() =>
     {
-        var selected = (ToolPage)SelectedTool;
+        var selected = SelectedTool;
         if (selected == ToolPage.PullRequests)
         {
             _ = PullRequestVersion;

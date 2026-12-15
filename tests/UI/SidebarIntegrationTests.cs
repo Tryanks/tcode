@@ -10,8 +10,6 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class SidebarIntegrationTests
 {
-    // Host snapshots may replace a virtual row between pointer events. Hit the
-    // current surface at the visible control's location, as the native pointer does.
     private static void ClickControl(UITest app, Node control)
     {
         var box = control.BoundsInWindow;
@@ -68,11 +66,6 @@ public sealed class SidebarIntegrationTests
                 app.RunUntil(() => (bool?)DevicePreferences.Read("sidebar_collapsed") == true);
                 app.Click(app.FindByLabel("Expand sidebar"));
                 app.RunUntil(() => (bool?)DevicePreferences.Read("sidebar_collapsed") == false);
-                app.Window.Resize(new Size(390, 844), 1);
-                app.RunUntil(() => app.Find(n => n.TestIdentifier == "conversation").BoundsInWindow.Width < 150);
-                conversation = app.Find(n => n.TestIdentifier == "conversation").BoundsInWindow;
-                Assert.AreEqual(256f, conversation.X, 1f);
-                Assert.AreEqual(134f, conversation.Width, 1f);
                 Assert.AreEqual(17, (int?)DevicePreferences.Read("future_option"));
                 Assert.IsEmpty(workspace.Error, workspace.Error);
             }
@@ -84,6 +77,39 @@ public sealed class SidebarIntegrationTests
             directory.Delete(recursive: true);
         }
     }
+
+#if !TCODE_VISUAL_PHONE
+    [TestMethod]
+    public void AThreadPickerCanOverlayANarrowDesktopWindowWithoutChangingTheWideLayout()
+    {
+        using var ui = new ThreadSidebar();
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        var preference = DevicePreferences.Read("sidebar_collapsed")?.ToString();
+        app.Click(app.FindByTestId("message-input"));
+        app.Type("North draft");
+        app.Window.Resize(new Size(390, 844), 1);
+        app.Window.Frame();
+        app.RunUntilIdle();
+        Assert.IsTrue(app.FindByTestId("conversation").BoundsInWindow.Width >= 360);
+        ClickControl(app, app.FindByLabel("Expand sidebar"));
+        ui.Wait(() => ui.Has("thread-b"));
+        app.Press(Key.Escape);
+        ui.Wait(() => ui.Title("North") && !ui.Has("thread-b"));
+        ClickControl(app, app.FindByLabel("Expand sidebar"));
+        ui.Wait(() => ui.Has("thread-b"));
+        app.AdvanceTime(app.Host.Theme.Get(Fuju.Fluent.FluentMotion.ControlNormal).Duration);
+        ui.Open("b", "South");
+        ui.Wait(() => !ui.Has("thread-b"));
+        app.Window.Resize(new Size(1200, 844), 1);
+        app.Window.Frame();
+        ui.Wait(() => ui.Has("thread-a") && ui.Title("South"));
+        ui.Open("a", "North");
+        ui.Wait(() => ((TextEditorNode)app.FindByTestId("message-input")).Text == "North draft");
+        Assert.AreEqual(preference, DevicePreferences.Read("sidebar_collapsed")?.ToString());
+    }
+#endif
 
     [TestMethod]
     public void RenameEditsTheSidebarInPlaceAndOnlyEnterSaves()
@@ -149,7 +175,6 @@ public sealed class SidebarIntegrationTests
                 app.Type("Saved tite");
                 app.Press(Key.ArrowLeft);
                 Assert.AreEqual((9, 9), CurrentField().Selection);
-                // An ordinary host index update can reorder both rows while the user is editing.
                 var ack = app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "other", ["title"] = "Updated by host" }));
                 Assert.AreEqual("unit", ack?["type"]?.ToString());
                 app.RunUntil(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Name == "Thread Updated by host"));

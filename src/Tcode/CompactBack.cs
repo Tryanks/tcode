@@ -23,8 +23,6 @@ public sealed partial class Workspace
     {
         if (BackOverlay(WindowHost)) return true;
         if (MigrationState.Length > 0) return false;
-        if (paneOwner == null && Page == "chat" && ActivePane.View is { } active && active != this)
-            return active.BackPage(true);
         return BackPage(true);
     });
 
@@ -42,6 +40,11 @@ public sealed partial class Workspace
 
     private bool BackPage(bool includeThread)
     {
+        if (Page is "chat" or "tools")
+        {
+            if (paneOwner == null && ActivePane.View is { } active && active != this) return active.BackPage(includeThread);
+            if (SessionId.Length > 0 && HasOpenTools) return BackFromTools();
+        }
         switch (Page)
         {
             case "arrange": Page = arrangeOrigin; break;

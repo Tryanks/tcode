@@ -156,6 +156,7 @@ public sealed partial class Workspace
                 }
                 break;
             case "index_remove_session":
+                panels.Remove(Field(content, "session_id"));
                 foreach (var asked in sideQuestions.Where(q => q.Host == HostId && q.Session == Field(content, "session_id")).ToArray())
                     sideQuestions.Remove(asked);
                 foreach (var key in expandedActivities.Keys.Where(key => key.Session == Field(content, "session_id")).ToArray())

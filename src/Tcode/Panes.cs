@@ -13,7 +13,6 @@ public sealed partial class Workspace
     private sealed record Pane(int Id, Replica Thread) : PaneLayout
     {
         public Workspace? View { get; set; }
-        public string Screen { get; set; } = "chat";
         public TranscriptHit? PendingEntry { get; set; }
         public Node? Surface { get; set; }
         public Node? FocusTarget { get; set; }
@@ -169,7 +168,6 @@ public sealed partial class Workspace
         var slot = existing ?? target;
         ActivePaneId = slot.Id;
         Page = "chat";
-        slot.Screen = "chat";
         SaveDeviceNavigation(session, "chat");
         if (session.Length > 0 && (slot.Cursor < 0 || slot.History[slot.Cursor] != session))
         {
@@ -188,7 +186,11 @@ public sealed partial class Workspace
             SelectPaneSession(id, existing);
             return;
         }
-        if (SplitActivePane(false, createDraft: false)) SelectPaneSession(id, ActivePane);
+        var origin = ActivePane.View;
+        bool cover = origin?.mountedDock?.WouldCoverAfterSplit == true;
+        if (!SplitActivePane(false, createDraft: false)) return;
+        if (cover) origin!.CloseTool();
+        SelectPaneSession(id, ActivePane);
     }
 
     private void CloseActivePane(bool others)
@@ -210,6 +212,7 @@ public sealed partial class Workspace
         if (SessionId.Length != 0) SelectThisPane("");
         layout = new Pane(0, replica) { View = this };
         historyAnchors.Clear();
+        panels.Clear();
         ActivePaneId = 0;
         PaneZoom = false;
         PaneRevision++;
@@ -266,7 +269,7 @@ public sealed partial class Workspace
         var slot = paneSlot!;
         slot.View = this;
         SessionId = slot.Thread.SessionId;
-        Page = slot.Screen;
+        Page = "chat";
         if (slot.PendingEntry is { } entry && SessionId.Length > 0)
         {
             messageHit = entry;
@@ -282,21 +285,20 @@ public sealed partial class Workspace
         return PaneBody(slot);
     }
 
-    private Node HostPanes() =>
-        Show(() => MainPage == "settled", () => Dynamic(ThreadBrowserView), () =>
-            Dynamic(() =>
-            {
-                _ = PaneRevision;
-                return DrawPane(Design.Compact || PaneZoom ? ActivePane : LayoutTree);
-            }).Grow()).Grow();
-
-    private void ShowPanePage(string page)
+    private Node HostPanes()
     {
-        var slot = ActivePane;
-        slot.Screen = page;
-        SaveDeviceNavigation(slot.Thread.SessionId, page);
-        if (slot.View is { } view) view.Page = page;
-        Page = slot.Id == 0 ? page : "chat";
+        bool Single()
+        {
+            _ = PaneRevision;
+            return Design.Compact || PaneZoom || LayoutTree is Split && !FitsPaneLayout(LayoutTree);
+        }
+        Node Content(bool single) => Dynamic(() =>
+        {
+            _ = PaneRevision;
+            return DrawPane(single ? ActivePane : LayoutTree);
+        }).Grow();
+        return Show(() => MainPage == "settled", () => Dynamic(ThreadBrowserView),
+            () => Show(Single, () => Content(true), () => Content(false)).Grow()).Grow();
     }
 
     private Node DrawPane(PaneLayout tree)
@@ -374,7 +376,7 @@ public sealed partial class Workspace
         Node Header() => new ChatHeader(this, owner, slot, Menus);
         Node Thread()
         {
-            if (MainPage == "tools" && SessionId.Length > 0) return ToolDock(Header);
+            if (SessionId.Length > 0 && HasOpenTools) return ToolDock(Header);
             if (SessionId.Length == 0 && owner.PaneList.Count() > 1)
             {
                 var prompt = Column(Design.Icon("columns-2", 24), Text(L("panes.waiting")).FontSize(16))
@@ -383,7 +385,7 @@ public sealed partial class Workspace
                 return Stack(prompt.AlignSelf(Align.Stretch),
                     Row(close).Padding(8).AlignSelf(Align.End, Align.Start)).Grow();
             }
-            Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
+            Node body = SessionId.Length > 0 ? ConversationWithToolRail() : MainPage == "tools" ? ToolsView() : Conversation();
             return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
         }
         var surface = Column(

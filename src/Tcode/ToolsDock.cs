@@ -5,10 +5,69 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    [State] private partial bool TerminalDockOpen { get; set; }
-    [State] private partial bool SideDockOpen { get; set; }
-    [State] private partial bool DockExpanded { get; set; }
-    [State] private partial int SideTool { get; set; } = (int)ToolPage.Changes;
+    private sealed class ThreadPanels
+    {
+        internal readonly Signal<bool> Terminal = new(false);
+        internal readonly Signal<bool> Side = new(false);
+        internal readonly Signal<bool> Expanded = new(false);
+        internal readonly Signal<ToolPage> Tab = new(ToolPage.Changes);
+        internal readonly Signal<ToolPage> Selected = new(ToolPage.Terminal);
+    }
+
+    private readonly Dictionary<string, ThreadPanels> panels = [];
+    private ThreadPanels Panels
+    {
+        get
+        {
+            var saved = (paneOwner ?? this).panels;
+            if (!saved.TryGetValue(SessionId, out var state)) saved[SessionId] = state = new();
+            return state;
+        }
+    }
+
+    private bool TerminalDockOpen { get => Panels.Terminal.Value; set => Panels.Terminal.Value = value; }
+    private bool SideDockOpen { get => Panels.Side.Value; set => Panels.Side.Value = value; }
+    private bool DockExpanded { get => Panels.Expanded.Value; set => Panels.Expanded.Value = value; }
+    private ToolPage SideTool { get => Panels.Tab.Value; set => Panels.Tab.Value = value; }
+    private ToolPage SelectedTool { get => Panels.Selected.Value; set => Panels.Selected.Value = value; }
+    private bool HasOpenTools => SideDockOpen || TerminalDockOpen;
+    private ConversationTools? mountedDock;
+
+    private bool KeyboardPane
+    {
+        get
+        {
+            var owner = paneOwner ?? this;
+            return owner.ActivePane.Id == (paneSlot?.Id ?? 0) &&
+                (owner.GroupWindow == null || owner.GroupWindow.Selected == owner.HostId) && owner.HostIsVisible;
+        }
+    }
+
+    private void FocusUncoveredConversation()
+    {
+        var thread = SessionId;
+        window.Post(() =>
+        {
+            if (!IsMounted || SessionId != thread || Design.CompactFor(window) || !KeyboardPane || ViewOnly ||
+                MainPage is not ("chat" or "tools") || mountedDock?.CoversChat == true ||
+                window.FocusedNode is TextEditorNode or TerminalViewport) return;
+            if (messageDrafts.TryGetValue((HostId, thread), out var draft) && draft.Editor is { IsMounted: true } editor)
+                editor.Focus();
+        });
+    }
+
+    private bool BackFromTools()
+    {
+        if (Design.CompactFor(window))
+        {
+            if (selectedPrKey != null) ClearPullRequests();
+            else SetToolScreen("chat");
+            return true;
+        }
+        if (mountedDock?.CoversChat != true) return false;
+        CloseTool();
+        return true;
+    }
 
     private static ToolPage ToolMode(string mode) => mode switch
     {
@@ -20,8 +79,8 @@ public sealed partial class Workspace
         _ => ToolPage.Terminal,
     };
 
-    internal bool IsToolOpen(string mode) => Page == "tools" && (ToolMode(mode) == ToolPage.Terminal
-        ? TerminalDockOpen : SideDockOpen && (ToolPage)SideTool == ToolMode(mode));
+    internal bool IsToolOpen(string mode) => ToolMode(mode) == ToolPage.Terminal
+        ? TerminalDockOpen : SideDockOpen && SideTool == ToolMode(mode);
 
     private string? pendingTerminalOpen;
 
@@ -53,11 +112,12 @@ public sealed partial class Workspace
         else
         {
             SideDockOpen = true;
-            SideTool = (int)tool;
+            SideTool = tool;
         }
-        SelectedTool = (int)tool;
+        SelectedTool = tool;
         SaveToolMode(tool);
         SetToolScreen("tools");
+        if (tool != ToolPage.Terminal) FocusUncoveredConversation();
     }
 
     private void CloseTool(bool terminal = false)
@@ -70,22 +130,25 @@ public sealed partial class Workspace
         }
         else { SideDockOpen = false; DockExpanded = false; }
         if (SideDockOpen) SelectedTool = SideTool;
-        else if (TerminalDockOpen) SelectedTool = (int)ToolPage.Terminal;
+        else if (TerminalDockOpen) SelectedTool = ToolPage.Terminal;
         else SetToolScreen("chat");
+        if (!TerminalDockOpen) FocusUncoveredConversation();
     }
 
     private void SetToolScreen(string screen)
     {
-        var slot = paneSlot ?? PaneList.FirstOrDefault(p => p.Id == 0);
-        if (screen != "tools") pendingTerminalOpen = null;
-        if (slot != null) slot.Screen = screen;
-        Page = screen;
+        if (screen != "tools")
+        {
+            pendingTerminalOpen = null;
+            TerminalDockOpen = SideDockOpen = DockExpanded = false;
+        }
+        Page = SessionId.Length > 0 && !Design.CompactFor(window) ? "chat" : screen;
         SaveDeviceNavigation(SessionId, screen);
     }
 
     private void SelectTool(ToolPage page)
     {
-        SelectedTool = SideTool = (int)page;
+        SelectedTool = SideTool = page;
         SideDockOpen = true;
         SaveToolMode(page);
     }
@@ -96,48 +159,62 @@ public sealed partial class Workspace
         ToolPage.PullRequests => "pull_requests", ToolPage.Preview => "preview", _ => "terminal",
     }, "panel");
 
-    private Node ToolDock(Func<Node>? header = null)
-    {
-        if (!SideDockOpen && !TerminalDockOpen)
-        {
-            var tool = ToolMode(Navigation("panel")?.ToString() ?? "terminal");
-            if (tool == ToolPage.Preview && !PreviewEnabled) tool = ToolPage.Changes;
-            SelectedTool = (int)tool;
-            if (tool == ToolPage.Terminal) TerminalDockOpen = true;
-            else { SideTool = (int)tool; SideDockOpen = true; }
-        }
-        return new ConversationTools(this, header).AlignSelf(Align.Stretch).Grow();
-    }
+    private Node ToolDock(Func<Node> header) =>
+        new ConversationTools(this, header).AlignSelf(Align.Stretch).Grow();
 
-    private sealed class ConversationTools(Workspace owner, Func<Node>? header) : Component
+    private sealed class ConversationTools(Workspace owner, Func<Node> header) : Component
     {
-        private const int WebChatMinWidth = 328;
-        private const int WebPanelMinWidth = 320;
-        private readonly Signal<float> rightWidth = new((int?)DevicePreferences.Read("right_panel_width") ?? 560);
+        private static readonly WindowExtensionSlot<Signal<float>> PanelWidth = new();
+        private const int ChatMinimum = 328;
+        private static int PanelMinimum => OperatingSystem.IsWindows() ? 458 : 320;
+        private Signal<float> rightWidth = null!;
         private readonly Signal<float> terminalHeight = new(0);
         private readonly Signal<Size> extent = new(default);
-        private readonly Signal<bool> wide = new(false);
+        private readonly Signal<bool> wide = new(true);
         private Size measured;
         private bool scheduled;
-        private int pendingResize;
+        private int widthRevision, heightRevision;
+
+        internal bool CoversChat => owner.SideDockOpen && (owner.DockExpanded || !wide.Value);
+        internal bool WouldCoverAfterSplit => owner.SideDockOpen && (owner.DockExpanded ||
+            measured.Width / 2 < ChatMinimum + PanelMinimum);
 
         protected override Node Build()
         {
+            rightWidth = WindowHost!.GetOrCreateExtension(PanelWidth,
+                () => new Signal<float>((int?)DevicePreferences.Read("right_panel_width") ?? 560));
             owner.toolsMounted = true;
+            owner.mountedDock = this;
             owner.ConnectTools(owner.SessionId);
-            Unmounted.Register(() => { owner.toolsMounted = false; owner.DisconnectTools(); });
-            return Show(() => Design.Compact, owner.CompactPanels, () => Show(() => wide.Value || owner.TerminalDockOpen && !owner.SideDockOpen,
-                () => Show(() => owner.SideDockOpen,
-                    () => Show(() => owner.DockExpanded, owner.CoveringSidePanel,
-                        () => Split(false, ChatWithTerminal(), owner.SideToolPanel())).Grow(), ChatWithTerminal).Grow(),
-                () => Show(() => owner.SelectedTool == (int)ToolPage.Terminal,
-                    owner.TerminalView, owner.CoveringSidePanel).Grow()).Grow()).Grow();
+            Unmounted.Register(() =>
+            {
+                if (owner.mountedDock != this) return;
+                owner.mountedDock = null;
+                owner.toolsMounted = false;
+                owner.DisconnectTools();
+            });
+            return Show(() => Design.Compact, owner.CompactPanels, () =>
+                Show(() => owner.SideDockOpen, () =>
+                    Show(() => CoversChat,
+                        () => Show(() => !wide.Value && owner.SelectedTool == ToolPage.Terminal,
+                            owner.TerminalView, Cover).Grow(),
+                        () => Split(false, ChatWithTerminal(), owner.SideToolPanel())).Grow(), ChatWithTerminal).Grow()).Grow();
+        }
+
+        private Node Cover()
+        {
+            var panel = owner.CoveringSidePanel().Focusable().TabStop(false);
+            owner.window.Post(() =>
+            {
+                if (panel.IsMounted && owner.KeyboardPane && owner.window.FocusedNode == null) panel.Focus();
+            });
+            return panel;
         }
 
         private Node Chat()
         {
             var body = Column().AlignItems(Align.Stretch).Grow();
-            if (header != null) body.Add(header());
+            body.Add(header());
             body.Add(owner.ConversationWithToolRail());
             return body;
         }
@@ -158,13 +235,11 @@ public sealed partial class Workspace
             {
                 if (terminal) terminalHeight.Value = Math.Max(0, extent.Value.Height - 1 - position);
                 else rightWidth.Value = Math.Max(0, extent.Value.Width - 1 - position);
-                _ = SaveSize(terminal, ++pendingResize, owner.SessionId);
+                _ = SaveSize(terminal, terminal ? ++heightRevision : ++widthRevision, owner.SessionId);
             }
-            // SplitPanel assigns bounds to its direct layout children. Keep a concrete root
-            // around reactive fragments so they receive the pane bounds after switching.
             return SplitPanel(Column(start.Grow()).AlignItems(Align.Stretch), Column(end.Grow()).AlignItems(Align.Stretch), terminal ? Orientation.Vertical : Orientation.Horizontal,
-                terminal ? 160 : OperatingSystem.IsBrowser() ? WebChatMinWidth - 1 : 200,
-                terminal ? 110 : OperatingSystem.IsBrowser() ? WebPanelMinWidth : 280, Position, Moved)
+                terminal ? 160 : ChatMinimum - 1,
+                terminal ? 110 : PanelMinimum, Position, Moved)
                 .TestId(terminal ? "conversation-terminal-dock" : "conversation-side-dock").Grow();
         }
 
@@ -174,7 +249,7 @@ public sealed partial class Workspace
             catch (OperationCanceledException) { return; }
             owner.window.Post(() =>
             {
-                if (!IsMounted || pendingResize != change || session != owner.SessionId) return;
+                if (!IsMounted || (terminal ? heightRevision : widthRevision) != change || session != owner.SessionId) return;
                 if (!terminal) DevicePreferences.Save((int)Math.Round(rightWidth.Value), "right_panel_width");
                 else if (!owner.ViewOnly && session.Length > 0)
                     owner.Command("set_terminal_height", new() { ["session_id"] = session, ["height"] = terminalHeight.Value });
@@ -194,7 +269,9 @@ public sealed partial class Workspace
                     scheduled = false;
                     if (!IsMounted) return;
                     extent.Value = measured;
-                    wide.Value = measured.Width >= (OperatingSystem.IsBrowser() ? WebChatMinWidth + WebPanelMinWidth : 480);
+                    bool covered = CoversChat;
+                    wide.Value = measured.Width >= ChatMinimum + PanelMinimum;
+                    if (covered && !CoversChat) owner.FocusUncoveredConversation();
                 });
             }
             return size;

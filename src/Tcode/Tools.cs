@@ -8,7 +8,6 @@ public sealed partial class Workspace
 {
     private enum ToolPage { Terminal, Changes, PullRequests, Preview, Tasks, Agents }
 
-    [State] public partial int SelectedTool { get; set; }
     [State] public partial long ToolRevision { get; set; }
 
     private string subscribedThread = "";
@@ -28,7 +27,7 @@ public sealed partial class Workspace
         {
             workspace.toolsMounted = true;
             workspace.ConnectTools(workspace.SessionId);
-            return Show(() => workspace.SelectedTool == (int)ToolPage.Terminal,
+            return Show(() => workspace.SelectedTool == ToolPage.Terminal,
                 workspace.TerminalView, workspace.SideToolPanel).Grow();
         }
 

@@ -96,8 +96,6 @@ public sealed partial class Workspace
             session = owner.SessionId;
             AddChild(content);
             AddChild(jump);
-            // The virtual list can lay out independently at its previous tight height.
-            // Remeasure the surrounding viewport when rows arrive or change their extent.
             Effect.Start(() =>
             {
                 _ = list.ContentSize;
@@ -182,7 +180,11 @@ public sealed partial class Workspace
     {
         var content = Row().Gap(chip ? 6 : 5).AlignItems(Align.Center).Justify(Justify.Center);
         if (icon.Length > 0) content.Add(Design.Icon(icon, height <= 24 ? 12 : 14));
-        if (label.Length > 0) content.Add(Text(label).FontSize(height <= 24 ? 12 : 14).MaxLines(1));
+        if (label.Length > 0)
+        {
+            var text = Text(label).FontSize(height <= 24 ? 12 : 14).MaxLines(1);
+            content.Add(chip ? text.Grow().MinWidth(0).Clip() : text);
+        }
         if (chevron) content.Add(Design.Icon("chevron-down", 12));
         return content.Padding(chip ? 8 : 5, 0).MinWidth(0).Height(height).CornerRadius(6)
             .Foreground(secondary ? Design.Muted : Design.Ink).Hover(s => s.Background(Design.Hover))

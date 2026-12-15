@@ -70,7 +70,36 @@ public sealed partial class Workspace
         Unmounted.Register(() => DevicePreferences.Changed -= PreferencesChanged);
     }
 
-    private void ToggleSidebar() => DevicePreferences.Save(JsonValue.Create(!SidebarCollapsed), "sidebar_collapsed");
+    private bool FloatingSidebar => !DesignWindow.MobileLayout && groupSidebar?.Invoke() != true &&
+        window.Size.Width < sidebarWidth.Value + SplitPaneWidth;
+
+    private bool SidebarHidden => FloatingSidebar ? MainPage != "threads" : SidebarCollapsed;
+
+    private void ToggleSidebar()
+    {
+        if (FloatingSidebar) SetSidebarOpen(SidebarHidden);
+        else DevicePreferences.Save(JsonValue.Create(!SidebarCollapsed), "sidebar_collapsed");
+    }
+
+    private void SetSidebarOpen(bool open)
+    {
+        Page = open ? "threads" : "chat";
+        if (!open) (ActivePane.View ?? this).FocusUncoveredConversation();
+    }
+
+    private Node OverlaySidebar(Node chat)
+    {
+        Node Picker()
+        {
+            var pane = Sidebar().Focusable().TabStop(false).FocusScope(contain: true).Grow();
+            window.Post(() => { if (pane.IsMounted && Page == "threads") pane.Focus(); });
+            return pane;
+        }
+
+        return FluentUI.SplitView(() => MainPage == "threads", SetSidebarOpen,
+            Show(() => MainPage == "threads", Picker).Grow(), chat,
+            openPaneLength: Math.Min(sidebarWidth.Value, 320), dimContentInOverlay: true).Grow();
+    }
 
     private sealed record SidebarEntry(string Key, string? ThreadId, string Title);
     private IEnumerable<SidebarEntry> SidebarEntries() => SidebarEntries(false);
@@ -147,7 +176,6 @@ public sealed partial class Workspace
         var owner = paneOwner ?? this;
         int access = owner.threadAccessRevision;
         var current = owner.connection;
-        // Settled threads outside the live index can still be opened by recent-thread and deep-link actions.
         var family = await Query("thread_family", SessionFields(id)).ConfigureAwait(false);
         var row = Entries(family?["content"]?["sessions"]).FirstOrDefault(m => (string?)m["id"] == id);
         if (row == null || current == null) return;

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Input;
 using Fuju.Testing;
 
 namespace Tcode.Tests;
@@ -8,6 +9,60 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class ToolDockTests
 {
+    [TestMethod]
+    public void ResizingSharesTheWidthWhileEscapeDismissesOnlyThePanelCoveringTheActiveThread()
+    {
+        using var ui = new ThreadSidebar(new Size(2100, 1000));
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        app.FindByLabel("Settings").Focus();
+        app.Press('d', KeyModifiers.Control);
+        ui.Wait(() => ui.Has("pane-content-1"));
+        ui.Open("b", "South");
+
+        Node? In(int pane, string id) => app.Within("pane-content-" + pane)
+            .TryFind(n => n.TestIdentifier == id && n.BoundsInWindow.Width > 0);
+        Workspace South() => app.FindAll<Workspace>().Single(w => w != ui.Shell);
+        ui.Wait(() => In(0, "open-tools-dock") != null && In(1, "open-tools-dock") != null);
+        app.Click(In(1, "open-tools-dock")!);
+        ui.Wait(() => In(1, "tool-tasks") != null);
+        app.Click(In(1, "tool-tasks")!);
+        app.Click(In(0, "open-tools-dock")!);
+        ui.Wait(() => In(0, "conversation-side-dock") != null && In(1, "conversation-side-dock") != null);
+        app.Press(Key.Escape);
+        app.RunUntilIdle();
+        Assert.IsTrue(ui.Shell.IsToolOpen("diff"));
+        Assert.IsTrue(South().IsToolOpen("plan"));
+
+        var side = (SplitPanelNode)In(0, "conversation-side-dock")!;
+        app.Click(side.Divider);
+        app.Press(Key.ArrowLeft);
+        ui.Wait(() => DevicePreferences.Read("right_panel_width") != null);
+        var width = (int)DevicePreferences.Read("right_panel_width")!;
+        Assert.AreEqual(width, In(1, "side-tool-panel")!.BoundsInWindow.Width, 1);
+
+        app.Click(In(1, "tool-tasks")!);
+        app.Press(Key.Enter, KeyModifiers.Control | KeyModifiers.Shift);
+        ui.Wait(() => !ui.Has("pane-content-0") && South().IsToolOpen("plan"));
+        app.Press(Key.Enter, KeyModifiers.Control | KeyModifiers.Shift);
+        ui.Wait(() => ui.Has("pane-content-0") && South().IsToolOpen("plan"));
+        app.Window.Resize(new Size(1060, 970), 1);
+        app.Window.Frame();
+        ui.Wait(() => In(0, "message-input") == null && In(1, "message-input") == null);
+        app.Click(In(1, "tool-tasks")!);
+        app.Press(Key.Escape);
+        ui.Wait(() => In(1, "message-input")?.IsFocused == true);
+        Assert.IsNotNull(In(0, "side-tool-panel"));
+        Assert.IsNull(In(1, "side-tool-panel"));
+        app.Type("south ticket");
+        app.Window.Resize(new Size(2100, 1000), 1);
+        app.Window.Frame();
+        ui.Wait(() => In(0, "conversation-side-dock") != null);
+        Assert.AreEqual("south ticket", ((TextEditorNode)In(1, "message-input")!).Text);
+        Assert.AreEqual(width, In(0, "side-tool-panel")!.BoundsInWindow.Width, 1);
+    }
+
     [TestMethod]
     public async Task DesktopThreadSharesWidePanesAndRetainsTheTerminalAfterNarrowing()
     {

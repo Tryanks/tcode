@@ -114,8 +114,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     private void Refresh() => Revision++;
     private void OpenConversation()
     {
-        if (paneOwner == null && ActivePane.Thread.SessionId.Length > 0) ShowPanePage("chat");
-        else Page = SessionId.Length > 0 ? "chat" : "threads";
+        var view = paneOwner == null ? ActivePane.View ?? this : this;
+        if (view.SessionId.Length == 0) { Page = "threads"; return; }
+        if (Design.CompactFor(window)) view.SetToolScreen("chat");
+        else view.Page = "chat";
+        Page = "chat";
     }
 
     protected override Node Build()
@@ -207,9 +210,10 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         return Show(() => Design.Compact,
             () => Show(() => MainPage == "threads", Sidebar,
                 () => Show(() => MainPage == "arrange", ArrangeThreadsView, Chat).Grow()).Grow(),
-            () => Show(() => groupSidebar?.Invoke() != true && !SidebarCollapsed,
-                () => SplitPanel(Sidebar(), new SidebarNeighbor(Chat()), Orientation.Horizontal, 220, 0,
-                    () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow();
+            () => Show(() => FloatingSidebar, () => OverlaySidebar(Chat()),
+                () => Show(() => groupSidebar?.Invoke() != true && !SidebarCollapsed,
+                    () => SplitPanel(Sidebar(), new SidebarNeighbor(Chat()), Orientation.Horizontal, 220, 0,
+                        () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow()).Grow();
     }
 
     private void Receive(JsonNode envelope, bool restoring = false)

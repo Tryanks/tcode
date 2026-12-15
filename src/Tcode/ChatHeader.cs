@@ -151,14 +151,14 @@ public sealed partial class Workspace
         {
             bool session = chat.SessionId.Length > 0;
             float caption = OperatingSystem.IsWindows() && !chat.SideDockOpen ? 138 : 0;
-            float inset = owner.SidebarCollapsed && slot == owner.PaneList.First() ? Design.TrafficInset : 0;
+            float inset = owner.SidebarHidden && slot == owner.PaneList.First() ? Design.TrafficInset : 0;
             float width = measuredWidth.Value - caption - inset;
             bool overflow = width > 0 && width < 490;
             bool labels = width >= 730;
             var bar = Row().Height(52).Padding(Math.Max(8, inset), 0, caption > 0 ? 0 : 8, 0).Gap(4)
                 .AlignItems(Align.Center);
-            bar.Add(Design.IconButton(owner.SidebarCollapsed ? "panel-left-open" : "panel-left",
-                chat.L(owner.SidebarCollapsed ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));
+            bar.Add(Design.IconButton(owner.SidebarHidden ? "panel-left-open" : "panel-left",
+                chat.L(owner.SidebarHidden ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));
             var path = Row().Gap(6).AlignItems(Align.Center).MinWidth(0).Grow().Clip().WindowDrag();
             if (owner.SharedArea && owner.HostLabel?.Invoke() is { } machine)
                 path.Add(Text(machine).MaxLines(1).MaxWidth(98).FontSize(12).Foreground(Design.Muted)

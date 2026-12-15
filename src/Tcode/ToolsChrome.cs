@@ -103,7 +103,7 @@ public sealed partial class Workspace
         Dynamic(() =>
         {
             _ = LanguageRevision;
-            var page = (ToolPage)SideTool;
+            var page = SideTool;
             if (page == ToolPage.Preview) return null;
             ToolTab Tab(string key, string icon, ToolPage tab, Func<int>? count = null)
             {
@@ -144,7 +144,7 @@ public sealed partial class Workspace
             return Stack(Spacer().Height(1).Background(Design.Border).AlignSelf(Align.Stretch, Align.End),
                 strip.AlignSelf(Align.Stretch, Align.Stretch)).Height(40);
         }),
-        Dynamic(() => (ToolPage)SideTool switch
+        Dynamic(() => SideTool switch
         {
             ToolPage.PullRequests => PullRequestsView(webCover),
             ToolPage.Preview => PreviewView(),
