@@ -50,6 +50,12 @@ public sealed partial class SessionModule
         var checkpointId = steer == null ? selected.Checkpoint : selected.SteerCheckpoints.GetValueOrDefault(steer);
         var relay = r.History.Turns.Skip((int)number + (steer != null ? 1 : 0)).FirstOrDefault(LeftSession)?.Relay;
         var request = new JsonObject { ["mode"] = mode, ["turn"] = number };
+        if (args["last_seen_checkpoint"] != null)
+        {
+            var seen = args.Required("last_seen_checkpoint");
+            if (seen != r.History.LastPromptCheckpoint) throw CannotRewind();
+            if (relay == null) request["last_seen_checkpoint"] = seen;
+        }
         if (relay != null)
         {
             if (steer != null || mode != "conversation" || relay["left"] is not JsonObject left) throw CannotRewind();
@@ -87,6 +93,7 @@ public sealed partial class SessionModule
         else
         {
             fields["mode"] = request.Required("mode");
+            Put(fields, "last_seen_checkpoint", request["last_seen_checkpoint"]);
             if (Flag(Caps(r.Provider)["relayed_history"]))
                 fields["checkpoints"] = Strings(r.History.Turns.Skip((int)RequiredInt(request, "turn"))
                     .Select(turn => turn.Checkpoint).OfType<string>());

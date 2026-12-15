@@ -421,3 +421,15 @@ A real Claude Code reply linked an inline 2200 × 1100 PNG in an iroh space. Ope
 Implementation · [ImageViewer.cs](../../../src/Tcode/ImageViewer.cs) · [ImageViewerStage.cs](../../../src/Tcode/ImageViewerStage.cs) · [ImageThumbnail.cs](../../../src/Tcode/ImageThumbnail.cs) · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [ConnectionOriginal.cs](../../../src/Tcode/ConnectionOriginal.cs) · [RemoteStreams.cs](../../../src/Host/Remote/RemoteStreams.cs)
 
 Checks · [ImageViewerTests.cs](../../../tests/UI/ImageViewerTests.cs) · [RemoteViewerTests.cs](../../../tests/UI/RemoteViewerTests.cs) · [OriginalStreamTests.cs](../../../tests/UI/OriginalStreamTests.cs) · [MarkdownNavigationTests.cs](../../../tests/UI/MarkdownNavigationTests.cs)
+
+### U36
+
+**Live exercise** · Copy and rewind live on prompts. Rewind preview filters scopes by harness and affected files. Fork and rewind divider expose supported history actions beside answers.
+
+Copied the prompt in a real Claude Code session, forked the first of two replies and returned to the source. A clean checkpoint offered conversation only. The older one previewed a one-file restore. Rewound both turns and the edit and checked the prompt in the composer. Paired a second view over iroh and changed the thread on the host while the preview was open. The original action could no longer submit. Reopened and restored. With OpenCode, hid R113, changed threads and came back. Undid the rewind and checked the next provider request for R112, R113 and R114.
+
+**Limits** · Debian, Claude Code 2.1.346 and OpenCode 2.5.1 with a local model endpoint, disposable Git working trees and a separate client profile. The first multi-turn Claude run restored the file but refused the conversation. Sending the last observed prompt checkpoint fixed the refusal.
+
+Implementation · [ConversationRewind.cs](../../../src/Tcode/ConversationRewind.cs) · [ConversationTurns.cs](../../../src/Tcode/ConversationTurns.cs) · [ClaudeSession.cs](../../../src/Host/Providers/ClaudeSession.cs) · [OpenCodeSession.cs](../../../src/Host/Providers/OpenCodeSession.cs) · [SessionTimeline.cs](../../../src/Host/Sessions/SessionTimeline.cs) · [SessionRewind.cs](../../../src/Host/Sessions/SessionRewind.cs)
+
+Checks · [ConversationRewindTests.cs](../../../tests/UI/ConversationRewindTests.cs) · [SessionIntegrationTests.cs](../../../tests/Host/Sessions/SessionIntegrationTests.cs) · [ConversationViewportTests.cs](../../../tests/UI/ConversationViewportTests.cs)

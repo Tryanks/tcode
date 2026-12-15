@@ -26,6 +26,8 @@ internal sealed record ForkChoice(long Turn, string? Checkpoint, bool Blocked);
 
 internal sealed partial class ConversationLog
 {
+    internal string? LastPromptCheckpoint => timeline.LastPromptCheckpoint;
+
     private static readonly JsonNode RelayControls = ReadRelayControls();
     private static JsonNode ReadRelayControls()
     {

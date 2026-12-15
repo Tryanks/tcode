@@ -146,6 +146,19 @@ public sealed class SessionTimeline
     public int Count { get; private set; }
     public bool Running => turns.Count > 0 && turns[^1].Running;
     public SessionTurn? Current => turns.Count == 0 ? null : turns[^1];
+    public string? LastPromptCheckpoint
+    {
+        get
+        {
+            if (Current is not { } turn) return null;
+            if (turn.SteerCheckpoints.Count > 0)
+                for (int i = entries.Count - 1; i >= 0 && entries[i].Turn == turns.Count - 1; i--)
+                    if (entries[i] is { Kind: "steer_requested", Accepted: true } steer &&
+                        turn.SteerCheckpoints.TryGetValue(steer.Id, out var checkpoint)) return checkpoint;
+            return turn.Checkpoint;
+        }
+    }
+
     public SessionEntry? Last(string id) => latest.GetValueOrDefault(id);
 
     private static JsonObject? VisualInput(JsonObject content)

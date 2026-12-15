@@ -110,6 +110,9 @@ public sealed class SessionIntegrationTests
         var refused = await Assert.ThrowsAsync<ProtocolException>(() =>
             f.Command("rewind_turn", "source", """{"turn":0,"checkpoint_id":"changed","mode":"conversation"}"""));
         Assert.AreEqual("rewind_unavailable", refused.Code);
+        var stale = await Assert.ThrowsAsync<ProtocolException>(() =>
+            f.Command("rewind_turn", "source", """{"turn":0,"checkpoint_id":"c1","last_seen_checkpoint":"c1","mode":"conversation"}"""));
+        Assert.AreEqual("rewind_unavailable", stale.Code);
         var preview = await f.Command("preview_rewind", "source", """{"turn":0,"mode":"conversation"}""");
         Assert.AreEqual("unsupported", (string?)preview["content"]?["content"]?["reason"]);
     }

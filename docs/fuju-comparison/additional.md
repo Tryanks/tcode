@@ -4,6 +4,15 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Rewinding a shared thread
+
+Claude Code previewed a change to one file across two turns. In a separate run, another participant sent a message during the preview. The client replaced the stale confirmation with a notice.
+
+| Light | Dark |
+| --- | --- |
+| [![Two-turn rewind with a file to restore, light](additional/RailRewind-changed-light.png)](additional/RailRewind-changed-light.png) | [![Two-turn rewind with a file to restore, dark](additional/RailRewind-changed-dark.png)](additional/RailRewind-changed-dark.png) |
+| [![Rewind withdrawn after another message, light](additional/RailStale-warning-light.png)](additional/RailStale-warning-light.png) | [![Rewind withdrawn after another message, dark](additional/RailStale-warning-dark.png)](additional/RailStale-warning-dark.png) |
+
 ## Formulas and diagrams during streaming
 
 A Claude Code reply updates the formula and diagram over several chunks. The last complete graph stays visible while an edge is unfinished. When the block closes without a destination, the source and the parser's diagnostic replace the graph.

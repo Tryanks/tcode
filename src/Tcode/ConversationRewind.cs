@@ -29,8 +29,10 @@ public sealed partial class Workspace
 
     private async Task RewindMessage(string host, string id, string key, RewindChoice choice, string mode)
     {
+        var seen = LiveTurn(host, id)?.LastPromptCheckpoint;
         bool Available(string currentMode) =>
-            LiveTurn(host, id)?.RewindFor(key, SessionStatus) is { Blocked: false, Pending: false } current &&
+            LiveTurn(host, id) is { } log && log.LastPromptCheckpoint == seen &&
+            log.RewindFor(key, SessionStatus) is { Blocked: false, Pending: false } current &&
             current.Checkpoint == choice.Checkpoint && current.Turn == choice.Turn && current.Steer == choice.Steer &&
             current.Modes.Contains(currentMode);
         if (!Available(mode)) return;
@@ -59,6 +61,7 @@ public sealed partial class Workspace
         {
             var args = new JsonObject { ["session_id"] = id, ["turn"] = absolute.Value, ["mode"] = selected,
                 ["checkpoint_id"] = choice.Checkpoint };
+            if (seen != null) args["last_seen_checkpoint"] = seen;
             if (choice.Steer != null) args["steer"] = choice.Steer;
             return args;
         }
@@ -141,15 +144,24 @@ public sealed partial class Workspace
                 confirmed = Selected();
                 done(true);
             }
-            return Column(
+            bool Changed()
+            {
+                _ = ConversationControlsRevision;
+                return LiveTurn(host, id)?.LastPromptCheckpoint != seen;
+            }
+            Node ChangedNotice() => Column(Text(L("rewind.changed")).Wrap(),
+                Row(SubtleButton(L("controls.close"), () => done(false))).Justify(Justify.End))
+                .Gap(16).AlignItems(Align.Stretch);
+            Node ConfirmButton(bool destructive) =>
+                AlertButton(L("rewind.confirm"), Confirm, danger: destructive, primary: !destructive)
+                    .Enabled(Enabled).TestId("rewind-confirm");
+            return Show(Changed, ChangedNotice, () => Column(
                 ScrollView(Column(Text(() => Summary(Selected())).Wrap(), Dynamic(Options), Dynamic(Details))
                     .AlignItems(Align.Stretch).Gap(12)).MaxHeight(Math.Max(90, window.Size.Height * .55f)),
-                Row(SubtleButton(L("rewind.cancel"), () => done(false)), Dynamic(() =>
-                {
-                    bool destructive = Selected() != "files" && history == "truncated";
-                    return AlertButton(L("rewind.confirm"), Confirm, danger: destructive, primary: !destructive)
-                        .Enabled(Enabled).TestId("rewind-confirm");
-                })).Justify(Justify.End).Gap(8)).Gap(16).AlignItems(Align.Stretch);
+                Row(SubtleButton(L("rewind.cancel"), () => done(false)),
+                    Show(() => Selected() != "files" && history == "truncated",
+                        () => ConfirmButton(true), () => ConfirmButton(false)))
+                    .Justify(Justify.End).Gap(8)).Gap(16).AlignItems(Align.Stretch));
         }, compactSheet: true);
         closed = true;
         if (!submitted || confirmed == null || !Available(confirmed)) return;

@@ -176,6 +176,7 @@ fork:
   confirm: "派生"
 
 rewind:
+  changed: "对话已更新。请关闭此窗口，查看最新消息后再回退。"
   queue_held: "回退后暂停，等你发送下一条消息后继续"
   action: "回退到这里"
   action_menu: "回退到这里…"

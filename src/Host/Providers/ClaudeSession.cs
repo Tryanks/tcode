@@ -339,10 +339,12 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
         {
             try
             {
-                var data = await ControlAsync("rewind_conversation", new JsonObject
+                var request = new JsonObject
                 {
                     ["target_message_uuid"] = checkpoint, ["interrupt_if_running"] = true, ["allow_summarized_target"] = true
-                }, cancel);
+                };
+                if (command.Fields.Text("last_seen_checkpoint") is { } seen) request["last_seen_user_message_uuid"] = seen;
+                var data = await ControlAsync("rewind_conversation", request, cancel);
                 if (!data.Flag("rewound")) throw new RpcFailure(data.Text("reason") ?? "Unable to rewind this conversation.");
                 outcome["prefill"] = data.Trimmed("prefillText");
             }

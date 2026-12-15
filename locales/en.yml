@@ -176,6 +176,7 @@ fork:
   confirm: "Fork"
 
 rewind:
+  changed: "The conversation changed. Close this dialog and review the latest messages before rewinding."
   queue_held: "Held after the rewind until you send your next message"
   action: "Rewind to here"
   action_menu: "Rewind to here…"
