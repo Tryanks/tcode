@@ -4,6 +4,27 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Project import in the compact client
+
+I used the project button on the Threads page at 376 × 812 and the same host commands as on desktop. These Linux compact captures also show a transfer prompt after a resize to 320 × 568.
+
+| Light | Dark |
+| --- | --- |
+| [![Mobile project picker and agent counts, light](additional/narrow-external-chooser-light.png)](additional/narrow-external-chooser-light.png) | [![Mobile project picker and agent counts, dark](additional/narrow-external-chooser-dark.png)](additional/narrow-external-chooser-dark.png) |
+| [![Mobile import result, light](additional/narrow-external-result-light.png)](additional/narrow-external-result-light.png) | [![Mobile import result, dark](additional/narrow-external-result-dark.png)](additional/narrow-external-result-dark.png) |
+| [![Large attachment on a narrow screen, light](additional/narrow-direct-transfer-light.png)](additional/narrow-direct-transfer-light.png) | [![Large attachment on a narrow screen, dark](additional/narrow-direct-transfer-dark.png)](additional/narrow-direct-transfer-dark.png) |
+| [![Large attachment at 320 by 568, light](additional/narrow-direct-resize-light.png)](additional/narrow-direct-resize-light.png) | [![Large attachment at 320 by 568, dark](additional/narrow-direct-resize-dark.png)](additional/narrow-direct-resize-dark.png) |
+
+## Importing external threads and sending large files
+
+The project picker scanned two real agent histories and two test files on Linux. One file became unreadable after the scan, and the other was empty. After closing the summary I opened both conversations. The final pair shows the transfer worker requesting consent for a 2 MiB file above a 1 MiB cap. I simulated a direct route, also checked cancelling, and switched to a relay while the prompt was open to verify that consent could no longer start the upload.
+
+| Light | Dark |
+| --- | --- |
+| [![Choosing a recent project with histories from several sources, light](additional/external-chooser-light.png)](additional/external-chooser-light.png) | [![Choosing a recent project with histories from several sources, dark](additional/external-chooser-dark.png)](additional/external-chooser-dark.png) |
+| [![Import, skip and a file that changed after scanning, light](additional/external-result-light.png)](additional/external-result-light.png) | [![Import, skip and a file that changed after scanning, dark](additional/external-result-dark.png)](additional/external-result-dark.png) |
+| [![Large attachment consent on a direct route, light](additional/direct-transfer-light.png)](additional/direct-transfer-light.png) | [![Large attachment consent on a direct route, dark](additional/direct-transfer-dark.png)](additional/direct-transfer-dark.png) |
+
 ## Narrow windows and independent drawers
 
 The Linux desktop keeps the composer usable at 390 px. Widening the same window shows the plan for the first thread and a local Git diff for the second. At 1120 px Escape dismisses the right overlay and returns input there. The first conversation replays a Claude Code 2.1.346 run against a controlled endpoint. The second uses a sample itinerary and a temporary Git repository.

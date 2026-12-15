@@ -1,0 +1,49 @@
+# Regressions and test decisions
+
+[PR #1250](https://github.com/Tryanks/tcode/pull/1250) · [Feature verification](README.md) · [Review requirements](../../../CONTRIBUTING.md#when-a-test-fails-or-is-met-on-the-way)
+
+These cases explain changes to the checks and the behavior that exposed them. A fresh process is an independent launch. The cold runs below tested a specific change after the failure was investigated.
+
+## Account and model changes
+
+On Linux I removed the intermittent `HarnessPagesTests.LeavingAnEndpointFieldKeepsThePickerAndStoredCredentialInSync` (timeout waiting for an empty list). `HarnessOverviewOpensAndReturnsFromAccountSettingsAndTheSignInForm` covers navigation, `LegacyAcpRowsAndAccountSecretsStayScopedAcrossChanges` covers secret scope and `EndpointEditsMergeOnTheHostAndChangeTheModelAndPickerTogether` checks the new host operation. No dedicated test of the full cancel/delete sequence remains. A separate run held the outbox while editing URL, model twice and clearing the model. The former client overwrote the address and left two models. The updated host saved the new URL and an empty list in order. In the mounted UI I replaced, cancelled removal, removed and re-added a synthetic API key, then added and removed a different sensitive variable.
+
+## Installation and cancellation
+
+Windows x64 run [49567680977](https://github.com/jiayuqi7813/tcode/actions/runs/49567680977/job/152626484778) raised UnauthorizedAccessException in StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking at its directory teardown, deleting npm.exe on line 94. The driver had copied both apphosts into the state it immediately deleted. The test build now stages both executables outside per-run state. Each run still verifies cancellation during download, rejected updates and completion of an in-progress installation. Ten independent Linux processes passed five update tests each. Windows x64 [job 152641787446](https://github.com/jiayuqi7813/tcode/actions/runs/49571760355/job/152641787446) passed all ten independent cold runs of this test after the full host suite.
+
+## Invitation replacement
+
+MachineConnectionTests.AReplacementInvitationCancelsThePendingLookupBeforeOpeningTheSelectedMachine timed out on macOS after cancelling the first lookup. It passed in 32 independent Linux runs with unchanged code. I found no evidence to attribute this to the test driver and removed that intermittent sequence. PairLinksTests.ReplacingAnInvitationAndClosingThePickerBothStopDiscoveryWithoutSavingTheMachine checks cancellation with two real HTTP requests. PairingPassesTheEndpointOnceAndOnlyToTheMatchingWorkspace, ConnectNamesTheRequestedHostBeforeTheMachinePickerOpens and AReplacementInvitationRestoresTheRevokedWorkspaceEvenWhenParked cover endpoint routing, initial selection and restoration. The first boundary passed 20 cold Linux runs. The workflow repeats the related macOS checks in five processes.
+
+## Drops and menu lifetime
+
+I discarded the experimental Linux test `NarrowColumnsDuplicateThreadsAndZoomedPanesDeclineTheDrop`. It both passed and lost the Zoom pane menu on the same code. Narrow and duplicate drops now have their own geometry case. Independently, renaming the thread from the host while its menu was open reproduced a consistent failure. Anchoring in `ChatHeader` keeps the menu across refreshes. `RenamingAThreadWhileThePaneMenuIsOpenKeepsZoomAttachedToTheSamePane` drives the rename, zoom, rejected drop and restoration through the accessible menu.
+
+## Ordering and quit
+
+Ubuntu [job 152703227019](https://github.com/jiayuqi7813/tcode/actions/runs/49588926518/job/152703227019) hit a nonempty temporary profile on teardown. I removed `SpreadAgentsTests.KeepTheLeadOnTheLeftAndSpreadOnlyActiveChildrenNewestFirst` after both passes and that failure. `GroupPaneTests`, `PaneDropTests`, and `PaneSubscriptionsTests` cover placement, zoom, routing and teardown. There is no remaining automated check dedicated to five-child sort order. I separately opened [the spread view](https://github.com/jiayuqi7813/tcode/blob/codex/fuju-gui-migration/docs/fuju-comparison/additional.md) in both themes with archived and settled siblings. The parent stayed left, the newest five active children appeared first and one was reported out of room. Independently, holding the outbox lock proved quit could complete before a rename reached disk. I could not establish whether the two failures shared a cause. Quit now drains pending writes and acknowledgements. Ten separate Linux processes passed both the offline check and a mounted-window check with the lock held during shutdown.
+
+## Drawer state, focus and width
+
+I retired the 134 px conversation expectation at 390 px from `SidebarIntegrationTests.AnExistingProjectCanBeFoundAndOpenedFromTheGroupedSidebar`. It asserted the remainder of a fixed 255 px sidebar and a divider, leaving too little space to use the composer. The project, collapse, restore and future preference checks remain. `AThreadPickerCanOverlayANarrowDesktopWindowWithoutChangingTheWideLayout` failed on that layout before the fix. It drives a 390 px desktop through opening, escaping, switching and returning to a draft at wide size. `ResizingSharesTheWidthWhileEscapeDismissesOnlyThePanelCoveringTheActiveThread` caught the original double dismissal and then missing focus restoration. `NestedAgentEdgeSwipeAndBackButtonRestoreTheLeadsReadingPosition` caught a parent panel hiding the child on return. The code now closes a covering drawer on opening its agent. The existing zoom, nested-agent and keyboard checks keep their original assertions. The narrow test driver tried to hit an animating row (center −127.5 → +127.5 px), then pumped the UI with a stale header before clicking. It now advances Fuju's animation clock and dispatches to the current bounds. That check, two drawers and native mirror placement passed together in ten fresh Linux processes. `SoftWrapFollowsSettingsUntilOverriddenForOneThread` caught a second open closing the restored drawer. Opening and toggling are distinct now. The palette Escape check failed when Settings mounted without keyboard focus. Back now takes unclaimed focus.
+
+## Palette actions and drafts
+
+I reproduced a blank right pane after running Split right from the palette and a lost quick draft on an immediate switch. The palette scope ended before its awaited action could select the reply. Workspace-owned actions survive that dismissal. Empty-to-nonempty changes publish immediately, edits also flush on switch and quit. A new check initially read SQLite before the edit was replayed. With the same profile I observed a durable queued edit, reopened, verified the visible contents and the final SQLite value and checked the queue drained. The corrected check actually restarts the client. Ten fresh Linux processes passed the six checks for splitting, Escape, keyboard ownership, immediate switch and restart, concurrent account edits and quit during outbox contention.
+
+## Windows caption and width
+
+[Windows job 152744268266](https://github.com/jiayuqi7813/tcode/actions/runs/49600523061/job/152744268266) caught the platform-neutral 405 px assertion in `DesktopThreadSharesWidePanesAndRetainsTheTerminalAfterNarrowing`. Main reserves 320 + 3 × 46 px on Windows. The test checks the lower bound, keeps the saved 405 until a drag and checks that the result grows. I also checked simultaneous drawers, vertical split, grid and single-window collapse with the Windows caption layout in the Linux Fuju harness. A grouped click initially lost its target when activation replaced the header. With corner ownership independent of selection the same node survives down and up, with nine menu entries open.
+
+## Android connection diagnostics
+
+Android [job 152742247663](https://github.com/jiayuqi7813/tcode/actions/runs/49600523061/job/152742247663) restored LAN history but missed the connected diagnostic. It precedes route-lan in the same method. Concurrent file appends from network and UI callbacks tore 830 lines in a Linux driver reproduction using the debug logger. Serialized diagnostics recorded 40,000 of 40,000 events in ten runs. Kept the original emulator checks and added ten cold starts alongside ten foreground transitions.
+
+## Project selection and import
+
+ProjectPickerTests.CloseAMixedImportAndReadTheImportedThread exposed a background unsubscribe that read Fuju state after dismissing the result. Run the import in the workspace scope, including cleanup, with an exit when the project or connection goes away. AnOpenChooserFollowsTheHostsStartingFolderUntilTheUserNavigates reproduced a stale directory when a settings snapshot arrived after the chooser opened. The chooser now observes the effective starting path until the user navigates. Retested with actual two-turn Codex and Claude Code histories, an empty record and a record invalidated after scanning. Read all four replies and verified both themes at 1360 and 376 px.
+
+## Consent and visible warnings
+
+TransferWorkerConfirmsInTheOwningWindowAndChecksTheRouteAgain covers a worker entering via AppWindow.Post where Dialog.Show had no current window. The first fix identified the window but left the title and body blank on Linux until a resize. I reproduced that in an X11 desktop window, then built Fuju.Fluent preview.18 from tag 48918b67 outside the repository. Disabling the dialog's opening scale, card clip or inner scroll alone restored the body. Removing only its opacity animation did not. The application uses its existing Fuju workspace modal for these confirmations and file details. Both the real desktop and the compact and wide test windows now show the text before resizing. Cancel, allow and a change from direct to relay while waiting were checked. Discarded the diagnostic copies and kept the published packages. No changes to Fuju.

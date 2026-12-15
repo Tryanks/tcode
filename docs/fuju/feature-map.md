@@ -2,7 +2,7 @@
 
 [Architecture audit](audit.md) · [Maintainer review](https://github.com/Tryanks/tcode/pull/1250#pullrequestreview-6326912375) · [Source baseline](https://github.com/Tryanks/tcode/tree/8f53c7db37e9b68e60cabf8ca69f54ae46603bf8)
 
-The scope is the whole product. Each ID links an upstream decision to its proposed C# owner and a check to perform in a running application. Owners are logical modules, some sharing an assembly. These rows are a checklist, not a passing test report.
+The scope is the whole product. Each ID links an upstream decision to its C# owner and a check to perform in a running application. Owners are logical modules, some sharing an assembly. See the [per-feature verification record](verification/README.md) for observed results, environments and remaining gaps, with [test changes and regressions](verification/regressions.md) recorded separately.
 
 | Inventory | Boundaries |
 |---|---|

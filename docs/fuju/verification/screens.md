@@ -1,0 +1,123 @@
+# Clients and settings
+
+[Original behavior and acceptance steps](../screens-map.md) · [Environments and status definitions](README.md) · [Gallery](../../fuju-comparison/README.md)
+
+### U01
+
+**Live exercise** · Restore the host, thread and panel across restarts, dropping transient routes. Unsent work can take precedence. A receipt alone does not open a thread.
+
+On Linux launched a local workspace with a pending rename, then a read receipt alone. Saw the renamed thread first and the latest thread for a receipt. Interrupted a rename with the outbox locked. Quit waited for the disk write without a network reply in ten independent runs. Reopened a plan on active and settled threads at 390 and 1200 px. Deleted, malformed and foreign routes returned to the list.
+
+**Limits** · Phone geometry used the shared Fuju shell on Linux.
+
+Implementation · [Machines.cs](../../../src/Tcode/Machines.cs) · [WorkspaceStartup.cs](../../../src/Tcode/WorkspaceStartup.cs) · [DeviceNavigation.cs](../../../src/Tcode/DeviceNavigation.cs) · [ConnectionDelivery.cs](../../../src/Tcode/ConnectionDelivery.cs) · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [ToolsDock.cs](../../../src/Tcode/ToolsDock.cs)
+
+Checks · [StartupNavigationTests.cs](../../../tests/UI/StartupNavigationTests.cs) · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [MachineConnectionTests.cs](../../../tests/UI/MachineConnectionTests.cs)
+
+### U02
+
+**Live exercise** · Machines, groups and spaces open in the selected scope. Side-by-side hosts keep commands and read-only state separate. Re-pair or retry after rejection or local startup failure.
+
+Linux desktop with two live iroh hosts in an actual machine group. Both had review. Dragged Laptop beside Studio, typed distinct drafts, narrowed and restored the window, took Studio offline and saved a note through Laptop. Paired Studio again, sent different notes through the two panes and read them back on their owners. Zoomed, restored, closed one. Also revoked and restored a parked workspace and opened a saved machine before its picker.
+
+**Limits** · Loopback and mounted Fuju windows. Host membership and a space remain separate scopes.
+
+Implementation · [Machines.cs](../../../src/Tcode/Machines.cs) · [GroupPanes.cs](../../../src/Tcode/GroupPanes.cs) · [PaneDrop.cs](../../../src/Tcode/PaneDrop.cs) · [MachineConnection.cs](../../../src/Tcode/MachineConnection.cs) · [WorkspaceConnection.cs](../../../src/Tcode/WorkspaceConnection.cs) · [Replica.cs](../../../src/Tcode/Replica.cs)
+
+Checks · [MachineConnectionTests.cs](../../../tests/UI/MachineConnectionTests.cs) · [GroupPaneTests.cs](../../../tests/UI/GroupPaneTests.cs) · [GroupThreadOrderTests.cs](../../../tests/UI/GroupThreadOrderTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs) · [SettingsAccessTests.cs](../../../tests/UI/SettingsAccessTests.cs)
+
+### U03
+
+**Live exercise** · Pane controls split right or down, focus, swap, move a thread, zoom, close one or others and choose single, columns, one beside two, grid or spread agents. Placement supports drop beside or replace.
+
+Linux Fuju desktop. Dropped into the center and four edges, checked a duplicate and narrow split, swapped North and South with distinct drafts, focused in both directions, zoomed and pressed Tab 100 times. Moved North, closed the other pane, split down, closed one pane and cycled grid, one beside two, columns and single. Reopened South with its draft. In both themes the lead stayed left with the newest five active children, one overflow and two ineligible siblings excluded.
+
+**Limits** · The five-child ordering was exercised separately when capturing the spread view. See the PR record for the deleted intermittent test.
+
+Implementation · [Panes.cs](../../../src/Tcode/Panes.cs) · [PaneDrop.cs](../../../src/Tcode/PaneDrop.cs) · [PanesNavigation.cs](../../../src/Tcode/PanesNavigation.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs) · [GroupPanes.cs](../../../src/Tcode/GroupPanes.cs) · [WindowMenuAnchor.cs](../../../src/Tcode/WindowMenuAnchor.cs)
+
+Checks · [PaneDropTests.cs](../../../tests/UI/PaneDropTests.cs) · [GroupPaneTests.cs](../../../tests/UI/GroupPaneTests.cs) · [PaneGeometryTests.cs](../../../tests/UI/PaneGeometryTests.cs) · [PaneSubscriptionsTests.cs](../../../tests/UI/PaneSubscriptionsTests.cs)
+
+### U04
+
+**Live exercise** · Each pane's drawer shares the last width. Plan, terminal, diff, agents, PRs and preview dock or cover depending on space. Keyboard ownership follows the mode.
+
+Linux desktop with a PTY and a local Git repository. Opened changes and plan in different panes, dragged 560 to 568 px, zoomed, narrowed to 1060, pressed Escape on the right and typed in that composer. The left stayed open. Restored both through 460 and 2100 px, swapped the panes and checked the drawers followed their threads. Reopened a split diff with wrap off and the other thread with defaults.
+
+**Limits** · See the narrow and wide captures under Additional views.
+
+Implementation · [ToolsDock.cs](../../../src/Tcode/ToolsDock.cs) · [ToolsChrome.cs](../../../src/Tcode/ToolsChrome.cs) · [Panes.cs](../../../src/Tcode/Panes.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs) · [CompactBack.cs](../../../src/Tcode/CompactBack.cs)
+
+Checks · [ToolDockTests.cs](../../../tests/UI/ToolDockTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs) · [DiffReviewTests.cs](../../../tests/UI/DiffReviewTests.cs) · [AgentPanelTests.cs](../../../tests/UI/AgentPanelTests.cs)
+
+### U05
+
+**Live exercise** · Wide sidebar and settings rail adapt to compact routes. Tablet resizing preserves thread, draft, connection and split width. Back dismisses the keyboard, sheet or viewer before leaving its page.
+
+Resized the Linux desktop to 390 px, typed, toggled and dismissed the overlaid list, selected a different thread and returned to the first draft at full width. Changed widths with two docked panels. On the compact Linux layout exercised nested agents, return to the lead's reading position, the on-screen keyboard path, settings and terminal back handling.
+
+**Limits** · Window and compact viewport changes. No physical tablet rotation.
+
+Implementation · [Workspace.cs](../../../src/Tcode/Workspace.cs) · [Sidebar.cs](../../../src/Tcode/Sidebar.cs) · [WorkspaceStartup.cs](../../../src/Tcode/WorkspaceStartup.cs) · [SettingsLayout.cs](../../../src/Tcode/SettingsLayout.cs) · [CompactBack.cs](../../../src/Tcode/CompactBack.cs) · [CompactAgentNavigation.cs](../../../src/Tcode/CompactAgentNavigation.cs)
+
+Checks · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [CompactNavigationTests.cs](../../../tests/UI/CompactNavigationTests.cs) · [CompactAgentNavigationTests.cs](../../../tests/UI/CompactAgentNavigationTests.cs) · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs)
+
+### U06
+
+**Live exercise** · Platform shortcuts select visible rows 1–9, cycle with Ctrl+Tab and reverse, undo thread actions, edit and copy diffs. Model picker, focused editor and terminal retain their own keys. Palette uses the platform modifier with K.
+
+Linux desktop. Navigated visible rows with number keys, Ctrl+Tab and reverse order, checked a folded project and exercised separate text and unpin undo. Repeated Ctrl+2, Ctrl+Tab and Ctrl+K with model search and a PTY focused. Neither ceded its input to the workspace. Typed an echo command and read its file back. Copied selected removed lines from a diff.
+
+**Limits** · Linux keyboard modifiers here. See the platform runs for other OS coverage.
+
+Implementation · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [ConversationModels.cs](../../../src/Tcode/ConversationModels.cs) · [ToolsTerminalViewport.cs](../../../src/Tcode/ToolsTerminalViewport.cs) · [ToolsDiffSelection.cs](../../../src/Tcode/ToolsDiffSelection.cs)
+
+Checks · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [DiffReviewTests.cs](../../../tests/UI/DiffReviewTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### U07
+
+**Live exercise** · Palette actions include new thread, quick chat, settings, theme, panes, tools, updates, merge worktree and export. Message search queries all attached hosts, rejects stale replies and opens a result at its turn. More hits page per host.
+
+Searched two paired Linux hosts with 1 and 53 matches. Loaded the second page from only one host and opened the 53rd result there. Blocked the older query and checked replacement and dismissal. Ran theme, settings, Escape, diff, PTY, split right and quick thread from the palette. Fixed losing the split action on dismissal. Typed into the new pane and read the resulting draft from Notes.
+
+**Limits** · Update, merge and export have separate execution checks. Here I inspected availability of those commands.
+
+Implementation · [PaletteView.cs](../../../src/Tcode/PaletteView.cs) · [PaletteCommands.cs](../../../src/Tcode/PaletteCommands.cs) · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [SettingsLayout.cs](../../../src/Tcode/SettingsLayout.cs) · [Panes.cs](../../../src/Tcode/Panes.cs)
+
+Checks · [CommandPaletteTests.cs](../../../tests/UI/CommandPaletteTests.cs) · [DraftProjectPaletteTests.cs](../../../tests/UI/DraftProjectPaletteTests.cs) · [ThreadExportTests.cs](../../../tests/UI/ThreadExportTests.cs) · [GroupPaneTests.cs](../../../tests/UI/GroupPaneTests.cs)
+
+### U08
+
+**Live exercise** · New thread offers a project picker, permitted project creation and recent threads. Project selection reuses a standing draft and respects mobile focus and fallback.
+
+On a Linux desktop selected Beta from Alpha by typing Bdoc. Started a quick draft, typed and immediately switched to North, launched another quick chat and reopened the first draft. Changed it and quit immediately. Reopened the same profile, checked both the composer and SQLite and confirmed the delivery queue drained. Tested unavailable targets, pending actions and date changes in L02 and L06.
+
+**Limits** · Mobile focus used the compact layout. No hardware phone keyboard.
+
+Implementation · [Sidebar.cs](../../../src/Tcode/Sidebar.cs) · [ProjectChooser.cs](../../../src/Tcode/ProjectChooser.cs) · [WorkspaceStartup.cs](../../../src/Tcode/WorkspaceStartup.cs) · [PaletteCommands.cs](../../../src/Tcode/PaletteCommands.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs)
+
+Checks · [DraftProjectPaletteTests.cs](../../../tests/UI/DraftProjectPaletteTests.cs) · [StartupNavigationTests.cs](../../../tests/UI/StartupNavigationTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs)
+
+### U09
+
+**Live exercise** · Host folder completion handles keyboard selection, recent roots, new folders and existing projects. Import progress reports tool, skipped items and individual failures.
+
+Completed paths using Tab, opened an existing folder, created a new one, then selected a recent root with actual Claude Code and Codex CLI histories on Linux. Saw both progress updates, two imports, a skipped empty history and the individual path and error for a file changed after scanning. Closed the result and read both two-turn conversations in full. Repeated the selection and result flow at 376 × 812 from the compact thread list. Verified a new starting directory arrived while the picker was still open.
+
+**Limits** · Agent sessions used the local model endpoint. The stale file was changed deliberately between scan and import.
+
+Implementation · [ProjectChooser.cs](../../../src/Tcode/ProjectChooser.cs) · [ProjectChooserView.cs](../../../src/Tcode/ProjectChooserView.cs) · [ProjectImport.cs](../../../src/Tcode/ProjectImport.cs) · [ExternalImportModule.cs](../../../src/Host/Import/ExternalImportModule.cs)
+
+Checks · [ProjectPickerTests.cs](../../../tests/UI/ProjectPickerTests.cs) · [HistoryImportTests.cs](../../../tests/Host/Import/HistoryImportTests.cs) · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs)
+
+### U10
+
+**Live exercise** · Project actions support reveal, rules, sort, filtering, moving, archiving and removal. Missing roots offer repair or removal. Artwork browses host paths. Sharing targets that machine's space.
+
+On Linux browsed and moved an actual folder, repaired a missing root during a Claude Code turn, checked project artwork replacement and reset (L03), sorting, membership of two distinct spaces, unsharing, and a real iroh project handoff from the sidebar. Archived threads and removed a separate disposable project (L15–16).
+
+**Limits** · The file manager integration depends on the local desktop. See R20 and R46 for the separate hosting and transfer runs.
+
+Implementation · [SidebarProjectActions.cs](../../../src/Tcode/SidebarProjectActions.cs) · [ProjectRootDialog.cs](../../../src/Tcode/ProjectRootDialog.cs) · [ProjectIconPicker.cs](../../../src/Tcode/ProjectIconPicker.cs) · [ProjectMoveDialog.cs](../../../src/Tcode/ProjectMoveDialog.cs) · [SettingsProjects.cs](../../../src/Tcode/SettingsProjects.cs)
+
+Checks · [ProjectPickerTests.cs](../../../tests/UI/ProjectPickerTests.cs) · [ProjectIconPickerTests.cs](../../../tests/UI/ProjectIconPickerTests.cs) · [ProjectMoveTests.cs](../../../tests/UI/ProjectMoveTests.cs) · [SharedProjectVisibilityTests.cs](../../../tests/UI/SharedProjectVisibilityTests.cs) · [HostingFormsTests.cs](../../../tests/UI/HostingFormsTests.cs)

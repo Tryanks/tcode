@@ -15,7 +15,7 @@ Total | 210 | 193 | 403
 
 [Six more pairs](interop.md) show the official v0.5.8 client using the new host and the Fuju client using the official v0.5.8 host.
 
-[87 additional Fuju captures](additional.md) cover Visualize with Antigravity, Grok, Codex, OpenCode and ACP, Zed over iroh, Git project transfers, multiple Traverse sources, shared projects, Android and iOS, Gitea review and merge, and real CLI plugin operations. These views have no matching baseline. The narrow Linux layout and mobile browser have their own comparison sets above.
+[101 additional Fuju captures](additional.md) cover Visualize with Antigravity, Grok, Codex, OpenCode and ACP, Zed over iroh, Git project transfers, multiple Traverse sources, shared projects, Android and iOS, Gitea review and merge, CLI plugin operations, project imports and large attachment consent. These views have no matching baseline. The narrow Linux layout and mobile browser have their own comparison sets above.
 
 Original GPUI | Fuju
 --- | ---
@@ -29,4 +29,4 @@ Original GPUI | Fuju
 - **Linux desktop.** The new captures use the C# workspace with isolated profiles. Most mount the production shell through Fuju.Testing with Linux text layout and native image decoding. X11 windows under Xvfb cover native popups and WebKitGTK. The regular size is 1200 × 800. Workspace activity uses 1500 × 1000. The Wayland preview runs on Sway with WPE WebKit.
 - **Compact layout.** The Linux visual build selects the phone layout at 390 × 844. The separate Android emulator and iOS Simulator captures show the platform applications connecting to a host.
 - **Browser.** Chromium runs the Tryanks.Fuju.Web client served by Tcode at 1200 × 844 or 390 × 844. Review screens use temporary local repositories. Browser login, pairing and provider screens use isolated test data.
-- **Coverage.** The comparison preserves all original capture names and both theme sets as recorded, including their different counts. Example histories, challenge prompts, loading and failure conditions can be seeded. The screenshots document rendering. See the [verification record](../fuju/pr-description.md) for operations checked against running services, CLI versions and limits.
+- **Coverage.** The comparison preserves all original capture names and both theme sets as recorded, including their different counts. Example histories, challenge prompts, loading and failure conditions can be seeded. The screenshots document rendering. See the [verification record](../fuju/verification/README.md) for operations checked against running services, CLI versions and limits.
