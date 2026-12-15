@@ -86,6 +86,41 @@ public class RemoteRegistryTests
     }
 
     [TestMethod]
+    public void ANewGroupCarriesTheLocalClientAndFullDevicesButNeverProjectGuests()
+    {
+        var desk = Identity();
+        var laptop = Identity("B");
+        Assert.IsNull(DirectoryFor().Read("device.json"));
+        var phone = RemoteDirectory.NewKey();
+        var guest = RemoteDirectory.NewKey();
+        Assert.AreEqual("paired", (string?)desk.Pair(phone, Request(Invite(desk)))["type"]);
+        _ = desk.EditSpace(Wire.Tag("create", new JsonObject { ["name"] = "Readers" }));
+        var link = Invitation.Parse((string)State(desk)["spaces"]![0]!["link"]!);
+        Assert.AreEqual("paired", (string?)desk.Pair(guest, Request(link))["type"]);
+        desk.EditGroup(Wire.Tag("create", new JsonObject { ["name"] = "Notes" }), Off, null);
+        var before = desk.Copy();
+        var invite = Invite(desk);
+        var joining = laptop.JoinRequest(invite, Off, null);
+        laptop.Joined(invite, desk.ReceiveGroup(laptop.Id, joining, PathInfo), PathInfo);
+        desk.UpdateRoster(before);
+        desk.Save();
+        laptop.Save();
+        string Client(string folder) => IrohEndpoint.PublicId(DirectoryFor(folder).LoadDevice(null, null).Key);
+        var a = Client("A");
+        var b = Client("B");
+        Assert.IsFalse(desk.HasDevice(a));
+        Assert.IsFalse(laptop.HasDevice(b));
+        Assert.AreEqual(laptop.Id, (string?)DirectoryFor().Hosts().Single()?["host_id"]);
+        Assert.IsTrue(Identity().Admit(b, "desk")?.Full);
+        var restored = Identity("B");
+        Assert.IsTrue(restored.Admit(a, "laptop")?.Full);
+        Assert.IsTrue(restored.Admit(phone, "phone")?.Full);
+        Assert.IsNull(restored.Admit(guest, "guest"));
+        Assert.IsFalse(restored.GroupLine().ToJsonString().Contains("secret_key", StringComparison.Ordinal));
+        Assert.AreEqual(a, Client("A"));
+    }
+
+    [TestMethod]
     public void GroupSyncMergesLabelsAndMembershipAndPersistsDeclinesUntilAdmitted()
     {
         var a = Identity();

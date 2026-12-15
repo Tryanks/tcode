@@ -32,6 +32,7 @@ public sealed class HostingFormsTests
                 WaitFor(() => Shows("Join group"));
                 Click("Create group");
                 WaitFor(() => Shows("No devices are paired"));
+                Assert.IsTrue(Shows("The Tcode client on this machine will join the group."));
                 app.Press(Key.Enter);
                 Assert.IsTrue(Shows("Create a machine group"));
                 app.Press(Key.Escape);

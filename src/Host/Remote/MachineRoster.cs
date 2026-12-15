@@ -98,11 +98,13 @@ internal sealed partial class RemoteRegistry
         var devices = new JsonArray();
         foreach (var device in Devices.OfType<JsonObject>())
             if ((string?)device["access"]?["type"] == "full") devices.Add(DeviceSummary(device));
-        if (localId != null && local != null && Find(devices, localId) == null)
-            devices.Add(new JsonObject
-            {
-                ["id"] = localId, ["name"] = (string?)local["name"] ?? "Tcode", ["platform"] = local["platform"]?.DeepClone()
-            });
+        var client = GroupClient();
+        if (Find(devices, client.Id) == null)
+        {
+            var claim = client.Claim.DeepClone().AsObject();
+            claim["id"] = client.Id;
+            devices.Add(claim);
+        }
         return devices;
     }
 
@@ -111,7 +113,7 @@ internal sealed partial class RemoteRegistry
         foreach (var member in GroupDevices.OfType<JsonObject>())
         {
             var id = member.String("id");
-            if (id == localId) continue;
+            if (id == local?.Id) continue;
             var existing = Find(Devices, id);
             var counter = Counter(member["entry"]);
             var declined = Find(Declined, id);
@@ -152,7 +154,7 @@ internal sealed partial class RemoteRegistry
 
     internal void UpdateRoster(RemoteRegistry before)
     {
-        if (localId == null) return;
+        if (local?.Id is not { } localId) return;
         var active = RosterFor(localId);
         var old = before.RosterFor(localId);
         if (JsonNode.DeepEquals(old, active)) return;
@@ -267,6 +269,7 @@ internal sealed partial class RemoteRegistry
             || (string?)state["id"] != invite.Group)
             throw new InvalidDataException((string?)reply["reason"] ?? "Unexpected group reply.");
         ValidateGroup(state);
+        _ = GroupClient();
         file["group"] = state.DeepClone();
         RequiredGroup.Remove("declined");
         if (Machine(Id) == null || Machine(invite.HostId) == null) throw new InvalidDataException("Group membership was not granted.");

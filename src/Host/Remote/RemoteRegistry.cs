@@ -17,8 +17,8 @@ internal sealed partial class RemoteRegistry
     private readonly bool allowPairing;
     private readonly RemoteDirectory directory;
     private readonly JsonObject file;
-    private readonly JsonObject? local;
-    private readonly string? localId;
+    private sealed record LocalClient(string Id, JsonObject Claim);
+    private LocalClient? local;
     internal string Id { get; }
     internal string Name => file.Required("host_name");
     internal byte[] Key => RemoteDirectory.Key(file);
@@ -27,13 +27,12 @@ internal sealed partial class RemoteRegistry
     internal bool Pairing => allowPairing && (bool?)file["pairing_enabled"] == true;
     internal bool HasInvite => invitation is { Seconds: > 0 };
 
-    private RemoteRegistry(RemoteDirectory directory, JsonObject file, bool allowPairing, JsonObject? local)
+    private RemoteRegistry(RemoteDirectory directory, JsonObject file, bool allowPairing, LocalClient? local)
     {
         this.directory = directory;
         this.file = file;
         this.allowPairing = allowPairing;
         this.local = local;
-        localId = local == null ? null : IrohEndpoint.PublicId(RemoteDirectory.Key(local));
         Id = IrohEndpoint.PublicId(Key);
     }
 
@@ -83,13 +82,23 @@ internal sealed partial class RemoteRegistry
             save = true;
         }
         file["v"] = 6;
-        var result = new RemoteRegistry(directory, file, allowPairing, directory.Read("device.json")?.AsObject());
+        var clientIdentity = directory.Read("device.json")?.AsObject();
+        var result = new RemoteRegistry(directory, file, allowPairing, clientIdentity == null ? null :
+            new LocalClient(IrohEndpoint.PublicId(RemoteDirectory.Key(clientIdentity)),
+                Claim((string?)clientIdentity["name"] ?? "Tcode", (string?)clientIdentity["platform"])));
         if (save) result.Save();
         return result;
     }
 
     internal RemoteRegistry Copy()
         => new(directory, file.DeepClone().AsObject(), allowPairing, local) { invitation = invitation };
+
+    private LocalClient GroupClient()
+    {
+        if (local != null) return local;
+        var device = directory.LoadDevice(null, null);
+        return local = new(IrohEndpoint.PublicId(device.Key), device.Claim);
+    }
 
     internal void Save() => directory.Save(FileName, file);
 

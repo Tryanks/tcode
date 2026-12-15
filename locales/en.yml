@@ -2106,8 +2106,8 @@ group:
     not_a_group_link: "That is not the invitation of a machine in a group."
     joined: "Joined «%{name}»"
   brought:
-    title: "Every machine in the group will admit these devices, which are paired with this machine now:"
-    none: "No devices are paired with this machine yet, so none are brought into the group."
+    title: "The Tcode client on this machine and the following paired devices will join the group. Each machine controls their access."
+    none: "No devices are paired for full access. The Tcode client on this machine will join the group. Each machine controls its access."
   machines:
     section: "MACHINES"
     this: "This machine"
