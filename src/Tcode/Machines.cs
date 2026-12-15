@@ -270,7 +270,11 @@ public sealed partial class Machines : Component
             CompactGroupSidebar = GroupSidebar,
             MachinePicker = Picker,
             CloseMachinePicker = () => { if (PairPage) ClosePair(); else ClosePicker(); },
-            ActivateRemoteThread = (machine, thread, position) => _ = OpenRemoteThread(machine, thread, position),
+            ActivateRemoteThread = (machine, thread, position) =>
+            {
+                if (machineScope is { IsDisposed: false } scope)
+                    scope.Run(() => { _ = OpenRemoteThread(machine, thread, position); });
+            },
             ActivateForNotification = () =>
             {
                 if (Group.Length > 0 && members.Contains(id)) { SelectGroupHost(id); Choosing = false; }
@@ -283,7 +287,7 @@ public sealed partial class Machines : Component
 
     private async Task OpenRemoteThread(string machine, string thread, long? position)
     {
-        if (string.IsNullOrWhiteSpace(machine) || string.IsNullOrWhiteSpace(thread) || OperatingSystem.IsBrowser()) return;
+        if (string.IsNullOrWhiteSpace(machine) || OperatingSystem.IsBrowser()) return;
         var local = workspaces.GetValueOrDefault("");
         bool thisMachine = local != null && local.IsMachine(machine);
         if (!thisMachine && LookupHost(machine) == null) await ReadMachines();
@@ -296,7 +300,7 @@ public sealed partial class Machines : Component
         string id = thisMachine ? "" : machine;
         if (Group.Length > 0 && members.Contains(id)) SelectGroupHost(id);
         else ShowHost(id);
-        WorkspaceFor(id).RequestThread(thread, position);
+        if (thread.Length > 0) WorkspaceFor(id).RequestThread(thread, position);
     }
 
     private JsonNode? LookupHost(string id) => paired.FirstOrDefault(host => (string?)host["host_id"] == id);

@@ -59,7 +59,7 @@ public sealed class GitControlTests
         Assert.AreEqual("tcode/" + prefix, Workspace.CommitBranchName(prefix + "-more"));
     }
 
-    private static string Git(string root, params string[] arguments)
+    internal static string Git(string root, params string[] arguments)
     {
         var info = new ProcessStartInfo("git")
         {

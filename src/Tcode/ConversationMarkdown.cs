@@ -98,7 +98,6 @@ public sealed partial class Workspace
         var text = Text(spans.ToArray()).FontSize(16).LineHeight(26).Color(Design.Ink).Wrap();
         if (open != null && links.Count > 0)
         {
-            // Before the selection layers mount, each hyperlink and inline object owns one child in reading order.
             int index = 0;
             foreach (var span in text.Spans)
             {
@@ -291,9 +290,10 @@ public sealed partial class Workspace
         {
             var client = connection;
             int access = owner.threadAccessRevision;
+            int navigation = owner.navigationVersion;
             string session = SessionId;
             bool Changed() => Unmounted.IsCancellationRequested || client != connection ||
-                owner.threadAccessRevision != access || session != SessionId;
+                owner.threadAccessRevision != access || session != SessionId || navigation != owner.navigationVersion;
             if (Field(Scope, "type") == "full")
             {
                 var moved = await Query("moved_thread", new() { ["thread_id"] = thread });

@@ -25,7 +25,7 @@ public sealed partial class Workspace
                     SettingsSection = "settings.general";
                     SettingsDetail = false;
                 }
-                projectMoves = null;
+                UpdateProjectMoves(null);
                 if (!ViewOnly && Field(Scope, "type") == "full") Subscribe("project_moves");
                 else Unsubscribe("project_moves");
                 diskUsage = storageMigration = null;
@@ -42,7 +42,7 @@ public sealed partial class Workspace
                 break;
             case "project_moves_replaced":
                 if ((string?)Scope?["type"] != "full" || ViewOnly) return;
-                projectMoves = envelope["event"]?["content"];
+                UpdateProjectMoves(envelope["event"]?["content"]);
                 break;
             case "index_summary_replaced":
             case "index_unchanged":
@@ -252,7 +252,7 @@ public sealed partial class Workspace
             return Column(makeRows().ToArray()).AlignItems(Align.Stretch).Gap(gap);
         });
 
-    private static string DiskSize(JsonNode? raw)
+    internal static string DiskSize(JsonNode? raw)
     {
         double value = (double?)raw ?? 0;
         string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];

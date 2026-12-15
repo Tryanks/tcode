@@ -146,21 +146,34 @@ public sealed partial class Workspace
 
     [State] private partial bool NoticeSuccess { get; set; }
 
-    private async Task ShowWorkspaceNotice(string message, bool success = false)
+    [State] private partial Action? NoticeAction { get; set; }
+
+    private async Task ShowWorkspaceNotice(string message, bool success = false, Action? open = null)
     {
         int sequence = ++noticeSequence;
         NoticeSuccess = success;
+        NoticeAction = open;
         WorkspaceNotice = message;
         try { await Task.Delay(TimeSpan.FromSeconds(5), Unmounted); }
         catch (OperationCanceledException) { return; }
-        window.Post(() => { if (sequence == noticeSequence) WorkspaceNotice = ""; });
+        window.Post(() =>
+        {
+            if (sequence != noticeSequence) return;
+            WorkspaceNotice = "";
+            NoticeAction = null;
+        });
     }
 
     private Node WorkspaceNotification()
     {
         var icon = Dynamic(() => Design.Icon(NoticeSuccess ? "circle-check" : "circle-x", 16)
             .Foreground(NoticeSuccess ? Design.Positive : Design.DangerFill));
-        var details = Row(icon, Text(() => WorkspaceNotice).Wrap().FontSize(14).LineHeight(20).Grow())
+        var details = Row(icon, Text(() => WorkspaceNotice).Wrap().FontSize(14).LineHeight(20).Grow(),
+                Show(() => NoticeAction != null, () => AlertButton(L("machines.move.open"), () =>
+                {
+                    WorkspaceNotice = "";
+                    NoticeAction?.Invoke();
+                }, outline: true)))
             .AlignItems(Align.Start).Gap(12).Padding(16, 16, 26, 16);
         return Stack(details.AlignSelf(Align.Stretch), Design.IconButton("close", L("hosts.close"),
                 () => WorkspaceNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))

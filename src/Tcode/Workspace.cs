@@ -65,7 +65,12 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         string id = request.Id;
         if ((string?)Scope["type"] != "full" && !replica.Sessions.ContainsKey(id)) return;
         requestedThread = null;
-        OpenAtEntry(id, request.Position is { } at ? "#" + at : null);
+        if (ThreadMeta(id) == null && Field(Scope, "type") == "full")
+        {
+            navigationVersion++;
+            RunInConversation(() => OpenThreadAnchor(new(id, null, request.Position)));
+        }
+        else OpenAtEntry(id, request.Position is { } at ? "#" + at : null);
     }
     internal JsonNode? MachineGroup { get { _ = Revision; return Hosting?["group"]; } }
     internal bool ShowsGroupSidebar => MainPage != "settings" && (Design.Compact || !SidebarCollapsed);

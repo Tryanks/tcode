@@ -15,8 +15,8 @@ public sealed partial class Workspace
         {
             entries.Add(MenuFlyoutItem(L("project_icon.title"), () => _ = ChooseProjectIcon(id, root)));
             entries.Add(MenuFlyoutItem(L("sidebar.change_project_root"), () => _ = ChangeProjectRoot(project)));
-            if (canMoveProjects)
-                entries.Add(MenuFlyoutItem(L("machines.move.menu_item"), () => _ = MoveProjectToMachine(id, name)));
+            if (canMoveProjects || MovingProject(id) != null)
+                entries.Add(MenuFlyoutItem(L(MovingProject(id) == null ? "machines.move.menu_item" : "machines.move.show_move"), () => MoveProjectToMachine(id, name)));
             entries.Add(MenuFlyoutItem(L("sidebar.project_thread_rules"), () => _ = EditProjectThreadRules(project)));
         }
         if (!ViewOnly)
