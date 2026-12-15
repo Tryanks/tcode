@@ -8,8 +8,6 @@ internal static class WindowsArm64
 {
     private const string Target = "aarch64-pc-windows-msvc";
 
-    // Neither Fuju.Native 0.1.0-preview.18 nor iroh-ffi 1.2.0 distributes
-    // a Windows ARM64 DLL. Build the two pinned upstream libraries unchanged.
     internal static void Build()
     {
         if (!OperatingSystem.IsWindows())
@@ -23,8 +21,6 @@ internal static class WindowsArm64
         var channel = File.ReadLines(Path.Combine(native, "rust-toolchain.toml"))
             .Single(line => line.StartsWith("channel =", StringComparison.Ordinal)).Split('"')[1];
         Run(build.Root, "rustup", "toolchain", "install", channel, "--profile", "minimal", "--target", Target);
-        // The unqualified bash.exe in System32 opens WSL. Run Fuju's pinned
-        // source fetcher with Git for Windows, alongside the Windows toolchain.
         var gitBash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             "Git", "bin", "bash.exe");
         Run(native, File.Exists(gitBash) ? gitBash : "sh.exe", "fetch.sh");
@@ -35,6 +31,12 @@ internal static class WindowsArm64
         var iroh = Fetch(build.Root, "n0-computer/iroh-ffi", "1.2.0", "66a8d619a4d791d458d582f312df6e0ab42bc541");
         Run(iroh, "cargo", "+" + channel, "build", "--release", "--locked", "-p", "iroh-ffi", "--lib",
             "--target", Target, "--target-dir", objects);
+        var relay = Fetch(build.Root, "n0-computer/iroh", "1.7.0", "21eba9a79aacee3542db5ca2e820c8414e36f26f");
+        Run(relay, "cargo", "+" + channel, "build", "--release", "--locked", "-p", "iroh-relay", "--bin", "iroh-relay",
+            "--features", "server", "--target", Target, "--target-dir", objects);
+        var worker = Path.Combine(objects, Target, "release", "iroh-relay.exe");
+        CheckMachine(worker);
+        File.Copy(worker, Path.Combine(output, "iroh-relay.exe"), overwrite: true);
         foreach (var dll in new[] { "fuju_native.dll", "iroh_ffi.dll" })
         {
             var path = Path.Combine(objects, Target, "release", dll);
@@ -88,7 +90,6 @@ internal static class WindowsArm64
         internal string Root => folder.FullName;
         public void Dispose()
         {
-            // A fresh Git checkout contains read-only pack files on Windows.
             foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories))
                 if (file.IsReadOnly) file.IsReadOnly = false;
             folder.Delete(true);

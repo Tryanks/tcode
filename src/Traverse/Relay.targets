@@ -23,12 +23,19 @@
     <RelayExe>iroh-relay.exe</RelayExe>
     <RelayHash>da7c9eab71622fc04e43c0cdc036a7764736c177304976375e69f1993d29302f</RelayHash>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RelayRid)' == 'win-arm64'">
+    <RelayExe>iroh-relay.exe</RelayExe>
+    <RelayBinary Condition="'$(RelayBinary)' == ''">$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/$(RelayExe)</RelayBinary>
+  </PropertyGroup>
   <PropertyGroup>
     <RelayBinary Condition="'$(RelayBinary)' == ''">$(RelayDirectory)/$(RelayExe)</RelayBinary>
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(RelayBinary)" Link="$(RelayExe)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="RequireWindowsArmRelay" BeforeTargets="PrepareForBuild" Condition="'$(RelayRid)' == 'win-arm64'">
+    <Error Condition="!Exists('$(RelayBinary)')" Text="Run dotnet run --project tools/Package -- windows-arm64 to compile iroh-relay." />
+  </Target>
   <Target Name="PrepareRelay" BeforeTargets="PrepareForBuild" Condition="'$(RelayBinary)' == '$(RelayDirectory)/$(RelayExe)'" Inputs="$(MSBuildThisFileFullPath)" Outputs="$(RelayBinary)">
     <Error Condition="'$(RelayAsset)' == ''" Text="Supply RelayBinary for $(RelayRid) or select a supported release target." />
     <DownloadFile SourceUrl="$(RelayBaseUrl)$(RelayAsset)" DestinationFolder="$(RelayDirectory)" DestinationFileName="$(RelayAsset)" Retries="2" />

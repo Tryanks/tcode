@@ -16,7 +16,7 @@ sudo apt install build-essential libasound2 libfontconfig1 libgbm1 libwayland-cl
 
 Web previews use WebKitGTK 4.1 on X11. On Wayland, Fuju.WebView composites pages using the bundled WPE WebKit 2.54.4 runtime (glibc 2.38 or newer). Install `bubblewrap` and `xdg-dbus-proxy` for WebKit process isolation. On Debian or Ubuntu, installing `libwebkit2gtk-4.1-0` also supplies the media and network dependencies used by the Wayland engine.
 
-Windows on ARM64 requires the MSVC ARM64 build tools, Git for Windows, Rustup and the pinned third-party native libraries. Prepare these once with `dotnet run --project tools/Package -- windows-arm64`. Run Tcode from a trusted checkout.
+Windows on ARM64 requires the MSVC ARM64 build tools, Git for Windows and Rustup. Prepare the pinned upstream builds of Fuju.Native, iroh-ffi and the Traverse worker iroh-relay with `dotnet run --project tools/Package -- windows-arm64`. Their releases do not ship native Windows ARM64 binaries. Run Tcode from a trusted checkout.
 
 ```console
 dotnet run --project src/Tcode -- . --open-latest

@@ -32,7 +32,8 @@ var program = "Tcode" + extension;
 var traverse = "tcode-traverse" + extension;
 Require(app, program, "Tcode.dll", "Tcode.Host.dll", iroh, fuju, "licenses/Fuju/LICENSE", "licenses/Tcode/LICENSE",
     "wwwroot/index.html", "wwwroot/licenses/Tryanks.Fuju.Web/NOTICE.txt");
-Require(relay, traverse, "tcode-traverse.dll", iroh, "licenses/iroh/LICENSE", "licenses/Tcode/LICENSE");
+var relayWorker = windows ? "iroh-relay.exe" : "iroh-relay";
+Require(relay, traverse, "tcode-traverse.dll", iroh, relayWorker, "licenses/iroh/LICENSE", "licenses/Tcode/LICENSE");
 if (windows) Require(app, "WebView2Loader.dll");
 if (linux) Require(app, "Tcode.Wpe.dll", "wpe/lib/libWPEWebKit-2.0.so.1",
     "wpe/libexec/wpe-webkit-2.0/WPENetworkProcess", "wpe/libexec/wpe-webkit-2.0/WPEWebProcess",
@@ -41,7 +42,8 @@ if (rid == "win-arm64")
 {
     foreach (string native in new[] { program, fuju, iroh, "WebView2Loader.dll" })
         WindowsArm64.CheckMachine(Path.Combine(app, native));
-    WindowsArm64.CheckMachine(Path.Combine(relay, traverse));
+    foreach (string native in new[] { traverse, iroh, relayWorker })
+        WindowsArm64.CheckMachine(Path.Combine(relay, native));
 }
 
 Directory.CreateDirectory(destination);

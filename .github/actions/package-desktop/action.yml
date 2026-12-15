@@ -18,7 +18,7 @@ runs:
         sudo apt-get install -y --no-install-recommends xdotool xvfb xauth libegl1 libxkbcommon-x11-0 \
           libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libfontconfig1 \
           libvulkan1 mesa-vulkan-drivers fonts-noto-cjk
-    - name: Build Windows ARM64 versions of Fuju.Native and iroh-ffi
+    - name: Build Windows ARM64 versions of Fuju.Native, iroh-ffi and iroh-relay
       if: inputs.rid == 'win-arm64'
       shell: pwsh
       run: dotnet run --project tools/Package -c Release -- windows-arm64
@@ -53,6 +53,11 @@ runs:
       shell: pwsh
       run: |
         Expand-Archive -LiteralPath (Get-Item "dist/tcode-[0-9]*-windows-*.zip").FullName -DestinationPath artifacts/install -ErrorAction Stop
+        Expand-Archive -LiteralPath (Get-Item "dist/tcode-traverse-*-windows-*.zip").FullName -DestinationPath artifacts/relay -ErrorAction Stop
+        & ./artifacts/relay/tcode-traverse.exe --print-default-config | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Traverse could not load' }
+        & ./artifacts/relay/iroh-relay.exe --help | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'iroh-relay could not load' }
         "TCODE_PUBLISHED=$env:GITHUB_WORKSPACE/artifacts/install" >> $env:GITHUB_ENV
     - name: Validate the macOS app bundle
       if: runner.os == 'macOS'
