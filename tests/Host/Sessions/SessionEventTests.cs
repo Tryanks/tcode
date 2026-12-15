@@ -185,6 +185,21 @@ public sealed class SessionEventTests
     }
 
     [TestMethod]
+    public async Task AnExpiredLimitCannotStartAnotherAutomaticTurn()
+    {
+        await using var f = new SessionFixture();
+        var state = f.Add("old-reset", "claude_code");
+        f.Host.Settings["resume_on_limit_reset"] = true;
+        await f.Host.StartAsync();
+        await f.Host.OnHostAsync(() =>
+        {
+            f.Sessions.Receive(state, new(AgentKind.Error, new() { ["message"] = "expired limit" }));
+            f.Sessions.Receive(state, new(AgentKind.UsageLimitReached, new() { ["resets_at"] = Wire.Now / 1000 - 1 }));
+            Assert.AreEqual(0, state.Extras["queue"]?.AsArray().Count ?? 0);
+        });
+    }
+
+    [TestMethod]
     public async Task AProfileReceivesOneLimitNoticeAndEachThreadKeepsItsOwnResumeDeadline()
     {
         await using var f = new SessionFixture();

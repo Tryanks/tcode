@@ -218,7 +218,7 @@ public sealed partial class SessionModule
             limits[profile] = at;
             host.Notify("notice", Wire.Tag("usage_limit_reached", new JsonObject { ["harness"] = ProviderLabel(r.Provider) }), r.Id);
         }
-        if (!Flag(host.Settings["resume_on_limit_reset"])) return;
+        if (!Flag(host.Settings["resume_on_limit_reset"]) || at <= Wire.Now / 1000) return;
         long due = At(at, false);
         if (Rows(r.Queue).Any(q => Int(q["due"]) == due)) return;
         Enqueue(r, NewMessage(r, "Continue from where you left off.", "server", [], null, due));

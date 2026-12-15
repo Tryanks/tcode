@@ -13,6 +13,38 @@ public sealed class ClaudeEventTests
         => new(ProviderRecording.Bind("claude_code", events), ClaudeModels.Bundled);
 
     [TestMethod]
+    public async Task OnlyARejectedQuotaFollowedByFailureCanScheduleAResume()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = Replay(events);
+        void Limit(string status, long reset = 1_800_000_000) => session.Event(new JsonObject
+        {
+            ["type"] = "rate_limit_event",
+            ["rate_limit_info"] = new JsonObject { ["status"] = status, ["resetsAt"] = reset }
+        });
+        void Fail() => session.Event(Record("""{"type":"result","is_error":true,"result":"Could not complete the turn"}"""));
+        Limit("allowed_warning");
+        Fail();
+        Limit("rejected");
+        Limit("allowed");
+        Fail();
+        Limit("rejected", -1);
+        Fail();
+        Limit("rejected", long.MaxValue);
+        Fail();
+        Limit("rejected");
+        session.Event(Record("""{"type":"result","subtype":"success","result":"done"}"""));
+        Fail();
+        Assert.IsFalse(events.Any(e => e.Kind == AgentKind.UsageLimitReached));
+        Limit("rejected");
+        Fail();
+        Fail();
+        var limit = events.Single(e => e.Kind == AgentKind.UsageLimitReached);
+        Assert.AreEqual(1_800_000_000L, limit.Fields.Number("resets_at"));
+        Assert.AreEqual(AgentKind.Error, events[events.IndexOf(limit) - 1].Kind);
+    }
+
+    [TestMethod]
     [DataRow("--deferred-steer", 1)]
     [DataRow("--older-steer", 0)]
     public async Task ResultBeforeQueuedInputDoesNotResubmitAnAcceptedSteer(string mode, int checkpoints)

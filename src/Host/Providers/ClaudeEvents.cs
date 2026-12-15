@@ -48,7 +48,9 @@ internal sealed partial class ClaudeSession
         {
             case "system": SystemEvent(data); break;
             case "rate_limit_event":
-                reset = data.Object("rate_limit_info").Number("resetsAt");
+                var info = data.Object("rate_limit_info");
+                reset = info.Text("status") == "rejected" && info.Number("resetsAt") is { } at &&
+                    at >= 0 && at <= DateTimeOffset.MaxValue.ToUnixTimeSeconds() ? at : null;
                 break;
             case "assistant":
             case "stream_event":
