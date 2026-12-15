@@ -7,8 +7,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private JsonArray TraverseSources() => ReadSetting("traverse.sources")?.DeepClone() as JsonArray ??
-        new JsonArray(new JsonObject { ["kind"] = "official", ["enabled"] = true });
+    private JsonArray? TraverseSources() => ReadSetting("traverse.sources")?.DeepClone() as JsonArray;
 
     private static string TraverseKey(string? url)
         => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : url ?? "official";
@@ -18,8 +17,7 @@ public sealed partial class Workspace
 
     private void ChangeTraverse(string? url, bool? enabled)
     {
-        var sources = TraverseSources();
-        if (TraverseEntry(sources, url) is not { } entry) return;
+        if (TraverseSources() is not { } sources || TraverseEntry(sources, url) is not { } entry) return;
         if (enabled is bool on) entry["enabled"] = on;
         else sources.Remove(entry);
         PatchSetting("traverse", new JsonObject { ["sources"] = sources });
@@ -30,7 +28,7 @@ public sealed partial class Workspace
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
             || uri.Host.Length == 0 || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.Query.Length != 0)
             return L("remote.traverse.invalid_url");
-        var sources = TraverseSources();
+        if (TraverseSources() is not { } sources) return L("composer.loading");
         if (Entries(sources).Any(source => (string?)source["url"] is string other && other != editing &&
             TraverseKey(other) == uri.AbsoluteUri)) return L("remote.traverse.duplicate");
         if (editing == null)
@@ -62,7 +60,10 @@ public sealed partial class Workspace
         });
     }
 
-    private Node TraverseSettings()
+    private Node TraverseSettings() => Show(() => ReadSetting("traverse.sources") is JsonArray,
+        LoadedTraverseSettings, () => SettingsBodyText(L("composer.loading")));
+
+    private Node LoadedTraverseSettings()
     {
         var expanded = new Signal<HashSet<string>>([]);
         var error = new Signal<string>("");
