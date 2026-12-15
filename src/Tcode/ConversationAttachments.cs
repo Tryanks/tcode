@@ -26,24 +26,36 @@ public sealed partial class Workspace
         if (decision == AttachmentUpload.Decision.Refuse)
             throw new IOException(L(path == null ? "attach.unknown_route" : "attach.relay_rejected")
                 .Replace("%{name}", name).Replace("%{size}", Size(size)).Replace("%{limit}", Size(limit)));
+        return ConfirmAttachment(name, Size(size), () => machine == connection && !machine.Closed &&
+            !ViewOnly && session == SessionId && host == HostId &&
+            AttachmentUpload.Decide(machine.Path, size, limit) is AttachmentUpload.Decision.Send or AttachmentUpload.Decision.Confirm, cancel);
+    }
+
+    internal Task<bool> ConfirmAttachment(string name, string size, Func<bool> canSend, CancellationToken cancel)
+    {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        window.Post(async () =>
+        window.Post(() =>
+        {
+            if (conversationScope is not { IsDisposed: false }) answer.TrySetResult(false);
+            else RunInConversation(Ask);
+        });
+        return answer.Task.WaitAsync(cancel);
+
+        async Task Ask()
         {
             try
             {
-                if (cancel.IsCancellationRequested || machine != connection || session != SessionId || host != HostId)
+                if (cancel.IsCancellationRequested || !canSend())
                 {
                     answer.TrySetResult(false);
                     return;
                 }
-                var result = await Dialog.Show(L("attach.tunnel_title"), L("attach.tunnel_body")
-                    .Replace("%{name}", name).Replace("%{size}", Size(size)), L("attach.tunnel_confirm"), close: L("settings.cancel"));
-                answer.TrySetResult(result == ContentDialogResult.Primary && session == SessionId && host == HostId &&
-                    machine == connection && AttachmentUpload.Decide(machine.Path, size, limit) != AttachmentUpload.Decision.Refuse);
+                var confirmed = await ConfirmAction(this, conversationScope, cancel, L("settings.cancel"), L("attach.tunnel_title"),
+                    L("attach.tunnel_body").Replace("%{name}", name).Replace("%{size}", size), L("attach.tunnel_confirm"), false);
+                answer.TrySetResult(confirmed && !cancel.IsCancellationRequested && canSend());
             }
             catch (Exception error) { answer.TrySetException(error); }
-        });
-        return answer.Task.WaitAsync(cancel);
+        }
     }
 
     private Task ChooseFiles(string host, string session, MessageDraft draft, bool images = false) =>

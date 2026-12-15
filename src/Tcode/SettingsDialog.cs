@@ -12,7 +12,7 @@ internal static partial class Design
 
 public sealed partial class Workspace
 {
-    // Fuju's modal layer owns focus containment, input blocking and restoration when dismissed.
+    // upstream: #1250
     private Task<bool> SettingsDialog(string title, Func<Action<bool>, Node> body, bool wide = false, bool closeButton = true,
         Func<Node>? titleContent = null, bool alert = false, Func<bool>? locked = null, bool compactSheet = false, Rect? anchor = null, float popoverWidth = 440, bool popoverHeading = true, bool alignPopoverRight = false) =>
         ShowDialog(this, conversationScope, Unmounted, L("settings.cancel"), title, body, wide, closeButton, titleContent, alert, locked, compactSheet, anchor, popoverWidth, popoverHeading, alignPopoverRight);
@@ -24,8 +24,6 @@ public sealed partial class Workspace
         var host = owner.WindowHost;
         if (host == null || workspaceScope is not { IsDisposed: false }) return false;
         var window = host.AppWindow;
-        // Settings rows can remount after a host snapshot. The visible modal owns its bindings
-        // until it closes, independently of the row or menu that opened it.
         var modal = new Fuju.Scope(workspaceScope, owner);
         var completion = new TaskCompletionSource<bool>();
         Node? layer = null;
@@ -41,7 +39,7 @@ public sealed partial class Workspace
         void Dismiss() { if (locked?.Invoke() != true) Close(false); }
         modal.Run(() =>
         {
-            var heading = titleContent?.Invoke() ?? Text(title).FontSize(18).LineHeight(28)
+            var heading = titleContent?.Invoke() ?? Text(title).FontSize(18).LineHeight(28).Wrap().MaxLines(3)
                 .FontWeight(alert ? 400 : 600).Color(Design.Ink);
             if (closeButton) heading.Padding(0, 0, 32, 0);
             const float inset = 16;
@@ -50,7 +48,6 @@ public sealed partial class Workspace
             if (bottom) contents.Add(ContextSheetHandle(window, Dismiss));
             if (bottom || popoverHeading) contents.Add(heading);
             contents.Add(body(Close));
-            // An anchored popover wraps its contents even when the viewport offers a bounded height.
             if (anchor.HasValue && !bottom) contents.AlignSelf(Align.Stretch, Align.Start);
             var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? (popoverHeading ? 12 : 4) : 17)))
                 .AlignItems(Align.Stretch);
@@ -103,8 +100,9 @@ public sealed partial class Workspace
         return button;
     }
 
-    private Task<bool> SettingsAlert(string title, string description, string actionKey, bool danger) =>
-        ConfirmAction(this, conversationScope, Unmounted, L("settings.cancel"), title, description, L(actionKey), danger);
+    private Task<bool> SettingsAlert(string title, string description, string actionKey, bool danger,
+        string cancelKey = "settings.cancel") =>
+        ConfirmAction(this, conversationScope, Unmounted, L(cancelKey), title, description, L(actionKey), danger);
 
     internal static Task<bool> ConfirmAction(Component owner, Fuju.Scope? scope, CancellationToken lifetime,
         string cancel, string title, string description, string action, bool danger)

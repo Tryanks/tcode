@@ -22,7 +22,7 @@ public sealed partial class Workspace
         if (working + background == 0) return true;
         string message = L(working > 0 ? "quit.description" : "quit.description_background")
             .Replace("%{count}", (working > 0 ? working : background).ToString());
-        return await Dialog.Show(L("quit.title"), message, L("quit.confirm"), close: L("settings.cancel")) == ContentDialogResult.Primary;
+        return await SettingsAlert(L("quit.title"), message, "quit.confirm", danger: true);
     }
 
     internal Task ShutDownForQuit()

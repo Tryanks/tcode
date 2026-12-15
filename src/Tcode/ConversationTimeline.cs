@@ -22,7 +22,6 @@ public sealed partial class Workspace
     private Node MessageActions(ConversationEntry entry, Node actions, bool end)
     {
         var available = Row(actions).AlignItems(Align.Center).Justify(end ? Justify.End : Justify.Start);
-        // Keep keyboard navigation and the action row in place while its controls are visually at rest.
         available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || focusedMessageAction.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
         return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
     }
@@ -32,8 +31,6 @@ public sealed partial class Workspace
         Node body;
         if (entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "plan" or "turn_time")
         {
-            // A checkpoint or relay changes only the actions it offers. An unrelated snapshot
-            // must keep the focused control and any open context menu attached to the message.
             var targets = new Signal<(RewindChoice? Rewind, ForkChoice? Fork)>(default);
             Effect.Start(() =>
             {
@@ -51,8 +48,6 @@ public sealed partial class Workspace
             });
         }
         else body = BuildConversationEntry(entry);
-        // A host update can change the available actions while a reader is on the message.
-        // Keep the row and its accessibility subtree rooted at the same journal entry.
         return Column(body).AlignItems(Align.Stretch).Padding(0, 0, 0, entry.HasFollowingTurn ? 20 : 0)
             .TestId("chat-message/" + entry.Key);
     }
@@ -258,8 +253,8 @@ public sealed partial class Workspace
     private async Task ForkMessage(string host, string id, string key, ForkChoice choice)
     {
         bool Available() => !choice.Blocked && LiveTurn(host, id)?.ForkFor(key, SessionStatus) == choice;
-        if (!Available() || await Dialog.Show(L("fork.confirm_title"), L("fork.confirm_turn"), L("fork.confirm"),
-            close: L("rewind.cancel")) != ContentDialogResult.Primary || !Available()) return;
+        if (!Available() || !await SettingsAlert(L("fork.confirm_title"), L("fork.confirm_turn"), "fork.confirm",
+            false, "rewind.cancel") || !Available()) return;
         var absolute = await AbsoluteActionTurn(host, id, key, choice.Turn);
         if (absolute == null || !Available()) return;
         await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject

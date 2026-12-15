@@ -759,9 +759,9 @@ public sealed partial class Workspace
         else if (SessionStatus?["relay_confirmation"] is JsonArray { Count: 2 } relay)
         {
             int version = draft.TextVersion;
-            if (await Fuju.Fluent.Dialog.Show(L("composer.relay_title"),
+            if (!await SettingsAlert(L("composer.relay_title"),
                 L("composer.relay_description").Replace("%{from}", relay[0]?.ToString()).Replace("%{to}", relay[1]?.ToString()),
-                L("composer.relay_confirm"), close: L("composer.relay_cancel")) != Fuju.Fluent.ContentDialogResult.Primary ||
+                "composer.relay_confirm", false, "composer.relay_cancel") ||
                 SessionId != id || host != HostId || !CanSend(draft) || draft.TextVersion != version ||
                 !files.SequenceEqual(draft.Files) || !JsonNode.DeepEquals(relay, SessionStatus?["relay_confirmation"])) return;
             command = "confirm_relay_and_send";

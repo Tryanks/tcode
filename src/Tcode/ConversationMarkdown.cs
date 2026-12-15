@@ -272,13 +272,14 @@ public sealed partial class Workspace
             try { body = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(Field(response, "content"))); }
             catch (Exception ex) when (ex is DecoderFallbackException or FormatException) { }
         }
-        _ = Dialog.Show(this, new ContentDialog { Title = title,
-            Content = () =>
-            {
-                Node preview = AttachmentPreview(path);
-                if (body != null) preview = Column(Text(body).Font(CodeFont).Wrap().Selectable(), preview).Gap(6);
-                return ScrollView(preview).MaxHeight(400);
-            }, CloseButtonText = L("image_viewer.close") });
+        _ = SettingsDialog(title, close =>
+        {
+            Node preview = AttachmentPreview(path);
+            if (body != null) preview = Column(Text(body).Font(CodeFont).Wrap().Selectable(), preview).Gap(6);
+            return Column(ScrollView(preview).MaxHeight(Math.Clamp(window.Size.Height * .75f - 112, 64, 400)),
+                Button(L("image_viewer.close"), () => close(false)).AlignSelf(Align.End))
+                .Gap(12).AlignItems(Align.Stretch);
+        }, closeButton: false, wide: true);
     }
 
     private async Task OpenThreadAnchor(ThreadAnchor anchor, bool beside = false)

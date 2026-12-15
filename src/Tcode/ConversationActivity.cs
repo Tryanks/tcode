@@ -77,8 +77,8 @@ public sealed partial class Workspace
             L("background.stop_confirm_title").Replace("%{count}", tasks.Length.ToString());
         var names = tasks.Select(row => Field(row["task"], "name").ReplaceLineEndings(" "));
         var body = L("background.stop_confirm_description").Replace("%{names}", string.Join("\n", names));
-        if (await Dialog.Show(title, body, L("background.stop_confirm"), close: L("settings.cancel"))
-            != ContentDialogResult.Primary || HostId != host || session != SessionId || !BackgroundOperable) return;
+        if (!await SettingsAlert(title, body, "background.stop_confirm", danger: true) ||
+            HostId != host || session != SessionId || !BackgroundOperable) return;
         var accepted = tasks.Select(row => Field(row["task"], "id")).ToHashSet();
         var current = Elements(SessionStatus?["background_tasks"]).Where(Stoppable)
             .Select(row => Field(row["task"], "id")).ToArray();

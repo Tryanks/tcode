@@ -65,9 +65,8 @@ public sealed partial class Workspace
             rows.Add(Row(Column(SettingsBodyText(name).Wrap(), SettingsDetailText($"{role} · {status} · {created:g}").Wrap()).Gap(4).Grow(),
                 Button(L("remote.devices.revoke"), async ct =>
                 {
-                    if (await Dialog.Show(L("remote.devices.revoke_title").Replace("%{name}", name),
-                        L("web_access.revoke"), L("remote.devices.revoke"), close: L("settings.cancel")) ==
-                        ContentDialogResult.Primary) await ConfigureBrowser("revoke", id: id);
+                    if (await SettingsAlert(L("remote.devices.revoke_title").Replace("%{name}", name),
+                        L("web_access.revoke"), "remote.devices.revoke", danger: true)) await ConfigureBrowser("revoke", id: id);
                 })).AlignItems(Align.Center).Gap(8).Padding(12));
         }
         return SettingGroup("web_access.section", rows.ToArray());

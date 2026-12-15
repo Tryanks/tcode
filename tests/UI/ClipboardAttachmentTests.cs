@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Platform;
 using Fuju.Testing;
 using Meziantou.Framework.Imaging;
@@ -10,6 +11,36 @@ namespace Tcode.Tests;
 [TestClass, DoNotParallelize]
 public sealed class ClipboardAttachmentTests
 {
+    [TestMethod]
+    public void TransferWorkerConfirmsInTheOwningWindowAndChecksTheRouteAgain()
+    {
+        using var fixture = new TimelineFixture(("send", [
+            """{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"Attach your drawing"}}"""
+        ]));
+        var app = fixture.App;
+        var shell = fixture.Shell;
+        bool Confirm(string button, string route)
+        {
+            string path = "direct";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var answer = Task.Run(() => shell.ConfirmAttachment("plans.zip", "2 MiB", () => shell.Online &&
+                AttachmentUpload.Decide(path, 2 << 20, 1 << 20) == AttachmentUpload.Decision.Confirm, timeout.Token));
+            app.RunUntil(() => answer.IsCompleted || app.FindAllContainingText("Send anyway").Count != 0);
+            Assert.IsFalse(answer.IsCompleted, answer.Exception?.Message);
+            app.RunAnimations();
+            Assert.IsNotEmpty(app.FindAllContainingText("plans.zip"));
+            path = route;
+            app.Click(app.FindByRole(SemanticRole.Button, button));
+            app.RunAnimations();
+            app.RunUntil(() => answer.IsCompleted);
+            return answer.GetAwaiter().GetResult();
+        }
+
+        Assert.IsTrue(Confirm("Send anyway", "direct"));
+        Assert.IsFalse(Confirm("Send anyway", "relay"));
+        Assert.IsFalse(Confirm("Cancel", "direct"));
+    }
+
     [TestMethod]
     public void UriListsOnlyAttachUniqueLocalPathsAndKeepFolderIdentity()
     {

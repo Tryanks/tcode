@@ -171,8 +171,8 @@ public sealed partial class Workspace
         async Task Confirm()
         {
             if (!Allowed()) return;
-            if (await Dialog.Show(Label("composer.force_terminate_title"), Label("composer.force_terminate_description"),
-                L("composer.force_terminate"), close: L("composer.force_terminate_cancel")) == ContentDialogResult.Primary && Allowed())
+            if (await SettingsAlert(Label("composer.force_terminate_title"), Label("composer.force_terminate_description"),
+                "composer.force_terminate", true, "composer.force_terminate_cancel") && Allowed())
                 Command("force_terminate", SessionFields(session));
         }
         var background = stop.TaskId.Length > 0;

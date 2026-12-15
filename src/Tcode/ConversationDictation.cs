@@ -155,8 +155,8 @@ public sealed partial class Workspace
 
         private async Task OfferDictationSettings()
         {
-            if (await Dialog.Show(owner.L("composer.voice_unavailable"), owner.L("composer.voice_enable_dictation"),
-                owner.L("composer.voice_open_dictation_settings"), close: owner.L("settings.cancel")) != ContentDialogResult.Primary) return;
+            if (!await owner.SettingsAlert(owner.L("composer.voice_unavailable"), owner.L("composer.voice_enable_dictation"),
+                "composer.voice_open_dictation_settings", danger: false)) return;
             try
             {
                 if (!await UriLauncher.Open(new Uri("x-apple.systempreferences:com.apple.preference.keyboard?Dictation")))
