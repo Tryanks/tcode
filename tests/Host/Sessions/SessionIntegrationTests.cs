@@ -241,7 +241,24 @@ public sealed class SessionIntegrationTests
         AddTurn(thread, 1, "Preserve me");
         AddTurn(thread, 2, "Edit me");
         await f.Host.StartAsync();
-        await f.Command("rewind_turn", thread.Id, """{"turn":1,"checkpoint_id":"c2","mode":"conversation","client_id":"c"}""");
+        var editor = new HostPeer("editor");
+        List<JsonObject> received = [], other = [];
+        HostCall Watch(HostPeer peer) => new(peer, "session_status", new JsonObject { ["session_id"] = thread.Id });
+        var first = await f.Host.OnHostAsync(() => f.Host.Subscribe(Watch(editor), received.Add));
+        var second = await f.Host.OnHostAsync(() => f.Host.Subscribe(Watch(new HostPeer("viewer")), other.Add));
+        try
+        {
+            await f.Command("rewind_turn", Data("""{"session_id":"relay","turn":1,"checkpoint_id":"c2","mode":"conversation","client_id":"c"}"""), editor);
+        }
+        finally
+        {
+            await f.Host.OnHostAsync(() => { first.Dispose(); second.Dispose(); });
+        }
+        var prefill = received.Single(e => (string?)e["type"] == "rewind_prefill")["content"];
+        Assert.AreEqual("c", (string?)prefill?["client_id"]);
+        Assert.AreEqual("Edit me", (string?)prefill?["text"]);
+        Assert.IsFalse(other.Any(e => (string?)e["type"] == "rewind_prefill"));
+        Assert.IsTrue(other.Count > 0);
         Assert.AreEqual("rewind_completed", (string?)thread.Records[^1]["event"]?["type"]);
         Assert.AreEqual("Edit me", (string?)thread.Records[^1]["event"]?["prefill"]);
         Assert.AreEqual(true, (bool?)thread.Meta["handoff_due"]);

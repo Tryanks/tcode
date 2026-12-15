@@ -67,6 +67,7 @@ public sealed partial class SessionModule
         if (checkpointId == null || args["checkpoint_id"] != null && args.Required("checkpoint_id") != checkpointId)
             throw CannotRewind();
         request["checkpoint_id"] = checkpointId;
+        request["peer_id"] = call.Peer.Id;
         Put(request, "client_id", args["client_id"]);
         Put(request, "steer", steer);
         return request;
@@ -271,7 +272,7 @@ public sealed partial class SessionModule
             host.Publish("session_status", Wire.Tag("rewind_prefill", new JsonObject
             {
                 ["session_id"] = r.Id, ["client_id"] = client, ["text"] = text, ["attachments"] = paths?.DeepClone() ?? new JsonArray()
-            }), call => call.SessionId == r.Id);
+            }), call => call.SessionId == r.Id && call.Peer.Id == (string?)request["peer_id"]);
         Signal(r);
         Wake(r);
     }

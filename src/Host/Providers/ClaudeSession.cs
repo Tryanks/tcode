@@ -350,7 +350,12 @@ internal sealed partial class ClaudeSession(SessionBinding binding, ClaudeModels
             {
                 var reason = e.Message switch
                 {
-                    "commands_queued" or "prompt_pending" => "busy", "turn_running" or "target_not_found" => e.Message, _ => "cannot_cut_here"
+                    "commands_queued" or "prompt_pending" => "busy",
+                    "turn_running" or "target_not_found" or "usage_limited" or "expired" => e.Message,
+                    "stale_target" or "unseen_later_turn" or "state_changed" => "conversation_changed",
+                    "poll_tool_result_target" or "target_splits_tool_call" or "delivered_poll_events_in_range" => "cannot_cut_here",
+                    "persist_failed" => "save_failed",
+                    _ => "other"
                 };
                 if (outcome["files"] is null) { RefuseRewind(command, reason, e.Message); return; }
                 failure = new JsonObject { ["reason"] = reason, ["detail"] = e.Message };
