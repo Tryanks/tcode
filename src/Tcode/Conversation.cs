@@ -566,12 +566,12 @@ public sealed partial class Workspace
     private Node ComposerModelControls()
     {
         if (SessionStatus == null) return Row();
+        string provider = Field(SessionStatus, "provider");
         string model = Field(SessionStatus, "requested_model");
         if (model.Length == 0) model = Field(SessionStatus, "running_model");
-        if (model.Length == 0) model = L("composer.default_model");
+        if (model.Length == 0) model = provider == "acp" ? HarnessName(SessionStatus) : L("composer.default_model");
         else
         {
-            string provider = Field(SessionStatus, "provider");
             var catalog = ModelCatalog(provider, (string?)SessionStatus["requested_profile_id"], (string?)SessionStatus["acp_agent_id"]);
             var entry = Elements(catalog).FirstOrDefault(m => Field(m, "id") == model);
             if (Field(entry, "display_name") is { Length: > 0 } label) model = label;
@@ -580,7 +580,7 @@ public sealed partial class Workspace
         if (SessionStatus["collaboration_id"] is { } team &&
             Elements(Settings?["collaborations"]).FirstOrDefault(c => Field(c, "id") == team.ToString()) is { } active &&
             OptionalValue(Field(active, "name")) is { } name) model = name;
-        var (providerIcon, brandColor) = ModelBrand(Field(SessionStatus, "provider"),
+        var (providerIcon, brandColor) = ModelBrand(provider,
             (string?)SessionStatus["requested_profile_id"], (string?)SessionStatus["acp_agent_id"]);
         var modelControl = ChatAction(providerIcon, model, () => _ = ChooseConversationModel(), chevron: true, height: Design.Compact ? 44 : 26, chip: true);
         modelPickerAnchor = modelControl;
@@ -680,7 +680,7 @@ public sealed partial class Workspace
                 !messageDrafts.TryGetValue((HostId, id), out var visible) || visible != draft ||
                 draft.Editor is not { IsMounted: true, IsComposing: false } editor) return;
             if (editor.Text != text) editor.Text = text;
-            if (focus && !Design.Compact) editor.Focus();
+            if (focus && !Design.CompactFor(window)) editor.Focus();
             editor.Select(start, end);
         });
     }

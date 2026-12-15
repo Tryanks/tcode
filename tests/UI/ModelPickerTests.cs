@@ -47,7 +47,9 @@ public sealed class ModelPickerTests
                     "providers":{"codex":{"binary_path":"/not-installed-here/codex"}},
                     "profiles":{"work":{"kind":"codex","display_name":"Work","enabled":true}},
                     "acp_agents":{"custom:local":{"id":"custom:local","name":"Local ACP","enabled":true,
-                        "launch":{"kind":"custom","command":"/not-installed-here/local","args":[]}}}
+                        "launch":{"kind":"custom","command":"/not-installed-here/local","args":[]}},
+                        "custom:rail":{"id":"custom:rail","name":"Rail agent","enabled":true,
+                        "launch":{"kind":"custom","command":"/not-installed-here/rail","args":[]}}}
                 }
                 """);
             const string models = """
@@ -127,6 +129,15 @@ public sealed class ModelPickerTests
                 app.Press(Key.Enter);
                 app.RunUntil(() => (string?)Session()?["acp_agent_id"] == "custom:local");
                 Assert.AreEqual("review", (string?)Session()?["model"]);
+                Open();
+                app.Scroll(app.FindByTestId("model-source-profile/work"), 0, 400);
+                Click("model-source-acp/custom:rail");
+                app.RunUntil(() => Has("model-option-0") && !Has("model-option-1"));
+                Assert.IsTrue(app.FindByTestId("model-source-acp/custom:rail").BoundsInWindow.Bottom <=
+                    app.FindByTestId("model-picker").BoundsInWindow.Bottom);
+                app.Press(Key.Enter);
+                app.RunUntil(() => (string?)Session()?["acp_agent_id"] == "custom:rail" && !Has("model-search"));
+                Assert.IsNotNull(app.Within("composer-model").FindByText("Rail agent"));
                 Assert.IsEmpty(workspace.Error, workspace.Error);
             }
             finally { app.Await(workspace.ShutDownForQuit()); }

@@ -117,7 +117,7 @@ public sealed partial class Workspace
                 owner.Error = string.Join("\n", returned.Errors.Select(error => L("attach.read_failed")
                     .Replace("%{name}", error.Name).Replace("%{error}", error.Error)));
             draft.Changes.Value++;
-            if (id == SessionId && host == HostId && !Design.Compact && draft.Editor is { IsMounted: true } editor)
+            if (id == SessionId && host == HostId && !Design.CompactFor(window) && draft.Editor is { IsMounted: true } editor)
                 editor.Focus();
         });
     }

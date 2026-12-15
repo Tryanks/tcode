@@ -10,7 +10,6 @@ namespace Tcode;
 public sealed partial class Workspace
 {
     private Node? modelPickerAnchor;
-    // Provider/status events rebuild their composer chip while an open menu still owns images and focus.
     private Fuju.Scope? conversationScope;
 
     private Task ChooseConversationModel(string initialSearch = "")
@@ -100,9 +99,9 @@ public sealed partial class Workspace
             selectedGroup.Value = source.Key;
             if (!compact) input.Focus();
         }
+        float side = compact ? 44 : 32;
         Node Rail()
         {
-            float side = compact ? 44 : 32;
             var rail = Column().Gap(2).Padding(4, 6).Width(side + 10).AlignItems(Align.Center);
             foreach (var source in Sources())
             {
@@ -116,7 +115,7 @@ public sealed partial class Workspace
                 if (active) item.Background(Design.Active);
                 rail.Add(item);
             }
-            return ScrollView(rail).Width(side + 12).AccessibleName(L("composer.model_sources"));
+            return rail;
         }
         Node RowFor(ConversationModel model, int index, bool favorites)
         {
@@ -209,7 +208,8 @@ public sealed partial class Workspace
             selected.Value = next;
             options?.ScrollToIndex(next, ScrollAlignment.Nearest);
         });
-        var content = Row(Dynamic(Rail), Stack().Width(1).Background(Design.Border),
+        var sourceList = ScrollView(Dynamic(Rail)).Width(side + 12).AccessibleName(L("composer.model_sources"));
+        var content = Row(sourceList, Stack().Width(1).Background(Design.Border),
                  Column(input, Stack().Height(1).Background(Design.Border), Dynamic(Choices).Grow()).AlignItems(Align.Stretch).MinWidth(0).Grow())
             .AlignItems(Align.Stretch);
         Node card = compact

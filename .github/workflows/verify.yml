@@ -125,7 +125,7 @@ jobs:
           TCODE_CHROMIUM: /usr/bin/google-chrome
       - name: Check narrow touch navigation
         if: runner.os == 'Linux'
-        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~CompactAgentNavigationTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~CompactSwipe|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~ComposerActionTests|FullyQualifiedName~CompactAgentNavigationTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~CompactSwipe|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
       - name: Exercise container upgrades, pairing and a separate Traverse instance
         if: runner.os == 'Linux'
         run: |
