@@ -10,37 +10,13 @@ public sealed partial class Workspace
     private Node AutoSettleDaysRow()
     {
         const string key = "settings.auto_settle.days";
-        double saved = (double?)ReadSetting("auto_settle_after_days") ?? 3;
-        var field = TextField(saved.ToString("G", System.Globalization.CultureInfo.CurrentCulture)).AccessibleName(L(key))
-            .ClearButton(false).Background(Color.Transparent).Border(0, Color.Transparent).Padding(10, 0).FontSize(14).Grow();
-        void Update(double value)
-        {
-            field.Text = value.ToString("G", System.Globalization.CultureInfo.CurrentCulture);
-            if (value == saved) return;
-            saved = value;
-            PatchSetting("auto_settle_after_days", value);
-        }
-        double Parsed() => double.TryParse(field.Text, out double value) && double.IsFinite(value) ? value : saved;
-        void Commit()
-        {
-            double value = Parsed();
-            Update(value is >= 1 and <= 90 ? value : saved);
-        }
-        void Step(int increment) => Update(Math.Clamp(Parsed() + increment, 1, 90));
-        field.OnKeyDown(e =>
-        {
-            if (e.Key == Key.Enter) Commit();
-            else if (e.Key.Named == NamedKey.ArrowUp) Step(1);
-            else if (e.Key.Named == NamedKey.ArrowDown) Step(-1);
-            else return;
-            e.Handled = true;
-        });
-        field.OnFocusChanged(focused => { if (!focused) Commit(); });
-        var arrows = Column(Design.IconButton("chevron-up", L(key) + " +", () => Step(1), 11, 14),
-            Design.IconButton("chevron-down", L(key) + " −", () => Step(-1), 11, 14)).Justify(Justify.Center).Width(16);
-        var box = Row(field, arrows).Width(96).Height(Design.Compact ? 44 : 32).AlignItems(Align.Stretch)
-            .Border(1, Design.Input).Background(Design.Canvas).CornerRadius(8).Clip();
-        return SettingRow(key, box);
+        var box = FluentUI.NumberBox(() => (double?)ReadSetting("auto_settle_after_days") ?? 3,
+            days =>
+            {
+                if (double.IsFinite(days)) PatchSetting("auto_settle_after_days", days);
+            }, minimum: 1, maximum: 90);
+        box.Field.AccessibleName(L(key)).TestId("settle-days");
+        return SettingRow(key, box.Width(144));
     }
 
     private Node ProjectThreadRules() => DataSettings(() =>

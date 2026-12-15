@@ -208,7 +208,7 @@ public sealed partial class Workspace
             SettingToggle("settings.auto_settle.title", () => ReadSetting("auto_settle_after_days") != null,
                 on => PatchSetting("auto_settle_after_days", on ? 3 : null), includeLabel: true,
                 reset: Show(() => (double?)ReadSetting("auto_settle_after_days") != 3, () =>
-                    Design.IconButton("undo", L("settings.reset_item"), () => PatchSetting("auto_settle_after_days", 3), 12, 16))),
+                    Design.IconButton("undo", L("settings.reset_item"), () => PatchSetting("auto_settle_after_days", 3), 12, 16).TestId("reset-settle-days"))),
             Show(() => ReadSetting("auto_settle_after_days") != null, AutoSettleDaysRow),
             SettingSwitch("settings.auto_settle.on_merge", "auto_settle_on_merge", "auto_settle_on_merge"), ProjectThreadRules()),
         SettingGroup("settings.panels_section",

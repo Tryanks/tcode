@@ -171,7 +171,8 @@ public sealed partial class Workspace
         var section = Design.Compact && SettingsNested != null ? SettingsNested() : SettingsSection switch
         {
             "settings.general" => DeviceSettings(),
-            "settings.threads" => ThreadSettings(),
+            "settings.threads" => Show(() => { _ = SettingsRevision; return Settings != null; },
+                ThreadSettings, () => SettingsBodyText(L("composer.loading"))),
             "settings.projects_section" => ProjectSettings(),
             "settings.providers" => ProviderSettings(),
             "control.title" => ControlSettings(),

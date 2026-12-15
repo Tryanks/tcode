@@ -31,7 +31,14 @@ public sealed class ThreadSettingsIntegrationTests
                 app.RunUntil(() => app.FindAllContainingText("Threads").Any(n => n.Content == "Threads"));
                 Click("Threads");
                 app.RunUntil(() => app.FindAllContainingText("Auto-settle inactive threads").Count != 0);
-                Assert.AreEqual("4.5", ((TextEditorNode)app.FindByLabel("Days before auto-settle")).Text);
+                var field = (TextEditorNode)app.FindByLabel("Days before auto-settle");
+                Assert.AreEqual("4.5", field.Text);
+                app.Click("reset-settle-days");
+                app.RunUntil(() => field.Text == "3");
+                Assert.AreSame(field, app.FindByLabel("Days before auto-settle"));
+                app.Fill(field, "2.75");
+                app.Press(Key.Enter);
+                app.RunUntil(() => field.Text == "2.75" && app.TryFind(n => n.TestIdentifier == "reset-settle-days") != null);
                 Click("Auto-settle inactive threads");
                 app.RunUntil(() => app.FindAllContainingText("Days before auto-settle").Count == 0);
                 Click("Auto-settle inactive threads");
