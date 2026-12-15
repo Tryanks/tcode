@@ -146,3 +146,14 @@ These captures replay the resulting turn and tool events in isolated Fuju worksp
 | --- | --- |
 | [![Native tool on desktop](additional/open-code-visualize.png)](additional/open-code-visualize.png) | [![Wrapped tool on desktop](additional/acp-visualize.png)](additional/acp-visualize.png) |
 | [![Native tool in a narrow window](additional/open-code-visualize-narrow.png)](additional/open-code-visualize-narrow.png) | [![Wrapped tool in a narrow window](additional/acp-visualize-narrow.png)](additional/acp-visualize-narrow.png) |
+
+## Visualize through Grok and Codex
+
+On Debian 13, Grok 1.0.112 used `use_tool` with nested `tool_input`. Codex 0.172.0-alpha.2 used its named MCP tool. The agents received scripted responses from a local model service and invoked the app's Visualize server. Each returned a successful receipt for Transit. Grok kept the title and HTML from the first update through completion.
+
+The views replay the agents' turn, item and text events with a sample project and adjusted timestamps. Each shows the same three stops once. Copy HTML matched the source in each session. A separate regression test replays the older wrapped arguments alongside the server's fallback card.
+
+| Grok | Codex |
+| --- | --- |
+| [![Grok and the route on desktop](additional/grok-visualize.png)](additional/grok-visualize.png) | [![Codex and the route on desktop](additional/codex-visualize.png)](additional/codex-visualize.png) |
+| [![Grok in a narrow window](additional/grok-visualize-narrow.png)](additional/grok-visualize-narrow.png) | [![Codex in a narrow window](additional/codex-visualize-narrow.png)](additional/codex-visualize-narrow.png) |

@@ -69,6 +69,23 @@ public sealed class SessionEntry(string id, int turn, int row, long? startedAt, 
     public string Kind => Payload["kind"] is JsonValue value && value.TryGetValue<string>(out var kind)
         ? kind : (string?)data["type"] ?? "";
 
+    internal static string McpToolName(string wire)
+    {
+        var separator = wire.IndexOf("__", StringComparison.Ordinal);
+        if (separator <= 0 || separator + 2 == wire.Length || wire.StartsWith("mcp__", StringComparison.Ordinal) || wire.Contains('/'))
+            return wire;
+        return wire[..separator] + "/" + wire[(separator + 2)..];
+    }
+
+    internal static JsonObject? McpArguments(string? name, JsonNode? value)
+    {
+        if (value is not JsonObject wrapper || wrapper["tool_input"] is not JsonObject arguments ||
+            wrapper["tool_name"] is not JsonValue field || !field.TryGetValue<string>(out var wire)) return null;
+        wire = wire.Trim();
+        if (!wire.Contains("__", StringComparison.Ordinal) && !wire.Contains('/')) return null;
+        return name == McpToolName(wire) || name == "mcp__" + wire ? arguments : null;
+    }
+
     internal static string TextField(string kind) => kind switch
     {
         "command_execution" => "output",
@@ -553,6 +570,12 @@ public sealed class SessionTimeline
     private SessionEntry Merge(string id, int row, long? ts, JsonObject data, string kind, bool complete)
     {
         SessionEntry? entry = Last(id);
+        if (kind == "tool_call" && data["content"] is JsonObject item &&
+            SessionEntry.McpArguments(item["name"]?.ToString(), item["input"]) is { } arguments)
+        {
+            data = (JsonObject)data.DeepClone();
+            data["content"]!["input"] = arguments.DeepClone();
+        }
         if (kind == "tool_call" && data["from_visualize"] is null && data["content"] is JsonObject content &&
             content["status"]?.ToString() is "completed" or "in_progress" && VisualInput(content) is { } input &&
             FindVisual(input, fromGateway: true) is { } fallback &&

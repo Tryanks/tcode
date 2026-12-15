@@ -106,12 +106,13 @@ internal partial class AcpSession
         var call = data.Object("toolCall") ?? new();
         var title = call.Text("title") ?? "";
         var changes = FileChanges(call);
+        var name = ToolName(call);
         var kind = call.Text("kind") switch
         {
             "execute" => new JsonObject { ["kind"] = "exec_command", ["command"] = CommandText(call), ["cwd"] = null },
             _ when changes.Count > 0 => new JsonObject { ["kind"] = "file_change", ["changes"] = changes },
             "read" or "search" or "fetch" => new JsonObject { ["kind"] = "file_read", ["detail"] = title },
-            _ => ToolApproval(ToolName(call), call["rawInput"], title)
+            _ => ToolApproval(name, SessionEntry.McpArguments(name, call["rawInput"]) ?? call["rawInput"], title)
         };
         var options = data.Rows("options").Where(choice => choice.Text("optionId") is not null).Select(choice =>
             ApprovalChoice(choice.Required("optionId"), choice.Text("name") ?? choice.Required("optionId"), choice.Text("kind") switch
@@ -268,17 +269,9 @@ internal partial class AcpSession
     {
         var input = tool.Object("rawInput");
         var name = tool.Object("_meta").Object("x.ai/tool").Text("name");
-        if (name == "use_tool") return ToolLabel(input.Trimmed("tool_name") ?? name);
+        if (name == "use_tool") return SessionEntry.McpToolName(input.Trimmed("tool_name") ?? name);
         if (input.Text("providerIdentifier") is { } server && input.Text("toolName") is { } action) return $"{server}/{action}";
         return name ?? input.Text("_toolName") ?? tool.Text("title") ?? tool.Text("kind") ?? "tool";
-    }
-
-    internal static string ToolLabel(string wire)
-    {
-        var separator = wire.IndexOf("__", StringComparison.Ordinal);
-        if (separator <= 0 || separator + 2 == wire.Length || wire.StartsWith("mcp__", StringComparison.Ordinal) || wire.Contains('/'))
-            return wire;
-        return wire[..separator] + "/" + wire[(separator + 2)..];
     }
 
     protected virtual void Written(string file, string? before, string after)
@@ -353,7 +346,8 @@ internal partial class AcpSession
         var input = tool.Object("rawInput");
         var arguments = input.Text("providerIdentifier") is not null && input.Text("toolName") is not null ?
             input?["args"] : tool["rawInput"];
-        var item = ToolItem(ToolName(tool), arguments, output.Count > 0 ? output : null, status);
+        var name = ToolName(tool);
+        var item = ToolItem(name, SessionEntry.McpArguments(name, arguments) ?? arguments, output.Count > 0 ? output : null, status);
         var changes = FileChanges(tool);
         if (tool.Text("kind") == "execute") item = CommandItem(CommandText(tool), item.Text("output") ?? "", status, exit);
         else if (tool.Text("kind") == "think") item = TextItem(item.Text("output") ?? tool.Text("title") ?? "", true);
