@@ -59,7 +59,7 @@ public sealed partial class Workspace
         bool running = roster.Any(member => !member.Settled && member.Running);
         if (running || roster.Any(member => member.Awaiting))
             content.Add(Spacer().Width(6).Height(6).CornerRadius(3).Background(running ? Design.Blue : Design.Warning));
-        return ActivityToolButton(content, label, "agents", "agents.title", OriginalAgentsPanel);
+        return ActivityToolButton(content, label, "agents", "agents.title", _ => OriginalAgentsPanel());
     }
 
     private Node? PullRequestActivityShortcut()
@@ -92,17 +92,18 @@ public sealed partial class Workspace
         if (ToolItems(Common.Activity?[SessionId]?["wakes"]?["pull_requests"])
             .Any(key => links.Any(link => JsonNode.DeepEquals(key, link["key"]))))
             parts.Add(Design.Icon("eye", 12).Foreground(Design.Muted));
-        return ActivityToolButton(parts, summary, "pull_requests", "pull_requests.title", () => PullRequestsView());
+        return ActivityToolButton(parts, summary, "pull_requests", "pull_requests.title",
+            close => PullRequestsView(dismissSheet: close));
     }
 
-    private Node ActivityToolButton(Node content, string label, string mode, string titleKey, Func<Node> panel)
+    private Node ActivityToolButton(Node content, string label, string mode, string titleKey, Func<Action, Node> panel)
     {
         string id = "activity-" + mode.Replace('_', '-');
         var button = ActivityShortcut(content, label, id).Focusable();
         return button.Clickable(() =>
         {
             if (Design.Compact)
-                OpenConversationPopover(button, L(titleKey), id + "-sheet", _ => panel());
+                OpenConversationPopover(button, L(titleKey), id + "-sheet", panel);
             else
                 OpenTool(mode);
         });

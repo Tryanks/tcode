@@ -6,7 +6,7 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node CompactPullRequestRow(JsonNode link, JsonNode key)
+    private Node CompactPullRequestRow(JsonNode link, JsonNode key, Action? dismissSheet)
     {
         var snapshot = link["snapshot"];
         string title = ToolString(snapshot, "title");
@@ -38,10 +38,17 @@ public sealed partial class Workspace
             .MenuFlyout(actions);
         return Row(Design.Icon(glyph, 16).Foreground(tone), Column(heading, details).AlignItems(Align.Stretch).Gap(2).MinWidth(0).Grow(), menu)
             .AlignItems(Align.Start).Gap(12).Padding(16, 8).MinHeight(56).Hover(s => s.Background(Design.Hover))
-            .Clickable(() => _ = ReadPullRequest(key)).AccessibleName(title).ContextMenu(actions);
+            .Clickable(() =>
+            {
+                if (dismissSheet != null)
+                {
+                    dismissSheet();
+                    OpenTool("pull_requests");
+                }
+                _ = ReadPullRequest(key);
+            }).AccessibleName(title).ContextMenu(actions);
     }
 
-    // Preserve the change totals while truncating branches, then admit the optional author only if the line fits.
     private sealed class CompactPrMetadata : Layout
     {
         internal CompactPrMetadata(Node source, Node author, Node branches, Node totals)

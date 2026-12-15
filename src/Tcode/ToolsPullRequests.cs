@@ -43,12 +43,12 @@ public sealed partial class Workspace
         PullRequestVersion++;
     }
 
-    private Node PullRequestsView(bool webCover = false) => Dynamic(() =>
+    private Node PullRequestsView(bool webCover = false, Action? dismissSheet = null) => Dynamic(() =>
     {
         _ = Revision;
         _ = PullRequestVersion;
         var links = ToolItems(SessionMeta?["pull_requests"]).Where(link => ToolString(link, "source") != "dismissed").ToList();
-        if (selectedPrKey is JsonNode detail) return PrDetails(detail);
+        if (dismissSheet == null && selectedPrKey is JsonNode detail) return PrDetails(detail);
         var linkButton = ViewOnly ? null : Row(Design.Icon("plus", 14), Text(L("pull_requests.link_menu")).FontSize(14))
             .Gap(5).Padding(10, 2).Border(1, Design.Border).CornerRadius(7).AlignItems(Align.Center)
             .Clickable(() => _ = PromptPullRequest()).AccessibleName(L("pull_requests.link_menu"));
@@ -66,7 +66,6 @@ public sealed partial class Workspace
         if (links.Count == 0)
         {
             var empty = Column().Grow().AlignItems(Align.Stretch);
-            // The empty PR list keeps its eight-pixel top and bottom padding above the placeholder.
             if (webCover) empty.Add(Spacer().Height(16));
             empty.Add(ToolEmpty("git-pull-request", "pull_requests.empty_title", "pull_requests.empty_desc", linkButton, webCover));
             empty.Add(Inspector());
@@ -79,7 +78,7 @@ public sealed partial class Workspace
             if (link["key"] is not JsonNode key) continue;
             if (compact)
             {
-                list.Add(CompactPullRequestRow(link, key));
+                list.Add(CompactPullRequestRow(link, key, dismissSheet));
                 continue;
             }
             var snapshot = link["snapshot"];

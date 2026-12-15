@@ -151,6 +151,15 @@ public sealed class ToolDockTests
                         app.Press(Key.Escape);
                         app.RunUntil(() => !Visible(shortcut + "-sheet") && Visible(shortcut));
                     }
+                    Click("activity-pull-requests");
+                    app.RunUntil(() => Visible("activity-pull-requests-sheet"));
+                    app.Click(app.Within("activity-pull-requests-sheet").FindByText("#17"));
+                    app.RunUntil(() => !Visible("activity-pull-requests-sheet") && workspace.IsToolOpen("pull_requests")
+                        && app.FindAllContainingText("#17").Any(node => node.BoundsInWindow.Y < 52));
+                    Assert.IsTrue(workspace.Back());
+                    app.RunUntil(() => app.FindAllContainingText("Link pull request…").Any());
+                    Assert.IsTrue(workspace.Back());
+                    app.RunUntil(() => workspace.Page == "chat" && Visible("activity-pull-requests"));
                 }
             }
             finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
