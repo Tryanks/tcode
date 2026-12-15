@@ -3,6 +3,7 @@
     <IrohPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</IrohPlatform>
     <IrohMobileDirectory>$(MSBuildProjectDirectory)/obj/iroh-1.2.0/$(IrohPlatform)</IrohMobileDirectory>
     <IrohAndroidArtifact>computer/iroh/iroh-android/1.2.0/iroh-android-1.2.0.aar</IrohAndroidArtifact>
+    <MSBuildWarningsNotAsErrors Condition="'$(IrohPlatform)' == 'android'">$(MSBuildWarningsNotAsErrors);MSB3923</MSBuildWarningsNotAsErrors>
     <IrohMobileArchive Condition="'$(IrohPlatform)' == 'android'">https://repo.maven.apache.org/maven2/$(IrohAndroidArtifact)</IrohMobileArchive>
     <IrohMobileHash Condition="'$(IrohPlatform)' == 'android'">2fa89f12369eca9c3d73be318ef70e36444610e6836c6a92caa115af866c2ce6</IrohMobileHash>
     <IrohMobileArchive Condition="'$(IrohPlatform)' == 'ios'">https://github.com/n0-computer/iroh-ffi/releases/download/v1.2.0/IrohLib.xcframework.zip</IrohMobileArchive>
@@ -23,7 +24,7 @@
           Inputs="$(MSBuildThisFileFullPath)" Outputs="$(IrohMobileDirectory)/installed">
     <DownloadFile Condition="'$(IrohPlatform)' == 'android'" ContinueOnError="WarnAndContinue"
                   SourceUrl="https://maven-central.storage-download.googleapis.com/maven2/$(IrohAndroidArtifact)"
-                  DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="1">
+                  DestinationFolder="$(IrohMobileDirectory)" DestinationFileName="iroh.zip" Retries="0">
       <Output TaskParameter="DownloadedFile" PropertyName="IrohAndroidDownload" />
     </DownloadFile>
     <DownloadFile Condition="'$(IrohAndroidDownload)' == ''" SourceUrl="$(IrohMobileArchive)"
