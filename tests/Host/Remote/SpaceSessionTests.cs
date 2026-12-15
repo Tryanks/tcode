@@ -73,7 +73,7 @@ public sealed class SpaceSessionTests
         if (phone != null) await phone.DisposeAsync();
         if (host != null) await host.DisposeAsync();
         timeout.Dispose();
-        root.Delete(true);
+        TemporaryCheckout.Delete(root);
     }
 
     private int next;

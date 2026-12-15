@@ -65,8 +65,20 @@ internal sealed class TemporaryCheckout : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Host.DisposeAsync();
+        Delete(Home);
+    }
+
+    internal static void Delete(DirectoryInfo root)
+    {
         if (OperatingSystem.IsWindows())
-            foreach (var file in Home.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes &= ~FileAttributes.ReadOnly;
-        Home.Delete(recursive: true);
+        {
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
+            };
+            foreach (var file in root.EnumerateFiles("*", options))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+        }
+        root.Delete(recursive: true);
     }
 }
