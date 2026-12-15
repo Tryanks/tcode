@@ -13,6 +13,7 @@ internal sealed partial class Connection : IAsyncDisposable
     private Task? pump;
     private long nextRequest;
     private string machine = "local";
+    internal Action? MachinesChanged { get; init; }
     internal Connection(Delivery? deferred = null)
     {
         ownsDelivery = deferred == null;
@@ -166,6 +167,10 @@ internal sealed partial class Connection : IAsyncDisposable
                 }
                 if (kind == "event")
                 {
+#if !TCODE_BROWSER
+                    if (remote != null && (string?)content["event"]?["type"] == "scope_snapshot")
+                        devices?.ObserveScope(remote, content["event"]?["content"]?["scope"]);
+#endif
                     onEvent(content);
                     if (content["request_id"] is { } request &&
                         subscriptions.ContainsKey((long)request) && pending.TryRemove((long)request, out var subscription))

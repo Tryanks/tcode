@@ -115,14 +115,17 @@ internal sealed class RemoteDirectory(string root)
         }
     }
 
-    internal void Update(Action<JsonArray> update)
+    internal void Update(Action<JsonArray> update) => UpdateIfChanged(hosts => { update(hosts); return true; });
+
+    internal bool UpdateIfChanged(Func<JsonArray, bool> update)
     {
         lock (Gate)
         {
             using var lease = Acquire("hosts.lock");
             var hosts = Hosts();
-            update(hosts);
+            if (!update(hosts)) return false;
             Save("hosts.json", hosts);
+            return true;
         }
     }
 
@@ -157,6 +160,7 @@ internal sealed class RemoteDirectory(string root)
             var id = machine.String("id").ToLowerInvariant();
             if (id == local || !ValidId(id)) continue;
             var host = Find(hosts, id);
+            if (host?["space_id"] != null) continue;
             if ((bool?)machine["member"] != true)
             {
                 if (host != null && (string?)host["group_id"] == groupId) RemoveGroup(host);

@@ -51,7 +51,7 @@ public sealed class PreferencesModule : IHostModule, IAsyncDisposable
         }
         var content = new JsonObject { ["scope"] = scope, ["host_unix_ms"] = Wire.Now };
         if (peer.ViewOnly) content["view_only"] = true;
-        if (peer.Full && !peer.IsLocal) content["home"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!peer.IsLocal) content["home"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Wire.Tag("scope_snapshot", content);
     }
 

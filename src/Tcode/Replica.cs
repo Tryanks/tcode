@@ -101,7 +101,7 @@ internal sealed class Replica
                     HostingFailedPort = null;
                 }
                 Scope = scope;
-                HostHome = (string?)scope?["type"] == "full" ? (string?)data?["home"] : null;
+                HostHome = (string?)data?["home"];
                 HostClockOffsetMs = (long?)data?["host_unix_ms"] is { } clock
                     ? clock - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
                 ViewOnly = (bool?)data?["view_only"] ?? false;

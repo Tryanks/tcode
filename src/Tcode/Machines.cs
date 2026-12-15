@@ -263,6 +263,7 @@ public sealed partial class Machines : Component
             () => Group.Length > 0)
         {
             HostLabel = () => HostName(id),
+            ReloadMachines = () => _ = ReadMachines(),
             DeviceHost = () => workspaces.GetValueOrDefault(""),
             ProjectPickerHosts = () => (Group.Length > 0 ? members : open).Where(workspaces.ContainsKey)
                 .Select(key => workspaces[key]).ToArray(),

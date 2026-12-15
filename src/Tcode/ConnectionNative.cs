@@ -39,6 +39,7 @@ internal sealed partial class Connection
             await MobileDiscovery.RequestLocalNetwork().WaitAsync(cancel);
 #endif
             devices = Client();
+            devices.HostsChanged += MachinesChanged;
             try
             {
                 using var network = AcquireDiscovery();

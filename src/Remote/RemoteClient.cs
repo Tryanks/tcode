@@ -19,6 +19,31 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
     public event Action? HostsChanged;
     public JsonArray List() => directory.Hosts();
 
+    public void ObserveScope(RemoteConnection connection, JsonNode? scope)
+    {
+        if (!live.TryGetValue(connection, out var id)) return;
+        var kind = (string?)scope?["type"];
+        if (kind is not ("full" or "space")) return;
+        var space = kind == "space" ? (string?)scope?["content"]?["space_id"] : null;
+        var title = kind == "space" ? (string?)scope?["content"]?["space_name"] : null;
+        if (kind == "space" && (!ValidText(space, 64) || !ValidText(title))) return;
+        if (directory.UpdateIfChanged(hosts =>
+        {
+            if (RemoteDirectory.Find(hosts, id) is not { } host) return false;
+            if (space == null)
+            {
+                var hadId = host.Remove("space_id");
+                return host.Remove("space_name") || hadId;
+            }
+            if ((string?)host["space_id"] == space && (string?)host["space_name"] == title &&
+                host["group_id"] == null && host["label"] == null) return false;
+            RemoteDirectory.ApplyRoster(hosts, id, null, null);
+            host["space_id"] = space;
+            host["space_name"] = title;
+            return true;
+        })) HostsChanged?.Invoke();
+    }
+
     public void Forget(string hostId)
     {
         directory.Update(hosts =>

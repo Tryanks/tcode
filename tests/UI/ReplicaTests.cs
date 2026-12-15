@@ -76,6 +76,10 @@ public sealed class ReplicaTests
         replica.Accept(Scope("space"));
         Assert.IsNull(replica.HostHome);
         Assert.AreEqual(0L, replica.HostClockOffsetMs);
+        var shared = Scope("space");
+        shared["event"]!["content"]!["home"] = @"D:\Users\Editor";
+        replica.Accept(shared);
+        Assert.AreEqual(@"D:\Users\Editor", replica.HostHome);
         Assert.IsFalse(replica.Accept(JsonNode.Parse("""
             {"topic":{"type":"providers"},"event":{"type":"providers_replaced","content":{"profiles":["private"]}}}
             """)!));

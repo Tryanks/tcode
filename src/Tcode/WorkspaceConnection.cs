@@ -14,6 +14,7 @@ public sealed partial class Workspace
     private int failures;
     private long connectedAt;
     private bool reconnectScheduled;
+    internal Action? ReloadMachines { get; init; }
 
     private bool parked;
     private bool Current(Connection current) => !parked && connection == current && !Unmounted.IsCancellationRequested;
@@ -24,6 +25,10 @@ public sealed partial class Workspace
         var old = connection;
         var current = new Connection(delivery)
         {
+            MachinesChanged = () => window.Post(() =>
+            {
+                if (!Unmounted.IsCancellationRequested) ReloadMachines?.Invoke();
+            }),
             RouteChanged = (source, route) => window.Post(() =>
             {
                 if (Current(source)) ActiveRoute = route;
