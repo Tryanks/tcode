@@ -21,12 +21,7 @@ public sealed class BrowserTests
         await app.Start(native: false);
         string credential = guest ? await app.Command("server", "pair", "--browser") : password;
         using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new()
-        {
-            Args = ["--ignore-certificate-errors-spki-list=" + app.PublicKey, "--enable-unsafe-swiftshader"],
-            ExecutablePath = Environment.GetEnvironmentVariable("TCODE_CHROMIUM"),
-            Headless = true
-        });
+        await using var browser = await OpenChromium(playwright, app);
         await using var context = await browser.NewContextAsync(new()
         {
             ViewportSize = new() { Width = 1200, Height = 800 }, Locale = "en-US"
@@ -49,6 +44,36 @@ public sealed class BrowserTests
                 if (frame.Text?.Contains("\"index_snapshot\"", StringComparison.Ordinal) == true) sessions.Release();
             };
         };
+        await SignIn(app, page, credential, guest);
+        Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
+        var cookie = (await context.CookiesAsync()).Single();
+        Assert.IsTrue(cookie.HttpOnly && cookie.Secure && cookie.SameSite == SameSiteAttribute.Strict);
+        if (!guest) await RefreshReview(page);
+        await page.SetViewportSizeAsync(390, 844);
+        await page.ReloadAsync(new() { WaitUntil = WaitUntilState.NetworkIdle });
+        Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
+        Assert.AreEqual(app.Origin.ToString(), page.Url);
+        Assert.IsEmpty(errors);
+    }
+
+    private static Task<IBrowser> OpenChromium(IPlaywright playwright, Package app) =>
+        playwright.Chromium.LaunchAsync(new()
+        {
+            Args = ["--ignore-certificate-errors-spki-list=" + app.PublicKey, "--enable-unsafe-swiftshader"],
+            ExecutablePath = Environment.GetEnvironmentVariable("TCODE_CHROMIUM"),
+            Headless = true
+        });
+
+    private static async Task SignIn(Package app, IPage page, string credential, bool guest)
+    {
+        var role = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.WebSocket += (_, socket) => socket.FrameReceived += (_, frame) =>
+        {
+            if (role.Task.IsCompleted || frame.Text is not { } text || !text.Contains("\"scope_snapshot\"", StringComparison.Ordinal)) return;
+            using var packet = JsonDocument.Parse(text);
+            var scope = packet.RootElement.GetProperty("content").GetProperty("event").GetProperty("content");
+            role.TrySetResult(scope.TryGetProperty("view_only", out var viewer) && viewer.GetBoolean());
+        };
         var ready = page.WaitForResponseAsync(app.Origin + "auth/state");
         await page.GotoAsync(app.Origin.ToString(), new() { WaitUntil = WaitUntilState.NetworkIdle });
         Assert.IsTrue((await ready).Ok);
@@ -60,17 +85,97 @@ public sealed class BrowserTests
         await page.Keyboard.PressAsync("Enter");
         var signedIn = await login;
         Assert.IsTrue(signedIn.Ok);
-        var state = await signedIn.JsonAsync();
-        Assert.AreEqual(guest, state!.Value.GetProperty("view_only").GetBoolean());
-        Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
-        var cookie = (await context.CookiesAsync()).Single();
-        Assert.IsTrue(cookie.HttpOnly && cookie.Secure && cookie.SameSite == SameSiteAttribute.Strict);
-        if (!guest) await RefreshReview(page);
-        await page.SetViewportSizeAsync(390, 844);
-        await page.ReloadAsync(new() { WaitUntil = WaitUntilState.NetworkIdle });
-        Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
-        Assert.AreEqual(app.Origin.ToString(), page.Url);
-        Assert.IsEmpty(errors);
+        Assert.AreEqual(guest, await role.Task.WaitAsync(TimeSpan.FromSeconds(30), app.Token));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TwoTabsKeepSeparateOfflineEditsAcrossHostRestart(bool closeTabs)
+    {
+        await using var app = new Package();
+        string folder = Directory.CreateDirectory(Path.Combine(app.Profile("server"), "notes")).FullName;
+        File.WriteAllText(Path.Combine(app.Profile("server"), "sessions.json"), JsonSerializer.Serialize(new
+        {
+            projects = new[] { new { id = "notes", name = "Notes", root = folder, created_at = 100 } },
+            sessions = new[] { "Alpha", "Bravo" }.Select(title => new
+            {
+                id = title, title, provider = "codex", cwd = folder, project_id = "notes", created_at = 101, updated_at = 102
+            })
+        }));
+        string password = Guid.NewGuid().ToString("N");
+        var setup = await app.Run("server", password, "set-password", "--password-stdin");
+        Assert.AreEqual(0, setup.Code, setup.Error);
+        await app.Start(native: false);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await OpenChromium(playwright, app);
+        await using var context = await browser.NewContextAsync(new()
+        {
+            ViewportSize = new() { Width = 1200, Height = 844 }, Locale = "en-US"
+        });
+        var edits = new ConcurrentDictionary<string, string>();
+        async Task<IPage> OpenTab(bool login = false)
+        {
+            var page = await context.NewPageAsync();
+            page.WebSocket += (_, socket) => socket.FrameSent += (_, frame) =>
+            {
+                if (frame.Text is not { } line || !line.Contains("\"rename_session\"", StringComparison.Ordinal)) return;
+                using var packet = JsonDocument.Parse(line);
+                var message = packet.RootElement;
+                var command = message.GetProperty("payload").GetProperty("content");
+                string key = message.GetProperty("key").GetString()!;
+                edits[key] = command.GetProperty("content").GetProperty("title").GetString()!;
+            };
+            if (login) await SignIn(app, page, password, guest: false);
+            else await page.GotoAsync(app.Origin.ToString(), new() { WaitUntil = WaitUntilState.NetworkIdle });
+            return page;
+        }
+
+        var one = await OpenTab(login: true);
+        await Thread(one, "Alpha").WaitForAsync();
+        var two = await OpenTab();
+        await Thread(two, "Bravo").WaitForAsync();
+        await app.Stop();
+        await RenameOffline(one, "Alpha");
+        await RenameOffline(two, "Bravo");
+        if (closeTabs)
+        {
+            await one.CloseAsync();
+            await two.CloseAsync();
+        }
+        await app.Start(native: false);
+        if (closeTabs)
+        {
+            one = await OpenTab();
+            two = await OpenTab();
+        }
+        foreach (var page in new[] { one, two })
+        {
+            await page.BringToFrontAsync();
+            await Thread(page, "Offline Alpha").WaitForAsync();
+            await Thread(page, "Offline Bravo").WaitForAsync();
+        }
+        await one.ReloadAsync(new() { WaitUntil = WaitUntilState.NetworkIdle });
+        await Thread(one, "Offline Alpha").WaitForAsync();
+        await Thread(one, "Offline Bravo").WaitForAsync();
+        CollectionAssert.AreEquivalent(new[] { "Offline Alpha", "Offline Bravo" }, edits.Values.ToArray());
+    }
+
+    private static ILocator Thread(IPage page, string title) =>
+        page.GetByRole(AriaRole.Button, new() { Name = "Thread " + title, Exact = true });
+
+    private static async Task RenameOffline(IPage page, string name)
+    {
+        await page.BringToFrontAsync();
+        await page.GetByText("Reconnecting", new() { Exact = true }).First.WaitForAsync(new() { State = WaitForSelectorState.Attached });
+        await Thread(page, name).ClickAsync(new() { Button = MouseButton.Right, Force = true });
+        await page.GetByRole(AriaRole.Menuitem, new() { Name = "Rename thread", Exact = true }).ClickAsync(new() { Force = true });
+        var input = page.GetByTestId("thread-rename-input");
+        await input.WaitForAsync();
+        await page.Keyboard.PressAsync("Control+a");
+        await page.Keyboard.TypeAsync("Offline " + name);
+        await page.Keyboard.PressAsync("Enter");
+        await input.WaitForAsync(new() { State = WaitForSelectorState.Detached });
     }
 
     private static void SeedReview(string profile)

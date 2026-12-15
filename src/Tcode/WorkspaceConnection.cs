@@ -40,7 +40,7 @@ public sealed partial class Workspace
         ownedConnection = current;
         Online = false;
         ClearRuntimeCards();
-        Error = "";
+        Error = OperatingSystem.IsBrowser() && old != null ? L("remote.state.reconnecting") : "";
         reconnectScheduled = false;
         connectedAt = 0;
         bool restore = old != null && Scope != null;
@@ -106,7 +106,11 @@ public sealed partial class Workspace
         if (!Current(current)) return;
         Online = false;
         ClearRuntimeCards();
-        if (HostId.Length > 0 && !OperatingSystem.IsBrowser())
+        if (OperatingSystem.IsBrowser())
+        {
+            Error = L(current.CanRetry ? "remote.state.reconnecting" : "remote.failure.protocol_mismatch");
+        }
+        else if (HostId.Length > 0)
         {
             MachineFailure = timedOut ? "timeout" : MachineConnection.Failure(error);
             Error = L("remote.failure." + MachineFailure);

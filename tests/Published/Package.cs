@@ -75,18 +75,20 @@ internal sealed class Package : IAsyncDisposable
 
     internal async Task Start(bool native)
     {
-        using var available = new TcpListener(IPAddress.Loopback, 0);
-        available.Start();
-        int port = ((IPEndPoint)available.LocalEndpoint).Port;
-        available.Stop();
+        if (Origin == null)
+        {
+            using var available = new TcpListener(IPAddress.Loopback, 0);
+            available.Start();
+            Origin = new Uri($"https://{available.LocalEndpoint}/");
+        }
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         var remote = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
         udp.Close();
-        var args = new List<string> { "serve", "--exit-on-stdin-close", "--browser-listen", $"127.0.0.1:{port}", "--no-advertise", "--traverse", "off" };
+        var args = new List<string> { "serve", "--exit-on-stdin-close", "--browser-listen", Origin.Authority, "--no-advertise", "--traverse", "off" };
         if (native) args.AddRange(["--port", remote.ToString()]);
         else args.Add("--browser-only");
         server = Launch("server", args.ToArray());
-        Origin = new Uri($"https://127.0.0.1:{port}/");
+        fingerprint = "";
         const string hash = "TLS SHA-256 ";
         var ready = false;
         while (await server.StandardError.ReadLineAsync(Token) is { } line)
