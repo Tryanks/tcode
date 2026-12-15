@@ -134,7 +134,6 @@ public sealed partial class Workspace
             DeviceWidth = width, ViewPortWidth = width,
             Preferences = new Dictionary<string, string> { ["prefers-color-scheme"] = theme.IsDark ? "dark" : "light" }
         };
-        // No scripting engine or resource loader. Styles, fonts, images and navigation cannot access the host or network.
         using var context = BrowsingContext.New(Configuration.Default.WithCss().WithRenderDevice(device));
         using var document = new HtmlParser(new HtmlParserOptions(), context).ParseDocument(html);
         if (document.Body == null) return Column();
@@ -214,13 +213,13 @@ public sealed partial class Workspace
                     node = table;
                     break;
                 default:
-                    var children = Children(e, depth, Get("white-space").StartsWith("pre") || e.LocalName == "pre");
+                    bool items = display is "flex" or "inline-flex" or "grid" or "inline-grid";
+                    var children = Children(e, depth, Get("white-space").StartsWith("pre") || e.LocalName == "pre", items);
                     float gap = Pixels(Get("gap")) ?? 0;
                     node = display switch
                     {
                         "grid" or "inline-grid" => Grid(GridTracks(Get("grid-template-columns"), children.Count, gap), children.ToArray()).Gap(gap),
-                        "flex" or "inline-flex" when !Get("flex-direction").StartsWith("column") =>
-                            Get("flex-wrap").StartsWith("wrap") ? Wrap(children.ToArray()).Gap(gap) : Row(children.ToArray()).Gap(gap),
+                        "flex" or "inline-flex" => Flex(children, Get, gap),
                         _ => Column(children.ToArray()).Gap(gap).AlignItems(Align.Stretch)
                     };
                     break;
@@ -246,7 +245,33 @@ public sealed partial class Workspace
             return node;
         }
 
-        private List<Node> Children(IElement e, int depth, bool pre)
+        private static Node Flex(List<Node> children, Func<string, string> get, float gap)
+        {
+            var direction = get("flex-direction");
+            bool column = direction.StartsWith("column", StringComparison.Ordinal);
+            bool reverse = direction.EndsWith("-reverse", StringComparison.Ordinal);
+            if (reverse) children.Reverse();
+            var justify = get("justify-content") switch
+            {
+                "center" => Justify.Center,
+                "space-between" => Justify.SpaceBetween,
+                "flex-end" or "end" or "right" => reverse ? Justify.Start : Justify.End,
+                _ => reverse ? Justify.End : Justify.Start
+            };
+            var align = get("align-items") switch
+            {
+                "flex-start" or "start" => Align.Start, "flex-end" or "end" => Align.End,
+                "center" => Align.Center, "baseline" => Align.Baseline, _ => Align.Stretch
+            };
+            var horizontal = Pixels(get("column-gap")) ?? gap;
+            var vertical = Pixels(get("row-gap")) ?? gap;
+            if (!column && get("flex-wrap").StartsWith("wrap", StringComparison.Ordinal))
+                return Wrap(children.ToArray()).Gap(horizontal, vertical).Justify(justify).AlignItems(align);
+            return column ? Column(children.ToArray()).Gap(vertical).Justify(justify).AlignItems(align)
+                : Row(children.ToArray()).Gap(horizontal).Justify(justify).AlignItems(align);
+        }
+
+        private List<Node> Children(IElement e, int depth, bool pre, bool items)
         {
             var result = new List<Node>();
             var inline = new List<TextSpan>();
@@ -282,7 +307,7 @@ public sealed partial class Workspace
             }
             foreach (var child in e.ChildNodes)
             {
-                if (child is IText || child is IElement tag && Inline.Contains(tag.LocalName))
+                if (child is IText || !items && child is IElement tag && Inline.Contains(tag.LocalName))
                     AddInline(child, false, false, false, depth);
                 else if (child is IElement block && !Hidden.Contains(block.LocalName))
                 {

@@ -31,6 +31,41 @@ public sealed class VisualCardTests
     }
 
     [TestMethod]
+    public void FlexItemsRespectTheRouteWidthAndKeepTheirOwnLabels()
+    {
+        const string html = """
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <div>West Gate</div><div>Central</div><div>Harbour</div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:12px">
+              <span>Platform</span><span>Five</span>
+            </div>
+            """;
+        using var fixture = new TimelineFixture(("thread", [Visual(null, html)]));
+        var app = fixture.App;
+        app.RunUntilIdle();
+        float Span()
+        {
+            var west = app.FindByText("West Gate").BoundsInWindow;
+            var middle = app.FindByText("Central").BoundsInWindow;
+            var east = app.FindByText("Harbour").BoundsInWindow;
+            var left = middle.X - west.X - west.Width;
+            var right = east.X - middle.X - middle.Width;
+            Assert.IsGreaterThan(12f, left);
+            Assert.AreEqual(left, right, 2f);
+            var label = app.FindByText("Platform").BoundsInWindow;
+            var platform = app.FindByText("Five").BoundsInWindow;
+            Assert.AreEqual(12f, platform.X - label.X - label.Width, 1f);
+            Assert.AreEqual(east.X + east.Width, platform.X + platform.Width, 1f);
+            return east.X + east.Width - west.X;
+        }
+        float wide = Span();
+        app.Window.Resize(new Size(640, 850), 1);
+        app.RunUntilIdle();
+        Assert.IsLessThan(wide, Span());
+    }
+
+    [TestMethod]
     public void InlinePageWinsOverTheFileAndNeverFetchesExternalImagesOrRunsScript()
     {
         using var endpoint = new TcpListener(IPAddress.Loopback, 0);
