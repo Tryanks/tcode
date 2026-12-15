@@ -30,7 +30,13 @@ internal partial class AcpSession
             }
             try
             {
-                if (method == "session/request_permission") Permission(id, args);
+                if (method == "elicitation/create")
+                {
+                    if (!live || args.Text("sessionId") is null || args.Text("mode") != "form" || TurnId is null)
+                        Observe(Pipe.ReplyAsync(id, CancelForm(), Stopping));
+                    else RequestForm(id, args);
+                }
+                else if (method == "session/request_permission") Permission(id, args);
                 else if (client is not null && AcpClient.Supports(method) && live)
                     Observe(ClientRequestAsync(id, method, args));
                 else if (!HandleRequest(id, method, args))
@@ -69,6 +75,29 @@ internal partial class AcpSession
     }
 
     protected virtual bool HandleRequest(JsonNode id, string method, JsonObject data) => false;
+
+    private static JsonObject CancelForm() => new() { ["action"] = "cancel" };
+
+    private void RequestForm(JsonNode id, JsonObject data)
+    {
+        ProviderForm form;
+        try { form = ProviderForm.ForAcp(data, Name); }
+        catch (NotSupportedException e)
+        {
+            Warn(e.Message);
+            Observe(Pipe.ReplyAsync(id, CancelForm(), Stopping));
+            return;
+        }
+
+        var key = id.ToJsonString();
+        var request = NewId("form");
+        pending.Add(key, (request, cancel => Pipe.ReplyAsync(id, CancelForm(), cancel)));
+        Ask(request, (JsonArray)form.Questions.DeepClone(), async (answers, cancel) =>
+        {
+            await Pipe.ReplyAsync(id, form.Answer(answers), cancel);
+            pending.Remove(key);
+        }, data.Text("toolCallId") ?? Children.GetValueOrDefault(data.Required("sessionId")));
+    }
 
     private static JsonObject Cancelled() => new() { ["outcome"] = new JsonObject { ["outcome"] = "cancelled" } };
 

@@ -51,7 +51,11 @@ internal sealed class Questionnaire
     {
         var id = (string)question["id"]!;
         if (!answers.TryGetValue(id, out var answer))
+        {
             answers.Add(id, answer = new((string?)question["prefill"] ?? ""));
+            if (question["selected"] is JsonArray selected && (bool?)question["multi_select"] == true)
+                answer.Choices.Value = selected.OfType<JsonValue>().Select(value => value.ToString()).Distinct().ToArray();
+        }
         return answer;
     }
 

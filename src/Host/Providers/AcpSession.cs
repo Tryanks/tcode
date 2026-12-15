@@ -45,6 +45,8 @@ internal partial class AcpSession : PipeSession
             ["fs"] = new JsonObject { ["readTextFile"] = ClientServices, ["writeTextFile"] = ClientServices },
             ["terminal"] = ClientServices
         };
+        if (!Launch.Extras.Flag("catalog_probe"))
+            caps["elicitation"] = new JsonObject { ["form"] = new JsonObject() };
         if (ClientMeta is { } meta) caps["_meta"] = meta;
         Initialization = await Pipe.RequestAsync("initialize", new JsonObject
         {

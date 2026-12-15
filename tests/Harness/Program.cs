@@ -6,6 +6,7 @@ if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
 if (args is ["--mode", "rpc", ..]) { await PiRpc.RunAsync(); return; }
+if (args is ["--acp-forms"]) { await AcpForms.RunAsync(); return; }
 if (args is ["--editor-streams"])
 {
     var diagnostics = new byte[1_048_593];
@@ -40,6 +41,12 @@ int turn = 0;
 while (await Console.In.ReadLineAsync() is { } line)
 {
     var input = JsonNode.Parse(line)!.AsObject();
+    if (input["id"]?.ToString() == "train-options" && input["result"] is { } booking)
+    {
+        File.WriteAllText("booking.json", booking.ToJsonString());
+        Write(new { method = "turn/completed", @params = new { turn = new { id = $"turn{turn}", status = "completed" } } });
+        continue;
+    }
     if (input["id"]?.ToString() == "shared-input" && input["result"]?["answers"]?["format"]?["answers"]?[0] is { } answer)
     {
         File.WriteAllText("format.txt", answer.ToString());
@@ -156,6 +163,16 @@ while (await Console.In.ReadLineAsync() is { } line)
         var task = message.ToString().Split('\n', 2)[0];
         if (task is "Hold open" or "Check the notebook") File.AppendAllText("turns.log", task + "\n");
         if (task == "Check the notebook") AskForApproval(turn);
+        if (task == "Choose a train")
+            Write(new { id = "train-options", method = "mcpServer/elicitation/request", @params = new
+            {
+                threadId = "native", turnId = $"turn{turn}", serverName = "Trips", mode = "form",
+                message = "Book train", requestedSchema = JsonNode.Parse("""
+                {"type":"object","required":["seat","count"],"properties":{
+                    "seat":{"type":"string","oneOf":[{"const":"W","title":"Window","description":"By the window"},{"const":"A","title":"Aisle"}]},
+                    "count":{"type":"integer","description":"How many passengers?"}}}
+                """)
+            } });
         if (task == "Ask about the notebook")
         {
             Write(new { method = "item/completed", @params = new { threadId = "native", turnId = $"turn{turn}",
