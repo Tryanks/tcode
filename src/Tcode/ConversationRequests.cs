@@ -180,15 +180,20 @@ public sealed partial class Workspace
             if (Field(kind, "cwd") is { Length: > 0 } cwd)
                 details.Add(Text(L("approval.in_directory").Replace("%{cwd}", cwd)).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted).Wrap().Selectable());
             if (Field(kind, "markdown") is { Length: > 0 } markdown) details.Add(LinkedMarkdown(markdown));
-            if (kind?["changes"] is JsonArray changes) details.Add(ChangedFiles(changes));
+            if (kind?["changes"] is JsonArray changes) details.Add(ChangedFiles(changes, new(DiffSource.Approval, id, session)));
             if (Field(request, "reason") is { Length: > 0 } reason) details.Add(Text(reason).Wrap().Selectable());
             if (Field(request, "blocked_path") is { Length: > 0 } path)
                 details.Add(Text(L("approval.blocked_path").Replace("%{path}", path)).FontSize(12).Color(Design.Muted).Wrap());
             return Column(Stack().Height(1).Background(Design.Border), ScrollView(details).MaxHeight(240)).AlignItems(Align.Stretch);
         }));
         var options = Wrap().Gap(8).MinWidth(0).Grow();
-        void Decide(JsonNode? decision) => _ = Respond(page, "respond_approval", new()
-            { ["session_id"] = session, ["request_id"] = id, ["decision"] = decision });
+        bool OwnerOnly() => Field(Scope?["content"]?["policy"], "approval") == "reviewed_only" && Field(kind, "kind") != "plan";
+        bool CanDecide() => ComposerEditable && !OwnerOnly() && !page.Sending.Value;
+        void Decide(JsonNode? decision)
+        {
+            if (CanDecide()) _ = Respond(page, "respond_approval", new()
+                { ["session_id"] = session, ["request_id"] = id, ["decision"] = decision });
+        }
         foreach (var option in Elements(request["options"]))
         {
             string label = Field(option, "label"), optionId = Field(option, "id");
@@ -197,11 +202,10 @@ public sealed partial class Workspace
                 button.Foreground(Design.Negative).Border(1, Design.Negative).Background(RejectTint);
             options.Add(button);
         }
-        bool reviewed = Field(Scope?["content"]?["policy"], "approval") == "reviewed_only" && Field(kind, "kind") != "plan";
-        if (reviewed) body.Add(Text(L("approval.space_reviewed_only")).Wrap().Padding(14, 4, 14, 4));
+        body.Add(Show(OwnerOnly, () => Text(L("approval.space_reviewed_only")).Wrap().Padding(14, 4, 14, 4)));
         body.Add(Stack().Height(1).Background(Design.Border));
         body.Add(Row(options, ApprovalButton(L("approval.cancel_turn"), () => Decide(JsonValue.Create("cancel")), ghost: true))
-            .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(() => !ViewOnly && !reviewed && !page.Sending.Value));
+            .Gap(8).AlignItems(Align.Start).Padding(12, 8).Enabled(CanDecide).Opacity(() => CanDecide() ? 1 : .5f));
         return RequestSurface(body);
     }
 

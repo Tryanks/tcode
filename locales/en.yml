@@ -1341,7 +1341,7 @@ approval:
   blocked_path: "Blocked path: %{path}"
   pending: "Awaiting approval"
   cancel_turn: "Cancel turn"
-  space_reviewed_only: "In this space the agent's harness settles approvals; only the machine's owner answers this one."
+  space_reviewed_only: "Only the owner of this machine can answer this request."
 diff:
   binary: "Binary file. Its contents aren't shown."
   empty_file: "Empty file."
@@ -1362,6 +1362,9 @@ diff:
   files_changed: "%{count} files"
   files_changed_one: "1 file"
   no_changes: "No changes"
+  proposed: "Proposed · %{name}"
+  edit: "Edit · %{name}"
+  unavailable: "This patch is no longer available"
   working_tree: "Uncommitted changes"
   branch_changes: "Branch changes"
   turns: "TURNS"

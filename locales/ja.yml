@@ -1341,7 +1341,7 @@ approval:
   blocked_path: "ブロックされたパス: %{path}"
   pending: "承認待ち"
   cancel_turn: "ターンをキャンセル"
-  space_reviewed_only: "この共有スペースでは agent のハーネスが承認を判断します。この承認に答えられるのはマシンの所有者だけです。"
+  space_reviewed_only: "このリクエストに回答できるのはマシンの所有者だけです。"
 diff:
   binary: "バイナリファイルのため、内容は表示されません。"
   empty_file: "空のファイルです。"
@@ -1362,6 +1362,9 @@ diff:
   files_changed: "%{count} ファイル"
   files_changed_one: "1 ファイル"
   no_changes: "変更なし"
+  proposed: "承認待ち · %{name}"
+  edit: "編集 · %{name}"
+  unavailable: "この差分はもう表示できません"
   working_tree: "未コミットの変更"
   branch_changes: "ブランチの変更"
   turns: "ターン"

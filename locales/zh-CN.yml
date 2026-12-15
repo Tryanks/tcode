@@ -1334,7 +1334,7 @@ approval:
   blocked_path: "被拦截的路径：%{path}"
   pending: "等待批准"
   cancel_turn: "取消本轮"
-  space_reviewed_only: "此共享空间由 agent 的执行环境自行处理批准；这一项只有主机的所有者能回应。"
+  space_reviewed_only: "只有这台主机的所有者可以处理此请求。"
 diff:
   binary: "二进制文件，不显示其内容。"
   empty_file: "空文件。"
@@ -1355,6 +1355,9 @@ diff:
   files_changed: "%{count} 个文件"
   files_changed_one: "1 个文件"
   no_changes: "没有更改"
+  proposed: "待审批 · %{name}"
+  edit: "修改 · %{name}"
+  unavailable: "此补丁已失效"
   working_tree: "未提交的更改"
   branch_changes: "分支更改"
   turns: "轮次"

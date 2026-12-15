@@ -11,12 +11,20 @@ public sealed partial class Workspace
     private static readonly ColorToken RemovedBand = ColorToken.Define(Color.Argb(0x1DF04444), Color.Argb(0x28EB5056));
     private readonly HashSet<string> foldedFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DiffDocument.Reveal> expandedGaps = new(StringComparer.Ordinal);
-    private string scopePick = "";
+    private enum DiffSource { Latest, WorkingTree, Branch, Turn, Edit, Approval }
+
+    private readonly record struct PatchScope(DiffSource Source, string Id = "", string Session = "")
+    {
+        public static PatchScope Entry(ConversationEntry entry) =>
+            new(entry.Kind == "file_change" ? DiffSource.Edit : DiffSource.Turn, entry.Key);
+    }
+
+    private PatchScope scopePick;
     private bool requestedDiff;
 
     private void ResetDiffSurface()
     {
-        scopePick = "";
+        scopePick = default;
         requestedDiff = false;
         foldedFiles.Clear();
         expandedGaps.Clear();
@@ -25,46 +33,69 @@ public sealed partial class Workspace
     }
 
     private string? pendingDiffFile;
-    private sealed record TurnPatch(string Id, long Number, JsonArray Files, bool Partial, long? Ended = null);
+    private sealed record TurnPatch(PatchScope Scope, long Number, JsonArray Files, bool Partial, long? Ended = null);
 
-    private List<TurnPatch> ToolTurns()
+    private List<TurnPatch> ToolTurns(bool includeEdits = false)
     {
         var turns = new List<TurnPatch>();
         foreach (var entry in Transcript())
         {
-            if (entry.Kind != "turn_changes_updated" || entry.Data["changes"] is not JsonArray { Count: > 0 } files) continue;
+            if (entry.Kind != "turn_changes_updated" && !(includeEdits && entry.Kind == "file_change")) continue;
+            if (entry.Data["changes"] is not JsonArray { Count: > 0 } files) continue;
             long number = conversationLog.AbsoluteTurn(entry) + 1;
-            string id = entry.ItemId.Length > 0 ? entry.ItemId : entry.Key;
-            turns.Add(new(id, number, files, ToolString(entry.Data, "completeness") == "partial", entry.FinishedAt));
+            turns.Add(new(PatchScope.Entry(entry), number, files, ToolString(entry.Data, "completeness") == "partial", entry.FinishedAt));
         }
         return turns;
     }
 
-    private void OpenChange(string turn, string? path = null)
+    private IEnumerable<TurnPatch> ProposedEdits()
+    {
+        static IEnumerable<TurnPatch> Patches(string session, JsonNode? requests)
+        {
+            foreach (var request in Elements(requests))
+                if (request["kind"]?["changes"] is JsonArray { Count: > 0 } files)
+                    yield return new(new(DiffSource.Approval, Field(request, "id"), session), 0, files, false);
+        }
+        foreach (var patch in Patches(SessionId, SessionStatus?["pending_approvals"])) yield return patch;
+        foreach (var child in Elements(SessionStatus?["child_requests"]))
+            foreach (var patch in Patches(Field(child, "child_id"), child["approvals"])) yield return patch;
+    }
+
+    private void OpenChange(PatchScope turn, string? path = null)
     {
         if (!IsToolOpen("diff")) OpenTool("diff");
-        if (turn.Length > 0) ChooseScope(turn);
+        ChooseScope(turn);
         if (path == null) return;
         pendingDiffFile = path;
         foldedFiles.Remove(path);
         DiffVersion++;
     }
 
-    private string ScopeLabel(TurnPatch? turn) => turn != null
-        ? L("diff.turn").Replace("%{count}", turn.Number.ToString())
-        : L(BranchDiff ? "diff.branch_changes" : "diff.working_tree");
+    private string ScopeLabel(TurnPatch? turn)
+    {
+        if (turn == null)
+            return L(scopePick.Source switch
+            {
+                DiffSource.Branch => "diff.branch_changes",
+                DiffSource.Approval or DiffSource.Edit or DiffSource.Turn => "diff.scope_menu",
+                _ => "diff.working_tree"
+            });
+        if (turn.Scope.Source == DiffSource.Turn)
+            return L("diff.turn").Replace("%{count}", turn.Number.ToString());
+        string name = Path.GetFileName(ToolString(turn.Files[0], "path").Replace('\\', '/'));
+        return L(turn.Scope.Source == DiffSource.Approval ? "diff.proposed" : "diff.edit").Replace("%{name}", name);
+    }
 
-    private void ChooseScope(string key, string? branch = null)
+    private void ChooseScope(PatchScope key, string? branch = null)
     {
         scopePick = key;
-        BranchDiff = key == "branch";
         if (branch != null) DiffBase = branch;
         foldedFiles.Clear();
         expandedGaps.Clear();
         diffMark.Value = null;
         pendingDiffFile = null;
         DiscardDiff();
-        requestedDiff = key is "branch" or "working_tree";
+        requestedDiff = key.Source is DiffSource.Branch or DiffSource.WorkingTree;
         if (requestedDiff) RequestGitDiff();
     }
 
@@ -77,23 +108,23 @@ public sealed partial class Workspace
     private MenuEntry[] DiffScopes()
     {
         string session = SessionId;
-        MenuEntry Item(string title, string key, string? branch = null) =>
+        MenuEntry Item(string title, PatchScope key, string? branch = null) =>
             MenuFlyoutItem(title, WindowMenuAnchor.Action(window, () =>
             {
                 if (session == SessionId) ChooseScope(key, branch);
             }));
         var items = new List<MenuEntry>
         {
-            Item(L("diff.working_tree"), "working_tree"),
-            Item(L("diff.branch_changes"), "branch"),
+            Item(L("diff.working_tree"), new(DiffSource.WorkingTree)),
+            Item(L("diff.branch_changes"), new(DiffSource.Branch)),
         };
         foreach (var value in ToolItems(gitDiff?["branches"]))
         {
             string branch = value.ToString();
-            items.Add(Item(L("diff.base_branch").Replace("%{branch}", branch), "branch", branch));
+            items.Add(Item(L("diff.base_branch").Replace("%{branch}", branch), new(DiffSource.Branch), branch));
         }
-        foreach (var choice in ToolTurns().AsEnumerable().Reverse())
-            items.Add(Item(ScopeLabel(choice), choice.Id));
+        foreach (var choice in ProposedEdits().Concat(ToolTurns().AsEnumerable().Reverse()))
+            items.Add(Item(ScopeLabel(choice), choice.Scope));
         return [.. items];
     }
 
@@ -104,13 +135,19 @@ public sealed partial class Workspace
         {
             _ = Revision;
             _ = DiffVersion;
-            var turns = ToolTurns();
-            var selected = scopePick.Length == 0 ? turns.LastOrDefault() : turns.FirstOrDefault(t => t.Id == scopePick);
+            var selected = scopePick.Source switch
+            {
+                DiffSource.Latest => ToolTurns().LastOrDefault(),
+                DiffSource.Approval => ProposedEdits().FirstOrDefault(t => t.Scope == scopePick),
+                DiffSource.Turn or DiffSource.Edit => ToolTurns(includeEdits: true).FirstOrDefault(t => t.Scope == scopePick),
+                _ => null
+            };
             selection.Value = (selected, (string?)SessionStatus?["cwd"] ?? (string?)SessionMeta?["cwd"]);
         });
-        var scope = Row(Text(() => ScopeLabel(selection.Value.Turn)).FontSize(webCover ? 14 : 13).Color(Design.Ink), Design.Icon("chevron-down", 12))
+        var scope = Row(Text(() => { _ = DiffVersion; return ScopeLabel(selection.Value.Turn); })
+                .FontSize(webCover ? 14 : 13).Color(Design.Ink).MaxLines(1).MinWidth(0), Design.Icon("chevron-down", 12))
             .AlignItems(Align.Center).Padding(webCover ? 12 : 10, 2).Height(32).Gap(8).CornerRadius(9).Border(1, Design.Border).Hover(s => s.Background(Design.Hover))
-            .AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
+            .MinWidth(0).AccessibleName(L("diff.scope_menu")).TestId("diff-scope");
         var bar = Row(WindowMenuAnchor.Attach(scope, DiffScopes), Spacer().Grow(),
             Dynamic(() => Design.IconButton(SplitDiff ? "rows-2" : "columns-2",
                 L(SplitDiff ? "diff.unified_view" : "diff.split_view"), () => SplitDiff = !SplitDiff, 15)),
@@ -118,7 +155,7 @@ public sealed partial class Workspace
             Dynamic(() => Design.IconButton(IgnoreWhitespace ? "eye-off" : "eye", L("diff.toggle_whitespace"), () =>
             {
                 IgnoreWhitespace = !IgnoreWhitespace;
-                if (selection.Peek().Turn == null) RequestGitDiff();
+                if (selection.Peek().Turn == null && requestedDiff) RequestGitDiff();
             }, 15)),
             Design.IconButton("case-sensitive", L("diff.toggle_invisibles"), () => ShowInvisibles = !ShowInvisibles, 15))
             .AlignItems(Align.Center).Height(40).Padding(8, 0).Gap(1);
@@ -132,6 +169,8 @@ public sealed partial class Workspace
 
     private Node DiffContent(TurnPatch? turn, string? root)
     {
+        if (turn == null && scopePick.Source is DiffSource.Approval or DiffSource.Edit or DiffSource.Turn)
+            return ToolEmpty("file", "diff.unavailable");
         if (turn == null && !requestedDiff && !string.IsNullOrEmpty(root))
         {
             requestedDiff = true;
@@ -150,7 +189,7 @@ public sealed partial class Workspace
             content.Add(Text(L("diff.truncated")).Color(Design.Muted).Wrap().Padding(12));
         if (turn?.Partial == true) content.Add(Text(L("diff.turn_partial")).Wrap().Color(Design.Warning).Padding(12, 4));
         var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null,
-            hideWhitespace: IgnoreWhitespace, readPreview: turn != null);
+            hideWhitespace: IgnoreWhitespace, readPreview: turn is { Scope.Source: not DiffSource.Approval });
         if (rows.Count > 0)
         {
             var list = PatchList(rows, turn).Grow().TestId("diff-file-list");

@@ -20,6 +20,7 @@ public sealed partial class Workspace
     private readonly ConditionalWeakTable<Node, DiffMark> gutters = new();
 
     private string DiffSection(TurnPatch? turn) =>
+        turn?.Scope.Source == DiffSource.Approval ? $"proposal:{turn.Scope.Session}:{turn.Scope.Id}" :
         turn != null ? $"turn:{turn.Number}" : BranchDiff ? "branch" : "unstaged";
 
     private void CopyDiff(string text)
@@ -90,7 +91,7 @@ public sealed partial class Workspace
         var bar = Row(Text(label).Font(Design.Mono).FontSize(12).MaxLines(1).Grow().MinWidth(0),
             Design.IconButton("copy", L("diff.copy_selected_lines"), () => CopyDiff(selected.Source), 14, size)
                 .TestId("diff-copy-selected")).AlignItems(Align.Center).Padding(8, 0).Gap(6).Background(Design.Secondary);
-        if (!ViewOnly) bar.Add(SubtleButton(L("diff.add_comment"), () => StartDiffComment(file, turn, selected))
+        if (!ViewOnly && turn?.Scope.Source != DiffSource.Approval) bar.Add(SubtleButton(L("diff.add_comment"), () => StartDiffComment(file, turn, selected))
             .TestId("diff-add-selected"));
         bar.Add(Design.IconButton("close", L("controls.close"), () => diffMark.Value = null, 14, size));
         return bar;
@@ -128,7 +129,7 @@ public sealed partial class Workspace
                 if (Selected() is { } selected) CopyDiff(selected.Source);
             }, isEnabled: () => Selected() != null)
         };
-        if (!ViewOnly) items.Add(MenuFlyoutItem(L("diff.add_comment"), WindowMenuAnchor.Action(window, () =>
+        if (!ViewOnly && turn?.Scope.Source != DiffSource.Approval) items.Add(MenuFlyoutItem(L("diff.add_comment"), WindowMenuAnchor.Action(window, () =>
         {
             if ((Selected() ?? UnifiedDiff.Select(file.Lines, old, number, number)) is { } chosen)
                 StartDiffComment(file, turn, chosen);
@@ -138,7 +139,7 @@ public sealed partial class Workspace
 
     private void StartDiffComment(DiffDocument file, TurnPatch? turn, UnifiedDiff.Selection selection)
     {
-        if (ViewOnly || conversationScope is not { IsDisposed: false } lifetime) return;
+        if (ViewOnly || turn?.Scope.Source == DiffSource.Approval || conversationScope is not { IsDisposed: false } lifetime) return;
         lifetime.Run(() => { _ = CommentOnDiff(file, turn, selection); });
     }
 

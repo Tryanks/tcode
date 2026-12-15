@@ -126,8 +126,7 @@ public sealed partial class Workspace
                 break;
             case "file_change":
             case "turn_changes_updated":
-                item = ChangedFiles(value["changes"], entry.Kind == "turn_changes_updated"
-                    ? (string?)value["turn_id"] ?? entry.ItemId : "", Field(value, "completeness") == "partial");
+                item = ChangedFiles(value["changes"], PatchScope.Entry(entry), Field(value, "completeness") == "partial");
                 break;
             case "command_execution":
             case "tool_call":
@@ -264,11 +263,11 @@ public sealed partial class Workspace
     private static readonly ColorToken EventFill = ColorToken.Define(Fuju.Color.Hex(0x1f2328).WithAlpha(.03f), Fuju.Color.Hex(0xeceef1).WithAlpha(.03f));
     private static readonly ColorToken FileAdd = ColorToken.Define(Fuju.Color.Hex(0x34c759), Fuju.Color.Hex(0x30d158));
 
-    private Node ChangedFiles(JsonNode? changes, string turn = "", bool partial = false)
+    private Node ChangedFiles(JsonNode? changes, PatchScope turn, bool partial = false)
     {
         var data = Elements(changes).Select(change =>
         {
-            string path = Field(change, "path"), patch = Field(change, "diff");
+            string path = Field(change, "path"), patch = FilePatch(change);
             var lines = patch.Split('\n');
             return (Path: path, Counted: patch.Length > 0,
                 Added: lines.Count(line => line.StartsWith('+') && !line.StartsWith("+++")),

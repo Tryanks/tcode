@@ -18,7 +18,7 @@ public sealed partial class Workspace
     private int noticeSequence;
     private int commitDialog;
     [State] public partial string DiffBase { get; set; } = "";
-    [State] public partial bool BranchDiff { get; set; }
+    private bool BranchDiff => scopePick.Source == DiffSource.Branch;
     [State] public partial bool IgnoreWhitespace { get; set; }
     [State] public partial string SelectedPath { get; set; } = "";
     [State] public partial long DiffVersion { get; set; }

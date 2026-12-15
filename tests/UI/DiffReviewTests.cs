@@ -28,6 +28,32 @@ public sealed class DiffReviewTests
     }
 
     [TestMethod]
+    public void AnEditInsideTheActivityLogOpensItsOwnPatchAndTheSummaryOpensTheWholeTurn()
+    {
+        using var fixture = new TimelineFixture(("rail", [
+            """{"type":"turn_started","turn_id":"train"}""",
+            """
+            {"type":"item_completed","id":"seat","content":{"kind":"file_change","status":"completed",
+                "changes":[{"path":"seats.md","kind":"create","diff":"@@ -0,0 +1 @@\n+Window seat\n"}]}}
+            """,
+            """
+            {"type":"turn_changes_updated","turn_id":"train","completeness":"complete",
+                "changes":[{"path":"seats.md","kind":"create","diff":"@@ -0,0 +1,2 @@\n+Window seat\n+Quiet car\n"}]}
+            """,
+            """{"type":"turn_completed","turn_id":"train","status":"completed"}"""
+        ]));
+        fixture.ClickText("1 edit");
+        var app = fixture.App;
+        app.Click(app.Within("chat-message/1/seat").FindByText("View diff"));
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "diff-line-new-1-seats.md") != null);
+        bool SecondLine() => app.TryFind(n => n.TestIdentifier == "diff-line-new-2-seats.md") != null;
+        Assert.IsFalse(SecondLine());
+        app.Click(app.Within("chat-message/changes/0").FindByText("View diff"));
+        app.RunUntil(SecondLine);
+        Assert.IsTrue(app.FindAll<TextNode>().Any(t => t.Content == "Quiet car"));
+    }
+
+    [TestMethod]
     public void SoftWrapFollowsSettingsUntilOverriddenForOneThread()
     {
         var text = string.Concat(Enumerable.Repeat("new value ", 32));
