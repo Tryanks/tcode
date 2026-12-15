@@ -135,3 +135,14 @@ The Zed download service was unreachable from the isolated editor. Both hosts ha
 | The notice remains visible on a new device | Read back the saved line after a cold launch |
 | --- | --- |
 | [![Zed channel notice in Fuju](additional/zed-notice.png)](additional/zed-notice.png) | [![Reading Agenda from the second device](additional/zed-read.png)](additional/zed-read.png) |
+
+## Visualize through OpenCode and ACP
+
+On Debian 13, OpenCode 2.5.1 connected to a local service that supplied a scripted model response. The native path advertised a direct tool. The ACP path used OpenCode's `execute` wrapper. Both calls reached Tcode's HTTP MCP service. Each tool response contained the title and `rendered: true`. Only the direct path emitted a named visualization in the agent stream.
+
+These captures replay the resulting turn and tool events in isolated Fuju workspaces with a sample project name and timestamps. The ACP view retains the wrapper in the work log. There is one route chart in each view. Copy HTML returned the original source. The three stop labels follow the width of the chart when the window narrows.
+
+| OpenCode native | OpenCode via ACP |
+| --- | --- |
+| [![Native tool on desktop](additional/open-code-visualize.png)](additional/open-code-visualize.png) | [![Wrapped tool on desktop](additional/acp-visualize.png)](additional/acp-visualize.png) |
+| [![Native tool in a narrow window](additional/open-code-visualize-narrow.png)](additional/open-code-visualize-narrow.png) | [![Wrapped tool in a narrow window](additional/acp-visualize-narrow.png)](additional/acp-visualize-narrow.png) |

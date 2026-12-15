@@ -863,3 +863,7 @@ additional	zed-atlas	1460	1000	additional/zed-atlas.png	896d39ee8ee54e5c80c2d1fa
 additional	zed-boreal	1460	1000	additional/zed-boreal.png	6dd98661d13079e589d27cf76507fcce5075caa500d9918fa3ce8b93e53123e0
 additional	zed-notice	1200	800	additional/zed-notice.png	1e8f8d8ff76f424ef80e4b477e97c876488c98d38e1742178b4394dedf88887e
 additional	zed-read	1460	1000	additional/zed-read.png	f14973aa83bcd5dbaaaab4c482f21685420d418c64d051b393b0c9ee0fe342b2
+additional	open-code-visualize	1200	800	additional/open-code-visualize.png	6383114400170fb443e492bd9dafb50c7c3cd692c29705286b3d005cd3b00645
+additional	open-code-visualize-narrow	640	850	additional/open-code-visualize-narrow.png	cd78b51470e8ddcbd2a977e4ca93ec6cc4fadaff95aeed8b52583b135cba10ea
+additional	acp-visualize	1200	800	additional/acp-visualize.png	21b51dddda50afdd837096783708496b713fd045564ce1b55c4a4d291b27e070
+additional	acp-visualize-narrow	640	850	additional/acp-visualize-narrow.png	6226b5d7dd6d84ca768ad09f5a88b715d9842898b929a31ab380bd6a4cc0c93e
