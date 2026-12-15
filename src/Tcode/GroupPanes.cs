@@ -79,6 +79,14 @@ public sealed partial class Machines
     }
 
     private bool SharesArea(Workspace host) => CurrentTiles is { } tiles && Views(tiles).Contains(host);
+
+    internal bool AtTopCorner(Workspace host, bool right)
+    {
+        Tiles? tree = EnlargeMachine ? null : CurrentTiles;
+        while (tree is Division split) tree = right && !split.Vertical ? split.Second : split.First;
+        return tree is not Tile tile || tile.Host == host;
+    }
+
     internal bool Enlarged(Workspace host) => EnlargeMachine && SharesArea(host) && Selected == host.HostId;
     internal float? GroupWidth(Workspace host) => CurrentTiles is { } tree && Views(tree).Contains(host)
         ? Region(tree, host, GroupArea).Width : null;

@@ -30,6 +30,11 @@ public sealed class ToolDockTests
         app.Click(In(1, "tool-tasks")!);
         app.Click(In(0, "open-tools-dock")!);
         ui.Wait(() => In(0, "conversation-side-dock") != null && In(1, "conversation-side-dock") != null);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.IsNull(In(0, "window-caption"));
+            Assert.AreEqual(138, In(1, "window-caption")!.BoundsInWindow.Width, 1);
+        }
         app.Press(Key.Escape);
         app.RunUntilIdle();
         Assert.IsTrue(ui.Shell.IsToolOpen("diff"));
@@ -55,6 +60,11 @@ public sealed class ToolDockTests
         ui.Wait(() => In(1, "message-input")?.IsFocused == true);
         Assert.IsNotNull(In(0, "side-tool-panel"));
         Assert.IsNull(In(1, "side-tool-panel"));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.IsNull(In(0, "window-caption"));
+            Assert.IsNotNull(In(1, "window-caption"));
+        }
         app.Type("south ticket");
         app.Window.Resize(new Size(2100, 1000), 1);
         app.Window.Frame();
@@ -113,10 +123,12 @@ public sealed class ToolDockTests
                 var switcher = Item("tool-changes").BoundsInWindow;
                 Assert.IsTrue(chat.Width > 300 && chat.X + chat.Width <= switcher.X + 1);
                 var side = (SplitPanelNode)Item("conversation-side-dock");
-                Assert.AreEqual(405, side.Bounds.Width - 1 - side.StartSize, 1);
+                int width = OperatingSystem.IsWindows() ? 320 + 3 * 46 : 405;
+                Assert.AreEqual(width, side.Bounds.Width - 1 - side.StartSize, 1);
+                Assert.AreEqual(405, (int?)DevicePreferences.Read("right_panel_width"));
                 ClickAt(side.Divider.BoundsInWindow);
                 app.Press(Key.ArrowLeft);
-                WaitFor(() => (int?)DevicePreferences.Read("right_panel_width") > 405);
+                WaitFor(() => (int?)DevicePreferences.Read("right_panel_width") > width);
                 Click("toggle-terminal-dock");
                 WaitFor(() => Has("conversation-terminal-dock") && Has("conversation-side-dock") && Has("message-input"));
                 chat = Item("conversation").BoundsInWindow;

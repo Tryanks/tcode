@@ -150,8 +150,8 @@ public sealed partial class Workspace
         private Node Desktop(string title, bool draft, JsonNode? project)
         {
             bool session = chat.SessionId.Length > 0;
-            float caption = OperatingSystem.IsWindows() && !chat.SideDockOpen ? 138 : 0;
-            float inset = owner.SidebarHidden && slot == owner.PaneList.First() ? Design.TrafficInset : 0;
+            float caption = chat.HasCaption && !chat.SideDockOpen ? Design.CaptionWidth : 0;
+            float inset = chat.WindowInset;
             float width = measuredWidth.Value - caption - inset;
             bool overflow = width > 0 && width < 490;
             bool labels = width >= 730;
@@ -224,7 +224,7 @@ public sealed partial class Workspace
                     owner.ActivePaneId = slot.Id;
                     owner.CloseActivePane(false);
                 }, 14, 24));
-            if (caption > 0 && slot == owner.PaneList.Last()) bar.Add(Design.Caption());
+            if (caption > 0) bar.Add(Design.Caption());
             return bar;
         }
 

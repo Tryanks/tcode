@@ -12,6 +12,8 @@ namespace Tcode;
 internal static partial class Design
 {
     internal const float SidebarWidth = 255;
+    private const int CaptionButtonWidth = 46;
+    internal static int CaptionWidth => OperatingSystem.IsWindows() ? 3 * CaptionButtonWidth : 0;
     internal static bool Compact => DesignWindow.MobileLayout && CompactFor(AppWindow.Current);
     internal static bool CompactFor(AppWindow window) => DesignWindow.MobileLayout && window.Size.Width < 900;
 
@@ -21,7 +23,6 @@ internal static partial class Design
     private static readonly HashSet<string> Resources = new(Assets.GetManifestResourceNames(), StringComparer.Ordinal);
     private static readonly Dictionary<string, ColorToken> Colors = LoadPalette();
 
-    // Read the same tokens as the original client, including its trailing alpha byte.
     private static Dictionary<string, ColorToken> LoadPalette()
     {
         using var stream = Assets.GetManifestResourceStream("Tcode.Theme")!;
@@ -66,8 +67,6 @@ internal static partial class Design
     internal static readonly ElevationToken OverlayShadow = ElevationToken.Define(
         OverlayElevation(0x1F2328), OverlayElevation(0), default);
     internal static readonly ColorToken Paper = ColorToken.Define(Color.Argb(0xF2FDFDFB), Color.Argb(0xF01B1E24));
-    // GPUI's lifting_panel blends paper onto the opaque canvas before painting a docked drawer.
-    // Use that resulting sRGB fill on the solid X11 desktop window to avoid alpha rounding twice.
     private static readonly ColorToken X11DockedPaper = ColorToken.Define(Color.Hex(0xFCFDFB), Color.Hex(0x1B1E24));
     internal static ColorToken DockedPaper => OperatingSystem.IsLinux() && !DesignWindow.Wayland && !Compact ? X11DockedPaper : Paper;
     internal static readonly FontFamily Sans = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsWindows()
@@ -84,8 +83,6 @@ internal static partial class Design
         return FontFamily.FromResource(Assets, "Tcode.Fonts.Lilex-Regular");
     }
 
-    // Flyouts and editor chrome are drawn by Fuju itself. Give those transient surfaces
-    // the same palette, type scale and radii as the nodes inside the main window.
     internal static ThemeBuilder Apply(ThemeBuilder theme)
     {
         var caption = new TextStyle(Sans, 12, 16);
@@ -123,18 +120,18 @@ internal static partial class Design
             .Hover(s => s.Background(Hover)).Pressed(s => s.Background(Active))
             .Role(SemanticRole.Button).AccessibleName(label).ToolTip(label).Clickable(action);
 
-    internal static Node Caption()
+    internal static Node Caption(float height = 52)
     {
         if (!OperatingSystem.IsWindows()) return Row();
         var window = AppWindow.Current;
         Node Button(string name, string text, FrameHit hit, Action run) =>
-            Row(Icon(name, 16)).Width(46).Height(52).AlignItems(Align.Center).Justify(Justify.Center)
+            Row(Icon(name, 16)).Width(CaptionButtonWidth).Height(height).AlignItems(Align.Center).Justify(Justify.Center)
                 .Foreground(Muted).Hover(s => s.Background(hit == FrameHit.CloseButton ? Colors["danger.background"] : Secondary))
                 .Role(SemanticRole.Button).AccessibleName(text).Clickable(run).WindowButton(hit);
         return Row(Button("window-minimize", "Minimize", FrameHit.MinimizeButton, window.Minimize),
             Dynamic(() => window.State == WindowState.Maximized
                 ? Button("window-restore", "Restore", FrameHit.MaximizeButton, window.Restore)
                 : Button("window-maximize", "Maximize", FrameHit.MaximizeButton, window.Maximize)),
-            Button("window-close", "Close", FrameHit.CloseButton, () => _ = window.Close()));
+            Button("window-close", "Close", FrameHit.CloseButton, () => _ = window.Close())).TestId("window-caption");
     }
 }

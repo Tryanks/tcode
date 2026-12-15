@@ -174,9 +174,11 @@ public sealed partial class Workspace
             }),
             Action("external-link", "preview.open_external", () => _ = OpenExternal(PreviewAddress)),
             Action(DockExpanded ? "minimize" : "maximize", DockExpanded ? "diff.restore_width" : "diff.expand_width",
-                () => DockExpanded = !DockExpanded), Action("close", "preview.close", () => CloseTool()), Design.Caption())
+                () => DockExpanded = !DockExpanded), Action("close", "preview.close", () => CloseTool()))
             .ContextMenu(MenuFlyoutItem(L("preview.stop"), () => previewSurface?.Stop()))
-            .AlignItems(Align.Center).Padding(Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 44 : 40).Gap(4);
+            .AlignItems(Align.Center).Padding(Design.Compact ? 16 : mountedDock?.CoversChat == true ? Math.Max(8, WindowInset) : 8,
+                0, HasCaption ? 0 : Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 44 : 40).Gap(4);
+        if (HasCaption) bar.Add(Design.Caption(40));
         return Column(bar, Show(() => ShowPreviewServers, () => Dynamic(() =>
         {
             _ = ToolRevision;

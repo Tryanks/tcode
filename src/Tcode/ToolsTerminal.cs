@@ -177,6 +177,7 @@ public sealed partial class Workspace
                 MenuFlyoutItem(L("terminal.restart"), Restart, isEnabled: () => canRestart),
                 MenuFlyoutSeparator(), MenuFlyoutItem(L("terminal.close"), () => CloseTool(true))));
         else bar.Add(Design.IconButton("close", L("terminal.close"), () => CloseTool(true), 14, 26));
+        if (HasCaption && mountedDock?.CoversChat == true) bar.Add(Design.Caption(height));
         return bar.Background(Design.Canvas).Border(new Insets(0, 0, 0, 1), Design.Border);
     }
 

@@ -135,6 +135,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 TileWidth = group.GroupWidth(this);
                 TileZoom = group.Enlarged(this);
                 TileBudget = group.PanelLimit(this);
+                TileTopLeft = group.AtTopCorner(this, right: false);
+                TileTopRight = group.AtTopCorner(this, right: true);
             });
         BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });

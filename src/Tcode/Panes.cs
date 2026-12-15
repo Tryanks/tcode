@@ -73,6 +73,8 @@ public sealed partial class Workspace
     [State] private partial float? TileWidth { get; set; }
     [State] private partial int TileBudget { get; set; } = 6;
     [State] private partial bool TileZoom { get; set; }
+    [State] private partial bool TileTopLeft { get; set; } = true;
+    [State] private partial bool TileTopRight { get; set; } = true;
     private bool SharedArea => TileWidth != null;
     private bool MultiplePanes => PaneList.Skip(1).Any() || SharedArea;
     private bool Zoomed => PaneZoom || TileZoom;
@@ -285,20 +287,34 @@ public sealed partial class Workspace
         return PaneBody(slot);
     }
 
+    private bool SinglePane()
+    {
+        _ = PaneRevision;
+        return Design.Compact || PaneZoom || LayoutTree is Split && !FitsPaneLayout(LayoutTree);
+    }
+
+    private bool AtTopCorner(bool right)
+    {
+        var owner = paneOwner ?? this;
+        if (!(right ? owner.TileTopRight : owner.TileTopLeft)) return false;
+        var tree = owner.SinglePane() ? owner.ActivePane : owner.LayoutTree;
+        while (tree is Split split) tree = right && !split.Vertical ? split.Second : split.First;
+        return ((Pane)tree).Id == (paneSlot?.Id ?? 0);
+    }
+
+    private bool HasCaption => Design.CaptionWidth > 0 && AtTopCorner(right: true);
+    private float WindowInset => Design.TrafficInset > 0 && (paneOwner ?? this).SidebarHidden && AtTopCorner(right: false)
+        ? Design.TrafficInset : 0;
+
     private Node HostPanes()
     {
-        bool Single()
-        {
-            _ = PaneRevision;
-            return Design.Compact || PaneZoom || LayoutTree is Split && !FitsPaneLayout(LayoutTree);
-        }
         Node Content(bool single) => Dynamic(() =>
         {
             _ = PaneRevision;
             return DrawPane(single ? ActivePane : LayoutTree);
         }).Grow();
         return Show(() => MainPage == "settled", () => Dynamic(ThreadBrowserView),
-            () => Show(Single, () => Content(true), () => Content(false)).Grow()).Grow();
+            () => Show(SinglePane, () => Content(true), () => Content(false)).Grow()).Grow();
     }
 
     private Node DrawPane(PaneLayout tree)

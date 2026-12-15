@@ -172,7 +172,7 @@ public sealed partial class Workspace
     {
         private static readonly WindowExtensionSlot<Signal<float>> PanelWidth = new();
         private const int ChatMinimum = 328;
-        private static int PanelMinimum => OperatingSystem.IsWindows() ? 458 : 320;
+        private static int PanelMinimum => 320 + Design.CaptionWidth;
         private Signal<float> rightWidth = null!;
         private readonly Signal<float> terminalHeight = new(0);
         private readonly Signal<Size> extent = new(default);

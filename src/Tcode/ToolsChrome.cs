@@ -10,11 +10,8 @@ public sealed partial class Workspace
 {
     private Node SideToolPanel() => SideToolPanel(covering: false, webCover: false);
 
-    // GPUI lifts the right drawer to an opaque popover when it covers the chat.
     private Node CoveringSidePanel() => SideToolPanel(covering: true, webCover: OperatingSystem.IsBrowser());
 
-    // GPUI measures the labelled tabs against the space left by the window and drawer buttons.
-    // Measure the full row even when collapsed so a resize, translation or new count can restore it.
     private sealed class FittedToolTabs : Node
     {
         private readonly ToolTab[] tabs;
@@ -45,8 +42,6 @@ public sealed partial class Workspace
         }
     }
 
-    // Keep the keyboard target, pointer handler and accessibility identity on the tab
-    // while a resize switches between its labelled and icon-only presentations.
     private sealed class ToolTab : Node
     {
         private readonly Node label, icon;
@@ -139,8 +134,8 @@ public sealed partial class Workspace
                 Design.IconButton(DockExpanded ? "minimize" : "maximize",
                     L(DockExpanded ? "diff.restore_width" : "diff.expand_width"), () => DockExpanded = !DockExpanded, 14, 24),
                 Design.IconButton("close", L("diff.close"), () => CloseTool(), 14, 24).TestId("close-side-tool"))
-                .AlignItems(Align.Center).Gap(4).Height(40).Padding(8, 0);
-            if (OperatingSystem.IsWindows()) strip.Add(Design.Caption());
+                .AlignItems(Align.Center).Gap(4).Height(40).Padding(covering ? Math.Max(8, WindowInset) : 8, 0, HasCaption ? 0 : 8, 0);
+            if (HasCaption) strip.Add(Design.Caption(40));
             return Stack(Spacer().Height(1).Background(Design.Border).AlignSelf(Align.Stretch, Align.End),
                 strip.AlignSelf(Align.Stretch, Align.Stretch)).Height(40);
         }),
