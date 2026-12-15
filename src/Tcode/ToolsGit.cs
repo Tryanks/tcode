@@ -144,11 +144,11 @@ public sealed partial class Workspace
             .AlignItems(Align.Stretch).Gap(4)
     ).AlignItems(Align.Stretch).Gap(10);
 
-    [State] private partial bool NoticeSuccess { get; set; }
+    [State] private partial bool? NoticeSuccess { get; set; }
 
     [State] private partial Action? NoticeAction { get; set; }
 
-    private async Task ShowWorkspaceNotice(string message, bool success = false, Action? open = null)
+    private async Task ShowWorkspaceNotice(string message, bool? success = false, Action? open = null)
     {
         int sequence = ++noticeSequence;
         NoticeSuccess = success;
@@ -166,8 +166,12 @@ public sealed partial class Workspace
 
     private Node WorkspaceNotification()
     {
-        var icon = Dynamic(() => Design.Icon(NoticeSuccess ? "circle-check" : "circle-x", 16)
-            .Foreground(NoticeSuccess ? Design.Positive : Design.DangerFill));
+        var icon = Dynamic(() => NoticeSuccess switch
+        {
+            true => Design.Icon("circle-check", 16).Foreground(Design.Positive),
+            false => Design.Icon("circle-x", 16).Foreground(Design.DangerFill),
+            null => Design.Icon("info", 16).Foreground(Design.Blue)
+        });
         var details = Row(icon, Text(() => WorkspaceNotice).Wrap().FontSize(14).LineHeight(20).Grow(),
                 Show(() => NoticeAction != null, () => AlertButton(L("machines.move.open"), () =>
                 {
@@ -175,7 +179,7 @@ public sealed partial class Workspace
                     NoticeAction?.Invoke();
                 }, outline: true)))
             .AlignItems(Align.Start).Gap(12).Padding(16, 16, 26, 16);
-        return Stack(details.AlignSelf(Align.Stretch), Design.IconButton("close", L("hosts.close"),
+        return Stack(details.AlignSelf(Align.Stretch, Align.Start), Design.IconButton("close", L("hosts.close"),
                 () => WorkspaceNotice = "", 12, 22).AlignSelf(Align.End, Align.Start))
             .AlignItems(Align.Stretch).Width(Math.Min(352, Math.Max(160, window.Size.Width - 32)))
             .Background(Design.Popover).CornerRadius(12).Border(1, Design.Border)

@@ -4,6 +4,17 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Pane placement and recovery
+
+Linux with Fuju’s native text and image backends. The first three views use two independent hosts connected over iroh on loopback, both with a thread named `review` internally. The last view uses a local host with six active children, one archived child and one settled child. The conversations are examples.
+
+| Light | Dark |
+| --- | --- |
+| [![Drop preview between paired machines, light](additional/drop-beside-light.png)](additional/drop-beside-light.png) | [![Drop preview between paired machines, dark](additional/drop-beside-dark.png)](additional/drop-beside-dark.png) |
+| [![Two hosts, identical thread IDs and separate drafts, light](additional/two-hosts-light.png)](additional/two-hosts-light.png) | [![Two hosts, identical thread IDs and separate drafts, dark](additional/two-hosts-dark.png)](additional/two-hosts-dark.png) |
+| [![Both conversations after narrowing and restoring the window, light](additional/restored-hosts-light.png)](additional/restored-hosts-light.png) | [![Both conversations after narrowing and restoring the window, dark](additional/restored-hosts-dark.png)](additional/restored-hosts-dark.png) |
+| [![Lead and the five most recent active subagents, light](additional/spread-agents-light.png)](additional/spread-agents-light.png) | [![Lead and the five most recent active subagents, dark](additional/spread-agents-dark.png)](additional/spread-agents-dark.png) |
+
 ## Android
 
 [Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49470853030). The malformed link tests rejection. A fresh invitation then connects over iroh. Back returns to the thread list.

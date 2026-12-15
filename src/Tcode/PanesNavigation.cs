@@ -45,8 +45,13 @@ public sealed partial class Workspace
         PaneRevision++;
     }
 
-    private bool CanSpread(Pane lead) => lead.Thread.SessionId.Length > 0 && CanPreset(2, lead) &&
-        Common.Sessions.Values.Any(meta => (string?)meta["parent_session_id"] == lead.Thread.SessionId && meta["archived_at"] == null);
+    private static IEnumerable<string> ActiveChildren(IEnumerable<JsonNode> family, string parent) =>
+        family.Where(row => (string?)row["parent_session_id"] == parent && row["archived_at"] == null && !IsRowSettled(row))
+            .OrderByDescending(row => (long?)row["created_at"]).Select(row => row["id"]!.ToString());
+
+    private bool CanSpread(Pane lead) => lead.Thread.SessionId.Length > 0 &&
+        ActiveChildren(Common.Sessions.Values, lead.Thread.SessionId).FirstOrDefault() is { } child &&
+        FitsPaneLayout(new Split(lead, WaitingPane, false), child);
 
     private async Task SpreadThreads()
     {
@@ -54,20 +59,26 @@ public sealed partial class Workspace
         string id = lead.Thread.SessionId;
         if (id.Length == 0) return;
         var response = await Query("thread_family", SessionFields(id));
-        if (lead.Thread.SessionId != id || response?["content"]?["sessions"] is not JsonArray family) return;
-        var children = family.OfType<JsonNode>().Where(m => (string?)m["parent_session_id"] == id).Select(m => m["id"]!.ToString()).Take(TileBudget - 1).ToList();
-        if (children.Count == 0) return;
-        var participants = new List<Pane> { lead };
-        foreach (var child in children)
+        if (!Online || ActivePane != lead || lead.Thread.SessionId != id || response?["content"]?["sessions"] is not JsonArray family) return;
+        var children = ActiveChildren(family.OfType<JsonNode>(), id).ToArray();
+        var participants = new List<Pane>();
+        foreach (var child in children.Take(TileBudget - 1))
         {
             var slot = PaneList.FirstOrDefault(p => p.Thread.SessionId == child);
             if (slot == null) { slot = new Pane(++nextPaneId, new Replica()); slot.Thread.Select(child); }
             participants.Add(slot);
         }
-        PaneLayout Stack(IEnumerable<Pane> stack) => stack.Select(p => (PaneLayout)p).Aggregate((a, b) => new Split(a, b, true));
-        int left = (participants.Count + 1) / 2;
-        var next = new Split(Stack(participants.Take(left)), Stack(participants.Skip(left)), false);
+        if (participants.Count == 0) return;
+        float height = window.Size.Height / participants.Count;
+        PaneLayout side = participants[^1];
+        for (int i = participants.Count - 2; i >= 0; i--)
+            side = new Split(participants[i], side, true) { Position = new Signal<float>(height) };
+        var next = new Split(lead, side, false);
         if (!FitsPaneLayout(next)) return;
+        int hidden = children.Length - participants.Count;
+        if (hidden > 0)
+            _ = ShowWorkspaceNotice(L(hidden == 1 ? "panes.spread_agents_left_out_one" : "panes.spread_agents_left_out")
+                .Replace("%{count}", hidden.ToString()), success: null);
         layout = next;
         if (!PaneList.Any(p => p.Id == 0) && SessionId.Length != 0) SelectThisPane("");
         PaneZoom = false;

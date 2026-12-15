@@ -154,8 +154,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 return Show(() => MainPage == "settings", SettingsView, WorkspaceShell).Grow();
             }).Grow(),
                 Show(() => Page == "palette", PaletteView),
-                Show(() => WorkspaceNotice.Length > 0, () => Column(WorkspaceNotification())
-                    .Padding(16).AlignSelf(Align.End, Align.Start)),
+                Show(() => WorkspaceNotice.Length > 0, () => new NoticePosition(WorkspaceNotification())),
                 RuntimeCards())
                 .AlignItems(Align.Stretch).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
@@ -163,6 +162,21 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     }
 
     private readonly Signal<float> sidebarWidth = new(Design.SidebarWidth);
+
+    private sealed class NoticePosition : Layout
+    {
+        internal NoticePosition(Node content) => AddChild(content);
+
+        protected override bool HitsContent(float x, float y) => false;
+
+        protected override Size Arrange(LayoutChildren children, Constraints constraints)
+        {
+            float width = constraints.MaxWidth, height = constraints.MaxHeight;
+            var card = children[0].Measure(new Constraints(0, Math.Max(0, width - 32), 0, height));
+            children[0].Place(Math.Max(0, width - card.Width - 16), Math.Clamp(height - card.Height, 0, 60));
+            return new Size(width, height);
+        }
+    }
 
     private sealed class SidebarNeighbor : Layout
     {

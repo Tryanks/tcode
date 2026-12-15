@@ -884,3 +884,11 @@ additional	swipe-reopen-light	390	844	additional/swipe-reopen-light.png	e367a04f
 additional	swipe-reopen-dark	390	844	additional/swipe-reopen-dark.png	26765709f588965c2a9666a3a2c0ad5e324797dc6b37e868c02e413fc34b990f
 additional	swipe-complete-light	390	844	additional/swipe-complete-light.png	8eeff01e866150fcb3b731d720bc9ca46c61b1caa679dbd93c02eb8c6cf8e950
 additional	swipe-complete-dark	390	844	additional/swipe-complete-dark.png	95fef70a1fde060a9e1534072694eb3b9fef0313c4133ea6edbc90a8a16fcb69
+additional	drop-beside-light	1400	880	additional/drop-beside-light.png	c096c45ccb9d4faed3371511432c9a99e2215f2b890c5f53b04395c065a8d52d
+additional	drop-beside-dark	1400	880	additional/drop-beside-dark.png	9d59582850fecfe6e1e05734d7c231d6e93eec2005a5e32ee9d05ebee71e91cd
+additional	two-hosts-light	1400	880	additional/two-hosts-light.png	57b9cf36e1ae30bb99ea04bc7fa51b1010f2fb592536e53ae0bad711cc0896cb
+additional	two-hosts-dark	1400	880	additional/two-hosts-dark.png	b51451ed4273cd06167ba74b1c6ee24b51de9043261710f03d8576de821032a9
+additional	restored-hosts-light	1400	880	additional/restored-hosts-light.png	98717fba4688030ffaf5844ac3ecba743391e0c37c0c466bb805916be5a1bf13
+additional	restored-hosts-dark	1400	880	additional/restored-hosts-dark.png	a3d5c888ad3975b86599e2c9611c83bcc46d4665f7627ea10d0012ecba3bcf5c
+additional	spread-agents-light	1470	1140	additional/spread-agents-light.png	7d504e2e62f93ea48b348ab24e371fceb88887e37dc4954af2fb9a74beea04e5
+additional	spread-agents-dark	1470	1140	additional/spread-agents-dark.png	767e639947d3b87e4ea7bf6a00252d24008a941e2c243abbb4a02d010b54ae4d
