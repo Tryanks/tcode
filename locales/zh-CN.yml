@@ -1794,6 +1794,7 @@ remote:
 
 
 hosts:
+  read_failed: "无法读取 hosts.json 中的已保存机器。请检查文件后再配对。"
   title: "主机"
   close: "关闭主机页"
   this_computer: "本机"

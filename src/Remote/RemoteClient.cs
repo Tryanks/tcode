@@ -101,6 +101,7 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
         try { invite = Invitation.Parse(link); }
         catch (InvalidDataException e) { throw new IOException("Invalid Tcode invitation", e); }
         var typed = invite.Addresses(address);
+        _ = directory.Hosts();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var entry = await AcquireAsync(invite.Traverse, stop.Token).ConfigureAwait(false);
         try

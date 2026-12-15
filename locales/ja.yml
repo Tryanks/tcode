@@ -1801,6 +1801,7 @@ remote:
 
 
 hosts:
+  read_failed: "hosts.json に保存されたマシンを読み込めません。ファイルを確認してから、もう一度ペアリングしてください。"
   title: "ホスト"
   close: "ホスト一覧を閉じる"
   this_computer: "このマシン"

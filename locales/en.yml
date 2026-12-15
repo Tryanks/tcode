@@ -1801,6 +1801,7 @@ remote:
 
 
 hosts:
+  read_failed: "Couldn’t read the saved machines in hosts.json. Check the file before pairing again."
   title: "Machines"
   close: "Close Machines"
   this_computer: "This machine"

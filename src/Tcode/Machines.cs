@@ -214,6 +214,7 @@ public sealed partial class Machines : Component
                 foreach (var host in hosts.OfType<JsonNode>()) paired.Add(host);
             };
         }
+        catch (InvalidDataException) { apply = () => Failure = locale.Get("hosts.read_failed"); }
         catch (Exception ex) { apply = () => Failure = ex.Message; }
 
         if (lifetime.IsCancellationRequested) return;
@@ -559,6 +560,7 @@ public sealed partial class Machines : Component
         Failure = message switch
         {
             "local_network_denied" => locale.Get("device.failure.local_network_denied"),
+            "Could not read the saved machines in hosts.json." => locale.Get("hosts.read_failed"),
             "Invalid Tcode invitation" => locale.Get("hosts.pair.bad_invite"),
             "invalid or expired invitation" => locale.Get("hosts.pair.rejected"),
             "pairing_disabled" => locale.Get("hosts.pair.disabled"),

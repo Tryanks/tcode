@@ -97,13 +97,22 @@ internal sealed class RemoteDirectory(string root)
 
     internal JsonArray Hosts()
     {
-        var hosts = Read("hosts.json")?.AsArray() ?? new JsonArray();
-        for (var i = hosts.Count - 1; i >= 0; i--)
+        try
         {
-            if (hosts[i] is not JsonObject host || !ValidId((string?)host["host_id"])) hosts.RemoveAt(i);
-            else if (host["traverse"] is JsonValue legacy) host["traverse"] = Array(Strings(legacy));
+            var hosts = Read("hosts.json")?.AsArray() ?? new JsonArray();
+            foreach (var item in hosts)
+            {
+                if (item is not JsonObject host || !ValidId((string?)host["host_id"]))
+                    throw new InvalidDataException("A machine has no valid host ID.");
+                if (host["traverse"] is JsonValue legacy) host["traverse"] = Array(Strings(legacy));
+            }
+            return hosts;
         }
-        return hosts;
+        catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException
+            or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Could not read the saved machines in hosts.json.", error);
+        }
     }
 
     internal void Update(Action<JsonArray> update)

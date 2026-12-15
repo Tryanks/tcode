@@ -119,6 +119,29 @@ public partial class NativeHostingTests
     }
 
     [TestMethod]
+    public async Task DamagedRosterCannotConsumeAnInvitationOrDiscardAnotherMachine()
+    {
+        await using var host = await StartAsync("laptop");
+        string invite = await Invite(host);
+        string folder = Directory.CreateDirectory(Folder("mobile")).FullName;
+        string roster = Path.Combine(folder, "hosts.json");
+        await using var client = new RemoteClient(folder);
+        foreach (string invalid in new[] { "{", "null", "{}", """[{"host_id":"unknown"}]""" })
+        {
+            File.WriteAllText(roster, invalid);
+            StringAssert.Contains(Assert.Throws<InvalidDataException>(() => client.List()).Message, "hosts.json");
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.PairAsync(invite, "127.0.0.1", Cancel));
+            Assert.Throws<InvalidDataException>(() => client.Forget(Invitation.Parse(invite).HostId));
+            Assert.AreEqual(invalid, File.ReadAllText(roster));
+            Assert.IsFalse(File.Exists(Path.Combine(folder, "device.json")));
+            Assert.AreEqual(invite, (string?)(await Hosting(host, Wire.Tag("state")))["invite"]);
+        }
+        File.WriteAllText(roster, "[]");
+        await client.PairAsync(invite, "127.0.0.1", Cancel);
+        Assert.AreEqual(1, client.List().Count);
+    }
+
+    [TestMethod]
     public async Task NoEndpointOrIdentityUntilHostingEnabled()
     {
         await using var host = await StartAsync("disabled", false);
