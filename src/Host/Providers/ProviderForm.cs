@@ -160,6 +160,8 @@ internal sealed class ProviderForm
             {
                 string id = question.Required("id");
                 question["prefill"] = answers.Text(id);
+                if (question.Flag("multi_select") && answers[id] is JsonArray choices)
+                    question["selected"] = choices.DeepClone();
                 if (invalid.Contains(id)) labels.Add(question.Required("header"));
             }
             throw new ProtocolException("invalid_answer", "Check these answers and try again: " + string.Join(", ", labels));

@@ -316,13 +316,35 @@ internal abstract class ProviderSession : IProviderSession
     }
 
     protected void Ask(string id, JsonArray prompts, Func<JsonObject, CancellationToken, Task> reply,
-        string? parent = null, bool asynchronous = false)
+        string? parent = null, bool asynchronous = false, int revision = 0, string? validation = null)
     {
         questions.Add(id, reply);
         var request = new JsonObject { ["request_id"] = id, ["questions"] = prompts };
         if (parent is not null) request["parent_item_id"] = parent;
         if (asynchronous) request["delivery"] = "async";
+        if (revision > 0) request["revision"] = revision;
+        if (validation != null) request["validation_error"] = validation;
         Emit(AgentKind.UserInputRequested, request);
+    }
+
+    protected void AskForm(string id, ProviderForm form, Func<JsonObject, CancellationToken, Task> reply,
+        string? parent = null)
+    {
+        int revision = 0;
+        void Show(string? validation) => Ask(id, (JsonArray)form.Questions.DeepClone(), (answers, cancel) =>
+        {
+            JsonObject response;
+            try { response = form.Answer(answers); }
+            catch (ProtocolException failure) when (failure.Code == "invalid_answer")
+            {
+                Warn(failure.Message);
+                revision++;
+                Show(Command.Redact(failure.Message));
+                return Task.CompletedTask;
+            }
+            return reply(response, cancel);
+        }, parent, revision: revision, validation: validation);
+        Show(null);
     }
 
     protected bool PendingApproval(string id) => approvals.ContainsKey(id);

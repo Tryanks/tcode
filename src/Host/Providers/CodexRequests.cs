@@ -129,8 +129,7 @@ internal sealed partial class CodexSession
         {
             if (args.Text("mode") is not ("url" or "form")) throw new NotSupportedException("MCP requested an unsupported form.");
             var form = new ProviderForm(args, true);
-            Ask(rpcId.ToString(), (JsonArray)form.Questions.DeepClone(),
-                (answers, token) => Pipe.ReplyAsync(rpcId, form.Answer(answers), token));
+            AskForm(rpcId.ToString(), form, (response, token) => Pipe.ReplyAsync(rpcId, response, token));
         }
         catch (NotSupportedException e)
         {

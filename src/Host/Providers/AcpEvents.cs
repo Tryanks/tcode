@@ -92,9 +92,9 @@ internal partial class AcpSession
         var key = id.ToJsonString();
         var request = NewId("form");
         pending.Add(key, (request, cancel => Pipe.ReplyAsync(id, CancelForm(), cancel)));
-        Ask(request, (JsonArray)form.Questions.DeepClone(), async (answers, cancel) =>
+        AskForm(request, form, async (response, cancel) =>
         {
-            await Pipe.ReplyAsync(id, form.Answer(answers), cancel);
+            await Pipe.ReplyAsync(id, response, cancel);
             pending.Remove(key);
         }, data.Text("toolCallId") ?? Children.GetValueOrDefault(data.Required("sessionId")));
     }

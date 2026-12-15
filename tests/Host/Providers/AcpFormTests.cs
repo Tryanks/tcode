@@ -94,9 +94,13 @@ public sealed class AcpFormTests
         }), cancel);
         if (!decline)
         {
-            var error = await Assert.ThrowsAsync<ProtocolException>(() => Answer(values));
-            Assert.AreEqual("invalid_answer", error.Code);
-            Assert.Contains("passengers", error.Message);
+            await Answer(values);
+            var revised = await Next(AgentKind.UserInputRequested);
+            Assert.AreEqual(form.Text("request_id"), revised.Text("request_id"));
+            Assert.AreEqual(1L, revised.Number("revision"));
+            Assert.Contains("passengers", revised.Required("validation_error"));
+            Assert.AreEqual("Window", revised["questions"]![0].Text("prefill"));
+            Assert.AreEqual("Zürich", revised["questions"]![2]!["selected"]![0]!.ToString());
             Assert.IsFalse(File.Exists(Path.Combine(f.Project, "travel-form.json")));
             values["passengers"] = "2";
         }

@@ -64,10 +64,14 @@ public sealed class QuestionnaireTests
         fixture.ClickText("Window");
         app.RunUntil(() => Shows("How many passengers?"));
         Send("two");
-        app.RunUntil(() => fixture.Shell.Error.Contains("Trips: count"));
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.TestIdentifier == "question-validation-1" && t.Content.Contains("Trips: count")));
         string file = Path.Combine(fixture.Root, "booking.json");
         Assert.IsFalse(File.Exists(file));
         Assert.IsTrue(Shows("How many passengers?"));
+        Send("2.5");
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.TestIdentifier == "question-validation-2"));
+        Assert.IsTrue(app.FindAll<TextEditorNode>().Any(t => t.Text == "2.5"));
+        Assert.IsFalse(File.Exists(file));
         Send("2");
         app.RunUntil(() => !Shows("How many passengers?") && File.Exists(file), TimeSpan.FromSeconds(10));
         Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"accept","content":{"seat":"W","count":2}}"""),

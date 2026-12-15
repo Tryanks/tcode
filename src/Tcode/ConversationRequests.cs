@@ -38,6 +38,7 @@ public sealed partial class Workspace
         internal readonly Signal<bool> Expanded = new(expanded);
         internal readonly Signal<bool> Sending = new(false);
         internal readonly Questionnaire Answers = new();
+        internal string SentRevision { get; set; } = "";
     }
 
     private QuestionPage RequestPage(string session, string request, bool expanded = true)
@@ -55,7 +56,12 @@ public sealed partial class Workspace
         void Add(string session, JsonNode? approvals, JsonNode? input)
         {
             foreach (var approval in Elements(approvals)) pending.Add((session, Field(approval, "id")));
-            if (input != null) pending.Add((session, Field(input, "request_id")));
+            if (input == null) return;
+            var request = Field(input, "request_id");
+            pending.Add((session, request));
+            if (requestPages.TryGetValue((HostId, session, request), out var page) && page.Owner == SessionId &&
+                page.Sending.Value && Field(input, "revision") != page.SentRevision)
+                page.Sending.Value = false;
         }
         Add(SessionId, SessionStatus["pending_approvals"], SessionStatus["pending_user_input"]);
         foreach (var child in Elements(SessionStatus["child_requests"]))
@@ -80,10 +86,12 @@ public sealed partial class Workspace
     private async Task Respond(QuestionPage page, string action, JsonObject message)
     {
         string session = Field(message, "session_id"), request = Field(message, "request_id");
+        var input = PendingRequest(session, request, action == "respond_approval");
         if (!ComposerEditable || page.Sending.Value || page.Owner != SessionId ||
             requestPages.GetValueOrDefault((HostId, session, request)) != page ||
-            PendingRequest(session, request, action == "respond_approval") == null ||
+            input == null ||
             session != SessionId && conversationLog.ChildAnswer(session, request) != null) return;
+        page.SentRevision = Field(input, "revision");
         page.Sending.Value = true;
         if (await SendCommand(action, message).ConfigureAwait(false) == null)
             window.Post(() => page.Sending.Value = false);
@@ -237,6 +245,9 @@ public sealed partial class Workspace
             var panel = Column(header).AlignItems(Align.Stretch);
             if (!page.Expanded.Value) return panel;
             panel.Add(Stack().Height(1).Background(Design.Border));
+            if (Field(request, "validation_error") is { Length: > 0 } validation)
+                panel.Add(Text(validation).Wrap().Color(Design.Negative).FontSize(13).Padding(12, 8, 12, 0)
+                    .TestId("question-validation-" + Field(request, "revision")));
             var optionRows = Column().Gap(4).AlignItems(Align.Stretch);
             var body = Column(Text(Field(question, "question")).FontSize(14).LineHeight(20).Wrap().Selectable(), optionRows)
                 .Gap(8).Padding(12, 11).AlignItems(Align.Stretch);
