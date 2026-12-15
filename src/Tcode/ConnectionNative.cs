@@ -42,12 +42,13 @@ internal sealed partial class Connection
             try
             {
                 using var network = AcquireDiscovery();
+                MobileDiagnostics.Record("connecting");
                 remote = await devices.ConnectAsync(hostId, cancel).ConfigureAwait(false);
                 MobileDiagnostics.Record("connected");
             }
-            catch (IOException e)
+            catch (Exception e)
             {
-                if (e.Message is "AuthenticationRejected" or "ProtocolMismatch" or "AccessClosed" or "Unknown machine.")
+                if (e is IOException { Message: "AuthenticationRejected" or "ProtocolMismatch" or "AccessClosed" or "Unknown machine." })
                     CanRetry = false;
                 await devices.DisposeAsync().ConfigureAwait(false);
                 devices = null;
@@ -115,6 +116,7 @@ internal sealed partial class Connection
         await CloseAllPreviewsAsync().ConfigureAwait(false);
         if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
         if (devices != null) await devices.DisposeAsync().ConfigureAwait(false);
+        if (devices != null) MobileDiagnostics.Record("transport-closed");
 #if TCODE_DESKTOP
         if (pipe != null)
         {

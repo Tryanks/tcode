@@ -97,13 +97,26 @@ public sealed class MarkdownStreamTests
         var streaming = new Signal<bool>(true);
         using var ui = UITest.Mount(() => Workspace.MessageMarkdown(() => text.Value, () => streaming.Value),
             new Size(640, 480), new TestOptions { ImageDecoder = new NativeImageDecoder() });
-        ui.RunUntil(() => ui.FindAll<ImageNode>().Any(image => image.LoadState == ImageLoadState.Loaded));
+        void WaitForDiagram()
+        {
+            try
+            {
+                ui.RunUntil(() => ui.FindAll<ImageNode>().Any(image => image.LoadState == ImageLoadState.Loaded));
+            }
+            catch (UITestException failure)
+            {
+                var pictures = ui.FindAll<ImageNode>().Select(image => $"{image.LoadState} {image.LoadError}");
+                var textNodes = ui.FindAll<TextNode>().Select(label => label.Content);
+                Assert.Fail($"{failure.Message} Images [{string.Join(", ", pictures)}]. Text [{string.Join(", ", textNodes)}].");
+            }
+        }
+        WaitForDiagram();
         ui.Click(ui.FindByText("Show Mermaid source"));
         Assert.IsNotNull(ui.FindByText("graph TD\n A-->B"));
         ui.Click(ui.FindByText("Show diagram"));
         text.Value += " B-->";
         ui.AdvanceTime(TimeSpan.FromSeconds(1));
-        ui.RunUntil(() => ui.FindAll<ImageNode>().Any(image => image.LoadState == ImageLoadState.Loaded));
+        WaitForDiagram();
         streaming.Value = false;
         ui.AdvanceTime(TimeSpan.FromSeconds(1));
         ui.RunUntil(() => ui.FindAll<TextNode>().Any(t => t.Content.StartsWith("Diagram could not be drawn")));

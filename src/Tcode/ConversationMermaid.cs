@@ -21,32 +21,38 @@ public sealed partial class Workspace
         MermaidPreview? previous = null, Func<bool>? streaming = null) : Component
     {
         private readonly MermaidPreview preview = previous ?? new();
-        private readonly Signal<MermaidDrawing?> diagram = new(null);
-        private readonly Signal<string> error = new("");
-        private int generation;
 
         protected override Node Build()
         {
             var app = AppWindow.Current;
+            var render = Resource.Create(() => app.Theme.IsDark,
+                (dark, cancel) => Task.Run(() => (Dark: dark, Drawing: MermaidDrawing.Render(source, dark)), cancel));
             Effect.Start(() =>
             {
-                bool dark = app.Theme.IsDark;
-                diagram.Value = preview.Previous(source, dark);
-                error.Value = "";
-                _ = Render(app, dark, ++generation, Unmounted);
+                if (render.HasValue && render.Value.Dark == app.Theme.IsDark)
+                    preview.Remember(source, render.Value.Dark, render.Value.Drawing);
             });
-            bool Failed() => error.Value.Length != 0 && streaming?.Invoke() != true;
+
+            bool Failed() => render.Error != null && streaming?.Invoke() != true;
+            Node Source(Exception? error)
+            {
+                var label = Text(source).Font(CodeFont).Wrap().Selectable();
+                return error == null ? label : Column(label,
+                    Text(language.Get("markdown.mermaid_error_detail").Replace("%{message}", error.Message)).Wrap());
+            }
+
             return Column(Dynamic(() =>
             {
-                if (preview.ShowSource.Value || Failed())
-                    return Column(Text(source).Font(CodeFont).Wrap().Selectable(),
-                        Show(Failed, () => Text(() => error.Value).Wrap()));
-                if (diagram.Value is not { } result) return Text(language.Get("markdown.mermaid_drawing"));
+                if (preview.ShowSource.Value || Failed()) return Source(Failed() ? render.Error : null);
+                var dark = app.Theme.IsDark;
+                var result = render.HasValue && render.Value.Dark == dark
+                    ? render.Value.Drawing : preview.Previous(source, dark);
+                if (result == null) return Text(language.Get("markdown.mermaid_drawing"));
                 float scale = Math.Min(1, Math.Min(Math.Max(160, app.Size.Width - 48) / result.Width, 600 / result.Height));
                 var graphicSource = SvgSource.FromText(result.Svg);
                 string title = language.Get("markdown.mermaid_diagram");
-                var graphic = Image(graphicSource).MaxWidth(result.Width * scale).Height(Math.Max(1, result.Height * scale))
-                    .AccessibleName(title);
+                var graphic = Image(graphicSource).ErrorContent(Source).MaxWidth(result.Width * scale)
+                    .Height(Math.Max(1, result.Height * scale)).AccessibleName(title);
                 return owner == null ? graphic : graphic.Focusable().Clickable(() => owner.OpenImage(title, graphicSource));
             }), Row(Dynamic(() =>
                 SubtleButton(language.Get(preview.ShowSource.Value ? "markdown.mermaid_show_diagram" : "markdown.mermaid_show_source"),
@@ -55,29 +61,6 @@ public sealed partial class Workspace
                 {
                     if (app.Clipboard != null) _ = app.Clipboard.SetTextAsync(source);
                 }).FontSize(12)).AlignItems(Align.Center)).Gap(3).AlignItems(Align.Stretch);
-        }
-
-        private async Task Render(AppWindow app, bool dark, int request, CancellationToken cancel)
-        {
-            try
-            {
-                var result = await Task.Run(() => MermaidDrawing.Render(source, dark), cancel).ConfigureAwait(false);
-                app.Post(() =>
-                {
-                    if (cancel.IsCancellationRequested || request != generation) return;
-                    preview.Remember(source, dark, result);
-                    diagram.Value = result;
-                });
-            }
-            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-            catch (Exception failure)
-            {
-                app.Post(() =>
-                {
-                    if (!cancel.IsCancellationRequested && request == generation) error.Value =
-                        language.Get("markdown.mermaid_error_detail").Replace("%{message}", failure.Message);
-                });
-            }
         }
     }
 }

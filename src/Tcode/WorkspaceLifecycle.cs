@@ -4,8 +4,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    // Only root workspaces own a transport. Every open host (including hidden
-    // tabs) keeps its own delivery queue and subscriptions while it is parked.
     private void ObserveMobileConnection()
     {
         parked = true;
@@ -35,14 +33,13 @@ public sealed partial class Workspace
         {
             if (connection != null) MobileDiagnostics.Record("resuming");
             failures = 0;
-            // Connect awaits disposal of the previous transport, then restores
-            // the scope and subscriptions with the existing event cursors.
             _ = Connect();
         }
     }
 
     private void NetworkReturned()
     {
+        MobileDiagnostics.Record("network-available");
         if (parked || Unmounted.IsCancellationRequested || connection is not { CanRetry: true } current) return;
         if (reconnectScheduled || current.Closed)
         {
@@ -51,7 +48,6 @@ public sealed partial class Workspace
         }
         else if (Online)
         {
-            // iroh can migrate a healthy link. Check it before reconnecting.
             _ = CheckNetwork(current);
         }
     }

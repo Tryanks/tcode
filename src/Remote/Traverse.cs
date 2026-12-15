@@ -337,7 +337,7 @@ internal sealed class Traverse
         if (relay == null && direct.Length == 0) throw new IOException("no path to the machine");
         using var retry = Timeout(cancel, 12);
         try { return await endpoint.ConnectAsync(new(target.Id, relay, direct), protocol, retry.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
-        { throw new TimeoutException("The machine did not respond."); }
+        catch (OperationCanceledException cause) when (!cancel.IsCancellationRequested)
+        { throw new TimeoutException("The machine did not respond.", cause); }
     }
 }

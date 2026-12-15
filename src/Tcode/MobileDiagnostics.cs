@@ -2,14 +2,9 @@ using System.Diagnostics;
 
 namespace Tcode;
 
-// Simulator checks must wait for a mounted frame and an authenticated connection.
-// Never include launch arguments, exceptions' messages, device names or pairing links.
 internal static class MobileDiagnostics
 {
 #if ANDROID && DEBUG
-    // Android has no process argv for an activity. Only a debugger with access
-    // to private app storage can supply the simulator's one-use invitation.
-    // An external intent must still go through the confirmation form.
     internal static string[] LaunchArguments()
     {
         var root = Connection.DeviceDataDirectory;
