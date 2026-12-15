@@ -32,7 +32,7 @@ public sealed partial class Workspace
         if (Entries(sources).Any(source => (string?)source["url"] is string other && other != editing &&
             TraverseKey(other) == uri.AbsoluteUri)) return L("remote.traverse.duplicate");
         if (editing == null)
-            sources.Add(new JsonObject { ["kind"] = "custom", ["url"] = uri.AbsoluteUri, ["enabled"] = true });
+            sources.Add((JsonNode)new JsonObject { ["kind"] = "custom", ["url"] = uri.AbsoluteUri, ["enabled"] = true });
         else if (TraverseEntry(sources, editing) is { } original) original["url"] = uri.AbsoluteUri;
         else return L("remote.traverse.removed");
         PatchSetting("traverse", new JsonObject { ["sources"] = sources });
