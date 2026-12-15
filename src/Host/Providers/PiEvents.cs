@@ -11,6 +11,7 @@ internal sealed partial class PiSession
     private long processed;
     private JsonObject? turnUsage;
     private string? served;
+    private JsonObject? ending;
 
     protected override void Receive(JsonObject data)
     {
@@ -18,12 +19,36 @@ internal sealed partial class PiSession
         {
             case "response": Response(Pipe, data); break;
             case "extension_ui_request": Dialog(data); break;
-            case "agent_settled" when TurnId is { } turn:
+            case "agent_start" when ending != null:
+                CompletePending(ending);
                 Event(data);
-                Observe(ReadEntriesAsync(turn, Stopping));
+                break;
+            case "agent_settled" when TurnId is { } turn:
+                if (ending == null) Observe(SettleAsync(turn, data));
                 break;
             default: Event(data); break;
         }
+    }
+
+    private async Task SettleAsync(string turn, JsonObject settled)
+    {
+        ending = settled;
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
+        read.CancelAfter(TimeSpan.FromSeconds(5));
+        try { await ReadEntriesAsync(turn, read.Token); }
+        catch (OperationCanceledException) when (read.IsCancellationRequested && !Stopping.IsCancellationRequested)
+        {
+            Warn("pi did not return the turn checkpoint in time.");
+        }
+        catch (RpcFailure error) { Warn(error.Message); }
+        finally { CompletePending(settled); }
+    }
+
+    private void CompletePending(JsonObject settled)
+    {
+        if (ending != settled) return;
+        ending = null;
+        Event(settled);
     }
 
     internal void Event(JsonObject data)

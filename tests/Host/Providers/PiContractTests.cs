@@ -9,6 +9,60 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class PiContractTests
 {
     [TestMethod]
+    public async Task PiFinishesWithItsCheckpointAndRestoresExplicitThinkingOnBranchSwitch()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var runtime = new ProviderModule();
+            await using var host = new HostRuntime(root.FullName).Register(runtime);
+            var path = Path.Join(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            host.Settings["providers"] = new JsonObject { ["pi"] = new JsonObject { ["binary_path"] = path } };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var cancel = timeout.Token;
+            await host.OnHostAsync(async () =>
+            {
+                var events = new List<AgentEvent>();
+                TaskCompletionSource settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Receive(AgentEvent entry)
+                {
+                    events.Add(entry);
+                    if (entry.Kind == AgentKind.TurnCompleted) settled.TrySetResult();
+                }
+                string? Level() => events.Last(e => e.Kind == AgentKind.ProviderOptions)
+                    .Fields.Rows("selections").Single().Text("value");
+                await using var run = await runtime.StartAsync(new("thread", "pi", root.FullName), Receive, cancel);
+                Assert.AreEqual("medium", Level());
+                await run.SendAsync(new(SessionVerb.SetOption, Selection("reasoningEffort", "high")), cancel);
+                for (int n = 1; n <= 2; n++)
+                {
+                    settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await run.SendAsync(new(SessionVerb.SendTurn, new() { ["text"] = $"Leg {n}", ["delivery_id"] = n }), cancel);
+                    await settled.Task.WaitAsync(cancel);
+                    var completed = events.Last(e => e.Kind == AgentKind.TurnCompleted);
+                    var point = events.TakeWhile(e => e != completed).Last(e => e.Kind == AgentKind.TurnCheckpoint);
+                    Assert.AreEqual(completed.Fields.Text("turn_id"), point.Fields.Text("turn_id"));
+                    Assert.AreEqual($"note-{n}", point.Fields.Text("checkpoint_id"));
+                }
+                var fields = new JsonObject { ["mode"] = "conversation", ["checkpoint_id"] = "note-2" };
+                await run.SendAsync(new(SessionVerb.Rewind, fields), cancel);
+                Assert.AreEqual("high", Level());
+                fields["undo_token"] = events.Single(e => e.Kind == AgentKind.RewindCompleted).Fields.Required("undo_token");
+                await run.SendAsync(new(SessionVerb.UndoRewind, fields), cancel);
+                Assert.AreEqual("high", Level());
+                Assert.HasCount(1, events.Where(e => e.Kind == AgentKind.RewindUndone));
+                settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await run.SendAsync(new(SessionVerb.SendTurn, new() { ["text"] = "Third", ["delivery_id"] = 3 }), cancel);
+                await settled.Task.WaitAsync(cancel);
+                Assert.IsTrue(events.Any(e => e.Kind == AgentKind.Warning && e.Fields.Text("message") == "Entries unavailable"));
+                Assert.HasCount(3, events.Where(e => e.Kind == AgentKind.TurnCompleted));
+                Assert.HasCount(2, events.Where(e => e.Kind == AgentKind.TurnCheckpoint));
+            });
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public void PiFiltersThinkingOptionsByModelAndDoesNotShareTheSelectedLevel()
     {
         var state = ParseObject("""{"model":{"provider":"west","id":"a/b"},"thinkingLevel":"xhigh"}""")!;
@@ -37,7 +91,7 @@ public sealed class PiContractTests
         var input = PiSession.Question(new JsonObject { ["method"] = "input", ["id"] = "q", ["title"] = "Name", ["placeholder"] = "database" });
         Assert.AreEqual("Name (database)", input.Text("question"));
     }
-[TestMethod]
+    [TestMethod]
     public async Task PiMatchesStreamingBlocksAcrossRetriesAndCombinesToolAndRequestCosts()
     {
         var events = new List<AgentEvent>();

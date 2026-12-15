@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity, 10); return; }
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
+if (args is ["--mode", "rpc", ..]) { await PiRpc.RunAsync(); return; }
 if (args is ["--editor-streams"])
 {
     var diagnostics = new byte[1_048_593];

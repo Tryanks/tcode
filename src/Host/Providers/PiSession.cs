@@ -8,6 +8,7 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
     private string? registrationFile;
     private string? instructionsFile;
     private string? sessionFile;
+    private string? requestedThinking;
     private string? lastEntry;
     private long? window;
     private readonly Dictionary<string, CancellationTokenSource> dialogs = [];
@@ -79,9 +80,9 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
         if (branch is not null && !File.Exists(branch)) throw new ProtocolException("target_not_found", "The pi branch has been removed.");
         if ((branch ?? Launch.Extras.Object("resume_cursor").Text("session_file") ?? Resume("session_id")) is { } path)
             args.AddRange(["--session", path]);
-        var thinking = Options.Selected("reasoningEffort");
+        requestedThinking = Options.Selected("reasoningEffort");
         var forking = ForkPoint is "before" or "tail";
-        if (!forking && thinking is not null) args.AddRange(["--thinking", thinking]);
+        if (!forking && requestedThinking is not null) args.AddRange(["--thinking", requestedThinking]);
         var command = Command;
         if (!string.IsNullOrWhiteSpace(Launch.Instructions))
         {
@@ -113,7 +114,7 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
             var outcome = Checkpoint is null ? await SendAsync("clone", null, cancel)
                 : await SendAsync("fork", new() { ["entryId"] = Checkpoint }, cancel);
             CheckFork(outcome);
-            if (thinking is not null) await SetThinkingAsync(thinking, cancel);
+            if (requestedThinking is not null) await SetThinkingAsync(requestedThinking, cancel);
         }
         if (Model is { } model) await SetModelAsync(model, cancel);
         var state = await SendAsync("get_state", null, cancel);
@@ -167,7 +168,9 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
     private async Task SetThinkingAsync(string level, CancellationToken cancel)
     {
         await SendAsync("set_thinking_level", new() { ["level"] = level }, cancel);
-        Thinking(level);
+        requestedThinking = level;
+        var state = await SendAsync("get_state", null, cancel);
+        if (state.Text("thinkingLevel") is { } actual) Thinking(actual);
     }
 
     private async Task CommandsAsync(CancellationToken cancel)
@@ -224,7 +227,19 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
             return;
         }
         Finish("interrupted");
-        Adopt(await SendAsync("get_state", null, cancel));
+        var state = await SendAsync("get_state", null, cancel);
+        var model = state.Object("model");
+        if (requestedThinking is { } level && model.Flag("reasoning") && WireId(model) == Model
+            && state.Text("thinkingLevel") != level)
+        {
+            try
+            {
+                await SendAsync("set_thinking_level", new() { ["level"] = level }, cancel);
+                state = await SendAsync("get_state", null, cancel);
+            }
+            catch (RpcFailure error) { Warn(error.Message); }
+        }
+        Adopt(state);
         Observe(ReadEntriesAsync(null, Stopping));
         if (undo) Emit(AgentKind.RewindUndone, new JsonObject { ["checkpoint_id"] = key });
         else
@@ -276,6 +291,7 @@ internal sealed partial class PiSession(SessionBinding binding) : PipeSession(bi
                     if (data.Text("model") is { } model && model != Model) await SetModelAsync(model, cancel);
                     if ((data["option_selections"] as JsonArray).Selected("reasoningEffort") is { } level)
                         await SetThinkingAsync(level, cancel);
+                    else requestedThinking = null;
                     Applied(true);
                 }
                 catch (RpcFailure e) { Warn(e.Message); Applied(false); }
