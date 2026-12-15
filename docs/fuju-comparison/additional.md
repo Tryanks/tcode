@@ -1,0 +1,101 @@
+# Additional Fuju captures
+
+[All comparisons](README.md)
+
+These are extra product states. Each image links to the original PNG.
+
+## Android
+
+[Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49470853030). The malformed link tests rejection. A fresh invitation then connects over iroh. Back returns to the thread list.
+
+| Android start · 320 × 640 | Android pair · 320 × 640 |
+| --- | --- |
+| [![Android start](additional/android-start.png)](additional/android-start.png) | [![Android pair](additional/android-pair.png)](additional/android-pair.png) |
+
+| Android connected · 320 × 640 | Android history · 320 × 640 |
+| --- | --- |
+| [![Android connected](additional/android-connected.png)](additional/android-connected.png) | [![Android history](additional/android-history.png)](additional/android-history.png) |
+
+| Android foreground · 320 × 640 | Android back · 320 × 640 |
+| --- | --- |
+| [![Android foreground](additional/android-foreground.png)](additional/android-foreground.png) | [![Android back](additional/android-back.png)](additional/android-back.png) |
+
+## iOS
+
+[iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49470853030). The OS handles the invitation URL. The connected view, selected thread and foreground history come from a separate host.
+
+| iOS start · 1206 × 2622 | iOS pair · 1206 × 2622 |
+| --- | --- |
+| [![iOS start](additional/ios-start.png)](additional/ios-start.png) | [![iOS pair](additional/ios-pair.png)](additional/ios-pair.png) |
+
+| iOS system open · 1206 × 2622 | iOS connected · 1206 × 2622 |
+| --- | --- |
+| [![iOS system open](additional/ios-system-open.png)](additional/ios-system-open.png) | [![iOS connected](additional/ios-connected.png)](additional/ios-connected.png) |
+
+| iOS history · 1206 × 2622 | iOS foreground · 1206 × 2622 |
+| --- | --- |
+| [![iOS history](additional/ios-history.png)](additional/ios-history.png) | [![iOS foreground](additional/ios-foreground.png)](additional/ios-foreground.png) |
+
+## Review and merge
+
+The Chromium client connected to disposable repositories on a local Gitea server. Review, labels and merge operated on fixture PRs there. The merge confirmation and completed view are from a fresh repository after the dialog lifetime fix.
+
+| Local review note · 1200 × 800 | Local approval · 1200 × 800 |
+| --- | --- |
+| [![Local review note](additional/local-review-note.png)](additional/local-review-note.png) | [![Local approval](additional/local-approval.png)](additional/local-approval.png) |
+
+| Local approved · 1200 × 800 | Labels applied · 1200 × 800 |
+| --- | --- |
+| [![Local approved](additional/local-approved.png)](additional/local-approved.png) | [![Labels applied](additional/labels-applied.png)](additional/labels-applied.png) |
+
+| Merge confirm · 1200 × 800 | Merge success · 1200 × 800 |
+| --- | --- |
+| [![Merge confirm](additional/merge-confirm.png)](additional/merge-confirm.png) | [![Merge success](additional/merge-success.png)](additional/merge-success.png) |
+
+## Claude Code
+
+The real CLI supplied the catalog. A small local marketplace supplied the test plugin. Checks against the CLI verified installation, disable, enable and removal in the isolated account.
+
+| Plugin browser · 1200 × 844 | Plugin last · 1200 × 844 |
+| --- | --- |
+| [![Plugin browser](additional/plugin-browser.png)](additional/plugin-browser.png) | [![Plugin last](additional/plugin-last.png)](additional/plugin-last.png) |
+
+| Plugin install · 1200 × 844 | Plugin installed · 1200 × 844 |
+| --- | --- |
+| [![Plugin install](additional/plugin-install.png)](additional/plugin-install.png) | [![Plugin installed](additional/plugin-installed.png)](additional/plugin-installed.png) |
+
+| Tag confirmed disabled · 1200 × 844 | Tag enabled · 1200 × 844 |
+| --- | --- |
+| [![Tag confirmed disabled](additional/tag-confirmed-disabled.png)](additional/tag-confirmed-disabled.png) | [![Tag enabled](additional/tag-enabled.png)](additional/tag-enabled.png) |
+
+| Tag removed · 1200 × 844 |
+| --- |
+| [![Tag removed](additional/tag-removed.png)](additional/tag-removed.png) |
+
+## Grok and other providers
+
+The application loaded provider status and requested approval before the Grok CLI installed a local plugin. A pending choice survived leaving the catalog. Decline and Cancel both left the selected plugin uninstalled and produced identical stopped views.
+
+| Live harnesses · 1200 × 844 | Grok waiting · 1200 × 844 |
+| --- | --- |
+| [![Live harnesses](additional/live-harnesses.png)](additional/live-harnesses.png) | [![Grok waiting](additional/grok-waiting.png)](additional/grok-waiting.png) |
+
+| Grok pending list · 1200 × 844 | Grok accepted · 1200 × 844 |
+| --- | --- |
+| [![Grok pending list](additional/grok-pending-list.png)](additional/grok-pending-list.png) | [![Grok accepted](additional/grok-accepted.png)](additional/grok-accepted.png) |
+
+| Grok stopped · 1200 × 844 | Grok cancelled · 1200 × 844 |
+| --- | --- |
+| [![Grok stopped](additional/grok-stopped.png)](additional/grok-stopped.png) | [![Grok cancelled](additional/grok-cancelled.png)](additional/grok-cancelled.png) |
+
+## Compact plugin controls
+
+Native compact layout on Linux with the same CLI catalog. The first row uses 320 logical pixels.
+
+| 320 px harness · 320 × 690 | 320 px browse · 320 × 690 |
+| --- | --- |
+| [![320 px harness](additional/compact320-harness.png)](additional/compact320-harness.png) | [![320 px browse](additional/compact320-browse.png)](additional/compact320-browse.png) |
+
+| Claude harness · 390 × 844 | Compact browse · 390 × 844 |
+| --- | --- |
+| [![Claude harness](additional/claude-harness.png)](additional/claude-harness.png) | [![Compact browse](additional/compact-browse.png)](additional/compact-browse.png) |
