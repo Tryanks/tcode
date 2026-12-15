@@ -12,6 +12,25 @@ public sealed class ReplicaTests
     };
 
     [TestMethod]
+    public void StoppingTheListenerDropsTheOldInvitationWithoutHidingPausedPairing()
+    {
+        var replica = new Replica();
+        void Update(string state) => replica.Accept(new JsonObject
+        {
+            ["topic"] = new JsonObject { ["type"] = "hosting" },
+            ["event"] = new JsonObject { ["type"] = "hosting_replaced", ["content"] = JsonNode.Parse(state) }
+        });
+        Update("""{"enabled":true,"invite":"fixture"}""");
+        Assert.AreEqual("fixture", (string?)replica.Hosting?["invite"]);
+        Update("""{"enabled":false,"unavailable":"disabled"}""");
+        Assert.IsNull(replica.Hosting);
+        Assert.AreEqual("disabled", replica.HostingUnavailable);
+        Update("""{"enabled":false,"devices":[{"name":"Tablet"}]}""");
+        Assert.IsNull(replica.HostingUnavailable);
+        Assert.AreEqual("Tablet", (string?)replica.Hosting?["devices"]?[0]?["name"]);
+    }
+
+    [TestMethod]
     public void AHistoryPageRacingWithLiveDeliveryPreservesBothEndsOfTheThread()
     {
         var replica = new Replica();

@@ -1715,6 +1715,9 @@ toast:
 remote:
   failed: "Could not update remote access: %{error}"
   hosting_off: "Remote access is off on this machine. Turn it on in Remote first."
+  browser_only: "This host is running in browser-only mode. To pair native devices, start Tcode serve without --browser-only on the host."
+  desktop_required: "To pair native devices, turn on remote access in Settings → Remote in the desktop app on this machine."
+  listener_failed: "Remote access failed to start. Check the host log and the configured network port."
   learn_more: "Learn more"
   host:
     section: "THIS MACHINE"

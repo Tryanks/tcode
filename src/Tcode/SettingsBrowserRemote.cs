@@ -10,7 +10,8 @@ public sealed partial class Workspace
     private Node BrowserRemoteSettings() => Dynamic(() =>
     {
         _ = SettingsRevision;
-        if (Hosting is not { } host) return Stack();
+        if (Hosting is not { } host)
+            return SettingGroup("remote.host.section", SettingFootnote(HostingNotice()).Padding(12));
         bool accepting = (bool?)host["enabled"] == true;
         var section = Column(SettingGroup("remote.host.section",
             SettingToggle("remote.pairing.title", () => accepting,

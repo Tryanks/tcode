@@ -11,7 +11,7 @@ public sealed partial class Workspace
     private Node GroupSettings() => DataSettings(() =>
     {
         if (!CanManageHosting || Hosting == null)
-            return [SettingGroup("group.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
+            return [SettingGroup("group.section", SettingFootnote(HostingNotice()).Padding(12))];
         if (Hosting["group"] is not { } group) return [GroupSetupSettings()];
         string name = Field(group, "name");
         var machines = Entries(group["machines"]).ToList();

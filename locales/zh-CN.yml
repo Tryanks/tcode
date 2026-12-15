@@ -1708,6 +1708,9 @@ toast:
 remote:
   failed: "无法更新远程连接：%{error}"
   hosting_off: "本机未开启远程连接。请先在远程连接中开启。"
+  browser_only: "此主机仅提供网页访问。如需配对客户端，请在主机上运行 Tcode serve，不加 --browser-only 参数。"
+  desktop_required: "如需配对客户端，请在这台机器的桌面应用中打开“设置 → 远程连接”，开启远程连接。"
+  listener_failed: "远程连接启动失败。请检查主机日志和端口设置。"
   learn_more: "了解更多"
   host:
     section: "本机"

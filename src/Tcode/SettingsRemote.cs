@@ -21,6 +21,14 @@ public sealed partial class Workspace
 
     internal bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
 
+    private string HostingNotice() => L(Common.HostingUnavailable switch
+    {
+        "browser_only" => "remote.browser_only",
+        "start_failed" => "remote.listener_failed",
+        _ when OperatingSystem.IsBrowser() => "remote.desktop_required",
+        _ => "remote.hosting_off"
+    });
+
     internal void OpenHostSearch() => OpenPalette();
     internal Func<Node>? MachinePicker { get; set; }
     internal Action? CloseMachinePicker { get; set; }
@@ -51,6 +59,7 @@ public sealed partial class Workspace
         DataSettings(() =>
         {
             var rows = new List<Node>();
+            if (Common.HostingUnavailable == "start_failed") rows.Add(SettingFootnote(HostingNotice()).Padding(12));
             if (!CanManageHosting || Hosting == null) return rows;
             rows.Add(SettingRow("remote.pairing.title", SettingToggle("remote.pairing.title", () => (bool?)Hosting?["enabled"] ?? false,
                 value => _ = ChangeHosting("set_enabled", value))));
@@ -118,7 +127,7 @@ public sealed partial class Workspace
     private Node SpaceSettings() => DataSettings(() =>
     {
         if (!CanManageHosting || Hosting == null)
-            return [SettingGroup("spaces.section", SettingFootnote(L("remote.hosting_off")).Padding(12))];
+            return [SettingGroup("spaces.section", SettingFootnote(HostingNotice()).Padding(12))];
         var rows = Entries(Hosting["spaces"]).Select(SpaceCard).ToList();
         rows.Add(Row(HostingActionButton("spaces.new", () => _ = OpenHostingForm(HostingForm.CreateSpace), "plus"))
             .Padding(12, 10));

@@ -101,7 +101,14 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
     private async Task<JsonObject?> SnapshotAsync(HostCall call)
     {
         await configuring.WaitAsync(call.Cancel);
-        return listener == null ? null : Wire.Tag("hosting_replaced", Snapshot());
+        if (listener != null) return Wire.Tag("hosting_replaced", Snapshot());
+        return Wire.Tag("hosting_replaced", new JsonObject
+        {
+            ["enabled"] = false, ["expires_in_secs"] = 0, ["host_id"] = Registry?.Id ?? "",
+            ["host_name"] = requested?.Name ?? "", ["devices"] = new JsonArray(),
+            ["spaces"] = new JsonArray(), ["traverse"] = new JsonArray(),
+            ["unavailable"] = enabled == false ? "browser_only" : problem == null ? "disabled" : "start_failed"
+        });
     }
 
     private JsonObject Snapshot(string? created = null)

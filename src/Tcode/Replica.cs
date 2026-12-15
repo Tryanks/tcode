@@ -10,6 +10,7 @@ internal sealed class Replica
     internal JsonNode? Settings { get; private set; }
     internal JsonNode? Providers { get; private set; }
     internal JsonNode? Hosting { get; private set; }
+    internal string? HostingUnavailable { get; private set; }
     internal JsonNode? BrowserAccess { get; private set; }
     internal DateTimeOffset HostingReceivedAt { get; private set; }
     internal JsonNode? Scope { get; private set; }
@@ -95,6 +96,7 @@ internal sealed class Replica
                     Sessions.Clear();
                     Select("");
                     Settings = Hosting = Providers = Activity = BrowserAccess = SettledCounts = summary = null;
+                    HostingUnavailable = null;
                 }
                 Scope = scope;
                 HostHome = (string?)scope?["type"] == "full" ? (string?)data?["home"] : null;
@@ -133,7 +135,11 @@ internal sealed class Replica
                 break;
             case "settings_snapshot":
             case "settings_replaced": Settings = data; break;
-            case "hosting_replaced": Hosting = data; HostingReceivedAt = DateTimeOffset.UtcNow; break;
+            case "hosting_replaced":
+                HostingUnavailable = (string?)data?["unavailable"];
+                Hosting = HostingUnavailable == null ? data : null;
+                HostingReceivedAt = DateTimeOffset.UtcNow;
+                break;
             case "browser_access_replaced": BrowserAccess = data; break;
             case "providers_replaced": Providers = data; break;
             case "provider_usage_changed":

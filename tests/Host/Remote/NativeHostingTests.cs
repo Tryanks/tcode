@@ -64,6 +64,21 @@ public partial class NativeHostingTests
     }
 
     [TestMethod]
+    public async Task BrowserOnlyHostReportsWhyPairingIsOffWithoutCreatingAnIdentity()
+    {
+        await using var host = new HostRuntime(Folder("web"));
+        host.Settings = new JsonObject { ["remote_hosting_enabled"] = true };
+        host.Register(new RemoteModule(port: 0, enabled: false, advertise: false));
+        await host.StartAsync();
+        var state = await host.InvokeAsync(HostPeer.Local, "subscribe", "hosting", new JsonObject(), Cancel);
+        Assert.AreEqual("hosting_replaced", (string?)state["type"]);
+        Assert.AreEqual("browser_only", (string?)state["content"]?["unavailable"]);
+        Assert.AreEqual(false, (bool?)state["content"]?["enabled"]);
+        Assert.IsNull(state["content"]?["invite"]);
+        Assert.IsFalse(File.Exists(Path.Join(host.DataDirectory, "traverse.json")));
+    }
+
+    [TestMethod]
     public async Task NoEndpointOrIdentityUntilHostingEnabled()
     {
         await using var host = await StartAsync("disabled", false);
@@ -77,6 +92,24 @@ public partial class NativeHostingTests
         var invite = Invitation.Parse(await Invite(host));
         Assert.AreNotEqual(0, (int)invite.Port);
         Assert.IsTrue(File.Exists(Path.Combine(host.DataDirectory, "traverse.json")));
+        var disabled = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var subscription = await host.OnHostAsync(() => host.Subscribe(new HostCall(HostPeer.Local, "hosting", new(), Cancel),
+            message =>
+            {
+                if ((string?)message["content"]?["unavailable"] == "disabled") disabled.TrySetResult(message);
+            }));
+        await host.OnHostAsync(() =>
+        {
+            host.Settings["remote_hosting_enabled"] = false;
+            host.NotifySettingsChanged();
+        });
+        var update = await disabled.Task.WaitAsync(Cancel);
+        await host.OnHostAsync(subscription.Dispose);
+        Assert.AreEqual("hosting_replaced", (string?)update["type"]);
+        Assert.AreEqual(false, (bool?)update["content"]?["enabled"]);
+        Assert.IsNull(update["content"]?["invite"]);
+        Assert.IsEmpty(update["content"]!["devices"]!.AsArray());
+        await Assert.ThrowsAsync<ProtocolException>(() => Invite(host));
     }
 
     [TestMethod]
