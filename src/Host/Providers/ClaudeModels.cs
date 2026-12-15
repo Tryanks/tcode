@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Tcode.Host.Providers.ProviderJson;
@@ -16,8 +19,10 @@ internal static partial class HarnessVersion
 
 internal sealed class ClaudeModels
 {
-    private readonly Dictionary<string, (JsonObject Model, JsonObject Adapter, JsonObject? Limits)> entries = [];
+    private readonly Dictionary<string, (JsonObject Model, JsonObject Adapter, Version? Min, Version? Max)> entries = [];
     private readonly Dictionary<string, string> aliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DateTimeOffset updated;
+    private readonly List<string> issues = [];
     internal static readonly ClaudeModels Bundled = ReadBundled();
 
     private static ClaudeModels ReadBundled()
@@ -31,12 +36,27 @@ internal sealed class ClaudeModels
     {
         if (manifest.Number("version") != 1 || manifest.Object("providers").Object("claudeAgent") is not { } family)
             throw new InvalidDataException("Unsupported Claude model manifest.");
+        if (manifest.Text("updatedAt") is { } date && !DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out updated))
+            throw new InvalidDataException("Invalid Claude model manifest date.");
         foreach (var row in family.Rows("models"))
         {
-            if (row.Trimmed("slug") is not { } slug || row.Trimmed("name") is not { } label) continue;
+            if (row.Trimmed("slug") is not { } slug || row.Trimmed("name") is not { } label)
+            { issues.Add("Skipped a Claude model with no ID or name."); continue; }
+            if (entries.ContainsKey(slug))
+            { issues.Add($"Skipped a duplicate Claude model '{slug}'."); continue; }
             var profile = family.Object("profiles").Object(row.Text("profile") ?? "");
-            if (profile is null && row.Text("profile") is not null) continue;
+            if (profile is null && row.Text("profile") is not null)
+            { issues.Add($"Skipped '{slug}' because its model profile is missing."); continue; }
+            var limits = row.Object("adapter").Object("claudeCode");
+            var min = HarnessVersion.Parse(limits.Text("minVersion"));
+            var max = HarnessVersion.Parse(limits.Text("maxVersionExclusive"));
+            if (min is null && limits?["minVersion"] is not null || max is null && limits?["maxVersionExclusive"] is not null ||
+                min is not null && max is not null && min >= max)
+            { issues.Add($"Skipped '{slug}' because its Claude Code version range is invalid."); continue; }
             var adapter = profile.Object("adapter").Object("claudeCode") ?? new JsonObject();
+            if (adapter.Object("contextWindowTokens") is { } sizes && sizes.Any(pair => sizes.Number(pair.Key) is not > 0))
+            { issues.Add($"Skipped '{slug}' because its context window sizes are invalid."); continue; }
             var options = new JsonArray();
             foreach (var descriptor in profile.Object("capabilities").Rows("optionDescriptors"))
             {
@@ -63,26 +83,26 @@ internal sealed class ClaudeModels
                     choices.Add(Choice(value, entry.Text("label") ?? value, entry.Text("description")));
                     if (entry.Flag("isDefault")) initial ??= value;
                 }
-                options.Add(Select(id, title, choices, initial, role));
+                if (choices.Count > 0) options.Add(Select(id, title, choices, initial, role));
             }
             if (adapter.Number("fixedContextWindowTokens") is { } fixedWindow && !options.Any(option => option.Text("id") == "contextWindow"))
             {
                 var text = fixedWindow % 1000000 == 0 ? $"{fixedWindow / 1000000}M" : $"{fixedWindow / 1000}k";
                 options.Add(Select("contextWindow", "Context Window", new JsonArray(Choice(text.ToLowerInvariant(), text)), text.ToLowerInvariant(), "context_window"));
             }
-            if (options.FirstOrDefault(row => row.Text("id") == "contextWindow") is JsonObject window)
+            if (options.FirstOrDefault(row => row.Text("id") == "contextWindow") is JsonObject window && window["options"] is JsonArray sizesList)
             {
                 window["minimum"] = 100000;
                 long? largest = adapter.Number("fixedContextWindowTokens") ??
                     adapter.Object("contextWindowTokens")?.Select(pair => (long?)pair.Value).Max();
                 if (largest is not null && CodexApi.Window(window.Text("default_value")) == largest)
                 {
-                    window["options"]!.AsArray().Insert(0, Choice("auto", "Auto", "Claude Code's own window: its auto setting, or the size /autocompact saved"));
+                    sizesList.Insert(0, Choice("auto", "Auto", "Claude Code's own window: its auto setting, or the size /autocompact saved"));
                     window["default_value"] = "auto";
                 }
             }
             entries[slug] = (ModelSpec(slug, label, family.Object("defaults").Text("chat") == slug, options),
-                adapter, row.Object("adapter").Object("claudeCode"));
+                adapter, min, max);
             foreach (var alias in row.Strings("aliases")) aliases.TryAdd(alias, slug);
         }
         if (entries.Count == 0) throw new InvalidDataException("Claude's model catalog is empty.");
@@ -90,16 +110,16 @@ internal sealed class ClaudeModels
 
     internal JsonArray List(Version? installed)
         => entries.Values.Where(entry => installed is null ||
-            (HarnessVersion.Parse(entry.Limits.Text("minVersion")) is not { } min || installed >= min) &&
-            (HarnessVersion.Parse(entry.Limits.Text("maxVersionExclusive")) is not { } max || installed < max))
+            (entry.Min is null || installed >= entry.Min) && (entry.Max is null || installed < entry.Max))
             .Select(entry => entry.Model).Copies();
 
     internal (string? Id, string? Effort, JsonObject Flags) Resolve(string? name, JsonArray options)
     {
         var flags = new JsonObject();
         string? effort = options.Selected("reasoningEffort");
-        var normalized = name?.Split('[')[0];
-        if (normalized is null || !entries.TryGetValue(aliases.GetValueOrDefault(normalized, normalized), out var entry))
+        var normalized = name?.Trim().Split('[')[0];
+        if (normalized is null || !entries.TryGetValue(normalized, out var entry) &&
+            (!aliases.TryGetValue(normalized, out var slug) || !entries.TryGetValue(slug, out entry)))
             return (name, effort, flags);
         var id = entry.Model.Required("id");
         var available = entry.Model.Rows("options");
@@ -114,7 +134,8 @@ internal sealed class ClaudeModels
         var selected = CodexApi.SelectedWindow(options);
         var native = available.FirstOrDefault(row => row.Text("id") == "contextWindow").Text("default_value");
         var window = selected ?? CodexApi.Window(native);
-        if (window is not null && window >= 100000)
+        if (window >= 100000 && (entry.Adapter.Number("fixedContextWindowTokens") is not null ||
+                entry.Adapter.Object("contextWindowTokens") is { Count: > 0 }))
         {
             var tokens = entry.Adapter.Object("contextWindowTokens");
             if (tokens is not null && window > CodexApi.Window(native))
@@ -128,43 +149,68 @@ internal sealed class ClaudeModels
         return (id, effort, flags);
     }
 
+    private const string Primary = "https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json";
+    private const string Mirror = "https://raw.githubusercontent.com/Tryanks/tcode/main/src/Host/Providers/ClaudeModels.json";
+    private const string LegacyMirror = "https://raw.githubusercontent.com/Tryanks/tcode/main/crates/agent/src/claude_model_manifest.json";
+
     internal static async Task<ClaudeModels> LoadAsync(string data, HttpClient client, bool network, Action<string> report, CancellationToken cancel)
     {
         var path = Path.Combine(data, "claude-model-manifest.json");
         var models = Bundled;
+        JsonObject? cache = null;
         if (File.Exists(path))
         {
             try
             {
-                var cache = ParseObject(await File.ReadAllTextAsync(path, cancel));
-                if (cache.Object("manifest") is { } saved)
+                var saved = ParseObject(await File.ReadAllTextAsync(path, cancel));
+                if (saved.Object("manifest") is not { } manifest) throw new InvalidDataException("Invalid cached Claude model manifest.");
+                var candidate = new ClaudeModels(manifest);
+                if (candidate.updated >= models.updated)
                 {
-                    models = new ClaudeModels(saved);
-                    if (Wire.Now - cache.Number("fetchedAtMs") < 3600000) return models;
+                    cache = saved;
+                    models = candidate;
                 }
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { report(e.Message); }
         }
-        if (!network) return models;
-        foreach (var source in new[]
+        if (network && (cache.Number("fetchedAtMs") is not { } fetched || Wire.Now - fetched is < 0 or >= 3600000))
         {
-            "https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json",
-            "https://raw.githubusercontent.com/Tryanks/tcode/main/crates/agent/src/claude_model_manifest.json"
-        })
-        {
-            try
+            var refreshed = false;
+            var sources = new Queue<string>([Primary, Mirror]);
+            while (sources.TryDequeue(out var source))
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                var text = await client.GetStringAsync(source, timeout.Token);
-                if (text.Length > 1024 * 1024 || ParseObject(text) is not { } manifest) throw new InvalidDataException("Invalid Claude model manifest.");
-                models = new ClaudeModels(manifest);
-                var next = new JsonObject { ["fetchedAtMs"] = Wire.Now, ["manifest"] = manifest };
-                await PrivateFile.WriteAsync(path, next.ToJsonString(), cancel);
-                break;
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    using var request = new HttpRequestMessage(HttpMethod.Get, source);
+                    if (cache.Text("source") == source && EntityTagHeaderValue.TryParse(cache.Text("etag"), out var tag))
+                        request.Headers.IfNoneMatch.Add(tag);
+                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                    if (source == Mirror && response.StatusCode == HttpStatusCode.NotFound)
+                    { sources.Enqueue(LegacyMirror); continue; }
+                    if (response.StatusCode == HttpStatusCode.NotModified && request.Headers.IfNoneMatch.Count > 0)
+                    { refreshed = true; continue; }
+                    response.EnsureSuccessStatusCode();
+                    await response.Content.LoadIntoBufferAsync(1024 * 1024, timeout.Token);
+                    var manifest = ParseObject(await response.Content.ReadAsStringAsync(timeout.Token))
+                        ?? throw new InvalidDataException("Invalid Claude model manifest.");
+                    var candidate = new ClaudeModels(manifest);
+                    if (candidate.updated < models.updated) continue;
+                    models = candidate;
+                    refreshed = true;
+                    cache = new JsonObject { ["source"] = source, ["etag"] = response.Headers.ETag?.ToString(), ["manifest"] = manifest };
+                }
+                catch (Exception e) when (!cancel.IsCancellationRequested) { report(e.Message); }
             }
-            catch (Exception e) when (!cancel.IsCancellationRequested) { report(e.Message); }
+            if (refreshed && cache is not null)
+            {
+                cache["fetchedAtMs"] = Wire.Now;
+                try { await PrivateFile.WriteAsync(path, cache.ToJsonString(), cancel); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { report(e.Message); }
+            }
         }
+        foreach (var issue in models.issues) report(issue);
         return models;
     }
 }
