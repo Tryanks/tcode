@@ -92,6 +92,46 @@ public sealed class GitControlTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void FailedPushCanBeRetriedFromTheNotificationOnlyOnTheOriginalHead(bool changeHead)
+    {
+        using var fixture = new TimelineFixture(Setup, ("thread",
+            ["""{"type":"turn_started","turn_id":"one"}""", """{"type":"turn_completed","turn_id":"one","status":"completed"}"""]));
+        var root = fixture.Root;
+        var app = fixture.App;
+        var remote = Path.Combine(Path.GetDirectoryName(root)!, "unavailable.git");
+        Git(root, "remote", "add", "origin", remote);
+        bool Has(string text) => app.FindAll<TextNode>().Any(t => t.Content == text);
+        var result = app.Await(fixture.Shell.SendCommand("run_git_action", new()
+        {
+            ["session_id"] = "thread", ["action"] = "CommitPush", ["message"] = "Offline",
+            ["included"] = new JsonArray("chosen.txt")
+        }));
+        Assert.IsNull(result);
+        app.RunUntil(() => Has("Git action failed") && Has("Retry"));
+        Assert.IsFalse(Has("Committing and pushing…"));
+        var committed = Git(root, "rev-parse", "HEAD");
+        Assert.AreEqual("Offline", Git(root, "log", "-1", "--format=%s"));
+        Git(root, "init", "--bare", remote);
+        if (changeHead) Git(root, "commit", "--allow-empty", "-m", "Another change");
+        fixture.ClickText("Retry");
+        if (changeHead)
+        {
+            app.RunUntil(() => Has("Git action failed") && !Has("Retry"));
+            Assert.AreEqual("", Git(root, "ls-remote", "--heads", "origin"));
+        }
+        else
+        {
+            app.RunUntil(() => Has("Branch published"));
+            Assert.IsFalse(Has("Git action failed"));
+            Assert.AreEqual(committed, Git(root, "rev-parse", "@{upstream}"));
+            Assert.AreEqual("2", Git(root, "rev-list", "--count", "HEAD"));
+        }
+        Assert.AreEqual("?? other.txt", Git(root, "status", "--porcelain"));
+    }
+
+    [TestMethod]
     public void FailedRegenerationLeavesAnEditableCommitWithOnlyCheckedFilesOnANewBranch()
     {
         using var fixture = new TimelineFixture(Setup, ("thread",

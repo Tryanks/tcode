@@ -133,7 +133,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             Show(() => Error.Length > 0 && MigrationState.Length == 0 &&
                 !(Design.Compact && MainPage == "threads" && groupSidebar?.Invoke() == true && !Online),
                 () => Row(Text(() => Error).Wrap().Grow(),
-                Button(L("hosts.local.retry"), Connect).Visible(() => !Online),
+                Show(() => !Online, () => Button(L("hosts.local.retry"), Connect)),
                 SubtleButton("×", () => Error = "").AccessibleName(L("hosts.close"))).Gap(8).Padding(8)),
             Stack(Dynamic(() =>
             {
@@ -142,7 +142,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             }).Grow(),
                 Show(() => Page == "palette", PaletteView),
                 Show(() => WorkspaceNotice.Length > 0, () => Column(WorkspaceNotification())
-                    .Padding(16).AlignSelf(Align.End, Align.Start)))
+                    .Padding(16).AlignSelf(Align.End, Align.Start)),
+                RuntimeCards())
                 .AlignItems(Align.Stretch).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
         return CompactBackGesture(workspace, window, Back);
@@ -150,8 +151,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
 
     private readonly Signal<float> sidebarWidth = new(Design.SidebarWidth);
 
-    // The original sidebar divider overlays the first pixel of the chat surface.
-    // Fuju reserves a pixel for the drag handle. Extend the pane under its handle.
     private sealed class SidebarNeighbor : Layout
     {
         internal SidebarNeighbor(Node pane) => AddChild(pane);
@@ -175,7 +174,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
 
     private Node WorkspaceShell()
     {
-        // SplitPanel identifies its end pane by node identity. A Show node flattens into its parent.
         Node Chat() => Column(Show(() => MainPage == "hosts" && MachinePicker != null,
             () => MachinePicker!(), () => Show(() => groupSidebar?.Invoke() == true && WaitingForGroupIndex,
                 SidebarChrome.Loading, HostPanes).Grow()).Grow()).AlignItems(Align.Stretch).Background(DesignWindow.ChatCanvas).Grow();
@@ -202,6 +200,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             localProjectFolds.Clear();
             MessageHits = null;
             ProjectFilter = Search = Error = "";
+            ClearRuntimeCards();
             ResetPaneLayout();
         }
         if (type == "index_upsert_project" && (string?)data?["id"] is { } changedProject) InvalidateArtwork(changedProject);
@@ -249,16 +248,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 if (replica.Records.Count > 0) MobileDiagnostics.Record("history");
                 break;
             case "session_history_error": Error = (string?)data?["message"] ?? ""; break;
-            case "runtime":
-                if ((string?)data?["type"] == "error")
-                {
-                    var detail = data["content"]?["content"];
-                    Error = detail is JsonObject ? (string?)detail["error"] ?? detail.ToString()
-                        : detail?.ToString() ?? data["content"]?["type"]?.ToString() ?? "";
-                }
-                else if ((string?)data?["type"] == "effect" && (string?)data["content"]?["type"] == "copy_to_clipboard" &&
-                    (string?)data["content"]?["content"]?["text"] is { } text)
-                    _ = window.Clipboard?.SetTextAsync(text);
+            case "runtime" when data is JsonObject runtime:
+                ReceiveRuntime(runtime);
                 break;
         }
         if (topic != "terminal" && envelope["topic"]?["content"]?["session_id"] == null)
@@ -286,8 +277,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         loadingHistory.Value = false;
         SwitchThread(id);
         SessionId = id;
-        // A successful creation reply can precede its index event. A fresh draft
-        // is resident in the host and has no persisted family to look up yet.
         if (!newlyCreated && id.Length > 0 && SessionMeta == null) _ = ResolveSelectedThread(id);
         if (id.Length > 0)
             foreach (var topic in ThreadTopics) Subscribe(topic, SessionFields(id));
@@ -302,7 +291,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         string from = owner.Page;
         int version = ++owner.navigationVersion;
         var response = await result.ConfigureAwait(false);
-        // The initiating row may already have been replaced by the host's index update.
         owner.window.Post(() =>
         {
             if (owner.Unmounted.IsCancellationRequested || owner.navigationVersion != version ||

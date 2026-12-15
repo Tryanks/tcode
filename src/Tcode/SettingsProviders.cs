@@ -21,7 +21,7 @@ public sealed partial class Workspace
         "cursor" or "grok" or "antigravity" => "native:" + kind, _ => ProviderKey(kind)
     };
 
-    private static string ProviderTitle(string kind) => kind switch
+    internal static string ProviderTitle(string kind) => kind switch
     {
         "claude_code" => "Claude Code", "open_code" => "OpenCode", "codex" => "Codex",
         "cursor" => "Cursor", "grok" => "Grok", "antigravity" => "Antigravity", "acp" => "ACP", _ => kind

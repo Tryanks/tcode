@@ -213,13 +213,11 @@ public sealed partial class SourceControlModule
         }
         catch (ProtocolException ex)
         {
-            if (ex.Code == "git_index_update_failed")
-                host.Notify("error", Wire.Tag("file_unreadable", new JsonObject { ["error"] = ex.Message }), session.Id);
-            else
-                host.Notify("toast", Wire.Tag("git_failed", new JsonObject
-                {
-                    ["operation"] = operation, ["detail"] = ex.Message, ["retry"] = retry
-                }), session.Id);
+            host.Notify("toast", Wire.Tag("git_failed", new JsonObject
+            {
+                ["operation"] = operation, ["detail"] = ex.Message,
+                ["retry"] = ex.Code is "git_index_update_failed" or "git_retry_changed" or "git_session_moved" ? null : retry
+            }), session.Id);
             throw;
         }
         finally { Release(root, session); }

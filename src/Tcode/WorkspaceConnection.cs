@@ -32,6 +32,7 @@ public sealed partial class Workspace
 #endif
         ownedConnection = current;
         Online = false;
+        ClearRuntimeCards();
         Error = "";
         reconnectScheduled = false;
         connectedAt = 0;
@@ -96,6 +97,7 @@ public sealed partial class Workspace
     {
         if (!Current(current)) return;
         Online = false;
+        ClearRuntimeCards();
         Error = error;
         if (reconnectScheduled || !current.CanRetry || IsLocalHost) return;
         reconnectScheduled = true;
@@ -127,7 +129,13 @@ public sealed partial class Workspace
         catch (Exception error)
         {
             if (onError != null) onError(error.Message);
-            else window.Post(() => { if (current == null ? !Unmounted.IsCancellationRequested : Current(current)) Error = error.Message; });
+            else window.Post(() =>
+            {
+                if (current == null ? Unmounted.IsCancellationRequested : !Current(current)) return;
+                if (type == "run_git_action" && (paneOwner ?? this).runtimeCards.Values.Any(card => card.Details == error.Message))
+                    return;
+                Error = error.Message;
+            });
             return null;
         }
     }
