@@ -47,7 +47,7 @@ public sealed partial class Workspace
         _ = ThreadBrowserRevision;
         _ = ProjectSectionsRevision;
         var all = Common.Sessions.Values.Concat(SidebarSettled(arrangeProject)).DistinctBy(t => (string?)t["id"])
-            .Where(t => InThreadRoster(t) && (arrangeProject == null || (string?)t["project_id"] == arrangeProject)).ToList();
+            .Where(t => InThreadRoster(t) && InThreadList(t, arrangeProject)).ToList();
         var pinned = OrderedPinned(all.Where(t => !IsRowSettled(t))).ToList();
         var active = OrderActiveThreads(all.Where(t => t["pinned_at"] == null && !IsRowSettled(t))).ToList();
         var settled = all.Where(IsRowSettled)

@@ -34,12 +34,20 @@ public sealed partial class Workspace
 
     private static bool VisibleSettled(JsonNode row) => InThreadRoster(row) && IsRowSettled(row);
 
+    private JsonObject SettledScope(string? project) => new()
+    {
+        ["project_id"] = project,
+        ["except_projects"] = project == null
+            ? new JsonArray(hiddenFromThreads.Order(StringComparer.Ordinal).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray())
+            : new JsonArray()
+    };
+
     private IEnumerable<JsonNode> SidebarSettled(string? project)
     {
         if ((string?)Scope?["type"] != "full") return [];
         IEnumerable<string> page = sidebarSettledPages.GetValueOrDefault(project ?? "") ?? [];
         return Common.Sessions.Values.Concat(page.Append(SessionId).Distinct().Select(ThreadMeta).OfType<JsonNode>())
-            .DistinctBy(row => (string?)row["id"]).Where(row => VisibleSettled(row) && (project == null || (string?)row["project_id"] == project))
+            .DistinctBy(row => (string?)row["id"]).Where(row => VisibleSettled(row) && InThreadList(row, project))
             .OrderByDescending(row => (long?)(row["settled_at"] ?? row["updated_at"]) ?? 0).ThenBy(row => (string?)row["id"], StringComparer.Ordinal);
     }
 
@@ -47,7 +55,8 @@ public sealed partial class Workspace
     {
         if ((string?)Scope?["type"] != "full") return 0;
         var counts = Common.SettledCounts;
-        var reported = project != null ? (int?)counts?[project] : counts?.Sum(pair => (int?)pair.Value ?? 0);
+        var reported = project != null ? (int?)counts?[project] :
+            counts?.Where(pair => !hiddenFromThreads.Contains(pair.Key)).Sum(pair => (int?)pair.Value ?? 0);
         return Math.Max(reported ?? 0, SidebarSettled(project).Count());
     }
 
@@ -58,7 +67,7 @@ public sealed partial class Workspace
         int access = threadAccessRevision;
         var response = await Query("settled_sessions", new()
         {
-            ["scope"] = new JsonObject { ["project_id"] = project }, ["limit"] = ThreadsPerPage
+            ["scope"] = SettledScope(project), ["limit"] = ThreadsPerPage
         }).ConfigureAwait(false);
         window.Post(() =>
         {
@@ -110,13 +119,13 @@ public sealed partial class Workspace
         string query = SettledSearch.Trim();
         int request = ++threadBrowserRequest;
         var result = query.Length == 0
-            ? await Query("settled_sessions", new() { ["scope"] = new JsonObject { ["project_id"] = settledProject },
+            ? await Query("settled_sessions", new() { ["scope"] = SettledScope(settledProject),
                 ["before"] = append ? settledCursor?.DeepClone() : null, ["limit"] = ThreadsPerPage })
-            : await Query("find_settled_sessions", new() { ["query"] = query, ["limit"] = 100 });
+            : await Query("find_settled_sessions", new() { ["scope"] = SettledScope(settledProject), ["query"] = query, ["limit"] = 100 });
         if (request != threadBrowserRequest || Page != "settled" || result?["content"] is not { } page) return;
         var rows = Entries(page["sessions"]).ToArray();
         AcceptThreadPage(page, append);
-        if (settledProject != null) threadBrowserRows.RemoveAll(m => (string?)m["project_id"] != settledProject);
+        threadBrowserRows.RemoveAll(m => !InThreadList(m, settledProject));
         canLoadSettled = query.Length == 0 && rows.Length == ThreadsPerPage;
         settledCursor = rows.LastOrDefault() is { } last ? new JsonObject
             { ["at"] = (last["settled_at"] ?? last["updated_at"])?.DeepClone(), ["id"] = last["id"]?.DeepClone() } : null;

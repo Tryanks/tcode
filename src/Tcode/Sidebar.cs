@@ -16,6 +16,30 @@ public sealed partial class Workspace
     [State] private partial int ProjectSectionsRevision { get; set; }
     private readonly Dictionary<string, bool> localProjectFolds = [];
     private readonly Dictionary<string, bool> settledOpen = [];
+    private HashSet<string> hiddenFromThreads = [];
+    private Dictionary<string, string[]> sharedProjects = [];
+
+    private void UpdateSharedProjects()
+    {
+        var sharing = Entries(Hosting?["spaces"]).SelectMany(space => Entries(space["project_ids"])
+            .Select(id => (Id: id.ToString(), Name: Field(space, "name"), Hidden: Flag(space, "hidden_from_threads")))).ToArray();
+        var hidden = sharing.Where(item => item.Hidden).Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        var names = sharing.GroupBy(item => item.Id).ToDictionary(g => g.Key, g => g.Select(item => item.Name).ToArray());
+        bool visibilityChanged = !hiddenFromThreads.SetEquals(hidden);
+        if (!visibilityChanged && sharedProjects.Count == names.Count &&
+            names.All(item => sharedProjects.TryGetValue(item.Key, out var old) && item.Value.SequenceEqual(old))) return;
+        sharedProjects = names;
+        hiddenFromThreads = hidden;
+        ProjectSectionsRevision++;
+        if (!visibilityChanged) return;
+        sidebarSettledPages.Remove("");
+        IndexRevision++;
+        if (Page == "settled" && settledProject == null) _ = LoadSettledRows(false);
+    }
+
+    private bool InThreadList(JsonNode row, string? project) => project != null
+        ? (string?)row["project_id"] == project
+        : row["project_id"] is not { } id || !hiddenFromThreads.Contains(id.ToString());
 
     private Fuju.Scope? sidebarScope;
     private SynchronizationContext? sidebarDispatcher;
@@ -72,7 +96,10 @@ public sealed partial class Workspace
         }
         if (!GroupedSidebar)
         {
-            AppendRows(OptionalValue(ProjectFilter), sessions);
+            var project = OptionalValue(ProjectFilter);
+            AppendRows(project, sessions.Where(row => InThreadList(row, project)));
+            if (entries.Count == 0 && sessions.Count != 0 && project == null && Search.Trim().Length == 0)
+                entries.Add(new("hidden", null, L("sidebar.shared_threads_hidden")));
             return entries;
         }
         var projects = replica.Projects.Values.Where(p => ProjectFilter.Length == 0 || (string?)p["id"] == ProjectFilter)
@@ -131,6 +158,7 @@ public sealed partial class Workspace
     private Node SidebarItem(SidebarEntry entry, Action? activate = null)
     {
         if (entry.ThreadId is { } id) return ThreadRow(id, activate);
+        if (entry.Key == "hidden") return SettingsDetailText(entry.Title).Padding(12);
         return Dynamic(() =>
         {
             _ = IndexRevision;
@@ -184,6 +212,13 @@ public sealed partial class Workspace
             .Role(SemanticRole.Button).Clickable(Toggle).AccessibleName(title).ToolTip(title);
         if (project != null && (bool?)project["quick_chat"] != true)
         {
+            if (sharedProjects.TryGetValue(id, out var spaces))
+            {
+                string badge = L("spaces.share.badge").Replace("%{names}", string.Join(", ", spaces));
+                line.AccessibleDescription(badge);
+                line.Add(Design.Icon("users", 14).Foreground(Design.Muted).AccessibleName(badge)
+                    .TestId("project-shared-" + id).ToolTip(badge));
+            }
             var actions = ProjectActions(project);
             if (actions.Length > 0) line.ContextMenu(actions);
         }

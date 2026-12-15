@@ -75,7 +75,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
     {
         _ = IndexRevision;
         if (!Online || (string?)Scope?["type"] != "full") return [];
-        return replica.Sessions.Values.Where(s => InThreadRoster(s) &&
+        return replica.Sessions.Values.Where(s => InThreadRoster(s) && InThreadList(s, null) &&
             ((string?)s["title"] ?? "").Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
     }
     internal Node GroupThreadRow(string id, string name, Action activate) => ThreadRow(id, activate, name);
@@ -225,6 +225,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         switch (type)
         {
             case "scope_snapshot":
+                UpdateSharedProjects();
                 if ((string?)Scope?["type"] == "space")
                     Subscribe("space_index", new() { ["space_id"] = (string?)Scope["content"]?["space_id"] });
                 else
@@ -234,6 +235,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                     if (IsLocalHost && !ViewOnly) Subscribe("browser_access");
                 }
                 IndexRevision++;
+                break;
+            case "hosting_replaced":
+                UpdateSharedProjects();
                 break;
             case "settings_snapshot":
             case "settings_replaced":

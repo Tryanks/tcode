@@ -76,7 +76,7 @@ public sealed partial class Workspace
         {
             string? project = OptionalValue(ProjectFilter);
             var rows = OrderedPinned(Common.Sessions.Values.Where(row => InThreadRoster(row) && !IsRowSettled(row) &&
-                (project == null || (string?)row["project_id"] == project))).Select(row => (string)row["id"]!).ToList();
+                InThreadList(row, project))).Select(row => (string)row["id"]!).ToList();
             int index = rows.IndexOf(id);
             if (index >= 0)
             {
