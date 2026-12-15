@@ -20,6 +20,24 @@ public sealed class RuntimeTextTests
     }
 
     [TestMethod]
+    [DataRow("applied", "Merged #7", InfoBarSeverity.Success, true)]
+    [DataRow("queued", "#7 joined the merge queue", InfoBarSeverity.Success, true)]
+    [DataRow("auto_merge_enabled", "Auto-merge on for #7", InfoBarSeverity.Success, true)]
+    [DataRow("rejected", "Not merged: #7 changed", InfoBarSeverity.Error, false)]
+    [DataRow("uncertain", "Tcode couldn't confirm whether #7 merged", InfoBarSeverity.Warning, false)]
+    [DataRow(null, "Tcode couldn't confirm whether #7 merged", InfoBarSeverity.Warning, false)]
+    public void MergingDistinguishesConfirmationFromAQueuedOrUnconfirmedRequest(
+        string? outcome, string title, InfoBarSeverity severity, bool applied)
+    {
+        var text = new RuntimeText(new Locale("en"));
+        var response = outcome == null ? null : new JsonObject
+        {
+            ["type"] = outcome, ["content"] = new JsonObject { ["type"] = "stale_head" }
+        };
+        Assert.AreEqual((title, severity, applied), text.Merge(new JsonObject { ["number"] = 7 }, response));
+    }
+
+    [TestMethod]
     public void WatchAndStackResultsIdentifyTheAffectedPullRequest()
     {
         var text = new RuntimeText(new Locale("en"));

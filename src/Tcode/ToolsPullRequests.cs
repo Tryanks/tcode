@@ -411,8 +411,6 @@ public sealed partial class Workspace
         long generation = prGeneration;
         try
         {
-            // The clicked row unmounts when the detail view opens. Its Fuju scope
-            // must not own the host reply that will populate the new view.
             var response = await current.RequestAsync("query", "pull_request", data, Unmounted).ConfigureAwait(false);
             return response?["content"]?["response"]?["content"];
         }
@@ -486,7 +484,12 @@ public sealed partial class Workspace
         });
     }
 
-    private async Task<bool> ApplyPrAction(JsonNode key, string type, JsonObject? content = null)
+    private Task<bool> ApplyPrAction(JsonNode key, string type, JsonObject? content = null) =>
+        conversationScope is { IsDisposed: false } scope
+            ? scope.Run(() => RunPrAction(key, type, content))
+            : Task.FromResult(false);
+
+    private async Task<bool> RunPrAction(JsonNode key, string type, JsonObject? content)
     {
         if (ViewOnly || prActionPending is { IsCompleted: false } || !JsonNode.DeepEquals(key, selectedPrKey))
             return false;
@@ -498,6 +501,13 @@ public sealed partial class Workspace
         data["action"] = action;
         prActionPending = SendCommand("run_pull_request_action", data);
         var response = await prActionPending;
+        if (type == "merge")
+        {
+            var status = new RuntimeText(locale).Merge(key, response?["content"]);
+            NotifyRuntime(status.Message, status.Severity);
+            if (generation == prGeneration) _ = ReadPullRequest(key);
+            return status.Applied;
+        }
         if (response is null || generation != prGeneration)
             return false;
         var result = response["content"];

@@ -15,6 +15,7 @@ public sealed partial class Workspace
         var busy = new Signal<bool>(false);
         await SettingsDialog(PrLabel(key, auto ? "pull_requests.merge.title_auto" : "pull_requests.merge.title"), close =>
         {
+            var dialog = Fuju.Scope.CurrentScope!;
             var action = new Signal<JsonNode?>(null);
             var failed = new Signal<bool>(false);
             var selected = new Signal<string>("");
@@ -47,11 +48,22 @@ public sealed partial class Workspace
                 if (busy.Value || !PrIsCurrent(key, generation) || action.Value is not { } state || selected.Value.Length == 0 ||
                     !ToolBool(state, "can_merge") || ToolString(state, "head") is not { Length: > 0 } head) return;
                 busy.Value = true;
-                if (makeDefault.Value && project != null && selected.Value != preferred)
-                    PatchSetting("project_merge_method", new JsonObject { ["project_id"] = projectId, ["method"] = selected.Value });
-                bool applied = await ApplyPrAction(key, "merge", new() { ["head"] = head, ["method"] = selected.Value,
-                    ["auto"] = auto, ["remove_credits"] = ShowCredits() && removeCredits.Value });
-                window.Post(() => { if (open) { busy.Value = false; close(applied); } });
+                bool applied = false;
+                try
+                {
+                    if (makeDefault.Value && project != null && selected.Value != preferred)
+                        PatchSetting("project_merge_method", new JsonObject { ["project_id"] = projectId, ["method"] = selected.Value });
+                    applied = await ApplyPrAction(key, "merge", new() { ["head"] = head, ["method"] = selected.Value,
+                        ["auto"] = auto, ["remove_credits"] = ShowCredits() && removeCredits.Value });
+                }
+                catch (Exception error)
+                {
+                    var status = new RuntimeText(locale).Merge(key, null);
+                    Error = error.Message;
+                    NotifyRuntime(status.Message, status.Severity);
+                }
+                busy.Value = false;
+                close(applied);
             }
             bool compact = Design.Compact;
             Node Fact(string field, Node value) => Row(Text(Label(field)).Width(104).FontSize(compact ? 14 : 12)
@@ -93,7 +105,7 @@ public sealed partial class Workspace
             string ConfirmLabel() => busy.Value ? Label(auto ? "enabling" : "merging") : ToolBool(action.Value, "merge_queue") ? Label("add_to_queue")
                 : auto ? L("pull_requests.actions.enable_auto_merge") : selected.Value == "" ? L("pull_requests.actions.merge_now") : Method(selected.Value);
             var footer = Row(AlertButton(L("settings.cancel"), () => close(false), outline: true).Enabled(() => !busy.Value),
-                Dynamic(() => AlertButton(ConfirmLabel(), () => _ = Confirm(), primary: true).Enabled(() =>
+                Dynamic(() => AlertButton(ConfirmLabel(), () => _ = dialog.Run(Confirm), primary: true).Enabled(() =>
                     !busy.Value && ToolBool(action.Value, "can_merge") && selected.Value.Length > 0 && ToolString(action.Value, "head").Length > 0)))
                 .Justify(Justify.End).AlignItems(Align.Center).Gap(8);
             window.Post(() => { if (open) _ = Load(); });

@@ -141,6 +141,24 @@ internal sealed class RuntimeText(Locale locale)
             ("updated", Math.Max(0, completed - failed.Length).ToString()));
     }
 
+    internal (string Message, InfoBarSeverity Severity, bool Applied) Merge(JsonNode key, JsonNode? outcome)
+    {
+        var code = Field(outcome, "type");
+        string message = code switch
+        {
+            "applied" => "merged",
+            "queued" => "queued",
+            "auto_merge_enabled" => "auto_merge_on",
+            "rejected" when Field(outcome?["content"], "type") == "stale_head" => "not_merged_stale",
+            "rejected" => "merge_failed",
+            _ => "uncertain_merge"
+        };
+        bool applied = code is "applied" or "queued" or "auto_merge_enabled";
+        var severity = applied ? InfoBarSeverity.Success :
+            code == "rejected" ? InfoBarSeverity.Error : InfoBarSeverity.Warning;
+        return (Format("pull_requests.result." + message, key), severity, applied);
+    }
+
     internal string Watch(JsonObject data)
     {
         var notice = data["notice"] as JsonObject;
