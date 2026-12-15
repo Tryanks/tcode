@@ -670,6 +670,21 @@ public sealed partial class Workspace
         if (draft.PublishPending) _ = PublishDraft(HostId, id, draft, draft.TextVersion);
     }
 
+    private void EditComposerRange(string id, MessageDraft draft, string text, int start, int end, bool focus)
+    {
+        UpdateMessageText(id, draft, text);
+        int version = draft.TextVersion;
+        window.Post(() =>
+        {
+            if (SessionId != id || draft.TextVersion != version ||
+                !messageDrafts.TryGetValue((HostId, id), out var visible) || visible != draft ||
+                draft.Editor is not { IsMounted: true, IsComposing: false } editor) return;
+            if (editor.Text != text) editor.Text = text;
+            if (focus && !Design.Compact) editor.Focus();
+            editor.Select(start, end);
+        });
+    }
+
     private void FlushDrafts()
     {
         foreach (var (key, draft) in messageDrafts)

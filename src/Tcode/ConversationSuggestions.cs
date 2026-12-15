@@ -18,13 +18,22 @@ public sealed partial class Workspace
         foreach (byte octet in Encoding.UTF8.GetBytes(path))
         {
             var c = (char)octet;
-            if (char.IsAsciiLetterOrDigit(c) || "-_.!~*';,/:@&=+$".Contains(c)) url.Append(c);
+            if (char.IsAsciiLetterOrDigit(c) || "-_.!~*';,/:@=+$".Contains(c)) url.Append(c);
             else url.Append('%').Append(octet.ToString("X2"));
         }
         return $"[{label}]({url})";
     }
 
-    private static string MarkdownLabel(string label) => label.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]");
+    private static string MarkdownLabel(string label)
+    {
+        var result = new StringBuilder(label.Length);
+        foreach (char c in label)
+        {
+            if ("\\[]*_~$<&^=+`".Contains(c)) result.Append('\\');
+            result.Append(c);
+        }
+        return result.ToString();
+    }
 
     private sealed record Suggestion(string Label, string Detail, string Insert, bool Model = false, string Icon = "box", string Group = "");
     internal sealed record ComposerTrigger(char Kind, string Query, int Start, int End)

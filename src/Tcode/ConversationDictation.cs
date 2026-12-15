@@ -181,12 +181,7 @@ public sealed partial class Workspace
                         Cancel();
                         return;
                     }
-                    owner.UpdateMessageText(id, draft, result.Text);
-                    owner.window.Post(() =>
-                    {
-                        if (editor.IsMounted && !editor.IsComposing && editor.Text == result.Text)
-                            editor.Select(result.Caret, result.Caret);
-                    });
+                    owner.EditComposerRange(id, draft, result.Text, result.Caret, result.Caret, focus: false);
                     break;
                 case SpeechEventKind.Finished:
                     var steer = submit;

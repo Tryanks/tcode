@@ -51,13 +51,7 @@ public sealed partial class Workspace
         if (SessionId != session || GoalControl == null) return;
         var draft = CurrentMessageDraft();
         string command = "/goal " + objective;
-        UpdateMessageText(session, draft, command);
-        window.Post(() =>
-        {
-            if (SessionId != session || draft.Text.Value != command || draft.Editor is not { IsMounted: true } editor) return;
-            editor.Select("/goal ".Length, command.Length);
-            if (!Design.Compact) editor.Focus();
-        });
+        EditComposerRange(session, draft, command, "/goal ".Length, command.Length, focus: true);
     }
 
     private string GoalUsage(JsonNode goal)

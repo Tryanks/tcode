@@ -24,6 +24,8 @@ public sealed partial class Workspace
         {
             int start = slice.Start;
             if (start + 1 >= slice.End || slice.Text[start + 1] is not ('(' or '[')) return false;
+            for (var parent = processor.Inline; parent != null; parent = parent.Parent)
+                if (parent is LinkDelimiterInline) return false;
             bool display = slice.Text[start + 1] == '[';
             char close = display ? ']' : ')';
             for (int end = start + 2; end < slice.End && end - start <= 8194; end++)

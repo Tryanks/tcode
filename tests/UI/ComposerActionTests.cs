@@ -9,6 +9,42 @@ namespace Tcode.Tests;
 public sealed class ComposerActionTests
 {
     [TestMethod]
+    public void EditingAGoalSelectsOnlyTheOldObjective()
+    {
+        using var fixture = new TimelineFixture(("trip", [
+            """{"type":"item_completed","id":"entry","content":{"kind":"user_message","text":"Plan a trip."}}""",
+            """{"type":"goal_updated","goal":{"objective":"Check next train","status":"paused"}}"""
+        ]));
+        var app = fixture.App;
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "goal-strip") != null);
+        app.Click(app.FindByLabel("Edit goal"));
+        var editor = (TextEditorNode)app.FindByTestId("message-input");
+        app.RunUntil(() => editor.Text == "/goal Check next train" && editor.IsFocused);
+        app.Type("Buy tickets at Kyoto");
+        Assert.AreEqual("/goal Buy tickets at Kyoto", editor.Text);
+    }
+
+    [TestMethod]
+    public void EditingAScheduledPromptSelectsItsTextAndKeepsExistingTyping()
+    {
+        using var fixture = new TimelineFixture(("trip", [
+            """{"type":"item_completed","id":"entry","content":{"kind":"user_message","text":"Plan a trip."}}"""
+        ]));
+        var app = fixture.App;
+        app.Click("message-input");
+        app.Type("/later 1h Check next train");
+        app.Press(Key.Enter);
+        var editor = (TextEditorNode)app.FindByTestId("message-input");
+        bool Queued() => app.TryFind(n => n.TestIdentifier?.StartsWith("queued-message-") == true) != null;
+        app.RunUntil(() => Queued() && editor.Text.Length == 0);
+        app.Type("Kyoto");
+        app.Click(app.FindByLabel("Cancel and edit"));
+        app.RunUntil(() => !Queued() && editor.Text.EndsWith("Check next train") && editor.IsFocused);
+        app.Type("Buy tickets");
+        Assert.AreEqual("Kyoto\n\nBuy tickets", editor.Text);
+    }
+
+    [TestMethod]
     public void DesktopSteerLabelAndClickUseTheSameRoute()
     {
         var sent = new List<bool>();

@@ -113,6 +113,12 @@ public sealed partial class Workspace
         Dictionary<TextSpan, (string Address, string Label)> links, bool bold, bool italic, bool strike,
         LinkInline? link, Workspace? open)
     {
+        if (children is LinkInline { IsImage: false } label &&
+            label.FirstChild != null && label.All(part => part is LiteralInline or HtmlEntityInline))
+        {
+            AddText(label, LinkText(label));
+            return;
+        }
         foreach (var inline in children)
         {
             if (inline is MathInline math)
@@ -154,6 +160,17 @@ public sealed partial class Workspace
                 HtmlEntityInline entity => entity.Transcoded.ToString(), HtmlInline html => html.Tag,
                 _ => inline.ToString() ?? ""
             };
+            AddText(inline, text);
+        }
+
+        static string LinkText(LinkInline label) => string.Concat(label.Descendants().Select(item => item switch
+        {
+            LiteralInline part => part.Content.ToString(), CodeInline code => code.Content,
+            HtmlEntityInline entity => entity.Transcoded.ToString(), _ => ""
+        }));
+
+        void AddText(Inline inline, string text)
+        {
             string? target = inline is AutolinkInline autolink ? autolink.Url : link?.Url;
             TextSpan span = Span(text);
             if (!string.IsNullOrWhiteSpace(target))
@@ -163,11 +180,7 @@ public sealed partial class Workspace
                 else if (open != null) span = Hyperlink(text, () => open.RunInConversation(() => open.OpenMessageLink(target)));
                 if (span is HyperlinkSpan)
                 {
-                    string title = link == null ? text : string.Concat(link.Descendants().Select(item => item switch
-                    {
-                        LiteralInline part => part.Content.ToString(), CodeInline code => code.Content,
-                        HtmlEntityInline entity => entity.Transcoded.ToString(), _ => ""
-                    }));
+                    string title = link == null || link == inline ? text : LinkText(link);
                     links[span] = (target, title.Length > 0 ? title : text);
                 }
             }

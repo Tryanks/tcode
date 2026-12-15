@@ -7,6 +7,35 @@ namespace Tcode.Tests;
 public sealed class MarkdownNavigationTests
 {
     [TestMethod]
+    public void SentMentionsKeepTheirLiteralLabelsAndOpenFromTheTranscript()
+    {
+        const string filename = "Fare [春] ($5$) &amp; #7.md";
+        string text = Workspace.FileMention(filename) + "\n\n" + @"[@京都 \[春\] (2025)](tcode-thread://other)";
+        string message = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            type = "item_completed", id = "prompt", content = new { kind = "user_message", text }
+        });
+        using var fixture = new TimelineFixture(("source", [message]), ("other", [
+            """{"type":"item_completed","id":"answer","content":{"kind":"assistant_message","text":"Kyoto at noon"}}"""
+        ]));
+        File.WriteAllText(Path.Join(fixture.Root, filename), "Reserved seat.");
+        var app = fixture.App;
+        void Open(string label)
+        {
+            var bounds = app.FindAccessible(Fuju.Accessibility.SemanticRole.Link, label).Bounds;
+            app.Window.Click(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
+            app.RunUntilIdle();
+        }
+        Open(filename);
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == "Reserved seat."));
+        app.Press(Key.Escape);
+        app.AdvanceTime(TimeSpan.FromSeconds(1));
+        app.RunUntil(() => !app.FindAll<TextNode>().Any(t => t.Content == "Reserved seat."));
+        Open("@京都 [春] (2025)");
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == "Kyoto at noon"));
+    }
+
+    [TestMethod]
     public void EmbeddedFileAndMachineLinksUseTheMountedThreadsOwnHost()
     {
         using var fixture = new TimelineFixture(("source", [

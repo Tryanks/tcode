@@ -21,14 +21,7 @@ public sealed partial class Workspace
         draft.QueueBusy.Value = false;
         if (restored == null) return;
         string text = draft.Append(restored);
-        UpdateMessageText(SessionId, draft, text);
-        window.Post(() =>
-        {
-            if (draft.Editor is not { IsMounted: true } editor || draft.Text.Value != text ||
-                !messageDrafts.TryGetValue((HostId, SessionId), out var visible) || !ReferenceEquals(visible, draft)) return;
-            editor.Select(Math.Max(0, text.Length - restored.Length), text.Length);
-            if (!Design.Compact) editor.Focus();
-        });
+        EditComposerRange(SessionId, draft, text, text.Length - restored.Length, text.Length, focus: true);
     }
 
     private async Task ChangeQueue(string host, string session, ulong key, string command, bool edit = false, ulong? before = null)
