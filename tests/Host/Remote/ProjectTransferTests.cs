@@ -26,7 +26,7 @@ public sealed class ProjectTransferTests
         MoveArchives.RemoveStaging(root.FullName);
     }
 
-    private async Task<HostRuntime> StartAsync(string name, bool seed = false)
+    private async Task<HostRuntime> StartAsync(string name, bool seed = false, ushort port = 0, bool terminals = false)
     {
         var host = new HostRuntime(Folder(name));
         await ProfileStore.OpenAsync(host, cancel: Cancel);
@@ -64,7 +64,8 @@ public sealed class ProjectTransferTests
             }
         }
         host.Register(new SessionModule(Folder(name + "-scratch")));
-        host.Register(new RemoteModule(port: 0, advertise: false));
+        host.Register(new RemoteModule(port: port, advertise: false));
+        if (terminals) host.Register(new ToolsModule());
         await host.StartAsync();
         return host;
     }
@@ -75,9 +76,9 @@ public sealed class ProjectTransferTests
         return result["content"]!.AsObject();
     }
 
-    private async Task PairAsync(bool accepts = true)
+    private async Task PairAsync(bool accepts = true, bool terminals = false)
     {
-        left = await StartAsync("desktop", seed: true);
+        left = await StartAsync("desktop", seed: true, terminals: terminals);
         right = await StartAsync("laptop");
         await Hosting(left, Wire.Tag("group", Wire.Tag("create", new JsonObject { ["name"] = "Devices" })));
         var link = (await Hosting(left, Wire.Tag("new_invitation"))).Required("invite");
@@ -180,6 +181,44 @@ public sealed class ProjectTransferTests
     }
 
     [TestMethod]
+    public async Task ClosingTheShellAndRestoringTheMissingWorktreeEachRemoveOneBlocker()
+    {
+        await PairAsync(terminals: true);
+        var args = new JsonObject { ["session_id"] = "active" };
+        await left!.InvokeAsync(HostPeer.Local, "command", "toggle_terminal_panel", args, Cancel);
+        long? terminal;
+        while ((terminal = await left.OnHostAsync(() => (long?)left.Session("active").Status["active_terminal_id"])) is null)
+            await Task.Delay(15, Cancel);
+        string missing = Folder("deleted-checkout");
+        await left.OnHostAsync(() =>
+        {
+            var row = left.Session("archived").Meta;
+            row["worktree"] = new JsonObject { ["root_project_path"] = Source };
+            row["cwd"] = missing;
+        });
+        async Task<JsonNode[]> Blockers() => (await Preview())["content"]!["blockers"]!.AsArray().OfType<JsonNode>().ToArray();
+        var blockers = await Blockers();
+        Assert.AreEqual(2, blockers.Length);
+        Assert.AreEqual("terminals_open", (string?)blockers[0]["type"]);
+        Assert.AreEqual(1, (int?)blockers[0]["content"]);
+        Assert.AreEqual("missing_checkout", (string?)blockers[1]["type"]);
+        Assert.AreEqual(missing, (string?)blockers[1]["content"]?["path"]);
+        Assert.AreEqual("move_blocked", (await Assert.ThrowsAsync<ProtocolException>(() => Submit())).Code);
+        await left.InvokeAsync(HostPeer.Local, "command", "close_terminal",
+            new JsonObject { ["session_id"] = "active", ["terminal_id"] = terminal.Value }, Cancel);
+        Assert.AreEqual("missing_checkout", (string?)(await Blockers()).Single()["type"]);
+        await left.OnHostAsync(() =>
+        {
+            var row = left.Session("archived").Meta;
+            row.Remove("worktree");
+            row["cwd"] = Source;
+        });
+        Assert.IsEmpty(await Blockers());
+        await Submit();
+        Assert.AreEqual("moved", (string?)(await Ended())["outcome"]?["type"]);
+    }
+
+    [TestMethod]
     public async Task EarlyCancelReleasesTheSourceAndDiscardsTransferParts()
     {
         await PairAsync();
@@ -196,7 +235,9 @@ public sealed class ProjectTransferTests
     }
 
     [TestMethod]
-    public async Task RestartContinuesFromVerifiedOffsetsWithoutDuplicatingThreads()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RestartContinuesFromVerifiedOffsetsWithoutDuplicatingThreads(bool restartDestination)
     {
         await PairAsync();
         var contents = RandomNumberGenerator.GetBytes(5 * 1024 * 1024);
@@ -213,7 +254,16 @@ public sealed class ProjectTransferTests
         await left.DisposeAsync();
         left = null;
         var partial = Path.Combine(MoveArchives.Location(right!.DataDirectory, move, true), MoveArchives.Plain);
-        Assert.IsGreaterThan(0L, new FileInfo(partial).Length);
+        var received = new FileInfo(partial).Length;
+        Assert.IsGreaterThan(0L, received);
+        if (restartDestination)
+        {
+            var invite = Invitation.Parse((await Hosting(right, Wire.Tag("new_invitation"))).Required("invite"));
+            await right.DisposeAsync();
+            right = null;
+            right = await StartAsync("laptop", port: invite.Port);
+            Assert.AreEqual(received, new FileInfo(partial).Length);
+        }
         left = await StartAsync("desktop");
         var result = await Ended();
         Assert.AreEqual(move, (string?)result["move_id"]);
