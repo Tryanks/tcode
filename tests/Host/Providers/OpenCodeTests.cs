@@ -149,6 +149,53 @@ public sealed class OpenCodeTests
     }
 
     [TestMethod]
+    public async Task RejectedCompactionRestoresUsageWithoutACompletionMarker()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new OpenCodeSession(ProviderRecording.Bind("open_code", events, "owner"));
+        session.Event(JsonNode.Parse("""{"type":"session.compaction.started","data":{"sessionID":"owner","reason":"manual"}}""")!.AsObject());
+        session.Event(JsonNode.Parse("""
+            {"type":"session.compaction.failed","data":{"sessionID":"owner",
+             "error":{"type":"compaction.failed","message":"Compaction summary did not match the required template"}}}
+            """)!.AsObject());
+        var records = new List<JsonObject>
+        {
+            JsonNode.Parse("""{"event":{"type":"token_usage","freshness":"current","used_tokens":133,"context_window":96000}}""")!.AsObject()
+        };
+        records.AddRange(events.Select(entry => new JsonObject { ["event"] = entry.ToJson() }));
+        var history = SessionTimeline.Fold(records);
+        Assert.AreEqual("current", history.Usage.Text("freshness"));
+        Assert.AreEqual(133L, history.Usage.Number("used_tokens"));
+        Assert.HasCount(1, history.Entries.Where(entry => entry.Kind == "context_compacted"));
+        StringAssert.Contains(events.Last().Fields.Text("message"), "required template");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ClearingARevertCannotCompleteTheNextMessageEarly(bool separate)
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new OpenCodeSession(ProviderRecording.Bind("open_code", events, "owner"));
+        void Feed(string line) => session.Event(JsonNode.Parse(line)!.AsObject());
+        Feed("""{"type":"session.revert.cleared","data":{"sessionID":"owner"}}""");
+        Feed("""{"id":"clear","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        if (separate)
+        {
+            Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+            Assert.IsEmpty(events);
+        }
+        Feed("""{"type":"session.inbox.enqueued","data":{"sessionID":"owner","inboxID":"question","item":{"type":"user"}}}""");
+        if (separate) Feed("""{"id":"reply","type":"session.execution.started","data":{"sessionID":"owner"}}""");
+        Feed("""{"type":"session.inbox.delivered","data":{"sessionID":"owner","inboxID":"question"}}""");
+        Feed("""{"type":"session.text.ended","data":{"sessionID":"owner","assistantMessageID":"reply","text":"Arrival confirmed."}}""");
+        Feed("""{"type":"session.execution.succeeded","data":{"sessionID":"owner"}}""");
+        CollectionAssert.AreEqual(new[] { AgentKind.TurnStarted, AgentKind.ItemCompleted, AgentKind.TurnCompleted },
+            events.Select(e => e.Kind).ToArray());
+        Assert.AreEqual(separate ? "reply" : "clear", events.Last().Fields.Text("turn_id"));
+    }
+
+    [TestMethod]
     public async Task AQueuedMoveAndChildExecutionDoNotCreateExtraUserTurns()
     {
         var events = new List<AgentEvent>();

@@ -122,6 +122,10 @@ internal abstract class ProviderSession : IProviderSession
     }
 
     protected void Warn(string message) => Emit(AgentKind.Warning, new JsonObject { ["message"] = Command.Redact(message) });
+    protected void CompactionFailed(string message) => Emit(AgentKind.Warning, new JsonObject
+    {
+        ["operation"] = "compact", ["message"] = Command.Redact(message)
+    });
 
     protected void Error(string message, bool fatal = false)
         => Emit(AgentKind.Error, new JsonObject { ["message"] = Command.Redact(message), ["fatal"] = fatal });

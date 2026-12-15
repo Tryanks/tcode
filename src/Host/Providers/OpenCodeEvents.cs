@@ -11,6 +11,7 @@ internal sealed partial class OpenCodeSession
     private readonly Dictionary<string, bool> inbox = [];
     private readonly Dictionary<string, JsonObject> synthetic = [];
     private string? held;
+    private bool clearedRevert;
     private string? previousTurn;
     private string? failure;
     private string? servedModel;
@@ -94,8 +95,16 @@ internal sealed partial class OpenCodeSession
         bool root = nativeId == session;
         var itemParent = children.GetValueOrDefault(session);
         string? inboxId = data.Text("inboxID");
+        if (root && held is { } activeTurn && type is "session.step.started" or "session.compaction.started" or "session.tool.called")
+        {
+            held = null;
+            StartTurn(activeTurn);
+        }
         switch (type)
         {
+            case "session.revert.cleared" when root:
+                clearedRevert = true;
+                break;
             case "session.inbox.enqueued" when inboxId is not null:
                 var queued = data.Object("item");
                 if (root) inbox[inboxId] = queued.Text("type") == "move";
@@ -133,9 +142,10 @@ internal sealed partial class OpenCodeSession
                 if (TurnId is null && held is null)
                 {
                     var turn = message.Required("id");
-                    if (inbox.Count > 0 && inbox.Values.All(move => move)) held = turn;
+                    if (inbox.Count == 0 ? clearedRevert : inbox.Values.All(move => move)) held = turn;
                     else StartTurn(turn);
                 }
+                clearedRevert = false;
                 break;
             case "session.execution.succeeded" or "session.execution.interrupted" or "session.execution.failed" when root:
                 held = null;
@@ -198,7 +208,7 @@ internal sealed partial class OpenCodeSession
             case "session.compaction.started" or "session.compaction.ended" when root:
                 Emit(AgentKind.ContextCompacted, new JsonObject { ["in_progress"] = type == "session.compaction.started", ["trigger"] = data.Text("reason") });
                 break;
-            case "session.compaction.failed" when root: Warn($"OpenCode context compaction failed. {Problem(data["error"])}"); break;
+            case "session.compaction.failed" when root: CompactionFailed($"OpenCode context compaction failed. {Problem(data["error"])}"); break;
             case "session.model.selected" when root && NameOf(data["model"]) is { } modelId:
                 Model = modelId;
                 reportedVariant = data.Object("model").Text("variant");
