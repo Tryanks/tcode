@@ -20,6 +20,7 @@ public sealed partial class Workspace
         int background = threads.Count(s => s["background"] is JsonObject jobs &&
             ((int?)jobs["agents"] > 0 || (int?)jobs["tasks"] > 0));
         if (working + background == 0) return true;
+        if (!window.IsVisible || window.State == WindowState.Minimized) window.Activate();
         int count = working > 0 ? working : background;
         string key = working > 0 ? "quit.description" : "quit.description_background";
         string message = L(count == 1 ? key + "_one" : key).Replace("%{count}", count.ToString());

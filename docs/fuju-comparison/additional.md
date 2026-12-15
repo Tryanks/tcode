@@ -4,6 +4,29 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Cross-host notices, window state and touch selection
+
+With Studio and Laptop paired, retries and cancellations go to the originating host. The native Linux window loads a local page in WebKit, reopens maximized and restores its last size. A controlled Codex turn and a Claude Code task exercise both exit warnings. The last pair shows a word selection extended across a reply from a local model.
+
+| Light | Dark |
+| --- | --- |
+| [![Grok plugin installation, light](additional/RailOperations-install-light.png)](additional/RailOperations-install-light.png) | [![Grok plugin installation, dark](additional/RailOperations-install-dark.png)](additional/RailOperations-install-dark.png) |
+| [![Pull failed on Studio, light](additional/RailOperations-failure-light.png)](additional/RailOperations-failure-light.png) | [![Pull failed on Studio, dark](additional/RailOperations-failure-dark.png)](additional/RailOperations-failure-dark.png) |
+| [![Git error details, light](additional/RailOperations-details-light.png)](additional/RailOperations-details-light.png) | [![Git error details, dark](additional/RailOperations-details-dark.png)](additional/RailOperations-details-dark.png) |
+| [![Studio notices while viewing Laptop, light](additional/RailOperations-laptop-light.png)](additional/RailOperations-laptop-light.png) | [![Studio notices while viewing Laptop, dark](additional/RailOperations-laptop-dark.png)](additional/RailOperations-laptop-dark.png) |
+| [![Cancelled plugin change, light](additional/RailOperations-cancel-light.png)](additional/RailOperations-cancel-light.png) | [![Cancelled plugin change, dark](additional/RailOperations-cancel-dark.png)](additional/RailOperations-cancel-dark.png) |
+| [![Pull succeeded after retry on Studio, light](additional/RailOperations-success-light.png)](additional/RailOperations-success-light.png) | [![Pull succeeded after retry on Studio, dark](additional/RailOperations-success-dark.png)](additional/RailOperations-success-dark.png) |
+| [![Embedded WebKit preview on X11, light](additional/RailWindow-preview-light.png)](additional/RailWindow-preview-light.png) | [![Embedded WebKit preview on X11, dark](additional/RailWindow-preview-dark.png)](additional/RailWindow-preview-dark.png) |
+| [![Maximized window on restart, light](additional/RailWindow-reopened-light.png)](additional/RailWindow-reopened-light.png) | [![Maximized window on restart, dark](additional/RailWindow-reopened-dark.png)](additional/RailWindow-reopened-dark.png) |
+| [![Last normal window after restore, light](additional/RailWindow-restored-light.png)](additional/RailWindow-restored-light.png) | [![Last normal window after restore, dark](additional/RailWindow-restored-dark.png)](additional/RailWindow-restored-dark.png) |
+| [![Exit with an active turn, light](additional/RailWindow-confirm-light.png)](additional/RailWindow-confirm-light.png) | [![Exit with an active turn, dark](additional/RailWindow-confirm-dark.png)](additional/RailWindow-confirm-dark.png) |
+| [![Cancelled exit leaves the turn running, light](additional/RailWindow-cancel-light.png)](additional/RailWindow-cancel-light.png) | [![Cancelled exit leaves the turn running, dark](additional/RailWindow-cancel-dark.png)](additional/RailWindow-cancel-dark.png) |
+| [![Claude Code command can move to the background, light](additional/RailQuit-move-light.png)](additional/RailQuit-move-light.png) | [![Claude Code command can move to the background, dark](additional/RailQuit-move-dark.png)](additional/RailQuit-move-dark.png) |
+| [![Background command after turn completion, light](additional/RailQuit-running-light.png)](additional/RailQuit-running-light.png) | [![Background command after turn completion, dark](additional/RailQuit-running-dark.png)](additional/RailQuit-running-dark.png) |
+| [![Exit with background work, light](additional/RailQuit-prompt-light.png)](additional/RailQuit-prompt-light.png) | [![Exit with background work, dark](additional/RailQuit-prompt-dark.png)](additional/RailQuit-prompt-dark.png) |
+| [![Long press on a word, light](additional/RailTouch-held-light.png)](additional/RailTouch-held-light.png) | [![Long press on a word, dark](additional/RailTouch-held-dark.png)](additional/RailTouch-held-dark.png) |
+| [![Selection extended using the right handle, light](additional/RailTouch-drag-light.png)](additional/RailTouch-drag-light.png) | [![Selection extended using the right handle, dark](additional/RailTouch-drag-dark.png)](additional/RailTouch-drag-dark.png) |
+
 ## Control activity, collaboration and host permissions
 
 These Linux captures use paired Tcode hosts. The activity list reads a 154-entry fixture. The plan, guide, research draft and settings are real writes to the selected test host. The permissions view reports the platform it found, including the transition offline.
@@ -203,7 +226,7 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## Android
 
-[Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49470853030). The malformed link tests rejection. A fresh invitation then connects over iroh. Back returns to the thread list.
+[Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49669315097). The malformed link tests rejection. A fresh invitation then connects over iroh. Back returns to the thread list.
 
 | Android start · 320 × 640 | Android pair · 320 × 640 |
 | --- | --- |
@@ -219,7 +242,7 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## iOS
 
-[iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49470853030). The OS handles the invitation URL. The connected view, selected thread and foreground history come from a separate host.
+[iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49669315097). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
 
 | iOS start · 1206 × 2622 | iOS pair · 1206 × 2622 |
 | --- | --- |

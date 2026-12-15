@@ -13,6 +13,12 @@ public sealed class DesktopTests
     public async Task InstalledClientOpensAWindowAndStartsItsOwnHost()
     {
         await using var app = new Package();
+        await CheckWindow(app, reopening: false);
+        if (OperatingSystem.IsWindows()) await CheckWindow(app, reopening: true);
+    }
+
+    private static async Task CheckWindow(Package app, bool reopening)
+    {
         using var client = app.Launch("desktop", "--open-latest");
         var errors = client.StandardError.ReadToEndAsync(app.Token);
         var output = client.StandardOutput.BaseStream.CopyToAsync(Stream.Null, app.Token);
@@ -31,9 +37,11 @@ public sealed class DesktopTests
                 await Task.Delay(250, app.Token);
             }
             Assert.IsTrue(ready, "No window and running host were observed together.");
-            await EnableWebFromAnotherWindow(app);
+            if (!reopening) await EnableWebFromAnotherWindow(app);
             if (OperatingSystem.IsWindows())
             {
+                if (reopening) await Windows.WaitForState(client, true, app.Token);
+                await Windows.SetMaximized(client, !reopening, app.Token);
                 Assert.IsTrue(client.CloseMainWindow());
                 await client.WaitForExitAsync(app.Token);
                 Assert.AreEqual(0, client.ExitCode, await errors);
@@ -44,6 +52,31 @@ public sealed class DesktopTests
             if (!client.HasExited) client.Kill(entireProcessTree: true);
             await client.WaitForExitAsync();
             await output;
+        }
+    }
+
+    private static class Windows
+    {
+        private const int Maximize = 3;
+        private const int Restore = 9;
+
+        [DllImport("user32")] private static extern bool ShowWindowAsync(nint window, int command);
+        [DllImport("user32")] private static extern bool IsZoomed(nint window);
+
+        internal static async Task SetMaximized(Process client, bool maximized, CancellationToken token)
+        {
+            Assert.IsTrue(ShowWindowAsync(client.MainWindowHandle, maximized ? Maximize : Restore));
+            await WaitForState(client, maximized, token);
+        }
+
+        internal static async Task WaitForState(Process client, bool maximized, CancellationToken token)
+        {
+            while (!client.HasExited)
+            {
+                if (await WindowVisible(client) && IsZoomed(client.MainWindowHandle) == maximized) return;
+                await Task.Delay(100, token);
+            }
+            Assert.Fail($"Client exited with {client.ExitCode} before reaching the requested window state.");
         }
     }
 

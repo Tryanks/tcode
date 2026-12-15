@@ -625,3 +625,39 @@ In a Debian desktop client, disabled and re-enabled Preview, changed the home UR
 Implementation · [Settings.cs](../../../src/Tcode/Settings.cs) · [SettingsPermissions.cs](../../../src/Tcode/SettingsPermissions.cs) · [ComputerUsePermissions.cs](../../../src/Host/Tools/Computer/ComputerUsePermissions.cs) · [WorkspaceConnection.cs](../../../src/Tcode/WorkspaceConnection.cs)
 
 Checks · [ComputerTests.cs](../../../tests/Host/Tools/ComputerTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs)
+
+### U53
+
+**Live exercise** · Attention fires once per new wait while away. Optional desktop notifications return to the thread. Host-specific operation notices update in place and offer the appropriate retry, cancel or update action.
+
+Opened an X11 window and two iroh hosts on Debian 13 with a controlled Codex app-server. With another window focused, one approval set the X11 urgency bit and posted one real Dunst 1.12.2 notification. A rename did not duplicate it. The default action opened the right machine and chat. Focus cleared urgency and switching away did not replay it. The other host, using the same thread ID, posted a separate notice which closed on resolution. In the second workspace I cancelled a pending Grok plugin installation on the first host and retried its failed Git pull. Only the first host received both commands and the working tree reached the publisher's commit.
+
+**Limits** · Xvfb and a private session bus. Dunst's action-only command leaves the popup visible. I used its default middle click to invoke and close. Plugin trust used a controlled CLI, Git used two actual local repositories. P46–P47 cover provider updates. No Windows, macOS or mobile notification center was driven.
+
+Implementation · [ApprovalAttention.cs](../../../src/Tcode/ApprovalAttention.cs) · [WindowFocus.cs](../../../src/Tcode/WindowFocus.cs) · [SettingsDevice.cs](../../../src/Tcode/SettingsDevice.cs) · [RuntimeOperations.cs](../../../src/Tcode/RuntimeOperations.cs) · [RuntimeNotifications.cs](../../../src/Tcode/RuntimeNotifications.cs)
+
+Checks · [ApprovalAttentionTests.cs](../../../tests/UI/ApprovalAttentionTests.cs) · [RuntimeTextTests.cs](../../../tests/UI/RuntimeTextTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs) · [PluginTests.cs](../../../tests/Host/Providers/PluginTests.cs)
+
+### U54
+
+**Live exercise** · Desktop windows restore bounds and distinguish macOS window close from quit. Quit confirmation covers active and background local work. Caption placement respects Windows controls and macOS traffic lights.
+
+On Debian 13 with Xvfb, Xfwm4 and WebKitGTK I moved the native window to (218, 153), resized it to 1160 × 825, navigated Preview to a local timetable and maximized to 1920 × 1176. In both themes it launched again maximized and restored the size and position. Before the fix it returned to 1080 × 720. During a controlled Codex turn I cancelled Alt+F4, saw it continue, then confirmed a second close. With Claude Code and a local model I moved a timed shell job to the background, let the turn finish, cancelled the distinct background warning and then confirmed it.
+
+**Limits** · Three native Linux opens per theme including the Codex case. Claude Code ran on the mounted Linux client with an isolated home. Native Windows and macOS interaction is separate from Linux. No multi-monitor handoff or physical traffic-light interaction here.
+
+Implementation · [MainApp.cs](../../../src/Tcode/MainApp.cs) · [DevicePreferences.cs](../../../src/Tcode/DevicePreferences.cs) · [Machines.cs](../../../src/Tcode/Machines.cs) · [DesignMacWindow.cs](../../../src/Tcode/DesignMacWindow.cs) · [WorkspaceActions.cs](../../../src/Tcode/WorkspaceActions.cs) · [Design.cs](../../../src/Tcode/Design.cs)
+
+Checks · [DesktopLifecycleTests.cs](../../../tests/UI/DesktopLifecycleTests.cs) · [DevicePreferencesTests.cs](../../../tests/UI/DevicePreferencesTests.cs) · [DesktopTests.cs](../../../tests/Published/DesktopTests.cs) · [ToolDockTests.cs](../../../tests/UI/ToolDockTests.cs)
+
+### U55
+
+**Live exercise** · Accessible controls expose labels, selected and disabled states and press actions. Focus restoration respects existing keyboard ownership. Touch selection supports draggable handles.
+
+On the native Debian desktop with Orca and AT-SPI I read the thread's selected state and the empty composer's disabled send button. A stray zero-sized menu anchor disappeared. I focused Add project through AT-SPI and invoked it. Escape returned to the same button, Space reopened the picker and Escape returned focus again. With the real Claude Code CLI, local model and Linux text renderer I held the first word of a reply, dragged the end handle through the period and copied the whole sentence. Four independent processes passed in each theme.
+
+**Limits** · Orca ran with speech and braille output disabled. The accessibility bus and keyboard were real. Touch was injected through Fuju. The first exploratory gesture hit a streaming text node before replacement. After waiting for the final turn footer I observed its baseline move by 14 pixels and reacquired the node before dragging. No physical touchscreen or VoiceOver check.
+
+Implementation · [Design.cs](../../../src/Tcode/Design.cs) · [Sidebar.cs](../../../src/Tcode/Sidebar.cs) · [SidebarThreadRow.cs](../../../src/Tcode/SidebarThreadRow.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs) · [WindowMenuAnchor.cs](../../../src/Tcode/WindowMenuAnchor.cs) · [ToolsChrome.cs](../../../src/Tcode/ToolsChrome.cs) · [SettingsDialog.cs](../../../src/Tcode/SettingsDialog.cs)
+
+Checks · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [MarkdownContextTests.cs](../../../tests/UI/MarkdownContextTests.cs) · [ToolDockTests.cs](../../../tests/UI/ToolDockTests.cs)

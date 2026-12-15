@@ -67,6 +67,18 @@ public sealed class MarkdownContextTests
         app.AdvanceTime(TimeSpan.FromMilliseconds(400));
         app.AdvanceTime(TimeSpan.FromMilliseconds(400));
         app.RunUntilIdle();
+        var grab = new Point(line.X + 80, line.Bottom + 10);
+        var drag = new PointerEvent(PointerEventKind.Down, grab, PointerButton.Primary)
+            { PointerId = 13, PointerType = PointerType.Touch };
+        app.Window.Pointer(drag);
+        var end = new Point(line.X + 190, grab.Y);
+        app.Window.Pointer(drag with { Kind = PointerEventKind.Move, Position = end });
+        app.Window.Pointer(drag with { Kind = PointerEventKind.Up, Position = end });
+        app.RunUntilIdle();
+        Assert.AreEqual("ordinary paragraph.", area.GetText());
+        app.AdvanceTime(TimeSpan.FromMilliseconds(400));
+        app.AdvanceTime(TimeSpan.FromMilliseconds(400));
+        app.RunUntilIdle();
         app.Click(app.FindByText("Select All"));
         app.AdvanceTime(TimeSpan.FromMilliseconds(400));
         app.AdvanceTime(TimeSpan.FromMilliseconds(400));

@@ -292,6 +292,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         switch (type)
         {
             case "scope_snapshot":
+                ProjectSectionsRevision++;
                 UpdateSharedProjects();
                 if ((string?)Scope?["type"] == "space")
                     Subscribe("space_index", new() { ["space_id"] = (string?)Scope["content"]?["space_id"] });

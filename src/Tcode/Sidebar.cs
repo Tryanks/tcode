@@ -274,8 +274,7 @@ public sealed partial class Workspace
 
     private Node SidebarHeader()
     {
-        _ = IndexRevision;
-        _ = Revision;
+        _ = ProjectSectionsRevision;
         var entries = new List<MenuEntry> { MenuFlyoutItem(L("sidebar.all_projects"), () => ProjectFilter = "") };
         foreach (var project in Projects)
         {
@@ -509,6 +508,7 @@ public sealed partial class Workspace
 
         var row = Column().AlignItems(Align.Stretch).Clickable(() => { activate?.Invoke(); SelectSession(id); })
             .TestId("thread-" + id).Role(SemanticRole.Button)
+            .Semantics(s => s.Selected(IsActiveThread(id)))
             .AccessibleName(() => L("sidebar.thread").Replace("%{title}", CurrentTitle()));
         string description = "";
         void Describe(string value)

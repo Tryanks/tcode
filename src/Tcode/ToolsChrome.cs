@@ -117,7 +117,7 @@ public sealed partial class Workspace
                     return Row(cell).Padding(iconsOnly ? 6 : 10, 0).AlignItems(Align.Center).Height(40);
                 }
                 return new ToolTab(Face(false), Face(true)).Role(SemanticRole.Tab)
-                    .Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label).TestId("tool-" + tab.ToString().ToLowerInvariant());
+                    .Semantics(s => s.Selected(tab == page)).Clickable(() => SelectTool(tab)).AccessibleName(label).ToolTip(label).TestId("tool-" + tab.ToString().ToLowerInvariant());
             }
             int Agents() => AgentRoster().Count(member => !member.Settled);
             int PullRequests()

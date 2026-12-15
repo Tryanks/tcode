@@ -65,6 +65,7 @@ public sealed class PaneDropTests
         Rect Target() => app.FindByTestId("pane-content-0").BoundsInWindow;
         DragTo(app, app.FindByTestId("thread-b"), Target(), .5f, .95f, DragEffects.Move);
         ui.Wait(() => ui.Title("South") && ui.Title("North"));
+        Assert.IsFalse(app.FindAllAccessible(SemanticRole.Button).Any(b => string.IsNullOrWhiteSpace(b.Name)));
         app.Click(app.FindByTestId("pane-menu-0"));
         var change = ui.Shell.SendCommand("rename_session", new() { ["session_id"] = "a", ["title"] = "North lake" });
         app.Await(change, TimeSpan.FromSeconds(15));

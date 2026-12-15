@@ -125,14 +125,14 @@ internal static partial class Design
     {
         if (!OperatingSystem.IsWindows()) return Row();
         var window = AppWindow.Current;
-        Node Button(string name, string text, FrameHit hit, Action run) =>
+        Node Button(string name, Func<ControlStrings, string> label, FrameHit hit, Action run) =>
             Row(Icon(name, 16)).Width(CaptionButtonWidth).Height(height).AlignItems(Align.Center).Justify(Justify.Center)
                 .Foreground(Muted).Hover(s => s.Background(hit == FrameHit.CloseButton ? Colors["danger.background"] : Secondary))
-                .Role(SemanticRole.Button).AccessibleName(text).Clickable(run).WindowButton(hit);
-        return Row(Button("window-minimize", "Minimize", FrameHit.MinimizeButton, window.Minimize),
+                .Role(SemanticRole.Button).AccessibleName(() => label(ControlStrings.Current)).Clickable(run).WindowButton(hit);
+        return Row(Button("window-minimize", s => s.Minimize, FrameHit.MinimizeButton, window.Minimize),
             Dynamic(() => window.State == WindowState.Maximized
-                ? Button("window-restore", "Restore", FrameHit.MaximizeButton, window.Restore)
-                : Button("window-maximize", "Maximize", FrameHit.MaximizeButton, window.Maximize)),
-            Button("window-close", "Close", FrameHit.CloseButton, () => _ = window.Close())).TestId("window-caption");
+                ? Button("window-restore", s => s.Restore, FrameHit.MaximizeButton, window.Restore)
+                : Button("window-maximize", s => s.Maximize, FrameHit.MaximizeButton, window.Maximize)),
+            Button("window-close", s => s.Close, FrameHit.CloseButton, () => _ = window.Close())).TestId("window-caption");
     }
 }

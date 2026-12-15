@@ -84,12 +84,14 @@ public sealed partial class Workspace
         return string.Join(" · ", parts);
     }
 
+    private bool IsActiveThread(string id) => HostIsVisible && ActivePane.Thread.SessionId == id;
+
     private Node ThreadSurface(string id, string title, JsonNode meta, string? host, TextEditorNode? editor = null, Action<string>? describe = null)
     {
         _ = Revision;
         bool compact = Design.Compact;
         bool singleLine = GroupedSidebar && !compact && host == null;
-        bool selected = HostIsVisible && ActivePane.Thread.SessionId == id;
+        bool selected = IsActiveThread(id);
         bool settled = IsRowSettled(meta);
         bool pinned = !settled && meta["pinned_at"] != null;
         var status = BrowserActivity(meta);

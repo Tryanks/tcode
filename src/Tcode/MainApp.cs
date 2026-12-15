@@ -6,6 +6,8 @@ namespace Tcode;
 [Main]
 public sealed class MainApp : App
 {
+    protected override bool QuitsWithLastWindow => OperatingSystem.IsMacOS();
+
     protected override Window MainWindow()
     {
         AppTheme.Design = new TcodeFluentDesign();
@@ -29,6 +31,10 @@ public sealed class MainApp : App
             TitleBar = DesignWindow.CustomTitle ? TitleBarStyle.Custom : TitleBarStyle.System,
             Backdrop = DesignWindow.Material,
             State = DesignWindow.Desktop && (bool?)DevicePreferences.Read("window_maximized") == true ? WindowState.Maximized : WindowState.Normal,
+#if TCODE_DESKTOP
+            PlacementKey = DevicePreferences.WindowPlacementKey,
+#endif
+            HidesOnClose = OperatingSystem.IsMacOS(),
             CanCloseAsync = machines.ConfirmQuit
         };
     }

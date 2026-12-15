@@ -10,6 +10,28 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class SidebarIntegrationTests
 {
+    [TestMethod]
+    public void OtherThreadRenamedWhileChoosingAProjectKeepsTheOriginalKeyboardTarget()
+    {
+        using var ui = new ThreadSidebar();
+        ui.Ready();
+        ui.Open("a", "North");
+        var app = ui.App;
+        var add = app.FindAccessible(SemanticRole.Button, "Add project");
+        Assert.IsTrue(app.PerformAccessibilityAction(add, SemanticAction.Focus));
+        Assert.IsTrue(app.PerformAccessibilityAction(add, SemanticAction.Click));
+        ui.Wait(() => app.FocusedNode?.TestIdentifier == "add-project-input");
+        int before = ui.Shell.IndexRevision;
+        var reply = app.Await(ui.Shell.SendCommand("rename_session", new() { ["session_id"] = "b", ["title"] = "Depot" }));
+        Assert.AreEqual("unit", (string?)reply?["type"]);
+        ui.Wait(() => ui.Shell.IndexRevision > before);
+        app.Press(Key.Escape);
+        ui.Wait(() => !ui.Has("add-project-input"));
+        ui.Wait(() => app.FindAllAccessible(SemanticRole.Button).Any(b => b.Name == "Thread Depot"));
+        Assert.IsTrue(add.Node!.IsMounted);
+        Assert.AreSame(add.Node, app.FocusedNode);
+    }
+
     private static void ClickControl(UITest app, Node control)
     {
         var box = control.BoundsInWindow;
@@ -86,6 +108,8 @@ public sealed class SidebarIntegrationTests
         ui.Ready();
         ui.Open("a", "North");
         var app = ui.App;
+        Assert.IsTrue(app.FindAccessible(SemanticRole.Button, "Thread North").Selected);
+        Assert.IsTrue(app.FindAccessible(SemanticRole.Button, "Send message").IsDisabled);
         var preference = DevicePreferences.Read("sidebar_collapsed")?.ToString();
         app.Click(app.FindByTestId("message-input"));
         app.Type("North draft");
@@ -105,6 +129,8 @@ public sealed class SidebarIntegrationTests
         app.Window.Resize(new Size(1200, 844), 1);
         app.Window.Frame();
         ui.Wait(() => ui.Has("thread-a") && ui.Title("South"));
+        Assert.IsFalse(app.FindAccessible(SemanticRole.Button, "Thread North").Selected);
+        Assert.IsTrue(app.FindAccessible(SemanticRole.Button, "Thread South").Selected);
         ui.Open("a", "North");
         ui.Wait(() => ((TextEditorNode)app.FindByTestId("message-input")).Text == "North draft");
         Assert.AreEqual(preference, DevicePreferences.Read("sidebar_collapsed")?.ToString());

@@ -47,7 +47,8 @@ public sealed partial class Workspace
 
         protected override Node Build()
         {
-            menuAnchor = Spacer().MenuFlyout(() => menuActions).TabStop(false).Width(0).Height(0);
+            menuAnchor = Spacer().MenuFlyout(() => menuActions).Role(SemanticRole.GenericContainer)
+                .Focusable(false).Width(0).Height(0);
             Effect.Start(() =>
             {
                 string id = chat.SessionId;
@@ -198,6 +199,7 @@ public sealed partial class Workspace
                 foreach (var tool in Tools())
                 {
                     var control = Design.IconButton(tool.Icon, chat.L(tool.Key), () => chat.ToggleTool(tool.Mode), 14, 24);
+                    control.Semantics(s => s.Toggled(chat.IsToolOpen(tool.Mode)));
                     if (chat.IsToolOpen(tool.Mode)) control.Background(Design.Active);
                     if (tool.Mode == "terminal") control.TestId("toggle-terminal-dock");
                     if (tool.Mode == "diff") control.TestId("open-tools-dock");

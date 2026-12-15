@@ -12,7 +12,7 @@ internal sealed class WindowMenuAnchor : Layout
 
     internal WindowMenuAnchor(Node content)
     {
-        anchor = Spacer().MenuFlyout(() => entries).TabStop(false);
+        anchor = Spacer().MenuFlyout(() => entries).Role(SemanticRole.GenericContainer).Focusable(false);
         AddChild(content);
         AddChild(anchor);
     }

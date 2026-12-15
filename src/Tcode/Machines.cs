@@ -22,6 +22,8 @@ public sealed partial class Machines : Component
     private readonly List<string> order = [];
     private readonly HashSet<string> collapsed = [];
     private AppWindow window = null!;
+    private Size normalSize;
+    private bool maximized;
     private Fuju.Scope? machineScope;
     private bool userSwitched;
     [State] private partial string Group { get; set; } = "";
@@ -73,6 +75,7 @@ public sealed partial class Machines : Component
     protected override Node Build()
     {
         window = AppWindow.Current;
+        if (DesignWindow.Desktop) TrackWindowSize();
 #if ANDROID
         MainActivity.BindBack(window, Back, Unmounted);
 #endif
@@ -121,15 +124,29 @@ public sealed partial class Machines : Component
         ).Font(Design.Sans).FontSize(14).Foreground(Design.Ink).Background(DesignWindow.Canvas).AlignItems(Align.Stretch).Grow();
     }
 
+    private void TrackWindowSize()
+    {
+        normalSize = DevicePreferences.WindowSize;
+        bool shown = false;
+        Effect.Start(() =>
+        {
+            var state = window.State;
+            if (state is WindowState.Normal or WindowState.Maximized) maximized = state == WindowState.Maximized;
+            if (state == WindowState.Normal && window.Size is { Width: > 0, Height: > 0 } size)
+                window.Post(() =>
+                {
+                    if (!Unmounted.IsCancellationRequested && window.State == WindowState.Normal && window.Size == size)
+                        normalSize = size;
+                });
+            if (shown && !window.IsVisible) DevicePreferences.SaveWindow(normalSize, maximized);
+            shown = window.IsVisible;
+        });
+    }
+
     internal async Task<bool> ConfirmQuit()
     {
         if (workspaces.TryGetValue("", out var local) && !await local.ConfirmQuit()) return false;
-        if (!OperatingSystem.IsBrowser() && !Mobile)
-        {
-            DevicePreferences.Save(JsonValue.Create(window.State == WindowState.Maximized), "window_maximized");
-            if (window.State == WindowState.Normal && window.Size.Width > 0 && window.Size.Height > 0)
-                DevicePreferences.Save(new JsonArray((int)window.Size.Width, (int)window.Size.Height), "window_size");
-        }
+        if (DesignWindow.Desktop) DevicePreferences.SaveWindow(normalSize, maximized);
         await Task.WhenAll(workspaces.Values.Select(w => w.ShutDownForQuit()));
         return local?.RelaunchAfterShutdown() ?? true;
     }

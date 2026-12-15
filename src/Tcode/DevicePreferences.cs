@@ -153,6 +153,28 @@ internal static partial class DevicePreferences
         Changed?.Invoke();
     }
 
+#if TCODE_DESKTOP
+    internal static string WindowPlacementKey
+    {
+        get
+        {
+            var path = Path.GetFullPath(DirectoryPath);
+            var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(path));
+            return "Tcode-" + Convert.ToHexString(digest.AsSpan(0, 12));
+        }
+    }
+#endif
+
+    internal static void SaveWindow(Size normalSize, bool maximized) => Update(root =>
+    {
+        var size = new JsonArray((int)normalSize.Width, (int)normalSize.Height);
+        if (JsonNode.DeepEquals(root["window_size"], size) && (bool?)root["window_maximized"] == maximized)
+            return false;
+        root["window_size"] = size;
+        root["window_maximized"] = maximized;
+        return true;
+    });
+
     internal static Size WindowSize
     {
         get
