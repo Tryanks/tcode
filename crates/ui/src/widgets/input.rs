@@ -5,12 +5,14 @@ crate::tr_scope!("edit_menu.");
 mod input_configuration;
 
 use crate::{
-    material, touch_selection::EditMenuItem, touch_selection::TouchSelectionOverlay,
-    widgets::menu::ContextMenuExt as _,
+    material,
+    touch_selection::EditMenuItem,
+    touch_selection::TouchSelectionOverlay,
+    widgets::{caret_blink::CaretBlink, menu::ContextMenuExt as _},
 };
 use gpui::{
-    Action, DefiniteLength, Edges, Focusable as _, HitboxBehavior, LongPressEvent, MouseButton,
-    MouseUpEvent, RenderOnce, StyleRefinement, TextAlign, TouchPhase,
+    Action, Bounds, DefiniteLength, Edges, Focusable as _, HitboxBehavior, LongPressEvent,
+    MouseButton, MouseUpEvent, RenderOnce, StyleRefinement, TextAlign, TouchPhase,
 };
 use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
@@ -32,6 +34,39 @@ pub(crate) fn commit_marked_text<M: gpui_base::input::InputModeKind>(
     if state.marked_text_range(window, cx).is_some() {
         state.unmark_text(window, cx);
     }
+}
+
+// upstream: #1258
+const IMPERCEPTIBLE: f32 = f32::EPSILON;
+
+fn preedit_caret<M: gpui_base::input::InputModeKind>(
+    state: &gpui_base::input::InputBaseState<M>,
+) -> Option<usize> {
+    let selection = state.selected_range();
+    (state.is_composing()
+        && !state.presentation().is_masked()
+        && selection.is_empty()
+        && selection.start != state.cursor())
+    .then_some(selection.start)
+}
+
+fn paint_preedit_caret<M: gpui_base::input::InputModeKind>(
+    state: &gpui_base::input::InputBaseState<M>,
+    offset: usize,
+    color: gpui::Hsla,
+    window: &mut Window,
+) {
+    let Some((position, (caret, line_height))) = state
+        .range_to_bounds(&(offset..offset))
+        .zip(state.cursor_layout())
+    else {
+        return;
+    };
+    let origin = position.origin + gpui::point(px(0.), (line_height - caret.size.height) / 2.);
+    let bounds = state.input_bounds();
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.paint_quad(gpui::fill(Bounds::new(origin, caret.size), color));
+    });
 }
 
 #[derive(Clone)]
@@ -207,6 +242,17 @@ impl RenderOnce for Input {
             window,
             cx,
         );
+        let preedit_caret =
+            dispatch_state!(&self.state, |base| preedit_caret(base.read(cx))).filter(|_| focused);
+        let preedit_caret_shown = preedit_caret.filter(|offset| {
+            window
+                .use_keyed_state(
+                    (motion_id.clone(), format!("preedit-caret-{offset}")),
+                    cx,
+                    |_, _| CaretBlink::new(),
+                )
+                .update(cx, |blink, cx| blink.draw(cx))
+        });
         let ink = crate::motion::step(
             (motion_id, "ink"),
             if self.disabled { 0.5 } else { 1. },
@@ -226,7 +272,11 @@ impl RenderOnce for Input {
                 background: theme.background,
                 border: theme.border,
                 selection: theme.selection,
-                caret: theme.foreground,
+                caret: if preedit_caret.is_some() {
+                    theme.foreground.alpha(IMPERCEPTIBLE)
+                } else {
+                    theme.foreground
+                },
                 highlight_styles: theme.highlight_theme.clone(),
                 ..Default::default()
             });
@@ -347,6 +397,16 @@ impl RenderOnce for Input {
                                 crate::haptics::long_press();
                             }
                         });
+                        if let Some(offset) = preedit_caret_shown
+                            && window.is_window_active()
+                        {
+                            paint_preedit_caret(
+                                input_entity.read(cx),
+                                offset,
+                                theme.foreground,
+                                window,
+                            );
+                        }
                         let bounds = input_entity.read(cx).text_bounds().unwrap_or(bounds);
                         window.handle_input(
                             &focus,
@@ -552,5 +612,53 @@ mod tests {
             cx.simulate_input("!");
             assert_eq!(input.read_with(cx, |state, _| state.value()), "!你好");
         }
+    }
+
+    #[gpui::test]
+    fn tapping_inside_preedit_draws_the_caret_where_the_tap_put_it(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (field, cx) = cx.add_window_view(|window, cx| {
+            Field(cx.new(|cx| TextareaState::new(window, cx)), false)
+        });
+        let input = field.read_with(cx, |field, _| field.0.clone());
+        cx.update(|window, cx| {
+            window.activate_window();
+            input.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.replace_and_mark_text_in_range(None, "nihao", Some(5..5), window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let at = |cx: &mut gpui::VisualTestContext, offset: usize| {
+            input.read_with(cx, |state, _| {
+                state.range_to_bounds(&(offset..offset)).unwrap().center()
+            })
+        };
+        let assert_caret_at = |cx: &mut gpui::VisualTestContext, expected: gpui::Point<Pixels>| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let color = cx.theme().foreground.into();
+                let carets = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background == color)
+                    .map(|quad| quad.bounds)
+                    .collect::<Vec<_>>();
+                let [caret] = carets[..] else {
+                    panic!("one caret is drawn: {carets:?}");
+                };
+                let off = (caret.center().x - expected.scale(window.scale_factor()).x).as_f32();
+                assert!(
+                    off.abs() <= caret.size.width.as_f32(),
+                    "{caret:?} is not at {expected:?}"
+                );
+            });
+        };
+        let tapped = at(cx, 2);
+        cx.simulate_click(tapped, gpui::Modifiers::default());
+        assert_caret_at(cx, tapped);
+        let end = at(cx, 5);
+        cx.simulate_click(end, gpui::Modifiers::default());
+        assert_caret_at(cx, end);
     }
 }
