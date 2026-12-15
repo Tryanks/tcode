@@ -19,7 +19,17 @@ public sealed partial class Workspace
         catch (Exception ex) { Error = ex.Message; }
     }
 
-    internal bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
+    private readonly Signal<JsonNode?> machineGroup = new(null);
+    private readonly Signal<bool> canManageHosting = new(false);
+    internal JsonNode? MachineGroup => (paneOwner ?? this).machineGroup.Value;
+    internal bool CanManageHosting => (paneOwner ?? this).canManageHosting.Value;
+
+    private void UpdateMachineAccess()
+    {
+        var group = Hosting?["group"];
+        if (!JsonNode.DeepEquals(machineGroup.Peek(), group)) machineGroup.Value = group;
+        canManageHosting.Value = Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
+    }
 
     private string HostingNotice() => Common.HostingUnavailable == "start_failed" && Common.HostingFailedPort is { } port
         ? L("remote.host.bind_failed").Replace("%{port}", port.ToString())

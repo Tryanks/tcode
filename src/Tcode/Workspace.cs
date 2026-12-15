@@ -73,7 +73,6 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         }
         else OpenAtEntry(id, request.Position is { } at ? "#" + at : null);
     }
-    internal JsonNode? MachineGroup { get { _ = Revision; return Hosting?["group"]; } }
     internal bool ShowsGroupSidebar => MainPage != "settings" && (Design.Compact || !SidebarCollapsed);
     internal bool CanCreateGroupThread { get { _ = Revision; return Online && !ViewOnly && (string?)Scope?["type"] == "full"; } }
     internal void StartGroupThread() => _ = StartProjectThread("");

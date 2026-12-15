@@ -341,7 +341,14 @@ public sealed class SidebarIntegrationTests
                 {
                     void OpenRemoval()
                     {
-                        app.Click(app.FindByLabel("Actions for Notebook desk"));
+                        app.RunUntilIdle();
+                        var bounds = app.FindByLabel("Actions for Notebook desk").BoundsInWindow;
+                        var point = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                        app.Window.Down(point, PointerButton.Primary);
+                        workspace.Revision++;
+                        app.RunUntilIdle();
+                        app.Window.Up(point, PointerButton.Primary);
+                        app.RunUntilIdle();
                         app.Click(app.FindByText("Remove"));
                         app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content.StartsWith("This device forgets")), TimeSpan.FromSeconds(8));
                     }

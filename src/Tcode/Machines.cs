@@ -208,8 +208,8 @@ public sealed partial class Machines : Component
             var hosts = await Connection.ListHostsAsync().ConfigureAwait(false);
             apply = () =>
             {
-                paired.Clear();
-                foreach (var host in hosts.OfType<JsonNode>()) paired.Add(host);
+                var saved = hosts.OfType<JsonNode>().ToArray();
+                if (!paired.SequenceEqual(saved, EqualityComparer<JsonNode>.Create(JsonNode.DeepEquals))) paired.ReplaceAll(saved);
             };
         }
         catch (InvalidDataException) { apply = () => Failure = locale.Get("hosts.read_failed"); }
@@ -733,8 +733,9 @@ public sealed partial class Machines : Component
                     open.Contains("") && Group.Length == 0 ? Design.Icon("check", 16).Foreground(Design.Muted) : null) :
                 MachineButton("monitor", locale.Get("hosts.this_computer"), () => ShowHost("")))
                 .AlignItems(Align.Stretch);
-            if (!OperatingSystem.IsBrowser() && workspaces.TryGetValue("", out var workspace) && (!Design.Compact || workspace.CanManageHosting))
-                local.Add(workspace.HostInvitation(() => { ShowHost(""); workspace.OpenRemoteSettings(); }));
+            if (!OperatingSystem.IsBrowser() && workspaces.TryGetValue("", out var workspace))
+                local.Add(Show(() => !Design.Compact || workspace.CanManageHosting,
+                    () => workspace.HostInvitation(() => { ShowHost(""); workspace.OpenRemoteSettings(); })));
             content.Add(MachineSection("hosts.this_machine_section", local));
         }
         if (!OperatingSystem.IsBrowser())

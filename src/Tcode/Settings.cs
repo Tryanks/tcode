@@ -70,6 +70,7 @@ public sealed partial class Workspace
                 break;
             default: return;
         }
+        if (kind is "scope_snapshot" or "hosting_replaced" or "settings_snapshot" or "settings_replaced") UpdateMachineAccess();
         SettingsRevision++;
     }
 
