@@ -1,5 +1,6 @@
 #if BROWSER_TESTS
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Playwright;
 
 namespace Tcode.Published.Tests;
@@ -13,6 +14,7 @@ public sealed class BrowserTests
     public async Task ChromiumSignsInAndReceivesTheSessionIndexAtBothSizes(bool guest)
     {
         await using var app = new Package();
+        if (!guest) SeedReview(app.Profile("server"));
         var password = Guid.NewGuid().ToString("N");
         var initialized = await app.Run("server", password, "set-password", "--password-stdin");
         Assert.AreEqual(0, initialized.Code, initialized.Error);
@@ -63,11 +65,46 @@ public sealed class BrowserTests
         Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
         var cookie = (await context.CookiesAsync()).Single();
         Assert.IsTrue(cookie.HttpOnly && cookie.Secure && cookie.SameSite == SameSiteAttribute.Strict);
+        if (!guest) await RefreshReview(page);
         await page.SetViewportSizeAsync(390, 844);
         await page.ReloadAsync(new() { WaitUntil = WaitUntilState.NetworkIdle });
         Assert.IsTrue(await sessions.WaitAsync(TimeSpan.FromSeconds(30), app.Token), string.Join("\n", errors));
         Assert.AreEqual(app.Origin.ToString(), page.Url);
         Assert.IsEmpty(errors);
+    }
+
+    private static void SeedReview(string profile)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(profile, "notebook")).FullName;
+        var link = new
+        {
+            source = "manual", linked_at = 100, url = "https://code.example.invalid/fixture/notes/pull/1",
+            key = new { host = "code.example.invalid", repository = "fixture/notes", number = 1 },
+            snapshot = new { title = "Normalize search", state = "open", head_branch = "search", base_branch = "main",
+                synced_at = 100, is_draft = false, author = new { login = "editor" } }
+        };
+        File.WriteAllText(Path.Combine(profile, "sessions.json"), JsonSerializer.Serialize(new
+        {
+            projects = new[] { new { id = "notes", name = "Notebook", root, created_at = 100 } },
+            sessions = new[] { new { id = "review", title = "Notebook search", provider = "codex", cwd = root,
+                project_id = "notes", created_at = 101, updated_at = 102, pull_requests = new[] { link } } }
+        }));
+    }
+
+    private static async Task RefreshReview(IPage page)
+    {
+        ILocator Button(string label) => page.GetByRole(AriaRole.Button, new() { Name = label, Exact = true });
+        async Task Click(ILocator control) => await control.ClickAsync(new() { Force = true, Timeout = 12000 });
+        await Click(Button("Thread Notebook search"));
+        await Click(Button("Toggle diff panel"));
+        await Click(page.GetByRole(AriaRole.Tab, new() { Name = "Pull requests" }));
+        await Click(Button("Normalize search"));
+        var refresh = Button("Refresh");
+        await refresh.HoverAsync(new() { Force = true, Timeout = 12000 });
+        await page.GetByRole(AriaRole.Tooltip, new() { Name = "Refresh" }).WaitForAsync(new() { Timeout = 8000 });
+        await Click(refresh);
+        await Click(Button("Back to pull requests"));
+        await Button("Normalize search").WaitForAsync(new() { Timeout = 12000 });
     }
 }
 #endif

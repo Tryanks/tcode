@@ -18,6 +18,7 @@ internal sealed class Package : IAsyncDisposable
     internal CancellationToken Token => timeout.Token;
     internal Uri Origin { get; private set; } = null!;
     internal string PublicKey => publicKey;
+    internal string Profile(string name) => Path.Combine(data.FullName, name);
 
     internal Package()
     {
@@ -37,7 +38,7 @@ internal sealed class Package : IAsyncDisposable
         };
         foreach (var arg in args) info.ArgumentList.Add(arg);
         info.Environment["TCODE_DISABLE_STARTUP_CHECKS"] = "1";
-        info.Environment["TCODE_DATA_DIR"] = Path.Combine(data.FullName, profile);
+        info.Environment["TCODE_DATA_DIR"] = Profile(profile);
         info.Environment.Remove("TCODE_PASSWORD");
         info.Environment.Remove("TCODE_PASSWORD_FILE");
         return Process.Start(info)!;
