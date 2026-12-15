@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Input;
+using Fuju.Platform;
 using Fuju.Testing;
 
 namespace Tcode.Tests;
@@ -220,7 +221,12 @@ public sealed class ToolDockTests
                     }
                     Click("activity-pull-requests");
                     app.RunUntil(() => Visible("activity-pull-requests-sheet"));
-                    app.Click(app.Within("activity-pull-requests-sheet").FindByText("#17"));
+                    var bounds = app.Within("activity-pull-requests-sheet").FindByText("#17").BoundsInWindow;
+                    var point = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                    app.Window.Down(point, PointerButton.Primary);
+                    app.Await(workspace.SendCommand("rename_session", new() { ["session_id"] = "lead", ["title"] = "New title" }));
+                    app.RunUntil(() => workspace.GroupThreads("").Any(row => (string?)row["title"] == "New title"));
+                    app.Window.Up(point, PointerButton.Primary);
                     app.RunUntil(() => !Visible("activity-pull-requests-sheet") && workspace.IsToolOpen("pull_requests")
                         && app.FindAllContainingText("#17").Any(node => node.BoundsInWindow.Y < 52));
                     Assert.IsTrue(workspace.Back());

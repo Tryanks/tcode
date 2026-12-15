@@ -43,19 +43,39 @@ public sealed partial class Workspace
         PullRequestVersion++;
     }
 
-    private Node PullRequestsView(bool webCover = false, Action? dismissSheet = null) => Dynamic(() =>
+    private Node PullRequestsView(bool webCover = false, Action? dismissSheet = null)
     {
-        _ = Revision;
-        _ = PullRequestVersion;
-        var links = ToolItems(SessionMeta?["pull_requests"]).Where(link => ToolString(link, "source") != "dismissed").ToList();
+        var state = new Signal<(string Session, bool ViewOnly, bool Paused)>(default);
+        var requests = new Signal<JsonNode?>(null);
+        var tools = new Signal<JsonNode?>(null);
+        Effect.Start(() =>
+        {
+            _ = Revision;
+            var meta = SessionMeta;
+            state.Value = (SessionId, ViewOnly, ToolBool(meta, "pull_request_watches_paused"));
+            if (!JsonNode.DeepEquals(requests.Peek(), meta?["pull_requests"])) requests.Value = meta?["pull_requests"];
+            if (!JsonNode.DeepEquals(tools.Peek(), SessionStatus?["injected_tools"])) tools.Value = SessionStatus?["injected_tools"];
+        });
+        return Dynamic(() =>
+        {
+            _ = PullRequestVersion;
+            _ = LanguageRevision;
+            _ = state.Value;
+            return PullRequestContent(requests.Value, tools, webCover, dismissSheet);
+        });
+    }
+
+    private Node PullRequestContent(JsonNode? requests, Signal<JsonNode?> tools, bool webCover, Action? dismissSheet)
+    {
+        var links = ToolItems(requests).Where(link => ToolString(link, "source") != "dismissed").ToList();
         if (dismissSheet == null && selectedPrKey is JsonNode detail) return PrDetails(detail);
         var linkButton = ViewOnly ? null : Row(Design.Icon("plus", 14), Text(L("pull_requests.link_menu")).FontSize(14))
             .Gap(5).Padding(10, 2).Border(1, Design.Border).CornerRadius(7).AlignItems(Align.Center)
             .Clickable(() => _ = PromptPullRequest()).AccessibleName(L("pull_requests.link_menu"));
         if (webCover && linkButton != null) linkButton.Height(28).Padding(12, 0).Gap(6);
-        Node Inspector() => Show(() => SessionStatus?["injected_tools"] is JsonObject, () =>
+        Node Inspector() => Dynamic(() =>
         {
-            var injected = SessionStatus!["injected_tools"]!;
+            if (tools.Value is not JsonObject injected) return Column();
             var label = L("pull_requests.agent_sees");
             return Column(Row(Design.Icon("bot", 13), Text(label).FontSize(12).Color(Design.Muted))
                 .AlignItems(Align.Center).Gap(5).Padding(12, 0).Height(32)
@@ -128,7 +148,7 @@ public sealed partial class Workspace
         if (!ViewOnly) footer.Add(Row(Design.Icon("plus", 13), Text(L("pull_requests.link_short")).FontSize(14))
             .AlignItems(Align.Center).Gap(2).Padding(5, 0).CornerRadius(8).Border(1, Design.Border).Clickable(() => _ = PromptPullRequest()));
         return Column(ScrollView(list).Grow(), Inspector(), Spacer().Height(1).Background(Design.Border), footer).AlignItems(Align.Stretch).Grow();
-    });
+    }
 
     private MenuEntry[] PrLinkMenu(JsonNode link, JsonNode key)
     {
