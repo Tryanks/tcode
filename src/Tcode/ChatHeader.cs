@@ -8,7 +8,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    // Each split pane has its own breakpoints. Measure the pane rather than the window.
     private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, Func<List<MenuEntry>> paneMenus) : Component
     {
         private readonly Signal<float> measuredWidth = new(0);
@@ -25,13 +24,35 @@ public sealed partial class Workspace
             return extent;
         }
 
-        private Node titleAnchor = null!;
-        private MenuEntry[] titleActions = [];
+        private Node menuAnchor = null!;
+        private MenuEntry[] menuActions = [];
+        private string? menuSession;
+
+        private void ShowMenu(MenuEntry[] items, Point point)
+        {
+            menuSession = chat.SessionId;
+            menuActions = items;
+            MenuBehaviour.Of(menuAnchor)!.OpenAt(point);
+        }
+
+        private Node HeaderMenu(Node button, MenuEntry[] items)
+        {
+            if (OperatingSystem.IsBrowser()) return WindowMenuAnchor.Attach(button, items);
+            return button.Semantics(s => s.HasPopup(PopupKind.Menu)).Clickable(() =>
+            {
+                var bounds = button.BoundsInWindow;
+                ShowMenu(items, new Point(bounds.X, bounds.Bottom));
+            });
+        }
 
         protected override Node Build()
         {
-            // Host refreshes rebuild the responsive header while its context menu is open.
-            titleAnchor = Spacer().MenuFlyout(() => titleActions).Width(0).Height(0);
+            menuAnchor = Spacer().MenuFlyout(() => menuActions).Width(0).Height(0);
+            Effect.Start(() =>
+            {
+                string id = chat.SessionId;
+                if (menuSession != null && menuSession != id) MenuBehaviour.Of(menuAnchor)?.Close();
+            });
             var header = Dynamic(() =>
             {
                 _ = owner.IndexRevision;
@@ -44,7 +65,7 @@ public sealed partial class Workspace
                 var project = projectId != null ? chat.Common.Projects.GetValueOrDefault(projectId) : null;
                 return Design.Compact ? Compact(title, project) : Desktop(title, draft, project);
             }).Height(52).AlignSelf(Align.Stretch);
-            return Column(header, titleAnchor).Height(52).AlignSelf(Align.Stretch);
+            return Column(header, menuAnchor).Height(52).AlignSelf(Align.Stretch);
         }
 
         private Node Compact(string title, JsonNode? project)
@@ -153,9 +174,8 @@ public sealed partial class Workspace
             if (session)
                 label.OnContextRequested(e =>
                 {
-                    titleActions = TitleMenu(title, draft);
                     var bounds = label.BoundsInWindow;
-                    MenuBehaviour.Of(titleAnchor)!.OpenAt(e.Position ?? new Point(bounds.X, bounds.Bottom));
+                    ShowMenu(TitleMenu(title, draft), e.Position ?? new Point(bounds.X, bounds.Bottom));
                     e.Handled = true;
                 });
             path.Add(label);
@@ -194,8 +214,7 @@ public sealed partial class Workspace
             var paneMenu = paneMenus();
             var entries = overflow && session ? ToolMenu().Concat(paneMenu).ToArray() : paneMenu.ToArray();
             slot.FocusTarget = menu;
-            // A single empty pane has no actions in the original strip.
-            if (session || owner.PaneList.Count() > 1) bar.Add(WindowMenuAnchor.Attach(menu, entries));
+            if (session || owner.PaneList.Count() > 1) bar.Add(HeaderMenu(menu, entries));
             if (owner.PaneList.Count() > 1)
                 bar.Add(Design.IconButton("close", chat.L("panes.close"), () =>
                 {
@@ -240,7 +259,7 @@ public sealed partial class Workspace
             if (description != null) primary.TestId("git-quick-action");
             if (labels) primary.Add(Text(title).MaxLines(1).FontSize(14));
             return Row(primary, Stack().Width(1).Height(16).Background(Design.Border),
-                WindowMenuAnchor.Attach(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
+                HeaderMenu(Design.IconButton("chevron-down", title, () => { }, 12, 24), alternatives))
                 .Padding(1, 0).AlignItems(Align.Center).Height(26).Border(1, Design.Border).CornerRadius(10);
         }
     }

@@ -65,12 +65,11 @@ public sealed partial class Workspace
             ? branch : branch with { First = left, Second = right };
     }
 
-    // The GPUI header needs a 300 px overflow strip and a 28 px close button in each split pane.
     private const float SplitPaneWidth = 300 + 28;
     private const float SingleColumnWidth = 490;
     private static readonly Pane WaitingPane = new(-1, new Replica());
 
-    private bool FitsPaneLayout(PaneLayout tree)
+    private bool FitsPaneLayout(PaneLayout tree, string? incoming = null)
     {
         if (Design.CompactFor(window)) return false;
         float floor = tree is Pane ? SingleColumnWidth : SplitPaneWidth;
@@ -82,7 +81,7 @@ public sealed partial class Workspace
                 float second = Width(split.Second, false);
                 return split.Vertical ? Math.Max(first, second) : first + second;
             }
-            var id = ((Pane)node).Thread.SessionId;
+            var id = ReferenceEquals(node, WaitingPane) && incoming != null ? incoming : ((Pane)node).Thread.SessionId;
             var thread = id.Length == 0 ? null : ThreadMeta(id);
             bool parentLink = thread?["remote_parent"] != null ||
                 ((string?)thread?["parent_session_id"] is { } parent && ThreadMeta(parent) != null);
@@ -120,7 +119,6 @@ public sealed partial class Workspace
             : await SendCommand("start_draft", new() { ["project_id"] = id, ["cwd"] = (string?)project["root"] });
         if (!PaneList.Contains(into) || into.Thread.SessionId.Length > 0 || response?["type"]?.ToString() != "session_id" ||
             (string?)response["content"] is not { } created) return;
-        // The user may already have focused a different pane while the host was preparing the draft.
         if (ActivePaneId == into.Id) SelectPaneSession(created, into, newlyCreated: true);
         else SetThread(into, created, newlyCreated: true);
     }
@@ -356,9 +354,10 @@ public sealed partial class Workspace
             Node body = MainPage == "tools" ? ToolsView() : SessionId.Length > 0 ? ConversationWithToolRail() : Conversation();
             return Column(Header(), body.Grow()).AlignItems(Align.Stretch).Grow();
         }
-        return slot.Surface = Column(
+        var surface = Column(
             Show(() => Error.Length > 0 && paneOwner != null, () => Text(() => Error).Wrap()),
             Dynamic(Thread).Grow()).AlignItems(Align.Stretch).Grow()
             .OnPointerPressed(_ => Activate()).OnKeyDown(_ => Activate());
+        return slot.Surface = Design.Compact ? surface : owner.PaneTarget(slot, surface);
     }
 }

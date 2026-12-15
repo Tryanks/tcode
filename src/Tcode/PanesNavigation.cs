@@ -128,7 +128,7 @@ public sealed partial class Workspace
         else if (e.Matches(new KeyChord('d', mod | KeyModifiers.Shift))) SplitActivePane(true);
         else if (e.Matches(new KeyChord('w', mod | KeyModifiers.Shift))) CloseActivePane(false);
         else if (e.Matches(new KeyChord('w', chords))) CloseActivePane(true);
-        else if (e.Matches(new KeyChord(Key.Enter, mod | KeyModifiers.Shift))) PaneZoom = !PaneZoom;
+        else if (e.Matches(new KeyChord(Key.Enter, mod | KeyModifiers.Shift)) && PaneList.Skip(1).Any()) PaneZoom = !PaneZoom;
         else if (e.Matches(new KeyChord(']', chords))) FocusNextPane(1);
         else if (e.Matches(new KeyChord('[', chords))) FocusNextPane(-1);
         else if (e.Key.Named is NamedKey.ArrowLeft or NamedKey.ArrowRight or NamedKey.ArrowUp or NamedKey.ArrowDown)
