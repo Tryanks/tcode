@@ -80,7 +80,13 @@ internal sealed class LocalDiscovery : IDisposable
                 }
             };
             lan.browser.QueryServiceInstances(Service);
-            return await found.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try { return await found.Task.WaitAsync(TimeSpan.FromMilliseconds(1100), timeout.Token).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                lan.browser.QueryServiceInstances(Service);
+                return await found.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return []; }
         catch (Exception e) when (e is SocketException or NetworkInformationException or IOException or PlatformNotSupportedException)
