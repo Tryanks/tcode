@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Fluent;
 using static Fuju.UI;
 
 namespace Tcode;
@@ -14,10 +15,18 @@ public sealed partial class Workspace
 
     private bool LocalMac => IsLocalHost && OperatingSystem.IsMacOS();
 
-    private void PermissionScopeReady()
+    private int permissionRequest;
+
+    private void InvalidatePermissions()
     {
+        permissionRequest++;
         computerPermissions = null;
         permissionCheckFailed = false;
+    }
+
+    private void PermissionScopeReady()
+    {
+        InvalidatePermissions();
         if (ViewOnly || (string?)Scope?["type"] != "full") return;
         if (SettingsSection == "settings.computer_use") _ = ReadComputerPermissions();
         if (LocalMac && !restoringPermissions && paneOwner == null)
@@ -29,25 +38,35 @@ public sealed partial class Workspace
 
     private async Task RestorePermissionSettings()
     {
-        var response = await SendCommand("apply_pending_relaunch");
-        if (response?["content"] is not JsonObject marker || (string?)marker["section"] != "computer_use") return;
-        if ((string?)marker["session_id"] is { } id) SelectSession(id);
-        SetSettingsSection("settings.computer_use");
-        Page = "settings";
+        var client = connection;
+        var response = await SendCommand("apply_pending_relaunch").ConfigureAwait(false);
+        if (client == null || response?["content"] is not JsonObject marker || (string?)marker["section"] != "computer_use") return;
+        window.Post(() =>
+        {
+            if (!Current(client) || !HasHostSettings) return;
+            if ((string?)marker["session_id"] is { } id) SelectSession(id);
+            SetSettingsSection("settings.computer_use");
+            Page = "settings";
+        });
     }
 
     private async Task ReadComputerPermissions(bool recheck = false)
     {
         var client = connection;
-        if (client == null || !Online || ViewOnly || (string?)Scope?["type"] != "full") return;
-        var response = await Query("computer_use_permissions");
-        if (!Current(client) || ViewOnly || (string?)Scope?["type"] != "full") return;
-        SetComputerPermissions(response?["content"]);
-        if (recheck && permissionMarkerPending && (bool?)computerPermissions?["status"]?["screen_recording"] == false)
+        if (client == null || !HasHostSettings) return;
+        int request = ++permissionRequest;
+        var response = await Request("query", "computer_use_permissions", null, onError: _ => { }).ConfigureAwait(false);
+        if (Unmounted.IsCancellationRequested) return;
+        window.Post(() =>
         {
-            permissionMarkerPending = false;
-            await SendCommand("clear_relaunch_marker");
-        }
+            if (!Current(client) || !HasHostSettings || request != permissionRequest) return;
+            SetComputerPermissions(response?["content"]);
+            if (recheck && permissionMarkerPending && (bool?)computerPermissions?["status"]?["screen_recording"] == false)
+            {
+                permissionMarkerPending = false;
+                Command("clear_relaunch_marker");
+            }
+        });
     }
 
     private void SetComputerPermissions(JsonNode? value)
@@ -90,10 +109,8 @@ public sealed partial class Workspace
             case "unsupported": rows.Add(SettingsBodyText(L("permissions.host_unsupported")).Wrap()); break;
             default: rows.Add(Text(() => L(!Online ? "permissions.disconnected" : permissionCheckFailed ? "permissions.check_failed" : "permissions.checking")).Wrap()); break;
         }
-        var recheck = Row(Text(L("permissions.recheck")).FontSize(16).LineHeight(24)).Height(24)
-            .Padding(10, 0).AlignItems(Align.Center).Justify(Justify.Center).CornerRadius(10).Border(1, Design.Border)
-            .AccessibleName(L("permissions.recheck")).Focusable().Enabled(() => Online)
-            .Clickable(() => _ = ReadComputerPermissions(recheck: true));
+        var recheck = Button(L("permissions.recheck"), () => _ = ReadComputerPermissions(recheck: true))
+            .Enabled(() => Online);
         rows.Add(Design.Compact ? recheck.AlignSelf(Align.Stretch) : recheck.AlignSelf(Align.Start));
         return rows;
     }, 8);
@@ -114,6 +131,7 @@ public sealed partial class Workspace
                 permissionMarkerPending = true;
             }
             if (!Current(client)) return;
+            permissionRequest++;
             attemptedPermissions.Add(kind);
             SettingsRevision++;
             var result = await client.ManagePermissionAsync(kind, openSettings);

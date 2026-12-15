@@ -10,8 +10,8 @@ Area | Live exercise | Controlled case | Build or source | Open | Total
 [Remote access](access.md) | 53 | 0 | 0 | 0 | 53
 [MCP, terminals and preview](../tools-map.md) | 0 | 0 | 0 | 58 | 58
 [Files, Git and reviews](../services-map.md) | 0 | 0 | 0 | 55 | 55
-[Clients and settings](screens.md) | 48 | 1 | 0 | 10 | 59
-**Total** | 226 | 5 | 1 | 123 | 355
+[Clients and settings](screens.md) | 51 | 1 | 0 | 7 | 59
+**Total** | 229 | 5 | 1 | 120 | 355
 
 ## How to read this record
 

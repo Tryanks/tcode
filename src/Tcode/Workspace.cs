@@ -223,6 +223,17 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                         () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow()).Grow();
     }
 
+    private void RetireMissingThread(string id)
+    {
+        if (subscriptions.RemoveSession(id).Length == 0) return;
+        bool active = ActivePane.Thread.SessionId == id && Page == "chat";
+        Receive(new JsonObject
+        {
+            ["event"] = new JsonObject { ["type"] = "index_remove_session", ["content"] = SessionFields(id) }
+        });
+        if (active) Page = "threads";
+    }
+
     private void Receive(JsonNode envelope, bool restoring = false)
     {
         var type = (string?)envelope["event"]?["type"];
@@ -255,6 +266,12 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             settledOpen.Remove(removedProject);
             sidebarSettledPages.Remove(removedProject);
             localProjectFolds.Remove(removedProject);
+        }
+        if (type == "session_history_error" && (string?)data?["code"] is "session_not_found" or "unknown_session"
+            && (string?)envelope["topic"]?["content"]?["session_id"] is { } missing)
+        {
+            RetireMissingThread(missing);
+            return;
         }
         if (topic == "terminal" || envelope["topic"]?["content"]?["session_id"] != null)
         {
@@ -309,7 +326,12 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 ProjectSectionsRevision++;
                 goto case "index_upsert_session";
             case "index_remove_session":
-                if ((string?)data?["session_id"] is { } removed) threadDiffOptions.Remove(removed);
+                if ((string?)data?["session_id"] is { } removed)
+                {
+                    threadDiffOptions.Remove(removed);
+                    foreach (var item in subscriptions.RemoveSession(removed))
+                        _ = Request("unsubscribe", item.Type, item.Content);
+                }
                 goto case "index_upsert_session";
             case "index_upsert_session":
             case "index_summary_replaced": case "index_activities_changed":

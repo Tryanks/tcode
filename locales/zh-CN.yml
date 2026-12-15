@@ -3055,6 +3055,10 @@ collaborations:
     updated: "版本 %{date}"
     loading: "加载中..."
     refresh: "从仓库更新"
+    refreshing: "正在检查更新…"
+    current: "模板已是最新版本。"
+    refreshed: "模板已更新。"
+    failed: "模板更新失败，请重试。"
     footnote: "模板和交给模型的内容一律是英文。应用内置一份模板文件，可以从 Tcode 仓库拉取最新版；你改过的职责不会被改动。"
 control:
   title: "控制"

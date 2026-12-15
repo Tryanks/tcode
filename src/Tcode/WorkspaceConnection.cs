@@ -46,6 +46,7 @@ public sealed partial class Workspace
 #endif
         ownedConnection = current;
         Online = false;
+        InvalidatePermissions();
         ClearRuntimeCards();
         Error = OperatingSystem.IsBrowser() && old != null ? L("remote.state.reconnecting") : "";
         reconnectScheduled = false;
@@ -73,14 +74,21 @@ public sealed partial class Workspace
                         }
                         Receive(envelope, restoring: true);
                         foreach (var (type, fields) in subscriptions.Watched())
-                            _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
+                            _ = Request("subscribe", type, fields,
+                                type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
                         MobileDiagnostics.Record("restored-scope");
                     }
                     else Receive(envelope);
                 }),
                 error => window.Post(() => Disconnected(current, error)),
                 error => window.Post(() => { if (Current(current)) Error = error; }),
-                online => window.Post(() => ShowAvailability(current, online))).ConfigureAwait(false);
+                online => window.Post(() =>
+                {
+                    if (!Current(current)) return;
+                    ShowAvailability(current, online);
+                    if (!online) InvalidatePermissions();
+                    else if (Page == "settings" && SettingsSection == "settings.computer_use") _ = ReadComputerPermissions();
+                })).ConfigureAwait(false);
             window.Post(() =>
             {
                 if (!Current(current) || current.Closed) return;
@@ -137,7 +145,8 @@ public sealed partial class Workspace
         window.Post(() => { if (Current(current) && !Online) _ = Connect(); });
     }
 
-    private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null, Action<string>? onError = null)
+    private async Task<JsonNode?> Request(string kind, string type, JsonNode? content, long? after = null,
+        Action<string>? onError = null)
     {
         var current = connection;
         try
@@ -149,6 +158,15 @@ public sealed partial class Workspace
             return await current.RequestAsync(kind, type, content, Unmounted, after, fingerprint).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (Unmounted.IsCancellationRequested || current?.Closed == true) { return null; }
+        catch (Connection.Rejected error) when (kind == "subscribe" && current != null &&
+            error.Code is "unknown_session" or "session_not_found" && (string?)content?["session_id"] is { } missing)
+        {
+            window.Post(() =>
+            {
+                if (Current(current)) RetireMissingThread(missing);
+            });
+            return null;
+        }
         catch (Exception error)
         {
             if (onError != null) onError(error.Message);

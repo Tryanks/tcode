@@ -12,6 +12,40 @@ public sealed class MobileLifecycleTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     [TestMethod]
+    public Task AThreadDeletedOnAnotherDeviceWhileParkedDoesNotBlockTheOtherHost() => PairedHosts.Run((hosts, ids) =>
+    {
+        var selected = new Signal<int>(0);
+        var views = ids.Select((id, i) => new Workspace(id, () => { }, () => selected.Value == i)).ToArray();
+        using var app = UITest.Mount(() => Stack(views[0].Visible(() => selected.Value == 0),
+            views[1].Visible(() => selected.Value == 1)).AlignItems(Align.Stretch), new Size(1200, 800));
+        var subscriptions = new int[2];
+        try
+        {
+            for (int i = 0; i < views.Length; i++)
+            {
+                int index = i;
+                hosts[i].Subscribed += call =>
+                {
+                    if (call.Type == "session_events" && call.SessionId == "review") Interlocked.Increment(ref subscriptions[index]);
+                };
+                views[i].RequestThread("review", null);
+            }
+            app.RunUntil(() => Volatile.Read(ref subscriptions[0]) == 1 && Volatile.Read(ref subscriptions[1]) == 1, Limit);
+            foreach (var view in views) view.UpdateVisibility(AppState.Background);
+            app.Await(hosts[0].InvokeAsync(HostPeer.Local, "command", "delete_session", new() { ["session_id"] = "review" }), Limit);
+            foreach (var view in views) view.UpdateVisibility(AppState.Active);
+            app.RunUntil(() => views.Any(v => v.Error.Length != 0) ||
+                views[0].Online && views[0].Page == "threads" && Volatile.Read(ref subscriptions[1]) == 2, Limit);
+            foreach (var view in views) Assert.IsEmpty(view.Error, view.Error);
+            Assert.IsFalse(views[0].GroupThreads("Studio").Any());
+            selected.Value = 1;
+            app.RunUntil(() => views[1].GroupThreads("Laptop").Any() && app.FindAllContainingText("Laptop").Count != 0, Limit);
+            Assert.AreEqual("chat", views[1].Page);
+        }
+        finally { app.Await(Task.WhenAll(views.Select(view => view.ShutDownForQuit())), Limit); }
+    });
+
+    [TestMethod]
     public Task TwoPairedHostsResumeTheirOwnThreadAndReplayEachPendingWriteOnce() => PairedHosts.Run(Exercise);
 
     private static void Exercise(HostRuntime[] hosts, string[] ids)

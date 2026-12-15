@@ -127,9 +127,15 @@ public sealed partial class Workspace
             if (!every) row.Add(Design.Icon("plus", 14).Foreground(Design.Muted));
             return row;
         }
+        var grants = new Signal<JsonNode?>(null);
+        Effect.Start(() =>
+        {
+            var current = ReadSetting("control.agents");
+            if (!JsonNode.DeepEquals(grants.Peek(), current)) grants.Value = current;
+        });
         panel.Add(Dynamic(() =>
         {
-            var scope = ReadSetting("control.agents");
+            var scope = grants.Value;
             var grant = scope == null || (string?)scope["type"] == "every" ? profile.Whole()
                 : Entries(scope["content"]).FirstOrDefault(g => (string?)g["profile_id"] == profile.Id);
             string[] selected = Entries(profile.Acp ? grant?["acp_agents"] : grant?["models"]?["content"])

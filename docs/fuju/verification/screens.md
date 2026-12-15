@@ -589,3 +589,39 @@ Used two Claude Code homes on a paired Linux machine. Disabled West and kept Eas
 Implementation · [SettingsProviders.cs](../../../src/Tcode/SettingsProviders.cs) · [ApplicationUpdates.cs](../../../src/Tcode/ApplicationUpdates.cs) · [ProfileUsage.cs](../../../src/Host/Providers/ProfileUsage.cs) · [CatalogRefresh.cs](../../../src/Host/Providers/CatalogRefresh.cs) · [ReleaseChecks.cs](../../../src/Host/Preferences/ReleaseChecks.cs)
 
 Checks · [ProfileCheckTests.cs](../../../tests/Host/Providers/ProfileCheckTests.cs) · [AccountUsageTests.cs](../../../tests/Host/Providers/AccountUsageTests.cs) · [ReleaseChecksTests.cs](../../../tests/Host/Preferences/ReleaseChecksTests.cs)
+
+### U50
+
+**Live exercise** · Control separates enabled state, machines, visualization and allowed agents. Choices distinguish native models from ACP agents. Child approval and worktrees are separate from paged activity filters.
+
+Toggled Control, machine access and visualization. Limited available agents to Claude Sonnet 5.5 and one of two ACP agents. Set manual approvals and dedicated worktrees. On a paired machine with 154 audit records, filtered by thread then action. Loaded 50, 100 and 101 matching renames. Tested an empty intersection, cleared the thread filter, loaded 52 terminal actions, refreshed and opened a target thread. The detail omitted terminal input.
+
+**Limits** · Imported activity and isolated profiles on Debian. Grant configuration did not launch those agents. The host tools are exercised separately.
+
+Implementation · [SettingsControl.cs](../../../src/Tcode/SettingsControl.cs) · [SettingsControlModels.cs](../../../src/Tcode/SettingsControlModels.cs) · [SettingsControlActivity.cs](../../../src/Tcode/SettingsControlActivity.cs) · [ControlTools.cs](../../../src/Host/Tools/Control/ControlTools.cs)
+
+Checks · [ControlActivityTests.cs](../../../tests/UI/ControlActivityTests.cs) · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### U51
+
+**Live exercise** · Collaboration plans pick a lead and distinct members, name, save and remove plans. Role templates and mandates support effort choices and lead restore. Guides allow research, editing and template refresh.
+
+Refreshed templates from the repository on a paired host. Replaced then restored the default lead instructions. Created Kyoto planning with Claude Opus 5.5 as decision model, Claude Sonnet 5.5 as a distinct reviewer, a custom mandate and low plus high effort. Verified the persisted plan, edited the guide and opened a separate 1,214-character research draft with the correct model ID. Selected the plan from a thread's model list, checked the host session's collaboration ID, removed the plan and checked that its guide remained.
+
+**Limits** · Debian, light and dark. These settings checks used the Claude catalog and did not send the draft. L44–L45 cover agent work and an older template cache.
+
+Implementation · [SettingsCollaboration.cs](../../../src/Tcode/SettingsCollaboration.cs) · [SettingsControl.cs](../../../src/Tcode/SettingsControl.cs) · [SettingsModelPicker.cs](../../../src/Tcode/SettingsModelPicker.cs) · [ConversationCatalog.cs](../../../src/Tcode/ConversationCatalog.cs) · [Collaborations.cs](../../../src/Host/Sessions/Collaborations.cs)
+
+Checks · [CollaborationIntegrationTests.cs](../../../tests/UI/CollaborationIntegrationTests.cs) · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs)
+
+### U52
+
+**Live exercise** · Browser settings control availability, home URL and evaluation. Computer use separates enabling, image mode, input and agent cursor. Local grants support recheck and relaunch. Remote status expires on failed checks.
+
+In a Debian desktop client, disabled and re-enabled Preview, changed the home URL, disabled JavaScript evaluation and checked the stored values on the paired host. Toggled computer access, input and the agent cursor separately. Selected Never, Always and Auto. The Recheck control reported Linux as unsupported, the disconnected host showed unknown permissions, and reconnect restored the platform response. Repeated in both themes.
+
+**Limits** · No permission grant was requested on the Linux host. Native macOS TCC prompts, changing Accessibility and Screen Recording access in System Settings and relaunch after a grant need a person at a Mac. No harness run was required.
+
+Implementation · [Settings.cs](../../../src/Tcode/Settings.cs) · [SettingsPermissions.cs](../../../src/Tcode/SettingsPermissions.cs) · [ComputerUsePermissions.cs](../../../src/Host/Tools/Computer/ComputerUsePermissions.cs) · [WorkspaceConnection.cs](../../../src/Tcode/WorkspaceConnection.cs)
+
+Checks · [ComputerTests.cs](../../../tests/Host/Tools/ComputerTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs)

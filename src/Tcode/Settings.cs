@@ -19,7 +19,8 @@ public sealed partial class Workspace
         switch (kind)
         {
             case "scope_snapshot":
-                ArchivePage = ControlActivity = null;
+                ArchivePage = null;
+                ResetActivity();
                 archiveRequest++;
                 if (!Access.Includes(SettingsSection))
                 {
@@ -32,7 +33,11 @@ public sealed partial class Workspace
                 diskUsage = storageMigration = null;
                 SelectedProfile = null;
                 SettingsNested = null;
+                roleRequest++;
                 RoleTemplates = null;
+                RoleUpdate = null;
+                if (Page == "settings" && HasHostSettings && SettingsSection is "collaboration.title" or "collaborations.title")
+                    _ = LoadRoleTemplates();
                 restorePluginProjects = !ViewOnly && Page == "settings" && SettingsSection == "settings.plugins";
                 PermissionScopeReady();
                 break;
@@ -84,6 +89,7 @@ public sealed partial class Workspace
         SelectedProfile = null;
         SettingsDetail = true;
         if (section is "collaboration.title" or "collaborations.title") _ = LoadRoleTemplates();
+        if (section == "control.title") _ = LoadActivity();
         if (section == "settings.archived") { ArchiveOffset = 0; _ = LoadArchive(); }
         if (section == "settings.maintenance")
         {
@@ -150,7 +156,7 @@ public sealed partial class Workspace
     {
         var picker = ComboBox(() => ReadSetting(path)?.ToString() ?? fallback, v => PatchSetting(patch, OptionalValue(v)),
             () => choices.Select(pair => pair.Value), key => key, key => L(choices.First(pair => pair.Value == key).Label));
-        return SettingRow(labelKey, picker.Width(182).FontSize(Design.Compact ? 16 : 14).AccessibleName(L(labelKey)));
+        return SettingRow(labelKey, picker.Width(Design.Compact ? 230 : 252).FontSize(Design.Compact ? 16 : 14).AccessibleName(L(labelKey)));
     }
 
     private async Task<bool> Form(string title, Node content, string action = "settings.auto_settle.save", bool confirmation = false)

@@ -26,9 +26,10 @@ public sealed partial class Workspace
         Field(first.Data, "actor_thread_id") == Field(other.Data, "actor_thread_id") &&
         Field(first.Data, "actor_machine") == Field(other.Data, "actor_machine");
 
-    private string ControlLabel(JsonNode? value)
+    private string ControlLabel(JsonNode? value) => ControlActionLabel(Field(value, "action"));
+
+    private string ControlActionLabel(string raw)
     {
-        string raw = Field(value, "action");
         string key = "control.action." + raw;
         string text = L(key);
         return text == key ? raw : text;

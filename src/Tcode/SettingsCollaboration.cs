@@ -33,13 +33,15 @@ public sealed partial class Workspace
     {
         if (RoleTemplates is not JsonObject templates)
         {
+            int request = roleRequest;
             string page = Page, session = SessionId;
             var result = await Query("collaboration_templates").ConfigureAwait(false);
             window.Post(() =>
             {
                 if (Unmounted.IsCancellationRequested || !HasHostSettings || page != Page ||
                     page is not ("settings" or "chat") || page == "chat" && session != SessionId) return;
-                if (result?["content"] is JsonObject loaded) { RoleTemplates = loaded; _ = EditCollaboration(existing); }
+                if (request == roleRequest && result?["content"] is JsonObject loaded) RoleTemplates = loaded;
+                if (RoleTemplates != null) _ = EditCollaboration(existing);
             });
             return;
         }
@@ -131,7 +133,7 @@ public sealed partial class Workspace
             return Column(bar, editor, Row(Text(L("collaborations.guide.label")).FontSize(12).Color(Design.Muted),
                     Text(GuideState(guide)).FontSize(12).Color(string.IsNullOrWhiteSpace((string?)guide?["text"]) ? Design.Muted : Design.Positive),
                     Spacer().Grow(),
-                    SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, LeavePlan))))
+                    SubtleButton(L("collaborations.guide.edit"), async () => await EditCollaborationGuide(member, ModelName(member), lead.Value, LeavePlan))).Gap(4).AlignItems(Align.Center))
                 .Gap(8).AlignItems(Align.Stretch).Padding(10).Border(1, Design.Border).CornerRadius(10);
         }
 

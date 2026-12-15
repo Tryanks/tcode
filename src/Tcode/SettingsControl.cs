@@ -7,8 +7,6 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    [State] private partial JsonNode? ControlActivity { get; set; }
-
     private Node ControlSettings() => Column(
         SettingsCard(Column(SettingSwitch("control.settings.enabled", "control.enabled", "control_enabled", true),
             SettingSwitch("control.settings.machines", "control.machines", "control_machines", true),
@@ -19,16 +17,7 @@ public sealed partial class Workspace
                 ("auto", "control.subagents.child_approval.auto"), ("orchestrator", "control.subagents.child_approval.orchestrator"),
                 ("manual", "control.subagents.child_approval.manual"), ("always_allow", "control.subagents.child_approval.always_allow")),
             SettingSwitch("control.subagents.child_worktrees.title", "orchestrate.child_worktrees", "orchestrate_child_worktrees")),
-        SettingGroup("control.settings.activity", Row(Text(L("control.settings.activity_footnote")).Wrap().Grow().Color(Design.Muted),
-            Button(L("control.settings.activity_refresh"), async ct =>
-            {
-                var result = await Query("control_activity", new() { ["limit"] = 100, ["filter"] = new JsonObject() });
-                ControlActivity = result?["content"];
-            })).Gap(8).Padding(12),
-            Dynamic(() => Column(Entries(ControlActivity?["entries"]).Select(entry =>
-                Row(Text(entry["action"]?["action"]?.ToString() ?? "").Wrap().Grow(),
-                    Button(entry["target_thread_id"]?.ToString() ?? "", () =>
-                        { if (entry["target_thread_id"]?.ToString() is { } id) SelectSession(id); }))).ToArray()).AlignItems(Align.Stretch)))
+        ActivityList()
     ).AlignItems(Align.Stretch).Gap(24);
 
     private sealed record SettingsModel(string Profile, string Provider, string Id, string Name, string? Acp)
@@ -88,14 +77,40 @@ public sealed partial class Workspace
 
     [State] private partial JsonNode? RoleTemplates { get; set; }
 
+    [State] private partial string? RoleUpdate { get; set; }
+    private int roleRequest;
+
     private async Task LoadRoleTemplates(bool refresh = false)
     {
-        if (refresh) await SendCommand("refresh_collaboration_templates");
+        if (!HasHostSettings || RoleUpdate == "refreshing") return;
+        int request = ++roleRequest;
+        string? previous = (string?)RoleTemplates?["updatedAt"];
+        RoleUpdate = refresh ? "refreshing" : null;
+        if (refresh)
+        {
+            var result = await SendCommand("refresh_collaboration_templates").ConfigureAwait(false);
+            if (Unmounted.IsCancellationRequested) return;
+            window.Post(() =>
+            {
+                if (request != roleRequest || !HasHostSettings || Unmounted.IsCancellationRequested) return;
+                if (result == null) RoleUpdate = "failed";
+                else _ = ReadRoleTemplates(request, previous, true);
+            });
+        }
+        else await ReadRoleTemplates(request, previous, false);
+    }
+
+    private async Task ReadRoleTemplates(int request, string? previous, bool refresh)
+    {
         var value = await Query("collaboration_templates").ConfigureAwait(false);
+        if (Unmounted.IsCancellationRequested) return;
         window.Post(() =>
         {
-            if (!Unmounted.IsCancellationRequested && HasHostSettings && value?["content"] is JsonObject templates)
-                RoleTemplates = templates;
+            if (Unmounted.IsCancellationRequested || !HasHostSettings || request != roleRequest) return;
+            var templates = value?["content"] as JsonObject;
+            if (templates != null) RoleTemplates = templates;
+            RoleUpdate = templates == null ? "failed" : !refresh ? null :
+                previous == (string?)templates["updatedAt"] ? "current" : "refreshed";
         });
     }
 
@@ -146,12 +161,11 @@ public sealed partial class Workspace
                 .FontSize(Design.Compact ? 16 : 14).LineHeight(Design.Compact ? 24 : 20).Wrap(),
             Show(() => RoleTemplates?["updatedAt"] != null, () => Text(() => L("collaborations.templates.updated")
                 .Replace("%{date}", RoleTemplates?["updatedAt"]?.ToString() ?? ""))
-                .FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted)))
+                .FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted)),
+            Dynamic(() => RoleUpdate is { } status ? SettingsDetailText(L("collaborations.templates." + status)) : null))
             .AlignItems(Align.Stretch).Gap(2);
-        var refresh = Row(Text(L("collaborations.templates.refresh")).FontSize(16).LineHeight(24))
-            .Padding(11, 0).Height(32).AlignItems(Align.Center).Border(1, Design.Border).CornerRadius(8)
-            .Hover(style => style.Background(Design.Hover)).Clickable(() => _ = LoadRoleTemplates(true))
-            .Focusable().AccessibleName(L("collaborations.templates.refresh"));
+        var refresh = Button(L("collaborations.templates.refresh"), () => _ = LoadRoleTemplates(true))
+            .Enabled(() => RoleUpdate != "refreshing").TestId("refresh-collaboration-templates");
         Node templates = Design.Compact
             ? Column(labels, refresh).AlignItems(Align.Start).Gap(8)
             : Row(labels.Grow(), refresh).AlignItems(Align.Center).Gap(12);

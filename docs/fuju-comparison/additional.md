@@ -4,6 +4,30 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Control activity, collaboration and host permissions
+
+These Linux captures use paired Tcode hosts. The activity list reads a 154-entry fixture. The plan, guide, research draft and settings are real writes to the selected test host. The permissions view reports the platform it found, including the transition offline.
+
+| Light | Dark |
+| --- | --- |
+| [![Control model allowlist, light](additional/RailControl-model-light.png)](additional/RailControl-model-light.png) | [![Control model allowlist, dark](additional/RailControl-model-dark.png)](additional/RailControl-model-dark.png) |
+| [![Allowed Claude model and ACP agent, light](additional/RailControl-grants-light.png)](additional/RailControl-grants-light.png) | [![Allowed Claude model and ACP agent, dark](additional/RailControl-grants-dark.png)](additional/RailControl-grants-dark.png) |
+| [![History across threads and days, light](additional/RailControl-initial-light.png)](additional/RailControl-initial-light.png) | [![History across threads and days, dark](additional/RailControl-initial-dark.png)](additional/RailControl-initial-dark.png) |
+| [![Terminal actions without their payloads, light](additional/RailControl-filter-light.png)](additional/RailControl-filter-light.png) | [![Terminal actions without their payloads, dark](additional/RailControl-filter-dark.png)](additional/RailControl-filter-dark.png) |
+| [![An empty intersection of the two filters, light](additional/RailControl-empty-light.png)](additional/RailControl-empty-light.png) | [![An empty intersection of the two filters, dark](additional/RailControl-empty-dark.png)](additional/RailControl-empty-dark.png) |
+| [![Checking the collaboration template version, light](additional/RailPlanner-updated-light.png)](additional/RailPlanner-updated-light.png) | [![Checking the collaboration template version, dark](additional/RailPlanner-updated-dark.png)](additional/RailPlanner-updated-dark.png) |
+| [![Editing the decision and reviewer instructions, light](additional/RailPlanner-mandate-light.png)](additional/RailPlanner-mandate-light.png) | [![Editing the decision and reviewer instructions, dark](additional/RailPlanner-mandate-dark.png)](additional/RailPlanner-mandate-dark.png) |
+| [![Saved collaboration plan, light](additional/RailPlanner-saved-light.png)](additional/RailPlanner-saved-light.png) | [![Saved collaboration plan, dark](additional/RailPlanner-saved-dark.png)](additional/RailPlanner-saved-dark.png) |
+| [![Guide saved on the host, light](additional/RailPlanner-guide-saved-light.png)](additional/RailPlanner-guide-saved-light.png) | [![Guide saved on the host, dark](additional/RailPlanner-guide-saved-dark.png)](additional/RailPlanner-guide-saved-dark.png) |
+| [![Unsent model research in a new draft, light](additional/RailPlanner-research-light.png)](additional/RailPlanner-research-light.png) | [![Unsent model research in a new draft, dark](additional/RailPlanner-research-dark.png)](additional/RailPlanner-research-dark.png) |
+| [![Picking the saved plan in chat, light](additional/RailPlanner-picker-light.png)](additional/RailPlanner-picker-light.png) | [![Picking the saved plan in chat, dark](additional/RailPlanner-picker-dark.png)](additional/RailPlanner-picker-dark.png) |
+| [![Reopening a saved plan, light](additional/RailPlanner-edit-light.png)](additional/RailPlanner-edit-light.png) | [![Reopening a saved plan, dark](additional/RailPlanner-edit-dark.png)](additional/RailPlanner-edit-dark.png) |
+| [![Preview home URL with evaluation disabled, light](additional/RailPrivileges-browser-light.png)](additional/RailPrivileges-browser-light.png) | [![Preview home URL with evaluation disabled, dark](additional/RailPrivileges-browser-dark.png)](additional/RailPrivileges-browser-dark.png) |
+| [![Computer use on an unsupported host, light](additional/RailPrivileges-computer-light.png)](additional/RailPrivileges-computer-light.png) | [![Computer use on an unsupported host, dark](additional/RailPrivileges-computer-dark.png)](additional/RailPrivileges-computer-dark.png) |
+| [![Offline permission status, light](additional/RailPrivileges-offline-light.png)](additional/RailPrivileges-offline-light.png) | [![Offline permission status, dark](additional/RailPrivileges-offline-dark.png)](additional/RailPrivileges-offline-dark.png) |
+| [![Template check in Japanese, light](additional/RailPrivileges-refresh-ja-light.png)](additional/RailPrivileges-refresh-ja-light.png) | [![Template check in Japanese, dark](additional/RailPrivileges-refresh-ja-dark.png)](additional/RailPrivileges-refresh-ja-dark.png) |
+| [![Template check in Chinese, light](additional/RailPrivileges-refresh-zh-CN-light.png)](additional/RailPrivileges-refresh-zh-CN-light.png) | [![Template check in Chinese, dark](additional/RailPrivileges-refresh-zh-CN-dark.png)](additional/RailPrivileges-refresh-zh-CN-dark.png) |
+
 ## Per-account usage and app releases
 
 Two local Claude Code test accounts provide controlled limits. Disabling one leaves the other visible. When refresh fails, the last limits remain on screen.

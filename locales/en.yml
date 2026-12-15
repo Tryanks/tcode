@@ -3062,6 +3062,10 @@ collaborations:
     updated: "Version %{date}"
     loading: "Loading..."
     refresh: "Update from repository"
+    refreshing: "Checking for updates…"
+    current: "Templates are up to date."
+    refreshed: "Templates updated."
+    failed: "Could not update templates. Try again."
     footnote: "Templates and everything given to a model are in English. The app ships with a templates file; the newest can be fetched from the Tcode repository. Mandates you have edited are not changed."
 control:
   title: "Control"

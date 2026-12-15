@@ -87,8 +87,8 @@ public sealed partial class SessionModule
                 var fetched = Templates(text);
                 if (Newer(fetched))
                 {
-                    templates = fetched;
                     await PrivateFile.WriteAsync(CachePath, text, call.Cancel);
+                    templates = fetched;
                     foreach (var r in All().Where(r => r.Meta["collaboration_id"] != null).ToArray()) Signal(r);
                 }
                 return Wire.Unit();

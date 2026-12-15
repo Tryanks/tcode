@@ -15,7 +15,7 @@ internal sealed class ThreadSidebar : IDisposable
     internal DirectoryInfo Profile { get; } = Directory.CreateTempSubdirectory("tcode-thread-undo-");
     internal UITest App { get; }
 
-    internal ThreadSidebar(Size? size = null)
+    internal ThreadSidebar(Size? size = null, JsonArray? activity = null)
     {
         Environment.SetEnvironmentVariable("TCODE_DATA_DIR", Profile.FullName);
         string notes = Profile.CreateSubdirectory("notes").FullName;
@@ -38,6 +38,8 @@ internal sealed class ThreadSidebar : IDisposable
             sessions = new[] { Thread("b", "South", "n"), Thread("a", "North", "h"),
                 Thread("draft", "Draft", null), Thread("hidden", "Closed project", "b", true) }
         }));
+        if (activity != null)
+            File.WriteAllText(Path.Combine(Profile.FullName, "control_activity.json"), activity.ToJsonString());
         App = UITest.Mount(() => new Workspace("", () => { }), size ?? new Size(1200, 1000));
         Shell = App.Find<Workspace>();
     }

@@ -38,5 +38,13 @@ internal sealed class PaneSubscriptions
     internal Topic[] Watched(object? owner = null) => topics.Values.Where(entry => owner == null || entry.Owners.Contains(owner))
         .Select(entry => entry.Topic).ToArray();
 
+    internal Topic[] RemoveSession(string id)
+    {
+        var removed = topics.Values.Select(entry => entry.Topic)
+            .Where(topic => (string?)topic.Content?["session_id"] == id).ToArray();
+        foreach (var topic in removed) topics.Remove(Topic.Key(topic.Type, topic.Content));
+        return removed;
+    }
+
     internal void Clear() => topics.Clear();
 }
