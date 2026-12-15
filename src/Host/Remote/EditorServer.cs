@@ -29,14 +29,14 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
         config.PublicKeyAlgorithms.Add(new EditorHostKey.Ed25519());
         config.AuthenticationMethods.Clear();
         config.AuthenticationMethods.Add("none");
-        using var session = new SshServerSession(config, new TraceSource("Tcode.Editor"))
+        var sessions = new ConcurrentDictionary<uint, EditorChannel>();
+        using var session = new EditorSession(config, sessions)
         {
             Credentials = new SshServerCredentials(key),
             ConnectTimeout = TimeSpan.FromSeconds(15)
         };
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var sessions = new ConcurrentDictionary<uint, EditorChannel>();
         session.Authenticating += (_, request) =>
         {
             if (request.AuthenticationType == SshAuthenticationType.ClientNone && !lifetime.IsCancellationRequested)
@@ -82,6 +82,17 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    private sealed class EditorSession(SshSessionConfiguration config, ConcurrentDictionary<uint, EditorChannel> channels)
+        : SshServerSession(config, new TraceSource("Tcode.Editor"))
+    {
+        protected override Task HandleMessageAsync(SshMessage message, CancellationToken cancellation)
+        {
+            if (message is ChannelWindowAdjustMessage adjust && channels.TryGetValue(adjust.RecipientChannel, out var channel)
+                && channel.AdjustWindow(adjust.BytesToAdd)) return Task.CompletedTask;
+            return base.HandleMessageAsync(message, cancellation);
+        }
+    }
+
     private sealed class Request : ChannelRequestMessage
     {
         internal string? Text, Value;
@@ -115,6 +126,8 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
     {
         private readonly SshChannel channel;
         private readonly SshStream stream;
+        private readonly EditorOutput output;
+        private bool pipes;
         private readonly CancellationTokenSource lifetime;
         private readonly Dictionary<string, string?> environment = new(StringComparer.Ordinal);
         private PtySize? size;
@@ -128,14 +141,21 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
             this.channel = channel;
             lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             stream = new SshStream(channel);
+            output = new EditorOutput(channel);
             channel.Request += Requested;
+        }
+
+        internal bool AdjustWindow(uint bytes)
+        {
+            if (!started || pipes) output.Grant(bytes);
+            return pipes;
         }
 
         internal void Stop()
         {
             channel.Request -= Requested;
             lifetime.Cancel();
-            if (!started) { stream.Dispose(); lifetime.Dispose(); }
+            if (!started) { output.Dispose(); stream.Dispose(); lifetime.Dispose(); }
         }
 
         private void Requested(object? sender, SshRequestEventArgs<ChannelRequestMessage> args)
@@ -161,6 +181,7 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
                 case "shell" when !started:
                 case "exec" when !started && request.Text != null:
                 case "subsystem" when !started && request.Text == "sftp":
+                    pipes = size == null && args.RequestType != "subsystem";
                     started = true;
                     Done = Task.Run(() => RunAsync(args.RequestType, request.Text));
                     break;
@@ -204,6 +225,7 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
                     if (!channel.IsClosed && !cancel.IsCancellationRequested) await channel.CloseAsync(unchecked((uint)code), cancel);
                 }
                 catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException) { }
+                output.Dispose();
                 stream.Dispose();
                 lifetime.Dispose();
             }
@@ -216,7 +238,10 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
                 WorkingDirectory = Home, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
             };
-            foreach (var arg in args) start.ArgumentList.Add(arg);
+            if (OperatingSystem.IsWindows() && args is ["/s", "/c", var command])
+                start.Arguments = $"/d /s /c \"{command}\"";
+            else
+                foreach (var arg in args) start.ArgumentList.Add(arg);
             foreach (var (key, value) in environment) start.Environment[key] = value;
             using var child = Process.Start(start) ?? throw new IOException("Could not start the editor session.");
             using var stdin = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -229,8 +254,8 @@ internal sealed class EditorServer(string dataDirectory) : IAsyncDisposable
             var copy = ReadInputAsync();
             try
             {
-                await Task.WhenAll(child.StandardOutput.BaseStream.CopyToAsync(stream, cancel),
-                    child.StandardError.BaseStream.CopyToAsync(stream, cancel), child.WaitForExitAsync(cancel));
+                await Task.WhenAll(output.CopyAsync(child.StandardOutput.BaseStream, false, cancel),
+                    output.CopyAsync(child.StandardError.BaseStream, true, cancel), child.WaitForExitAsync(cancel));
                 return child.ExitCode;
             }
             finally

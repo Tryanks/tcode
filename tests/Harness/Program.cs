@@ -5,6 +5,15 @@ using System.Text.Json.Nodes;
 if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity, 10); return; }
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
+if (args is ["--editor-streams"])
+{
+    var diagnostics = new byte[1_048_593];
+    Array.Fill(diagnostics, (byte)'!');
+    await Task.WhenAll(Console.OpenStandardError().WriteAsync(diagnostics).AsTask(),
+        Console.OpenStandardOutput().WriteAsync(new byte[1_048_607]).AsTask());
+    Environment.ExitCode = 7;
+    return;
+}
 
 if (args.Contains("--version")) { Console.WriteLine("99.0.0"); return; }
 if (args is ["plugin", "marketplace", "list", "--json"])

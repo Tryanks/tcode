@@ -9,6 +9,52 @@ namespace Tcode.Host.Tests;
 
 public partial class NativeHostingTests
 {
+    private sealed class ExtendedData : ChannelMessage
+    {
+        public override byte MessageType => 95;
+        public SshBuffer Data { get; private set; }
+
+        protected override void OnRead(ref SshDataReader reader)
+        {
+            base.OnRead(ref reader);
+            Assert.AreEqual(1u, reader.ReadUInt32());
+            Data = reader.ReadBinary();
+        }
+    }
+
+    private sealed class EditorClient(SshSessionConfiguration config)
+        : SshClientSession(config, new System.Diagnostics.TraceSource("Tcode.Test"))
+    {
+        public MemoryStream Diagnostics { get; } = new();
+
+        protected override Task HandleMessageAsync(SshMessage message, CancellationToken cancellation)
+        {
+            if (message is not ExtendedData error) return base.HandleMessageAsync(message, cancellation);
+            Diagnostics.Write(error.Data.Span);
+            Channels.Single(channel => channel.ChannelId == error.RecipientChannel).AdjustWindow((uint)error.Data.Count);
+            return Task.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    public Task EditorKeepsDiagnosticsOutOfBinaryFramesAcrossWindowAdjustments() => WithEditorAsync(async session =>
+    {
+        using var channel = await session.OpenChannelAsync(Cancel);
+        await using var shell = new SshStream(channel);
+        var status = new TaskCompletionSource<uint?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        channel.Closed += (_, e) => status.TrySetResult(e.ExitStatus);
+        var path = Path.Join(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        var command = new CommandRequestMessage($"\"{path}\" --editor-streams") { WantReply = true };
+        Assert.IsTrue(await channel.RequestAsync(command, Cancel));
+        using var frames = new MemoryStream();
+        await shell.CopyToAsync(frames, Cancel);
+        Assert.AreEqual(7u, await status.Task.WaitAsync(Cancel));
+        Assert.AreEqual(1_048_607L, frames.Length);
+        Assert.IsFalse(frames.ToArray().AsSpan().ContainsAnyExcept((byte)0));
+        Assert.AreEqual(1_048_593L, session.Diagnostics.Length);
+        Assert.IsFalse(session.Diagnostics.ToArray().AsSpan().ContainsAnyExcept((byte)'!'));
+    });
+
     private sealed class Resize : ChannelRequestMessage
     {
         public Resize() { RequestType = "window-change"; WantReply = true; }

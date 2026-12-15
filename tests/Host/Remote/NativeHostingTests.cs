@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Claims;
@@ -381,7 +380,7 @@ public partial class NativeHostingTests
         Assert.AreEqual("machine_left", (string?)caller.Meta["remote_children"]![0]!["state"]);
     }
 
-    private async Task WithEditorAsync(Func<SshClientSession, Task> test)
+    private async Task WithEditorAsync(Func<EditorClient, Task> test)
     {
         await using var host = await StartAsync("editor");
         await using var client = new RemoteClient(Folder("peer"));
@@ -392,7 +391,8 @@ public partial class NativeHostingTests
         var config = new SshSessionConfiguration();
         config.PublicKeyAlgorithms.Clear();
         config.PublicKeyAlgorithms.Add(new EditorHostKey.Ed25519());
-        using var session = new SshClientSession(config, new TraceSource("Tcode.Test"));
+        config.Messages[95] = typeof(ExtendedData);
+        using var session = new EditorClient(config);
         session.Authenticating += (_, e) =>
         {
             if (e.AuthenticationType == SshAuthenticationType.ServerPublicKey &&
