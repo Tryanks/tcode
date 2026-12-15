@@ -40,7 +40,8 @@ public sealed partial class Workspace
                 return height < 36 ? icon : Column(icon, Text(owner.L("markdown.open_image")).FontSize(12))
                     .Gap(4).AlignItems(Align.Center).Justify(Justify.Center);
             });
-            Node tile = fitted ? contents : Stack(contents).Width(width).Height(height).AlignItems(Align.Center)
+            var tile = Stack(contents);
+            if (!fitted) tile.Width(width).Height(height).AlignItems(Align.Center)
                 .Background(Design.Secondary).CornerRadius(height < 36 ? 4 : 14).Clip();
             return tile.Foreground(Design.Muted)
                 .Role(SemanticRole.Button).AccessibleName(title).ToolTip(title).Focusable()

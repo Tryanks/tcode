@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Fuju.Imaging;
 using Mermaider;
 using Mermaider.Models;
 
@@ -8,6 +9,14 @@ namespace Tcode;
 
 internal sealed partial record MermaidDrawing(string Svg, float Width, float Height)
 {
+    static MermaidDrawing()
+    {
+        using var font = typeof(MermaidDrawing).Assembly.GetManifestResourceStream("Tcode.Fonts.DMSans")!;
+        var data = new byte[font.Length];
+        font.ReadExactly(data);
+        SvgFontFamilies.AddFontData(data);
+    }
+
     internal static MermaidDrawing Render(string source, bool dark)
     {
         var svg = MermaidRenderer.RenderSvg(source, new RenderOptions
@@ -16,6 +25,7 @@ internal sealed partial record MermaidDrawing(string Svg, float Width, float Hei
             SanitizeMode = SanitizeMode.Strip,
             Style = DiagramStyle.Quiet,
             Transparent = true,
+            Font = "DM Sans",
             FontSize = "16px",
             Bg = dark ? "#212121" : "#FFFFFF",
             Fg = dark ? "#F3F3F3" : "#222222",

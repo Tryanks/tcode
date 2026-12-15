@@ -1,4 +1,5 @@
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Fluent;
 using Fuju.Imaging;
 using System.Text;
@@ -140,10 +141,15 @@ public sealed partial class Workspace
             }
             if (inline is LinkInline hyperlink)
             {
-                if (hyperlink.IsImage && open?.MarkdownImage(hyperlink, link?.Url) is { } image)
+                if (hyperlink.IsImage && hyperlink.Url is { Length: > 0 } address && open != null)
                 {
-                    spans.Add(InlineObject(image, hyperlink.Title ?? hyperlink.Url ?? ""));
-                    continue;
+                    var labelText = LinkText(hyperlink);
+                    if (string.IsNullOrWhiteSpace(labelText)) labelText = hyperlink.Title ?? open.L("markdown.open_image");
+                    if (open.MarkdownImage(address, labelText, link?.Url) is { } image)
+                    {
+                        spans.Add(InlineObject(image, labelText));
+                        continue;
+                    }
                 }
                 AddInlines(hyperlink, spans, links, bold, italic, strike, hyperlink, open);
                 continue;
@@ -192,14 +198,6 @@ public sealed partial class Workspace
         }
     }
 
-    private Node? MarkdownImage(LinkInline image, string? link)
-    {
-        if (image.Url is not { Length: > 0 } address) return null;
-        string title = string.Concat(image.Descendants().OfType<LiteralInline>().Select(part => part.Content.ToString()));
-        if (title.Length == 0) title = image.Title ?? L("markdown.open_image");
-        return MarkdownImage(address, title, link);
-    }
-
     private void OpenDestination(string address)
     {
         if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && WebLink(uri) is { } web) _ = UriLauncher.Open(web);
@@ -224,7 +222,7 @@ public sealed partial class Workspace
             }
             else return null;
             void Show() => OpenImage(title, source);
-            return Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720).AccessibleName(title)
+            return Image(source).MaxWidth(Math.Max(1, window.Size.Width - 32)).MaxHeight(720).Role(SemanticRole.Button).AccessibleName(title)
                 .Focusable().Clickable(redirect ?? Show).ContextMenu(MarkdownImageMenu(Show, address));
         }
         if (MarkdownFile.Parse(address) is not { } file) return null;
@@ -252,7 +250,7 @@ public sealed partial class Workspace
                 return Thumbnail(vector).ErrorContent(_ => Text(title).Wrap());
             });
         void Show() => OpenImage(title, chosen, vectorFallback: chosen == vector ? null : vector);
-        return thumbnail.AccessibleName(title).Focusable().Clickable(redirect ?? Show)
+        return thumbnail.Role(SemanticRole.Button).AccessibleName(title).Focusable().Clickable(redirect ?? Show)
             .ContextMenu(MarkdownImageMenu(Show, address.AbsoluteUri));
     }
 

@@ -36,6 +36,22 @@ public sealed class MarkdownNavigationTests
     }
 
     [TestMethod]
+    public void AHostImageUsesItsDescriptionForSelectionAndKeyboardActivation()
+    {
+        using var fixture = new TimelineFixture(("source", [
+            """{"type":"item_completed","id":"map","content":{"kind":"assistant_message","text":"![Platform **map**](route.png)"}}"""
+        ]));
+        var app = fixture.App;
+        var control = app.FindAccessible(Fuju.Accessibility.SemanticRole.Button, "Platform map");
+        var image = app.FindAll<TextNode>().SelectMany(t => t.Spans.ToArray()).OfType<InlineObjectSpan>().Single();
+        Assert.AreEqual("Platform map", image.AlternativeText);
+        control.Node!.Focus();
+        app.Press(Key.Enter);
+        app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "image-viewer") != null);
+        app.Press(Key.Escape);
+    }
+
+    [TestMethod]
     public void EmbeddedFileAndMachineLinksUseTheMountedThreadsOwnHost()
     {
         using var fixture = new TimelineFixture(("source", [
