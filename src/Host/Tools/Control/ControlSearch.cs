@@ -41,6 +41,7 @@ internal sealed partial class ControlTools
                 Text(s.Meta["parent_session_id"]) == origin.Id)))
             .OrderByDescending(ActivityAt).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
         var logs = sources.Select(s => new StoredThread(s)).ToArray();
+        string folded = SearchableEntry.Fold(query);
         var kinds = args["kinds"] is JsonArray ? Strings(args["kinds"]).Select(SearchKind).ToHashSet() : null;
         var notes = new JsonArray("Read from a hit's anchor for neighboring entries.",
             "Use search_in_item for command and tool output.");
@@ -59,10 +60,9 @@ internal sealed partial class ControlTools
                 int matched = 0;
                 foreach (var entry in log.Timeline.Entries)
                 {
-                    string? kind = SearchKind(EntryKind(entry));
-                    if (kind is null || kinds is not null && !kinds.Contains(kind)) continue;
-                    var content = EntryText(entry, true);
-                    if (!content.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (SearchableEntry.From(entry) is not { } message || kinds != null && !kinds.Contains(message.Kind) ||
+                        message.Find(folded) < 0) continue;
+                    var content = message.Text;
                     turns[entry.Turn] = turns.GetValueOrDefault(entry.Turn) + 1;
                     matched++;
                     if (total++ < offset || hits.Count == limit || pageFull) continue;
@@ -72,7 +72,7 @@ internal sealed partial class ControlTools
                     var hit = new JsonObject
                     {
                         ["anchor"] = label, ["thread_id"] = log.Id, ["title"] = log.Name, ["turn"] = entry.Turn,
-                        ["kind"] = kind, ["snippet"] = Fence(label, excerpt)
+                        ["kind"] = message.Kind, ["snippet"] = Fence(label, excerpt)
                     };
                     int size = Bytes(hit) + 1;
                     if (size > remaining && hits.Count > 0) { pageFull = true; continue; }

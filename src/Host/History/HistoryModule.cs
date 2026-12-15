@@ -23,7 +23,7 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
         host.Query("session_history_page", call => Window(call, true));
         host.Query("thread_turn_marks", call => Wire.Tag("thread_turn_marks", Timeline(Session(call)).TurnMarks()));
         host.Query("thread_anchor_turn", Anchor);
-        host.Query("search_session_content", Search);
+        host.Query("search_session_content", new SessionSearch(host).Search);
         host.Query("read_item_output", ReadOutput);
         host.Query("read_item_image", ReadImage);
         host.Query("read_item_image_preview", ReadPreview);
@@ -69,58 +69,6 @@ public sealed class HistoryModule : IHostModule, IOriginalSource
         var position = (long?)call.Args["position"] ?? throw new ProtocolException("decode_error", "Missing anchor position.");
         var entry = Timeline(Session(call)).Entries.LastOrDefault(entry => entry.Row <= position);
         return Wire.Tag("thread_anchor_turn", entry?.Turn);
-    }
-
-    private JsonObject Search(HostCall call)
-    {
-        string search = call.Args.Required("query").Trim();
-        int maximum = Math.Clamp((int?)call.Args["limit"] ?? 100, 1, 1000);
-        var hits = new JsonArray();
-        var unreadable = new JsonArray();
-        var truncated = false;
-        foreach (var session in host.Sessions.Values.Where(s => call.Peer.AllowsProject(s.ProjectId))
-            .OrderByDescending(s => (long?)s.Meta["updated_at"] ?? 0))
-        {
-            call.Cancel.ThrowIfCancellationRequested();
-            bool unread = false;
-            foreach (var entry in Timeline(session).Entries)
-            {
-                if (entry.Kind == "unreadable_record") { unread = true; continue; }
-                var data = entry.Content;
-                var match = Snippet(data, search);
-                if (match is null) continue;
-                if (hits.Count >= maximum) { truncated = true; break; }
-                hits.Add(new JsonObject
-                {
-                    ["session_id"] = session.Id, ["session_title"] = (string?)session.Meta["title"] ?? "",
-                    ["entry_id"] = entry.Id, ["turn"] = entry.Turn, ["snippet"] = match
-                });
-            }
-            if (unread) unreadable.Add(session.Id);
-            if (truncated) break;
-        }
-        return Wire.Tag("session_content_hits", new JsonObject
-        {
-            ["hits"] = hits, ["unreadable"] = unreadable, ["truncated"] = truncated
-        });
-    }
-
-    private static readonly string[] SearchFields =
-        ["text", "markdown", "summary", "description", "name", "query", "command", "output", "path", "message"];
-
-    private static string? Snippet(JsonObject item, string term)
-    {
-        foreach (var key in SearchFields)
-        {
-            if (item[key] is not JsonValue value || !value.TryGetValue<string>(out var text)) continue;
-            int at = text.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (at < 0) continue;
-            int start = Math.Max(0, at - 70), end = Math.Min(text.Length, at + term.Length + 100);
-            if (start > 0 && char.IsLowSurrogate(text[start])) start--;
-            if (end < text.Length && char.IsLowSurrogate(text[end])) end++;
-            return (start > 0 ? "…" : "") + text[start..end].ReplaceLineEndings(" ") + (end < text.Length ? "…" : "");
-        }
-        return null;
     }
 
     private JsonObject Item(HostCall call)
