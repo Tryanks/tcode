@@ -1,4 +1,5 @@
 using Fuju;
+using Fuju.Platform;
 using Fuju.Testing;
 using static Fuju.UI;
 
@@ -62,10 +63,14 @@ public sealed class PullRequestDialogTests
             using var app = UITest.Mount(() => workspace, new Size(1200, 800));
             bool Shows(string text) => app.FindAllContainingText(text).Any(n => n.Content == text);
             void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
-            void Click(Node node)
+            void Click(Node node, PointerButton button = PointerButton.Primary)
             {
                 var box = node.BoundsInWindow;
-                app.Window.Click(new Point(box.X + box.Width / 2, box.Y + box.Height / 2));
+                var point = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
+                app.Window.Move(point);
+                app.Window.Down(point, button);
+                app.Window.Up(point, button);
+                app.RunUntilIdle();
             }
             try
             {
@@ -86,11 +91,11 @@ public sealed class PullRequestDialogTests
                 Assert.IsEmpty(workspace.Error, workspace.Error);
                 app.Press(Key.Escape);
                 WaitFor(() => !field.IsMounted);
-                app.RightClick(app.FindByTestId("header-thread-title"));
+                Click(app.FindByTestId("header-thread-title"), PointerButton.Secondary);
                 WaitFor(() => Shows("Copy title"));
                 app.Click(app.FindByText("Copy title"));
                 WaitFor(() => app.Platform.TestClipboard.Text == "Review notes");
-                app.RightClick(app.FindByTestId("header-thread-title"));
+                Click(app.FindByTestId("header-thread-title"), PointerButton.Secondary);
                 var dockLabel = app.Within("side-tool-panel").FindByText("What the model sees");
                 app.Click(app.FindAllContainingText("What the model sees").Single(n =>
                     n.Content == "What the model sees" && n != dockLabel));
