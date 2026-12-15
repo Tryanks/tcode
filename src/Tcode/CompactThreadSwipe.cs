@@ -61,12 +61,12 @@ public sealed partial class Workspace
             else Command("unsettle_session", SessionFields(id));
         }, threshold: 8, axis: Orientation.Horizontal, pointers: DragPointers.Touch, direction: DragDirection.Backward);
         var strip = Row(Spacer().Grow(), underlay).AlignItems(Align.Center).Height(CompactThreadHeight)
-            .Background(() => offer.Value switch
+            .Background(() => window.Theme.Get(offer.Value switch
             {
-                "settle" => Design.SuccessFill,
-                "unsettle" => Design.InfoFill,
-                _ => Design.MutedSurface
-            });
+                "settle" => Design.Positive,
+                "unsettle" => Design.Blue,
+                _ => Design.Muted
+            }).WithAlpha(.12f));
         return Stack(strip, row).Height(CompactThreadHeight).AlignItems(Align.Stretch).Clip();
     }
 }
