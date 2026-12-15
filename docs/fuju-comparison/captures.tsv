@@ -192,7 +192,7 @@ fuju	settings-spaces	1200	800	linux-x11/light/fuju/settings-spaces.png	103efde7f
 gpui	settings-threads	1200	800	linux-x11/light/gpui/settings-threads.png	cbb37441dca64f6526eea8a7b8cb28800f2f7145d82f423447473628a76e80d9
 fuju	settings-threads	1200	800	linux-x11/light/fuju/settings-threads.png	cee3986266227144841185dbf83b454c6414d36366ac812375cc149ff1650afa
 gpui	settings-traverse	1200	800	linux-x11/light/gpui/settings-traverse.png	548882a84b0e519f6f688022992d85ce0d066833da91bd65f486a43fb013df97
-fuju	settings-traverse	1200	800	linux-x11/light/fuju/settings-traverse.png	e252151e3bbc07c3832e5ba17bff26793db8a1f2cca2b47997abdec11c06b557
+fuju	settings-traverse	1200	800	linux-x11/light/fuju/settings-traverse.png	9706d7baf89ba7705c2c9d76d43d6a90786c6dc599a5db9c79309d67addbb7c7
 gpui	settings-usage	1200	800	linux-x11/light/gpui/settings-usage.png	62ca925b79dcfcedde8bcf52400fcfb56f28b52cc68b1589dac61937d47ee2cf
 fuju	settings-usage	1200	800	linux-x11/light/fuju/settings-usage.png	28b66d3ac172a0b27cc7d8b0f1f069e8b562e28508f60cd056e2b1e363f6759e
 gpui	sidebar-collapsed	1200	800	linux-x11/light/gpui/sidebar-collapsed.png	b9502ef3848447c8597f7c54d22e6bafa1ea0cc1e36d87e9a840269727d62fa0
@@ -416,7 +416,7 @@ fuju	settings-spaces	1200	800	linux-x11/dark/fuju/settings-spaces.png	75f70f30d6
 gpui	settings-threads	1200	800	linux-x11/dark/gpui/settings-threads.png	a36b1c7597192b8fedc235340a77cd27a8db3292cb318496b7c18906f6aad01d
 fuju	settings-threads	1200	800	linux-x11/dark/fuju/settings-threads.png	1b4863e9b20bb71d539ec538fd76d24357dcf3d1034fa8c17d673fd6da3e1b4b
 gpui	settings-traverse	1200	800	linux-x11/dark/gpui/settings-traverse.png	9282cfffb93c6c6ad14ce7b655b2440fe1d90581d9e0816abff97dc59442ed1d
-fuju	settings-traverse	1200	800	linux-x11/dark/fuju/settings-traverse.png	00fcfd59b69fb5f31e934ba540c52ee8cdf4ad6bb445c2b87b5b472c71cdf7b2
+fuju	settings-traverse	1200	800	linux-x11/dark/fuju/settings-traverse.png	3c14471ef47650827d2791fac867d3199b396c263a3bc34323cb43910b2fac8d
 gpui	settings-usage	1200	800	linux-x11/dark/gpui/settings-usage.png	cc50d52113d1116f6293d6925c88c101579884bdc4b881705a2d9043694ab3cb
 fuju	settings-usage	1200	800	linux-x11/dark/fuju/settings-usage.png	09c4a9b911d3853f3aad1b9c39f15a4763dc95876bf8f62c9c8e1492e79839c3
 gpui	sidebar-collapsed	1200	800	linux-x11/dark/gpui/sidebar-collapsed.png	99e060ae5e94bdc50277bf0450ca9c151d0aca51e924a3f6b304ae207189ca31
@@ -852,3 +852,5 @@ interop-gpui	settings	1200	800	interop/settings-gpui.png	fb455ade2d479c43f69e569
 interop-fuju	settings	1200	800	interop/settings-fuju.png	4247099ac7d0cb88ac8ec23a74b30a89ec4bfcc1b9daf6e2f4d41a90e02ddfc6
 interop-gpui	toggle	1200	800	interop/toggle-gpui.png	12996c86dc42c19d8aa8df530950acaed4c96bf9e8d1dc0f4c1f225c4ca9696c
 interop-fuju	toggle	1200	800	interop/toggle-fuju.png	3f809f122720e3ea507cdde6a85056a073bb98c439b2d64cc396c18998a64190
+additional	traverse-diagnostics	1240	960	additional/traverse-diagnostics.png	5caf2d822681573408ac9bd0336fe70d95a22328121dbb2a4c6c9a40ee58be33
+additional	shared-projects	1200	800	additional/shared-projects.png	750d3dc6c2bb66ec584d8c025bf79afd0b59501db158005ddc3609516ef4e65c

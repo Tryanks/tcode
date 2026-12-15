@@ -99,3 +99,11 @@ Native compact layout on Linux with the same CLI catalog. The first row uses 320
 | Claude harness · 390 × 844 | Compact browse · 390 × 844 |
 | --- | --- |
 | [![Claude harness](additional/claude-harness.png)](additional/claude-harness.png) | [![Compact browse](additional/compact-browse.png)](additional/compact-browse.png) |
+
+## Remote machines and project shelves
+
+Linux, Fuju.Testing. Two local Traverse responses exercise independent source status and an invalid manifest. The project view shows pinned, active and settled threads after a space rename on the host. The invitation contents stay off screen.
+
+| Traverse sources · 1240 × 960 | Shared project · 1200 × 800 |
+| --- | --- |
+| [![Editable sources and diagnostics](additional/traverse-diagnostics.png)](additional/traverse-diagnostics.png) | [![Project with a shared badge and loaded settled threads](additional/shared-projects.png)](additional/shared-projects.png) |
