@@ -9,13 +9,9 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node HarnessAccount(string kind, string id, JsonNode? profile, JsonNode harness, Action back)
+    private Node HarnessAccount(string kind, string id, Func<JsonNode?> profile, JsonNode harness, Action back)
     {
-        bool builtin = id == BuiltinProfile(kind);
-        var snapshot = Providers?["provider_snapshots"]?[id];
-        var panel = Column().AlignItems(Align.Stretch).Gap(24);
-        string name = (string?)profile?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
-        bool endpoint = !builtin && EndpointSummary(harness["endpoint"], profile) != null;
+        bool endpoint = id != BuiltinProfile(kind) && EndpointSummary(harness["endpoint"], profile()) != null;
         Node Status()
         {
             var current = Providers?["provider_snapshots"]?[id];
@@ -24,11 +20,21 @@ public sealed partial class Workspace
                 !string.Equals((string?)current["diagnostic"], "unauthenticated", StringComparison.OrdinalIgnoreCase) &&
                 HarnessDiagnostic(harness, current) is { Length: > 0 } detail)
                 rows.Add(HarnessNotice(window.Theme.Get(Design.WarningFill), HarnessSecondary(detail)));
-            if (endpoint) rows.Add(HarnessEndpoint(id, profile, harness["endpoint"]!));
-            else if (HarnessSignIn(kind, id, harness, current) is {} login) rows.Add(login);
+            if (!endpoint && HarnessSignIn(kind, id, harness, current) is {} login) rows.Add(login);
             return rows.Children.IsEmpty ? Spacer().Height(0) : rows.Padding(0, 0, 0, 24);
         }
-        var status = HarnessLive(() => [Providers?["provider_snapshots"]?[id]], Status);
+        var page = Column(HarnessLive(() => [Providers?["provider_snapshots"]?[id]], Status)).AlignItems(Align.Stretch);
+        if (endpoint) page.Add(HarnessEndpoint(id, harness["endpoint"]!).Padding(0, 0, 0, 24));
+        page.Add(HarnessLive(() => [profile()], () => HarnessAccountOptions(kind, id, profile(), harness, endpoint, back)));
+        return page;
+    }
+
+    private Node HarnessAccountOptions(string kind, string id, JsonNode? profile, JsonNode harness, bool endpoint, Action back)
+    {
+        bool builtin = id == BuiltinProfile(kind);
+        var snapshot = Providers?["provider_snapshots"]?[id];
+        var panel = Column().AlignItems(Align.Stretch).Gap(24);
+        string name = (string?)profile?["display_name"] ?? (builtin ? ProviderTitle(kind) : id);
         var colors = Row().AlignItems(Align.Center).Gap(8);
         foreach (string hex in new[] { "#2563eb", "#16a34a", "#ea580c", "#dc2626", "#7c3aed", "#0891b2" })
         {
@@ -68,7 +74,7 @@ public sealed partial class Workspace
                 _ = ConfirmSetting(L("providers.delete_confirm_title").Replace("%{name}", name), L(key + "_body"), key, () =>
                 { Command("delete_profile", new() { ["profile_id"] = id }); back(); }, danger: true)));
         }
-        return Column(status, panel).AlignItems(Align.Stretch);
+        return panel;
     }
 
     private static string HarnessDisplayName(string kind, string id, JsonNode? profile, JsonNode? snapshot)
@@ -81,28 +87,66 @@ public sealed partial class Workspace
         return name == null ? product : product + " (" + name + ")";
     }
 
-    private Node HarnessEndpoint(string id, JsonNode? profile, JsonNode endpoint)
+    private Node HarnessEndpoint(string id, JsonNode endpoint)
     {
         var rows = new List<Node>();
         foreach (string type in new[] { "base_url", "key", "model" })
         {
-            if ((string?)endpoint[type + "_env"] is not {} variable) continue;
+            if ((string?)endpoint[type + "_env"] is not { Length: > 0 } variable) continue;
             bool secret = type == "key";
             string label = L("providers.third_party." + type);
-            var entry = Entries(profile?["env"]).LastOrDefault(e => (string?)e["name"] == variable);
-            string value = secret || (bool?)entry?["sensitive"] == true ? "" : (string?)entry?["value"] ?? "";
-            bool stored = Entries(Providers?["secret_names"]?[id]).Any(n => n.ToString() == variable);
+            string Read()
+            {
+                if (secret) return "";
+                var entry = Entries(Settings?["profiles"]?[id]?["env"]).LastOrDefault(e => (string?)e["name"] == variable);
+                return (bool?)entry?["sensitive"] == true ? "" : (string?)entry?["value"] ?? "";
+            }
+            bool Stored()
+            {
+                _ = SettingsRevision;
+                return Entries(Providers?["secret_names"]?[id]).Any(n => n.ToString() == variable);
+            }
+            Task<JsonNode?> SetKey(string? key) => SendCommand("set_profile_secret",
+                new() { ["profile_id"] = id, ["name"] = variable, ["value"] = key });
             async Task Save(string text)
             {
-                var entries = Settings?["profiles"]?[id]?["env"]?.DeepClone() as JsonArray ?? new();
+                var current = Settings?["profiles"]?[id];
+                if (current == null) return;
+                string? next = OptionalValue(text);
+                if (secret && next == null) return;
+                var entries = current["env"]?.DeepClone() as JsonArray ?? new();
+                var previous = Entries(entries).LastOrDefault(e => (string?)e["name"] == variable);
+                if (secret && (bool?)previous?["sensitive"] == true)
+                {
+                    await SetKey(next);
+                    return;
+                }
+                JsonArray? choices = null;
+                if (type == "model")
+                {
+                    var models = Entries(current["custom_models"]).Select(m => m.ToString())
+                        .Where(m => m != (string?)previous?["value"]).ToList();
+                    if (next != null && !models.Contains(next)) models.Add(next);
+                    choices = ToStringArray(models);
+                }
                 foreach (var old in Entries(entries).Where(e => (string?)e["name"] == variable).ToArray()) entries.Remove(old);
-                if (text.Length > 0) entries.Add((JsonNode)new JsonObject { ["name"] = variable, ["value"] = secret ? "" : text, ["sensitive"] = secret });
+                if (next != null) entries.Add((JsonNode)new JsonObject { ["name"] = variable, ["value"] = secret ? "" : next, ["sensitive"] = secret });
                 if (await SendCommand("update_profile_settings", new() { ["profile_id"] = id, ["patch"] = new JsonObject
-                    { ["kind"] = "set_env", ["value"] = entries } }) != null && secret)
-                    await SendCommand("set_profile_secret", new() { ["profile_id"] = id, ["name"] = variable, ["value"] = OptionalValue(text) });
+                    { ["kind"] = "set_env", ["value"] = entries } }).ConfigureAwait(false) == null) return;
+                if (secret) await SetKey(next).ConfigureAwait(false);
+                if (choices != null) ProfilePatch(id, "set_custom_models", choices);
             }
-            rows.Add(HarnessRow(label, variable, HarnessInput(value, secret ? L(stored ? "providers.harness.key_saved" : "providers.third_party.key_hint") : "",
-                label, text => _ = Save(text), secret)));
+            var input = HarnessInput(Read(), "", label, text => _ = Save(text), secret, clearOnCommit: secret, read: secret ? null : Read);
+            Node control = input;
+            if (secret)
+            {
+                Effect.Start(() => input.Placeholder(L(Stored() ? "providers.harness.key_saved" : "providers.third_party.key_hint")));
+                var remove = Show(Stored, () => Design.IconButton("trash-2", L("providers.harness.remove_key"), () =>
+                    _ = ConfirmSetting(L("providers.harness.remove_key"), L("providers.harness.remove_key_body"),
+                        "controls.delete", () => _ = SetKey(null), danger: true), 14, Design.Compact ? 44 : 30));
+                control = Row(input.MinWidth(0).Grow(), remove).Gap(6).AlignItems(Align.Center);
+            }
+            rows.Add(HarnessRow(label, variable, control));
         }
         return HarnessGroup(L("providers.harness.endpoint"), rows);
     }

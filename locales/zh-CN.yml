@@ -1052,6 +1052,8 @@ providers:
     install_help: "在运行 Tcode 的主机上，在终端执行；装好后点“重新检查”。"
     integrations: "集成"
     key_saved: "已保存 —— 输入新的 Key 即可替换"
+    remove_key: "删除已保存的 API 密钥"
+    remove_key_body: "此账号需要新的 API 密钥才能发送请求。其他账号的密钥会保留。"
     latest_unknown: "无法检查是否有新版本：%{error}"
     mcp: "MCP 工具"
     model_id: "模型标识"

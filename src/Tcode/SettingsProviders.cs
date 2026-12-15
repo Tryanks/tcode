@@ -103,8 +103,6 @@ public sealed partial class Workspace
             () => { if (Descriptor() is { } descriptor) OpenHarness("acp", id, descriptor); }, () => Descriptor() != null);
     }
 
-    // Keep input/focus targets alive when the Rust host replaces probe data.
-    // A status badge, account name or enabled flag can update independently.
     private Node HarnessActionRow(Node contents, Func<string> name, Func<bool> isOn, Action<bool> set, Action configure, Func<bool>? available = null)
     {
         var open = Row(contents.Grow()).Grow().AlignItems(Align.Center).Focusable()
@@ -275,14 +273,16 @@ public sealed partial class Workspace
             var item = existing ?? new JsonObject();
             if (existing == null) entries.Add(item);
             item["name"] = key;
-            item["sensitive"] = isSecret.Value;
-            item["value"] = isSecret.Value ? "" : raw.Value;
-            var response = await Save(entries);
-            if (response == null) return;
-            if (isSecret.Value && raw.Value.Length > 0)
-                await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = raw.Value });
-            if (previous != null && (previous != key || !isSecret.Value) && (bool?)original?["sensitive"] == true)
-                await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = previous, ["value"] = null });
+            bool sensitive = isSecret.Value;
+            string value = raw.Value;
+            item["sensitive"] = sensitive;
+            item["value"] = sensitive ? "" : value;
+            bool removePrevious = previous != null && (previous != key || !sensitive) && (bool?)original?["sensitive"] == true;
+            if (await Save(entries).ConfigureAwait(false) == null) return;
+            if (sensitive && value.Length > 0 && await SendCommand("set_profile_secret",
+                new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = value }).ConfigureAwait(false) == null) return;
+            if (removePrevious)
+                await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = previous, ["value"] = null }).ConfigureAwait(false);
         }
         var nodes = new List<Node> { Text(label).FontSize(Design.Compact ? 16 : 14) };
         if (shared || account) nodes.Add(Text(L(shared ? "providers.harness.all_accounts" : "providers.harness.this_account")).Color(Design.Muted).FontSize(Design.Compact ? 14 : 12));
@@ -301,9 +301,9 @@ public sealed partial class Workspace
                     var current = Entries(entries).FirstOrDefault(e => (string?)e["name"] == key);
                     if (current == null || entries == null) return;
                     entries.Remove(current);
-                    var saved = await Save(entries);
+                    var saved = await Save(entries).ConfigureAwait(false);
                     if (saved != null && (bool?)current["sensitive"] == true)
-                        await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = null });
+                        await SendCommand("set_profile_secret", new() { ["profile_id"] = secretId, ["name"] = key, ["value"] = null }).ConfigureAwait(false);
                 })).Gap(6));
         }
         return Column(nodes.ToArray()).AlignItems(Align.Stretch).Gap(4);
@@ -367,7 +367,6 @@ public sealed partial class Workspace
             if (OptionalValue((string?)usage?["plan"] ?? "") is { } plan)
                 header.Add(Text(char.ToUpperInvariant(plan[0]) + plan[1..]).FontSize(12).LineHeight(16).Color(Design.Muted)
                     .FontWeight(500).Padding(8, 1).CornerRadius(6).Background(Design.Secondary));
-            // The group separates its header from the body. Each usage row has its own inset rule.
             Node Divider() => SettingsDivider().Opacity(.6f);
             var rows = Column(header, Divider()).AlignItems(Align.Stretch);
             var windows = Entries(usage?["windows"]).ToArray();

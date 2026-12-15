@@ -47,12 +47,11 @@ public sealed partial class Workspace
         {
             var current = page.Value;
             var profileId = selected.Value;
-            // Build each form once per navigation. Provider probes can replace
-            // snapshots while the user is typing or a permission menu is open.
             return Reactive.Untracked(() => current switch
             {
-                HarnessPage.Profile => HarnessLive(() => [Profile(profileId)],
-                    () => HarnessAccount(kind, profileId, Profile(profileId), harness, Back)),
+                HarnessPage.Profile => HarnessLive(() => [JsonValue.Create(profileId != id &&
+                    EndpointSummary(harness["endpoint"], Profile(profileId)) != null)],
+                    () => HarnessAccount(kind, profileId, () => Profile(profileId), harness, Back)),
                 HarnessPage.AddAccount or HarnessPage.AddEndpoint => HarnessCreate(kind, harness, current == HarnessPage.AddEndpoint,
                     profile => Navigate(HarnessPage.Profile, profile), Back),
                 HarnessPage.Overview when kind == "acp" => HarnessLive(() => [Settings?["acp_agents"]?[id]],
@@ -173,18 +172,32 @@ public sealed partial class Workspace
         return Column(SettingsCaption(title), SettingsCard(list)).AlignItems(Align.Stretch);
     }
 
-    private TextEditorNode HarnessInput(string initial, string placeholder, string name, Action<string> change, bool secret = false)
+    private TextEditorNode HarnessInput(string initial, string placeholder, string name, Action<string> change,
+        bool secret = false, bool clearOnCommit = false, Func<string>? read = null)
     {
         var field = secret ? PasswordBox(initial) : TextField(initial);
         field.Placeholder(placeholder).AccessibleName(name).ClearButton(false).Font(Design.Sans).FontSize(14)
             .LineHeight(20).Padding(10, 0).Height(Design.Compact ? 44 : 32).CornerRadius(10)
             .Border(1, Design.Input).Background(window.Theme.Get(Design.Canvas).WithAlpha(1));
         var saved = initial;
+        if (read != null)
+        {
+            var observed = initial;
+            Effect.Start(() =>
+            {
+                _ = SettingsRevision;
+                var current = read();
+                if (current == observed) return;
+                observed = current;
+                if (!field.IsFocused && saved != current) field.Text = saved = current;
+            });
+        }
         void Commit()
         {
             if (saved == field.Text) return;
             saved = field.Text;
             change(saved);
+            if (clearOnCommit) field.Text = saved = "";
         }
         field.OnFocusChanged(focused => { if (!focused) Commit(); });
         field.OnKeyDown(e => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } });

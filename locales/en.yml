@@ -1059,6 +1059,8 @@ providers:
     install_help: "Run it in a terminal on the machine running Tcode, then check again."
     integrations: "Integrations"
     key_saved: "Saved — enter a new key to replace it"
+    remove_key: "Remove saved API key"
+    remove_key_body: "This account will need a new API key to send requests. Your other accounts will keep their keys."
     latest_unknown: "Couldn't check for a newer version: %{error}"
     mcp: "MCP tools"
     model_id: "Model ID"

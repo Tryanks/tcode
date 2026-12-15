@@ -1059,6 +1059,8 @@ providers:
     install_help: "Tcode を実行しているマシンのターミナルで実行し、終わったら再チェックしてください。"
     integrations: "連携"
     key_saved: "保存済み — 置き換えるには新しいキーを入力"
+    remove_key: "保存済みの API キーを削除"
+    remove_key_body: "このアカウントでリクエストを送信するには、新しい API キーが必要になります。他のアカウントのキーは残ります。"
     latest_unknown: "新しいバージョンを確認できませんでした: %{error}"
     mcp: "MCP ツール"
     model_id: "モデル ID"
