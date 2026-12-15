@@ -1,12 +1,59 @@
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Platform;
 using Fuju.Testing;
+using static Fuju.UI;
 
 namespace Tcode.Tests;
 
 [TestClass, DoNotParallelize]
 public sealed class PluginResponsiveLayoutTests
 {
+    [TestMethod]
+    public void PhoneCanChangePagesWithoutClippingNavigationButtons()
+    {
+        var entries = new JsonArray();
+        for (int i = 0; i < 5093; i++)
+            entries.Add((JsonNode)new JsonObject { ["id"] = i.ToString() });
+        var index = new PluginBrowseIndex([new JsonObject { ["entries"] = entries }], null, "", 8);
+        Fuju.Fluent.PagerControlNode pager = null!;
+        int selected = -1;
+        using var app = UITest.Mount(() => Column(
+            (pager = Workspace.PluginPager(index, value => selected = value, true)).AlignSelf(Align.Center)
+        ).Padding(16), new Size(320, 140));
+        Assert.IsTrue(pager.PreviousButton.BoundsInWindow.X >= 16);
+        Assert.IsTrue(pager.NextButton.BoundsInWindow.Right <= 304);
+        app.Click(pager.NextButton);
+        Assert.AreEqual(9, selected);
+    }
+
+    [TestMethod]
+    [DataRow(232, "en")]
+    [DataRow(252, "ja")]
+    [DataRow(332, "zh-CN")]
+    public void NarrowAccountKeepsTheSwitchAndEveryActionInsideTheCard(int width, string language)
+    {
+        var locale = new Locale(language);
+        Node toggle = null!, update = null!, uninstall = null!, version = null!;
+        using var app = UITest.Mount(() =>
+        {
+            toggle = Fuju.Fluent.FluentUI.ToggleSwitch(() => true, _ => { });
+            update = Button(locale.Get("providers.plugins.action.update"), () => { }).Height(40);
+            uninstall = Button(locale.Get("providers.plugins.action.uninstall"), () => { }).Height(40);
+            version = Text("1.0.0-alpha.2");
+            return Column(Workspace.PluginAccountRow("Claude Code · Field Notes editing account", toggle,
+                [version, update, uninstall])).AlignItems(Align.Stretch);
+        }, new Size(width, 500));
+        var bounds = new[] { toggle, update, uninstall, version }.Select(n => n.BoundsInWindow).ToArray();
+        foreach (var rect in bounds)
+        {
+            Assert.IsTrue(rect.X >= 0 && rect.Width > 0 && rect.Right <= width, rect.ToString());
+            Assert.IsTrue(rect.Height > 0 && rect.Bottom <= 500, rect.ToString());
+        }
+        Assert.IsTrue(bounds[0].Bottom <= bounds[1].Y);
+        Assert.IsTrue(bounds[1].Right <= bounds[2].X || bounds[1].Bottom <= bounds[2].Y);
+    }
+
     [TestMethod]
     public void DesktopPluginControlsStackWithoutLosingTheHarnessTabsBelowOneThousandPixels()
     {

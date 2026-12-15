@@ -867,6 +867,7 @@ providers:
     action:
       install: "インストール"
       update: "更新"
+      uninstall: "アンインストール"
     scope:
       user: "ユーザー"
       project: "プロジェクト"

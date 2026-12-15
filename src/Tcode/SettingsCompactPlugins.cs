@@ -189,8 +189,17 @@ public sealed partial class Workspace
         .AlignItems(Align.Stretch).MinHeight(44).Justify(Justify.Center).Padding(12, 10);
 
     private static Node PluginSmallButton(string label, Action click) => Row(Text(label).FontSize(Design.Compact ? 16 : 14))
-        .AlignItems(Align.Center).Justify(Justify.Center).Height(24).Padding(10, 0).Border(1, Design.Input).CornerRadius(10)
+        .AlignItems(Align.Center).Justify(Justify.Center).Height(Design.Compact ? 40 : 24).Padding(10, 0).Border(1, Design.Input).CornerRadius(10)
         .Hover(style => style.Background(Design.Hover)).Focusable().AccessibleName(label).Clickable(click);
+
+    internal static Node PluginAccountRow(string name, Node? toggle, List<Node> controls)
+    {
+        var heading = Row(Text(name).FontSize(14).Grow().Wrap()).AlignItems(Align.Center).Gap(8);
+        if (toggle != null) heading.Add(toggle);
+        var content = Column(heading).AlignItems(Align.Stretch).Gap(4);
+        if (controls.Count > 0) content.Add(Wrap(controls.ToArray()).AlignItems(Align.Center).Gap(8));
+        return content;
+    }
 
     private async Task PluginSourceDialog(PluginAccount[] accounts, bool package, bool projects)
     {
@@ -281,7 +290,7 @@ public sealed partial class Workspace
         bool project = scope == "project";
         bool compact = Design.Compact;
         var expanded = new Signal<bool>(false);
-        var title = Row(Text(name).FontSize(compact ? 16 : 14).FontWeight(500).Color(Design.Ink),
+        var title = Row(Text(name).FontSize(compact ? 16 : 14).FontWeight(500).Color(Design.Ink).Grow().Wrap(),
                 Dynamic(() => Design.Icon(expanded.Value ? "chevron-down" : "chevron-right", 12).Foreground(Design.Muted)))
             .AlignItems(Align.Center).Gap(8).Focusable()
             .AccessibleName(() => name + " · " + L(expanded.Value ? "toast.hide_details" : "toast.show_details"))
@@ -333,6 +342,7 @@ public sealed partial class Workspace
             var installs = Entries(cell?["installations"]).Where(i => !Flag(i, "other_project") &&
                 ((string?)i["scope"] == scope || project && (string?)i["scope"] == "local")).ToArray();
             var controls = new List<Node>();
+            Node? toggle = null;
             if (Entries(catalog?["pending"]).Any(e => e.ToString() == id))
                 controls.Add(PluginSmallButton(PluginLabel("toast.cancel"), () => Command("cancel_plugin_operation", new() { ["profile_id"] = account.Id })));
             foreach (var installation in installs)
@@ -353,15 +363,16 @@ public sealed partial class Workspace
                         if (project || installed == null) continue;
                         bool on = (bool?)installed["scope_enabled"] ?? (string?)cell?["enabled"] == "yes";
                         if (op != (on ? "disable" : "enable")) continue;
-                        controls.Add(ToggleSwitch(() => on, value => RunPluginAction(account.Id, id, value ? "enable" : "disable", actionScope))
+                        toggle = ToggleSwitch(() => on, value => RunPluginAction(account.Id, id, value ? "enable" : "disable", actionScope))
                             .AccessibleName(name + " · " + account.Name)
-                            .Enabled(!account.Busy));
+                            .Enabled(!account.Busy);
+                        if (!compact) controls.Add(toggle);
                     }
                     else
                     {
                         if (op == "install" && Installation(cell, actionScope) != null) continue;
-                        string label = op switch { "install" => PluginLabel("action.install"), "update" => PluginLabel("action.update"),
-                            _ => PluginLabel("menu.uninstall", account.Name) };
+                        string label = op == "uninstall" && !compact
+                            ? PluginLabel("menu.uninstall", account.Name) : PluginLabel("action." + op);
                         if (!compact && op == "uninstall")
                             actions.Add(MenuFlyoutItem(label, () => RunPluginAction(account.Id, id, op, actionScope), isEnabled: () => !account.Busy));
                         else controls.Add(PluginSmallButton(label, () => RunPluginAction(account.Id, id, op, actionScope)).Enabled(!account.Busy));
@@ -371,11 +382,7 @@ public sealed partial class Workspace
             if (installs.Length == 0) controls.Add(Text(PluginLabel("not_installed")).FontSize(12).Color(Design.Muted));
             else if (project || scope == "managed" || !Entries(cell?["actions"]).Any(a => (string?)a["type"] is "enable" or "disable"))
                 controls.Add(Text(PluginLabel(project ? "ready" : "installed_state")).FontSize(12).Color(Design.Positive));
-            if (compact || project)
-            {
-                controls.Insert(0, Text(account.Name).FontSize(14));
-                card.Add(Row(controls.ToArray()).AlignItems(Align.Center).Gap(8));
-            }
+            if (compact || project) card.Add(PluginAccountRow(account.Name, toggle, controls));
             else cells.Add(Column(controls.ToArray()).AlignItems(Align.Center).Width(120).Gap(2));
         }
         if (!compact)

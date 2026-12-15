@@ -70,6 +70,13 @@ public sealed partial class Workspace
     private string PluginAccountName(string id) =>
         (string?)Settings?["profiles"]?[id]?["display_name"] ?? (id == BuiltinProfile(PluginHarness) ? ProviderTitle(PluginHarness) : id);
 
+    internal static PagerControlNode PluginPager(PluginBrowseIndex index, Action<int> select, bool narrow)
+    {
+        var edge = narrow ? PagerControlButtonVisibility.Hidden : PagerControlButtonVisibility.Visible;
+        return FluentUI.PagerControl(index.PageCount, () => index.Page, select,
+            firstButtonVisibility: edge, lastButtonVisibility: edge, prefixText: "", suffixText: $"/ {index.PageCount}");
+    }
+
     private Node PluginBrowser()
     {
         string harness = ProviderTitle(PluginHarness);
@@ -111,8 +118,7 @@ public sealed partial class Workspace
                     string key = index.Entries.Count > 0 ? "no_matches" : index.Loading ? "listing" : "no_available";
                     rows.Add(Text(L("providers.plugins." + key)).FontSize(12).LineHeight(18).Color(Design.Muted).Wrap().Padding(12));
                 }
-                Node Pager() => FluentUI.PagerControl(index.PageCount, () => index.Page, SelectPage,
-                    PagerControlDisplayMode.Auto, prefixText: "", suffixText: $"/ {index.PageCount}").AlignSelf(Align.Center);
+                Node Pager() => PluginPager(index, SelectPage, StackedPlugins).AlignSelf(Align.Center);
                 var output = new List<Node> { filters };
                 if (index.PageCount > 1) output.Add(Pager());
                 output.Add(SettingsCard(Column(rows.ToArray()).AlignItems(Align.Stretch)));

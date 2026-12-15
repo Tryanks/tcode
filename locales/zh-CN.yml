@@ -860,6 +860,7 @@ providers:
     action:
       install: "安装"
       update: "更新"
+      uninstall: "卸载"
     scope:
       user: "用户"
       project: "项目"

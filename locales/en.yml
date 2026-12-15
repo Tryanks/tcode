@@ -867,6 +867,7 @@ providers:
     action:
       install: "Install"
       update: "Update"
+      uninstall: "Uninstall"
     scope:
       user: "User"
       project: "Project"
