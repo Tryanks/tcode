@@ -226,6 +226,7 @@ public sealed partial class Workspace
                 if (!slot.Thread.Accept(envelope)) continue;
             }
             view.OnToolsEvent(envelope);
+            if (topic == "terminal") continue;
             view.OnConversationEvent(envelope);
             view.Refresh();
         }

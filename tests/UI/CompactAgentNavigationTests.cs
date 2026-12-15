@@ -61,6 +61,35 @@ public sealed class CompactAgentNavigationTests
         app.FindAll<ListNode<ConversationPresentation.Row, string>>().FirstOrDefault(l => l.TestIdentifier == "conversation-timeline");
 
     [TestMethod]
+    public void TerminalKeepsFocusAndCompositionThroughPtyEchoAndThreadChanges()
+    {
+        using var family = Family();
+        var app = family.App;
+        family.Shell.OpenTool("terminal");
+        Node? Grid() => app.TryFind(n => n.TestIdentifier?.StartsWith("terminal-grid-", StringComparison.Ordinal) == true);
+        app.RunUntil(() => Grid() is { IsMounted: true } && app.Window.TextInput.IsActive, TimeSpan.FromSeconds(10));
+        var grid = Grid();
+        var revision = family.Shell.ToolRevision;
+        app.Commit("echo ");
+        app.RunUntil(() => family.Shell.ToolRevision > revision);
+        Assert.AreSame(grid, Grid(), "PTY output must not replace the input target.");
+        app.Window.CompositionStart();
+        app.Window.CompositionUpdate("nihao", 5, 0);
+        app.Await(family.Shell.SendCommand("rename_session", new() { ["session_id"] = "lead", ["title"] = "Working" }));
+        app.RunUntil(() => family.Shell.GroupThreads("Working").Any());
+        Assert.AreSame(grid, Grid(), "Index changes must not end composition.");
+        Assert.IsTrue(app.Window.TextInput.IsActive);
+        string word = OperatingSystem.IsWindows() ? "notes" : "你好";
+        app.Window.Type(word);
+        app.Window.CompositionEnd();
+        app.Type("1234567890 > received.txt");
+        app.Press(Key.Enter);
+        string result = Path.Combine(family.Root, "received.txt");
+        app.RunUntil(() => File.Exists(result) && File.ReadAllText(result).Trim() == word + "1234567890");
+        Assert.AreSame(grid, Grid());
+    }
+
+    [TestMethod]
     public void PanelsRevealTheActiveTabWhenAToolIsOpenedAndRefreshed()
     {
         using var family = Family();

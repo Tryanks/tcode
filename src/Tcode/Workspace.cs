@@ -213,6 +213,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         }
         var oldSession = SessionId;
         if (!replica.Accept(envelope)) return;
+        if (topic == "terminal")
+        {
+            OnToolsEvent(envelope);
+            return;
+        }
         ObserveThreadManagement(type, data);
         ObserveApprovalNotifications(type);
         SessionId = replica.SessionId;

@@ -24,13 +24,8 @@ public sealed partial class Workspace
             .AlignItems(Align.Stretch);
     }
 
-    private Node CompactPanels() => Dynamic(() =>
+    private Node CompactPanelTabs(ToolPage selected, bool agents)
     {
-        _ = PullRequestVersion;
-        var selected = (ToolPage)SelectedTool;
-        if (selected == ToolPage.PullRequests && selectedPrKey is { } key)
-            return PrDetails(key).Background(DesignWindow.CompactPageSurface).Grow();
-
         var track = Row().AlignItems(Align.Center).Gap(0).Padding(2).CornerRadius(9).Background(Design.Secondary);
         Node? active = null;
         void Tab(ToolPage page, string mode, string label)
@@ -45,17 +40,34 @@ public sealed partial class Workspace
         if (ToolAllowed("terminals")) Tab(ToolPage.Terminal, "terminal", "terminal.title");
         Tab(ToolPage.Changes, "diff", "diff.title");
         Tab(ToolPage.Tasks, "tasks", "tasks.tab");
-        if (selected == ToolPage.Agents || AgentRoster().Count > 0)
-            Tab(ToolPage.Agents, "agents", "agents.title");
+        if (agents) Tab(ToolPage.Agents, "agents", "agents.title");
         Tab(ToolPage.PullRequests, "pull_requests", "pull_requests.title");
         if (PreviewEnabled && ToolAllowed("preview")) Tab(ToolPage.Preview, "preview", "preview.title");
 
         var tabs = ScrollView(track, ScrollAxes.Horizontal).Height(48);
         if (active != null) tabs.ScrollIntoView(active);
+        return tabs;
+    }
+
+    private Node CompactPanels() => Dynamic(() =>
+    {
+        var selected = (ToolPage)SelectedTool;
+        if (selected == ToolPage.PullRequests)
+        {
+            _ = PullRequestVersion;
+            if (selectedPrKey is { } key) return PrDetails(key).Background(DesignWindow.CompactPageSurface).Grow();
+        }
+        var tabs = Show(() => selected == ToolPage.Agents || AgentRoster().Count > 0,
+            () => CompactPanelTabs(selected, true), () => CompactPanelTabs(selected, false));
+        var checkout = Dynamic(() =>
+        {
+            _ = Revision;
+            return !ViewOnly && SessionStatus?["git_branch"] != null
+                ? Column(CheckoutFooter(panelsHead: true)).Padding(8, 0, 8, 8)
+                : null;
+        });
         var page = Column(CompactToolHeader(L("chat.panels"), L("mobile.thread"), () => SetToolScreen("chat")),
-            Column(tabs).Padding(16, 8).AlignItems(Align.Stretch)).AlignItems(Align.Stretch).Grow();
-        if (!ViewOnly && SessionStatus is { } status && status["git_branch"] != null)
-            page.Add(Column(CheckoutFooter(panelsHead: true)).Padding(8, 0, 8, 8).AlignItems(Align.Stretch));
+            Column(tabs).Padding(16, 8).AlignItems(Align.Stretch), checkout).AlignItems(Align.Stretch).Grow();
 
         Node body = selected switch
         {
