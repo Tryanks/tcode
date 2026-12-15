@@ -157,7 +157,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 Show(() => WorkspaceNotice.Length > 0, () => new NoticePosition(WorkspaceNotification())),
                 RuntimeCards())
                 .AlignItems(Align.Stretch).Visible(() => MigrationState.Length == 0).Grow()
-        ).AlignItems(Align.Stretch).Grow()).OnKeyDown(PaneShortcut);
+        ).AlignItems(Align.Stretch).Grow()).OnPointerPressed(Design.MovePreeditCaret).OnKeyDown(PaneShortcut);
         return CompactBackGesture(workspace, window, Back);
     }
 

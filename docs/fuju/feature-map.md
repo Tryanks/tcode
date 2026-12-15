@@ -17,6 +17,8 @@ The scope is the whole product. Each ID links an upstream decision to its propos
 
 ## Changes of form
 
+The baseline above is supplemented by [side questions](providers-map.md) (P55), [embedded preview fullscreen policy](tools-map.md) (T58) and [preedit caret positioning](screens-map.md) (U15) through [main at 44cb442d](https://github.com/Tryanks/tcode/tree/44cb442d9e6e4206531adb42b7e3d68de1e0090c).
+
 No user capability is proposed for removal. Keep the desktop, mobile, browser, server-only and self-hosted relay use cases. Replace the separate headless distribution with a role of the Tcode application, including a compatibility entry point for existing launch workflows. Replace GPUI presentation with Fuju controls, and the browser renderer with Tryanks.Fuju.Web. Replace the insecure URL-only access path with authenticated encrypted remote access. No credential belongs in a shared URL. These changes preserve the goals of running without a monitor and accessing the user's machine from a paired client.
 
 The earlier experiment also exposed useful actions such as editing local text, submitting GitHub reviews, and comparing visible prompts in multiple threads. Retain useful workflows under their domain owners. Its private library is a separate import source. Never select it in preference to an existing Tcode profile.

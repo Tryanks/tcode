@@ -716,7 +716,7 @@ public sealed partial class Machines : Component
                 .AlignItems(Align.Stretch).MaxWidth(768).Gap(12).Grow())
             .Justify(Justify.Center).Padding(Design.Compact ? 16 : 24, 24)).Grow()).Grow())
         .AlignItems(Align.Stretch).Foreground(Design.Ink).Background(Design.Compact ? DesignWindow.CompactPageSurface : DesignWindow.PageSurface).Grow()
-        .OnKeyDown(e =>
+        .OnPointerPressed(Design.MovePreeditCaret).OnKeyDown(e =>
         {
             if (e.Key != Key.Escape) return;
             if (PairPage) ClosePair();
