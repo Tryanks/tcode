@@ -181,3 +181,39 @@ Paired a Linux Fuju window and a second client to the same host over iroh. Wrote
 Implementation · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [ConversationDictation.cs](../../../src/Tcode/ConversationDictation.cs) · [ConversationRewind.cs](../../../src/Tcode/ConversationRewind.cs) · [SessionRewind.cs](../../../src/Host/Sessions/SessionRewind.cs)
 
 Checks · [PreeditTests.cs](../../../tests/UI/PreeditTests.cs) · [MessageDraftTests.cs](../../../tests/UI/MessageDraftTests.cs) · [ConversationRewindTests.cs](../../../tests/UI/ConversationRewindTests.cs)
+
+### U16
+
+**Live exercise** · Slash, skill and mention triggers offer provider commands, `$` skills, `@` paths and threads. Selection uses keyboard highlighting. Links escape Markdown and URI characters.
+
+In a paired Linux window used Down and Tab to choose 乗車 [京都](rail) #5.md, then Enter to select 京都 [春] (2025). Checked both persisted links. Sent both through Codex and inspected the actual local model request for the encoded file and thread. A screenshot exposed square brackets rendered as formula boxes. Fixed escaping and opened a file containing brackets, an entity and dollar signs, then a thread from the transcript. Tab inserted /goal without sending. Selected a real Codex skill and opened /model.
+
+**Limits** · The Codex agent used a local endpoint.
+
+Implementation · [ConversationSuggestions.cs](../../../src/Tcode/ConversationSuggestions.cs) · [ConversationMarkdown.cs](../../../src/Tcode/ConversationMarkdown.cs) · [ConversationMath.cs](../../../src/Tcode/ConversationMath.cs) · [MarkdownTarget.cs](../../../src/Tcode/MarkdownTarget.cs)
+
+Checks · [ComposerMentionTests.cs](../../../tests/UI/ComposerMentionTests.cs) · [MarkdownNavigationTests.cs](../../../tests/UI/MarkdownNavigationTests.cs) · [ConversationLogTests.cs](../../../tests/UI/ConversationLogTests.cs)
+
+### U17
+
+**Live exercise** · Local commands open `/model`, request idle `/compact` and set, edit, clear, pause or resume `/goal` where supported. Goal strip shows status, budget, time and checks.
+
+On Linux held a Codex request open while setting a goal, editing only its objective, pausing and resuming via commands and buttons, then clearing it. Compacted while idle. Received 130 of 2 tokens used from a second Codex session and saw token budget reached. A real pi session offered no goal control, passed the unsupported commands to the harness and still opened the model picker. Verified Claude Code idle goal and compaction separately.
+
+**Limits** · Local model endpoints, including a scripted Codex create_goal call.
+
+Implementation · [ConversationCommands.cs](../../../src/Tcode/ConversationCommands.cs) · [ConversationGoal.cs](../../../src/Tcode/ConversationGoal.cs) · [TurnCommands.cs](../../../src/Host/Sessions/TurnCommands.cs) · [CodexEvents.cs](../../../src/Host/Providers/CodexEvents.cs) · [ClaudeTasks.cs](../../../src/Host/Providers/ClaudeTasks.cs)
+
+Checks · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs) · [NativeContractTests.cs](../../../tests/Host/Providers/NativeContractTests.cs)
+
+### U18
+
+**Live exercise** · Scheduling accepts `/later` with seconds, minutes, hours or local wall time, checks overflow and handles repeated and skipped times. Routing preserves attachments and distinguishes terminal context.
+
+Selected ticket.md through the Fuju file chooser on Linux, scheduled Find my train Q612 at 03:07 local and switched to another thread. The Claude Code request reached the local endpoint at 03:07:01 with the ticket code and no slash prefix. Also scheduled 1h and seconds, cancelled a timer and rejected a missing body, zero, invalid wall time and overflow. The New York zone skipped 02:15 on 8 March 2026 and chose the second 01:30 on 1 November.
+
+**Limits** · Exercised the time change with system timezone data and a supplied clock. Used the actual clock and agent for scheduled delivery.
+
+Implementation · [ConversationCommands.cs](../../../src/Tcode/ConversationCommands.cs) · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs) · [MessageDraft.cs](../../../src/Tcode/MessageDraft.cs) · [TurnInput.cs](../../../src/Host/Sessions/TurnInput.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs)
+
+Checks · [ConversationLogTests.cs](../../../tests/UI/ConversationLogTests.cs) · [ComposerMentionTests.cs](../../../tests/UI/ComposerMentionTests.cs) · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs) · [SessionCommandTests.cs](../../../tests/Host/Sessions/SessionCommandTests.cs)
