@@ -108,6 +108,7 @@ public sealed class SessionTimeline
     private Dictionary<string, string>? removedSteers;
     private long nextSynthetic;
     private string? lastServed;
+    private string? beforeCompaction;
     public IReadOnlyList<SessionTurn> Turns => turns;
     public IReadOnlyList<SessionEntry> Entries => entries;
     public IReadOnlyCollection<JsonObject> PendingApprovals => approvals.Values;
@@ -423,10 +424,17 @@ public sealed class SessionTimeline
             case "goal_updated":
                 Goal = data["goal"] as JsonObject;
                 break;
+            case "warning" when data["operation"]?.ToString() == "compact":
+                if ((string?)Usage?["freshness"] == "compacting")
+                    Usage!["freshness"] = beforeCompaction ?? "awaiting_observation";
+                beforeCompaction = null;
+                added = Note("warning", data, row, ts);
+                break;
             case "context_compacted":
                 Usage ??= new();
                 bool compacting = (bool?)data["in_progress"] == true;
                 if (compacting && (string?)Usage["freshness"] == "compacting") break;
+                beforeCompaction = compacting ? (string?)Usage["freshness"] : null;
                 Usage["freshness"] = compacting ? "compacting" : "awaiting_observation";
                 if (!compacting)
                     foreach (var key in new[] { "used_tokens", "input_tokens", "cached_input_tokens", "output_tokens" })
@@ -682,6 +690,7 @@ public sealed class SessionTimeline
         Steps = [];
         Explanation = null;
         Usage = null;
+        beforeCompaction = null;
         turns.Add(new(row, ts));
         var divider = Note("rewound", data, row, ts);
         divider.Removed = removed;

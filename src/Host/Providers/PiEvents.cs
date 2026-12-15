@@ -93,7 +93,12 @@ internal sealed partial class PiSession
             case "compaction_start":
             case "compaction_end":
                 var start = data.Text("type") == "compaction_start";
-                if (!start && data["result"] is null) Warn("pi compaction failed. " + (data.Text("errorMessage") ?? "Aborted."));
+                if (!start && data["result"] is null)
+                    Emit(AgentKind.Warning, new JsonObject
+                    {
+                        ["operation"] = "compact",
+                        ["message"] = "pi compaction failed. " + Command.Redact(data.Text("errorMessage") ?? "Aborted.")
+                    });
                 else Emit(AgentKind.ContextCompacted, new JsonObject
                 {
                     ["in_progress"] = start, ["trigger"] = data.Text("reason"), ["pre_tokens"] = data.Object("result").Number("tokensBefore")

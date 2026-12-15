@@ -63,6 +63,31 @@ public sealed class PiContractTests
     }
 
     [TestMethod]
+    public async Task RejectedCompactionRestoresUsageInLiveAndReplayedHistory()
+    {
+        var events = new List<AgentEvent>();
+        await using var session = new PiSession(ProviderRecording.Bind("pi", events));
+        session.Event(ParseObject("""{"type":"compaction_start","reason":"manual"}""")!);
+        session.Event(ParseObject("""{"type":"compaction_end","errorMessage":"Nothing to compact (session too small)"}""")!);
+        var records = new List<JsonObject>
+        {
+            ParseObject("""{"event":{"type":"token_usage","freshness":"current","used_tokens":133,"context_window":128000}}""")!
+        };
+        records.AddRange(events.Select(entry => new JsonObject { ["event"] = entry.ToJson() }));
+        var live = SessionTimeline.Fold(records[..2]);
+        Assert.AreEqual("compacting", live.Usage.Text("freshness"));
+        live.Apply(records[2]);
+        foreach (var history in new[] { live, SessionTimeline.Fold(records) })
+        {
+            Assert.AreEqual("current", history.Usage.Text("freshness"));
+            Assert.AreEqual(133L, history.Usage.Number("used_tokens"));
+            Assert.AreEqual(128000L, history.Usage.Number("context_window"));
+            Assert.AreEqual("warning", history.Entries.Last().Kind);
+            Assert.HasCount(1, history.Entries.Where(entry => entry.Kind == "context_compacted"));
+        }
+    }
+
+    [TestMethod]
     public void PiFiltersThinkingOptionsByModelAndDoesNotShareTheSelectedLevel()
     {
         var state = ParseObject("""{"model":{"provider":"west","id":"a/b"},"thinkingLevel":"xhigh"}""")!;
