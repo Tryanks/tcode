@@ -10,6 +10,15 @@ public sealed class TimelineNoticeTests
     private static JsonNode Event(string json) => new JsonObject { ["event"] = JsonNode.Parse(json) };
 
     [TestMethod]
+    public void ThreadArrivalNamesTheSourceMachineWithoutInventingAPathChange()
+    {
+        using var fixture = new TimelineFixture(("incoming", [
+            """{"type":"thread_moved","from_machine_name":"Studio"}"""
+        ]));
+        fixture.App.RunUntil(() => fixture.App.FindAllContainingText("Moved in from Studio").Count > 0);
+    }
+
+    [TestMethod]
     public void RecoveryFollowsOnlyTheLastEligibleTurnAndAQueuedIdWinsOverOfferingAgain()
     {
         var log = new ConversationLog();

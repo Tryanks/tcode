@@ -185,15 +185,19 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                     () => sidebarWidth.Value, value => sidebarWidth.Value = Math.Clamp(value, 220, 380)).Grow(), Chat).Grow()).Grow();
     }
 
-    private void Receive(JsonNode envelope)
+    private void Receive(JsonNode envelope, bool restoring = false)
     {
         var type = (string?)envelope["event"]?["type"];
         var topic = (string?)envelope["topic"]?["type"];
         var data = envelope["event"]?["content"];
         if ((string?)Scope?["type"] == "space" && topic is "settings" or "providers" or "hosting" or "index" or "runtime_events") return;
         if (topic == "space_index" && (string?)envelope["topic"]?["content"]?["space_id"] != (string?)Scope?["content"]?["space_id"]) return;
-        if (type == "scope_snapshot" && replica.Scope != null &&
-            (!JsonNode.DeepEquals(replica.Scope, data?["scope"]) || replica.ViewOnly != ((bool?)data?["view_only"] ?? false)))
+        if (type == "scope_snapshot" && replica.SameScope(data) && !restoring)
+        {
+            replica.Accept(envelope);
+            return;
+        }
+        if (type == "scope_snapshot" && replica.Scope != null && !replica.SameScope(data))
         {
             InvalidateArtwork();
             readThrough.Clear();

@@ -112,8 +112,10 @@ public sealed class SharedProjectVisibilityTests
                 Wait(() => Has("thread-saved"));
                 Change("rename", new() { ["id"] = second, ["name"] = "Editors" });
                 Wait(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Description == "Shared in Readers, Editors"));
+                Assert.IsTrue(Has("thread-saved"));
                 ProjectAction("Share to «Readers»");
                 Wait(() => app.FindAllAccessible(SemanticRole.Button).Any(n => n.Description == "Shared in Editors"));
+                Assert.IsTrue(Has("thread-saved"));
                 DevicePreferences.Save(JsonValue.Create("flat"), "sidebar_layout");
                 Wait(() => !Has("project-shared-notes") && Has("thread-pin") && Settled());
                 Change("delete", new() { ["id"] = first });

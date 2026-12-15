@@ -178,7 +178,10 @@ public sealed partial class Workspace
                 }
                 break;
             case "settings_kept": item = Body(L("chat.settings_kept")); break;
-            case "thread_moved": case "session_moved":
+            case "thread_moved":
+                item = Body(L("machines.moved_in.from").Replace("%{machine}", Field(value, "from_machine_name")));
+                break;
+            case "session_moved":
                 item = Body(L("chat.session_moved").Replace("%{from}", Field(value, "from")).Replace("%{to}", Field(value, "to")));
                 break;
             case "record_withheld":

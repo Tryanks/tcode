@@ -75,6 +75,9 @@ internal sealed class Replica
         if ((string?)item?["id"] is { } id) index[id] = item!;
     }
 
+    internal bool SameScope(JsonNode? data) => Scope != null && JsonNode.DeepEquals(Scope, data?["scope"]) &&
+        ViewOnly == ((bool?)data?["view_only"] ?? false);
+
     internal bool Accept(JsonNode envelope)
     {
         var topic = envelope["topic"];
@@ -91,7 +94,7 @@ internal sealed class Replica
         {
             case "scope_snapshot":
                 var scope = data?["scope"];
-                if (!JsonNode.DeepEquals(scope, Scope) || ViewOnly != (bool?)(data?["view_only"] ?? false))
+                if (!SameScope(data))
                 {
                     Projects.Clear();
                     Sessions.Clear();

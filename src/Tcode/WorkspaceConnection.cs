@@ -65,12 +65,11 @@ public sealed partial class Workspace
                     {
                         restore = false;
                         var scope = envelope["event"]?["content"];
-                        if (!JsonNode.DeepEquals(Scope, scope?["scope"]) ||
-                            replica.ViewOnly != ((bool?)scope?["view_only"] ?? false))
+                        if (!replica.SameScope(scope))
                         {
                             subscriptions.Clear();
                         }
-                        Receive(envelope);
+                        Receive(envelope, restoring: true);
                         foreach (var (type, fields) in subscriptions.Watched())
                             _ = Request("subscribe", type, fields, type == "session_events" ? PaneCursor((string?)fields?["session_id"]) : null);
                         MobileDiagnostics.Record("restored-scope");
