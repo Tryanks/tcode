@@ -75,7 +75,8 @@ public sealed partial class Workspace
         var pending = new Signal<bool>(false);
         var error = new Signal<string>("");
         TextEditorNode Input(string key, string hint = "", bool secret = false) => HarnessInput("", hint, L(key), _ => {}, secret);
-        var name = Input("providers.harness.name", endpoint ? "" : L("providers.account.name_hint"));
+        var name = Input("providers.harness.name", endpoint ? "" :
+            L("providers.account.name_hint").Replace("%{provider}", ProviderTitle(kind)));
         var address = Input("providers.third_party.base_url");
         var model = Input("providers.third_party.model");
         var key = Input("providers.third_party.key", L("providers.third_party.key_hint"), true);

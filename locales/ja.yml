@@ -797,7 +797,7 @@ providers:
     key_hint: "API キーを貼り付け"
     custom_help: "このハーネスが接続できる任意のエンドポイントを使用できます。ベース URL、モデル、キーを入力してください。"
   account:
-    name_hint: "Claude 個人用"
+    name_hint: "%{provider} 個人用"
     profile_exists: "同じ名前のアカウントが追加されたところです。もう一度お試しください。"
     create_failed: "アカウントを追加できませんでした。"
     create_failed_reason: "アカウントを追加できませんでした：%{reason}"

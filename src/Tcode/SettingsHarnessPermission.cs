@@ -46,10 +46,10 @@ public sealed partial class Workspace
             {
                 var (name, description) = PermissionText(descriptor, option);
                 string value = Field(option, "value");
-                var labels = Column(Text(name).FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20))
+                var labels = Column(Text(name).Wrap().FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20))
                     .AlignItems(Align.Stretch).MinWidth(0).Gap(2).Grow();
                 if (description.Length > 0)
-                    labels.Add(Text(description).MaxLines(1).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted));
+                    labels.Add(Text(description).Wrap().FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted));
                 var action = Row(labels).Gap(8).AlignItems(description.Length > 0 ? Align.Start : Align.Center)
                     .Padding(8, 4).MinHeight(compact ? 44 : 0).CornerRadius(8).Role(SemanticRole.MenuItem).AccessibleName(name)
                     .Semantics(s => s.Selected(value == selected)).Focusable().Hover(style => style.Background(Design.Hover));
@@ -59,7 +59,7 @@ public sealed partial class Workspace
                 rows.Add(action.Clickable(() => { Close(); ProfilePatch(provider, "set_default_permission", value); }));
             }
             return Column(ScrollView(rows).MaxHeight(Math.Min(360, window.Size.Height - 16))).AlignItems(Align.Stretch)
-                .MinWidth(320).Padding(4, 5).CornerRadius(12).Background(Design.Popover)
+                .Padding(4, 5).CornerRadius(12).Background(Design.Popover)
                 .Border(1, Design.Border).Elevation(Design.OverlayShadow).Clip().Font(Design.Sans)
                 .Role(SemanticRole.Menu).AccessibleName(title);
         }
@@ -87,8 +87,6 @@ public sealed partial class Workspace
         return trigger;
     }
 
-    // GPUI keeps a select menu's natural line widths and snaps its origin inside
-    // the owning window. On a phone the portion past the trailing edge is clipped.
     private sealed class HarnessMenuPlacement : Layout
     {
         private readonly Node anchor;
@@ -105,7 +103,8 @@ public sealed partial class Workspace
             float width = constraints.MaxWidth, height = constraints.MaxHeight;
             children[0].Measure(Constraints.Tight(new Size(width, height)));
             children[0].Place(0, 0);
-            var size = children[1].Measure(new Constraints(320, float.PositiveInfinity, 0, Math.Max(1, height - 16)));
+            float available = Math.Max(1, width - 16);
+            var size = children[1].Measure(new Constraints(Math.Min(320, available), available, 0, Math.Max(1, height - 16)));
             var trigger = anchor.BoundsInWindow;
             children[1].Place(Math.Clamp(trigger.X, 8, Math.Max(8, width - size.Width - 8)),
                 Math.Clamp(trigger.Bottom, 8, Math.Max(8, height - size.Height - 8)));

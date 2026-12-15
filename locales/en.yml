@@ -797,7 +797,7 @@ providers:
     key_hint: "Paste your API key"
     custom_help: "Any endpoint this Harness can reach. Fill in the base URL, model, and key."
   account:
-    name_hint: "Claude Personal"
+    name_hint: "%{provider} Personal"
     profile_exists: "A profile with this name was just added. Try again."
     create_failed: "Could not add the account."
     create_failed_reason: "Could not add the account: %{reason}"

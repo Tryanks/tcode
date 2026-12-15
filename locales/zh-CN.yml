@@ -793,7 +793,7 @@ providers:
     key_hint: "粘贴你的 API Key"
     custom_help: "此 Harness 能连接的任意端点。填写 Base URL、模型和 Key。"
   account:
-    name_hint: "Claude 个人"
+    name_hint: "%{provider} 个人"
     profile_exists: "刚刚已添加同名账号，请重试。"
     create_failed: "无法添加账号。"
     create_failed_reason: "无法添加账号：%{reason}"

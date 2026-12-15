@@ -29,9 +29,8 @@ public sealed partial class Workspace
             var dot = Spacer().Width(8).Height(8).CornerRadius(4);
             line.Add(connected || failed || warning ? dot.Background(connected ? Design.SuccessFill : tone) : dot.Border(1, tone));
         }
-        line.Add(Text(name).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(enabled ? tone : Design.Muted));
-        line.Add(Text("·").FontSize(compact ? 14 : 12).Color(Design.Muted));
-        line.Add(Text(detail).FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Color(Design.Muted));
+        line.Add(Text(Span(name).Color(enabled ? tone : Design.Muted), Span(" · " + detail).Color(Design.Muted))
+            .FontSize(compact ? 14 : 12).LineHeight(compact ? 20 : 16).Wrap().MinWidth(0).Grow());
         var labels = Column(Text(host).FontSize(compact ? 16 : 14).LineHeight(compact ? 24 : 20).MaxLines(1), line)
             .AlignItems(Align.Stretch).Gap(2).Grow().MinWidth(0);
         var body = Row(Design.Icon(mark, 16), labels).AlignItems(Align.Center).Gap(12).Grow().MinWidth(0);

@@ -60,6 +60,14 @@ public sealed class HarnessPagesTests
                 Assert.AreEqual(2, app.Host.OverlayRoots.Length);
                 Assert.IsTrue(bounds.Width > 500 && bounds.X >= 8 && bounds.Right <= 1192,
                     "The localized menu must fit the application's viewport when there is room.");
+                app.Window.Resize(new Size(390, 844), 1);
+                app.RunUntilIdle();
+                var small = app.FindByRole(SemanticRole.Menu, "Default permissions").BoundsInWindow;
+                Assert.IsTrue(small.X >= 8 && small.Right <= 382);
+                Assert.IsTrue(app.FindAll<TextNode>().Any(node => node.Content?.Contains("read-only sandbox") == true &&
+                    node.BoundsInWindow.Right <= small.Right && node.Bounds.Height > 16));
+                app.Window.Resize(new Size(1200, 800), 1);
+                app.RunUntilIdle();
                 app.Press(Key.Escape);
                 app.RunUntil(() => app.Host.OverlayRoots.Length == 1);
                 app.Click(scope.FindByLabel("Default permissions"));
