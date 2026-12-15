@@ -8,4 +8,5 @@
   <Project Path="tests/Traverse/Tcode.Traverse.Tests.csproj" />
   <Project Path="tests/UI/Tcode.Tests.csproj" />
   <Project Path="tools/Package/Tcode.Package.csproj" />
+  <Project Path="tools/Probe/Tcode.Probe.csproj" />
 </Solution>

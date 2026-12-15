@@ -31,6 +31,13 @@ public sealed partial class SessionModule
             _ => "application/octet-stream"
         };
 
+    public static JsonObject EncodeAttachment(string path, byte[] bytes) => new()
+    {
+        ["media_type"] = AttachmentMime(path, bytes),
+        ["data_base64"] = Convert.ToBase64String(bytes),
+        ["source_path"] = path
+    };
+
     private Task<JsonArray> ReadAttachments(HostPeer peer, JsonNode? paths, CancellationToken cancel)
     {
         if (paths is not JsonArray { Count: > 0 } supplied) return Task.FromResult(new JsonArray());
@@ -46,12 +53,7 @@ public sealed partial class SessionModule
                 {
                     var allowed = scope.Read(path);
                     var bytes = await File.ReadAllBytesAsync(allowed, cancel);
-                    result.Add(new JsonObject
-                    {
-                        ["media_type"] = AttachmentMime(path, bytes),
-                        ["data_base64"] = Convert.ToBase64String(bytes),
-                        ["source_path"] = path
-                    });
+                    result.Add(EncodeAttachment(path, bytes));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
                 {
