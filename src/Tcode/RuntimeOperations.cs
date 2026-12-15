@@ -42,6 +42,7 @@ public sealed partial class Workspace
                     detail = failure ?? "";
                     Finish(message, failure == null ? InfoBarSeverity.Success : InfoBarSeverity.Error);
                 }
+                else if ((bool?)run["stopping"] == true) Start(message);
                 else Start(message, "providers.cancel_update", () => Command("cancel_provider_update"));
                 return;
             case "git_started": Start(text.Git(Field(fields, "action"), false)); return;

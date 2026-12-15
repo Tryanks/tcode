@@ -4,7 +4,7 @@ using static Tcode.Host.Providers.ProviderJson;
 namespace Tcode.Host.Providers;
 
 internal sealed record Installation(string Manager, HarnessCommand? Update = null,
-    Func<CancellationToken, Task<string?>>? Latest = null, bool Terminal = false)
+    Func<CancellationToken, Task<string?>>? Latest = null, bool Terminal = false, HarnessCommand? Prepare = null)
 {
     private static readonly string[] DisplayVariables =
     [

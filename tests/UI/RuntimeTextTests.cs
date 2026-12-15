@@ -66,6 +66,10 @@ public sealed class RuntimeTextTests
         var run = new JsonObject { ["current"] = "claude_code", ["total"] = 3, ["completed"] = 2 };
         Assert.AreEqual("Updating Claude Code… 2/3", text.Update("provider_update_progress", run, out var failure));
         Assert.IsNull(failure);
+        run["stopping"] = true;
+        Assert.AreEqual("Finishing the Claude Code installation before stopping",
+            text.Update("provider_update_progress", run, out failure));
+        Assert.AreEqual("Stopped the update queue after 2 of 3", text.Update("provider_update_cancelled", run, out failure));
         run["completed"] = 3;
         run["failed"] = new JsonArray("open_code", "codex");
         Assert.AreEqual("1 updated, 2 failed: OpenCode, Codex", text.Update("provider_update_finished", run, out failure));

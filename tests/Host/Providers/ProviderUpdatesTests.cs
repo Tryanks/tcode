@@ -8,6 +8,93 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class ProviderUpdatesTests
 {
     [TestMethod]
+    public async Task StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking()
+    {
+        var root = Directory.CreateTempSubdirectory("tcode-updates-");
+        var prefix = root.FullName;
+        string FileAt(string name) => Path.Join(prefix, name);
+        string InstallRunner(string folder, string name)
+        {
+            Directory.CreateDirectory(folder);
+            const string fixture = "Tcode.HarnessFixture";
+            var extension = OperatingSystem.IsWindows() ? ".exe" : "";
+            var executable = Path.Join(folder, name + extension);
+            File.Copy(Path.Join(AppContext.BaseDirectory, fixture + extension), executable);
+            foreach (var suffix in new[] { ".dll", ".runtimeconfig.json", ".deps.json" })
+                File.Copy(Path.Join(AppContext.BaseDirectory, fixture + suffix), Path.Join(folder, fixture + suffix));
+            return executable;
+        }
+        try
+        {
+            var modules = Path.Join(prefix, OperatingSystem.IsWindows() ? "" : "lib", "node_modules");
+            var package = Path.Join(modules, "@openai", "codex");
+            var executable = InstallRunner(package, "codex");
+            File.WriteAllText(Path.Join(package, "package.json"), new JsonObject
+            {
+                ["name"] = "@openai/codex", ["bin"] = Path.GetFileName(executable)
+            }.ToJsonString());
+            var tools = Path.Join(prefix, "tools");
+            InstallRunner(tools, "npm");
+            await using var host = new HostRuntime(FileAt("data"));
+            var providers = host.Settings.Ensure("providers");
+            foreach (string kind in ProviderCapabilities.Native)
+                providers[ProviderCapabilities.Key(kind)] = new JsonObject { ["binary_path"] = FileAt("absent") };
+            providers["codex"] = new JsonObject
+            {
+                ["binary_path"] = executable,
+                ["shared_env"] = new JsonArray(new JsonObject { ["name"] = "PATH", ["value"] = tools },
+                    new JsonObject { ["name"] = "TCODE_FIXTURE_PREFIX", ["value"] = prefix })
+            };
+            host.Register(new ProviderModule());
+            await host.StartAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var token = timeout.Token;
+            Task Command(string type) => host.InvokeAsync(HostPeer.Local, "command", type,
+                new JsonObject { ["providers"] = new JsonArray("codex", "pi") }, token);
+            async Task<JsonObject> State() =>
+                (await host.InvokeAsync(new("second", DeviceId: "tablet"), "subscribe", "providers", new(), token)).Object("content")!;
+            async Task<JsonObject> Ready()
+            {
+                while (true)
+                {
+                    var snapshot = await State();
+                    if (snapshot["update_run"] is null && snapshot.Object("provider_versions").Object("codex") is { } row &&
+                        !row.Flag("checking")) return row;
+                    await Task.Delay(15, token);
+                }
+            }
+
+            try
+            {
+                await Command("check_provider_versions");
+                Assert.IsTrue((await Ready()).Flag("update_available"));
+                await Command("update_providers");
+                while (!File.Exists(FileAt("downloading"))) await Task.Delay(15, token);
+                await Command("cancel_provider_update");
+                Assert.AreEqual("1.2.0", (await Ready()).Text("installed"));
+                Assert.IsFalse(File.Exists(FileAt("installing")));
+                File.WriteAllText(FileAt("reject"), "");
+                await Command("update_providers");
+                StringAssert.Contains((await Ready()).Text("update_error"), "Cannot download the package.");
+                File.Delete(FileAt("reject"));
+                File.WriteAllText(FileAt("downloaded"), "");
+                await Command("update_providers");
+                while (!File.Exists(FileAt("installing"))) await Task.Delay(15, token);
+                await Command("cancel_provider_update");
+                await Command("update_providers");
+                Assert.IsTrue((await State()).Object("update_run").Flag("stopping"));
+                File.WriteAllText(FileAt("proceed"), "");
+                var installed = await Ready();
+                Assert.AreEqual("1.3.0", installed.Text("installed"));
+                Assert.IsNull(installed["update_error"]);
+                Assert.IsFalse(installed.Flag("update_available"));
+            }
+            finally { File.WriteAllText(FileAt("proceed"), ""); }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
     public async Task CancellingAnUpdateBeforeLaunchLeavesNoInstallerOrStaleProgress()
     {
         var root = Path.Combine(AppContext.BaseDirectory, "provider-tests", Guid.NewGuid().ToString("N"));

@@ -77,7 +77,8 @@ internal sealed partial class InstallProbe
                     update = At(query.Program, "global", "add", "--global-folder", global, "--prefix", prefix, "--", target);
                     break;
             }
-            return new(manager, update, PackageQuery(query, manager == "yarn"));
+            var prepare = manager == "npm" ? At(query.Program, "cache", "add", "--prefix", bin, "--", target) : null;
+            return new(manager, update, PackageQuery(query, manager == "yarn"), Prepare: prepare);
         }
         if (await OutputAsync("bun", "pm", "bin", "--global") is not { } bun ||
             !Same(Path.Combine(bun, harness.Program!), actual)) return null;

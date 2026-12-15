@@ -129,6 +129,10 @@ internal sealed class RuntimeText(Locale locale)
     {
         var provider = Workspace.ProviderTitle(Field(run, "current"));
         failure = null;
+        if (kind == "provider_update_progress" && (bool?)run["stopping"] == true)
+            return Format("providers.update_finishing", run, ("provider", provider));
+        if (kind == "provider_update_cancelled" && (bool?)run["stopping"] == true)
+            return Format("providers.update_queue_stopped", run);
         if (kind != "provider_update_finished")
             return Format(kind == "provider_update_cancelled" ? "providers.update_stopped" : "providers.update_progress",
                 run, ("provider", provider));

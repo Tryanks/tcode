@@ -2,6 +2,11 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+if (Environment.GetEnvironmentVariable("TCODE_FIXTURE_PREFIX") is { Length: > 0 } prefix)
+{
+    Environment.ExitCode = await PackageUpdate.RunAsync(prefix, args);
+    return;
+}
 if (Environment.GetEnvironmentVariable("TCODE_FIXTURE_CLAUDE") == "yes" &&
     Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } accountHome)
 {

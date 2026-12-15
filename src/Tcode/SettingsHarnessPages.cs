@@ -56,7 +56,7 @@ public sealed partial class Workspace
                     profile => Navigate(HarnessPage.Profile, profile), Back),
                 HarnessPage.Overview when kind == "acp" => HarnessLive(() => [Settings?["acp_agents"]?[id]],
                     () => AcpHarnessOverview(id, harness, close)),
-                _ => HarnessLive(() => [Profile(id), Settings?["profiles"], Providers?["provider_versions"]?[kind]?["update_available"],
+                _ => HarnessLive(() => [Profile(id), Settings?["profiles"],
                     JsonValue.Create(HarnessMissing(Providers?["provider_snapshots"]?[id]))],
                     () => HarnessOverview(kind, id, Profile(id), harness, profile => Navigate(HarnessPage.Profile, profile),
                         endpoint => Navigate(endpoint ? HarnessPage.AddEndpoint : HarnessPage.AddAccount), close))
@@ -208,18 +208,30 @@ public sealed partial class Workspace
         HarnessRow(title, hint, HarnessInput((string?)settings?[field] ?? "", placeholder, title,
             text => ProfilePatch(id, patch, OptionalValue(text))));
 
+    private IEnumerable<Node> HarnessUpdates(string kind)
+    {
+        if (Providers?["provider_versions"]?[kind] is not { } version) yield break;
+        var diagnostic = (string?)version["update_error"] ?? (string?)version["latest_error"];
+        if (!string.IsNullOrWhiteSpace(diagnostic))
+            yield return Text(diagnostic).Wrap().FontSize(12).Color(Design.Negative);
+        if ((bool?)version["update_available"] != true || (string?)version["update_command"] is not { } command)
+            yield break;
+        if ((bool?)version["update_requires_terminal"] == true)
+            yield return TextField(command).ReadOnly(true).AccessibleName(L("providers.update_now"));
+        else if (Providers?["update_run"] == null)
+            yield return HarnessButton(L("providers.update_now") + " " + version["latest"], () =>
+                Command("update_providers", new() { ["providers"] = ToStringArray([kind]) }), "download", outlined: true);
+    }
+
     private Node HarnessOverview(string kind, string id, JsonNode? profile, JsonNode harness, Action<string> select, Action<bool> add, Action close)
     {
         var snapshot = Providers?["provider_snapshots"]?[id];
         var sections = Column().AlignItems(Align.Stretch).Gap(24);
-        if (Providers?["provider_versions"]?[kind] is { } version && (bool?)version["update_available"] == true)
+        sections.Add(HarnessLive(() => [Providers?["provider_versions"]?[kind], Providers?["update_run"]], () =>
         {
-            if ((bool?)version["update_requires_terminal"] != true)
-                sections.Add(HarnessButton(L("providers.update_now") + " " + version["latest"], () =>
-                    Command("update_providers", new() { ["providers"] = ToStringArray([kind]) }), "download", outlined: true));
-            else if ((string?)version["update_command"] is {} manual)
-                sections.Add(TextField(manual).ReadOnly(true).AccessibleName(L("providers.update_now")));
-        }
+            var rows = HarnessUpdates(kind).ToArray();
+            return Column(rows).AlignItems(Align.Stretch).Gap(8).Visible(rows.Length > 0);
+        }));
         if (HarnessMissing(snapshot) &&
             (string?)harness["binary_name"] is { } binary)
         {

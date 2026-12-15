@@ -15,6 +15,7 @@ public sealed partial class ProviderModule
         internal long Id => id;
         internal string[] Requested => requested;
         internal CancellationTokenSource Stop { get; } = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        internal bool Applying { get; set; }
         internal JsonObject State { get; } = new()
         {
             ["total"] = requested.Length, ["completed"] = 0, ["current"] = requested[0], ["failed"] = new JsonArray()
@@ -49,15 +50,19 @@ public sealed partial class ProviderModule
         });
         host.Command("cancel_provider_update", call =>
         {
-            if (updateRun is not null)
+            if (updateRun is { } run && !run.Stop.IsCancellationRequested)
             {
-                updateRun.Stop.Cancel();
-                if (versions.Object(updateRun.State.Text("current") ?? "") is { } row) row["updating"] = false;
-                var cancelled = updateRun;
-                updateRun = null;
-                UpdateEvent("cancelled", cancelled);
-                CheckProfiles();
-                CheckVersions();
+                run.Stop.Cancel();
+                if (run.Applying)
+                {
+                    run.State["stopping"] = true;
+                    UpdateEvent("progress", run);
+                }
+                else
+                {
+                    if (versions.Object(run.State.Text("current") ?? "") is { } row) row["updating"] = false;
+                    CompleteUpdate(run, "cancelled");
+                }
             }
             return Wire.Unit();
         });
@@ -128,6 +133,9 @@ public sealed partial class ProviderModule
         checkingVersions.Remove(kind);
         if (!profiles.Current(profile) || stopping || host.Stopping.IsCancellationRequested) return null;
         var row = Installation.Assess(installed, latest, error, plan);
+        if (versions.Object(kind) is { } previous && previous.Text("installed") == row.Text("installed") &&
+            previous.Text("update_error") is { } diagnostic)
+            row["update_error"] = diagnostic;
         versions[kind] = row;
         Publish();
         if (!row.Flag("update_available") || row.Text("latest") is not { } release || announced.GetValueOrDefault(kind) == release)
@@ -150,6 +158,7 @@ public sealed partial class ProviderModule
                 if (checkingVersions.Remove(kind, out var current)) current.Cancel();
                 row["checking"] = false;
                 row["updating"] = true;
+                row.Remove("update_error");
                 run.State["current"] = kind;
                 UpdateEvent("progress", run);
                 var profile = profiles.Resolve(ProviderCapabilities.Builtin(kind));
@@ -163,15 +172,21 @@ public sealed partial class ProviderModule
                     var plan = await InstallProbe.DetectAsync(command, profile.Harness, http, token);
                     if (plan is not { Update: { } update, Terminal: false } || prior != plan.Display(false) || !profiles.Current(profile))
                         throw new InvalidOperationException("The installation changed. Check for updates again.");
-                    (await update.RunAsync(token, 900)).RequireSuccess();
+                    if (plan.Prepare is { } prepare) (await prepare.RunAsync(token, 900)).RequireSuccess();
+                    token.ThrowIfCancellationRequested();
+                    if (!profiles.Current(profile))
+                        throw new InvalidOperationException("The installation changed. Check for updates again.");
+                    run.Applying = true;
+                    (await update.RunAsync(host.Stopping, 900)).RequireSuccess();
                     success = true;
                 }
                 catch (Exception e)
                 {
-                    if (token.IsCancellationRequested) return;
-                    row["latest_error"] = command?.Redact(e.Message) ?? e.Message;
+                    if (host.Stopping.IsCancellationRequested || updateRun != run) return;
+                    row["update_error"] = command?.Redact(e.Message) ?? e.Message;
                 }
-                if (updateRun != run || token.IsCancellationRequested) return;
+                finally { run.Applying = false; }
+                if (updateRun != run || host.Stopping.IsCancellationRequested) return;
                 row["updating"] = false;
                 if (success)
                 {
@@ -180,19 +195,29 @@ public sealed partial class ProviderModule
                 }
                 else run.State["failed"]!.AsArray().Add(kind);
                 run.State["completed"] = run.State.Number("completed") + 1;
+                if (token.IsCancellationRequested)
+                {
+                    CompleteUpdate(run, run.State.Number("completed") == run.Requested.Length ? "finished" : "cancelled");
+                    return;
+                }
             }
             if (updateRun != run || token.IsCancellationRequested) return;
-            updateRun = null;
             run.State["current"] = null;
-            UpdateEvent("finished", run);
-            CheckProfiles();
-            CheckVersions();
+            CompleteUpdate(run, "finished");
         }
         finally
         {
             if (updateRun == run) updateRun = null;
             run.Stop.Dispose();
         }
+    }
+
+    private void CompleteUpdate(UpdateRun run, string action)
+    {
+        updateRun = null;
+        UpdateEvent(action, run);
+        CheckProfiles();
+        CheckVersions();
     }
 
     private void UpdateEvent(string action, UpdateRun run)

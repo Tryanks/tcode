@@ -759,6 +759,8 @@ providers:
   update_progress: "Updating %{provider}… %{completed}/%{total}"
   cancel_update: "Cancel"
   update_stopped: "Stopped updating %{provider}"
+  update_finishing: "Finishing the %{provider} installation before stopping"
+  update_queue_stopped: "Stopped the update queue after %{completed} of %{total}"
   updated_count: "Harnesses updated: %{count}"
   update_result: "%{updated} updated, %{failed} failed: %{providers}"
   update_failures: "Could not update %{providers}. Check the installation and update command, or update manually."

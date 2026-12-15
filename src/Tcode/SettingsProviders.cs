@@ -42,8 +42,8 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).Gap(8).Padding(0, 0, 0, 7),
         DataSettings(() => Providers?["update_run"] is { } run ? new Node[]
         {
-            Text($"{run["current"]}   {run["completed"]} / {run["total"]}"),
-            Button(L("settings.cancel"), () => Command("cancel_provider_update"))
+            Text(new RuntimeText(locale).Update("provider_update_progress", run.AsObject(), out _)).Wrap(),
+            Button(L("settings.cancel"), () => Command("cancel_provider_update")).Enabled(!ToolBool(run, "stopping"))
         } : []),
         ApplicationUpdates(),
         SettingsCard(ProviderList()),

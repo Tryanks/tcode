@@ -759,6 +759,8 @@ providers:
   update_progress: "%{provider} を更新中… %{completed}/%{total}"
   cancel_update: "キャンセル"
   update_stopped: "%{provider} の更新を中止しました"
+  update_finishing: "%{provider} のインストールが終わり次第、更新を停止します"
+  update_queue_stopped: "%{total} 件中 %{completed} 件を処理して更新を停止しました"
   updated_count: "更新したハーネス：%{count} 個"
   update_result: "%{updated} 個を更新、%{failed} 個が失敗：%{providers}"
   update_failures: "%{providers} を更新できませんでした。インストールと更新コマンドを確認するか、手動で更新してください。"
