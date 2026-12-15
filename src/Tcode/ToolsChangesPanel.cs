@@ -13,7 +13,6 @@ public sealed partial class Workspace
     private readonly Dictionary<string, DiffDocument.Reveal> expandedGaps = new(StringComparer.Ordinal);
     private string scopePick = "";
     private bool requestedDiff;
-    [State] private partial bool ShowInvisibles { get; set; }
 
     private void ResetDiffSurface()
     {
@@ -154,7 +153,7 @@ public sealed partial class Workspace
             hideWhitespace: IgnoreWhitespace, readPreview: turn != null);
         if (rows.Count > 0)
         {
-            var list = List(() => rows, row => row.Key, row => PaintDiffRow(row, turn)).Gap(0).Grow().TestId("diff-file-list");
+            var list = PatchList(rows, turn).Grow().TestId("diff-file-list");
             content.Add(list);
             content.Add(DiffSelectionBar(rows, turn));
             if (pendingDiffFile is { } target && rows.FindIndex(row =>
@@ -256,7 +255,55 @@ public sealed partial class Workspace
     private static string FilePatch(JsonNode file) => (string?)file["diff"]
         ?? (ToolString(file["patch"], "type") == "hunks" ? ToolString(file["patch"], "content") : "");
 
-    private Node PaintDiffRow(PatchRow row, TurnPatch? turn, JsonNode? pullRequest = null)
+    private ListNode PatchList(List<PatchRow> rows, TurnPatch? turn, JsonNode? pullRequest = null,
+        Func<PatchRow, Node?>? customRow = null)
+    {
+        bool wrap = WrapDiff;
+        bool invisibles = ShowInvisibles;
+        float width = 0;
+        bool pending = false;
+        ListNode? list = null;
+        void Widen(float extent)
+        {
+            if (extent <= width) return;
+            width = extent;
+            if (pending) return;
+            pending = true;
+            window.Post(() =>
+            {
+                pending = false;
+                if (list is { IsMounted: true }) list.ContentCrossExtent = width;
+            });
+        }
+        list = List(() => rows, row => row.Key, row => customRow?.Invoke(row) ??
+            PaintDiffRow(row, turn, pullRequest, wrap, invisibles, Widen)).Gap(0);
+        if (!wrap) list.ContentCrossExtent = 0;
+        return list;
+    }
+
+    private sealed class UnwrappedDiffCell : Node
+    {
+        private readonly Action<float> widen;
+        private readonly bool split;
+
+        internal UnwrappedDiffCell(Node cell, bool split, Action<float> widen)
+        {
+            this.widen = widen;
+            this.split = split;
+            AddChild(cell);
+        }
+
+        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        {
+            var size = base.MeasureContent(pass, new Constraints(constraints.MinWidth, float.PositiveInfinity,
+                constraints.MinHeight, constraints.MaxHeight), padding);
+            if (size.Width > constraints.MaxWidth) widen(size.Width * (split ? 2 : 1));
+            return constraints.Constrain(size);
+        }
+    }
+
+    private Node PaintDiffRow(PatchRow row, TurnPatch? turn, JsonNode? pullRequest, bool wrap, bool invisibles,
+        Action<float> widen)
     {
         if (row.Type == "file")
         {
@@ -321,7 +368,7 @@ public sealed partial class Workspace
             if (old != false) Number(line.Old, true);
             if (old != true) Number(line.New, false);
             var syntax = diffColors.GetValue(row.File, key => new FileColors(key));
-            cell.Add(syntax.Line(row.FileName, line, old == true || line.New == null, WrapDiff, ShowInvisibles, Unmounted));
+            cell.Add(syntax.Line(row.FileName, line, old == true || line.New == null, wrap, invisibles, Unmounted));
             if (!ViewOnly && pullRequest != null)
             {
                 bool baseLine = line.Old != null && (line.New == null || old == true);
@@ -331,7 +378,7 @@ public sealed partial class Workspace
             }
             else if (pullRequest == null)
                 cell.ContextMenu(DiffLineMenu(row.Document!, line, turn, old == true || line.New == null));
-            return cell;
+            return wrap ? cell : new UnwrappedDiffCell(cell, old.HasValue, widen).Grow();
         }
     }
 }

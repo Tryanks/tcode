@@ -198,6 +198,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             InvalidateArtwork();
             readThrough.Clear();
             localProjectFolds.Clear();
+            threadDiffOptions.Clear();
             MessageHits = null;
             ProjectFilter = Search = Error = "";
             ClearRuntimeCards();
@@ -231,6 +232,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 break;
             case "settings_snapshot":
             case "settings_replaced":
+                defaultDiffWrap.Value = ToolBool(Settings, "word_wrap_diffs");
                 ProjectSectionsRevision++;
                 AdoptDevicePreferences();
                 break;
@@ -239,8 +241,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 OpenRequestedThread();
                 ChooseInitialThread();
                 goto case "index_upsert_session";
+            case "index_remove_session":
+                if ((string?)data?["session_id"] is { } removed) threadDiffOptions.Remove(removed);
+                goto case "index_upsert_session";
             case "index_upsert_session": case "index_upsert_project":
-            case "index_remove_session": case "index_remove_project":
+            case "index_remove_project":
             case "index_summary_replaced": case "index_activities_changed":
                 IndexRevision++;
                 break;

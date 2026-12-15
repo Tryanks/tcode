@@ -22,7 +22,6 @@ public sealed partial class Workspace
     private Node PrFileList(JsonNode key)
     {
         bool compact = Design.Compact;
-        bool wide = !compact && window.Size.Width >= 720 && PrFileColumn;
         var rows = MakeDiffRows(prFiles, null, collapsedPrFiles, PrIgnoreWhitespace);
         var starts = rows.Select((row, index) => (row, index)).Where(r => r.row.Type == "file")
             .ToDictionary(r => r.row.FileName, r => r.index, StringComparer.Ordinal);
@@ -55,22 +54,20 @@ public sealed partial class Workspace
             return entry.CornerRadius(8).Clickable(() => { if (inList) Jump(path); else Fold(path); }).AccessibleName(path);
         }
 
-        patch = List(() => rows, r => r.Key, row =>
+        patch = PatchList(rows, null, key, row =>
         {
             if (row.Type == "file") return Entry(row.File, false);
             if (row.Type == "no_text" && ToolString(row.File["patch"], "type") is "binary" or "oversized")
                 return Text(L(ToolString(row.File["patch"], "type") == "binary" ? "diff.binary" : "diff.truncated")).Color(Design.Muted);
-            return PaintDiffRow(row, null, key);
-        }).Gap(0);
+            return null;
+        }).TestId("pr-patch");
         int count = prFiles.Count;
         string label = L(prFilesCursor != null ? "pull_requests.files.count_more" : count == 1 ? "pull_requests.files.count_one"
             : "pull_requests.files.count").Replace("%{count}", count.ToString());
         var bar = Row().AlignItems(Align.Center).Padding(8, 0).Gap(4).Height(compact ? 44 : 40);
-        if (!wide)
-        {
-            var jump = prFiles.Select(f => { string path = ToolString(f, "path"); return MenuFlyoutItem(path, () => Jump(path)); }).ToArray();
-            bar.Add(Row(Text(label).FontSize(13), Design.Icon("chevron-down", 12)).Gap(4).MenuFlyout(jump).AccessibleName(label));
-        }
+        var jump = prFiles.Select(f => { string path = ToolString(f, "path"); return MenuFlyoutItem(path, () => Jump(path)); }).ToArray();
+        var chooser = Row(Text(label).FontSize(13), Design.Icon("chevron-down", 12)).Gap(4).MenuFlyout(jump).AccessibleName(label);
+        bar.Add(chooser);
         bar.Add(Text(L("pull_requests.files.viewed_count").Replace("%{viewed}", prViewed.Count.ToString())
             .Replace("%{total}", count.ToString())).FontSize(compact ? 14 : 12).Color(Design.Muted));
         if (!ViewOnly && prActionState != null && ToolItems(prConversation?["permissions"]?["verdicts"]).Any())
@@ -104,21 +101,52 @@ public sealed partial class Workspace
                 if (!folded) foreach (var f in prFiles) collapsedPrFiles.Add(ToolString(f, "path"));
                 PullRequestVersion++;
             }, 14));
-        if (!compact && window.Size.Width >= 720)
-            bar.Add(Design.IconButton("panel-left", L(wide ? "pull_requests.files.hide_list" : "pull_requests.files.show_list"), () => PrFileColumn = !PrFileColumn, 14));
+        Node? toggle = null;
+        if (!compact)
+        {
+            toggle = Design.IconButton("panel-left", L(PrFileColumn ? "pull_requests.files.hide_list" : "pull_requests.files.show_list"),
+                () => PrFileColumn = !PrFileColumn, 14);
+            bar.Add(toggle);
+        }
 
-        var content = Row().AlignItems(Align.Stretch).Grow().MinHeight(0);
-        if (wide)
+        Node? navigation = null;
+        if (!compact && PrFileColumn)
         {
             var search = TextField(() => PrFileFilter, value => PrFileFilter = value).Placeholder(L("pull_requests.files.filter"))
                 .AccessibleName(L("pull_requests.files.filter")).Height(32);
             var paths = List(() => prFiles.Where(f => ToolString(f, "path").Contains(PrFileFilter, StringComparison.OrdinalIgnoreCase)).ToArray(),
                 f => ToolString(f, "path"), f => Entry(f, true));
-            content.Add(Column(Text(label).FontSize(12).Color(Design.Muted).Padding(8, 4), search, paths.Grow())
-                .Padding(4, 0).Gap(4).AlignItems(Align.Stretch).Width(279));
-            content.Add(Spacer().Width(1).Background(Design.Border));
+            navigation = Row(Column(Text(label).FontSize(12).Color(Design.Muted).Padding(8, 4), search, paths.Grow())
+                .Padding(4, 0).Gap(4).AlignItems(Align.Stretch).Width(279), Spacer().Width(1).Background(Design.Border))
+                .AlignItems(Align.Stretch).Width(280);
         }
-        content.Add(patch.Grow().MinWidth(0));
-        return Column(bar, content).AlignItems(Align.Stretch).MinHeight(0).Grow();
+        return new ReviewFilesLayout(bar, patch, navigation, chooser, toggle, compact ? 44 : 40).MinHeight(0).Grow();
+    }
+
+    internal sealed class ReviewFilesLayout : Node
+    {
+        private readonly Node chooser;
+        private readonly Node? navigation, toggle;
+
+        internal ReviewFilesLayout(Node bar, Node patch, Node? navigation, Node chooser, Node? toggle, int height)
+        {
+            this.chooser = chooser;
+            this.navigation = navigation;
+            this.toggle = toggle;
+            var content = Row().AlignItems(Align.Stretch).Grow().MinHeight(0);
+            if (navigation != null) content.Add(navigation);
+            content.Add(patch.Grow().MinWidth(0));
+            AddChild(Column(ScrollView(bar, ScrollAxes.Horizontal).Height(height), content)
+                .AlignItems(Align.Stretch).MinHeight(0).Grow());
+        }
+
+        protected override Size MeasureContent(LayoutPass pass, in Constraints constraints, in Edges padding)
+        {
+            bool wide = constraints.MaxWidth >= 720;
+            if (toggle != null) toggle.IsVisible = wide;
+            if (navigation != null) navigation.IsVisible = wide;
+            chooser.IsVisible = !wide || navigation == null;
+            return base.MeasureContent(pass, constraints, padding);
+        }
     }
 }

@@ -202,6 +202,41 @@ internal sealed class UnifiedDiff
 
 public sealed partial class Workspace
 {
-    [State] private partial bool SplitDiff { get; set; }
-    [State] private partial bool WrapDiff { get; set; }
+    private sealed class DiffOptions
+    {
+        public readonly Signal<bool> Split = new(false);
+        public readonly Signal<bool?> Wrap = new(null);
+        public readonly Signal<bool> Invisibles = new(false);
+    }
+
+    private readonly Dictionary<string, DiffOptions> threadDiffOptions = new(StringComparer.Ordinal);
+    private readonly Signal<bool> defaultDiffWrap = new(false);
+
+    private DiffOptions CurrentDiffOptions
+    {
+        get
+        {
+            var options = (paneOwner ?? this).threadDiffOptions;
+            if (!options.TryGetValue(SessionId, out var current)) options[SessionId] = current = new();
+            return current;
+        }
+    }
+
+    private bool SplitDiff
+    {
+        get => CurrentDiffOptions.Split.Value;
+        set => CurrentDiffOptions.Split.Value = value;
+    }
+
+    private bool WrapDiff
+    {
+        get => CurrentDiffOptions.Wrap.Value ?? (paneOwner ?? this).defaultDiffWrap.Value;
+        set => CurrentDiffOptions.Wrap.Value = value;
+    }
+
+    private bool ShowInvisibles
+    {
+        get => CurrentDiffOptions.Invisibles.Value;
+        set => CurrentDiffOptions.Invisibles.Value = value;
+    }
 }

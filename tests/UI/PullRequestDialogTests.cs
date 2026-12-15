@@ -1,5 +1,6 @@
 using Fuju;
 using Fuju.Testing;
+using static Fuju.UI;
 
 namespace Tcode.Tests;
 
@@ -7,6 +8,37 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class PullRequestDialogTests
 {
+    [TestMethod]
+    public void FileNavigationUsesPaneWidthAndKeepsThePatchMounted()
+    {
+        Node chooser = null!, toggle = null!, paths = null!, patch = null!;
+        using var app = UITest.Mount(() =>
+        {
+            chooser = Text("1 file");
+            toggle = Text("Hide list");
+            paths = Column(Text("Search.cs")).Width(280);
+            patch = Column(Text("return title.Contains(query);"));
+            var tools = Row(chooser, Spacer().Grow(), toggle).Height(40);
+            var files = new Workspace.ReviewFilesLayout(tools, patch, paths, chooser, toggle, 40);
+            return Row(Spacer().Width(640), files.Grow()).AlignItems(Align.Stretch);
+        }, new Size(1200, 800));
+
+        void Check(float window, bool wide)
+        {
+            app.Window.Resize(new Size(window, 800), 1);
+            app.RunUntilIdle();
+            Assert.AreEqual(wide, paths.IsVisible);
+            Assert.AreEqual(wide, toggle.IsVisible);
+            Assert.AreNotEqual(wide, chooser.IsVisible);
+            Assert.AreEqual(window - 640 - (wide ? 280 : 0), patch.Bounds.Width, 1);
+            Assert.IsTrue(patch.IsMounted);
+        }
+        Check(1200, false);
+        Check(1360, true);
+        Check(960, false);
+        Check(1560, true);
+    }
+
     [TestMethod]
     public void LinkingAReferenceShowsHostValidationInsideTheEditor()
     {

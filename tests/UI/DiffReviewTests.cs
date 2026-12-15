@@ -28,6 +28,54 @@ public sealed class DiffReviewTests
     }
 
     [TestMethod]
+    public void SoftWrapFollowsSettingsUntilOverriddenForOneThread()
+    {
+        var text = string.Concat(Enumerable.Repeat("new value ", 32));
+        var changes = new JsonObject
+        {
+            ["type"] = "turn_changes_updated", ["turn_id"] = "turn", ["completeness"] = "complete",
+            ["changes"] = new JsonArray(new JsonObject
+            {
+                ["path"] = FileName, ["kind"] = "modify", ["diff"] = $"@@ -1 +1 @@\n-old\n+{text}\n"
+            })
+        };
+        string[] events = [
+            """{"type":"turn_started","turn_id":"turn"}""", changes.ToJsonString(),
+            """{"type":"turn_completed","turn_id":"turn","status":"completed"}"""
+        ];
+        using var fixture = new TimelineFixture((_, settings) => settings["word_wrap_diffs"] = true,
+            ("first", events), ("second", events));
+        var app = fixture.App;
+        var shell = fixture.Shell;
+        ListNode Patch() => (ListNode)app.FindByTestId("diff-file-list");
+        void Open(string thread)
+        {
+            shell.RequestThread(thread, null);
+            app.RunUntil(() => app.FindAll<TextNode>().Any(node => node.TestIdentifier == "header-thread-title" &&
+                node.Content == "Thread • " + thread));
+            shell.OpenTool("diff");
+            app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "diff-line-new-1-" + FileName) != null);
+            app.RunUntilIdle();
+        }
+        Open("first");
+        var wrapped = app.FindByTestId("diff-line-new-1-" + FileName).Parent!.Bounds.Height;
+        Assert.IsTrue(wrapped > 40, $"Expected wrapped code, got {wrapped}px.");
+        Assert.AreEqual(0f, Patch().MaxScrollOffset.X);
+        app.Click(app.FindByLabel("Toggle soft wrap"));
+        app.RunUntil(() => Patch().MaxScrollOffset.X > 100);
+        Patch().ScrollTo(200, 0);
+        app.RunUntil(() => Patch().ScrollOffset.X >= 199);
+        app.Click(app.FindByLabel("Switch to split view"));
+        app.RunUntil(() => Patch().MaxScrollOffset.X > 200);
+        Open("second");
+        Assert.AreEqual(0f, Patch().MaxScrollOffset.X);
+        Assert.IsNotNull(app.FindByLabel("Switch to split view"));
+        Open("first");
+        app.RunUntil(() => Patch().MaxScrollOffset.X > 200);
+        Assert.IsNotNull(app.FindByLabel("Switch to unified view"));
+    }
+
+    [TestMethod]
     public void SelectRemovedLinesCopyRawTextAndKeepTheOriginalCommentWhileBrowsing()
     {
         using var fixture = Fixture();
