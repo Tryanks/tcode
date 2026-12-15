@@ -11,6 +11,7 @@ internal sealed class Replica
     internal JsonNode? Providers { get; private set; }
     internal JsonNode? Hosting { get; private set; }
     internal string? HostingUnavailable { get; private set; }
+    internal int? HostingFailedPort { get; private set; }
     internal JsonNode? BrowserAccess { get; private set; }
     internal DateTimeOffset HostingReceivedAt { get; private set; }
     internal JsonNode? Scope { get; private set; }
@@ -97,6 +98,7 @@ internal sealed class Replica
                     Select("");
                     Settings = Hosting = Providers = Activity = BrowserAccess = SettledCounts = summary = null;
                     HostingUnavailable = null;
+                    HostingFailedPort = null;
                 }
                 Scope = scope;
                 HostHome = (string?)scope?["type"] == "full" ? (string?)data?["home"] : null;
@@ -137,6 +139,7 @@ internal sealed class Replica
             case "settings_replaced": Settings = data; break;
             case "hosting_replaced":
                 HostingUnavailable = (string?)data?["unavailable"];
+                HostingFailedPort = (int?)data?["failed_port"];
                 Hosting = HostingUnavailable == null ? data : null;
                 HostingReceivedAt = DateTimeOffset.UtcNow;
                 break;

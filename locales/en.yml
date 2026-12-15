@@ -1728,6 +1728,7 @@ remote:
     title: "Let other devices connect to this machine"
     start_failed: "Could not start: %{reason}"
     port_in_use: "the port is already in use by another Tcode"
+    bind_failed: "Couldn’t start remote access on UDP port %{port}. Check whether the port is already in use."
   pairing:
     title: "Accept new devices"
   host_name:

@@ -1728,6 +1728,7 @@ remote:
     title: "他のデバイスからこのマシンへの接続を許可"
     start_failed: "起動できませんでした：%{reason}"
     port_in_use: "ポートが別の Tcode で使用されています"
+    bind_failed: "UDP ポート %{port} でリモートアクセスを開始できません。ポートが使用中かどうか確認してください。"
   pairing:
     title: "新しいデバイスを受け入れる"
   host_name:

@@ -1721,6 +1721,7 @@ remote:
     title: "允许其他设备连接本机"
     start_failed: "无法启动：%{reason}"
     port_in_use: "端口已被另一个 Tcode 占用"
+    bind_failed: "无法在 UDP 端口 %{port} 启动远程访问。请检查端口是否已被占用。"
   pairing:
     title: "接受新设备配对"
   host_name:

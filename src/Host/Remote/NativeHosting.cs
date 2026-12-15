@@ -20,6 +20,7 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
     private Configuration? requested;
     private Task configuring = Task.CompletedTask;
     private string? problem;
+    private ushort? failedPort;
     private RemoteListener? listener;
     internal RemoteRegistry? Registry { get; private set; }
     internal RemoteAccess Access { get; private set; } = null!;
@@ -65,12 +66,20 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
             try
             {
                 problem = null;
+                failedPort = null;
                 Registry = await Task.Run(() => RemoteRegistry.Load(directory, next.Name, pairing, next.Enabled), stopping.Token);
                 if (Registry == null || !next.Enabled || next != requested || stopping.IsCancellationRequested) return;
                 var key = Registry.Key;
                 var network = new Traverse(directory, next.Sources);
                 await network.StartupAsync(stopping.Token);
-                var endpoint = await IrohEndpoint.BindAsync(key, port ?? 47420, network.Relays, true, stopping.Token);
+                ushort configuredPort = port ?? 47420;
+                IrohEndpoint endpoint;
+                try { endpoint = await IrohEndpoint.BindAsync(key, configuredPort, network.Relays, true, stopping.Token); }
+                catch (IOException error) when (configuredPort != 0)
+                {
+                    failedPort = configuredPort;
+                    throw new IOException($"Cannot start iroh on UDP port {configuredPort}. {error.Message}", error);
+                }
                 if (next != requested || stopping.IsCancellationRequested) { await endpoint.DisposeAsync(); return; }
                 listener = new RemoteListener(this, host, endpoint, network, next.Sources, serve, advertise);
                 listener.Start(key);
@@ -107,6 +116,7 @@ internal sealed class NativeHosting(Func<HostPeer, Stream, Stream, CancellationT
             ["enabled"] = false, ["expires_in_secs"] = 0, ["host_id"] = Registry?.Id ?? "",
             ["host_name"] = requested?.Name ?? "", ["devices"] = new JsonArray(),
             ["spaces"] = new JsonArray(), ["traverse"] = new JsonArray(),
+            ["failed_port"] = (int?)failedPort,
             ["unavailable"] = enabled == false ? "browser_only" : problem == null ? "disabled" : "start_failed"
         });
     }

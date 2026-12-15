@@ -79,6 +79,46 @@ public partial class NativeHostingTests
     }
 
     [TestMethod]
+    public async Task OccupiedPortReportsThePortAndRecoveryRetainsIdentityAndPairingPolicy()
+    {
+        using var busy = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+        var port = (ushort)((IPEndPoint)busy.Client.LocalEndPoint!).Port;
+        await using var host = new HostRuntime(Folder("occupied"));
+        host.Settings = new JsonObject
+        {
+            ["remote_hosting_enabled"] = true, ["remote_host_name"] = "Terrace",
+            ["traverse"] = new JsonObject { ["mode"] = "off" }
+        };
+        host.Register(new RemoteModule(port: port, advertise: false));
+        await host.StartAsync();
+        var failed = (await host.InvokeAsync(HostPeer.Local, "subscribe", "hosting", new(), Cancel))["content"]!;
+        Assert.AreEqual("start_failed", (string?)failed["unavailable"]);
+        Assert.AreEqual((int)port, (int?)failed["failed_port"]);
+        var error = await Assert.ThrowsAsync<ProtocolException>(() => Invite(host));
+        StringAssert.Contains(error.Message, $"UDP port {port}");
+        busy.Close();
+        async Task Set(string key, JsonNode value) => await host.OnHostAsync(() =>
+        {
+            host.Settings[key] = value;
+            host.NotifySettingsChanged();
+        });
+        await Set("remote_hosting_enabled", false);
+        await Set("remote_hosting_enabled", true);
+        var before = Invitation.Parse(await Invite(host));
+        Assert.AreEqual(port, before.Port);
+        Assert.AreEqual((string?)failed["host_id"], before.HostId);
+        await Hosting(host, Wire.Tag("set_enabled", false));
+        await Set("remote_host_name", "Garden");
+        var after = await Hosting(host, Wire.Tag("state"));
+        Assert.AreEqual(before.HostId, (string?)after["host_id"]);
+        Assert.AreEqual("Garden", (string?)after["host_name"]);
+        Assert.AreEqual(false, (bool?)after["enabled"]);
+        Assert.IsNull(after["invite"]);
+        await Hosting(host, Wire.Tag("set_enabled", true));
+        Assert.AreEqual(port, Invitation.Parse(await Invite(host)).Port);
+    }
+
+    [TestMethod]
     public async Task NoEndpointOrIdentityUntilHostingEnabled()
     {
         await using var host = await StartAsync("disabled", false);

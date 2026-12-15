@@ -21,7 +21,9 @@ public sealed partial class Workspace
 
     internal bool CanManageHosting => Hosting != null && (!IsLocalHost || (bool?)Settings?["remote_hosting_enabled"] == true);
 
-    private string HostingNotice() => L(Common.HostingUnavailable switch
+    private string HostingNotice() => Common.HostingUnavailable == "start_failed" && Common.HostingFailedPort is { } port
+        ? L("remote.host.bind_failed").Replace("%{port}", port.ToString())
+        : L(Common.HostingUnavailable switch
     {
         "browser_only" => "remote.browser_only",
         "start_failed" => "remote.listener_failed",
