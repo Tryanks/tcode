@@ -93,7 +93,10 @@ public sealed class TimelineProjectionTests
         log.Read("desk", "t", records, historyFrom: 67);
         records.Insert(0, Event("""{"type":"turn_started","turn_id":"a"}"""));
         var original = Event("""{"type":"item_completed","id":"one","content":{"kind":"assistant_message","text":"expanded"}}""");
-        Assert.IsTrue(Workspace.ReplaceWithheldRecord(records, 67, original));
+        var previous = records[1];
+        records[1] = previous.DeepClone();
+        Assert.IsFalse(Workspace.ReplaceWithheldRecord(records, 67, original, previous));
+        Assert.IsTrue(Workspace.ReplaceWithheldRecord(records, 67, original, records[1]));
         Assert.IsFalse(Workspace.ReplaceWithheldRecord(records, 67, original));
         log.Invalidate();
         var rows = log.Read("desk", "t", records, historyFrom: 66);

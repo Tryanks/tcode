@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Testing;
 using Tcode.Host;
 
 namespace Tcode.Tests;
@@ -20,6 +22,67 @@ public sealed class OriginalStreamTests
             await Resume.Task.WaitAsync(cancellationToken);
         }
     }
+
+    private sealed class GatedRecords(IOriginalSource source) : IOriginalSource
+    {
+        internal readonly TaskCompletionSource First = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Calls;
+
+        public async Task<OriginalData> OpenAsync(HostPeer peer, JsonObject target, CancellationToken cancel)
+        {
+            if ((string?)target["type"] == "record" && Interlocked.Increment(ref Calls) == 1)
+            {
+                First.TrySetResult();
+                await Release.Task.WaitAsync(cancel);
+            }
+            return await source.OpenAsync(peer, target, cancel);
+        }
+    }
+
+    [TestMethod]
+    public Task WithheldHistoryCanBeCancelledAndLoadedOnTheSameThread() => PairedHosts.Run((hosts, ids) =>
+    {
+        var limit = TimeSpan.FromSeconds(35);
+        var host = hosts[0];
+        var gated = new GatedRecords(host.Originals!);
+        using var app = UITest.Mount(() => new Workspace(ids[0], () => { }), new Size(1200, 800));
+        var workspace = app.Find<Workspace>();
+        bool Visible(string id) => app.TryFind(n => n.TestIdentifier == id && n.IsMounted && n.IsVisible) != null;
+        bool Shows(string text) => app.FindAllContainingText(text).Any();
+        try
+        {
+            app.Await(host.OnHostAsync(() =>
+            {
+                host.Originals = gated;
+                host.Append(host.Session("review"), new(AgentKind.ItemCompleted, new()
+                {
+                    ["id"] = "proof", ["content"] = new JsonObject { ["kind"] = "assistant_message",
+                        ["text"] = "Review the last figure", ["metadata"] = new string('x', 16 * 1024 * 1024) }
+                }));
+            }), limit);
+            app.RunUntil(() => workspace.GroupThreads("Studio").Any(), limit);
+            workspace.RequestThread("review", null);
+            app.RunUntil(() => Visible("withheld-0"), limit);
+            Assert.IsFalse(Shows("Review the last figure"));
+            app.Click(app.FindByLabel("Load"));
+            app.RunUntil(() => gated.First.Task.IsCompleted && Shows("Loading this"), limit);
+            Assert.IsTrue(Visible("record-progress"));
+            app.Click(app.FindByLabel("Cancel"));
+            app.RunUntil(() => Shows("was not sent to this device"), limit);
+            Assert.IsFalse(Visible("record-progress"));
+            gated.Release.TrySetResult();
+            app.Click(app.FindByLabel("Load"));
+            app.RunUntil(() => Shows("Review the last figure") && !Visible("withheld-0"), limit);
+            Assert.AreEqual(2, gated.Calls);
+            Assert.IsEmpty(workspace.Error, workspace.Error);
+        }
+        finally
+        {
+            gated.Release.TrySetResult();
+            app.Await(workspace.ShutDownForQuit(), limit);
+        }
+    });
 
     [TestMethod]
     public async Task ADeviceCanRestartAnOriginalButCannotFinishAfterTheProjectLeavesItsSpace()
