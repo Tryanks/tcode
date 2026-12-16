@@ -361,3 +361,87 @@ On Debian 13, local and paired iroh-space Fuju windows opened an inline chart an
 Implementation · [StaticVisual.cs](../../../src/Host/Tools/Mcp/StaticVisual.cs) · [ConversationVisual.cs](../../../src/Tcode/ConversationVisual.cs)
 
 Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [VisualCardTests.cs](../../../tests/UI/VisualCardTests.cs)
+
+### T36
+
+**Live exercise** · `tcode_preview` routes a thread's calls to one renderer, favoring an on-host client then recency. Disconnect and Show here release or transfer rendering with tab URLs and canvas.
+
+On Debian 13 x64, I ran two Tcode processes against one host, first over local pipes and then using a fresh iroh invitation and another profile. With neither running the host refused preview. The first open expanded the panel, and Show here transferred the URL and a 368 × 412 canvas mid-wait. The host retired the old wait. The paired window rendered the original title and dimensions. On normal exit the host rejected a pending wait within 139 ms and reclaimed the page within 141 ms. After an abrupt kill the transport detected the loss in 33.6 seconds. A real MCP client and desktop also preserved a second tab across replacement and resize.
+
+**Limits** · Linux WebKit on the same physical host. The two-tab MCP case used a controlled second renderer. No cross-platform handoff claim.
+
+Implementation · [PreviewBroker.cs](../../../src/Host/Tools/Preview/PreviewBroker.cs) · [ToolsPreviewRenderer.cs](../../../src/Tcode/ToolsPreviewRenderer.cs) · [ToolsPreviewViewport.cs](../../../src/Tcode/ToolsPreviewViewport.cs) · [ToolsPreviewPage.cs](../../../src/Tcode/ToolsPreviewPage.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
+
+### T37
+
+**Live exercise** · Navigation tools include `preview_open`, `preview_navigate`, `preview_status` and `preview_evaluate`. Browser settings gate access, home URL and evaluation. Status includes URL, title, loading, platform failures and engine or script console messages.
+
+Opened the configured timetable without opening the panel by hand. Status showed one page error and one warning. Disabled evaluation, restored it, disabled the browser and confirmed the gate. A reserved closed loopback port produced load_error and navigating back to the timetable cleared it.
+
+**Limits** · Debian X11 WebKitGTK. No live WebView2, Android or Apple engine in this check.
+
+Implementation · [ToolsPreviewRenderer.cs](../../../src/Tcode/ToolsPreviewRenderer.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [PreviewNavigation.cs](../../../src/Tcode/PreviewNavigation.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs) · [PreviewAddressTests.cs](../../../tests/UI/PreviewAddressTests.cs)
+
+### T41
+
+**Live exercise** · A document outline via `preview_snapshot` includes element state, values, same-origin frames and open shadow roots. Status reports the renderer and intervening user input until a successful snapshot.
+
+In the Linux WebKit window, an agent snapshot exposed the Station field, an Apply button, a button in a same-origin iframe and a Platform map button in an open shadow root. I acted on both nested references, clicked inside the native view and queried status. Input invalidated the old reference, refreshing cleared the input flag, and a redirect invalidated that document's reference. During handoff the host retired the old renderer's waiter. Separately a controlled delayed snapshot exercised pending input.
+
+**Limits** · Debian 13 x64. Real X11 input, controlled timing of the late reply in the host test.
+
+Implementation · [PreviewDocument.cs](../../../src/Tcode/PreviewDocument.cs) · [PreviewOutline.cs](../../../src/Tcode/PreviewOutline.cs) · [PreviewBroker.cs](../../../src/Host/Tools/Preview/PreviewBroker.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
+
+### T42
+
+**Live exercise** · Field actions via `preview_click` and `preview_type` accept an element reference or first CSS match. Keyboard and scrolling via `preview_press` and `preview_scroll` support modifiers, the viewport and nested containers.
+
+In a running Linux desktop I filled the same form with 京都 by reference and 東京 by selector. Clicks through the opposite locator submitted each value. Control+Enter changed the title via the page's event handler. The inner scroller reported 87 px horizontally and 54 px vertically. The top-level page then reported 333 px of vertical scroll and returned to the top.
+
+**Limits** · Debian 13, X11 WebKit. Host preview requests exercised the live renderer. No physical mobile keyboard.
+
+Implementation · [PreviewDocument.cs](../../../src/Tcode/PreviewDocument.cs) · [PreviewRequests.cs](../../../src/Host/Tools/Preview/PreviewRequests.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs)
+
+Checks · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs) · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs)
+
+### T43
+
+**Live exercise** · Navigation-aware waits via `preview_wait_for` combine selector, document text and URL conditions with a default 15-second timeout and early load failure.
+
+Waited through a directory redirect and a 650 ms delayed element using text, URL and selector together. Checked short expiry and cancellation. Connection refusal completed with a reason in 82 ms on the observed run and the following status reported it again.
+
+**Limits** · Linux WebKitGTK. No wall clock promise across platforms.
+
+Implementation · [PreviewDocument.cs](../../../src/Tcode/PreviewDocument.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [PreviewNavigation.cs](../../../src/Tcode/PreviewNavigation.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
+
+### T44
+
+**Live exercise** · Canvas sizing via `preview_resize` supports fill, fixed dimensions or ten named device presets, with portrait and landscape orientation.
+
+Measured the WebKit viewport on the first reply for all ten presets in both orientations within a 542 × 802 panel. Checked a 357 × 490 custom size, incompatible arguments and returning to fill. Switching between two live threads restored different URLs at 326 × 455 and 422 × 371. A hidden status query left the selected thread alone.
+
+**Limits** · X11 at default scale. Larger requests clamp to the panel. Other displays remain unmeasured.
+
+Implementation · [PreviewRequests.cs](../../../src/Host/Tools/Preview/PreviewRequests.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [ToolsPreviewPage.cs](../../../src/Tcode/ToolsPreviewPage.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
+
+### T45
+
+**Live exercise** · PNG capture via `preview_screenshot` accepts viewport, element or full page. Apple WebKit and Android limit capture to visible content. WebView2 and WebKitGTK support full documents.
+
+A running WebKitGTK renderer returned PNG files measuring 542 × 802 for the viewport, 121 × 42 for the selected button and 542 × 1825 for the complete page.
+
+**Limits** · One X11 scale. Clipped selections, mixed scale factors and the other platform capture paths still need comparison.
+
+Implementation · [PreviewDocument.cs](../../../src/Tcode/PreviewDocument.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [ToolsPreviewLinuxScript.cs](../../../src/Tcode/ToolsPreviewLinuxScript.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs)

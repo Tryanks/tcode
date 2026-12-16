@@ -259,3 +259,21 @@ I removed `AssistiveActivationExposesTheActiveThreadAndRestoresProjectButtonFocu
 Hiding the placeholder for the pane menu also hid its commands from accessibility services. It is now a non-focusable container. The two-host and pane-menu tests again found Focus next pane and Zoom pane. AT-SPI reported the enabled Split right item and disabled Back and Forward items without an extra empty button.
 
 The external touch driver initially grabbed a streaming text node as the turn ended. I saw the final row replace that node and move from y=741 to y=727. With the driver taking coordinates from the final reply after the turn footer appeared, all eight Linux selections copied the full expected string. The repository test extends a fixed paragraph using the end handle before Select All.
+
+## Horizontal scrolling while file context arrives
+
+[The macOS UI run](https://github.com/jiayuqi7813/tcode/actions/runs/49723316581/job/153173424800) timed out at the 200 px check in `SoftWrapFollowsSettingsUntilOverriddenForOneThread`. The same revision passed on the other Mac. The standalone case passed in 15 Linux processes. Waiting for 100 px of overflow did not establish that a 200 px move was possible. More importantly, completion of a file read raised `DiffVersion` and replaced the entire list. Scrolling and then delivering that update consistently lost the offset on the old code.
+
+I replaced the timing-dependent sequence with a 200 px range check, the same horizontal move and a forced context refresh before checking the offset. The turn's list now stays mounted and Fuju reconciles its rows. The case still switches between split and unified view, opens the other thread and returns. It passed in ten new Linux processes and is included in the Mac cold-launch check.
+
+## Windows edit readback
+
+[The Windows run](https://github.com/Tryanks/tcode/actions/runs/49723326726/job/153173521765) read only 4,096 characters from the 6,002-character station field in `BackgroundActionsAffectOnlyTheObservedWindowAndRejectReplacedControls`. The first page incorrectly reported end of file. The reader checks the UI Automation document and can complete an observed prefix from a non-password Edit child in the same process. The window, class, prefix and size checks apply before using that text. The test still requires two UTF-8 pages, an intact final station name, the original snapshot and isolation from the foreground window. The cross-build alone does not exercise these Windows calls.
+
+## A preview belongs to its thread
+
+Opening a page from an agent used to require a manual visit to the panel. After takeover the chosen renderer could also show a blank page in place of the reported URL. A desktop now offers one renderer as the connection becomes eligible and keeps the URL and requested canvas with the thread. A renderer change cancels its outstanding work. Two separate profiles paired by iroh restored a fixed canvas. Exiting the second application normally released a pending wait in 139 ms on one run. Abrupt termination took about 34 seconds to propagate on another.
+
+On X11, switching threads could dispatch a queued timer tick after destroying the GTK window. With synchronous X calls the desktop exited at a resize of the retired window. Ignoring a tick after cancellation fixed the exit. A second problem appeared when disabling the browser. The final destroy was still buffered on the GTK connection after its last pump. Flushing that connection cleared the previous page. The [screenshots](../../fuju-comparison/additional.md#preview-handoff-and-thread-switching) show both outcomes, two thread sizes and a paired takeover.
+
+Ctrl+K and numbered navigation could also miss a window that had no focused child. A real paired window and the focused-machine test both exercised the shortcuts after clicking an unoccupied area.

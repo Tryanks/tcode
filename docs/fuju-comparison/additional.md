@@ -4,6 +4,30 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Preview handoff and thread switching
+
+A paired desktop saw the existing page before taking over. After **Show here**, the same URL loaded at the host's requested 368 × 412 size. The host cancelled the old renderer's pending wait.
+
+| Paired desktop before takeover | Paired desktop rendering the page |
+| --- | --- |
+| [![Page offered to the second desktop](additional/preview-offer.png)](additional/preview-offer.png) | [![Timetable on the paired desktop](additional/preview-paired.png)](additional/preview-paired.png) |
+
+I switched threads eleven times with the keyboard. The two pages below belong to separate threads in one window. A background status request left the evening train selected.
+
+| Notebook review at 326 × 455 | Evening train at 422 × 371 |
+| --- | --- |
+| [![Night trains](additional/preview-review.png)](additional/preview-review.png) | [![Last service](additional/preview-train.png)](additional/preview-train.png) |
+
+Turning off the browser originally left the last page on screen under the disabled notice. Both captures were taken more than two seconds after changing the setting.
+
+| Before flushing the X11 window teardown | After flushing the teardown |
+| --- | --- |
+| [![Stale page below the notice](additional/preview-stale.png)](additional/preview-stale.png) | [![Disabled preview clears the page](additional/preview-off.png)](additional/preview-off.png) |
+
+| Form interaction | Closed local port | Re-enabled browser |
+| --- | --- | --- |
+| [![Form submitted with Japanese text](additional/preview-form.png)](additional/preview-form.png) | [![Connection refused](additional/preview-refused.png)](additional/preview-refused.png) | [![Loaded the home URL again](additional/preview-reopened.png)](additional/preview-reopened.png) |
+
 ## Visualize on desktop and narrow screens
 
 I loaded a chart without a CSS font family and with generic sans-serif labels on Linux. The SVG values are visible before opening a Mermaid diagram. The second card reads a separate file from the host. Copy HTML returned the original text for both cards. No request reached the local image and script server.
