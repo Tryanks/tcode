@@ -283,6 +283,8 @@ public sealed partial class Machines : Component
         SaveWorkspace();
     }
 
+    internal Workspace? SelectedWorkspace => Choosing ? null : workspaces.GetValueOrDefault(Selected);
+
     private Workspace WorkspaceFor(string id)
     {
         if (workspaces.TryGetValue(id, out var existing)) return existing;

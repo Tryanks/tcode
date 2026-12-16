@@ -155,15 +155,41 @@ public sealed partial class Workspace
         OnPaletteHost(host, () => host.SelectSession(id));
     }
 
-    private Node WithShortcuts(Node node) => node.OnKeyDown(e =>
+    private void WindowShortcut(Action<Workspace> command)
+    {
+        var target = GroupWindow == null ? this : GroupWindow.SelectedWorkspace;
+        if (target is { IsMounted: true, MigrationState.Length: 0 } && window.FocusedNode is not TerminalViewport)
+            command(target);
+    }
+
+    private void TogglePalette()
+    {
+        if (Page == "palette") DismissPalette(); else OpenPalette();
+    }
+
+    private Node WithShortcuts(Node node)
+    {
+        void Navigate(int index, int step = 0) => WindowShortcut(w =>
+        {
+            if (w.Page is not ("palette" or "settings" or "family" or "settled")) w.NavigateThread(index, step);
+        });
+        for (int i = 0; i < 9; i++)
+        {
+            int index = i;
+            node.Shortcut(new KeyChord((char)('1' + i), KeyModifiers.Primary), () => Navigate(index));
+        }
+        return node
+            .Shortcut(new KeyChord(Key.Tab, KeyModifiers.Control), () => Navigate(0, 1))
+            .Shortcut(new KeyChord(Key.Tab, KeyModifiers.Control | KeyModifiers.Shift), () => Navigate(0, -1))
+            .Shortcut(new KeyChord('k', KeyModifiers.Primary), () => WindowShortcut(w => w.TogglePalette()))
+            .Shortcut(new KeyChord(',', KeyModifiers.Primary), () => WindowShortcut(w => w.Page = "settings"))
+            .OnKeyDown(WorkspaceKey);
+    }
+
+    private void WorkspaceKey(KeyEventArgs e)
     {
         if (e.Handled || MigrationState.Length > 0 || window.FocusedNode is TerminalViewport) return;
-        if (e.Matches(new KeyChord('k', KeyModifiers.Primary)))
-        {
-            if (Page == "palette") DismissPalette(); else OpenPalette();
-        }
-        else if (e.Matches(new KeyChord(',', KeyModifiers.Primary))) Page = "settings";
-        else if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape)
         {
             if (!BackPage(Design.CompactFor(window))) return;
         }
@@ -172,19 +198,7 @@ public sealed partial class Workspace
         {
             if (window.FocusedNode is TextEditorNode || !UndoLastThreadAction()) return;
         }
-        else if (e.Matches(new KeyChord(Key.Tab, KeyModifiers.Control))) NavigateThread(0, 1);
-        else if (e.Matches(new KeyChord(Key.Tab, KeyModifiers.Control | KeyModifiers.Shift))) NavigateThread(0, -1);
-        else
-        {
-            for (int i = 1; i <= 9; i++)
-            {
-                if (!e.Matches(new KeyChord((char)('0' + i), KeyModifiers.Primary))) continue;
-                NavigateThread(i - 1);
-                e.Handled = true;
-                break;
-            }
-            return;
-        }
+        else return;
         e.Handled = true;
-    });
+    }
 }

@@ -12,6 +12,32 @@ public sealed class CommandPaletteTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     [TestMethod]
+    public Task WindowShortcutOpensTheSelectedMachineWhenNoEditorHasFocus() => PairedHosts.Run((_, ids) =>
+    {
+        var machines = new Machines(["Tcode", "--connect", ids[0]]);
+        var margin = Row().Height(24);
+        using var app = UITest.Mount(() => Column(margin, machines.Grow()).AlignItems(Align.Stretch), new Size(1200, 800));
+        try
+        {
+            app.RunUntil(() => app.FindAll<Workspace>().Any(w => w.GroupThreads("Studio").Any()), Limit);
+            var selected = app.FindAll<Workspace>().Single(w => w.HostId == ids[0]);
+            app.Click(margin);
+            Assert.IsNull(app.FocusedNode);
+            Assert.IsTrue(app.PressShortcut('k'));
+            app.RunUntil(() => selected.Page == "palette", Limit);
+            Assert.IsTrue(app.FindAll<Workspace>().All(w => w == selected || w.Page != "palette"));
+            app.Press(Key.Escape);
+            Assert.AreNotEqual("palette", selected.Page);
+            app.Click(margin);
+            Assert.IsNull(app.FocusedNode);
+            Assert.IsTrue(app.PressShortcut('1'));
+            app.RunUntil(() => app.FindAll<TextNode>().Any(n =>
+                n.TestIdentifier == "header-thread-title" && n.Content == "Studio"), Limit);
+        }
+        finally { app.Await(machines.ConfirmQuit(), Limit); }
+    });
+
+    [TestMethod]
     public void SplittingFromThePaletteStartsADraftInTheNewPane()
     {
         using var ui = new ThreadSidebar(new Size(1840, 950));
