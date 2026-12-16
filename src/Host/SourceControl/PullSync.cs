@@ -10,7 +10,6 @@ public sealed partial class SourceControlModule
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(200));
     private readonly HashSet<string> mergeCommands = [];
     private readonly Dictionary<PullKey, long> lastSync = [];
-    private readonly Dictionary<PullKey, long> lastActivity = [];
     private readonly Dictionary<(string? Project, string Host), long> hold = [];
     private readonly Dictionary<(string Id, PullKey Key), int> readFailures = [];
 
@@ -31,18 +30,21 @@ public sealed partial class SourceControlModule
         Track(SyncLoopAsync(host.Stopping));
     }
 
+    internal enum PullPass { Requested, Status, Watches }
+
     private async Task SyncLoopAsync(CancellationToken cancel)
     {
-        long next = 0;
+        long next = 0, nextWatch = 0;
         while (!cancel.IsCancellationRequested)
         {
             var now = Wire.Now / 1000;
-            bool periodic = now >= next;
-            if (periodic) next = now + 60;
+            var pass = now < next ? PullPass.Requested : now >= nextWatch ? PullPass.Watches : PullPass.Status;
+            if (pass != PullPass.Requested) next = now + 60;
+            if (pass == PullPass.Watches) nextWatch = now + 120;
             try
             {
-                if (periodic) ReconcileStacks();
-                await SyncPullsAsync(periodic, cancel);
+                if (pass != PullPass.Requested) ReconcileStacks();
+                await SyncPullsAsync(pass, cancel);
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
             catch (Exception ex) { Console.Error.WriteLine($"Could not synchronize pull requests: {ex.Message}"); }
@@ -52,9 +54,10 @@ public sealed partial class SourceControlModule
 
     private sealed record PullTarget(SessionState Session, JsonObject Link, string? WatchStart);
 
-    internal async Task SyncPullsAsync(bool periodic, CancellationToken cancel)
+    internal async Task SyncPullsAsync(PullPass pass, CancellationToken cancel)
     {
         var now = Wire.Now / 1000;
+        bool periodic = pass != PullPass.Requested;
         var requested = requestedPulls.ToHashSet();
         requestedPulls.Clear();
         var groups = host.Sessions.Values.Where(session => session.Meta["archived_at"] == null)
@@ -64,7 +67,6 @@ public sealed partial class SourceControlModule
         if (periodic)
         {
             foreach (var key in lastSync.Keys.Where(key => !groups.ContainsKey(key)).ToArray()) lastSync.Remove(key);
-            foreach (var key in lastActivity.Keys.Where(key => !groups.ContainsKey(key)).ToArray()) lastActivity.Remove(key);
             foreach (var id in readFailures.Keys.Where(id => !groups.ContainsKey(id.Key)).ToArray()) readFailures.Remove(id);
             foreach (var id in hold.Keys.Where(id => hold[id] <= now).ToArray()) hold.Remove(id);
         }
@@ -90,7 +92,7 @@ public sealed partial class SourceControlModule
                         "open" => true, "closed" => now - lastSync.GetValueOrDefault(key) >= 900, _ => false
                     };
                 });
-                if (forced || due) tasks.Add(SyncOneAsync(key, targets, forced, cancel));
+                if (forced || due) tasks.Add(SyncOneAsync(key, targets, forced || pass == PullPass.Watches, cancel));
             }
             await Task.WhenAll(tasks);
         }
@@ -102,7 +104,7 @@ public sealed partial class SourceControlModule
     private static bool Watching(PullTarget target) => target.WatchStart != null && !Paused(target.Session) &&
         target.Link["watch"].Field("started_at") == target.WatchStart;
 
-    private async Task SyncOneAsync(PullKey key, PullTarget[] targets, bool forced, CancellationToken cancel)
+    private async Task SyncOneAsync(PullKey key, PullTarget[] targets, bool checkWatches, CancellationToken cancel)
     {
         try
         {
@@ -117,25 +119,19 @@ public sealed partial class SourceControlModule
             ForgeFailure? watchError = null;
             var detail = current;
             var watched = targets.Where(Watching).Where(target => target.Link["watch"]?["pending_wake"].Yes("last") != true).ToArray();
-            if (state == "open" && watched.Length > 0)
+            if (checkWatches && state == "open" && watched.Length > 0)
             {
                 try
                 {
                     detail = await Task.Run(forge.WatchAsync, cancel);
-                    if (forced || now - lastActivity.GetValueOrDefault(key) >= 120 ||
-                        watched.Any(target => target.Link["snapshot"].Field("updated_at") != current.Snapshot.Field("updated_at")))
-                    {
-                        var raw = await forge.ViewerAsync();
-                        viewer = raw.Field("login") ?? raw.Field("username") ?? raw.Field("nickname") ?? raw.Field("providerDisplayName")
-                            ?? raw.Field("displayName") ?? raw.Field("display_name");
-                        conversation = await Task.Run(forge.ActivityAsync, cancel);
-                        lastActivity[key] = now;
-                    }
+                    var raw = await forge.ViewerAsync();
+                    viewer = raw.Field("login") ?? raw.Field("username") ?? raw.Field("nickname") ?? raw.Field("providerDisplayName")
+                        ?? raw.Field("displayName") ?? raw.Field("display_name");
+                    conversation = await Task.Run(forge.ActivityAsync, cancel);
                 }
                 catch (ForgeFailure error)
                 {
                     watchError = error;
-                    lastActivity.Remove(key);
                 }
             }
             foreach (var target in targets)
@@ -163,9 +159,9 @@ public sealed partial class SourceControlModule
                         RequestPull(sibling);
                     }
                 }
-                if (watchError == null) readFailures.Remove((session.Id, key));
-                if (Watching(target))
+                if (checkWatches && Watching(target))
                 {
+                    if (watchError == null) readFailures.Remove((session.Id, key));
                     if (link["watch"]?["pending_wake"] is JsonObject pending && pending.Yes("last"))
                         Track(DeliverWakeAsync(session, key, pending));
                     else if (watchError != null)
@@ -196,7 +192,7 @@ public sealed partial class SourceControlModule
                 if (failure?.RetryAt is { } retry) hold[(session.ProjectId, key.Host)] = retry;
                 bool changed = link["snapshot"] == null && !JsonNode.DeepEquals(link["sync_error"], syncError);
                 if (changed) link["sync_error"] = syncError.DeepClone();
-                if (Watching(target)) changed |= FailedWatch(target, key, reason);
+                if (checkWatches && Watching(target)) changed |= FailedWatch(target, key, reason);
                 if (changed) PullChanged(session);
             }
             if (failure == null) Console.Error.WriteLine($"Cannot update {key}: {ex.Message}");

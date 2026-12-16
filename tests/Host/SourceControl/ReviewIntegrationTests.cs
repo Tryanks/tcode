@@ -103,8 +103,13 @@ public sealed class ReviewIntegrationTests
         Disable(repo);
         await repo.Command("watch_pull_request", new() { ["key"] = Key.ToJson(), ["source"] = "agent", ["watching"] = true });
         var link = PullRequestLinks.Find(repo.Session, Key)!;
-        Task Sync() => repo.Host.OnHostAsync(() => repo.Module.SyncPullsAsync(true, CancellationToken.None));
-        for (int n = 0; n < 7; ++n) await Sync();
+        Task Sync(SourceControlModule.PullPass pass = SourceControlModule.PullPass.Watches) =>
+            repo.Host.OnHostAsync(() => repo.Module.SyncPullsAsync(pass, CancellationToken.None));
+        for (int n = 0; n < 7; ++n)
+        {
+            await Sync();
+            await Sync(SourceControlModule.PullPass.Status);
+        }
         Assert.AreEqual("host_disabled", (string?)link["sync_error"]?["reason"]);
         Assert.IsNull(link["watch"]?["pending_wake"]);
         await repo.Command("set_pull_request_watches_paused", new() { ["paused"] = true });
