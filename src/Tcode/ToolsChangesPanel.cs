@@ -161,8 +161,8 @@ public sealed partial class Workspace
             .AlignItems(Align.Center).Height(40).Padding(8, 0).Gap(1);
         return Column(bar, Dynamic(() =>
         {
-            _ = DiffVersion;
             var (turn, root) = selection.Value;
+            if (turn == null) _ = DiffVersion;
             return DiffContent(turn, root);
         }).Grow()).AlignItems(Align.Stretch).Grow();
     }
@@ -188,21 +188,28 @@ public sealed partial class Workspace
         if (turn == null && ToolBool(gitDiff, "truncated"))
             content.Add(Text(L("diff.truncated")).Color(Design.Muted).Wrap().Padding(12));
         if (turn?.Partial == true) content.Add(Text(L("diff.turn_partial")).Wrap().Color(Design.Warning).Padding(12, 4));
-        var rows = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null,
-            hideWhitespace: IgnoreWhitespace, readPreview: turn is { Scope.Source: not DiffSource.Approval });
-        if (rows.Count > 0)
+        if (ToolItems(files).Any())
         {
-            var list = PatchList(rows, turn).Grow().TestId("diff-file-list");
+            _ = SplitDiff;
+            var rows = new Signal<List<PatchRow>>([]);
+            var list = PatchList(() => rows.Value, turn).Grow().TestId("diff-file-list");
             content.Add(list);
-            content.Add(DiffSelectionBar(rows, turn));
-            if (pendingDiffFile is { } target && rows.FindIndex(row =>
-                    row.Type == "file" && (row.Key == target || row.FileName == target)) is >= 0 and var index)
-                window.Post(() =>
-                {
-                    if (!list.IsMounted || pendingDiffFile != target) return;
-                    list.ScrollToIndex(index, ScrollAlignment.Start);
-                    pendingDiffFile = null;
-                });
+            content.Add(Dynamic(() => DiffSelectionBar(rows.Value, turn)));
+            Effect.Start(() =>
+            {
+                _ = DiffVersion;
+                var patch = MakeDiffRows(ToolItems(files), turn == null ? gitDiff?["texts"] : null,
+                    hideWhitespace: IgnoreWhitespace, readPreview: turn is { Scope.Source: not DiffSource.Approval });
+                rows.Value = patch;
+                if (pendingDiffFile is { } target && patch.FindIndex(row =>
+                        row.Type == "file" && (row.Key == target || row.FileName == target)) is >= 0 and var index)
+                    window.Post(() =>
+                    {
+                        if (!list.IsMounted || pendingDiffFile != target) return;
+                        list.ScrollToIndex(index, ScrollAlignment.Start);
+                        pendingDiffFile = null;
+                    });
+            });
         }
         else content.Add(ToolEmpty("file", turn == null && gitDiff == null ? "diff.loading" : "diff.empty"));
         return content;
@@ -294,7 +301,7 @@ public sealed partial class Workspace
     private static string FilePatch(JsonNode file) => (string?)file["diff"]
         ?? (ToolString(file["patch"], "type") == "hunks" ? ToolString(file["patch"], "content") : "");
 
-    private ListNode PatchList(List<PatchRow> rows, TurnPatch? turn, JsonNode? pullRequest = null,
+    private ListNode PatchList(Func<List<PatchRow>> rows, TurnPatch? turn, JsonNode? pullRequest = null,
         Func<PatchRow, Node?>? customRow = null)
     {
         bool wrap = WrapDiff;
@@ -314,7 +321,7 @@ public sealed partial class Workspace
                 if (list is { IsMounted: true }) list.ContentCrossExtent = width;
             });
         }
-        list = List(() => rows, row => row.Key, row => customRow?.Invoke(row) ??
+        list = List(rows, row => row.Key, row => customRow?.Invoke(row) ??
             PaintDiffRow(row, turn, pullRequest, wrap, invisibles, Widen)).Gap(0);
         if (!wrap) list.ContentCrossExtent = 0;
         return list;

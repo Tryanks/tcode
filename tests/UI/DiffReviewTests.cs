@@ -88,8 +88,10 @@ public sealed class DiffReviewTests
         Assert.IsTrue(wrapped > 40, $"Expected wrapped code, got {wrapped}px.");
         Assert.AreEqual(0f, Patch().MaxScrollOffset.X);
         app.Click(app.FindByLabel("Toggle soft wrap"));
-        app.RunUntil(() => Patch().MaxScrollOffset.X > 100);
+        app.RunUntil(() => Patch().MaxScrollOffset.X >= 200);
         Patch().ScrollTo(200, 0);
+        shell.DiffVersion++;
+        app.RunUntilIdle();
         app.RunUntil(() => Patch().ScrollOffset.X >= 199);
         app.Click(app.FindByLabel("Switch to split view"));
         app.RunUntil(() => Patch().MaxScrollOffset.X > 200);

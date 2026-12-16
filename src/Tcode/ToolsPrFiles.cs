@@ -54,7 +54,7 @@ public sealed partial class Workspace
             return entry.CornerRadius(8).Clickable(() => { if (inList) Jump(path); else Fold(path); }).AccessibleName(path);
         }
 
-        patch = PatchList(rows, null, key, row =>
+        patch = PatchList(() => rows, null, key, row =>
         {
             if (row.Type == "file") return Entry(row.File, false);
             if (row.Type == "no_text" && ToolString(row.File["patch"], "type") is "binary" or "oversized")
