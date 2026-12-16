@@ -15,7 +15,7 @@ Total | 210 | 193 | 403
 
 [Six more pairs](interop.md) show the official v0.5.8 client using the new host and the Fuju client using the official v0.5.8 host.
 
-[273 additional Fuju captures](additional.md) cover Visualize with Antigravity, Grok, Codex, OpenCode and ACP, Zed over iroh, Git project transfers, multiple Traverse sources, shared projects, Android and iOS, Gitea review and merge, CLI plugin operations, project imports and large attachment consent. These views have no matching baseline. The narrow Linux layout and mobile browser have their own comparison sets above.
+[283 additional Fuju captures](additional.md) cover Visualize with Antigravity, Grok, Codex, OpenCode and ACP, Zed over iroh, Git project transfers, multiple Traverse sources, shared projects, Android and iOS, Gitea review and merge, CLI plugin operations, project imports and large attachment consent. These views have no matching baseline. The narrow Linux layout and mobile browser have their own comparison sets above.
 
 Original GPUI | Fuju
 --- | ---

@@ -4,6 +4,25 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Recovering a failed attachment on a narrow phone
+
+A paired client at 320 × 712 selects a damaged photo with a long file name, retries and removes it. The typed draft stays in the composer. The same checks ran in the compact Linux harness in both themes.
+
+| Light | Dark |
+| --- | --- |
+| [![Image error, Retry upload and Remove, light](additional/RailDamaged-retry-light.png)](additional/RailDamaged-retry-light.png) | [![Image error, Retry upload and Remove, dark](additional/RailDamaged-retry-dark.png)](additional/RailDamaged-retry-dark.png) |
+| [![Draft after removing the failed image, light](additional/RailDamaged-draft-light.png)](additional/RailDamaged-draft-light.png) | [![Draft after removing the failed image, dark](additional/RailDamaged-draft-dark.png)](additional/RailDamaged-draft-dark.png) |
+
+## Attachment choices on a phone
+
+On Linux I opened a paired thread in the compact Fuju client, entered Chinese, Japanese and an emoji, then cancelled both the file and photo selections. I checked the four named actions in the accessibility tree. The portrait window used 59 and 34 point top and bottom insets. I reopened the sheet in landscape and dismissed it with the draft intact. These frames use simulated insets and a test picker.
+
+| Light | Dark |
+| --- | --- |
+| [![Attachment choices above the home indicator, light](additional/RailPicker-phone-light.png)](additional/RailPicker-phone-light.png) | [![Attachment choices above the home indicator, dark](additional/RailPicker-phone-dark.png)](additional/RailPicker-phone-dark.png) |
+| [![Attachment choices in landscape, light](additional/RailPicker-wide-light.png)](additional/RailPicker-wide-light.png) | [![Attachment choices in landscape, dark](additional/RailPicker-wide-dark.png)](additional/RailPicker-wide-dark.png) |
+| [![Draft after both cancellations, light](additional/RailPicker-return-light.png)](additional/RailPicker-return-light.png) | [![Draft after both cancellations, dark](additional/RailPicker-return-dark.png)](additional/RailPicker-return-dark.png) |
+
 ## Answering an agent during rotation
 
 A local ACP process asked for a platform number. I selected the answer on the tablet and kept it in focus through both width changes. The phone uses the same field throughout. These are Fuju captures on Linux with safe area and keyboard insets supplied by the test window. The area reserved for the system keyboard has no keyboard artwork. The agent received the number 5 after the turn back to portrait.
