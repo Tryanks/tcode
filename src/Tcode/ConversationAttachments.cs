@@ -14,8 +14,10 @@ public sealed partial class Workspace
 
     private void ResumeFileSelection()
     {
-        if (!Online || attachmentAccess != (connection, SessionId) ||
+        if (!Online || !ComposerEditable || connection is not { Closed: false } machine || attachmentAccess != (machine, SessionId) ||
             !messageDrafts.TryGetValue((HostId, SessionId), out var draft)) return;
+        foreach (var path in draft.PendingDiscards) _ = DiscardAttachment(machine, SessionId, path);
+        draft.PendingDiscards.Clear();
         foreach (var transfer in draft.Transfers.Where(t => t.WaitingForConnection).ToArray())
             StartAttachment(HostId, SessionId, draft, transfer);
     }
@@ -164,6 +166,9 @@ public sealed partial class Workspace
         AttachmentTransfer transfer, long limit, bool local, Locale language, CancellationToken cancel)
     {
         var item = transfer.Item;
+        var scope = Scope;
+        string? abandoned = null;
+        bool interrupted = false;
         MessageFile? added = null;
         string? error = null;
         try
@@ -173,11 +178,12 @@ public sealed partial class Workspace
                 percent => window.Post(() =>
                 {
                     if (!cancel.IsCancellationRequested) transfer.Percent.Value = percent;
-                }), language, cancel), cancel).ConfigureAwait(false);
+                }), language, cancel, path => abandoned = path), cancel).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception failure)
         {
+            interrupted = failure is OperationCanceledException or ObjectDisposedException or IOException and not Connection.Rejected;
             string key = failure is Meziantou.Framework.Imaging.ImageException ? "attach.decode_failed" : "attach.upload_failed_detail";
             error = language.Get(key).Replace("%{name}", item.Name).Replace("%{error}", failure.Message);
         }
@@ -185,10 +191,20 @@ public sealed partial class Workspace
         {
             transfer.Active?.Dispose();
             transfer.Active = null;
+            bool current = !Unmounted.IsCancellationRequested && !ViewOnly && host == HostId &&
+                JsonNode.DeepEquals(scope, Scope) && messageDrafts.GetValueOrDefault((host, session)) == draft;
+            if (current && abandoned != null) draft.PendingDiscards.Add(abandoned);
             if (cancel.IsCancellationRequested || !draft.Transfers.Contains(transfer))
             {
                 if (added is { Uploaded: true }) _ = DiscardAttachment(machine, session, added.Path);
                 draft.Transfers.Remove(transfer);
+            }
+            else if (interrupted && current && !local && machine.CanRetry &&
+                (machine.Closed || machine != connection) && transfer.Reconnects < 2)
+            {
+                transfer.Reconnects++;
+                transfer.WaitingForConnection = true;
+                transfer.Percent.Value = 0;
             }
             else if (error != null) transfer.Error.Value = error;
             else
@@ -201,6 +217,7 @@ public sealed partial class Workspace
                 draft.Transfers.Remove(transfer);
             }
             draft.Changes.Value++;
+            if (transfer.WaitingForConnection || abandoned != null) ResumeFileSelection();
         });
     }
 

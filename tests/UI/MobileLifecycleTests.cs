@@ -70,6 +70,80 @@ public sealed class MobileLifecycleTests
         finally { app.Await(view.ShutDownForQuit(), Limit); }
     });
 
+    private sealed class DelayedFile(byte[] bytes) : FileItem("transfer.bin", null)
+    {
+        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Continue = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int opens;
+        public override bool CanWrite => false;
+        public override Task<Stream> OpenWriteAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<Stream>(Interlocked.Increment(ref opens) == 1
+                ? new DelayedRead(bytes, Started, Continue)
+                : new MemoryStream(bytes, writable: false));
+
+        private sealed class DelayedRead(byte[] content, TaskCompletionSource started, TaskCompletionSource resume)
+            : MemoryStream(content, writable: false)
+        {
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                if (Position > 0 && started.TrySetResult()) await resume.Task.WaitAsync(cancellationToken);
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task ASecondDisconnectDuringAPickerUploadRestartsOnlyTheUncancelledFile(bool remove) => PairedHosts.Run((hosts, ids) =>
+    {
+        var view = new Workspace(ids[0], () => { });
+        using var app = UITest.Mount(() => view, new Size(1100, 750));
+        var writes = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var bytes = new byte[524288 + 53];
+        Random.Shared.NextBytes(bytes);
+        var source = new DelayedFile(bytes);
+        try
+        {
+            hosts[0].Authorizing += (call, kind) =>
+            {
+                if (kind == "query" && call.Type == "write_upload") writes.Enqueue((string)call.Args["path"]!);
+            };
+            view.RequestThread("review", null);
+            app.RunUntil(() => view.Online && app.TryFind(n => n.TestIdentifier == "message-input") != null, Limit);
+            app.Fill(app.FindByTestId("message-input"), "Keep this draft");
+            app.Click(app.FindByLabel("Add"));
+            app.Click(app.FindByText("Attach files"));
+            app.RunUntil(() => app.OpenFilePicker != null);
+            view.UpdateVisibility(AppState.Background);
+            app.AnswerFilePicker(source);
+            view.UpdateVisibility(AppState.Active);
+            app.RunUntil(() => source.Started.Task.IsCompleted, Limit);
+            var partial = writes.Single();
+            Assert.AreEqual(524288L, new FileInfo(partial).Length);
+            view.UpdateVisibility(AppState.Background);
+            if (remove) app.Click(app.FindByLabel("Remove file transfer.bin"));
+            view.UpdateVisibility(AppState.Active);
+            app.RunUntil(() => view.Online, Limit);
+            source.Continue.TrySetResult();
+            app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "send-message" && n.IsEffectivelyEnabled) != null ||
+                app.FindAllContainingText("Retry").Count > 0, Limit);
+            Assert.IsEmpty(app.FindAllContainingText("Retry"));
+            app.RunUntil(() => !File.Exists(partial), Limit);
+            if (remove) Assert.HasCount(1, writes);
+            else
+            {
+                Assert.HasCount(3, writes);
+                Assert.AreNotEqual(partial, writes.Last());
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(writes.Last()));
+            }
+            Assert.AreEqual("Keep this draft", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+            Assert.IsEmpty(view.Error, view.Error);
+        }
+        finally { source.Continue.TrySetResult(); app.Await(view.ShutDownForQuit(), Limit); }
+    });
+
     [TestMethod]
     public Task AThreadDeletedOnAnotherDeviceWhileParkedDoesNotBlockTheOtherHost() => PairedHosts.Run((hosts, ids) =>
     {

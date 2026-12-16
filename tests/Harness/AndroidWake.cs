@@ -181,6 +181,7 @@ internal static class AndroidWake
         private async Task PrepareFile(string path, string devicePath)
         {
             await adb("push", path, devicePath);
+            await adb("shell", "touch", devicePath);
             await adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + devicePath);
         }
 

@@ -258,7 +258,13 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             ProjectFilter = Search = Error = "";
             ClearRuntimeCards();
             foreach (var draft in messageDrafts.Values)
-                if (draft.Transfers.RemoveAll(item => item.WaitingForConnection) > 0) draft.Changes.Value++;
+            {
+                draft.PendingDiscards.Clear();
+                if (draft.Transfers.Count == 0) continue;
+                foreach (var item in draft.Transfers) item.Active?.Cancel();
+                draft.Transfers.Clear();
+                draft.Changes.Value++;
+            }
             ResetPaneLayout();
         }
         if (type == "index_upsert_project" && (string?)data?["id"] is { } changedProject) InvalidateArtwork(changedProject);

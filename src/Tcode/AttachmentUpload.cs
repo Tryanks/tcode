@@ -9,6 +9,7 @@ internal sealed class AttachmentTransfer(StorageItem item)
 {
     internal StorageItem Item { get; } = item;
     internal bool WaitingForConnection { get; set; }
+    internal int Reconnects { get; set; }
     internal CancellationTokenSource? Active { get; set; }
     internal readonly Signal<string> Error = new("");
     internal readonly Signal<int> Percent = new(0);
@@ -76,7 +77,7 @@ internal static class AttachmentUpload
     }
 
     internal static async Task<MessageFile?> Send(Connection machine, string session, FileItem item,
-        Func<long, Task<bool>> allow, Action<int> progress, Locale locale, CancellationToken cancel)
+        Func<long, Task<bool>> allow, Action<int> progress, Locale locale, CancellationToken cancel, Action<string>? abandoned = null)
     {
         await using var first = await item.OpenReadAsync(cancel).ConfigureAwait(false);
         long size = 0;
@@ -117,16 +118,24 @@ internal static class AttachmentUpload
         }
         catch (Exception transfer)
         {
-            try { await Discard(machine, session, path).ConfigureAwait(false); }
+            try
+            {
+                if (!await Discard(machine, session, path).ConfigureAwait(false)) abandoned?.Invoke(path);
+            }
             catch (Exception cleanup) { throw new AggregateException(transfer, cleanup); }
             throw;
         }
     }
 
-    internal static async Task Discard(Connection machine, string session, string path)
+    internal static async Task<bool> Discard(Connection machine, string session, string path)
     {
-        if (!machine.Closed)
+        if (machine.Closed) return false;
+        try
+        {
             await machine.RequestAsync("query", "discard_upload", new JsonObject
                 { ["session_id"] = session, ["path"] = path }).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception error) when (machine.Closed && error is not Connection.Rejected) { return false; }
     }
 }
