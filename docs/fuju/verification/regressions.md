@@ -34,6 +34,8 @@ The iOS driver records existing upload paths before Paste and requires exactly o
 
 In the [other run of this commit](https://github.com/jiayuqi7813/tcode/actions/runs/49712234706/job/153136593636), the driver waited for “Cancel” or “Close”. The Files sheet was already open. Its accessibility tree included Recents and Search, but the close button had neither expected name. For the pinned iPhone 17 portrait configuration the driver waits for the rendered cross before tapping it. It checks the app's cancellation callback after every dismissal. I replayed both runs' picker screenshots locally. The simulator check opens and cancels Files and Photos five times each.
 
+The [upstream job](https://github.com/Tryanks/tcode/actions/runs/49718299945/job/153157009699) and [branch job](https://github.com/jiayuqi7813/tcode/actions/runs/49718290998/job/153156968810) on c36bfa3d each dismissed Files and Photos five times. Each run found a single new 1,771,160-byte PNG and matched all 15,355 pixel samples at 1,024 × 1,024. Both iOS 27.2 simulators reached the [correct invitation screen](../../fuju-comparison/additional.md#ios) for an incomplete URL delivered while running and on cold launch. The earlier pairing step used a separate valid invitation.
+
 ## Retrying a picker upload
 
 [Android 15](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153093571215) opened Orchard.txt on a paired host. The heartbeat timed out during the first write. The client restored the thread over the LAN, then stalled on the same write. That trace establishes the failing stage. It does not identify the cause of the stall.

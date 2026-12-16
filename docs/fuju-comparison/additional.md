@@ -327,7 +327,7 @@ On the [API 35 emulator](https://github.com/jiayuqi7813/tcode/actions/runs/49712
 
 ## iOS
 
-On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277), I opened Files and Photos from the attachment sheet and cancelled both. The [iOS 27.2 run with the system Paste control](https://github.com/Tryanks/tcode/actions/runs/49712245793/job/153137002613) showed photo-1.png in the composer. The check stopped when it tried to decode a different test's empty text file. See [the reproduction](../fuju/verification/regressions.md#pasting-an-image-on-ios).
+On an [iPhone 17 simulator running iOS 27.2](https://github.com/Tryanks/tcode/actions/runs/49718299945/job/153157009699), the driver opened and dismissed Files and Photos five times each. It used the system Paste control, verified the one new image on the paired host at 1,024 × 1,024 and compared 15,355 pixels. [Both picker and paste checks](../fuju/verification/regressions.md#pasting-an-image-on-ios) passed on two independent runners. The final two screenshots show the incomplete link `tcode://pair?v=1` reaching Add a machine with the app already running and after termination. The error below the field is expected for that link.
 
 [iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
 
@@ -350,6 +350,10 @@ On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49
 | System Paste control | Image attached |
 | --- | --- |
 | [![System Paste control](additional/ios-paste-control.png)](additional/ios-paste-control.png) | [![Image attached](additional/ios-pasted.png)](additional/ios-pasted.png) |
+
+| Link opened while running | Link opened after termination |
+| --- | --- |
+| [![Link opened while running](additional/ios-warm-link.png)](additional/ios-warm-link.png) | [![Link opened after termination](additional/ios-cold-link.png)](additional/ios-cold-link.png) |
 
 ## Review and merge
 
