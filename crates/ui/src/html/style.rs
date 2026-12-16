@@ -13,7 +13,8 @@ use gpui::{
 
 use super::color::{hsla_to_css, parse_color_for_mode, split_top_level_commas};
 use super::css::{
-    ActiveRules, Budget, Declaration, PseudoElement, Vars, number, parse_declarations, resolve_vars,
+    ActiveRules, Budget, Declaration, PseudoElement, Vars, number, parse_declarations,
+    resolve_vars, split_whitespace_preserving_parens,
 };
 use super::dom::{Document, ElementData, NodeId};
 use crate::theme::Theme;
@@ -117,7 +118,14 @@ pub(crate) enum VerticalAlign {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StopGradient {
     pub(crate) horizontal: bool,
-    pub(crate) stops: Vec<(Hsla, f32)>,
+    pub(crate) tile: f32,
+    pub(crate) stops: Vec<(Hsla, GradientPosition)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GradientPosition {
+    pub(crate) fraction: f32,
+    pub(crate) pixels: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -191,8 +199,11 @@ pub(crate) struct ComputedStyle {
     pub(crate) content: Option<String>,
     pub(crate) border_box: bool,
     pub(crate) justify_items: Option<AlignItems>,
+    pub(crate) justify_self: Option<AlignItems>,
+    pub(super) container_width: Option<f32>,
+    is_container: bool,
     pub(crate) line_clamp: Option<usize>,
-    pub(crate) translate: (f32, f32),
+    pub(crate) translate: Translation,
     pub(crate) vertical_align: VerticalAlign,
     pub(crate) gradient: Option<Rc<StopGradient>>,
     pub(crate) svg_paint: Option<Rc<str>>,
@@ -241,12 +252,35 @@ impl ComputedStyle {
             line_through: parent.line_through,
             visibility: parent.visibility,
             border_collapse: parent.border_collapse,
+            container_width: parent.container_width,
             ..Self::defaults(
                 parent.color,
                 parent.font_family.clone(),
                 parent.vars.clone(),
             )
         }
+    }
+
+    pub(super) fn collapse_with_previous(&mut self, bottom: &mut Pixels) {
+        if self.position == Position::Absolute || self.display == DisplayKind::None {
+            return;
+        }
+        if self.display.is_inline_like() {
+            *bottom = px(0.);
+            return;
+        }
+        let margin = |edge| match self.margin[edge] {
+            Some(Length::Definite(DefiniteLength::Absolute(value))) => {
+                value.to_pixels(px(BASE_FONT_PX))
+            }
+            _ => px(0.),
+        };
+        let top = margin(TOP);
+        let below = margin(BOTTOM);
+        if top > px(0.) && *bottom > px(0.) {
+            self.margin[TOP] = Some((top - *bottom).max(px(0.)).into());
+        }
+        *bottom = below;
     }
 
     pub(crate) fn has_inline_box(&self) -> bool {
@@ -256,7 +290,9 @@ impl ComputedStyle {
         let drawn = |border: Option<AbsoluteLength>| {
             border.is_some_and(|border| border != AbsoluteLength::from(px(0.0)))
         };
-        wide(self.padding[RIGHT])
+        self.position == Position::Absolute
+            || self.translate != Translation::default()
+            || wide(self.padding[RIGHT])
             || wide(self.padding[LEFT])
             || self.border_w.into_iter().any(drawn)
             || self.width.is_some()
@@ -273,6 +309,32 @@ impl ComputedStyle {
 
     pub(crate) fn height_px(&self) -> Option<f32> {
         definite_to_px(self.height.and_then(definite), self.font_size)
+    }
+
+    pub(crate) fn content_width(&self, available: f32) -> f32 {
+        let chrome = [LEFT, RIGHT]
+            .into_iter()
+            .map(|side| {
+                resolve_length(self.padding[side].map(Length::Definite), available)
+                    .unwrap_or_default()
+                    + self.border_w[side]
+                        .map_or(0., |width| f32::from(width.to_pixels(px(BASE_FONT_PX))))
+            })
+            .sum::<f32>();
+        let content = |length| {
+            resolve_length(length, available).map(|width| {
+                if self.border_box {
+                    width - chrome
+                } else {
+                    width
+                }
+            })
+        };
+        content(self.width)
+            .unwrap_or(available - chrome)
+            .min(content(self.max_width).unwrap_or(f32::INFINITY))
+            .max(content(self.min_width).unwrap_or_default())
+            .max(0.)
     }
 
     pub(crate) fn chrome_below(&self) -> f32 {
@@ -403,14 +465,6 @@ impl ComputedStyle {
                 *dst = sized(src, chrome);
             }
         }
-        if self.translate != (0.0, 0.0) && self.position != Position::Absolute {
-            if self.inset[LEFT].is_none() && self.inset[RIGHT].is_none() {
-                style.inset.left = Some(px(self.translate.0).into());
-            }
-            if self.inset[TOP].is_none() && self.inset[BOTTOM].is_none() {
-                style.inset.top = Some(px(self.translate.1).into());
-            }
-        }
         apply_edges(&mut style.margin, self.margin);
         if self.margin_auto_x {
             style.margin.left = Some(Length::Auto);
@@ -471,7 +525,10 @@ impl ComputedStyle {
         );
 
         self.apply_text_to(style);
-        if matches!(self.white_space, WhiteSpaceMode::NoWrap) {
+        if matches!(
+            self.white_space,
+            WhiteSpaceMode::NoWrap | WhiteSpaceMode::Pre
+        ) {
             style.text.white_space = Some(WhiteSpace::Nowrap);
         }
         if (self.text_ellipsis
@@ -675,6 +732,7 @@ impl Palette {
 
 pub(crate) struct Cascade<'a> {
     pub(crate) doc: &'a Document,
+    pub(crate) viewport_width: f32,
     pub(crate) rules: ActiveRules<'a>,
     pub(crate) theme: &'a Palette,
     pub(crate) budget: Budget,
@@ -705,9 +763,13 @@ impl Cascade<'_> {
         let mut style = ComputedStyle::inherit_from(parent);
         apply_ua_defaults(&mut style, el, self.theme);
 
-        let matched = self
-            .rules
-            .matching_declarations(self.doc, node_id, None, &mut self.budget);
+        let matched = self.rules.matching_declarations(
+            self.doc,
+            node_id,
+            None,
+            parent.container_width,
+            &mut self.budget,
+        );
         let inline = el
             .inline_style
             .as_deref()
@@ -721,6 +783,10 @@ impl Cascade<'_> {
         self.apply(&mut style, &ordered, parent.font_size);
 
         apply_html_presentational_attrs(&mut style, el);
+        if style.is_container {
+            let width = parent.container_width.unwrap_or(self.viewport_width);
+            style.container_width = Some(style.content_width(width));
+        }
 
         style
     }
@@ -731,9 +797,13 @@ impl Cascade<'_> {
         parent: &ComputedStyle,
         pseudo: PseudoElement,
     ) -> Option<ComputedStyle> {
-        let matched =
-            self.rules
-                .matching_declarations(self.doc, node_id, Some(pseudo), &mut self.budget);
+        let matched = self.rules.matching_declarations(
+            self.doc,
+            node_id,
+            Some(pseudo),
+            parent.container_width,
+            &mut self.budget,
+        );
         if matched.is_empty() {
             return None;
         }
@@ -759,7 +829,14 @@ impl Cascade<'_> {
             if !self.budget.spend(cost(&decl.value)) {
                 return;
             }
-            apply_declaration(style, decl, parent_em, self.theme, &mut self.clamped);
+            apply_declaration(
+                style,
+                decl,
+                parent_em,
+                self.theme,
+                self.viewport_width,
+                &mut self.clamped,
+            );
         }
     }
 }
@@ -810,10 +887,16 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             let (scale, weight, mt, mb, lh) = match el.tag.as_str() {
                 "h1" => (1.5, FontWeight::BOLD, 4.0, 8.0, Some(1.25)),
                 "h2" => (1.25, FontWeight::SEMIBOLD, 6.0, 6.0, Some(1.3)),
-                "h3" => (1.1, FontWeight::SEMIBOLD, 4.0, 4.0, None),
+                "h3" => (
+                    1.17,
+                    FontWeight::BOLD,
+                    style.font_size * 1.17,
+                    style.font_size * 1.17,
+                    None,
+                ),
                 _ => (1.0, FontWeight::SEMIBOLD, 0.0, 4.0, None),
             };
-            style.font_size = BASE_FONT_PX * scale;
+            style.font_size *= scale;
             style.font_weight = weight;
             if mt > 0.0 {
                 style.margin[TOP] = Some(px(mt).into());
@@ -827,7 +910,6 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
         "ul" | "ol" => {
             style.padding[LEFT] = Some(px(18.0).into());
             style.margin[BOTTOM] = Some(px(8.0).into());
-            style.row_gap = Some(px(3.0).into());
         }
         "strong" | "b" => style.font_weight = FontWeight::SEMIBOLD,
         "em" | "i" | "cite" => style.font_style = FontStyle::Italic,
@@ -846,9 +928,6 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.font_family = theme.font_mono.clone();
             style.font_size = (BASE_FONT_PX * 0.9).max(11.5);
             style.white_space = WhiteSpaceMode::Pre;
-            style.padding = edges_vh(10.0, 12.0);
-            style.radius = [Some(px(6.0).into()); 4];
-            set_bg(style, theme.muted);
             style.overflow_x = Some(Overflow::Scroll);
             style.margin[BOTTOM] = Some(px(8.0).into());
         }
@@ -867,15 +946,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.margin[BOTTOM] = Some(px(10.0).into());
             set_bg(style, theme.border);
         }
-        "dt" => {
-            style.font_weight = FontWeight::SEMIBOLD;
-            style.margin[TOP] = Some(px(6.0).into());
-        }
-        "dd" => {
-            style.padding[LEFT] = Some(px(14.0).into());
-            style.margin[BOTTOM] = Some(px(4.0).into());
-            style.color = theme.muted_foreground;
-        }
+        "dd" => style.margin[LEFT] = Some(px(40.0).into()),
         _ => {}
     }
 }
@@ -917,6 +988,7 @@ fn apply_declaration(
     decl: &Declaration,
     parent_em: f32,
     theme: &Palette,
+    viewport_width: f32,
     clamped: &mut bool,
 ) {
     let Some(raw) = resolve_vars(&decl.value, &style.vars) else {
@@ -927,10 +999,27 @@ fn apply_declaration(
         return;
     }
     let em = style.font_size;
+    let resolved;
+    let val = if let Some(length) = responsive_length(
+        val,
+        if decl.name == "font-size" {
+            parent_em
+        } else {
+            em
+        },
+        viewport_width,
+        style.container_width,
+    ) {
+        resolved = format!("{length}px");
+        &resolved
+    } else {
+        val
+    };
     let dark = theme.dark;
 
     match decl.name.as_str() {
         "display" => style.display = parse_display(val).unwrap_or(style.display),
+        "container-type" => style.is_container = matches!(val, "inline-size" | "size"),
         "visibility" => {
             if val.eq_ignore_ascii_case("hidden") || val.eq_ignore_ascii_case("collapse") {
                 style.visibility = Visibility::Hidden;
@@ -1059,20 +1148,20 @@ fn apply_declaration(
             style.border_w[side_index(side)] = parse_border_width(val, em);
         }
         "border-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                style.border_color = Some(c.resolve(style.color));
+            if let Some(c) = parse_color_for_mode(val, dark, style.color) {
+                style.border_color = Some(c);
                 style.border_side_color = [None; 4];
             }
         }
         "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
+            if let Some(c) = parse_color_for_mode(val, dark, style.color) {
                 let side = decl
                     .name
                     .strip_prefix("border-")
                     .unwrap()
                     .strip_suffix("-color")
                     .unwrap();
-                style.border_side_color[side_index(side)] = Some(c.resolve(style.color));
+                style.border_side_color[side_index(side)] = Some(c);
             }
         }
         "border-style" => {
@@ -1126,6 +1215,7 @@ fn apply_declaration(
             }
         }
         "justify-items" => style.justify_items = parse_align_items(val),
+        "justify-self" => style.justify_self = parse_align_items(val),
         "table-layout" => style.table_fixed = val.eq_ignore_ascii_case("fixed"),
         "box-sizing" => style.border_box = val.eq_ignore_ascii_case("border-box"),
         "line-clamp" | "-webkit-line-clamp" => {
@@ -1143,8 +1233,8 @@ fn apply_declaration(
         }
         "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" => {
             if !val.contains(['"', '<', '>', '&', ';', '{', '}']) {
-                let value = match parse_color_for_mode(val, dark) {
-                    Some(color) => hsla_to_css(color.resolve(style.color)),
+                let value = match parse_color_for_mode(val, dark, style.color) {
+                    Some(color) => hsla_to_css(color),
                     None => val.to_owned(),
                 };
                 let paint = format!(
@@ -1191,8 +1281,8 @@ fn apply_declaration(
         }
 
         "background-color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                set_bg(style, c.resolve(style.color));
+            if let Some(c) = parse_color_for_mode(val, dark, style.color) {
+                set_bg(style, c);
             }
         }
         "background" | "background-image" => {
@@ -1200,15 +1290,15 @@ fn apply_declaration(
             if val.eq_ignore_ascii_case("none") {
                 style.background = None;
                 style.background_hsla = None;
-            } else if let Some((grad, stops)) = parse_linear_gradient(val, style.color, dark) {
+            } else if let Some((grad, stops)) = parse_linear_gradient(val, style.color, dark, em) {
                 style.background = Some(Fill::Color(grad));
                 style.background_hsla = None;
                 style.gradient = stops.map(Rc::new);
-            } else if let Some(c) = parse_color_for_mode(val, dark).or_else(|| {
+            } else if let Some(c) = parse_color_for_mode(val, dark, style.color).or_else(|| {
                 val.split_whitespace()
-                    .find_map(|t| parse_color_for_mode(t, dark))
+                    .find_map(|t| parse_color_for_mode(t, dark, style.color))
             }) {
-                set_bg(style, c.resolve(style.color));
+                set_bg(style, c);
             }
         }
         "box-shadow" => {
@@ -1239,8 +1329,8 @@ fn apply_declaration(
         "overflow-y" => style.overflow_y = parse_overflow(val),
 
         "color" => {
-            if let Some(c) = parse_color_for_mode(val, dark) {
-                style.color = c.resolve(style.color);
+            if let Some(c) = parse_color_for_mode(val, dark, style.color) {
+                style.color = c;
             }
         }
         "font-size" => {
@@ -1276,7 +1366,7 @@ fn apply_declaration(
         }
         "line-height" => {
             if val.eq_ignore_ascii_case("normal") {
-                style.line_height = Some(DefiniteLength::Fraction(1.45));
+                style.line_height = Some(DefiniteLength::Fraction(1.2));
             } else if let Some(mult) = number(val) {
                 style.line_height = Some(DefiniteLength::Fraction(mult.clamp(0.8, 4.0)));
             } else if let Some(n) = val.strip_suffix('%').and_then(number) {
@@ -1460,9 +1550,9 @@ fn parse_border_shorthand(
             continue;
         }
         if color.is_none()
-            && let Some(c) = parse_color_for_mode(tok, dark)
+            && let Some(c) = parse_color_for_mode(tok, dark, current)
         {
-            color = Some(c.resolve(current));
+            color = Some(c);
         }
     }
     if style.is_some() && width.is_none() {
@@ -1746,6 +1836,39 @@ pub(crate) fn parse_px_f32(raw: &str, em: f32) -> Option<f32> {
     })
 }
 
+pub(super) fn resolve_length(length: Option<Length>, base: f32) -> Option<f32> {
+    match length.and_then(definite)? {
+        DefiniteLength::Absolute(length) => Some(f32::from(length.to_pixels(px(BASE_FONT_PX)))),
+        DefiniteLength::Fraction(share) => Some(base * share),
+    }
+}
+
+fn responsive_length(raw: &str, em: f32, viewport: f32, container: Option<f32>) -> Option<f32> {
+    let relative = |s: &str| {
+        let (n, width) = if let Some(n) = s.strip_suffix("vw") {
+            (n, viewport)
+        } else {
+            (
+                s.strip_suffix("cqw").or_else(|| s.strip_suffix("cqi"))?,
+                container.unwrap_or(viewport),
+            )
+        };
+        Some(bounded_px(number(n)? * width / 100.0))
+    };
+    let Some(inner) = raw
+        .strip_prefix("clamp(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return relative(raw);
+    };
+    let parts = split_top_level_commas(inner);
+    let [min, value, max] = parts.as_slice() else {
+        return None;
+    };
+    let length = |s: &str| relative(s.trim()).or_else(|| parse_px_f32(s, em));
+    Some(length(min)?.max(length(value)?.min(length(max)?)))
+}
+
 fn definite(length: Length) -> Option<DefiniteLength> {
     match length {
         Length::Definite(length) => Some(length),
@@ -1993,7 +2116,7 @@ fn parse_grid_line_range(val: &str, clamped: &mut bool) -> Option<Range<GridPlac
         }
         if let Ok(line) = t.parse::<i64>() {
             let last = i64::from(MAX_GRID_TRACKS) + 1;
-            *clamped |= line.abs() > last;
+            *clamped |= line.unsigned_abs() > last as u64;
             return GridPlacement::Line(line.clamp(-last, last) as i16);
         }
         GridPlacement::Auto
@@ -2016,6 +2139,7 @@ fn parse_linear_gradient(
     val: &str,
     current: Hsla,
     dark: bool,
+    em: f32,
 ) -> Option<(Background, Option<StopGradient>)> {
     let lower = val.to_ascii_lowercase();
     let open = lower.find("linear-gradient(")?;
@@ -2048,10 +2172,10 @@ fn parse_linear_gradient(
         start_idx = 1;
     }
 
-    let mut stops: Vec<(Hsla, Option<f32>)> = parts[start_idx..]
+    let mut stops: Vec<_> = parts[start_idx..]
         .iter()
         .take(MAX_GRADIENT_STOPS)
-        .filter_map(|part| parse_gradient_stop(part, current, dark))
+        .filter_map(|part| parse_gradient_stop(part, current, dark, em))
         .collect();
     if stops.len() < 2 {
         return None;
@@ -2069,80 +2193,135 @@ fn parse_linear_gradient(
             }
         }
     }
-    let first = stops[0];
-    let last = stops[stops.len() - 1];
+    let count = stops.len();
+    let start = GradientPosition::default();
+    let end = GradientPosition {
+        fraction: 1.0,
+        pixels: 0.0,
+    };
+    stops[0].1.get_or_insert(start);
+    stops[count - 1].1.get_or_insert(end);
     let background = linear_gradient(
         angle,
-        linear_color_stop(first.0, first.1.unwrap_or(0.0)),
-        linear_color_stop(last.0, last.1.unwrap_or(1.0)),
+        linear_color_stop(stops[0].0, stops[0].1.unwrap_or(start).fraction),
+        linear_color_stop(
+            stops[count - 1].0,
+            stops[count - 1].1.unwrap_or(end).fraction,
+        ),
     );
     let quarter = (angle / 90.0).round();
-    if stops.len() == 2 || (angle - quarter * 90.0).abs() > 0.5 {
+    if (angle - quarter * 90.0).abs() > 0.5 {
         return Some((background, None));
     }
-    let count = stops.len();
-    stops[0].1.get_or_insert(0.0);
-    stops[count - 1].1.get_or_insert(1.0);
-    let mut placed: Vec<(Hsla, f32)> = Vec::with_capacity(count);
-    let mut index = 0;
-    while index < count {
-        let Some(at) = stops[index].1 else {
-            let before = placed.last().map_or(0.0, |stop| stop.1);
-            let next = (index..count)
-                .find(|&later| stops[later].1.is_some())
-                .unwrap_or(count - 1);
-            let after = stops[next].1.unwrap_or(1.0).max(before);
-            let steps = (next - index + 1) as f32;
-            for (step, stop) in stops[index..next].iter().enumerate() {
-                placed.push((
-                    stop.0,
-                    before + (after - before) * (step + 1) as f32 / steps,
-                ));
-            }
-            index = next;
-            continue;
-        };
-        placed.push((
-            stops[index].0,
-            at.max(placed.last().map_or(0.0, |stop| stop.1)),
-        ));
-        index += 1;
-    }
     let quarter = quarter.rem_euclid(4.0) as u8;
+    let horizontal = matches!(quarter, 1 | 3);
+    let tail = &rest[close? + 1..];
+    let tile = tail
+        .split_once('/')
+        .and_then(|(_, size)| {
+            let repeat = if horizontal { "repeat-x" } else { "repeat-y" };
+            if !size
+                .split_whitespace()
+                .any(|w| w == repeat || w == "repeat")
+            {
+                return None;
+            }
+            let extent = size.split_whitespace().nth(usize::from(!horizontal))?;
+            number(extent.strip_suffix('%')?).map(|pct| (pct / 100.0).clamp(1.0 / 256.0, 1.0))
+        })
+        .unwrap_or(1.0);
+    if count == 2
+        && tile == 1.0
+        && stops
+            .iter()
+            .all(|(_, at)| at.is_none_or(|at| at.pixels == 0.))
+    {
+        return Some((background, None));
+    }
+    let mut placed = Vec::with_capacity(count);
+    let mut previous = 0;
+    let mut before = stops[0].1.unwrap_or(start);
+    placed.push((stops[0].0, before));
+    for (index, &(color, position)) in stops.iter().enumerate().skip(1) {
+        let Some(at) = position else { continue };
+        for (step, &(middle, _)) in stops[previous + 1..index].iter().enumerate() {
+            let t = (step + 1) as f32 / (index - previous) as f32;
+            placed.push((
+                middle,
+                GradientPosition {
+                    fraction: before.fraction + (at.fraction - before.fraction) * t,
+                    pixels: before.pixels + (at.pixels - before.pixels) * t,
+                },
+            ));
+        }
+        placed.push((color, at));
+        previous = index;
+        before = at;
+    }
     if matches!(quarter, 0 | 3) {
         placed.reverse();
-        for stop in &mut placed {
-            stop.1 = 1.0 - stop.1;
+        for (_, at) in &mut placed {
+            at.fraction = 1.0 - at.fraction;
+            at.pixels = -at.pixels;
         }
     }
     Some((
         background,
         Some(StopGradient {
-            horizontal: matches!(quarter, 1 | 3),
+            horizontal,
+            tile,
             stops: placed,
         }),
     ))
 }
 
-fn parse_translate(val: &str, em: f32) -> (f32, f32) {
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Translation {
+    pixels: gpui::Point<Pixels>,
+    fraction: gpui::Point<f32>,
+}
+
+impl Translation {
+    pub(super) fn apply(self, child: AnyElement) -> AnyElement {
+        if self == Self::default() {
+            return child;
+        }
+        crate::motion::wrap_prepaint(None, child, move |_, bounds, child, window, cx| {
+            let offset = self.pixels
+                + point(
+                    bounds.size.width * self.fraction.x,
+                    bounds.size.height * self.fraction.y,
+                );
+            window.with_element_offset(offset, |window| {
+                child.as_mut().unwrap().prepaint(window, cx)
+            });
+        })
+    }
+}
+
+fn parse_translate(val: &str, em: f32) -> Translation {
     let lower = val.to_ascii_lowercase();
-    let mut moved = (0.0f32, 0.0f32);
+    let mut moved = Translation::default();
     let mut rest = lower.as_str();
     while let Some(open) = rest.find('(') {
         let name = rest[..open].trim();
         let Some(close) = rest[open..].find(')') else {
             break;
         };
-        let args: Vec<f32> = rest[open + 1..open + close]
-            .split(',')
-            .map(|arg| parse_px_f32(arg.trim(), em).unwrap_or(0.0))
-            .collect();
-        let arg = |index: usize| bounded_px(args.get(index).copied().unwrap_or(0.0));
-        match name {
-            "translate" => moved = (moved.0 + arg(0), moved.1 + arg(1)),
-            "translatex" => moved.0 += arg(0),
-            "translatey" => moved.1 += arg(0),
-            _ => {}
+        let mut args = rest[open + 1..open + close].split(',');
+        let mut shift = |pixels: &mut Pixels, fraction: &mut f32| match args
+            .next()
+            .and_then(|arg| parse_definite(arg, em))
+        {
+            Some(DefiniteLength::Fraction(share)) => *fraction += share,
+            Some(DefiniteLength::Absolute(length)) => *pixels += length.to_pixels(px(BASE_FONT_PX)),
+            None => {}
+        };
+        if matches!(name, "translate" | "translatex") {
+            shift(&mut moved.pixels.x, &mut moved.fraction.x);
+        }
+        if matches!(name, "translate" | "translatey") {
+            shift(&mut moved.pixels.y, &mut moved.fraction.y);
         }
         rest = &rest[open + close + 1..];
     }
@@ -2184,18 +2363,35 @@ fn parse_gradient_direction(raw: &str) -> Option<f32> {
     None
 }
 
-fn parse_gradient_stop(raw: &str, current: Hsla, dark: bool) -> Option<(Hsla, Option<f32>)> {
+fn parse_gradient_stop(
+    raw: &str,
+    current: Hsla,
+    dark: bool,
+    em: f32,
+) -> Option<(Hsla, Option<GradientPosition>)> {
     let tokens = split_whitespace_preserving_parens(raw.trim());
-    if tokens.is_empty() {
-        return None;
-    }
-    let color = parse_color_for_mode(tokens[0], dark)?.resolve(current);
-    let pct = tokens
-        .get(1)
-        .and_then(|t| t.strip_suffix('%'))
-        .and_then(number)
-        .map(|n| (n / 100.0).clamp(0.0, 1.0));
-    Some((color, pct))
+    let color = parse_color_for_mode(tokens.first()?, dark, current)?;
+    let position = tokens.get(1).and_then(|token| {
+        let mut terms = strip_calc(token).unwrap_or(token).split_whitespace();
+        let first = terms.next()?;
+        if let Some(percent) = first.strip_suffix('%').and_then(number) {
+            let pixels = match terms.next() {
+                Some("+") => parse_px_f32(terms.next()?, em)?,
+                Some("-") => -parse_px_f32(terms.next()?, em)?,
+                _ => 0.0,
+            };
+            Some(GradientPosition {
+                fraction: (percent / 100.0).clamp(0.0, 1.0),
+                pixels,
+            })
+        } else {
+            Some(GradientPosition {
+                fraction: 0.0,
+                pixels: parse_px_f32(first, em)?,
+            })
+        }
+    });
+    Some((color, position))
 }
 
 fn parse_box_shadows(val: &str, em: f32, current: Hsla, dark: bool) -> Vec<BoxShadow> {
@@ -2210,8 +2406,8 @@ fn parse_box_shadows(val: &str, em: f32, current: Hsla, dark: bool) -> Vec<BoxSh
                     inset = true;
                 } else if let Some(p) = parse_px_f32(tok, em) {
                     nums.push(p);
-                } else if let Some(c) = parse_color_for_mode(tok, dark) {
-                    color = Some(c.resolve(current));
+                } else if let Some(c) = parse_color_for_mode(tok, dark, current) {
+                    color = Some(c);
                 }
             }
             if nums.len() < 2 {
@@ -2268,35 +2464,6 @@ fn unescape_css_string(s: &str) -> String {
         } else {
             out.push(ch);
         }
-    }
-    out
-}
-
-pub(crate) fn split_whitespace_preserving_parens(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0u32;
-    let mut start = None;
-    for (i, ch) in s.char_indices() {
-        match ch {
-            '(' => {
-                start.get_or_insert(i);
-                depth += 1;
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-            }
-            c if c.is_ascii_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
-        }
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
     }
     out
 }

@@ -94,13 +94,17 @@ impl HtmlState {
     }
 
     pub(crate) fn page_text(&self, viewport_width: f32, cx: &App) -> Rc<PageText> {
-        if let Some(text) = &self.text {
-            return text.clone();
-        }
         let theme = Palette::of(cx.theme());
         let env = media_env(&theme, viewport_width);
-        let conditions = self.sheet.conditions(env);
-        let computed = Computed::new(&self.doc, &self.sheet, theme, conditions);
+        if let Some(text) = &self.text
+            && self
+                .computed
+                .as_ref()
+                .is_some_and(|c| c.theme == theme && c.viewport_width == env.viewport_width)
+        {
+            return text.clone();
+        }
+        let computed = Computed::new(&self.doc, &self.sheet, theme, env);
         let (_, frame) = render::render_document(self, &computed, env.viewport_width, cx);
         Rc::new(frame.text)
     }
@@ -119,14 +123,13 @@ impl HtmlState {
     }
 
     fn computed(&mut self, theme: Palette, env: MediaEnv) -> Rc<Computed> {
-        let conditions = self.sheet.conditions(env);
         if let Some(computed) = &self.computed
             && computed.theme == theme
-            && computed.conditions == conditions
+            && computed.viewport_width == env.viewport_width
         {
             return computed.clone();
         }
-        let computed = Rc::new(Computed::new(&self.doc, &self.sheet, theme, conditions));
+        let computed = Rc::new(Computed::new(&self.doc, &self.sheet, theme, env));
         self.computed = Some(computed.clone());
         computed
     }
@@ -174,7 +177,7 @@ fn media_env(theme: &Palette, viewport_width: f32) -> MediaEnv {
 
 struct Computed {
     theme: Palette,
-    conditions: Vec<bool>,
+    viewport_width: f32,
     root: ComputedStyle,
     styles: Vec<Option<ComputedStyle>>,
     before: HashMap<NodeId, ComputedStyle>,
@@ -186,23 +189,30 @@ struct Computed {
 }
 
 enum PictureOf {
-    Svg { content: u64, natural: Size<f32> },
+    Svg {
+        content: u64,
+        natural: Size<f32>,
+        css: Rc<str>,
+    },
     SvgTooLong,
-    DataImage { content: u64 },
+    DataImage {
+        content: u64,
+    },
 }
 
 impl Computed {
-    fn new(doc: &Document, sheet: &Stylesheet, theme: Palette, conditions: Vec<bool>) -> Self {
+    fn new(doc: &Document, sheet: &Stylesheet, theme: Palette, env: MediaEnv) -> Self {
         let mut cascade = Cascade {
             doc,
-            rules: sheet.active(&conditions),
+            rules: sheet.active(env),
+            viewport_width: env.viewport_width,
             theme: &theme,
             budget: Budget::new(Budget::CASCADE),
             clamped: false,
         };
         let root = cascade.root();
         let mut computed = Self {
-            conditions: Vec::new(),
+            viewport_width: env.viewport_width,
             styles: Vec::new(),
             before: HashMap::new(),
             after: HashMap::new(),
@@ -226,8 +236,6 @@ impl Computed {
         let root = computed.root.clone();
         computed.descend(&doc.roots, &root, &mut cascade, &mut Vec::new());
         computed.left_out = cascade.budget.ran_out() || cascade.clamped;
-        drop(cascade);
-        computed.conditions = conditions;
         computed
     }
 
@@ -239,11 +247,20 @@ impl Computed {
         page_css: &mut Vec<PageCss>,
     ) {
         let doc = cascade.doc;
+        let mut bottom = px(0.);
         for &id in nodes {
             let Some(el) = doc.element(id) else {
+                if let dom::NodeKind::Text(text) = &doc.nodes[id].kind
+                    && !text.trim().is_empty()
+                {
+                    bottom = px(0.);
+                }
                 continue;
             };
-            let style = cascade.element(id, el, parent);
+            let mut style = cascade.element(id, el, parent);
+            if parent.display == DisplayKind::Block {
+                style.collapse_with_previous(&mut bottom);
+            }
             if style.display != DisplayKind::None {
                 match el.tag.as_str() {
                     "svg" => {
@@ -254,7 +271,7 @@ impl Computed {
                         }
                         let raw = svg::with_css_size(raw, style.width_px(), style.height_px());
                         let raw = svg::with_symbols(&raw, &self.symbols);
-                        let css = PageCss::of(page_css, doc, &style, &self.theme);
+                        let css = PageCss::of(page_css, cascade, id, &style);
                         let cost = (raw.len() + css.len()) / 64;
                         if cascade.budget.spend(cost) {
                             let page = self.theme.svg_page(&style);
@@ -263,6 +280,7 @@ impl Computed {
                                 Some(prepared) => PictureOf::Svg {
                                     content: prepared.content(),
                                     natural: prepared.natural,
+                                    css,
                                 },
                                 None => PictureOf::SvgTooLong,
                             };
@@ -329,13 +347,16 @@ impl Computed {
         let raw = doc.element(node)?.raw_svg.as_deref()?;
         let raw = svg::with_css_size(raw, style.width_px(), style.height_px());
         let raw = svg::with_symbols(&raw, &self.symbols);
-        let css = PageCss::of(&mut Vec::new(), doc, style, &self.theme);
+        let PictureOf::Svg { css, .. } = self.picture(node)? else {
+            return None;
+        };
         let page = self.theme.svg_page(style);
-        svg::prepare_svg(&raw, &page, &css, style.svg_paint.as_deref())
+        svg::prepare_svg(&raw, &page, css, style.svg_paint.as_deref())
     }
 }
 
 struct PageCss {
+    parent: Option<NodeId>,
     vars: Rc<css::Vars>,
     color: gpui::Hsla,
     css: Rc<str>,
@@ -344,18 +365,27 @@ struct PageCss {
 impl PageCss {
     fn of(
         known: &mut Vec<Self>,
-        doc: &Document,
+        cascade: &mut Cascade<'_>,
+        node: NodeId,
         style: &ComputedStyle,
-        theme: &Palette,
     ) -> Rc<str> {
-        if let Some(page) = known
-            .iter()
-            .find(|page| Rc::ptr_eq(&page.vars, &style.vars) && page.color == style.color)
-        {
+        let parent = cascade.doc.nodes[node].parent;
+        if let Some(page) = known.iter().find(|page| {
+            page.parent == parent
+                && Rc::ptr_eq(&page.vars, &style.vars)
+                && page.color == style.color
+        }) {
             return page.css.clone();
         }
-        let css: Rc<str> = svg::page_css(&doc.stylesheets, &theme.svg_page(style)).into();
+        let sheet = cascade.rules.svg_styles(
+            cascade.doc,
+            node,
+            style.container_width,
+            &mut cascade.budget,
+        );
+        let css: Rc<str> = svg::page_css(&sheet, &cascade.theme.svg_page(style)).into();
         known.push(Self {
+            parent,
             vars: style.vars.clone(),
             color: style.color,
             css: css.clone(),
@@ -460,14 +490,15 @@ pub(crate) mod tests {
 
     pub(super) struct Host {
         pub(super) state: Entity<HtmlState>,
+        width: f32,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().flex().flex_col().items_start().child(
                 div()
-                    .w(px(640.0))
-                    .child(HtmlView::new(&self.state).viewport_width(640.0))
+                    .w(px(self.width))
+                    .child(HtmlView::new(&self.state).viewport_width(self.width))
                     .debug_selector(|| "visual".into()),
             )
         }
@@ -480,6 +511,7 @@ pub(crate) mod tests {
         cx.update(crate::test_client::init);
         let (host, cx) = cx.add_window_view(|_, cx| Host {
             state: cx.new(|_| HtmlState::new(html)),
+            width: 640.0,
         });
         for _ in 0..2 {
             cx.run_until_parked();
@@ -499,6 +531,90 @@ pub(crate) mod tests {
 
     fn nested(open: &str, depth: usize, inner: &str, close: &str) -> String {
         format!("{}{inner}{}", open.repeat(depth), close.repeat(depth))
+    }
+
+    #[gpui::test]
+    fn a_full_width_rule_and_a_second_column_caption_leave_the_next_row_intact(
+        cx: &mut TestAppContext,
+    ) {
+        let html = r#"<div style="display:grid;grid-template-columns:max-content 1fr">
+            <div style="grid-column:1/-1;height:1px"></div>
+            <div style="grid-column:2;height:20px"></div>
+            <div style="height:30px"></div><div style="height:30px"></div>
+        </div>"#;
+        assert_eq!(drawn(html, cx).size.height, px(51.0));
+    }
+
+    #[gpui::test]
+    fn type_and_spacing_follow_the_same_page_from_desktop_to_phone(cx: &mut TestAppContext) {
+        let html = r#"<style>
+            .proof {container-type:inline-size}
+            .word {font:600 clamp(28px, 10cqw, 52px)/1 var(--font-sans);height:1em}
+            @container (max-width:400px) {.word {margin-bottom:4px}}
+        </style><div class="proof"><div class="word">Abc</div></div>"#;
+        let (host, cx) = show(html, cx);
+        for (width, height) in [(640., 52.), (360., 40.), (320., 36.)] {
+            host.update(cx, |host, cx| {
+                host.width = width;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("visual").unwrap().size.height, px(height));
+        }
+    }
+
+    #[gpui::test]
+    fn a_fluid_svg_stops_growing_at_its_max_width(cx: &mut TestAppContext) {
+        let html = r#"<svg style="display:block;width:100%;max-width:160px" viewBox="0 0 200 100">
+            <rect width="200" height="100"/>
+        </svg>"#;
+        assert_eq!(drawn(html, cx).size.height, px(80.0));
+    }
+
+    #[gpui::test]
+    fn a_centered_axis_label_is_clickable_where_it_is_painted(cx: &mut TestAppContext) {
+        let html = r#"<div style="position:relative;height:64px">
+            <span style="position:absolute;left:50%;top:24px;width:80px;transform:translateX(-50%)">
+                <a href="https://example.com" style="display:block;height:20px">Label</a>
+            </span>
+        </div>"#;
+        let (_, cx) = show(html, cx);
+        let page = cx.debug_bounds("visual").unwrap();
+        cx.simulate_click(page.center() - point(px(30.), px(0.)), Modifiers::default());
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    }
+
+    #[gpui::test]
+    fn each_time_slot_paints_a_guide_through_its_centre(cx: &mut TestAppContext) {
+        let html = r#"<div style="height:40px;width:300px;--line:color-mix(in srgb,currentColor 14%,transparent);
+            background:linear-gradient(to right,transparent calc(50% - 1px),var(--line) calc(50% - 1px),
+                var(--line) calc(50% + 1px),transparent calc(50% + 1px)) 0 0/20% 100% repeat-x"></div>"#;
+        let (_, cx) = show(html, cx);
+        let origin = cx.debug_bounds("visual").unwrap().origin;
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut guides = window
+                .painted_quads()
+                .into_iter()
+                .map(|quad| quad.bounds)
+                .filter(|bounds| {
+                    bounds.size.width == px(2.).scale(scale)
+                        && bounds.size.height == px(40.).scale(scale)
+                })
+                .map(|bounds| {
+                    ((bounds.center().x - origin.scale(scale).x).as_f32() / scale).round() as i32
+                })
+                .collect::<Vec<_>>();
+            guides.sort_unstable();
+            assert_eq!(guides, [30, 90, 150, 210, 270]);
+        });
+    }
+
+    #[gpui::test]
+    fn numbered_preformatted_lines_only_break_at_newlines(cx: &mut TestAppContext) {
+        let html = r#"<pre style="width:100px;padding:0;margin:0;line-height:20px"><i style="display:inline-block;width:30px">1</i><span style="color:red">let</span> value = a_long_name;
+<i style="display:inline-block;width:30px">2</i>next()</pre>"#;
+        assert_eq!(drawn(html, cx).size.height, px(40.));
     }
 
     #[gpui::test]
