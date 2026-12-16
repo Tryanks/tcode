@@ -182,6 +182,18 @@ Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOpe
 
 Checks · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
 
+### T16
+
+**Live exercise** · Batch operations via `control_thread` interrupt, retry, compact, change model or options, fork now or at a turn, steer or drop queued items and cancel own children. Recent retry answers have bounded retention.
+
+On Debian 13 I used Claude Code 2.1.346 to fork a two-turn conversation both at turn zero and in full. The two histories contained one and two user messages, respectively. Turn 99 was skipped. Retrying after 198 other keyed batches returned both original IDs and kept one scheduled message. After 201 batches, replay made fresh forks and a second message. Each batch accepted a model and effort, rejected a permission change and rejected cancelling an unrelated thread. With four CLIs running, I dropped one queued message, retried that now stale edit, steered the other, interrupted a third thread and cancelled my own child. Only the steered text reached the service. Codex 0.172.0-alpha.2 retried one overloaded turn, skipped two stale requests and compressed an idle conversation after rejecting compaction while it was running.
+
+**Limits** · The CLIs used local model endpoints. I checked the 200-entry activity limit independently from request deduplication.
+
+Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [ControlDispatch.cs](../../../src/Host/Tools/Control/ControlDispatch.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
+
+Checks · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
 ### T17
 
 **Live exercise** · One-shot watches via `notify_when` and `cancel_notify` cover idle, turn completion, input, approval, settlement and PR changes. Persisted targets keep space and machine scope.
@@ -217,3 +229,135 @@ On Debian 13 with Claude Code 2.1.346, I replaced a pending report before the en
 Implementation · [ControlSettings.cs](../../../src/Host/Tools/Control/ControlSettings.cs) · [ControlRespond.cs](../../../src/Host/Tools/Control/ControlRespond.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [Collaborations.cs](../../../src/Host/Sessions/Collaborations.cs)
 
 Checks · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### T20
+
+**Live exercise** · Project placement uses `create_project` to reuse an absolute directory and `move_thread` for root or relative working directories, native moves or handoff, deferred self-moves and busy or worktree refusals.
+
+On Debian 13 with Claude Code 2.1.346, registering one Git folder twice returned a single project with created true then false. Control rejected a relative project root, a caller-selected absolute working directory, a path outside the project, another running thread and its dedicated worktree. Moving the caller updated its projected directory immediately and kept the current launch. At the next turn I inspected the CLI request for the new subdirectory and both sides of the prior exchange. I moved a second thread to the project root, reopened the host and verified both directories and a further request. P11 and L05 cover native moves.
+
+**Limits** · Claude Code used a local model endpoint. Its move requires a handoff.
+
+Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [SessionProjects.cs](../../../src/Host/Sessions/SessionProjects.cs) · [ProviderLifecycle.cs](../../../src/Host/Sessions/ProviderLifecycle.cs)
+
+Checks · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs) · [ThreadManagementTests.cs](../../../tests/Host/Sessions/ThreadManagementTests.cs)
+
+### T21
+
+**Live exercise** · Destructive operations include `delete_threads` with descendant preview and optional unshared worktree removal, and `rewind` with provider-offered file and conversation scopes and partial outcomes.
+
+On Debian 13, Claude Code 2.1.346 ran two children in dedicated Git worktrees. I opened a separate draft in one. A dry run reported the parent and two descendants, leaving both directories intact. Applying removed exactly those three threads and the private checkout. The caller, unrelated draft, shared checkout and original project survived. Both calls skipped the caller and an unknown ID. After authorizing a real Write, I invoked rewind via MCP from a second thread. The idle run removed the file, cut conversation history and appended a rewind record. During inference the provider reverted the file but could not cut its changed conversation. Control returned partial and the host retained the event.
+
+**Limits** · Disposable local Git repository, isolated model endpoint. See L32–L33 for peer delivery and provider history.
+
+Implementation · [ControlOrganize.cs](../../../src/Host/Tools/Control/ControlOrganize.cs) · [ControlRespond.cs](../../../src/Host/Tools/Control/ControlRespond.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs) · [SessionRewind.cs](../../../src/Host/Sessions/SessionRewind.cs)
+
+Checks · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### T22
+
+**Live exercise** · Checkout queries via `get_git` return status, diff or branches. Checkout writes via `git` cover branch checkout, commit, pull, push, combined commit and push, publication and worktree merge.
+
+On Debian 13 two Claude Code 2.1.346 callers shared an isolated checkout with a third idle thread, a private bare remote and a second clone. Checkout was refused both during inference and independently on a dirty idle thread. I matched the branches, status and patch to Git, committed and pushed, switched twice, then pulled a change made at the other clone. An uncommitted child checkout could not merge. Its first commit merged at the expected revision, publication created the upstream and a subsequent push advanced only that branch. I compared the remote and local commit IDs and the merged file.
+
+**Limits** · Local model and disposable remote. Authentication to a production forge was outside this run.
+
+Implementation · [ControlGit.cs](../../../src/Host/Tools/Control/ControlGit.cs) · [ControlGit.cs](../../../src/Host/SourceControl/ControlGit.cs) · [GitActions.cs](../../../src/Host/SourceControl/GitActions.cs) · [GitStatus.cs](../../../src/Host/SourceControl/GitStatus.cs) · [GitDiff.cs](../../../src/Host/SourceControl/GitDiff.cs)
+
+Checks · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs)
+
+### T23
+
+**Live exercise** · Stored PR reads via `get_pull_request` show last checks and reviews. Targeted operations via `pull_request` support link, unlink, watch, unwatch, refresh, comment, reply and resolve.
+
+On Debian 13 I started two Claude Code 2.1.346 turns against a local model and used Control to link a review from Gitea 28.4.0 to the second thread. After I changed a check at the server, get_pull_request retained the identical pending snapshot. Refresh returned passing. I started and stopped the watch, posted an issue comment and replied to and resolved line thread 26. A separate API read returned comment 28, reply 29 and the resolver on the original thread. Unlinking removed it from the target. The caller never carried the link.
+
+**Limits** · Private local test forge only. Gitea rolls up check state but did not provide a review decision on this PR.
+
+Implementation · [ControlGit.cs](../../../src/Host/Tools/Control/ControlGit.cs) · [PullCommands.cs](../../../src/Host/SourceControl/PullCommands.cs) · [PullSync.cs](../../../src/Host/SourceControl/PullSync.cs) · [ForgejoActions.cs](../../../src/Host/SourceControl/Forges/ForgejoActions.cs)
+
+Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [ForgejoReviewTests.cs](../../../tests/Host/SourceControl/ForgejoReviewTests.cs)
+
+### T24
+
+**Live exercise** · Shell actions via `terminal` open asynchronously, write input and close by owning thread. Screen reads via `read_terminal` include truncation and exit state.
+
+On Debian 13 I used a paired iroh space client and two Claude Code 2.1.346 turns. I opened two real shells, read their IDs from get_thread and used the in-scope one to print 400 lines, a distinct final marker and exit with status 7. The terminal snapshot retained the marker, reported omitted scrollback and the exit code, and no longer included the first line. Reads and closes outside the space, closing under another owner, writing after exit and reading after close all failed.
+
+**Limits** · Real local Linux shell and agent CLIs with a local model endpoint. Other platform PTYs are covered separately.
+
+Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [ControlReview.cs](../../../src/Host/Tools/Control/ControlReview.cs) · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThreads.cs) · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs)
+
+Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### T25
+
+**Live exercise** · Machine discovery and starts use `list_machines` and `start_thread_on_machine` with live readiness, version, local grants on the target, a returned link and optional child reporting. Files stay on their machine.
+
+On Debian 13 I paired two independent application hosts over iroh and ran Claude Code 2.1.346 with a local model. I verified live, offline and live states and version agreement, listed the destination project and provider, and confirmed it rejected starts with incoming Control disabled. Re-enabling it and sending one start twice returned the same machine-qualified link. I checked that the sole remote child and its CLI request used the destination directory. Only a reference lived on the lead host. While the lead was busy its report was pending. Once the lead accepted it, the originating host cleared the pending report.
+
+**Limits** · Loopback transport, separate host databases. R33–R37 cover a different protocol version, offline delivery, local grants and child control.
+
+Implementation · [ControlDispatch.cs](../../../src/Host/Tools/Control/ControlDispatch.cs) · [MachineControl.cs](../../../src/Host/Remote/MachineControl.cs) · [MachineCallbacks.cs](../../../src/Host/Remote/MachineCallbacks.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs)
+
+Checks · [MachineDeliveryTests.cs](../../../tests/Host/Tools/MachineDeliveryTests.cs) · [NativeHostingTests.cs](../../../tests/Host/Remote/NativeHostingTests.cs)
+
+### T26
+
+**Live exercise** · `tcode_pull_requests` resolves forge targets by URL or repository and number. Current-thread tools include idempotent `link_pull_request`, persistent layer suppression via `unlink_pull_request` and stored source, state and stack order via `list_thread_pull_requests`.
+
+On Debian 13 a running Claude Code 2.1.346 session linked the top of a two-PR Gitea 28.4.0 chain by repository, then its base by URL. Repeating each with the opposite form returned alreadyLinked. The stored list ordered them 1 then 2 with source agent. Removing the top left one layer. Relinking restored the original order. After reopening without forge credentials, the list still returned both open layers. A further removal survived a second shutdown and reopen.
+
+**Limits** · The live chain used Gitea branch ancestry. The native GitHub stack and dismissed-layer rediscovery case uses a stored payload in the MCP suite.
+
+Implementation · [ThreadPullRequests.cs](../../../src/Host/Tools/Mcp/ThreadPullRequests.cs) · [PullRequestLinks.cs](../../../src/Host/SourceControl/PullRequestLinks.cs) · [PullSync.cs](../../../src/Host/SourceControl/PullSync.cs)
+
+Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [PullRequestLinkTests.cs](../../../tests/Host/SourceControl/PullRequestLinkTests.cs)
+
+### T27
+
+**Live exercise** · Watch tools let `watch_pull_request` link an open PR and `unwatch_pull_request` retain the link. The parent owns monitoring. New reviews, comments, check failures, required passes, conflicts and final closure or merge wake the thread.
+
+On Debian 13 I started Claude Code 2.1.346 with a local model service, a parent and a child, and a private Gitea 28.4.0 pull request. Only the parent could start a watch. That action linked the PR. Older comments stayed quiet. New comments and a review arrived together, a failed check and its recovery woke the lead, and closing the PR sent one final notice. Unwatch and closure both kept the link.
+
+**Limits** · Gitea supplied no required flag or definite conflict. I ran separate required and optional checks in the host suite and used Git 2.56.1 to create, resolve and reintroduce a real content conflict. Passing those results through a controlled GitLab response produced one notice for each new conflict, none on unchanged polls and one terminal notice after merge. I did not connect to a live GitLab instance.
+
+Implementation · [ThreadPullRequests.cs](../../../src/Host/Tools/Mcp/ThreadPullRequests.cs) · [PullRequestWatches.cs](../../../src/Host/SourceControl/PullRequestWatches.cs) · [WatchReport.cs](../../../src/Host/SourceControl/Forges/WatchReport.cs) · [PullSync.cs](../../../src/Host/SourceControl/PullSync.cs) · [GitLabReads.cs](../../../src/Host/SourceControl/Forges/GitLabReads.cs)
+
+Checks · [StackAndWatchTests.cs](../../../tests/Host/SourceControl/StackAndWatchTests.cs) · [GitLabReviewTests.cs](../../../tests/Host/SourceControl/GitLabReviewTests.cs) · [ReviewIntegrationTests.cs](../../../tests/Host/SourceControl/ReviewIntegrationTests.cs)
+
+### T28
+
+**Live exercise** · Watch lifecycle keeps a paused baseline and catches up immediately on resume. Normal checks run every two minutes. Settlement, archive or eight consecutive read failures end monitoring. Rate limits defer it.
+
+On Debian 13 with Claude Code 2.1.346 and a private Gitea 28.4.0, I paused monitoring, posted one comment and one review and refreshed. The baseline was unchanged. Resume delivered both in one callback without replaying older comments. Before the timing fix a watch fired at 59 seconds. Afterwards the stored status changed at 59 and 179 seconds and notifications arrived at 119 and 240 seconds. Unwatch, settlement and archive each stopped monitoring and retained the link. Against a missing local PR I interleaved seven failed watch reads with status-only passes and a paused pass. The eighth failed watch read produced just one final message, removed the watch and kept the link.
+
+**Limits** · The four-minute run used the normal scheduler. For the repeated missing-PR case I invoked the production sweeps directly to count them. The local server imposed no rate limit.
+
+Implementation · [PullRequestWatches.cs](../../../src/Host/SourceControl/PullRequestWatches.cs) · [PullSync.cs](../../../src/Host/SourceControl/PullSync.cs) · [WatchReport.cs](../../../src/Host/SourceControl/Forges/WatchReport.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs)
+
+Checks · [ReviewIntegrationTests.cs](../../../tests/Host/SourceControl/ReviewIntegrationTests.cs) · [PullRequestLinkTests.cs](../../../tests/Host/SourceControl/PullRequestLinkTests.cs) · [StackAndWatchTests.cs](../../../tests/Host/SourceControl/StackAndWatchTests.cs)
+
+### T29
+
+**Live exercise** · `tcode_visualize` offers `visualize` through the tool service in Control settings. A named static HTML, CSS and inline SVG page uses theme variables. Blank titles fail, scripts produce a warning and external resources stay unloaded.
+
+On Debian 13 I mounted a Fuju client against a local Tcode host and then an independently paired iroh space client. In each I called the live Visualize MCP endpoint, confirmed blank-title rejection and a script warning, and inspected a bar chart at 1350 and 410 points in light and dark themes. Only the explicitly named face drew values before the fix. After registering the bundled SVG fallback, the unqualified and generic sans-serif labels also drew. No request reached the loopback listener for the linked script or image. Turning Visualize off refused the outstanding tool and removed it from the next offer.
+
+**Limits** · MCP client drove the calls directly. The narrow capture is a resized Linux viewport. See the gallery for native CLI tool calls.
+
+Implementation · [StaticVisual.cs](../../../src/Host/Tools/Mcp/StaticVisual.cs) · [McpVisualize.cs](../../../src/Host/Tools/Mcp/McpVisualize.cs) · [ConversationVisual.cs](../../../src/Tcode/ConversationVisual.cs) · [SettingsControl.cs](../../../src/Tcode/SettingsControl.cs)
+
+Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [VisualCardTests.cs](../../../tests/UI/VisualCardTests.cs)
+
+### T30
+
+**Live exercise** · Inline content takes precedence over an absolute regular file. UTF-8 input is bounded to 512 KiB. The result omits page content. Clients read the host file and show loading, failure or Copy HTML.
+
+On Debian 13, local and paired iroh-space Fuju windows opened an inline chart and a separate page read from the host. Copy HTML returned each original string exactly. With an oversized host file and valid inline content in one request, the chart won. The result named it and omitted its body. Relative paths, invalid UTF-8 and a 524,289-byte file were refused. Moving the other file and navigating away and back showed a file error instead of stale content.
+
+**Limits** · Independent profiles on one Linux machine, in-process test clipboards and real MCP HTTP and iroh transport.
+
+Implementation · [StaticVisual.cs](../../../src/Host/Tools/Mcp/StaticVisual.cs) · [ConversationVisual.cs](../../../src/Tcode/ConversationVisual.cs)
+
+Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [VisualCardTests.cs](../../../tests/UI/VisualCardTests.cs)

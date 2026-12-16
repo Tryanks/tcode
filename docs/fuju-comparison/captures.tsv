@@ -1120,3 +1120,9 @@ additional	RailGrant-menu-light	226	366	additional/RailGrant-menu-light.png	5c38
 additional	RailGrant-menu-dark	226	366	additional/RailGrant-menu-dark.png	3f5c98e03a484d82ef535926c5f5969f9464f9a7c45acf42c516b110bf3d9eda
 additional	RailGrant-revoked-light	226	333	additional/RailGrant-revoked-light.png	7e592a8f06e5bdf5a5a3d30ca0592b951687129681fc47bed9f57528c7acd422
 additional	RailGrant-revoked-dark	226	333	additional/RailGrant-revoked-dark.png	0c9d8b3b7ed3e0e71f68b9eb50935686047a9d91895f7fe76abac114d4ea9d6d
+additional	RailVisual-both-light	1350	914	additional/RailVisual-both-light.png	8e3c3ef6ca1cf845257d2959e0a51cbb414bebb0b1595307c777375ce361b1a1
+additional	RailVisual-both-dark	1350	914	additional/RailVisual-both-dark.png	64241db70472291c3a9358301f7312fc11199757c2ae7a201e24850af0e08e12
+additional	RailVisual-narrow-light	410	865	additional/RailVisual-narrow-light.png	497c5f1525906dbfde7c1b10b060b951896a47b7aea5f9097e41f6e04cb9ca71
+additional	RailVisual-narrow-dark	410	865	additional/RailVisual-narrow-dark.png	3ae876dcc438fb10896dfcbdd9183fa01493cae50372ab8dcee722c3b351fdbe
+additional	ios-paste-control	1206	2622	additional/ios-paste-control.png	4864964081e6764a695620cadd9578912bb213fe57eacc14101497bc29e81909
+additional	ios-pasted	1206	2622	additional/ios-pasted.png	d91241afcee0042280883db6d1cbab27bb4f7aa58347150b3c92fbc1c4ec7934

@@ -4,6 +4,15 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Visualize on desktop and narrow screens
+
+I loaded a chart without a CSS font family and with generic sans-serif labels on Linux. The SVG values are visible before opening a Mermaid diagram. The second card reads a separate file from the host. Copy HTML returned the original text for both cards. No request reached the local image and script server.
+
+| Light | Dark |
+| --- | --- |
+| [![Chart with labels and a second file-backed page, light](additional/RailVisual-both-light.png)](additional/RailVisual-both-light.png) | [![Chart with labels and a second file-backed page, dark](additional/RailVisual-both-dark.png)](additional/RailVisual-both-dark.png) |
+| [![Chart at 410 points wide, light](additional/RailVisual-narrow-light.png)](additional/RailVisual-narrow-light.png) | [![Chart at 410 points wide, dark](additional/RailVisual-narrow-dark.png)](additional/RailVisual-narrow-dark.png) |
+
 ## Withdrawing permission to settle a thread
 
 While Claude Code waited for an answer, I opened the title menu, chose Revoke self-settle and opened the same menu again. The command disappeared. After the reply and an edit decision, the thread remained active. These are the Fuju popup windows.
@@ -288,7 +297,7 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## Android
 
-On the [API 35 emulator](https://github.com/jiayuqi7813/tcode/actions/runs/49705970175/job/153114570278), the first document upload stalled after a local write. Tcode reconnected and retried with smaller writes, then used the same route for the photo. I checked both files on the paired Linux host against their originals (8,982 and 1,500,650 bytes).
+On the [API 35 emulator](https://github.com/jiayuqi7813/tcode/actions/runs/49712234706/job/153135308050), the Files and Photos pickers each uploaded on the first attempt. I checked both files on the paired Linux host against their originals (8,982 and 1,500,650 bytes).
 
 [Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153023645858). The malformed link tests rejection. A fresh invitation then connects over iroh. In a thread with 24 earlier messages I opened Capture more from the system screenshot menu. Tcode delivered 15 tiles. The foreground and returned images have the same SHA-256. System Back then returned to the thread list.
 
@@ -318,7 +327,7 @@ On the [API 35 emulator](https://github.com/jiayuqi7813/tcode/actions/runs/49705
 
 ## iOS
 
-On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277), I opened Files and Photos from the attachment sheet and cancelled both. The later paste failed before upload. See [what happened](../fuju/verification/regressions.md#pasting-an-image-on-ios).
+On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277), I opened Files and Photos from the attachment sheet and cancelled both. The [iOS 27.2 run with the system Paste control](https://github.com/Tryanks/tcode/actions/runs/49712245793/job/153137002613) showed photo-1.png in the composer. The check stopped when it tried to decode a different test's empty text file. See [the reproduction](../fuju/verification/regressions.md#pasting-an-image-on-ios).
 
 [iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
 
@@ -337,6 +346,10 @@ On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49
 | iPhone Files picker | iPhone Photos picker |
 | --- | --- |
 | [![iPhone Files picker](additional/ios-document.png)](additional/ios-document.png) | [![iPhone Photos picker](additional/ios-photos.png)](additional/ios-photos.png) |
+
+| System Paste control | Image attached |
+| --- | --- |
+| [![System Paste control](additional/ios-paste-control.png)](additional/ios-paste-control.png) | [![Image attached](additional/ios-pasted.png)](additional/ios-pasted.png) |
 
 ## Review and merge
 

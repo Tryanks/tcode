@@ -28,6 +28,12 @@ The next [iPhone 17 run](https://github.com/jiayuqi7813/tcode/actions/runs/49705
 
 On Debian I checked the placement of the native control in the Fuju sheet at 320 × 640, 390 × 844, 402 × 874 and 874 × 402 with a stand-in for the UIKit view. I checked that a delayed response to a closed sheet did nothing, then attached a PNG from a new sheet. A local WebDriverAgent responder covered both confirmation paths and a paste without an alert. The host comparison rejected another image of the same dimensions. The iOS build check used the .NET iOS 27.2 reference assembly. These local checks cannot exercise UIKit's grant.
 
+The [iPhone 17 run with UIPasteControl](https://github.com/Tryanks/tcode/actions/runs/49712245793/job/153137002613) delivered the image and showed [photo-1.png in the composer](../../fuju-comparison/additional/ios-pasted.png). The verifier then tried to decode an empty file. On Linux I ran `RevocationClosesTheUploadRouteBeforeTheClientHandlesTheFailure` in a new Documents directory. It left a zero-byte schedule.txt under uploads/review. With that directory and a fresh PNG, the old verifier reproduced the same decoder error. The revocation test now discards its own upload locally after proving that the revoked peer cannot discard it. It passed ten separate Linux runs.
+
+The iOS driver records existing upload paths before Paste and requires exactly one new file. Replaying three WebDriverAgent responses with the old directory present verified 15,355 opaque samples from a 1,024 × 1,024 icon each time. The driver rejected a stale copy with no new upload, a new empty file and a different image of the same size.
+
+In the [other run of this commit](https://github.com/jiayuqi7813/tcode/actions/runs/49712234706/job/153136593636), the driver waited for “Cancel” or “Close”. The Files sheet was already open. Its accessibility tree included Recents and Search, but the close button had neither expected name. For the pinned iPhone 17 portrait configuration the driver waits for the rendered cross before tapping it. It checks the app's cancellation callback after every dismissal. I replayed both runs' picker screenshots locally. The simulator check opens and cancels Files and Photos five times each.
+
 ## Retrying a picker upload
 
 [Android 15](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153093571215) opened Orchard.txt on a paired host. The heartbeat timed out during the first write. The client restored the thread over the LAN, then stalled on the same write. That trace establishes the failing stage. It does not identify the cause of the stall.
@@ -37,6 +43,14 @@ I held the first write on a paired Linux host until the heartbeat expired, then 
 The Android driver now compares both original files with the actual uploads on the paired host. On Linux I exercised that comparison with a real encrypted connection and a separate Documents directory, then removed each upload and confirmed that the comparison failed.
 
 In the [next API 35 run](https://github.com/jiayuqi7813/tcode/actions/runs/49705970175/job/153114570278), the client completed the initial write locally but received no acknowledgement. Reconnecting with short writes delivered all 8,982 bytes of the document and all 1,500,650 bytes of the photo. On the Android emulator's virtual LAN Tcode now starts with the smaller writes. Physical devices and other routes retain their normal initial size. The driver rejects the old trace that included a reconnect and continues to compare both files byte for byte.
+
+The [next run on Android 15](https://github.com/jiayuqi7813/tcode/actions/runs/49712234706/job/153135308050) completed each transfer on its first attempt. I checked the start, write, acknowledgement and completion events for both files. The paired host confirmed that all 8,982 and 1,500,650 bytes matched.
+
+## Pull request monitoring
+
+I observed a monitor wake at 59 seconds on a local Gitea server. The [previous monitor](https://github.com/Tryanks/tcode/blob/44cb442d/crates/runtime/src/app/pull_request_watch.rs#L12) ran every two minutes, independently of ordinary status reads. The one-minute status pass now leaves the notification baseline and failure count alone. Explicit refresh, start and resume still check for news immediately.
+
+With a real clock, a paused comment and review arrived once together on resume. The failing and passing checks updated the screen data at 59 and 179 seconds. The agent received the changes at 119 and 240 seconds. I extended `RepeatedReadFailurePersistsOneFinalWakeAndPausingDefersIt` to interleave ordinary reads with the seven failures before monitoring would stop. I also exercised this against a missing Gitea PR. [T28](tools.md#t28) records the result.
 
 ## Cached usage after a second successful read
 
@@ -171,6 +185,8 @@ The target now waits for a measured history belonging to its destination. The re
 ## Labels in graphics and embedded images
 
 The generated Mermaid SVG had both station names, but the Linux renderer showed blank boxes. The app now loads its existing DM Sans font into the SVG renderer and requests that family in the diagram. I checked the rasterized station names in both themes.
+
+An SVG attachment opened before any Mermaid reply still lost two of three labels. Only the text naming an installed font appeared. I moved registration to the app's design initialization and set the SVG sans-serif default there. In light and dark themes I checked the text with both an omitted font and a generic family, a missing file after reopening the thread, and an independent iroh client. [Chart captures](../../fuju-comparison/additional.md) include wide and narrow layouts.
 
 I could click an inline map with a pointer but could not find its accessible button. Accessibility was attached to a dynamic node with zero bounds and the text object exposed the path. The measured tile now carries the action. The alternative text and control name use the same formatted image description. Rechecked with a 680-pixel-wide map, first opening with Enter and then with a pointer. Cancel and Escape both released the iroh host's throttled original stream well before the end. Retry delivered the entire file. My initial retry check sampled the dimensions from the header before decode and layout. The corrected driver checked the host read, full decode and completion before testing fit.
 
