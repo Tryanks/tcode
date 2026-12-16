@@ -29,6 +29,8 @@ chat:
   work_log_tools: "%{count} tool calls"
   work_log_computer_one: "1 computer action"
   work_log_computer: "%{count} computer actions"
+  work_log_preview_one: "1 preview action"
+  work_log_preview: "%{count} preview actions"
   work_log_edit_one: "1 edit"
   work_log_edits: "%{count} edits"
   work_log_command_one: "1 command"
@@ -3205,6 +3207,10 @@ tools:
       running: "Using computer"
       done: "Used computer"
       asked: "Use computer"
+    use_preview:
+      running: "Using preview"
+      done: "Used preview"
+      asked: "Use preview"
     find_windows:
       running: "Finding windows"
       done: "Found windows"

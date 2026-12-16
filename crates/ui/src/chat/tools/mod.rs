@@ -84,6 +84,16 @@ impl<'a> Call<'a> {
     pub(in crate::chat) fn id(&self) -> &'a str {
         &self.entry.id
     }
+
+    fn run_kind(&self) -> Option<run::Kind> {
+        if preview::tool_call(self).is_some() {
+            Some(run::Kind::Preview)
+        } else if script::tool_call(self).is_some() || desktop::tool_call(self).is_some() {
+            Some(run::Kind::Computer)
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) fn subject(name: ToolName<'_>) -> String {
@@ -120,12 +130,6 @@ const FAMILIES: &[Matcher] = &[
     other::tool_call,
 ];
 
-pub(in crate::chat) fn drives_computer(call: &Call<'_>) -> bool {
-    script::tool_call(call).is_some()
-        || desktop::tool_call(call).is_some()
-        || preview::tool_call(call).is_some()
-}
-
 pub(in crate::chat) fn view<'a>(call: &Call<'a>) -> Box<dyn ToolView + 'a> {
     FAMILIES
         .iter()
@@ -138,7 +142,7 @@ pub(in crate::chat) enum Family {
     Edit(Vec<String>),
     Read,
     Search,
-    Computer,
+    Action(run::Kind),
     Tool,
 }
 
@@ -163,8 +167,8 @@ pub(in crate::chat) fn family(entry: &TimelineEntry) -> Option<Family> {
                 Family::Read
             } else if search::tool_call(&call).is_some() {
                 Family::Search
-            } else if drives_computer(&call) {
-                Family::Computer
+            } else if let Some(kind) = call.run_kind() {
+                Family::Action(kind)
             } else {
                 Family::Tool
             }

@@ -29,6 +29,8 @@ chat:
   work_log_tools: "%{count} 次工具调用"
   work_log_computer_one: "1 次电脑操作"
   work_log_computer: "%{count} 次电脑操作"
+  work_log_preview_one: "1 次预览操作"
+  work_log_preview: "%{count} 次预览操作"
   work_log_edit_one: "1 处编辑"
   work_log_edits: "%{count} 处编辑"
   work_log_command_one: "1 条命令"
@@ -3198,6 +3200,10 @@ tools:
       running: "操作电脑中"
       done: "已操作电脑"
       asked: "操作电脑"
+    use_preview:
+      running: "使用预览中"
+      done: "已使用预览"
+      asked: "使用预览"
     find_windows:
       running: "查找窗口中"
       done: "已查找窗口"

@@ -196,7 +196,7 @@ pub(crate) fn segment_entries<'a>(
             EntryContent::Item(item)
                 if matches!(item, ItemContent::ImageRead { .. })
                     || matches!(item, ItemContent::ToolCall { image_reads, status: ItemStatus::Completed, .. } if !image_reads.is_empty())
-                        && !super::tools::run::is_computer(entry) =>
+                        && super::tools::run::kind(entry).is_none() =>
             {
                 flush_activities(
                     &mut segments,
@@ -485,11 +485,12 @@ pub(crate) struct WorkLogCounts {
     pub(crate) reads: usize,
     pub(crate) searches: usize,
     pub(crate) computer: usize,
+    pub(crate) preview: usize,
     pub(crate) tools: usize,
 }
 
 pub(crate) fn work_log_counts(entries: &[&TimelineEntry]) -> WorkLogCounts {
-    use super::tools::Family;
+    use super::tools::{Family, run};
     let mut counts = WorkLogCounts::default();
     let mut files = HashSet::new();
     for entry in entries {
@@ -498,7 +499,8 @@ pub(crate) fn work_log_counts(entries: &[&TimelineEntry]) -> WorkLogCounts {
             Some(Family::Edit(paths)) => files.extend(paths),
             Some(Family::Read) => counts.reads += 1,
             Some(Family::Search) => counts.searches += 1,
-            Some(Family::Computer) => counts.computer += 1,
+            Some(Family::Action(run::Kind::Computer)) => counts.computer += 1,
+            Some(Family::Action(run::Kind::Preview)) => counts.preview += 1,
             Some(Family::Tool) => counts.tools += 1,
             None => {}
         }
@@ -516,12 +518,13 @@ pub(crate) fn work_log_capsule_label(counts: &WorkLogCounts, activity_count: usi
             ts!("work_log_tools", count = counts.tools)
         });
     }
-    if counts.computer > 0 {
-        clauses.push(if counts.computer == 1 {
-            ts!("work_log_computer_one")
-        } else {
-            ts!("work_log_computer", count = counts.computer)
-        });
+    for (count, key) in [
+        (counts.computer, "chat.work_log_computer"),
+        (counts.preview, "chat.work_log_preview"),
+    ] {
+        if count > 0 {
+            clauses.push(super::tools::counted(key, count));
+        }
     }
     if counts.files > 0 {
         clauses.push(if counts.files == 1 {
