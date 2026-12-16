@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using Meziantou.Framework.Imaging;
 
 internal static class IosScreen
 {
@@ -79,7 +80,8 @@ internal static class IosScreen
             while (true)
             {
                 var nodes = Controls(await Tree()).ToArray();
-                if (nodes.FirstOrDefault(n => labels.Contains(Name(n))) is { } found) return found;
+                if (nodes.FirstOrDefault(n => labels.Contains(Name(n)) || labels.Contains((string?)n.Attribute("name"))) is { } found)
+                    return found;
                 if (timer.Elapsed.TotalSeconds > 15)
                     throw new IOException($"Missing {labels.First()}. Visible controls " +
                         string.Join(", ", nodes.Select(Name).Where(s => s.Length is > 0 and < 40).Distinct().Take(25)));
@@ -112,16 +114,22 @@ internal static class IosScreen
                 await Tap(dismiss);
                 await WaitFor("picker-empty", before + 1);
             }
-            string png = Convert.ToBase64String(await File.ReadAllBytesAsync("assets/icons/app/tcode.png", cancel));
+            byte[] original = await File.ReadAllBytesAsync("assets/icons/app/tcode.png", cancel);
             await Sim("launch", "com.facebook.WebDriverAgentRunner.xctrunner");
-            await Request(prefix + "wda/setPasteboard", new { content = png, contentType = "image" });
+            await Request(prefix + "wda/setPasteboard", new { content = Convert.ToBase64String(original), contentType = "image" });
             await Sim("launch", App);
+            int grants = Count("clipboard-authorized");
             int read = Count("clipboard-images");
             int uploaded = Count("attachment-ready");
-            await Choose("Paste files or image");
-            await WaitFor("clipboard-images", read + 1, "Allow Paste");
+            await Tap(await Find("Add"));
+            var paste = await Find("tcode-paste-image", "Paste files or image", "Paste");
+            await Save("paste-control");
+            await Tap(paste);
+            await WaitFor("clipboard-authorized", grants + 1, "Allow Paste");
+            await WaitFor("clipboard-images", read + 1);
             await WaitFor("attachment-ready", uploaded + 1);
             await Save("pasted");
+            VerifyImage(original);
             int opened = Count("link-open");
             await Sim("openurl", Link);
             await WaitFor("link-open", opened + 1, "Open");
@@ -139,5 +147,37 @@ internal static class IosScreen
             throw;
         }
         finally { using var closed = await client.DeleteAsync(prefix.TrimEnd('/'), cancel); }
+    }
+
+    private static void VerifyImage(byte[] original)
+    {
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if (string.IsNullOrWhiteSpace(documents))
+            documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
+        using var expected = Image.Load<Rgba32>(original);
+        foreach (var day in Directory.EnumerateDirectories(Path.Combine(documents, "Tcode")))
+        {
+            var uploads = Path.Combine(day, "uploads", "review");
+            if (!Directory.Exists(uploads)) continue;
+            foreach (var file in Directory.EnumerateFiles(uploads, "*", SearchOption.AllDirectories))
+            {
+                using var actual = Image.Load<Rgba32>(File.ReadAllBytes(file));
+                if (actual.Width != expected.Width || actual.Height != expected.Height) continue;
+                long error = 0, samples = 0;
+                for (int y = 0; y < actual.Height; y += 8)
+                for (int x = 0; x < actual.Width; x += 8)
+                {
+                    var a = actual.Frames[0][x, y];
+                    var b = expected.Frames[0][x, y];
+                    if (b.A != 255) continue;
+                    error += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+                    ++samples;
+                }
+                if (samples < 1000 || error > 3 * 10 * samples) continue;
+                Console.WriteLine($"Verified {actual.Width} × {actual.Height} pasted image on the host ({samples} pixel samples).");
+                return;
+            }
+        }
+        throw new IOException("The paired host did not receive the pasted image.");
     }
 }

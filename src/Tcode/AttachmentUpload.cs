@@ -55,7 +55,7 @@ internal static class AttachmentUpload
     internal const int MaximumBytes = 256 * 1024 * 1024;
     internal const int WholeBytes = 10 * 1024 * 1024;
     private const int ChunkBytes = 512 * 1024;
-    private const int RecoveryBytes = 768;
+    private const int ShortWriteBytes = 768;
 
     internal static Decision Decide(string? path, long size, long limit) =>
         size > MaximumBytes ? Decision.TooLarge :
@@ -104,7 +104,10 @@ internal static class AttachmentUpload
             throw new IOException(locale.Get("attach.upload_failed"));
         try
         {
-            byte[] buffer = new byte[smallWrites ? RecoveryBytes : ChunkBytes];
+#if ANDROID
+            smallWrites |= machine.Path == "lan" && Android.OS.Build.Hardware is "ranchu" or "goldfish";
+#endif
+            byte[] buffer = new byte[smallWrites ? ShortWriteBytes : ChunkBytes];
             if (smallWrites) MobileDiagnostics.Record("attachment-small-writes");
             int shown = -1;
             MobileDiagnostics.Record("attachment-reading");

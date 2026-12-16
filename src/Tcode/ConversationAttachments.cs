@@ -82,7 +82,7 @@ public sealed partial class Workspace
         }
         if (FilePicker.CanPickFolder && IsLocalHost)
             actions.Add((L("attach.attach_folder"), "folder", () => _ = ChooseFolder(host, session, draft)));
-        if (!OperatingSystem.IsBrowser() && window.Clipboard != null)
+        if (!OperatingSystem.IsBrowser() && !OperatingSystem.IsIOS() && window.Clipboard != null)
             actions.Add((L("attach.paste"), "copy", () => PasteAttachments(host, session, draft, null)));
         actions.Add((L("composer.trigger_results"), "sparkles", suggest));
 
@@ -95,20 +95,22 @@ public sealed partial class Workspace
         void ShowActions() => _ = SettingsDialog(title, close =>
         {
             var rows = Column().AlignItems(Align.Stretch).Gap(4);
-            foreach (var item in actions)
+            void Select(Action action)
             {
-                void Select()
-                {
-                    close(true);
-                    if (HostId == host && SessionId == session && Enabled() && ComposerEditable &&
-                        messageDrafts.GetValueOrDefault((host, session)) == draft && conversationScope is { IsDisposed: false } owner)
-                        owner.Run(item.Invoke);
-                }
-
+                close(true);
+                if (HostId == host && SessionId == session && Enabled() && ComposerEditable &&
+                    messageDrafts.GetValueOrDefault((host, session)) == draft && conversationScope is { IsDisposed: false } owner)
+                    owner.Run(action);
+            }
+            foreach (var item in actions)
                 rows.Add(Row(Design.Icon(item.Icon, 18), Text(item.Label).FontSize(16).LineHeight(22).Wrap().Grow())
                     .Style(ButtonStyles.Subtle).AlignItems(Align.Center).Gap(12).MinHeight(48)
-                    .Role(SemanticRole.Button).AccessibleName(item.Label).Clickable(Select));
-            }
+                    .Role(SemanticRole.Button).AccessibleName(item.Label).Clickable(() => Select(item.Invoke)));
+#if IOS
+            rows.Add(new PasteImageButton(L("attach.paste"), providers => Select(() =>
+                _ = PickAttachments(host, session, draft, _ => Task.FromResult(PhotoLibrary.Paste(providers)),
+                    () => Error = L("attach.nothing_to_paste")))));
+#endif
             return ScrollView(rows).MaxHeight(() => Math.Max(48, window.Size.Height - window.SafeAreaInsets.Vertical - 144));
         }, compactSheet: true);
         return Design.IconButton("plus", title, ShowActions, 16, 44).Enabled(Enabled);

@@ -43,15 +43,25 @@ internal static class PhotoLibrary
     private static readonly (string Type, string Extension)[] Formats =
         [("public.png", ".png"), ("public.jpeg", ".jpg"), ("com.compuserve.gif", ".gif"), ("org.webmproject.webp", ".webp")];
 
+    internal static StorageItem[] Paste(NSItemProvider[] providers)
+    {
+        var photos = providers.Where(p => p.HasItemConformingTo("public.image"))
+            .Select((p, index) => Photo(p, index + 1)).ToArray();
+        if (photos.Length != 0) MobileDiagnostics.Record("clipboard-images");
+        return photos;
+    }
+
     internal static StorageItem[] Paste()
     {
         var board = UIPasteboard.General;
         if (!board.HasImages) return [];
         var items = board.Items;
-        if (items.Length == 0) throw new UnauthorizedAccessException();
         var photos = new List<StorageItem>();
         foreach (var item in items)
             if (Snapshot(item, "photo-" + (photos.Count + 1)) is { } photo) photos.Add(photo);
+        if (photos.Count == 0)
+            foreach (var image in board.Images ?? [])
+                if (image.AsPNG() is { } png) photos.Add(new PastedImage("photo-" + (photos.Count + 1) + ".png", png));
         if (photos.Count == 0) throw new InvalidDataException();
         MobileDiagnostics.Record("clipboard-images");
         return photos.ToArray();

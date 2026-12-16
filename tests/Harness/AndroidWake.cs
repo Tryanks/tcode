@@ -190,6 +190,8 @@ internal static class AndroidWake
             var events = await wait("attachment-ready", 60);
             Console.WriteLine("Android transfer | " + string.Join(", ", events.Where(line =>
                 line.StartsWith("attachment-", StringComparison.Ordinal) || line.StartsWith("heartbeat-", StringComparison.Ordinal))));
+            if (events.SkipWhile(line => line != "attachment-begin").Contains("attachment-reconnecting"))
+                throw new IOException("The local transfer stalled and needed a new connection.");
             if (Environment.GetEnvironmentVariable("TCODE_TEST_DOCUMENTS") is not { Length: > 0 } documents) return;
             var root = Path.Combine(documents, "Tcode");
             var expected = await File.ReadAllBytesAsync(original, token);
