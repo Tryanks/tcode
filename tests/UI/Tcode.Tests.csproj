@@ -1,0 +1,19 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <DefineConstants Condition="'$(TcodeWebKit)' == 'true'">$(DefineConstants);TCODE_TEST_WEBKIT</DefineConstants>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TcodeVisualPhone)' == 'true'">
+    <DefineConstants>$(DefineConstants);TCODE_VISUAL_PHONE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Host/Tools/ToolClient.cs" Link="ToolClient.cs" Condition="'$(TcodeWebKit)' == 'true'" />
+    <Compile Remove="LinuxTypographyTests.cs" Condition="!$([MSBuild]::IsOSPlatform('Linux'))" />
+    <Compile Remove="PreviousReleaseTests.cs" Condition="'$(TCODE_RELEASE_058)' == ''" />
+    <ProjectReference Include="../../src/Tcode/Tcode.csproj" />
+    <ProjectReference Include="../Harness/Tcode.HarnessFixture.csproj" />
+    <PackageReference Include="Fuju.Testing" Version="0.1.0-preview.18" GeneratePathProperty="true" />
+  </ItemGroup>
+</Project>

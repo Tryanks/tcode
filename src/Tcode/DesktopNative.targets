@@ -1,0 +1,21 @@
+<Project>
+  <!-- Fuju assumes desktop publishes are Native AOT and normally links a shared
+       library only for dotnet build. Tcode publishes a self-contained CoreCLR
+       host, so it needs the same SDK-linked native library in both places. -->
+  <Target Name="EnableManagedFujuDesktop" BeforeTargets="PrepareForBuild"
+          Condition="'$(PublishAot)' != 'true' and '$(FujuArmLibrary)' == ''">
+    <PropertyGroup>
+      <_FujuNativeSharedActive Condition="'$(_FujuNativeActive)' == 'true' and '$(_FujuNativeShared)' != ''">true</_FujuNativeSharedActive>
+    </PropertyGroup>
+  </Target>
+  <Target Name="PublishFujuDesktopLibrary" BeforeTargets="ComputeFilesToPublish"
+          Condition="'$(PublishAot)' != 'true' and '$(FujuArmLibrary)' == ''"
+          DependsOnTargets="EnableManagedFujuDesktop;FujuNativeLinkShared">
+    <Error Condition="'$(_FujuNativeSharedPath)' == '' or !Exists('$(_FujuNativeSharedPath)')"
+           Text="Fuju's native library is missing. Publish on a build host matching the desktop target." />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(_FujuNativeSharedPath)" RelativePath="$(_FujuNativeShared)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>

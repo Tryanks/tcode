@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Tcode.BrowserPlatform</AssemblyName>
+    <RootNamespace>Tryanks.Fuju.Web</RootNamespace>
+    <FujuVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../global.json')), '"Fuju\.Sdk"\s*:\s*"([^"]+)"').Groups[1].Value)</FujuVersion>
+    <WebCommit>3141047ab4bfbbec678e3474aea68fc7732cb320</WebCommit>
+    <WebArchiveHash>E1A39F93450290E07AECA430A811CC924B0453A903C82857642BEE0E43D2A82F</WebArchiveHash>
+    <WebArchive>$(BaseIntermediateOutputPath)$(WebCommit).zip</WebArchive>
+    <WebSource>$(BaseIntermediateOutputPath)Fuju.Web-$(WebCommit)/src/Tryanks.Fuju.Web</WebSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Fuju" Version="$(FujuVersion)" />
+    <Using Include="Fuju" />
+  </ItemGroup>
+  <UsingTask TaskName="PrepareWebPopup" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var source = File.ReadAllText(Source);
+        const string popup = "sealed unsafe class WebPopup :";
+        const string frame = "_events.OnFrame(time);";
+        const string close = "_events.OnClosed();";
+        if (!source.Contains(popup) || !source.Contains(frame) || !source.Contains(close))
+            throw new InvalidDataException("Recheck popup lifetime when updating Tryanks.Fuju.Web.");
+        var result = source.Replace(popup, "sealed unsafe partial class WebPopup :")
+            .Replace(frame, "PresentFrame(time);")
+            .Replace(close, "if (!presentingFrame) _events.OnClosed();");
+        if (!File.Exists(Destination) || result != File.ReadAllText(Destination))
+            File.WriteAllText(Destination, result);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="BuildTryanksPlatform" BeforeTargets="CoreCompile">
+    <DownloadFile Condition="!Exists('$(WebArchive)')" SourceUrl="https://codeload.github.com/Tryanks/Fuju.Web/zip/$(WebCommit)"
+                  DestinationFolder="$(BaseIntermediateOutputPath)" DestinationFileName="$(WebCommit).zip" />
+    <VerifyFileHash File="$(WebArchive)" Hash="$(WebArchiveHash)" Algorithm="SHA256" />
+    <Unzip SourceFiles="$(WebArchive)" DestinationFolder="$(BaseIntermediateOutputPath)" SkipUnchangedFiles="true" />
+    <PrepareWebPopup Source="$(WebSource)/WebPopup.cs" Destination="$(IntermediateOutputPath)WebPopup.cs" />
+    <ItemGroup>
+      <Compile Include="$(WebSource)/**/*.cs" Exclude="$(WebSource)/build/**;$(WebSource)/WebPopup.cs" />
+      <Compile Include="$(IntermediateOutputPath)WebPopup.cs" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(WebSource)/WebPlatform.cs')" Text="Tryanks.Fuju.Web sources could not be extracted." />
+  </Target>
+</Project>

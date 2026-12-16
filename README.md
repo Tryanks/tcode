@@ -1,275 +1,81 @@
-<div align="center">
-
-<img src="assets/icons/app/tcode.png" width="88" alt="Tcode app icon">
-
 # Tcode
 
-**A native GUI for the terminal coding agents you already use.**
+Tcode is a native GUI for terminal coding agents. A host owns the projects, agents, transcripts, settings, terminals and access policy. Windows and signed-in browsers are views of that host. The desktop starts its host in a separate process using the same Tcode executable.
 
-Claude Code, Codex, pi, OpenCode, Cursor, Grok, Antigravity, and any agent that speaks ACP — one window,
-on your desktop, your phone, or in a browser.
+**This branch is under active review in [#1250](https://github.com/Tryanks/tcode/pull/1250).** The [audit](docs/fuju/audit.md), [feature inventory](docs/fuju/feature-map.md) and [verification record](docs/fuju/verification/README.md) track the migration from v0.5.8. The [screenshot gallery](docs/fuju-comparison/README.md) contains 409 before-and-after pairs and 320 additional Fuju captures. Back up your profile before testing a development build.
 
-[Download](https://github.com/Tryanks/tcode/releases) ·
-[Getting started](#getting-started) ·
-[Contributing](CONTRIBUTING.md)
+## Run from source
 
-[![CI](https://github.com/Tryanks/tcode/actions/workflows/ci.yml/badge.svg)](https://github.com/Tryanks/tcode/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) and an agent CLI that you have signed in to on the host. Desktop targets are macOS 27 or newer on Apple silicon, Windows 11 on x64 or ARM64 and Linux on x64 or ARM64. The Metal library in [Fuju](https://github.com/eimsound/Fuju) requires macOS 27 even when an earlier SDK can compile the C# project.
 
-<img src="docs/images/chat-light.png" width="840" alt="Tcode chat view">
+Linux needs a working Vulkan driver and either a Wayland compositor or an X11 server. On Debian and Ubuntu, install the client libraries and a C compiler for linking Fuju. Choose the Vulkan driver for your GPU.
 
-</div>
-
-## What it is
-
-Tcode is a native GUI proxy for the agent CLIs already installed on your
-machine. One Tcode is the *host*: it spawns the agents, speaks their native
-protocols, and keeps your threads, terminals and projects. Every other device —
-another desktop, a phone, a tablet, a browser tab — is a screen for that host.
-
-Tcode surfaces what each agent's own CLI can do: persistent threads, rendered
-diffs, a readable approval panel, and native provider actions when the
-underlying CLI exposes them. It does **not** replace your agent, proxy your API
-keys, or invent capabilities the agent lacks. Your accounts, subscriptions,
-models and tooling keep working exactly as they do today — Tcode just drives
-them, and anything it adds to what the model sees is shown to you.
-
-## What you get
-
-**Threads that persist.** Every conversation is an event log on disk, grouped by
-project. Close the app, reopen it, keep talking — the agent resumes where it left
-off.
-
-**Provider-native rewind.** Claude Code sessions expose Claude's own checkpoint
-options for restoring code, conversation, or both. Tcode forwards those native
-operations and records the confirmed result. Antigravity, which Tcode
-integrates natively though it speaks only standard ACP, has no rewind or fork,
-so Tcode makes them itself: it puts back the files the agent reported
-editing, exactly as each turn found them, and hands the conversation that is
-left to a new session, in the open. It never snapshots your Git working tree:
-what it keeps is what the agent overwrote, in Tcode's own data. Other ACP
-agents get what they offer and nothing made up for them.
-
-**Diffs, not scrollback.** Syntax-highlighted per-turn diffs in a resizable
-split, with a changed-files card on each turn.
-
-**Approvals you can read.** Command execution and file edits surface as a panel
-showing the actual command and the actual diff — approve, allow for the session,
-or deny. Permission modes run from "ask about everything" to "don't ask".
-
-**Queue and steer.** The composer stays live while a turn runs.
-<kbd>Enter</kbd> queues your message and sends it when the turn finishes;
-<kbd>⌘</kbd><kbd>Enter</kbd> on macOS or <kbd>Ctrl</kbd><kbd>Enter</kbd> on
-Windows/Linux steers when the provider supports it, injecting the message into
-the turn in flight. Providers without steering support queue it instead.
-Queued messages show above the composer and offer a steer action where supported.
-
-**A terminal, a browser, and a plan.** Per-thread terminal drawer (select output,
-send it as context), an embedded preview browser the agent can drive over MCP,
-and a live plan/task panel.
-
-<div align="center">
-<img src="docs/images/diff.png" width="49%" alt="Diff panel">
-<img src="docs/images/queue.png" width="49%" alt="Queued messages above the composer">
-</div>
-
-## Supported agents
-
-**Native integrations** — the deepest support, over each CLI's own protocol:
-
-| Agent | Requirement |
-| --- | --- |
-| [Claude Code](https://claude.com/claude-code) | `claude` on your `PATH` |
-| [Codex](https://developers.openai.com/codex/cli) | `codex` on your `PATH` |
-| [pi](https://github.com/earendil-works/pi) | `pi` on your `PATH` |
-| [OpenCode](https://opencode.ai) | `opencode` on your `PATH` |
-| [Cursor](https://cursor.com/cli) | `cursor-agent` on your `PATH` |
-| [Grok](https://x.ai) | `grok` on your `PATH` |
-
-**Everything else, over [ACP](https://agentclientprotocol.com).** Tcode ships a
-marketplace backed by the official ACP registry.
-Install one from **Settings → Harnesses**, or point Tcode at any command that
-speaks ACP.
-
-<div align="center">
-<img src="docs/images/acp-marketplace.png" width="720" alt="ACP agent marketplace in Settings → Harnesses">
-</div>
-
-> ACP entries that duplicate a native integration are deliberately hidden from
-> the marketplace so each CLI has one clear, highest-fidelity path.
-
-## Use Tcode from other devices
-
-Tcode runs on the machine that holds your projects, starts your agents, and
-keeps your threads. You can open that machine from another desktop, a phone or
-tablet, or a browser tab. Native apps connect over **Traverse**: one
-end-to-end encrypted connection per device, direct when the network allows it
-and through a relay when it does not. Traverse is the relay and lookup service
-a machine publishes to; it has no accounts, sees only encrypted traffic and
-machine and device ids, and is never part of authentication — the machine
-itself decides which devices may connect. It is on by default, can point at a
-self-hosted `tcode-traverse` instance, or can be turned off, in which case
-devices reach the machine only on its own network: through its DNS-SD
-advertisement on the LAN or at an address typed when nothing finds it, and,
-once paired, at the addresses that worked before. The default instance
-uses n0's public iroh relays and lookup service, which n0 describes as
-rate-limited with no uptime guarantee.
-
-Every device shows the *same* app. There is no reduced phone build: a phone, or
-a tablet narrower than 900px, shows a threads → thread stack; a
-wider tablet and every desktop window use the split layout. Some actions depend
-on the device in your hands, such as opening a native file dialog or driving the
-embedded preview browser.
-
-**Use your desktop as the machine.** In **Settings → Remote**, turn on
-**Let other devices connect to this machine**. The sidebar's **Machines** page
-then shows the invitation: scan its QR code with the device you want to
-connect, or send it the invitation link. An invitation admits one device and
-expires after five minutes; the link is the secret, so share it only with that
-device.
-
-**Use a server as the machine.** Download `tcode-headless` from
-[Releases](https://github.com/Tryanks/tcode/releases), install your agent CLIs
-on the server, then:
-
-```sh
-tcode-headless serve --name build-server   # prints the machine id, invitation link and QR
-tcode-headless pair      # reprints the current invitation while it is valid
+```console
+sudo apt install build-essential libasound2 libfontconfig1 libgbm1 libwayland-client0 libwayland-cursor0 libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
 ```
 
-For a NAS or homelab, [Docker images and a Compose template](docs/docker.md)
-provide Linux amd64/arm64 deployment with selectable CLIs and persistent logins.
+Web previews use WebKitGTK 4.1 on X11. On Wayland, Fuju.WebView composites pages using the bundled WPE WebKit 2.54.4 runtime (glibc 2.38 or newer). Install `bubblewrap` and `xdg-dbus-proxy` for WebKit process isolation. On Debian or Ubuntu, installing `libwebkit2gtk-4.1-0` also supplies the media and network dependencies used by the Wayland engine.
 
-`serve --traverse off` or `--traverse https://your.instance` changes the
-Traverse mode. Headless release builds also serve the browser app, on
-`http://127.0.0.1:47420/` by default; `--browser-listen` binds it to a LAN
-address. Set a password on first open, or preset it with `TCODE_PASSWORD`.
+Windows on ARM64 requires the MSVC ARM64 build tools, Git for Windows and Rustup. Prepare the pinned upstream builds of Fuju.Native, iroh-ffi and the Traverse worker iroh-relay with `dotnet run --project tools/Package -- windows-arm64`. Their releases do not ship native Windows ARM64 binaries. Run Tcode from a trusted checkout.
 
-**Connect another device.** Open the sidebar's **Machines** row on a desktop,
-or **Machines** from a phone's threads list. Scan the machine's QR code or
-paste its invitation link; pairing connects at once and adds the machine to
-the window beside the others. In a browser, open the printed HTTP link and log
-in with the password; the browser is for direct access on the machine or its
-LAN and does not use Traverse. Its **Settings → Remote** shows
-the machine's invitation for native clients and controls pairing and
-revocation.
-See [Use Tcode from other devices](docs/remote.md) for the full guide.
-
-[Shared spaces](docs/remote.md#shared-spaces) let trusted collaborators pair
-with a reusable link and work in selected projects on your machine. Members
-run commands with the machine's agents and permissions; spaces scope Tcode
-visibility and control, without isolating commands.
-
-**Security.** Native connections are authenticated by device and machine keys
-and encrypted end to end; a relay carries ciphertext. Removing a device on the
-machine closes its connection at once. The browser page is plain HTTP,
-protected by the password; keep it on loopback or a trusted LAN. See
-[Security](docs/remote.md#security) and
-[Self-hosting Traverse](docs/remote.md#self-hosting-traverse) in the remote
-guide.
-
-## Getting started
-
-**1. Install Tcode.** Download a build for your platform from
-[Releases](https://github.com/Tryanks/tcode/releases) — macOS 27+ (Apple
-silicon), Windows 11+ (x64 / ARM64), Linux (x64 / ARM64) — and run it. Check the
-release notes for runtime requirements and signing status. Linux needs ALSA,
-Fontconfig, the Wayland/X11 client libraries, libgbm and a Vulkan loader with a
-working Vulkan driver:
-
-```sh
-# Debian / Ubuntu
-sudo apt install libasound2 libfontconfig1 libgbm1 libwayland-client0 \
-  libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
-# Arch Linux (also install your GPU's Vulkan driver: vulkan-radeon,
-# vulkan-intel or nvidia-utils)
-sudo pacman -S --needed alsa-lib fontconfig mesa wayland libxkbcommon \
-  libxkbcommon-x11 vulkan-icd-loader
+```console
+dotnet run --project src/Tcode -- . --open-latest
 ```
 
-The side-panel preview browser is optional on Linux and needs WebKitGTK 4.1
-(it brings GTK 3). Without it everything else works, and the preview panel says
-it is unavailable:
+Tcode has dedicated adapters for Claude Code, Codex, pi, OpenCode, Cursor, Grok and Antigravity. Additional agents can connect over ACP. Account selection, the model catalog and available controls depend on the selected agent. Provider output enters the same event history used by the timeline, queue, approvals, tools, search and export. Install or select a CLI under Settings before sending a prompt.
 
-```sh
-sudo apt install libwebkit2gtk-4.1-0      # Debian / Ubuntu
-sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
+## Use the browser
+
+A desktop publish includes the [Tryanks.Fuju.Web](https://github.com/Tryanks/Fuju.Web) client. Build this bundle with the WebAssembly workload. From the repository root on Linux, for example, run
+
+```console
+dotnet workload install wasm-tools
+dotnet publish src/Tcode -c Release -r linux-x64 --self-contained true -o artifacts/Tcode
+artifacts/Tcode/Tcode --web
 ```
 
-For an unsigned macOS build, remove quarantine after installing the app with
-`xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux. On a Linux
-Wayland session it runs WebKitGTK on a nested compositor of its own
-(experimental; it needs `XDG_RUNTIME_DIR`), and starting Tcode with
-`WAYLAND_DISPLAY` unset embeds it through XWayland instead. The browser client
-opens dev servers in a new tab instead.
+Starting another window with `--web` also works when the host is already running. It enables HTTPS for that host's lifetime. It keeps any existing listener and leaves the saved startup preference unchanged. To choose a port, use `--browser-listen 127.0.0.1:47420`. The earlier shortcuts `Tcode --web --listen 127.0.0.1 --port 47420` and `Tcode --browser-only` also use HTTPS. For `Tcode serve`, `--port` selects the native iroh UDP port.
 
-Each release uses the native application icon format for its platform: `.icns`
-inside the macOS app bundle, an `.ico` resource embedded directly in the Windows
-executable, and an XDG desktop entry plus themed PNG on Linux. Release downloads
-also include a `SHA256SUMS.txt` file.
+Open **Settings → Remote** on the host to manage browser access and revoke individual browser devices. The default address is `https://127.0.0.1:47420/`. Verify the SHA-256 fingerprint shown by the running host against the certificate in the browser. A fresh loopback profile offers password setup on first use. To set the password before listening, run `Tcode set-password --password-stdin` with the password on standard input.
 
-| Platform / device | Release download |
-| --- | --- |
-| macOS, arm64 / x64 | Desktop `.zip` / `.dmg`; headless `.zip` |
-| Windows, x64 / arm64 | Desktop or headless `.zip` |
-| Linux, x64 / arm64 | Desktop or headless `.tar.gz` |
-| Android, arm64 | `tcode-<version>-android-arm64.apk` — signed with the project's release key; install with adb |
-| iOS / iPadOS 27+, arm64 | `tcode-<version>-ios-arm64-unsigned.ipa` — unsigned; re-sign with your own Apple ID or install with a sideloading tool such as AltStore or Sideloadly |
-| Browser | Embedded in the headless release; open the HTTP link it prints (HTTPS only through your own tunnel). No separate signed app package |
+Keep the password private. It gives full access to the host's projects, agents and terminal. To share a more limited view, choose **Invite a browser** under **Settings → Remote**. Select read-only access to all projects or an existing space. A space uses the same project list, model restrictions, approval rules and tool permissions as a native connection.
 
-**2. Have an agent installed.** Tcode drives the CLIs, it doesn't bundle them.
-Make sure `claude`, `codex`, `pi`, `opencode`, `cursor-agent`, `grok` or `agy` is on your `PATH` — or install an ACP agent from
-the marketplace once Tcode is running.
+You can also run `Tcode pair --browser` for read-only access or `Tcode pair --browser --space ID` for a space on the running host. Send the code privately. The guest enters it in the password field within ten minutes. Each code works once and issuing one cancels the previous code. Share the HTTPS address separately. Never put credentials in a URL.
 
-**3. Add a project and start a thread.** Point Tcode at a directory, type, send.
-No API keys, no config file required. Optional [project configuration](docs/project-config.md)
-can provide a shared project icon.
+Each new browser receives a revocable device credential in a secure HTTP-only cookie for 30 days. Revoking the device disconnects its open tabs. Changing a space drops old connections so they must refresh their permissions. Deleting a space removes its browser grants. Spaces restrict what the Tcode client can do. Agents and terminals still run under the host account. Use separate hosts, profiles and OS accounts for users who need operating-system isolation.
 
-The interface is localized and follows your system language; you can override it
-in Settings. Everything Tcode stores — sessions, settings, installed ACP agents —
-lives in `~/.tcode` on every platform. A data directory an earlier version kept
-in your platform's app-data directory moves there on the first start.
+## Run without a window
 
-<div align="center">
-<img src="docs/images/chat-dark.png" width="840" alt="Tcode in dark mode">
-</div>
-
-## Building from source
-
-Build instructions, platform prerequisites, workspace layout, tests and provider
-probes are in [CONTRIBUTING.md](CONTRIBUTING.md). To review the compact layout
-without a device, open the shared shell at phone geometry:
-
-```sh
-cargo run -p tcode-ui --example phone              # 393×852
-cargo run -p tcode-ui --example phone -- --android # 412×915
+```console
+Tcode serve --browser-only
+Tcode serve --no-web --port 47420
+Tcode serve --browser-listen 127.0.0.1:47421 --traverse off
+Tcode pair
 ```
 
-The editable macOS 26 source is
-[`assets/icons/app/tcode.icon`](assets/icons/app/tcode.icon). Icon Composer's
-official 16-bit Display P3 render is committed as
-[`assets/icons/app/tcode.png`](assets/icons/app/tcode.png), then converted into
-the native macOS and Windows icon formats used by releases.
+Choose one `serve` command per host. The first runs HTTPS only. The second runs only native connections. The third runs both and disables Traverse. For a listener beyond loopback, provision the password first, then specify `--browser-cert` and `--browser-name` for the hostname on the certificate. Use a PFX with a private key or add `--browser-key` for a PEM key. Keep private keys readable only by the host account.
 
-## Contributing
+Supervisors can start `Tcode serve --exit-on-stdin-close` with an input pipe. Keep it open for the lifetime of the server, even if the first line supplies a password. Close the pipe and wait for Tcode to exit before reusing the profile. Normal `serve` processes keep running after end of input.
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
-how to build, test, and what to expect from review; participation is governed by
-the [Code of Conduct](CODE_OF_CONDUCT.md).
+Native clients use encrypted iroh connections. `Tcode pair` prints a short-lived single-use invitation when pairing is enabled on the running host. Use `Tcode pair --new` to replace an expired, consumed or unshared native invitation without restarting the host. This immediately invalidates the previous invitation. Scan the QR code or add the invitation from Machines. Use the host's access settings to manage devices, spaces and permissions. Operators can also [run their own Traverse service](src/Traverse/README.md).
 
-Good places to start: a bug you hit, a rough edge in the UI, or a new ACP agent
-that doesn't render well.
+For NAS deployment see [Docker, HTTPS and volume upgrades](docs/docker.md).
 
-## Acknowledgements
+## Existing profiles
 
-Tcode's interaction model was inspired by **[T3 Code](https://t3.gg)** by
-T3 Tools, and Tcode keeps borrowing good ideas from it: it reads T3 Code's
-`t3.json` project configuration and its Claude model manifest.
+The default profile is `~/.tcode`. Use `--data-dir` or `TCODE_DATA_DIR` for a separate profile. Close the previous host before switching versions. To try an upgrade, copy the **whole** profile, including attachments, before opening the copy. First launch reads the previous database or file index, compressed history, settings and device data. The earlier Fuju development build's `library.json` and adjacent images are also recognized. Managed project state and history are recorded in `managed/profile.sqlite3`. The old host does not read new changes made there.
 
-Built with [GPUI](https://gpui.rs) and
-[gpui-kit](https://github.com/longbridge/gpui-kit).
+For a legacy SQLite profile, keep `tcode.db`, any `tcode.db.v1` and the `blobs` directory with the profile. After reading the original history the host accepts new messages while it copies older rows in the background. Settings → Advanced → Maintenance shows progress. The copy pauses to leave 2 GiB free. Free some space and select **Measure again** to retry, or wait up to 15 minutes. You can close Tcode and reopen the same profile. While the copy is pending, keep the original database intact and use the current build. Tcode checks the source of every unfinished thread before combining it with later messages.
 
-## License
+When the default directory is empty, Tcode looks for an earlier platform data directory named `tcode`. It locks both profiles and copies the files, leaving the originals in place. Start the app once before pairing or changing the browser password. If interrupted, restart with the same directories. Tcode verifies files already transferred and stops on conflicting changes. Abandoned staging files are kept under `managed/interrupted-*`. Use `TCODE_DATA_DIR` to select an existing managed profile directly.
 
-[MIT](LICENSE)
+## Development checks
+
+```console
+dotnet build Tcode.slnx -c Release -warnaserror
+dotnet test --solution Tcode.slnx -c Release --no-build
+```
+
+A release publish can reuse a browser build with `-p:TcodeWebRoot=/absolute/path/to/wwwroot`. Set `TCODE_PUBLISHED` to the published desktop folder and run `dotnet test --project tests/Published` for the CLI, HTTPS and iroh checks. Add `-p:TestBrowser=true` and set `TCODE_CHROMIUM` to a Chrome or Chromium executable for the real browser sign-in and reconnect test.
+
+See [Contributing](CONTRIBUTING.md) for the product principles, development process and review expectations.

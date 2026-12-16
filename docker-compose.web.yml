@@ -1,0 +1,32 @@
+# Add with -f docker-compose.yml -f docker-compose.web.yml.
+services:
+  tcode:
+    command:
+      - serve
+      - --name
+      - "${TCODE_NAME:-NAS}"
+      - --port
+      - "47420"
+      - --browser-listen
+      - 0.0.0.0:47420
+      - --browser-name
+      - "${TCODE_BROWSER_NAME:?Set the DNS name on the TLS certificate}"
+      - --browser-cert
+      - /run/secrets/certificate
+      - --browser-key
+      - /run/secrets/private-key
+    environment:
+      TCODE_PASSWORD_FILE: /run/secrets/password
+    ports:
+      - "47420:47420/tcp"
+    secrets:
+      - certificate
+      - private-key
+      - password
+secrets:
+  certificate:
+    file: ${TCODE_BROWSER_CERT:?Set the certificate path}
+  private-key:
+    file: ${TCODE_BROWSER_KEY:?Set the private key path}
+  password:
+    file: ${TCODE_PASSWORD_FILE:?Set the password file path}

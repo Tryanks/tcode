@@ -1,0 +1,76 @@
+name: Package Tcode and Traverse
+description: Publish the desktop and browser host together, stage native archives and check the installed binaries
+inputs:
+  rid:
+    required: true
+    description: Native runtime identifier of this runner
+  version:
+    required: true
+    description: Release or verification version without a leading v
+runs:
+  using: composite
+  steps:
+    - name: Build Windows ARM64 versions of Fuju.Native, iroh-ffi and iroh-relay
+      if: inputs.rid == 'win-arm64'
+      shell: pwsh
+      run: dotnet run --project tools/Package -c Release -- windows-arm64
+    - name: Publish the app and self-hostable relay
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        dotnet publish src/Tcode -c Release -r "$RID" --self-contained true -o artifacts/Tcode \
+          -p:Version="$VERSION" "-p:TcodeWebRoot=$GITHUB_WORKSPACE/artifacts/wwwroot"
+        dotnet publish src/Traverse -c Release -r "$RID" --self-contained true -o artifacts/Traverse -p:Version="$VERSION"
+        dotnet run --project tools/Package -c Release -- "$RID" "$VERSION" artifacts/Tcode artifacts/Traverse dist
+    - name: Open the Linux tarball and verify its launchers
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        mkdir -p artifacts/install/relay
+        tar xzf "dist/tcode-$VERSION-$RID.tar.gz" -C artifacts/install
+        tar xzf "dist/tcode-traverse-$VERSION-$RID.tar.gz" -C artifacts/install/relay
+        artifacts/install/relay/tcode-traverse --print-default-config > /dev/null
+        directory="$GITHUB_WORKSPACE/artifacts/install/tcode-$VERSION-$RID"
+        "$directory/bin/tcode" --version | grep -F "$VERSION"
+        test -x "$directory/lib/tcode/wpe/libexec/wpe-webkit-2.0/WPEWebProcess"
+        test -x "$directory/lib/tcode/wpe/libexec/wpe-webkit-2.0/WPENetworkProcess"
+        echo "TCODE_PUBLISHED=$directory/lib/tcode" >> "$GITHUB_ENV"
+    - name: Expand the Windows release
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Expand-Archive -LiteralPath (Get-Item "dist/tcode-[0-9]*-windows-*.zip").FullName -DestinationPath artifacts/install -ErrorAction Stop
+        Expand-Archive -LiteralPath (Get-Item "dist/tcode-traverse-*-windows-*.zip").FullName -DestinationPath artifacts/relay -ErrorAction Stop
+        & ./artifacts/relay/tcode-traverse.exe --print-default-config | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Traverse could not load' }
+        & ./artifacts/relay/iroh-relay.exe --help | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'iroh-relay could not load' }
+        "TCODE_PUBLISHED=$env:GITHUB_WORKSPACE/artifacts/install" >> $env:GITHUB_ENV
+    - name: Validate the macOS app bundle
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        plutil -lint dist/Tcode.app/Contents/Info.plist
+        echo "TCODE_PUBLISHED=$GITHUB_WORKSPACE/dist/Tcode.app/Contents/MacOS" >> "$GITHUB_ENV"
+    - name: Launch the installed desktop and host, sign in and pair
+      shell: bash
+      env:
+        TCODE_DISABLE_STARTUP_CHECKS: '1'
+      run: |
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          xvfb-run -a -s "-screen 0 1440x1000x24" dotnet test --project tests/Published -c Release -p:TestDesktop=true
+        else
+          dotnet test --project tests/Published -c Release -p:TestDesktop=true
+        fi
+    - name: Pair, stop and immediately reopen five fresh Windows profiles
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        for launch in {1..5}; do
+          dotnet test --project tests/Published -c Release -p:TestDesktop=true --no-build -- --filter 'FullyQualifiedName~PublishedBinaryServesTheUiAndPairsANativeClientOnlyOnce'
+        done

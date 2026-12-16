@@ -1,0 +1,306 @@
+name: Verify Tcode
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  TCODE_DISABLE_STARTUP_CHECKS: '1'
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install wasm-tools --skip-manifest-update
+      - run: dotnet publish src/Web -c Release -warnaserror
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-browser
+          path: src/Web/bin/Release/net11.0/publish/wwwroot/
+          if-no-files-found: error
+          compression-level: 0
+
+  native:
+    needs: browser
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: windows-latest
+            rid: win-x64
+          - os: xcode-27
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: ./.github/actions/linux-display
+        if: runner.os == 'Linux'
+      - name: Install the native web engines' test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 weston bubblewrap xdg-dbus-proxy dbus-daemon
+      - run: dotnet build Tcode.slnx -c Release -warnaserror
+      - run: dotnet test --project tests/Host -c Release --no-build
+      - name: Check usage after an account refresh across ten independent macOS processes
+        if: runner.os == 'macOS'
+        run: |
+          for launch in {1..10}; do
+            dotnet test --project tests/Host -c Release --no-build -- --filter 'FullyQualifiedName~SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut'
+          done
+      - run: dotnet test --project tests/Traverse -c Release --no-build
+      - if: runner.os != 'Linux'
+        run: dotnet test --project tests/UI -c Release --no-build
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release --no-build
+      - name: Check provider update cancellation across ten independent Windows processes
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for launch in {1..10}; do
+            dotnet test --project tests/Host -c Release --no-build -- --filter 'FullyQualifiedName~StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking'
+          done
+      - name: Check patch scrolling, pane presses, settlement, invitation cancellation and multi-host navigation across five cold launches
+        if: runner.os == 'macOS'
+        run: |
+          for launch in {1..5}; do
+            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~SoftWrapFollowsSettingsUntilOverriddenForOneThread|FullyQualifiedName~ResizingSharesTheWidth|FullyQualifiedName~ThreadSettingsIntegrationTests|FullyQualifiedName~SwitchingConnectedWorkspaces|FullyQualifiedName~PairLinksTests|FullyQualifiedName~MachineConnectionTests'
+          done
+      - name: Upgrade a paired v0.5.8 host and sign in with its original browser password
+        if: runner.os == 'Linux'
+        run: |
+          release="$(mktemp -d)"
+          curl -fsSL https://github.com/Tryanks/tcode/releases/download/v0.5.8/tcode-headless-0.5.8-linux-x64.tar.gz -o "$release/archive.tar.gz"
+          echo "85437f34b4ea7506869b5f047039b583fcfa986529ff8bb1fd0839a9f7f714b6  $release/archive.tar.gz" | sha256sum -c -
+          tar -xzf "$release/archive.tar.gz" -C "$release" tcode-headless
+          export TCODE_RELEASE_058="$release/tcode-headless"
+          xvfb-run -a dotnet test --project tests/UI -c Release -- --filter 'FullyQualifiedName~PreviousReleaseTests'
+      - name: Exercise the native WebKit viewport, element and full page captures
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+      - name: Check WPE compositing, isolated proxy requests and captures under Wayland
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=preview
+          weston --backend=headless --renderer=pixman --width=1550 --height=970 --socket=preview --idle-time=0 --no-config &
+          compositor=$!
+          trap 'kill "$compositor" || true' EXIT
+          for i in {1..60}; do test ! -S "$XDG_RUNTIME_DIR/preview" || break; sleep .1; done
+          test -S "$XDG_RUNTIME_DIR/preview"
+          timeout 90 dbus-run-session -- dotnet test --project tests/UI -c Release -p:TcodeWebKit=true --no-build -- --filter 'FullyQualifiedName~WaylandPreviewTests'
+      - uses: actions/download-artifact@v5
+        with:
+          name: Tcode-browser
+          path: artifacts/wwwroot
+      - uses: ./.github/actions/package-desktop
+        with:
+          rid: ${{ matrix.rid }}
+          version: 0.0.0-ci.${{ github.run_number }}
+      - name: Sign in to the installed browser client and exercise the preview in Chrome
+        if: runner.os == 'Linux'
+        run: dotnet test --project tests/Published -c Release -p:TestBrowser=true -- --filter 'FullyQualifiedName~BrowserTests'
+        env:
+          TCODE_CHROMIUM: /usr/bin/google-chrome
+      - name: Check narrow touch navigation
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactNavigationTests|FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~ComposerActionTests|FullyQualifiedName~CompactAgentNavigationTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~CompactSwipe|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
+      - name: Exercise container upgrades, pairing and a separate Traverse instance
+        if: runner.os == 'Linux'
+        run: |
+          docker compose config -q
+          docker compose -f src/Traverse/docker-compose.yml config -q
+          mkdir -p dist/amd64
+          cp -a artifacts/Tcode artifacts/Traverse dist/amd64/
+          docker build --build-arg BINARY_SOURCE=release -t tcode-tests:local .
+          docker build --build-arg BINARY_SOURCE=release -f src/Traverse/Dockerfile -t tcode-traverse-tests:local .
+          dotnet test --project tests/Published -c Release -p:TestContainers=true -- --filter FullyQualifiedName~ContainerTests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-${{ matrix.rid }}
+          path: |
+            artifacts/Tcode/
+            artifacts/Traverse/
+            !artifacts/**/*.dbg
+            !artifacts/**/*.pdb
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Check the iOS client on the same Xcode runner
+        if: runner.os == 'macOS' && !cancelled()
+        timeout-minutes: 45
+        uses: ./.github/actions/verify-ios
+
+  arm64:
+    needs: browser
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+          - os: windows-11-arm
+            rid: win-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v5
+        with:
+          name: Tcode-browser
+          path: artifacts/wwwroot
+      - uses: ./.github/actions/linux-display
+        if: runner.os == 'Linux'
+      - uses: ./.github/actions/package-desktop
+        with:
+          rid: ${{ matrix.rid }}
+          version: 0.0.0-ci.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tcode-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet workload install android --skip-manifest-update
+      - name: Build standalone Android package
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
+          dotnet publish src/Mobile -c Debug -f net11.0-android -r android-x64 -p:EmbedAssembliesIntoApk=true -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+          mkdir -p artifacts
+          cp "$(find src/Mobile/bin/Debug -name '*-Signed.apk' -print -quit)" artifacts/Tcode.apk
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging artifacts/Tcode.apk > artifacts/package.txt
+          grep "^package: name='com.tryanks.tcode'" artifacts/package.txt
+          awk -F"'" '/^launchable-activity:/ { print $2 }' artifacts/package.txt > artifacts/activity.txt
+          test -s artifacts/activity.txt
+          sudo chown "$USER" /dev/kvm
+      - name: Install the Android test image before starting the host
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3; do
+            if "$sdk" --install "system-images;android-35;google_apis;x86_64" --channel=0; then exit 0; fi
+            df -h "$ANDROID_HOME"
+          done
+          exit 1
+      - name: Start the host for a local iroh connection
+        run: |
+          dotnet build src/Tcode -c Debug
+          export TCODE_DATA_DIR="$RUNNER_TEMP/android-host"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/android-xdg"
+          export TCODE_TEST_DOCUMENTS="$RUNNER_TEMP/android-documents"
+          mkdir -p "$XDG_CONFIG_HOME" "$TCODE_TEST_DOCUMENTS"
+          printf 'XDG_DOCUMENTS_DIR="%s"\n' "$TCODE_TEST_DOCUMENTS" > "$XDG_CONFIG_HOME/user-dirs.dirs"
+          echo "TCODE_TEST_DOCUMENTS=$TCODE_TEST_DOCUMENTS" >> "$GITHUB_ENV"
+          echo "TCODE_DATA_DIR=$TCODE_DATA_DIR" >> "$GITHUB_ENV"
+          dotnet run --project tests/Harness -- --long-profile "$TCODE_DATA_DIR"
+          dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll serve --no-web --no-advertise --traverse off --name "Studio" >"$RUNNER_TEMP/android-host.log" 2>&1 </dev/null &
+          echo "$!" > "$RUNNER_TEMP/android-host.pid"
+          for attempt in {1..60}; do
+            if grep -q 'Remote access is running' "$RUNNER_TEMP/android-host.log"; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Open a pairing link and connect from Android
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r artifacts/Tcode.apk
+            adb shell pm path com.tryanks.tcode
+            adb shell am start -W -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+            sleep 10
+            adb exec-out screencap -p > artifacts/android-start.png
+            adb logcat -d -b crash
+            adb shell pidof com.tryanks.tcode
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep com.tryanks.tcode
+            adb shell am start -W -a android.intent.action.VIEW -d 'tcode://pair?v=1' com.tryanks.tcode
+            sleep 3
+            adb exec-out screencap -p > artifacts/android-pair.png
+            adb logcat -d -b crash
+            adb shell pidof com.tryanks.tcode
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | grep com.tryanks.tcode
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-pair "$(cat artifacts/activity.txt)" src/Tcode/bin/Debug/net11.0/Tcode.dll
+            adb exec-out run-as com.tryanks.tcode cat files/hosts.json | grep -q host_id
+            sleep 4
+            adb shell pidof com.tryanks.tcode
+            adb exec-out screencap -p > artifacts/android-connected.png
+            adb shell am force-stop com.tryanks.tcode
+            adb exec-out run-as com.tryanks.tcode cat files/mobile.json > "$RUNNER_TEMP/android-navigation.json"
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --restore-location "$RUNNER_TEMP/android-navigation.json"
+            adb shell -T run-as com.tryanks.tcode tee files/mobile.json < "$RUNNER_TEMP/android-navigation.json" > /dev/null
+            adb shell run-as com.tryanks.tcode truncate -s 0 files/connection.log
+            adb shell am start -W -n "com.tryanks.tcode/$(cat artifacts/activity.txt)" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+            for attempt in $(seq 1 90); do adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^history && break; sleep 1; done
+            adb exec-out run-as com.tryanks.tcode cat files/connection.log > "$RUNNER_TEMP/android-reconnect"
+            cat "$RUNNER_TEMP/android-reconnect"
+            grep -q ^connected "$RUNNER_TEMP/android-reconnect"
+            grep -q ^history "$RUNNER_TEMP/android-reconnect"
+            sleep 3
+            adb shell pidof com.tryanks.tcode
+            adb exec-out screencap -p > artifacts/android-history.png
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-wake "$(cat artifacts/activity.txt)"
+            sleep 2
+            adb exec-out screencap -p > artifacts/android-foreground.png
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-display
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+            adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^back
+            adb exec-out screencap -p > artifacts/android-back.png
+      - name: Check whether the host is still accepting connections after an Android failure
+        if: failure()
+        run: |
+          if test -s "$RUNNER_TEMP/android-host.pid"; then
+            find "$TCODE_TEST_DOCUMENTS" -path '*/uploads/review/*' -type f -printf 'Received %s bytes on the host\n'
+            kill -0 "$(cat "$RUNNER_TEMP/android-host.pid")"
+            dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll status
+          fi
+      - name: Stop the Android test host
+        if: always()
+        run: if test -s "$RUNNER_TEMP/android-host.pid"; then kill "$(cat "$RUNNER_TEMP/android-host.pid")" || true; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-simulator
+          path: artifacts/android-*.png
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants Condition="'$(IrohPlatform)' == 'ios'">$(DefineConstants);IROH_STATIC</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Systola.Makaretu.Dns.Multicast" Version="2026.3.12" />
+    <EmbeddedResource Include="../../crates/traverse/src/traverse_manifest.json" LogicalName="traverse_manifest.json" />
+    <InternalsVisibleTo Include="Tcode.Host" />
+    <InternalsVisibleTo Include="tcode-traverse" />
+    <InternalsVisibleTo Include="Tcode.Traverse.Tests" />
+    <InternalsVisibleTo Include="Tcode.Host.Tests" />
+    <None Update="LICENSE.iroh.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="Iroh.targets" Condition="'$(IrohMobile)' != 'true'" />
+</Project>

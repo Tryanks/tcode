@@ -1,0 +1,327 @@
+using System.Text.Json.Nodes;
+using Fuju;
+using Fuju.Fluent;
+using Fuju.Imaging;
+using Fuju.Theming;
+using static Fuju.UI;
+using static Fuju.Fluent.FluentUI;
+
+namespace Tcode;
+
+public sealed partial class Workspace
+{
+    private static readonly ColorToken BubbleFill = ColorToken.Define(Fuju.Color.Argb(0x0f1f2328), Fuju.Color.Argb(0x0feceef1));
+
+    private readonly Signal<string?> focusedMessageAction = new(null);
+    private void TrackMessageFocus(string key, bool focused)
+    {
+        if (focused) focusedMessageAction.Value = key;
+        else if (focusedMessageAction.Value == key) focusedMessageAction.Value = null;
+    }
+
+    private Node MessageActions(ConversationEntry entry, Node actions, bool end)
+    {
+        var available = Row(actions).AlignItems(Align.Center).Justify(end ? Justify.End : Justify.Start);
+        available.Opacity(() => Design.Compact || hoveredEntry.Value == entry.Key || focusedMessageAction.Value == entry.Key || entry.Key == latestUserKey ? 1 : 0);
+        return available.Height(Design.Compact ? 44 : 24).FocusVisible(style => style.Opacity(1));
+    }
+
+    private Node RenderConversationEntry(ConversationEntry entry, Signal<ConversationPresentation.Answer>? response)
+    {
+        Node body;
+        if (entry.Kind is "user_message" or "steer_requested" or "steer_accepted" or "assistant_message" or "plan" or "turn_time")
+        {
+            var targets = new Signal<(RewindChoice? Rewind, ForkChoice? Fork)>(default);
+            Effect.Start(() =>
+            {
+                _ = ConversationControlsRevision;
+                var log = LiveTurn(HostId, SessionId);
+                var user = entry.Kind is "user_message" or "steer_requested" or "steer_accepted";
+                var answer = entry.FooterMessage?.Key ?? (entry.Kind is "assistant_message" or "plan" ? entry.Key : null);
+                targets.Value = (user ? log?.RewindFor(entry.Key, SessionStatus) : null,
+                    answer != null ? log?.ForkFor(answer, SessionStatus) : null);
+            });
+            body = Dynamic(() =>
+            {
+                var (rewind, fork) = targets.Value;
+                return Reactive.Untracked(() => BuildConversationEntry(entry, rewind, fork, response));
+            });
+        }
+        else body = BuildConversationEntry(entry);
+        return Column(body).AlignItems(Align.Stretch).Padding(0, 0, 0, entry.HasFollowingTurn ? 20 : 0)
+            .TestId("chat-message/" + entry.Key);
+    }
+
+    private Node BuildConversationEntry(ConversationEntry entry, RewindChoice? availableRewind = null, ForkChoice? fork = null,
+        Signal<ConversationPresentation.Answer>? response = null)
+    {
+        var value = entry.Data;
+        string id = SessionId, host = HostId;
+        Node Body(string text) => Text(text).FontSize(14).Color(Design.Muted).Wrap().Selectable();
+        Node Code(string text) => Text(text).Font(CodeFont).Wrap().Selectable();
+        Node item;
+        switch (entry.Kind)
+        {
+            case "user_message":
+            case "steer_requested":
+            case "steer_accepted":
+            case "steer_rejected":
+                if (HostMessage(entry) is { } notice)
+                {
+                    item = notice;
+                    break;
+                }
+                float px = Design.Compact ? 14 : 16, py = Design.Compact ? 9 : 10;
+                var bubble = Column().Gap(4).Padding(px, py, px, py).CornerRadius(18).Background(BubbleFill);
+                if (entry.Author.Length > 0) bubble.Add(Text(entry.Author).FontWeight(600).FontSize(12));
+                bubble.Add(LinkedMarkdown(entry.Text));
+                var user = Column().Gap(2).AlignItems(Align.Stretch);
+                foreach (var path in Elements(value["attachments"]))
+                    user.Add(AttachmentPreview(path.ToString()).AlignSelf(Align.End));
+                if (!string.IsNullOrWhiteSpace(entry.Text)) user.Add(new ReadingColumn(bubble, bubble: true));
+                if (entry.Kind is "steer_requested" or "steer_accepted")
+                    user.Add(Text(L(entry.Kind == "steer_accepted" ? "chat.steered" : "chat.steering")));
+                var controls = Wrap().Gap(2);
+                var menu = CopyMenu(entry.Text);
+                if (menu.Count > 0) controls.Add(CopyMessage(entry.Text, entry.Key));
+                if (availableRewind is { } rewindTarget)
+                {
+                    var modes = rewindTarget.Modes.Select(mode => (MenuEntry)MenuFlyoutItem(L("rewind.mode." + mode),
+                        WindowMenuAnchor.Action(window, () => RunInConversation(() => RewindMessage(host, id, entry.Key, rewindTarget, mode))))).ToArray();
+                    bool enabled = !rewindTarget.Blocked && !rewindTarget.Pending;
+                    string label = rewindTarget.Pending ? L("rewind.in_progress") : rewindTarget.Blocked
+                        ? L("rewind.blocked." + rewindTarget.BlockedReason).Replace("%{harness}", HarnessName(SessionStatus))
+                        : L("rewind.action_menu");
+                    var action = Design.IconButton("undo", label, () => {}, 14, Design.Compact ? 30 : 24);
+                    controls.Add(WindowMenuAnchor.Attach(action, modes).Enabled(enabled).AccessibleName(label)
+                        .ToolTip(label).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
+                    menu.Add(MenuFlyoutSubItem(L("rewind.action_menu"), null, () => enabled, modes));
+                }
+                if (menu.Count > 0) user.Add(MessageActions(entry, controls, true));
+                item = menu.Count == 0 ? user : user.ContextMenu(menu.ToArray());
+                break;
+            case "assistant_message":
+            case "plan":
+                string CurrentText() => response?.Value.Text ?? entry.Text;
+                var assistant = Column(MessageMarkdown(CurrentText, () => response?.Value.Streaming == true, this)).Gap(2);
+                var answerMenu = CopyMenu(CurrentText);
+                assistant.Add(Show(() => !(response?.Value.ActionsInFooter ?? entry.ActionsInFooter),
+                    () => MessageActions(entry, AnswerActions(entry, host, id, fork, CurrentText), false)));
+                if (fork is {} through)
+                    answerMenu.Add(MenuFlyoutItem(L("fork.action"), WindowMenuAnchor.Action(window, () => RunInConversation(() => ForkMessage(host, id, entry.Key, through))), isEnabled: () => !through.Blocked));
+                item = answerMenu.Count == 0 ? assistant : assistant.ContextMenu(answerMenu.ToArray());
+                break;
+            case "turn_time": item = TurnTime(entry, fork); break;
+            case "work_log": item = WorkLog(entry); break;
+            case "error": case "warning": case "provider_start_failed": case "session_closed":
+                item = ErrorNotice(entry);
+                break;
+            case "reasoning":
+                item = ChatDisclosure(L("harness_options.reasoning"), () => LinkedMarkdown(entry.Text));
+                break;
+            case "image_read":
+                string imagePath = Field(value, "path");
+                item = ImageTile(Path.GetFileName(imagePath.Replace('\\', '/')), OriginalItem(id, entry.ItemId, 0),
+                    120, 80, Field(value["image"], "data_base64"));
+                break;
+            case "file_change":
+            case "turn_changes_updated":
+                item = ChangedFiles(value["changes"], PatchScope.Entry(entry), Field(value, "completeness") == "partial");
+                break;
+            case "command_execution":
+            case "tool_call":
+                if (VisualPage(entry) && value["input"] is JsonObject visual)
+                {
+                    item = new VisualCard(this, visual, Field(value, "status") == "in_progress")
+                        .TestId("visualize-page-" + entry.ItemId);
+                    break;
+                }
+                item = ToolDisclosure(entry, () => ActivityDetails(entry));
+                break;
+            case "subagent":
+                item = Expander(Field(value, "agent_type") + " · " + Field(value, "description"), () => LinkedMarkdown(Field(value, "summary")));
+                break;
+            case "web_search":
+                item = ToolDisclosure(entry, () => ActivityDetails(entry));
+                break;
+            case "other": item = Body(Field(value, "summary")); break;
+            case "provider_relay":
+                item = RelayNotice(value);
+                break;
+            case "relay_undone":
+            case "rewind_completed":
+                item = RewindDivider(host, id, entry);
+                break;
+            case "turn_completed":
+                item = Body(L(Field(value, "status") == "failed" ? "chat.work_log_failed" : "chat.work_log_interrupted"));
+                break;
+            case "plan_mode_entered": item = Body(L("chat.plan_mode_entered")); break;
+            case "served_model":
+                item = ServedModelNotice(entry);
+                break;
+            case "context_window_changed":
+                item = Body(L("chat.context_window_changed").Replace("%{window}", ContextTokens(ParseContextTokens(value["window"]))));
+                break;
+            case "context_compacted":
+                if (Flag(value, "in_progress")) item = Body(L("chat.context_compacting"));
+                else
+                {
+                    string key = Field(value, "trigger") == "auto" ? "chat.context_compacted_auto" : "chat.context_compacted";
+                    var prior = ObservedTokenCount(value["pre_tokens"]);
+                    item = Body(L(prior.HasValue ? key + "_from" : key).Replace("%{tokens}", ContextTokens(prior)));
+                }
+                break;
+            case "settings_kept": item = Body(L("chat.settings_kept")); break;
+            case "thread_moved":
+                item = Body(L("machines.moved_in.from").Replace("%{machine}", Field(value, "from_machine_name")));
+                break;
+            case "session_moved":
+                item = Body(L("chat.session_moved").Replace("%{from}", Field(value, "from")).Replace("%{to}", Field(value, "to")));
+                break;
+            case "record_withheld":
+                item = value["row"] is JsonValue position && position.TryGetValue<long>(out var row)
+                    ? new WithheldRecord(this, id, row, (long?)value["bytes"] ?? 0)
+                    : Body(L("chat.unreadable_record_one"));
+                break;
+            case "unreadable_record": item = UnreadableNotice(entry); break;
+            case "user_input_resolved": item = Body(L("chat.callback_card.answered_plain") + " · " + Field(value, "answers")); break;
+            case "control_action": item = ControlNotice(entry); break;
+            case "worktree_resolved": item = Code(Field(value, "answer")); break;
+            case "rewind_failed": case "rewind_undo_failed":
+                item = Body(L(entry.Kind == "rewind_failed" ? "rewind.failed" : "rewind.undo_failed")
+                    .Replace("%{reason}", RewindReason(value["failure"], HarnessName(SessionStatus))));
+                break;
+            default: item = Body(Field(value, "message")); break;
+        }
+        return item;
+    }
+
+    private Node CopyMessage(string text, string? key = null, bool code = false) => CopyMessage(() => text, key, code);
+
+    private Node CopyMessage(Func<string> text, string? key = null, bool code = false, string label = "chat.copy_message")
+    {
+        var copied = new Signal<bool>(false);
+        async void Copy()
+        {
+            if (window.Clipboard is not { } clipboard) return;
+            await clipboard.SetTextAsync(text());
+            if (Unmounted.IsCancellationRequested) return;
+            window.Post(() => copied.Value = true);
+            try { await Task.Delay(2000, Unmounted); window.Post(() => copied.Value = false); }
+            catch (OperationCanceledException) { }
+        }
+        return Dynamic(() => Design.IconButton(copied.Value ? "check" : "copy", L(code ? (copied.Value ? "chat.copied" : "chat.copy") : label), Copy, 14, Design.Compact ? 30 : 24)
+            .Foreground(copied.Value ? Design.Positive : Design.Muted).OnFocusChanged(focused => { if (key != null) TrackMessageFocus(key, focused); }));
+    }
+
+    private ConversationLog? LiveTurn(string host, string id)
+    {
+        if (ViewOnly || host != HostId || id != SessionId || SessionStatus == null) return null;
+        Transcript();
+        return conversationLog;
+    }
+
+    private List<MenuEntry> CopyMenu(string text) => string.IsNullOrWhiteSpace(text) ? [] : CopyMenu(() => text);
+
+    private List<MenuEntry> CopyMenu(Func<string> text) =>
+        [MenuFlyoutItem(L("chat.copy_message"), () => { if (window.Clipboard is { } cb) _ = cb.SetTextAsync(text()); })];
+
+    private Node AnswerActions(ConversationEntry entry, string host, string id, ForkChoice? choice,
+        Func<string>? liveText = null)
+    {
+        var row = Wrap(CopyMessage(liveText ?? (() => entry.Text), entry.Key)).Gap(2);
+        if (choice is {} fork)
+        {
+            string label = L(fork.Blocked ? "fork.blocked" : "fork.action");
+            row.Add(Design.IconButton("git-branch", label, () => RunInConversation(() => ForkMessage(host, id, entry.Key, fork)),
+                14, Design.Compact ? 30 : 24).Enabled(!fork.Blocked).Foreground(Design.Muted).OnFocusChanged(focused => TrackMessageFocus(entry.Key, focused)));
+        }
+        return row;
+    }
+
+    private async Task<long?> AbsoluteActionTurn(string host, string id, string key, long projected)
+    {
+        if (host != HostId || id != SessionId) return null;
+        if (replica.HistoryEnd - HistoryFrom != Records.Count) return projected;
+        var row = Transcript().FirstOrDefault(row => row.Key == key);
+        if (row == null) return null;
+        var reply = await Query("thread_anchor_turn", new() { ["session_id"] = id, ["position"] = HistoryFrom + row.Position });
+        return host == HostId && id == SessionId ? (long?)reply?["content"] : null;
+    }
+
+    private async Task ForkMessage(string host, string id, string key, ForkChoice choice)
+    {
+        bool Available() => !choice.Blocked && LiveTurn(host, id)?.ForkFor(key, SessionStatus) == choice;
+        if (!Available() || !await SettingsAlert(L("fork.confirm_title"), L("fork.confirm_turn"), "fork.confirm",
+            false, "rewind.cancel") || !Available()) return;
+        var absolute = await AbsoluteActionTurn(host, id, key, choice.Turn);
+        if (absolute == null || !Available()) return;
+        await SelectResult(SendCommand("fork_thread", new() { ["id"] = id, ["at"] = new JsonObject
+            { ["turn"] = absolute.Value, ["checkpoint_id"] = choice.Checkpoint } }));
+    }
+
+    private static readonly ColorToken EventFill = ColorToken.Define(Fuju.Color.Hex(0x1f2328).WithAlpha(.03f), Fuju.Color.Hex(0xeceef1).WithAlpha(.03f));
+    private static readonly ColorToken FileAdd = ColorToken.Define(Fuju.Color.Hex(0x34c759), Fuju.Color.Hex(0x30d158));
+
+    private Node ChangedFiles(JsonNode? changes, PatchScope turn, bool partial = false)
+    {
+        var data = Elements(changes).Select(change =>
+        {
+            string path = Field(change, "path"), patch = FilePatch(change);
+            var lines = patch.Split('\n');
+            return (Path: path, Counted: patch.Length > 0,
+                Added: lines.Count(line => line.StartsWith('+') && !line.StartsWith("+++")),
+                Removed: lines.Count(line => line.StartsWith('-') && !line.StartsWith("---")));
+        }).ToArray();
+        if (data.Length == 0) return Stack();
+        void Diff() => OpenChange(turn);
+        static Node Counts(int plus, int minus) => Row(
+            Text("+" + plus).Font(CodeFont).FontSize(12).Color(FileAdd),
+            Text("−" + minus).Font(CodeFont).FontSize(12).Color(Design.Negative)).Gap(4).AlignItems(Align.Center);
+        string title = L("chat.changed_files").Replace("%{count}", data.Length.ToString());
+        if (partial) title += " " + L("chat.changed_files_partial");
+        var header = Row(RequestTile("files"), Text(title).FontSize(14).MaxLines(1).MinWidth(0).Grow(),
+                Counts(data.Sum(f => f.Added), data.Sum(f => f.Removed)),
+                ChatAction("", L("chat.view_diff"), Diff, secondary: true, height: 24).Padding(10, 0).ToolTip(L("chat.view_diff_tooltip")))
+            .Gap(10).Padding(12, 9).AlignItems(Align.Center);
+        var all = new Signal<bool>(false);
+        return Column(header, Separator(), Dynamic(() =>
+        {
+            var chips = Wrap().Gap(6).Padding(12, 11).AlignItems(Align.Center);
+            foreach (var file in data.Take(all.Value ? data.Length : 3))
+            {
+                var chip = Row(Text(Path.GetFileName(file.Path.Replace('\\','/')))
+                    .Font(CodeFont).FontSize(12)).Gap(6).Height(28).Padding(8, 0).AlignItems(Align.Center);
+                if (file.Counted) chip.Add(Counts(file.Added, file.Removed));
+                chips.Add(chip.Border(1, Design.Border).CornerRadius(6).Hover(s => s.Background(Design.Hover))
+                    .Clickable(() => OpenChange(turn, file.Path)).AccessibleName(file.Path).ToolTip(file.Path));
+            }
+            if (data.Length > 3) chips.Add(ChatAction("", all.Value ? L("chat.show_fewer_files") :
+                L("chat.more_files").Replace("%{count}", (data.Length - 3).ToString()), () => all.Value = !all.Value, height: 24));
+            return chips;
+        })).Padding(1).CornerRadius(14).Border(1, Design.Border).Background(EventFill).AlignItems(Align.Stretch);
+    }
+
+    private static bool IsImagePath(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".svg" or ".bmp" or ".tiff" or ".tif" or ".avif" or ".heic";
+
+    private Node AttachmentPreview(string path)
+    {
+        if (IsImagePath(path))
+            return ImageTile(Path.GetFileName(path.Replace('\\', '/')), OriginalFile(path), 120, 120);
+        var controls = Wrap(Text(path).Wrap());
+        if (CanOpenEditor) controls.Add(Button(L("chat.open_zed"), () => _ = OpenEditor(path)));
+        controls.Add(Button(L("export.download"), async token =>
+        {
+            if (connection is not { } machine) return;
+            try
+            {
+                await FilePicker.Save(new() { SuggestedName = Path.GetFileName(path.Replace('\\', '/')) },
+                    (stream, cancel) => machine.CopyOriginalAsync(new JsonObject { ["type"] = "file", ["path"] = path },
+                        stream, cancel), token);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested) { Error = error.Message; }
+        }));
+        return controls.Gap(4);
+    }
+}

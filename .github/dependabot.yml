@@ -1,41 +1,15 @@
 version: 2
 updates:
-  - package-ecosystem: cargo
+  - package-ecosystem: nuget
     directory: /
     schedule:
       interval: daily
     open-pull-requests-limit: 10
-    # One grouped pull request for routine bumps; majors stay separate so a
-    # breaking update is reviewed on its own.
     groups:
-      cargo-minor-and-patch:
+      fuju:
+        patterns: ["Fuju*", "Tryanks.Fuju.Web"]
+      nuget-minor-and-patch:
         update-types: ["minor", "patch"]
-    ignore:
-      # crates/ui downcasts the visual gpui-fast-windows hands it to its own
-      # windows-core IUnknown, so windows-core (and webview2-com, which binds
-      # it) stays on the release gpui-fast-windows binds. Lift with that crate.
-      - dependency-name: windows-core
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: webview2-com
-        update-types: ["version-update:semver-minor"]
-      # webkit2gtk 2.0.2, the version wry 0.57 resolves, is built on the
-      # gtk-rs 0.18 family; a newer cairo-rs, gdk or gtk is a second set of
-      # types its surfaces and widgets do not convert to. Lift with that pin.
-      - dependency-name: cairo-rs
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: gdk
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: gtk
-        update-types: ["version-update:semver-minor"]
-      # crates/ui's Android SVG rasterizer uses the resvg release GPUI's
-      # SvgRenderer uses, so the app carries one resvg, fontdb and usvg.
-      # Lift with gpui-fast.
-      - dependency-name: resvg
-        update-types: ["version-update:semver-minor"]
-      # crates/platform/gpui-ios caps libc below 0.2.190, which gates dyld
-      # bindings and in6_ifreq to macOS (#668). Lift with that cap.
-      - dependency-name: libc
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

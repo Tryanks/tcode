@@ -1,0 +1,41 @@
+<Project Sdk="Fuju.Sdk">
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>false</PublishTrimmed>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.ico</FujuIcon>
+    <FujuIcon Condition="$(RuntimeIdentifier.StartsWith('osx-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">$(MSBuildThisFileDirectory)../../assets/icons/app/tcode.icns</FujuIcon>
+    <FujuInfoPlist>$(MSBuildThisFileDirectory)ConversationPrivacy.plist</FujuInfoPlist>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Host/Tcode.Host.csproj" />
+    <InternalsVisibleTo Include="Tcode.Tests" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' or ('$(RuntimeIdentifier)' == '' and '$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64')">
+    <!-- Use the architecture-checked shared DLL below instead of Fuju's
+         NuGet-based static link, which has no Windows ARM64 package. -->
+    <FujuNativePackage>false</FujuNativePackage>
+    <FujuNativeEnabled>false</FujuNativeEnabled>
+    <FujuArmLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/win-arm64/fuju_native.dll</FujuArmLibrary>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(FujuArmLibrary)' != ''">
+    <None Include="$(FujuArmLibrary)" Link="fuju_native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckFujuArmLibrary" BeforeTargets="PrepareForBuild" Condition="'$(FujuArmLibrary)' != ''">
+    <Error Condition="!Exists('$(FujuArmLibrary)')" Text="Run dotnet run --project tools/Package -- windows-arm64 before building Windows ARM64." />
+  </Target>
+  <Import Project="ToolsPreviewWindows.props" />
+  <PropertyGroup Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux'))) or $(RuntimeIdentifier.StartsWith('linux-'))">
+    <TcodeWpe>true</TcodeWpe>
+    <DefineConstants>$(DefineConstants);TCODE_WPE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TcodeWpe)' == 'true'">
+    <ProjectReference Include="../Wpe/Tcode.Wpe.csproj" />
+    <PackageReference Include="Fuju.WebView" Version="0.1.0-preview.11" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Fuju.WebView.WPE" Version="2.54.4" GeneratePathProperty="true" PrivateAssets="all" />
+  </ItemGroup>
+  <Import Project="PairLinks.targets" />
+  <Import Project="WebBundle.targets" />
+  <Import Project="DesktopNative.targets" />
+  <Import Project="../Notices.targets" />
+</Project>

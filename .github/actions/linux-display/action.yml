@@ -1,0 +1,11 @@
+name: Install the Linux desktop runtime
+description: Provide the test display, Fuju client libraries, Vulkan driver and fonts before launching Tcode
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends xdotool xvfb xauth libegl1 libxkbcommon-x11-0 \
+          libxcb-present0 libxcb-sync1 libxcb-xinput0 libxcb-xkb1 libx11-xcb1 libxcursor1 \
+          libfontconfig1 libwayland-client0 libwayland-cursor0 libgbm1 libvulkan1 mesa-vulkan-drivers fonts-noto-cjk

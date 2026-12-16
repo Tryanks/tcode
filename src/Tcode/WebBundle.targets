@@ -1,0 +1,19 @@
+<Project>
+  <Target Name="BundleTcodeWeb" BeforeTargets="ComputeFilesToPublish">
+    <Exec Condition="'$(TcodeWebRoot)' == ''"
+          Command="dotnet publish &quot;$(MSBuildThisFileDirectory)../Web/Web.csproj&quot; --configuration Release --nologo" />
+    <PropertyGroup>
+      <TcodeWebRoot Condition="'$(TcodeWebRoot)' == ''">$(MSBuildThisFileDirectory)../Web/bin/Release/net11.0/publish/wwwroot</TcodeWebRoot>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(TcodeWebRoot)/index.html') or !Exists('$(TcodeWebRoot)/_framework')"
+           Text="Missing Tcode browser bundle. TcodeWebRoot must point to the published wwwroot directory." />
+    <ItemGroup>
+      <_TcodeWebAsset Include="$(TcodeWebRoot)/**/*" />
+      <ResolvedFileToPublish Include="@(_TcodeWebAsset)">
+        <RelativePath>wwwroot/%(RecursiveDir)%(Filename)%(Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>
