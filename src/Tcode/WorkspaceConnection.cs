@@ -109,7 +109,12 @@ public sealed partial class Workspace
     {
         if (!Current(current)) return;
         Online = online;
-        if (online) MachineFailure = null;
+        if (online)
+        {
+            MachineFailure = null;
+            ResumeFileSelection();
+            foreach (var pane in PaneList.Where(p => p.Id != 0)) pane.View?.ResumeFileSelection();
+        }
         var reconnecting = L("remote.state.reconnecting");
         if (!online && Error.Length == 0) Error = reconnecting;
         else if (online && Error == reconnecting) Error = "";

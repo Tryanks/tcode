@@ -105,13 +105,19 @@ public sealed partial class Machines : Component
         {
             Unmounted.Register(StopPairing);
             Unmounted.Register(() => _ = pendingPair.DisposeAsync());
+#if IOS
+            string scene = IosPairLinks.Scene(window);
+#else
+            string scene = "";
+#endif
             PairLinks.Listen(link => window.Post(() =>
             {
                 if (Unmounted.IsCancellationRequested) return;
                 OpenPair();
                 Invitation = link;
                 ShowMachines();
-            }), Unmounted);
+                MobileDiagnostics.Record("link-open");
+            }), Unmounted, scene);
         }
         if (!OperatingSystem.IsBrowser())
         {

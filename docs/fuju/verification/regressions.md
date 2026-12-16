@@ -6,7 +6,13 @@ These cases explain changes to the checks and the behavior that exposed them. A 
 
 ## Cached usage after a second successful read
 
-On [macOS ARM64](https://github.com/jiayuqi7813/tcode/actions/runs/49675250092/job/153011531195), `ProfileCheckTests.SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut` compared an offline snapshot against the time of the login probe. The driver had successfully refreshed all accounts again before taking the fixture offline. Those two reads crossed a second boundary (1797378098 to 1797378099). Both supplied the same percentage. The driver now changes the second reading from 27% to 48%, waits for all probes to finish, verifies 48% and checks the failed refresh against that second sample's windows and timestamp. The production cache did not change. Ten independent Linux processes passed.
+On [macOS ARM64](https://github.com/jiayuqi7813/tcode/actions/runs/49675250092/job/153011531195), `ProfileCheckTests.SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut` compared an offline snapshot against the time of the login probe. The driver had successfully refreshed all accounts again before taking the fixture offline. Those two reads crossed a second boundary (1797378098 to 1797378099). Both supplied the same percentage. The driver now changes the second reading from 27% to 48%, waits for all probes to finish, verifies 48% and checks the failed refresh against that second sample's windows and timestamp. The production cache did not change. Ten independent Linux processes and [ten macOS processes](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035) passed.
+
+## Returning from a mobile picker
+
+Opening the picker parked the connection. After a resume Tcode discarded a returned file because the socket object changed. If the file arrived before resume it tried the closed connection. Both orders failed with two paired Linux hosts. Now a selection belongs to the same host, session, draft and access scope, and waits for the current thread status before uploading. Removing a waiting transfer or changing scope cancels it.
+
+In the seventh Linux launch, the driver in `MobileLifecycleTests.ASystemPickerReturnsToTheSamePairedThreadAfterParking` missed the **Attach files** menu on its second click. Fuju's test picker completes on an asynchronous continuation. The UI queue could be empty while **Add** was still disabled. The driver now waits for the enabled control after cancellation and for the selected file in the parked draft before resuming. Twenty independent runs passed both orderings (40 uploads). Each asserted one write, the bytes on the correct host and the pre-existing draft text.
 
 ## Account and model changes
 

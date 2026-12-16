@@ -1,4 +1,4 @@
-#if !TCODE_BROWSER && !ANDROID
+#if !TCODE_BROWSER && !ANDROID && !IOS
 using System.Runtime.InteropServices;
 using Fuju;
 
@@ -21,27 +21,23 @@ internal static partial class AppleClipboard
 
     internal static StorageItem[] Read()
     {
-        bool phone = OperatingSystem.IsIOS();
-        var board = Send(Class(phone ? "UIPasteboard" : "NSPasteboard"), Sel("generalPasteboard"));
+        var board = Send(Class("NSPasteboard"), Sel("generalPasteboard"));
         if (board == 0) return [];
-        if (!phone)
+        var names = Send(board, Sel("propertyListForType:"), Key("NSFilenamesPboardType"));
+        if (names != 0 && Send(names, Sel("isKindOfClass:"), Class("NSArray")) != 0)
         {
-            var names = Send(board, Sel("propertyListForType:"), Key("NSFilenamesPboardType"));
-            if (names != 0 && Send(names, Sel("isKindOfClass:"), Class("NSArray")) != 0)
+            var files = new List<StorageItem>();
+            nint count = Send(names, Sel("count"));
+            for (nint i = 0; i < count; i++)
             {
-                var files = new List<StorageItem>();
-                nint count = Send(names, Sel("count"));
-                for (nint i = 0; i < count; i++)
-                {
-                    var name = Send(names, Sel("objectAtIndex:"), i);
-                    if (Send(name, Sel("isKindOfClass:"), Class("NSString")) != 0 &&
-                        Marshal.PtrToStringUTF8(Send(name, Sel("UTF8String"))) is { Length: > 0 } path &&
-                        Path.IsPathFullyQualified(path)) files.Add(StorageItem.FromPath(path));
-                }
-                if (files.Count > 0) return files.ToArray();
+                var name = Send(names, Sel("objectAtIndex:"), i);
+                if (Send(name, Sel("isKindOfClass:"), Class("NSString")) != 0 &&
+                    Marshal.PtrToStringUTF8(Send(name, Sel("UTF8String"))) is { Length: > 0 } path &&
+                    Path.IsPathFullyQualified(path)) files.Add(StorageItem.FromPath(path));
             }
+            if (files.Count > 0) return files.ToArray();
         }
-        nint read = Sel(phone ? "dataForPasteboardType:" : "dataForType:");
+        nint read = Sel("dataForType:");
         foreach (var (type, extension) in new[] { ("public.png", ".png"), ("public.jpeg", ".jpg"), ("com.compuserve.gif", ".gif"),
             ("org.webmproject.webp", ".webp"), ("public.tiff", ".tiff") })
         {

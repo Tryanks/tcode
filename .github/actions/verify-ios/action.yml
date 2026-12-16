@@ -89,9 +89,24 @@ runs:
         for stage in parked resuming connected restored-scope; do test "$(grep -cx "$stage" "$trace")" = 1; done
         sleep 2
         xcrun simctl io "$device" screenshot artifacts/ios-foreground.png
-        xcrun simctl openurl "$device" 'tcode://pair?v=1'
-        sleep 2
-        xcrun simctl io "$device" screenshot artifacts/ios-system-open.png
+        test_root="$RUNNER_TEMP/ios-driver"
+        mkdir -p "$test_root"
+        curl -fLsS --retry 3 https://github.com/appium/WebDriverAgent/releases/download/v16.15.3/WebDriverAgentRunner-Build-Sim-arm64.zip -o "$test_root/agent.zip"
+        echo "02f22b68338bd9c63b30626bb0c639f9e7d6fb260d3b9e30e72c3eb2dd710e1e  $test_root/agent.zip" | shasum -a 256 -c -
+        ditto -x -k "$test_root/agent.zip" "$test_root"
+        runner=com.facebook.WebDriverAgentRunner.xctrunner
+        xcrun simctl install "$device" "$test_root/WebDriverAgentRunner-Runner.app"
+        xcrun simctl addmedia "$device" assets/icons/app/tcode.png
+        flags=()
+        if xcrun simctl help launch 2>&1 | grep -q -- --activate-suspended; then flags+=(--activate-suspended); fi
+        SIMCTL_CHILD_WDA_PRODUCT_BUNDLE_IDENTIFIER="$runner" SIMCTL_CHILD_USE_IP=127.0.0.1 SIMCTL_CHILD_USE_PORT=8123 SIMCTL_CHILD_MJPEG_SERVER_PORT=0 \
+          xcrun simctl launch "${flags[@]}" "$device" "$runner"
+        for attempt in {1..60}; do
+          if curl -fs --max-time 3 http://127.0.0.1:8123/status >/dev/null; then break; fi
+          sleep 1
+        done
+        curl -fsS --max-time 4 http://127.0.0.1:8123/status >/dev/null
+        dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --ios-screen "$device" "$trace"
     - uses: actions/upload-artifact@v4
       if: always()
       with:

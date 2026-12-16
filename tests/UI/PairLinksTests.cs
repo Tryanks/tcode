@@ -56,6 +56,27 @@ public sealed class PairLinksTests
     }
 
     [TestMethod]
+    public void OpeningAnInvitationTargetsItsOwnWindowEvenWhenAnotherIsActive()
+    {
+        var first = new List<string>();
+        var second = new List<string>();
+        using var one = new CancellationTokenSource();
+        using var two = new CancellationTokenSource();
+        const string cold = "tcode://pair?v=3&cold";
+        const string warm = "tcode://pair?v=3&warm";
+        try
+        {
+            PairLinks.Receive(cold, "studio");
+            PairLinks.Listen(second.Add, two.Token, "laptop");
+            PairLinks.Listen(first.Add, one.Token, "studio");
+            PairLinks.Receive(warm, "laptop");
+            CollectionAssert.AreEqual(new[] { cold }, first);
+            CollectionAssert.AreEqual(new[] { warm }, second);
+        }
+        finally { one.Cancel(); two.Cancel(); }
+    }
+
+    [TestMethod]
     public void AnInvitationCanArriveBeforeTheWindowAndIsDeliveredOnlyOnce()
     {
         var received = new List<string>();

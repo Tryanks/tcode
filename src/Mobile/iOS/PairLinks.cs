@@ -18,8 +18,10 @@ internal static unsafe partial class IosPairLinks
     [LibraryImport(ObjC, EntryPoint = "method_setImplementation")]
     private static partial nint Replace(nint method, nint implementation);
 
-    // Fuju's sealed scene delegate forwards file URLs only. Preserve those callbacks
-    // and deliver the tcode scheme on both cold launch and subsequent opens.
+    internal static string Scene(Fuju.AppWindow window) =>
+        Runtime.GetNSObject<UIWindow>(window.NativeHandle)?.WindowScene?.Session.PersistentIdentifier ?? "";
+
+    // SAFETY: Both selectors have UIKit's declared object arguments. Chain the original Fuju implementation first.
     [ModuleInitializer]
     internal static void Install()
     {
@@ -37,22 +39,22 @@ internal static unsafe partial class IosPairLinks
     private static void Connect(nint self, nint cmd, nint scene, nint session, nint options)
     {
         connect(self, cmd, scene, session, options);
-        Deliver(Runtime.GetNSObject<UISceneConnectionOptions>(options)?.UrlContexts);
+        Deliver(scene, Runtime.GetNSObject<UISceneConnectionOptions>(options)?.UrlContexts);
     }
 
     [UnmanagedCallersOnly]
     private static void Open(nint self, nint cmd, nint scene, nint urls)
     {
         open(self, cmd, scene, urls);
-        Deliver(Runtime.GetNSObject<NSSet<UIOpenUrlContext>>(urls));
+        Deliver(scene, Runtime.GetNSObject<NSSet<UIOpenUrlContext>>(urls));
     }
 
-    private static void Deliver(NSSet<UIOpenUrlContext>? contexts)
+    private static void Deliver(nint scene, NSSet<UIOpenUrlContext>? contexts)
     {
-        if (contexts == null) return;
+        if (contexts == null || Runtime.GetNSObject<UIScene>(scene)?.Session.PersistentIdentifier is not { } id) return;
         foreach (var context in contexts)
             if (context.Url.AbsoluteString is { } link && PairLinks.IsInvitation(link))
-                PairLinks.Receive(link);
+                PairLinks.Receive(link, id);
     }
 }
 #endif

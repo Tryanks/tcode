@@ -275,11 +275,6 @@ jobs:
             sleep 2
             adb exec-out screencap -p > artifacts/android-foreground.png
             dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-display
-            sleep 3
-            adb exec-out screencap -p > artifacts/android-long.png
-            adb shell input keyevent KEYCODE_BACK
-            sleep 2
-            adb exec-out screencap -p > artifacts/android-returned.png
             adb shell input keyevent KEYCODE_BACK
             sleep 2
             adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^back

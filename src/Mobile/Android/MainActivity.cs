@@ -15,7 +15,7 @@ namespace Tcode;
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout |
         ConfigChanges.SmallestScreenSize | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Keyboard |
         ConfigChanges.KeyboardHidden | ConfigChanges.FontScale)]
-public sealed class MainActivity : FujuActivity
+public sealed partial class MainActivity : FujuActivity
 {
     private Func<bool>? back;
     private BackCallback? callback;
@@ -65,6 +65,7 @@ public sealed class MainActivity : FujuActivity
 
     protected override void OnDestroy()
     {
+        photos?.TrySetResult([]);
         Unbind();
         base.OnDestroy();
     }

@@ -8,6 +8,7 @@ internal sealed record MessageFile(string Name, string Path, bool Whole, bool Up
 internal sealed class AttachmentTransfer(StorageItem item)
 {
     internal StorageItem Item { get; } = item;
+    internal bool WaitingForConnection { get; set; }
     internal CancellationTokenSource? Active { get; set; }
     internal readonly Signal<string> Error = new("");
     internal readonly Signal<int> Percent = new(0);

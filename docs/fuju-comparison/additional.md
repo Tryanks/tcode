@@ -241,7 +241,7 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## Android
 
-[Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49669315097). The malformed link tests rejection. A fresh invitation then connects over iroh. Back returns to the thread list.
+[Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153023645858). The malformed link tests rejection. A fresh invitation then connects over iroh. In a thread with 24 earlier messages I opened Capture more from the system screenshot menu. Tcode delivered 15 tiles. The foreground and returned images have the same SHA-256. System Back then returned to the thread list.
 
 | Android start · 320 × 640 | Android pair · 320 × 640 |
 | --- | --- |
@@ -255,9 +255,13 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 | --- | --- |
 | [![Android foreground](additional/android-foreground.png)](additional/android-foreground.png) | [![Android back](additional/android-back.png)](additional/android-back.png) |
 
+| Android system long screenshot editor | Same reading position on returning |
+| --- | --- |
+| [![Android system long screenshot editor](additional/android-long.png)](additional/android-long.png) | [![Same reading position on returning](additional/android-returned.png)](additional/android-returned.png) |
+
 ## iOS
 
-[iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49669315097). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
+[iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
 
 | iOS start · 1206 × 2622 | iOS pair · 1206 × 2622 |
 | --- | --- |

@@ -61,7 +61,7 @@ internal static class AndroidWake
 
         if (activity == null)
         {
-            await CheckDisplay(Adb, WaitFor, token);
+            await new Screen(Adb, WaitFor, token).Run();
             return;
         }
         if (desktop != null)
@@ -128,59 +128,135 @@ internal static class AndroidWake
         }
     }
 
-    private static async Task CheckDisplay(AdbCommand adb, Func<string, int, Task<string[]>> wait, CancellationToken token)
+    private sealed class Screen(AdbCommand adb, Func<string, int, Task<string[]>> wait, CancellationToken token)
     {
-        await adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
-        try
+        private async Task Save(string state)
         {
-            await adb("shell", "cmd", "thermalservice", "override-status", "3");
-            await wait("reduced-motion", 15);
+            const string image = "/data/local/tmp/tcode-check.png";
+            await adb("shell", "screencap", "-p", image);
+            await adb("pull", image, $"artifacts/android-{state}.png");
         }
-        finally { await adb("shell", "cmd", "thermalservice", "reset"); }
-        await wait("system-motion", 15);
-        const string duration = "accessibility_interactive_ui_timeout_ms";
-        var original = await adb("shell", "settings", "get", "secure", duration);
-        try
+
+        private static string Text(XElement node) => (string?)node.Attribute("text") is { Length: > 0 } label ?
+            label : (string?)node.Attribute("content-desc") ?? "";
+
+        private static string Id(XElement node) => (string?)node.Attribute("resource-id") ?? "";
+
+        private async Task<XElement> Find(string label, Func<XElement, bool>? match = null)
         {
-            await adb("shell", "settings", "put", "secure", duration, "30000");
-            await adb("shell", "input", "keyevent", "KEYCODE_SYSRQ");
-            await wait("capture-search", 15);
             var timer = Stopwatch.StartNew();
-            while (true)
+            var controls = Array.Empty<XElement>();
+            while (timer.Elapsed.TotalSeconds < 20)
             {
                 var result = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
                 int start = result.IndexOf("<hierarchy", StringComparison.Ordinal);
                 int end = result.IndexOf("</hierarchy>", StringComparison.Ordinal);
                 if (start >= 0 && end > start)
                 {
-                    var root = XElement.Parse(result[start..(end + "</hierarchy>".Length)]);
-                    var controls = root.Descendants("node").Where(node => (string?)node.Attribute("package") == "com.android.systemui");
-                    var action = controls.FirstOrDefault(node => (string?)node.Attribute("resource-id") == "com.android.systemui:id/screenshot_scroll_chip" ||
-                        (string?)node.Attribute("text") == "Capture more" || (string?)node.Attribute("content-desc") == "Capture more");
-                    if (action?.Attribute("bounds")?.Value.Split(['[', ']', ','], StringSplitOptions.RemoveEmptyEntries)
-                        is [var left, var top, var right, var bottom])
-                    {
-                        int x = (int.Parse(left) + int.Parse(right)) / 2;
-                        int y = (int.Parse(top) + int.Parse(bottom)) / 2;
-                        await adb("shell", "input", "tap", x.ToString(), y.ToString());
-                        break;
-                    }
-                    if (timer.Elapsed.TotalSeconds > 15)
-                        throw new IOException("Missing Android capture action. System controls " +
-                            string.Join(", ", controls.Select(node => (string?)node.Attribute("resource-id"))));
+                    controls = XElement.Parse(result[start..(end + "</hierarchy>".Length)]).Descendants("node").ToArray();
+                    if (controls.FirstOrDefault(n => (string?)n.Attribute("enabled") != "false" &&
+                        (match?.Invoke(n) ?? Text(n) == label)) is { } found) return found;
                 }
-                if (timer.Elapsed.TotalSeconds > 15) throw new TimeoutException("Waiting for the Android screenshot controls.");
                 await Task.Delay(250, token);
             }
-            var events = await wait("capture-end", 30);
-            int tiles = events.Count(stage => stage == "capture-tile");
-            Console.WriteLine($"Android long screenshot delivered {tiles} tiles.");
-            if (tiles < 2) throw new IOException("Expected more than one tile from the long conversation.");
+            var names = controls.Select(n => Id(n).Length > 0 ? Id(n) : Text(n)).Where(s => s.Length is > 0 and < 64);
+            throw new IOException($"Missing {label} on Android. Found " + string.Join(", ", names.Distinct().Take(40)));
         }
-        finally
+
+        private async Task Tap(XElement target)
         {
-            if (original == "null") await adb("shell", "settings", "delete", "secure", duration);
-            else await adb("shell", "settings", "put", "secure", duration, original);
+            if (target.Attribute("bounds")?.Value.Split(['[', ']', ','], StringSplitOptions.RemoveEmptyEntries)
+                is not [var left, var top, var right, var bottom]) throw new IOException("No bounds for Android control.");
+            int x = (int.Parse(left) + int.Parse(right)) / 2;
+            int y = (int.Parse(top) + int.Parse(bottom)) / 2;
+            await adb("shell", "input", "tap", x.ToString(), y.ToString());
+        }
+
+        private async Task Select(string label)
+        {
+            await Tap(await Find("Add"));
+            await Tap(await Find(label));
+        }
+
+        private async Task PrepareFile(string path, string devicePath)
+        {
+            await adb("push", path, devicePath);
+            await adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + devicePath);
+        }
+
+        private async Task PickFiles()
+        {
+            await PrepareFile("README.md", "/sdcard/Download/Orchard.txt");
+            await PrepareFile("assets/icons/app/tcode.png", "/sdcard/Pictures/Orchard.png");
+            await Select("Attach files");
+            var document = await Find("Orchard.txt");
+            await Save("document");
+            await Tap(document);
+            await wait("attachment-ready", 60);
+            await Save("file-attached");
+            await adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
+            await Select("Photo library");
+            var photo = await Find("image thumbnail", node => Id(node).EndsWith(":id/icon_thumbnail", StringComparison.Ordinal) ||
+                Text(node).StartsWith("Photo taken", StringComparison.OrdinalIgnoreCase) ||
+                Text(node).StartsWith("Photo, ", StringComparison.OrdinalIgnoreCase));
+            await Save("photos");
+            await Tap(photo);
+            await Tap(await Find("Add selected photo", node => Text(node).StartsWith("Add", StringComparison.Ordinal) ||
+                Text(node).StartsWith("Done", StringComparison.Ordinal)));
+            await wait("attachment-ready", 60);
+            await Find("Add");
+            await Save("photos-attached");
+        }
+
+        internal async Task Run()
+        {
+            if (await adb("shell", "getprop", "ro.kernel.qemu") != "1") throw new IOException("Expected the test emulator.");
+            try
+            {
+                await CheckDisplay();
+                await Task.Delay(3000, token);
+                await Save("long");
+                await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+                await Find("Add");
+                await Save("returned");
+                await PickFiles();
+            }
+            catch
+            {
+                await Save("interaction-error");
+                throw;
+            }
+        }
+
+        private async Task CheckDisplay()
+        {
+            await adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
+            try
+            {
+                await adb("shell", "cmd", "thermalservice", "override-status", "3");
+                await wait("reduced-motion", 15);
+            }
+            finally { await adb("shell", "cmd", "thermalservice", "reset"); }
+            await wait("system-motion", 15);
+            const string duration = "accessibility_interactive_ui_timeout_ms";
+            var original = await adb("shell", "settings", "get", "secure", duration);
+            try
+            {
+                await adb("shell", "settings", "put", "secure", duration, "30000");
+                await adb("shell", "input", "keyevent", "KEYCODE_SYSRQ");
+                await wait("capture-search", 15);
+                await Tap(await Find("Capture more", node => (string?)node.Attribute("package") == "com.android.systemui" &&
+                    (Id(node) == "com.android.systemui:id/screenshot_scroll_chip" || Text(node) == "Capture more")));
+                var events = await wait("capture-end", 30);
+                int tiles = events.Count(stage => stage == "capture-tile");
+                Console.WriteLine($"Android long screenshot delivered {tiles} tiles.");
+                if (tiles < 2) throw new IOException("Expected more than one tile from the long conversation.");
+            }
+            finally
+            {
+                if (original == "null") await adb("shell", "settings", "delete", "secure", duration);
+                else await adb("shell", "settings", "put", "secure", duration, original);
+            }
         }
     }
 }

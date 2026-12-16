@@ -5,15 +5,13 @@ namespace Tcode;
 internal static class PairLinks
 {
     private static readonly object gate = new();
-    private static Action<string>? listener;
-    private static string? waiting;
+    private static readonly List<(string Scene, Action<string> Show)> windows = [];
+    private static readonly Dictionary<string, string> waiting = [];
 
     internal static bool IsInvitation([NotNullWhen(true)] string? value)
         => value is { Length: > 0 and <= 1024 } && Uri.TryCreate(value, UriKind.Absolute, out var url)
             && url.Scheme == "tcode" && url.Host == "pair";
 
-    // The editor validates the same versioned invitation fields as tcode_client::pairing::parse_pair_url.
-    // The host still performs its own validation when it redeems the invitation.
     internal static bool CanPair(string input, bool requireGroup = false)
     {
         string value = input.Trim();
@@ -34,7 +32,6 @@ internal static class PairLinks
         static bool Secret(string? secret)
         {
             if (secret is not { Length: 22 } || !secret.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
-            // The final base64url digit encodes two value bits and four zero padding bits.
             return secret[^1] is 'A' or 'Q' or 'g' or 'w';
         }
         static bool HttpUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var parsed) &&
@@ -51,28 +48,27 @@ internal static class PairLinks
             number.ToString(System.Globalization.CultureInfo.InvariantCulture) == port;
     }
 
-    internal static void Receive(string? invitation)
+    internal static void Receive(string? invitation, string scene = "")
     {
         if (!IsInvitation(invitation)) return;
         Action<string>? present;
         lock (gate)
         {
-            present = listener;
-            if (present == null) waiting = invitation;
+            present = windows.LastOrDefault(window => window.Scene == scene).Show;
+            if (present == null) waiting[scene] = invitation;
         }
         present?.Invoke(invitation);
     }
 
-    internal static void Listen(Action<string> show, CancellationToken lifetime)
+    internal static void Listen(Action<string> show, CancellationToken lifetime, string scene = "")
     {
         string? invitation;
         lock (gate)
         {
-            listener = show;
-            invitation = waiting;
-            waiting = null;
+            windows.Add((scene, show));
+            waiting.Remove(scene, out invitation);
         }
-        lifetime.Register(() => { lock (gate) { if (listener == show) listener = null; } });
+        lifetime.Register(() => { lock (gate) windows.Remove((scene, show)); });
         if (invitation != null) show(invitation);
 #if !TCODE_BROWSER && !ANDROID && !IOS
         if (OperatingSystem.IsMacOS()) ApplePairLinks.InstallMac();

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Fluent;
 using Fuju.Input;
@@ -9,6 +10,16 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private (Connection? Machine, string? Session) attachmentAccess;
+
+    private void ResumeFileSelection()
+    {
+        if (!Online || attachmentAccess != (connection, SessionId) ||
+            !messageDrafts.TryGetValue((HostId, SessionId), out var draft)) return;
+        foreach (var transfer in draft.Transfers.Where(t => t.WaitingForConnection).ToArray())
+            StartAttachment(HostId, SessionId, draft, transfer);
+    }
+
     private Task<bool> AllowAttachment(Connection machine, string host, string session, string name, long size,
         long limit, CancellationToken cancel)
     {
@@ -59,8 +70,13 @@ public sealed partial class Workspace
     }
 
     private Task ChooseFiles(string host, string session, MessageDraft draft, bool images = false) =>
-        PickAttachments(host, session, draft, async cancel => await FilePicker.PickFiles(
-            images ? new FilePickerOptions { Types = [FileType.Images] } : null, cancel));
+        PickAttachments(host, session, draft, async cancel =>
+        {
+#if IOS || ANDROID
+            if (images) return await PhotoLibrary.Pick(window, cancel);
+#endif
+            return await FilePicker.PickFiles(images ? new FilePickerOptions { Types = [FileType.Images] } : null, cancel);
+        });
 
     private Task ChooseFolder(string host, string session, MessageDraft draft) =>
         PickAttachments(host, session, draft, async cancel =>
@@ -71,6 +87,7 @@ public sealed partial class Workspace
     {
         if (draft.Busy.Value || draft.SelectingFiles.Value || connection is not { } machine ||
             !ComposerEditable) return;
+        var scope = Scope;
         draft.SelectingFiles.Value = true;
         StorageItem[] items = [];
         string? reason = null;
@@ -81,11 +98,17 @@ public sealed partial class Workspace
         window.Post(() =>
         {
             draft.SelectingFiles.Value = false;
-            if (cancel.IsCancellationRequested || connection != machine || HostId != host || SessionId != session ||
-                draft.Busy.Value || !ComposerEditable) return;
+            if (cancel.IsCancellationRequested || HostId != host || SessionId != session ||
+                draft.Busy.Value || !ComposerEditable || !JsonNode.DeepEquals(scope, Scope) ||
+                messageDrafts.GetValueOrDefault((host, session)) != draft) return;
             if (reason != null) Error = L("attach.files_failed").Replace("%{error}", reason);
-            else if (items.Length == 0) empty?.Invoke();
-            foreach (var item in items) Attach(host, session, draft, item);
+            else if (items.Length == 0)
+            {
+                MobileDiagnostics.Record("picker-empty");
+                empty?.Invoke();
+            }
+            foreach (var item in items)
+                Attach(host, session, draft, item, connection != machine);
         });
     }
 
@@ -104,18 +127,24 @@ public sealed partial class Workspace
         });
     }
 
-    private void Attach(string host, string session, MessageDraft draft, StorageItem item)
+    private void Attach(string host, string session, MessageDraft draft, StorageItem item, bool reconnected = false)
     {
         var transfer = new AttachmentTransfer(item);
         draft.Transfers.Add(transfer);
         draft.Changes.Value++;
+        if (!Online || connection is not { Closed: false } || reconnected && attachmentAccess != (connection, session))
+        {
+            transfer.WaitingForConnection = true;
+            return;
+        }
         StartAttachment(host, session, draft, transfer);
     }
 
     private void StartAttachment(string host, string session, MessageDraft draft, AttachmentTransfer transfer)
     {
         if (transfer.Active != null || !draft.Transfers.Contains(transfer)) return;
-        if (connection is not { Closed: false } machine || host != HostId || ViewOnly)
+        transfer.WaitingForConnection = false;
+        if (connection is not { Closed: false } machine || host != HostId || !ComposerEditable)
         {
             transfer.Error.Value = L("attach.upload_failed");
             return;
@@ -160,7 +189,11 @@ public sealed partial class Workspace
             else if (error != null) transfer.Error.Value = error;
             else
             {
-                if (added != null && !draft.Files.Any(existing => existing.Path == added.Path)) draft.Files.Add(added);
+                if (added != null && !draft.Files.Any(existing => existing.Path == added.Path))
+                {
+                    draft.Files.Add(added);
+                    MobileDiagnostics.Record("attachment-ready");
+                }
                 draft.Transfers.Remove(transfer);
             }
             draft.Changes.Value++;

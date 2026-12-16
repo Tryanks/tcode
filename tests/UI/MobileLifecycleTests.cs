@@ -12,6 +12,65 @@ public sealed class MobileLifecycleTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public Task ASystemPickerReturnsToTheSamePairedThreadAfterParking(bool chooseWhileParked) => PairedHosts.Run((hosts, ids) =>
+    {
+        var view = new Workspace(ids[0], () => { });
+        using var app = UITest.Mount(() => view, new Size(1100, 750));
+        var writes = new System.Collections.Concurrent.ConcurrentQueue<(int Machine, string Session, string Path)>();
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            int index = i;
+            hosts[i].Authorizing += (call, kind) =>
+            {
+                if (kind == "query" && call.Type == "write_upload")
+                    writes.Enqueue((index, call.SessionId!, (string)call.Args["path"]!));
+            };
+        }
+        try
+        {
+            view.RequestThread("review", null);
+            app.RunUntil(() => view.Online && app.TryFind(n => n.TestIdentifier == "message-input") != null, Limit);
+            void Pick(string label)
+            {
+                app.Click(app.FindByLabel("Add"));
+                app.RunUntil(() => app.FindAll<TextNode>().Any(n => n.Content == label && n.IsEffectivelyVisible));
+                app.Click(app.FindByText(label));
+                app.RunUntil(() => app.OpenFilePicker != null);
+            }
+            app.Fill(app.FindByTestId("message-input"), "Keep the notes");
+            Pick("Photo library");
+            app.CancelFilePicker();
+            app.RunUntil(() => app.FindByLabel("Add").IsEffectivelyEnabled);
+            Assert.IsEmpty(writes);
+            Pick("Attach files");
+            view.UpdateVisibility(AppState.Background);
+            Assert.IsFalse(view.Online);
+            var bytes = "ticket 127"u8.ToArray();
+            void Choose() => app.AnswerFilePicker(new MemoryAttachment("乗車券.txt", bytes));
+            if (chooseWhileParked)
+            {
+                Choose();
+                app.RunUntil(() => app.FindAllContainingText("乗車券.txt").Count > 0);
+                Assert.IsEmpty(writes);
+            }
+            view.UpdateVisibility(AppState.Active);
+            app.RunUntil(() => view.Online, Limit);
+            if (!chooseWhileParked) Choose();
+            app.RunUntil(() => !writes.IsEmpty && app.FindAllContainingText("乗車券.txt").Count > 0, Limit);
+            app.RunUntil(() => app.TryFind(n => n.TestIdentifier == "send-message" && n.IsEffectivelyEnabled) != null, Limit);
+            var delivery = writes.Single();
+            Assert.AreEqual(0, delivery.Machine);
+            Assert.AreEqual("review", delivery.Session);
+            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(delivery.Path));
+            Assert.AreEqual("Keep the notes", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+            Assert.IsEmpty(view.Error, view.Error);
+        }
+        finally { app.Await(view.ShutDownForQuit(), Limit); }
+    });
+
+    [TestMethod]
     public Task AThreadDeletedOnAnotherDeviceWhileParkedDoesNotBlockTheOtherHost() => PairedHosts.Run((hosts, ids) =>
     {
         var selected = new Signal<int>(0);

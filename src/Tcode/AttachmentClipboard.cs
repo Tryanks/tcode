@@ -14,9 +14,9 @@ internal static class AttachmentClipboard
         if (system && OperatingSystem.IsMacOS() && AppleClipboard.Read() is { Length: > 0 } mac)
             return mac;
 #elif IOS
-        if (system && AppleClipboard.Read() is { Length: > 0 } ios) return ios;
+        if (system) return PhotoLibrary.Paste();
 #elif ANDROID
-        if (system && AndroidClipboard.Read() is { Length: > 0 } android) return android;
+        if (system && await AndroidClipboard.Read(cancel) is { Length: > 0 } android) return android;
 #endif
         if (!OperatingSystem.IsBrowser() && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS())
         {

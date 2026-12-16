@@ -7,15 +7,24 @@ namespace Tcode;
 
 internal static class AndroidClipboard
 {
-    internal static StorageItem[] Read()
+    internal static Android.Net.Uri[] Items(ClipData clip) => Enumerable.Range(0, clip.ItemCount)
+        .Select(index => clip.GetItemAt(index)?.Uri).OfType<Android.Net.Uri>().ToArray();
+
+    internal static async Task<StorageItem[]> Read(CancellationToken cancel)
     {
-        var app = Android.App.Application.Context;
-        if (app.GetSystemService(Context.ClipboardService) is not ClipboardManager manager ||
-            app.ContentResolver is not { } resolver || manager.PrimaryClip is not { } clip) return [];
+        if (Android.App.Application.Context.GetSystemService(Context.ClipboardService) is not ClipboardManager manager ||
+            manager.PrimaryClip is not { } clip) return [];
+        var items = Items(clip);
+        return await Task.Run(() => Files(items), cancel);
+    }
+
+    internal static StorageItem[] Files(Android.Net.Uri[] items)
+    {
+        if (Android.App.Application.Context.ContentResolver is not { } resolver) return [];
         var files = new List<StorageItem>();
-        for (int i = 0; i < clip.ItemCount; i++)
+        foreach (var uri in items)
         {
-            if (clip.GetItemAt(i)?.Uri is not { Scheme: "content" } uri) continue;
+            if (uri.Scheme != "content") continue;
             var type = resolver.GetType(uri) ?? "";
             var extension = MimeTypeMap.Singleton?.GetExtensionFromMimeType(type);
             string? name = null;

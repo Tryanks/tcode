@@ -168,6 +168,8 @@ public sealed partial class Workspace
                     foreach (var transfer in removed.Transfers) transfer.Active?.Cancel();
                 break;
             case "session_status_replaced":
+                attachmentAccess = (connection, SessionId);
+                ResumeFileSelection();
                 StartRequestedTerminal();
                 if (Flag(SessionStatus, "draft") && messageDrafts.TryGetValue((HostId, SessionId), out var active))
                     ResumePendingDraft(SessionId, active);
