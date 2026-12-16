@@ -7,6 +7,29 @@ internal sealed unsafe partial class WindowsDesktop : IDesktopSurface
 {
     private const string User = "user32.dll", Gdi = "gdi32.dll";
 
+    internal static string CompleteEditValue(nint root, nint window, string prefix)
+    {
+        const int style = -16, password = 0x20;
+        const uint getText = 0x000D, textLength = 0x000E, passwordCharacter = 0x00D2, abortIfHung = 2;
+        if (window == 0 || IsChild(root, window) == 0 || GetWindowThreadProcessId(root, out int pid) == 0 ||
+            GetWindowThreadProcessId(window, out int owner) == 0 || owner != pid) return prefix;
+        char* name = stackalloc char[32];
+        if (GetClassNameW(window, name, 32) != 4 || !new ReadOnlySpan<char>(name, 4).Equals("Edit", StringComparison.OrdinalIgnoreCase))
+            return prefix;
+        if ((GetWindowLongW(window, style) & password) != 0 ||
+            SendMessageTimeoutW(window, passwordCharacter, 0, 0, abortIfHung, 250, out var mask) == 0 || mask != 0 ||
+            SendMessageTimeoutW(window, textLength, 0, 0, abortIfHung, 250, out var length) == 0 ||
+            length <= (nuint)prefix.Length || length > 1_048_576) return prefix;
+        var buffer = new char[(int)length + 1];
+        fixed (char* output = buffer)
+        {
+            if (SendMessageTimeoutW(window, getText, length + 1, (nint)output, abortIfHung, 250, out var read) == 0 ||
+                read > length || read <= (nuint)prefix.Length) return prefix;
+            var text = buffer.AsSpan(0, (int)read);
+            return text.StartsWith(prefix.AsSpan()) ? text.ToString() : prefix;
+        }
+    }
+
     [LibraryImport(User)] private static partial nint GetTopWindow(nint parent);
     [LibraryImport(User)] private static partial nint GetWindow(nint window, uint command);
     [LibraryImport(User)] private static partial int IsWindowVisible(nint window);
@@ -14,6 +37,9 @@ internal sealed unsafe partial class WindowsDesktop : IDesktopSurface
     [LibraryImport(User)] private static partial int GetWindowRect(nint window, out WindowRect rect);
     [LibraryImport(User)] private static partial uint GetWindowThreadProcessId(nint window, out int pid);
     [LibraryImport(User)] private static partial int GetClassNameW(nint window, char* result, int size);
+    [LibraryImport(User)] private static partial int GetWindowLongW(nint window, int index);
+    [LibraryImport(User)] private static partial nint SendMessageTimeoutW(nint window, uint message, nuint size,
+        nint buffer, uint flags, uint timeout, out nuint result);
     [LibraryImport(User)] private static partial int GetWindowTextW(nint window, char* result, int size);
     [LibraryImport(User)] private static partial nint SetThreadDpiAwarenessContext(nint context);
     [LibraryImport("dwmapi.dll")] private static partial int DwmGetWindowAttribute(nint window, uint attribute,

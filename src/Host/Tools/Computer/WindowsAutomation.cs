@@ -157,7 +157,7 @@ internal sealed unsafe partial class WindowsAutomation : IDisposable
         finally { Release(range); Release(pattern); }
     }
 
-    private static string Properties(nint element, string role, List<string> actions)
+    private string Properties(nint element, string role, List<string> actions)
     {
         string value = "";
         bool press = Supported(element, Pattern.Invoke);
@@ -212,11 +212,21 @@ internal sealed unsafe partial class WindowsAutomation : IDisposable
         if (press) actions.Insert(0, "press");
         if (Supported(element, Pattern.Scroll)) actions.Add("scroll");
         if (Supported(element, Pattern.ScrollItem)) actions.Add("scroll_to_visible");
-        if (value.Length == 0 && role is "text_field" or "text_area") value = Document(element);
+        if (role is "text_field" or "text_area")
+        {
+            if (value.Length == 0) return Document(element);
+            if (value.Length >= 4095)
+            {
+                string document = Document(element);
+                if (document.Length > value.Length && document.StartsWith(value, StringComparison.Ordinal))
+                    return document;
+                return WindowsDesktop.CompleteEditValue(windowHandle, Read<nint>(element, Property.Window), value);
+            }
+        }
         return value;
     }
 
-    private static UiNode Describe(nint element, int? index)
+    private UiNode Describe(nint element, int? index)
     {
         var frame = Read<WindowRect>(element, Property.Frame).Frame;
         string role = Role(Read<int>(element, Property.ControlType));
