@@ -74,7 +74,7 @@ pub use wire::{
     Subscription, decode_client_line, decode_host_line, encode_line,
 };
 
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
