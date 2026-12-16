@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using static Tcode.Host.ToolValues;
@@ -6,7 +7,11 @@ namespace Tcode.Host;
 
 internal sealed class McpBindings : IAsyncDisposable
 {
-    private sealed record Launch(McpOffer Offer, string? Brief = null);
+    private sealed record Launch(McpOffer Offer, string? Brief = null)
+    {
+        public ImmutableHashSet<string> Requested { get; init; } = [];
+    }
+
     private sealed record Disclosure(string Provider, bool Attached, bool Child, bool Guide, bool Machines,
         Launch? Live, JsonObject? Payload);
 
@@ -18,7 +23,7 @@ internal sealed class McpBindings : IAsyncDisposable
     public McpBindings(HostRuntime host, McpDispatch invoke)
     {
         this.host = host;
-        gateway = new(host, invoke);
+        gateway = new(host, invoke, ListingRequested);
         host.SettingsChanged += UpdateSettings;
     }
 
@@ -41,6 +46,13 @@ internal sealed class McpBindings : IAsyncDisposable
             Changed(session);
         }
         return launch.Offer.Instructions(brief);
+    }
+
+    private void ListingRequested(SessionState session, string server)
+    {
+        if (!launched.TryGetValue(session.Id, out var launch) || launch.Requested.Contains(server)) return;
+        launched[session.Id] = launch with { Requested = launch.Requested.Add(server) };
+        Changed(session);
     }
 
     public void Cancel(string sessionId) => gateway.Cancel(sessionId);
@@ -87,6 +99,9 @@ internal sealed class McpBindings : IAsyncDisposable
             current = live.Offer with { Servers = live.Offer.Servers.Where(server => allowed.Contains(server.Name)).ToArray() };
         }
         var payload = current.Disclosure(attached, live?.Brief, live is not null);
+        if (attached && live != null && payload?["servers"] is JsonArray servers)
+            foreach (var server in servers.OfType<JsonObject>())
+                server["listing_requested"] = live.Requested.Contains(server.Required("name"));
         session.Status["injected_tools"] = payload;
         disclosures.AddOrUpdate(session, new(provider, attached, child, guide, machines, live, payload));
     }

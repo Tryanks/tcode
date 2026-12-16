@@ -185,17 +185,41 @@ internal static class AndroidWake
             await adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + devicePath);
         }
 
+        private async Task Uploaded(string original)
+        {
+            var events = await wait("attachment-ready", 60);
+            Console.WriteLine("Android transfer | " + string.Join(", ", events.Where(line =>
+                line.StartsWith("attachment-", StringComparison.Ordinal) || line.StartsWith("heartbeat-", StringComparison.Ordinal))));
+            if (Environment.GetEnvironmentVariable("TCODE_TEST_DOCUMENTS") is not { Length: > 0 } documents) return;
+            var root = Path.Combine(documents, "Tcode");
+            var expected = await File.ReadAllBytesAsync(original, token);
+            foreach (var folder in Directory.GetDirectories(root))
+            {
+                var uploads = Path.Combine(folder, "uploads", "review");
+                if (!Directory.Exists(uploads)) continue;
+                foreach (var file in Directory.EnumerateFiles(uploads, "*", SearchOption.AllDirectories))
+                {
+                    if (new FileInfo(file).Length != expected.Length) continue;
+                    var actual = await File.ReadAllBytesAsync(file, token);
+                    if (!expected.AsSpan().SequenceEqual(actual)) continue;
+                    Console.WriteLine($"Verified {expected.Length} bytes on the paired host.");
+                    return;
+                }
+            }
+            throw new IOException($"The paired host did not receive the original {original}.");
+        }
+
         private async Task PickFiles()
         {
             await PrepareFile("README.md", "/sdcard/Download/Orchard.txt");
-            await PrepareFile("assets/icons/app/tcode.png", "/sdcard/Pictures/Orchard.png");
             await Select("Attach files");
             var document = await Find("Orchard.txt");
             await Save("document");
             await Tap(document);
-            await wait("attachment-ready", 60);
+            await Uploaded("README.md");
             await Save("file-attached");
             await adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
+            await PrepareFile("assets/icons/app/tcode.png", "/sdcard/Pictures/Orchard.png");
             await Select("Photo library");
             var photo = await Find("image thumbnail", node => Id(node).EndsWith(":id/icon_thumbnail", StringComparison.Ordinal) ||
                 Text(node).StartsWith("Photo taken", StringComparison.OrdinalIgnoreCase) ||
@@ -204,7 +228,7 @@ internal static class AndroidWake
             await Tap(photo);
             await Tap(await Find("Add selected photo", node => Text(node).StartsWith("Add", StringComparison.Ordinal) ||
                 Text(node).StartsWith("Done", StringComparison.Ordinal)));
-            await wait("attachment-ready", 60);
+            await Uploaded("assets/icons/app/tcode.png");
             await Find("Add");
             await Save("photos-attached");
         }

@@ -132,7 +132,7 @@ public sealed partial class Workspace
             await FilePicker.PickFolder(cancellationToken: cancel) is { } folder ? [folder] : []);
 
     private async Task PickAttachments(string host, string session, MessageDraft draft,
-        Func<CancellationToken, Task<StorageItem[]>> pick, Action? empty = null)
+        Func<CancellationToken, Task<StorageItem[]>> pick, Action? emptyPaste = null)
     {
         if (draft.Busy.Value || draft.SelectingFiles.Value || connection is not { } machine ||
             !ComposerEditable) return;
@@ -143,18 +143,22 @@ public sealed partial class Workspace
         var cancel = Unmounted;
         try { items = await pick(cancel).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        catch (Exception error) { reason = error.Message; }
+        catch (Exception error)
+        {
+            MobileDiagnostics.Record("picker-failed", error);
+            reason = error.Message;
+        }
         window.Post(() =>
         {
             draft.SelectingFiles.Value = false;
             if (cancel.IsCancellationRequested || HostId != host || SessionId != session ||
                 draft.Busy.Value || !ComposerEditable || !JsonNode.DeepEquals(scope, Scope) ||
                 messageDrafts.GetValueOrDefault((host, session)) != draft) return;
-            if (reason != null) Error = L("attach.files_failed").Replace("%{error}", reason);
+            if (reason != null) Error = emptyPaste != null ? L("attach.paste_failed") : L("attach.files_failed").Replace("%{error}", reason);
             else if (items.Length == 0)
             {
                 MobileDiagnostics.Record("picker-empty");
-                empty?.Invoke();
+                emptyPaste?.Invoke();
             }
             foreach (var item in items)
                 Attach(host, session, draft, item, connection != machine);
@@ -212,6 +216,7 @@ public sealed partial class Workspace
         var scope = Scope;
         string? abandoned = null;
         bool interrupted = false;
+        bool smallWrites = !local && Environment.TickCount64 < draft.SmallWritesUntil;
         MessageFile? added = null;
         string? error = null;
         try
@@ -221,7 +226,7 @@ public sealed partial class Workspace
                 percent => window.Post(() =>
                 {
                     if (!cancel.IsCancellationRequested) transfer.Percent.Value = percent;
-                }), language, cancel, path => abandoned = path), cancel).ConfigureAwait(false);
+                }), language, cancel, path => abandoned = path, smallWrites), cancel).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception failure)
@@ -247,6 +252,8 @@ public sealed partial class Workspace
             else if (interrupted && current && !local && machine.CanRetry &&
                 (machine.Closed || machine != connection) && transfer.Reconnects < 2)
             {
+                if (abandoned != null && machine.HeartbeatExpired)
+                    draft.SmallWritesUntil = Environment.TickCount64 + (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
                 MobileDiagnostics.Record("attachment-reconnecting");
                 transfer.Reconnects++;
                 transfer.WaitingForConnection = true;

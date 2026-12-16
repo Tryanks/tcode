@@ -6,6 +6,38 @@ namespace Tcode.Tests;
 public sealed class AttachmentUploadTests
 {
     [TestMethod]
+    public Task RecoveringAnUploadWithShortWritesPreservesEveryByteAndCanStillBeCancelled() => PairedHosts.RunAsync(async (hosts, ids) =>
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var bytes = new byte[128 * 1024 + 19];
+        Random.Shared.NextBytes(bytes);
+        var source = new MemoryAttachment("乗車券.bin", bytes);
+        var locale = new Locale("en");
+        await using var client = new Connection();
+        await client.StartAsync(ids[0], _ => { }, message => Assert.Fail(message));
+        var delivered = new List<string>();
+        hosts[0].Authorizing += (call, kind) =>
+        {
+            if (kind != "query" || call.Type != "write_upload") return;
+            var body = Convert.FromBase64String((string)call.Args["bytes"]!);
+            if (body.Length > 1024) throw new Tcode.Host.ProtocolException("upload_refused", "The host accepts short writes only.");
+            delivered.Add((string)call.Args["path"]!);
+        };
+        Task<bool> Allow(long size) => Task.FromResult(size == bytes.Length);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            AttachmentUpload.Send(client, "review", source, Allow, _ => cancel.Cancel(), locale, cancel.Token, smallWrites: true));
+        Assert.IsFalse(File.Exists(delivered.Single()));
+        var progress = new List<int>();
+        var completed = await AttachmentUpload.Send(client, "review", source, Allow, progress.Add, locale, limit.Token, smallWrites: true);
+        Assert.IsNotNull(completed);
+        CollectionAssert.AreEqual(bytes, File.ReadAllBytes(completed.Path));
+        Assert.AreEqual(100, progress.Last());
+        CollectionAssert.AreEqual(progress.Distinct().Order().ToArray(), progress);
+        await AttachmentUpload.Discard(client, "review", completed.Path);
+    });
+
+    [TestMethod]
     public async Task ManagedHostReceivesAllChunksAndCleansCancelledOrRemovedFiles()
     {
         var root = Directory.CreateTempSubdirectory("tcode-ui-upload-");

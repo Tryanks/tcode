@@ -51,33 +51,31 @@ public sealed partial class Workspace
         SetSettingsSection("settings.remote");
     }
 
-    internal Node HostInvitation(Action openSettings) => Dynamic(() =>
+    private bool AcceptingPairings()
     {
         _ = SettingsRevision;
-        if (CanManageHosting && (bool?)Hosting?["enabled"] == true) return InvitationRow(Hosting);
-        return Row(Text(L(CanManageHosting ? "hosts.invite.pairing_off" : "hosts.invite.disabled")).FontSize(14).Wrap().Grow(),
-            Button(L("hosts.invite.open_settings"), openSettings).FontSize(12)).AlignItems(Align.Center).Gap(8).Padding(12);
-    });
+        return (bool?)Hosting?["enabled"] == true;
+    }
+
+    internal Node HostInvitation(Action openSettings) =>
+        Show(() => CanManageHosting && AcceptingPairings(), InvitationRow, () =>
+            Row(Text(() => L(CanManageHosting ? "hosts.invite.pairing_off" : "hosts.invite.disabled")).FontSize(14).Wrap().Grow(),
+                Button(L("hosts.invite.open_settings"), openSettings).FontSize(12)).AlignItems(Align.Center).Gap(8).Padding(12));
 
     private Node RemoteSettings() => OperatingSystem.IsBrowser() ? BrowserRemoteSettings() :
         Column(NativeRemoteSettings(), WebAccess()).AlignItems(Align.Stretch).Gap(24);
+
+    private Node PairingToggle(bool includeLabel) => SettingToggle("remote.pairing.title", AcceptingPairings,
+        value => _ = ChangeHosting("set_enabled", value), includeLabel);
 
     private Node NativeRemoteSettings() => SettingGroup("remote.host.section",
         Show(() => IsLocalHost, () => SettingSwitch("remote.host.title", "remote_hosting_enabled", "remote_hosting_enabled")),
         DeviceField("remote.host_name.title", (string?)Settings?["remote_host_name"] ?? (string?)Hosting?["host_name"] ?? "",
                 "", v => PatchSetting("remote_host_name", OptionalValue(v)), 240),
-        DataSettings(() =>
-        {
-            var rows = new List<Node>();
-            if (Common.HostingUnavailable == "start_failed") rows.Add(SettingFootnote(HostingNotice()).Padding(12));
-            if (!CanManageHosting || Hosting == null) return rows;
-            rows.Add(SettingRow("remote.pairing.title", SettingToggle("remote.pairing.title", () => (bool?)Hosting?["enabled"] ?? false,
-                value => _ = ChangeHosting("set_enabled", value))));
-            if ((bool?)Hosting["enabled"] == true) rows.Add(InvitationRow(Hosting));
-            rows.Add(Text(L("remote.devices.section")));
-            rows.AddRange(PairedDevices(Hosting));
-            return rows;
-        })
+        Show(() => CanManageHosting, () =>
+            Column(SettingRow("remote.pairing.title", PairingToggle(false)), Show(AcceptingPairings, InvitationRow),
+                Text(L("remote.devices.section")), PairedDeviceList()).AlignItems(Align.Stretch),
+            () => DataSettings(() => Common.HostingUnavailable == "start_failed" ? [SettingFootnote(HostingNotice()).Padding(12)] : []))
     );
 
     private Node SpaceSettings() => DataSettings(() =>

@@ -40,20 +40,57 @@ internal static class PhotoLibrary
         public override void DidFinishPicking(PHPickerViewController picker, PHPickerResult[] results) => Result.TrySetResult(results);
     }
 
+    private static readonly (string Type, string Extension)[] Formats =
+        [("public.png", ".png"), ("public.jpeg", ".jpg"), ("com.compuserve.gif", ".gif"), ("org.webmproject.webp", ".webp")];
+
     internal static StorageItem[] Paste()
     {
         var board = UIPasteboard.General;
         if (!board.HasImages) return [];
-        return board.ItemProviders.Where(provider => provider.HasItemConformingTo("public.image"))
-            .Select((provider, index) => Photo(provider, index + 1)).ToArray();
+        var items = board.Items;
+        if (items.Length == 0) throw new UnauthorizedAccessException();
+        var photos = new List<StorageItem>();
+        foreach (var item in items)
+            if (Snapshot(item, "photo-" + (photos.Count + 1)) is { } photo) photos.Add(photo);
+        if (photos.Count == 0) throw new InvalidDataException();
+        MobileDiagnostics.Record("clipboard-images");
+        return photos.ToArray();
+    }
+
+    private static FileItem? Snapshot(NSDictionary item, string name)
+    {
+        foreach (var (type, extension) in Formats)
+            if (item[type] is NSData { Length: > 0 } data) return new PastedImage(name + extension, data);
+        if (item.Values.OfType<UIImage>().FirstOrDefault()?.AsPNG() is { } png)
+            return new PastedImage(name + ".png", png);
+        foreach (var type in new[] { "public.heic", "public.heif", "public.tiff", "public.avif", "com.apple.uikit.image" })
+        {
+            if (item[type] is not NSData { Length: > 0 } encoded) continue;
+            using var image = UIImage.LoadFromData(encoded);
+            if (image?.AsPNG() is { } converted) return new PastedImage(name + ".png", converted);
+        }
+        return null;
+    }
+
+    private sealed class PastedImage(string name, NSData content) : FileItem(name, null)
+    {
+        public override bool CanWrite => false;
+
+        public override Task<Stream> OpenReadAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(content.AsStream());
+        }
+
+        public override Task<Stream> OpenWriteAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private static FileItem Photo(NSItemProvider source, int index)
     {
         string name = Path.GetFileNameWithoutExtension(source.SuggestedName) ?? "";
         if (string.IsNullOrWhiteSpace(name)) name = "photo-" + index;
-        foreach (var (type, extension) in new[] { ("public.png", ".png"), ("public.jpeg", ".jpg"),
-            ("com.compuserve.gif", ".gif"), ("org.webmproject.webp", ".webp") })
+        foreach (var (type, extension) in Formats)
             if (source.HasItemConformingTo(type)) return new PickedImage(name + extension, source, type);
         return new PickedImage(name + ".jpg", source, null);
     }

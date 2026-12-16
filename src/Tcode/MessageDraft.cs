@@ -16,6 +16,7 @@ internal sealed class MessageDraft(string? initial = null)
     internal readonly Signal<bool> SelectingFiles = new(false);
     internal readonly List<AttachmentTransfer> Transfers = [];
     internal readonly List<string> PendingDiscards = [];
+    internal long SmallWritesUntil { get; set; }
     internal readonly SemaphoreSlim AttachmentWorker = new(1, 1);
     internal bool FilesUnsettled
     {

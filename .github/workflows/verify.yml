@@ -229,6 +229,11 @@ jobs:
         run: |
           dotnet build src/Tcode -c Debug
           export TCODE_DATA_DIR="$RUNNER_TEMP/android-host"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/android-xdg"
+          export TCODE_TEST_DOCUMENTS="$RUNNER_TEMP/android-documents"
+          mkdir -p "$XDG_CONFIG_HOME" "$TCODE_TEST_DOCUMENTS"
+          printf 'XDG_DOCUMENTS_DIR="%s"\n' "$TCODE_TEST_DOCUMENTS" > "$XDG_CONFIG_HOME/user-dirs.dirs"
+          echo "TCODE_TEST_DOCUMENTS=$TCODE_TEST_DOCUMENTS" >> "$GITHUB_ENV"
           echo "TCODE_DATA_DIR=$TCODE_DATA_DIR" >> "$GITHUB_ENV"
           dotnet run --project tests/Harness -- --long-profile "$TCODE_DATA_DIR"
           dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll serve --no-web --no-advertise --traverse off --name "Studio" >"$RUNNER_TEMP/android-host.log" 2>&1 </dev/null &
@@ -291,6 +296,7 @@ jobs:
         if: failure()
         run: |
           if test -s "$RUNNER_TEMP/android-host.pid"; then
+            find "$TCODE_TEST_DOCUMENTS" -path '*/uploads/review/*' -type f -printf 'Received %s bytes on the host\n'
             kill -0 "$(cat "$RUNNER_TEMP/android-host.pid")"
             dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll status
           fi

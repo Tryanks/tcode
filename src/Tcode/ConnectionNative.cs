@@ -107,6 +107,7 @@ internal sealed partial class Connection
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
+            HeartbeatExpired = e is OperationCanceledException;
             MobileDiagnostics.Record("heartbeat-failed", e);
             await FailAsync(e, onError).ConfigureAwait(false);
         }

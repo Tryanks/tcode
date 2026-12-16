@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Fuju;
 using Fuju.Testing;
 using Tcode.Host;
@@ -8,6 +9,56 @@ namespace Tcode.Tests;
 [DoNotParallelize]
 public sealed class HostingFormsTests
 {
+    [TestMethod]
+    public async Task ADeviceArrivalDuringAnInvitationPressLeavesPairingUsable()
+    {
+        var directory = Directory.CreateTempSubdirectory("tcode-pairing-press-");
+        string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
+            File.WriteAllText(Path.Combine(directory.FullName, "settings.json"),
+                """{"remote_hosting_enabled":true,"traverse":{"mode":"off"}}""");
+            await using var host = await ApplicationHost.OpenAsync(directory.FullName, options: new(Port: 0, Advertise: false));
+            await using var endpoint = new LocalEndpoint(host);
+            using var app = UITest.Mount(() => new Machines(), new Size(1240, 960));
+            var workspace = app.Find<Workspace>();
+            void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
+            bool Shows(string text) => app.FindAllContainingText(text).Any(node => node.Content.Contains(text, StringComparison.Ordinal));
+            void Click(string label) => app.Click(app.FindByLabel(label));
+            try
+            {
+                WaitFor(() => workspace.Online);
+                Click("Settings");
+                WaitFor(() => Shows("Remote"));
+                Click("Remote");
+                WaitFor(() => Shows("New invitation"));
+                var limit = TimeSpan.FromSeconds(20);
+                var state = app.Await(host.InvokeAsync(HostPeer.Local, "query", "hosting",
+                    new JsonObject { ["action"] = Wire.Tag("state") }), limit)["content"]!.AsObject();
+                state["devices"] = new JsonArray(new JsonObject { ["id"] = "phone", ["name"] = "Station phone" });
+                var button = app.FindByLabel("New invitation").BoundsInWindow;
+                var point = new Point(button.X + button.Width / 2, button.Y + button.Height / 2);
+                app.Window.Move(point);
+                app.Window.Down(point);
+                app.RunUntilIdle();
+                app.Await(host.OnHostAsync(() => host.Publish("hosting", Wire.Tag("hosting_replaced", state.DeepClone()))), limit);
+                WaitFor(() => Shows("Station phone"));
+                app.Window.Up(point);
+                app.RunUntilIdle();
+                WaitFor(() => Shows("Expires in "));
+                StringAssert.Contains(((TextEditorNode)app.FindByLabel("INVITATION")).Text, "traverse=off");
+            }
+            finally { app.Await(workspace.ShutDownForQuit(), TimeSpan.FromSeconds(30)); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TCODE_DATA_DIR", previous);
+            directory.Delete(recursive: true);
+        }
+    }
+
     [TestMethod]
     public async Task GroupAndSpaceFormsPreserveEditsAndReflectTheHostResult()
     {

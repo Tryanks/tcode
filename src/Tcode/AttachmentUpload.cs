@@ -55,6 +55,7 @@ internal static class AttachmentUpload
     internal const int MaximumBytes = 256 * 1024 * 1024;
     internal const int WholeBytes = 10 * 1024 * 1024;
     private const int ChunkBytes = 512 * 1024;
+    private const int RecoveryBytes = 768;
 
     internal static Decision Decide(string? path, long size, long limit) =>
         size > MaximumBytes ? Decision.TooLarge :
@@ -77,7 +78,8 @@ internal static class AttachmentUpload
     }
 
     internal static async Task<MessageFile?> Send(Connection machine, string session, FileItem item,
-        Func<long, Task<bool>> allow, Action<int> progress, Locale locale, CancellationToken cancel, Action<string>? abandoned = null)
+        Func<long, Task<bool>> allow, Action<int> progress, Locale locale, CancellationToken cancel, Action<string>? abandoned = null,
+        bool smallWrites = false)
     {
         await using var first = await item.OpenReadAsync(cancel).ConfigureAwait(false);
         long size = 0;
@@ -102,7 +104,9 @@ internal static class AttachmentUpload
             throw new IOException(locale.Get("attach.upload_failed"));
         try
         {
-            byte[] buffer = new byte[ChunkBytes];
+            byte[] buffer = new byte[smallWrites ? RecoveryBytes : ChunkBytes];
+            if (smallWrites) MobileDiagnostics.Record("attachment-small-writes");
+            int shown = -1;
             MobileDiagnostics.Record("attachment-reading");
             long offset = 0;
             int read;
@@ -115,7 +119,12 @@ internal static class AttachmentUpload
                 if ((string?)written?["type"] != "upload_written") throw new IOException(locale.Get("attach.upload_failed"));
                 if (offset == 0) MobileDiagnostics.Record("attachment-acknowledged");
                 offset += read;
-                progress(size == 0 ? 100 : (int)(100L * offset / size));
+                int percent = (int)(100L * offset / size);
+                if (percent != shown)
+                {
+                    shown = percent;
+                    progress(percent);
+                }
             }
             if (offset != size) throw new IOException(locale.Get("attach.changed").Replace("%{name}", item.Name));
             return new(item.Name, path, offset <= WholeBytes, true);

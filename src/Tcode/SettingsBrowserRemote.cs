@@ -7,19 +7,34 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node BrowserRemoteSettings() => Dynamic(() =>
+    private Node BrowserRemoteSettings() => Show(() =>
     {
         _ = SettingsRevision;
-        if (Hosting is not { } host)
+        return Hosting != null;
+    }, () => Column(SettingGroup("remote.host.section", PairingToggle(true)),
+            Show(AcceptingPairings, () => SettingGroup("remote.invite.title", InvitationRow())),
+            SettingGroup("remote.devices.section", PairedDeviceList())).AlignItems(Align.Stretch).Gap(24),
+        () => Dynamic(() =>
+        {
+            _ = SettingsRevision;
             return SettingGroup("remote.host.section", SettingFootnote(HostingNotice()).Padding(12));
-        bool accepting = (bool?)host["enabled"] == true;
-        var section = Column(SettingGroup("remote.host.section",
-            SettingToggle("remote.pairing.title", () => accepting,
-                value => _ = ChangeHosting("set_enabled", value), includeLabel: true))).AlignItems(Align.Stretch).Gap(24);
-        if (accepting) section.Add(SettingGroup("remote.invite.title", InvitationRow(host)));
-        section.Add(SettingGroup("remote.devices.section", PairedDevices(host)));
-        return section;
-    });
+        }));
+
+    private Node PairedDeviceList()
+    {
+        var state = new Signal<JsonNode?>(null);
+        Effect.Start(() =>
+        {
+            _ = SettingsRevision;
+            var before = state.Peek();
+            var current = Hosting;
+            if (!JsonNode.DeepEquals(before?["devices"], current?["devices"]) ||
+                !JsonNode.DeepEquals(before?["spaces"], current?["spaces"]) ||
+                !JsonNode.DeepEquals(before?["group"], current?["group"]) || (before == null) != (current == null))
+                state.Value = current;
+        });
+        return Dynamic(() => Column(state.Value is { } host ? PairedDevices(host) : []).AlignItems(Align.Stretch));
+    }
 
     private Node[] PairedDevices(JsonNode host)
     {

@@ -22,6 +22,8 @@ internal static class IosScreen
             using var content = body == null ? null : new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             using var response = content == null ? await client.GetAsync(path, cancel) : await client.PostAsync(path, content, cancel);
             var value = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel))?["value"];
+            if (!response.IsSuccessStatusCode && path.EndsWith("/wda/alert/buttons", StringComparison.Ordinal) &&
+                (string?)value?["error"] == "no such alert") return null;
             if (!response.IsSuccessStatusCode)
                 throw new IOException($"{path} failed with {response.StatusCode} ({value?["error"]}). {value?["message"]}");
             return value;
@@ -48,11 +50,20 @@ internal static class IosScreen
             {
                 if (Environment.TickCount64 - start > 30000)
                     throw new TimeoutException($"Waiting for {stage}. Received {string.Join(", ", File.ReadLines(trace))}.");
-                if (prompt != null && Controls(await Tree()).FirstOrDefault(n => Name(n) == prompt) is { } button)
+                if (prompt != null)
                 {
-                    if (prompt == "Open") await Save("system-open");
-                    await Tap(button);
-                    prompt = null;
+                    if (await Request(prefix + "wda/alert/buttons") is JsonArray buttons && buttons.Any(b => (string?)b == prompt))
+                    {
+                        await Save(prompt == "Open" ? "system-open" : "allow-paste");
+                        await Request(prefix + "alert/accept", new { name = prompt });
+                        prompt = null;
+                    }
+                    else if (Controls(await Tree()).FirstOrDefault(n => Name(n) == prompt) is { } button)
+                    {
+                        await Save(prompt == "Open" ? "system-open" : "allow-paste");
+                        await Tap(button);
+                        prompt = null;
+                    }
                 }
                 await Task.Delay(250, cancel);
             }
@@ -105,9 +116,11 @@ internal static class IosScreen
             await Sim("launch", "com.facebook.WebDriverAgentRunner.xctrunner");
             await Request(prefix + "wda/setPasteboard", new { content = png, contentType = "image" });
             await Sim("launch", App);
+            int read = Count("clipboard-images");
             int uploaded = Count("attachment-ready");
             await Choose("Paste files or image");
-            await WaitFor("attachment-ready", uploaded + 1, "Allow Paste");
+            await WaitFor("clipboard-images", read + 1, "Allow Paste");
+            await WaitFor("attachment-ready", uploaded + 1);
             await Save("pasted");
             int opened = Count("link-open");
             await Sim("openurl", Link);

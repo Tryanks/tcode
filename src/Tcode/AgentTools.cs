@@ -9,18 +9,26 @@ public sealed partial class Workspace
     private Task<bool> OpenAgentTools()
     {
         string session = SessionId;
-        return SettingsDialog(L("pull_requests.agent_sees"), close => Dynamic(() =>
+        return SettingsDialog(L("pull_requests.agent_sees"), close =>
         {
-            _ = Revision;
-            var injected = SessionId == session ? SessionStatus?["injected_tools"] : null;
-            return injected == null ? Spacer() : ScrollView(AgentToolsBody(injected)).MaxHeight(456);
-        }), compactSheet: true);
+            var tools = new Signal<JsonNode?>(null);
+            Effect.Start(() =>
+            {
+                _ = Revision;
+                var injected = SessionId == session ? SessionStatus?["injected_tools"] : null;
+                if (!JsonNode.DeepEquals(tools.Peek(), injected)) tools.Value = injected;
+            });
+            return ScrollView(Dynamic(() => tools.Value is { } current ? AgentToolsBody(current) : Spacer())).MaxHeight(456);
+        }, compactSheet: true);
     }
 
     private Node AgentToolsBody(JsonNode injected)
     {
         Node Caption(string label) => Text(label).FontSize(12).LineHeight(16).Color(Design.Muted).Wrap();
         var body = Column(Caption(L("pull_requests.agent_tools"))).AlignItems(Align.Stretch).Gap(8);
+        if (!ToolBool(injected, "attached"))
+            body.Add(Text(L("pull_requests.agent_not_attached")).FontSize(14).LineHeight(20).Wrap()
+                .Padding(12, 8).CornerRadius(10).Background(Design.MutedSurface));
         var tools = ToolItems(injected["tools"]).OfType<JsonArray>().Where(tool => tool.Count == 2).ToArray();
         void AddTool(JsonArray tool) => body.Add(Column(
             Text(tool[0]?.ToString() ?? "").Font(Design.Mono).FontSize(12).LineHeight(16).Wrap(),
@@ -32,13 +40,18 @@ public sealed partial class Workspace
             int index = 0;
             foreach (var server in servers)
             {
-                body.Add(Column(Caption(L("pull_requests.agent_tools_server").Replace("%{name}", ToolString(server, "name")))).Padding(0, 4, 0, 0));
-                for (int count = (int)server["tools"]!; count > 0; count--) AddTool(tools[index++]);
+                int count = (int)server["tools"]!;
+                var group = Column(Text(L("pull_requests.agent_tools_server")
+                    .Replace("%{name}", ToolString(server, "name")).Replace("%{count}", count.ToString()))
+                    .FontSize(14).FontWeight(500).LineHeight(20).Wrap()).AlignItems(Align.Stretch).Gap(2).Padding(0, 4, 0, 0);
+                if ((bool?)server["listing_requested"] is bool requested)
+                    group.Add(Caption(L(requested ? "pull_requests.tool_list_requested" : "pull_requests.tool_list_waiting")));
+                body.Add(group);
+                for (int i = 0; i < count; i++) AddTool(tools[index++]);
             }
         }
         else foreach (var tool in tools) AddTool(tool);
 
-        if (!ToolBool(injected, "attached")) body.Add(Caption(L("pull_requests.agent_not_attached")));
         var instructions = ToolItems(injected["instructions"]).ToArray();
         if (instructions.Length > 0) body.Add(Caption(L("pull_requests.agent_instructions")));
         foreach (var instruction in instructions)

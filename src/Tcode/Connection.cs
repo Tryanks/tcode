@@ -32,6 +32,7 @@ internal sealed partial class Connection : IAsyncDisposable
     private int failed;
     internal bool Closed => Volatile.Read(ref failed) != 0 || lifetime.IsCancellationRequested;
     internal bool CanRetry { get; private set; } = true;
+    internal bool HeartbeatExpired { get; private set; }
 
     internal async Task ProbeAsync(TimeSpan limit)
     {
@@ -113,6 +114,8 @@ internal sealed partial class Connection : IAsyncDisposable
         try
         {
             await WriteMessageAsync(request, token).ConfigureAwait(false);
+            if (type == "write_upload" && (long?)content?["offset"] == 0)
+                MobileDiagnostics.Record("attachment-first-write-flushed");
             var acknowledged = false;
             try
             {

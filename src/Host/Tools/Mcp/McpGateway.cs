@@ -27,7 +27,8 @@ internal sealed record McpReply(JsonArray Content, bool IsError = false)
 
 internal delegate Task<McpReply> McpDispatch(SessionState session, string tool, JsonObject args, CancellationToken cancel);
 
-internal sealed class McpGateway(HostRuntime host, McpDispatch dispatch) : IAsyncDisposable
+internal sealed class McpGateway(HostRuntime host, McpDispatch dispatch,
+    Action<SessionState, string>? listingRequested = null) : IAsyncDisposable
 {
     private sealed class EmbeddedLifetime : IHostLifetime
     {
@@ -245,6 +246,7 @@ internal sealed class McpGateway(HostRuntime host, McpDispatch dispatch) : IAsyn
             case "ping":
                 return Success(id, new JsonObject());
             case "tools/list":
+                listingRequested?.Invoke(grant.Session, server.Name);
                 return Success(id, new JsonObject { ["tools"] = List(server.Tools.Select(t => t.Definition())) });
             case "tools/call":
                 var tool = server.Tools.FirstOrDefault(t => t.Name == Text(parameters["name"]));

@@ -166,6 +166,31 @@ public sealed class McpTests
     }
 
     [TestMethod]
+    public async Task WhichToolListsTheHarnessRequestedIsSpecificToTheRunningThreadAndLaunch()
+    {
+        await using var profile = new ToolProfile();
+        var session = profile.Add("journey");
+        var other = profile.Add("review");
+        var host = profile.Host;
+        await host.StartAsync();
+        Task<IReadOnlyList<McpEndpoint>> Register(SessionState target) =>
+            host.OnHostAsync(() => host.Tools!.AttachAsync(target, default));
+        Task<bool> Seen(SessionState target, string name) => host.OnHostAsync(() =>
+            (bool)Objects(target.Status["injected_tools"]!["servers"]).Single(row => Text(row["name"]) == name)["listing_requested"]!);
+        var launch = await Register(session);
+        await Register(other);
+        using var client = new ToolClient(launch.Single(server => server.Name == McpServer.Control));
+        await client.Rpc("initialize");
+        Assert.IsFalse(await Seen(session, McpServer.Control));
+        await client.Rpc("tools/list");
+        Assert.IsTrue(await Seen(session, McpServer.Control));
+        Assert.IsFalse(await Seen(session, McpServer.Preview));
+        Assert.IsFalse(await Seen(other, McpServer.Control));
+        await Register(session);
+        Assert.IsFalse(await Seen(session, McpServer.Control));
+    }
+
+    [TestMethod]
     public async Task RejectedAttachmentRevokesOnlyThatLaunchAndAReplacementGetsFreshEndpoints()
     {
         await using var profile = new ToolProfile();

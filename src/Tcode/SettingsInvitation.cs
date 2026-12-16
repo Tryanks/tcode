@@ -9,11 +9,20 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node InvitationRow(JsonNode host)
+    private Node InvitationRow()
     {
-        var expires = Math.Clamp((long?)host["expires_in_secs"] ?? 0, 0, 86400);
-        return new DeviceInvitation(this, (string?)host["invite"], (string?)host["group"]?["name"],
-            Common.HostingReceivedAt.AddSeconds(expires));
+        var invitation = new Signal<(string? Link, string? Group)>(default);
+        Effect.Start(() =>
+        {
+            _ = SettingsRevision;
+            invitation.Value = ((string?)Hosting?["invite"], (string?)Hosting?["group"]?["name"]);
+        });
+        return Dynamic(() =>
+        {
+            var (link, group) = invitation.Value;
+            var expires = Math.Clamp((long?)Hosting?["expires_in_secs"] ?? 0, 0, 86400);
+            return new DeviceInvitation(this, link, group, Common.HostingReceivedAt.AddSeconds(expires));
+        });
     }
 
     private async Task CopyInvitation(string link, string success)
