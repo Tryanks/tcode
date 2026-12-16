@@ -109,14 +109,23 @@ public sealed class MachineConnectionTests
         var begun = await client.RequestAsync("query", "begin_upload",
             new JsonObject { ["session_id"] = "review", ["name"] = "schedule.txt", ["size"] = 1024 }, token);
         path = (string)begun!["content"]!;
-        Assert.IsTrue(File.Exists(path));
-        var device = (await Hosting(Wire.Tag("state")))["devices"]![0]!;
-        await Hosting(Wire.Tag("revoke_device", (string)device["id"]!));
-        var status = await lost.Task.WaitAsync(token);
-        Assert.IsTrue(status.Closed);
-        Assert.IsFalse(status.Available);
-        Assert.IsNull(status.Route);
-        Assert.IsFalse(await status.Discard.WaitAsync(token));
+        try
+        {
+            Assert.IsTrue(File.Exists(path));
+            var device = (await Hosting(Wire.Tag("state")))["devices"]![0]!;
+            await Hosting(Wire.Tag("revoke_device", (string)device["id"]!));
+            var status = await lost.Task.WaitAsync(token);
+            Assert.IsTrue(status.Closed);
+            Assert.IsFalse(status.Available);
+            Assert.IsNull(status.Route);
+            Assert.IsFalse(await status.Discard.WaitAsync(token));
+        }
+        finally
+        {
+            if (File.Exists(path))
+                await hosts[0].InvokeAsync(HostPeer.Local, "query", "discard_upload",
+                    new() { ["session_id"] = "review", ["path"] = path });
+        }
     });
 
     [TestMethod]

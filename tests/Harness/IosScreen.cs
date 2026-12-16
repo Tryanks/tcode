@@ -98,6 +98,23 @@ internal static class IosScreen
             await Tap(await Find("Add"));
             await Tap(await Find(entry));
         }
+        async Task DismissPicker(string entry, string tag, int closeX)
+        {
+            int before = Count("picker-empty");
+            await Choose(entry);
+            var timer = Stopwatch.StartNew();
+            const int closeY = 100;
+            while (true)
+            {
+                await Save(tag);
+                if (HasCloseButton($"artifacts/ios-{tag}.png", closeX, closeY)) break;
+                if (timer.Elapsed.TotalSeconds > 15) throw new IOException($"The {tag} picker did not show its close button.");
+                await Task.Delay(250, cancel);
+            }
+            await Request(prefix + "wda/tap", new { x = closeX, y = closeY });
+            await WaitFor("picker-empty", before + 1);
+            Console.WriteLine($"Dismissed {tag} picker ({before + 1}).");
+        }
         try
         {
             await Sim("launch", App);
@@ -105,19 +122,16 @@ internal static class IosScreen
             await Request(prefix + "wda/dragfromtoforduration", new { fromX = 6, fromY = 265, toX = 48, toY = 265, duration = 0.15 });
             await Find("Add");
             await Save("partial-back");
-            foreach (var (label, tag) in new[] { ("Attach files", "document"), ("Photo library", "photos") })
+            for (int round = 0; round < 5; ++round)
             {
-                int before = Count("picker-empty");
-                await Choose(label);
-                var dismiss = await Find("Cancel", "Close");
-                await Save(tag);
-                await Tap(dismiss);
-                await WaitFor("picker-empty", before + 1);
+                await DismissPicker("Attach files", "document", 364);
+                await DismissPicker("Photo library", "photos", 38);
             }
             byte[] original = await File.ReadAllBytesAsync("assets/icons/app/tcode.png", cancel);
             await Sim("launch", "com.facebook.WebDriverAgentRunner.xctrunner");
             await Request(prefix + "wda/setPasteboard", new { content = Convert.ToBase64String(original), contentType = "image" });
             await Sim("launch", App);
+            var previous = Uploads().ToHashSet();
             int grants = Count("clipboard-authorized");
             int read = Count("clipboard-images");
             int uploaded = Count("attachment-ready");
@@ -129,7 +143,7 @@ internal static class IosScreen
             await WaitFor("clipboard-images", read + 1);
             await WaitFor("attachment-ready", uploaded + 1);
             await Save("pasted");
-            VerifyImage(original);
+            VerifyImage(original, Uploads().Except(previous).ToArray());
             int opened = Count("link-open");
             await Sim("openurl", Link);
             await WaitFor("link-open", opened + 1, "Open");
@@ -149,35 +163,55 @@ internal static class IosScreen
         finally { using var closed = await client.DeleteAsync(prefix.TrimEnd('/'), cancel); }
     }
 
-    private static void VerifyImage(byte[] original)
+    private static bool HasCloseButton(string path, int x, int y)
+    {
+        using var image = Image.Load<Rgba32>(File.ReadAllBytes(path));
+        int scale = image.Width / 402;
+        if (scale < 1 || image.Height != 874 * scale) throw new IOException("Expected an iPhone 17 in portrait.");
+        int Light(int dx, int dy) => image.Frames[0][(x + dx) * scale, (y + dy) * scale].G;
+        int cross = new[] { Light(-4, -4), Light(4, -4), Light(0, 0), Light(-4, 4), Light(4, 4) }.Max();
+        int background = new[] { Light(0, -4), Light(-4, 0), Light(4, 0), Light(0, 4) }.Min();
+        return background - cross > 100;
+    }
+
+    private static IEnumerable<string> Uploads()
     {
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         if (string.IsNullOrWhiteSpace(documents))
             documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
-        using var expected = Image.Load<Rgba32>(original);
-        foreach (var day in Directory.EnumerateDirectories(Path.Combine(documents, "Tcode")))
+        var root = Path.Combine(documents, "Tcode");
+        if (!Directory.Exists(root)) yield break;
+        foreach (var day in Directory.EnumerateDirectories(root))
         {
             var uploads = Path.Combine(day, "uploads", "review");
             if (!Directory.Exists(uploads)) continue;
             foreach (var file in Directory.EnumerateFiles(uploads, "*", SearchOption.AllDirectories))
-            {
-                using var actual = Image.Load<Rgba32>(File.ReadAllBytes(file));
-                if (actual.Width != expected.Width || actual.Height != expected.Height) continue;
-                long error = 0, samples = 0;
-                for (int y = 0; y < actual.Height; y += 8)
-                for (int x = 0; x < actual.Width; x += 8)
-                {
-                    var a = actual.Frames[0][x, y];
-                    var b = expected.Frames[0][x, y];
-                    if (b.A != 255) continue;
-                    error += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
-                    ++samples;
-                }
-                if (samples < 1000 || error > 3 * 10 * samples) continue;
-                Console.WriteLine($"Verified {actual.Width} × {actual.Height} pasted image on the host ({samples} pixel samples).");
-                return;
-            }
+                yield return file;
         }
-        throw new IOException("The paired host did not receive the pasted image.");
+    }
+
+    private static void VerifyImage(byte[] original, string[] received)
+    {
+        if (received.Length != 1)
+            throw new IOException($"Expected one new image on the paired host, got {received.Length} uploads.");
+        byte[] bytes = File.ReadAllBytes(received[0]);
+        if (bytes.Length == 0) throw new IOException("The pasted image on the host is empty.");
+        using var expected = Image.Load<Rgba32>(original);
+        using var actual = Image.Load<Rgba32>(bytes);
+        if (actual.Width != expected.Width || actual.Height != expected.Height)
+            throw new IOException($"Pasted image on host has different dimensions ({actual.Width} × {actual.Height}).");
+        long error = 0, samples = 0;
+        for (int y = 0; y < actual.Height; y += 8)
+        for (int x = 0; x < actual.Width; x += 8)
+        {
+            var a = actual.Frames[0][x, y];
+            var b = expected.Frames[0][x, y];
+            if (b.A != 255) continue;
+            error += Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+            ++samples;
+        }
+        if (samples < 1000 || error > 3 * 10 * samples)
+            throw new IOException($"Pasted image differs from the source ({samples} samples, RGB error {error}).");
+        Console.WriteLine($"Verified {actual.Width} × {actual.Height} pasted image on the host ({bytes.Length} bytes, {samples} pixel samples).");
     }
 }
