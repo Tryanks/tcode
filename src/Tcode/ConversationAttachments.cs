@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Fuju;
+using Fuju.Accessibility;
 using Fuju.Fluent;
 using Fuju.Input;
 using Fuju.Platform;
@@ -69,6 +70,48 @@ public sealed partial class Workspace
             }
             catch (Exception error) { answer.TrySetException(error); }
         }
+    }
+
+    private Node AttachmentButton(string host, string session, MessageDraft draft, Action suggest)
+    {
+        var actions = new List<(string Label, string Icon, Action Invoke)>();
+        if (FilePicker.IsSupported)
+        {
+            actions.Add((L("attach.attach_files"), "file", () => _ = ChooseFiles(host, session, draft)));
+            actions.Add((L("attach.photo_library"), "image", () => _ = ChooseFiles(host, session, draft, true)));
+        }
+        if (FilePicker.CanPickFolder && IsLocalHost)
+            actions.Add((L("attach.attach_folder"), "folder", () => _ = ChooseFolder(host, session, draft)));
+        if (!OperatingSystem.IsBrowser() && window.Clipboard != null)
+            actions.Add((L("attach.paste"), "copy", () => PasteAttachments(host, session, draft, null)));
+        actions.Add((L("composer.trigger_results"), "sparkles", suggest));
+
+        string title = L("attach.add");
+        bool Enabled() => !draft.Busy.Value && !draft.SelectingFiles.Value;
+        if (!Design.Compact && !OperatingSystem.IsIOS() && !OperatingSystem.IsAndroid())
+            return Design.IconButton("plus", title, () => { }, 16, 32)
+                .MenuFlyout(actions.Select(item => MenuFlyoutItem(item.Label, item.Invoke)).ToArray()).Enabled(Enabled);
+
+        void ShowActions() => _ = SettingsDialog(title, close =>
+        {
+            var rows = Column().AlignItems(Align.Stretch).Gap(4);
+            foreach (var item in actions)
+            {
+                void Select()
+                {
+                    close(true);
+                    if (HostId == host && SessionId == session && Enabled() && ComposerEditable &&
+                        messageDrafts.GetValueOrDefault((host, session)) == draft && conversationScope is { IsDisposed: false } owner)
+                        owner.Run(item.Invoke);
+                }
+
+                rows.Add(Row(Design.Icon(item.Icon, 18), Text(item.Label).FontSize(16).LineHeight(22).Wrap().Grow())
+                    .Style(ButtonStyles.Subtle).AlignItems(Align.Center).Gap(12).MinHeight(48)
+                    .Role(SemanticRole.Button).AccessibleName(item.Label).Clickable(Select));
+            }
+            return ScrollView(rows).MaxHeight(() => Math.Max(48, window.Size.Height - window.SafeAreaInsets.Vertical - 144));
+        }, compactSheet: true);
+        return Design.IconButton("plus", title, ShowActions, 16, 44).Enabled(Enabled);
     }
 
     private Task ChooseFiles(string host, string session, MessageDraft draft, bool images = false) =>
@@ -183,8 +226,10 @@ public sealed partial class Workspace
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception failure)
         {
+            MobileDiagnostics.Record("attachment-failed", failure);
             interrupted = failure is OperationCanceledException or ObjectDisposedException or IOException and not Connection.Rejected;
-            string key = failure is Meziantou.Framework.Imaging.ImageException ? "attach.decode_failed" : "attach.upload_failed_detail";
+            string key = failure is Meziantou.Framework.Imaging.ImageException ? "attach.decode_failed" :
+                interrupted && machine.Closed ? "attach.connection_lost" : "attach.upload_failed_detail";
             error = language.Get(key).Replace("%{name}", item.Name).Replace("%{error}", failure.Message);
         }
         window.Post(() =>
@@ -202,6 +247,7 @@ public sealed partial class Workspace
             else if (interrupted && current && !local && machine.CanRetry &&
                 (machine.Closed || machine != connection) && transfer.Reconnects < 2)
             {
+                MobileDiagnostics.Record("attachment-reconnecting");
                 transfer.Reconnects++;
                 transfer.WaitingForConnection = true;
                 transfer.Percent.Value = 0;
@@ -249,12 +295,22 @@ public sealed partial class Workspace
         return Row(Dynamic(() =>
         {
             if (transfer.Error.Value is { Length: > 0 } error)
-                return Row(Text(error).Wrap().MaxWidth(240).FontSize(12).Color(Design.Negative),
-                    SubtleButton(L("attach.retry"), () => StartAttachment(host, session, draft, transfer))).AlignItems(Align.Center);
+            {
+                var message = Text(error).Wrap().FontSize(12).Color(Design.Negative);
+                var retry = SubtleButton(L("attach.retry"), () =>
+                {
+                    transfer.Reconnects = 0;
+                    StartAttachment(host, session, draft, transfer);
+                });
+                if (Design.Compact)
+                    return Column(message.MaxWidth(() => Math.Clamp(window.Size.Width - window.SafeAreaInsets.Horizontal - 112, 140, 240)),
+                        retry.MinHeight(44)).AlignItems(Align.Start).Gap(4);
+                return Row(message.MaxWidth(240), retry).AlignItems(Align.Center);
+            }
             return Row(ProgressRing().Width(16).Height(16), Text(name).MaxLines(1).MaxWidth(140).FontSize(12),
                 Text(() => transfer.Percent.Value > 0 ? transfer.Percent.Value + "%" : "").FontSize(12))
                 .Gap(6).AlignItems(Align.Center).AccessibleName(L("attach.uploading").Replace("%{name}", name));
-        }), Design.IconButton("close", L("attach.remove_file") + " " + name, Cancel, 12, Design.Compact ? 40 : 24))
+        }), Design.IconButton("close", L("attach.remove_file") + " " + name, Cancel, 12, Design.Compact ? 44 : 24))
             .AlignItems(Align.Center).Gap(4).Padding(4, 2).CornerRadius(6).Background(Design.Secondary);
     }
 

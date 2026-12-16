@@ -68,7 +68,6 @@ internal sealed partial class Connection
         reader = new StreamReader(receive, Encoding.UTF8, false, 16384, leaveOpen: true);
         output = new StreamWriter(send, new UTF8Encoding(false), 16384, leaveOpen: true) { NewLine = "\n" };
         Volatile.Write(ref available, true);
-        if (remote != null) heartbeat = HeartbeatAsync(cancel);
     }
 
     private static IDisposable? AcquireDiscovery()
@@ -94,7 +93,7 @@ internal sealed partial class Connection
         RouteChanged?.Invoke(this, route);
     }
 
-    private async Task HeartbeatAsync(CancellationToken cancel)
+    private async Task HeartbeatAsync(Action<string> onError, CancellationToken cancel)
     {
         try
         {
@@ -108,7 +107,8 @@ internal sealed partial class Connection
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
-            if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
+            MobileDiagnostics.Record("heartbeat-failed", e);
+            await FailAsync(e, onError).ConfigureAwait(false);
         }
     }
 
@@ -132,7 +132,13 @@ internal sealed partial class Connection
     private async Task CloseAsync()
     {
         await CloseAllPreviewsAsync().ConfigureAwait(false);
-        if (remote != null) await remote.DisposeAsync().ConfigureAwait(false);
+        if (remote != null)
+        {
+            if (pump != null) await pump.ConfigureAwait(false);
+            await writer.WaitAsync().ConfigureAwait(false);
+            try { await remote.DisposeAsync().ConfigureAwait(false); }
+            finally { writer.Release(); }
+        }
         if (devices != null) await devices.DisposeAsync().ConfigureAwait(false);
         if (devices != null) MobileDiagnostics.Record("transport-closed");
 #if TCODE_DESKTOP

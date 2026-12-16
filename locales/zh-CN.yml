@@ -1627,6 +1627,7 @@ attach:
   uploading: "正在将“%{name}”上传到主机"
   upload_failed: "上传失败"
   upload_failed_detail: "“%{name}”未能到达主机：%{error}"
+  connection_lost: "发送“%{name}”时连接已断开。"
   retry: "重试上传"
   remove_file: "移除文件"
   wait_for_files: "文件仍在上传或上传失败。请等待完成，或重试、移除后再发送。"

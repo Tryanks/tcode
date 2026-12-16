@@ -76,7 +76,7 @@ public sealed class TraverseSettingsTests
     }
 
     [TestMethod]
-    public void IndependentManifestErrorsAndEditsFollowTheSelectedSource()
+    public async Task IndependentManifestErrorsAndEditsFollowTheSelectedSource()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         using var cancel = new CancellationTokenSource();
@@ -92,6 +92,8 @@ public sealed class TraverseSettingsTests
             File.WriteAllText(Path.Join(folder.FullName, "mobile.json"), """{"language":"en"}""");
             File.WriteAllText(Path.Join(folder.FullName, "settings.json"),
                 """{"remote_hosting_enabled":true,"traverse":{"mode":"off"}}""");
+            await using var host = await ApplicationHost.OpenAsync(folder.FullName, options: new(Port: 0, Advertise: false));
+            await using var endpoint = new LocalEndpoint(host);
             using var app = UITest.Mount(() => new Machines(), new Size(1240, 960));
             var workspace = app.Find<Workspace>();
             void Wait(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));

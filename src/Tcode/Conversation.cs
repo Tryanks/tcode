@@ -283,7 +283,7 @@ public sealed partial class Workspace
                 _ = ConversationControlsRevision; _ = SessionId;
                 return Elements(SessionStatus?["pending_approvals"]).Any() || SessionStatus?["pending_user_input"] != null ||
                     Elements(SessionStatus?["child_requests"]).Any();
-            }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return PendingDecisions(); })).MaxHeight(() => Math.Clamp(window.Size.Height * .42f, 140, 360))),
+            }, DecisionPanels),
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
@@ -516,19 +516,7 @@ public sealed partial class Workspace
         }
 
         var leading = Row().Gap(4).AlignItems(Align.Center).Grow().MinWidth(0);
-        var attachments = new List<MenuEntry>();
-        if (FilePicker.IsSupported)
-        {
-            attachments.Add(MenuFlyoutItem(L("attach.attach_files"), () => _ = ChooseFiles(host, id, draft)));
-            attachments.Add(MenuFlyoutItem(L("attach.photo_library"), () => _ = ChooseFiles(host, id, draft, true)));
-        }
-        if (FilePicker.CanPickFolder && IsLocalHost)
-            attachments.Add(MenuFlyoutItem(L("attach.attach_folder"), () => _ = ChooseFolder(host, id, draft)));
-        if (!OperatingSystem.IsBrowser() && window.Clipboard != null)
-            attachments.Add(MenuFlyoutItem(L("attach.paste"), () => PasteAttachments(host, id, draft, null)));
-        attachments.Add(MenuFlyoutItem(L("composer.trigger_results"), completions.ShowAll));
-        leading.Add(Design.IconButton("plus", L("attach.add"), () => { }, 16, Design.Compact ? 44 : 32)
-            .MenuFlyout(attachments.ToArray()).Enabled(() => !draft.Busy.Value && !draft.SelectingFiles.Value));
+        leading.Add(AttachmentButton(host, id, draft, completions.ShowAll));
         leading.Add(Dynamic(() => { _ = ConversationControlsRevision; return ComposerModelControls(); }));
         if (Design.Compact) leading.Add(Spacer().Grow());
         leading.Add(VoiceInput(editor, host, id, draft));

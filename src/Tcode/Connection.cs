@@ -29,7 +29,8 @@ internal sealed partial class Connection : IAsyncDisposable
     internal Action<Connection, MachineRoute>? RouteChanged { get; init; }
     private bool available = !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
     internal bool Available => Volatile.Read(ref available);
-    internal bool Closed => lifetime.IsCancellationRequested;
+    private int failed;
+    internal bool Closed => Volatile.Read(ref failed) != 0 || lifetime.IsCancellationRequested;
     internal bool CanRetry { get; private set; } = true;
 
     internal async Task ProbeAsync(TimeSpan limit)
@@ -60,6 +61,9 @@ internal sealed partial class Connection : IAsyncDisposable
             await OpenAsync(hostId, lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
             pump = ReadLoopAsync(onEvent, onError, onAvailability);
+#if !TCODE_BROWSER
+            if (remote != null) heartbeat = HeartbeatAsync(onError, lifetime.Token);
+#endif
 #if TCODE_DESKTOP
             if (machine == "local" && DesktopMain.Options.TakeBrowserRequest() is { } web && hostProcess == null)
             {
@@ -137,7 +141,11 @@ internal sealed partial class Connection : IAsyncDisposable
     private async Task WriteMessageAsync(JsonObject request, CancellationToken token)
     {
         await writer.WaitAsync(token).ConfigureAwait(false);
-        try { await WriteAsync(request.ToJsonString(), token).ConfigureAwait(false); }
+        try
+        {
+            if (Closed) throw new OperationCanceledException(lifetime.Token);
+            await WriteAsync(request.ToJsonString(), token).ConfigureAwait(false);
+        }
         finally { writer.Release(); }
     }
 
@@ -190,12 +198,7 @@ internal sealed partial class Connection : IAsyncDisposable
         }
         catch (Exception error)
         {
-            if (!lifetime.IsCancellationRequested)
-            {
-                foreach (var waiter in pending.Values) waiter.TrySetException(error);
-                if (!CanRetry || machine == "local") delivery.RejectAwaiting(error);
-                onError(error.Message);
-            }
+            await FailAsync(error, onError).ConfigureAwait(false);
         }
         finally
         {
@@ -203,6 +206,17 @@ internal sealed partial class Connection : IAsyncDisposable
             Volatile.Write(ref transportPath, null);
             await lifetime.CancelAsync().ConfigureAwait(false);
         }
+    }
+
+    private async Task FailAsync(Exception error, Action<string> onError)
+    {
+        if (lifetime.IsCancellationRequested || Interlocked.Exchange(ref failed, 1) != 0) return;
+        Volatile.Write(ref available, false);
+        Volatile.Write(ref transportPath, null);
+        foreach (var waiter in pending.Values) waiter.TrySetException(error);
+        if (!CanRetry || machine == "local") delivery.RejectAwaiting(error);
+        await lifetime.CancelAsync().ConfigureAwait(false);
+        onError(error.Message);
     }
 
     public async ValueTask DisposeAsync()

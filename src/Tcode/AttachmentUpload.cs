@@ -95,6 +95,7 @@ internal static class AttachmentUpload
         if (!await allow(size).ConfigureAwait(false)) return null;
         await using var reopened = first.CanSeek ? null : await item.OpenReadAsync(cancel).ConfigureAwait(false);
         var stream = reopened ?? first;
+        MobileDiagnostics.Record("attachment-begin");
         var begun = await machine.RequestAsync("query", "begin_upload", new JsonObject
             { ["session_id"] = session, ["name"] = item.Name, ["size"] = size }, cancel).ConfigureAwait(false);
         if ((string?)begun?["type"] != "upload_begun" || (string?)begun["content"] is not { Length: > 0 } path)
@@ -102,14 +103,17 @@ internal static class AttachmentUpload
         try
         {
             byte[] buffer = new byte[ChunkBytes];
+            MobileDiagnostics.Record("attachment-reading");
             long offset = 0;
             int read;
             while ((read = await stream.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
             {
                 if (offset + read > size) throw new IOException(locale.Get("attach.changed").Replace("%{name}", item.Name));
+                if (offset == 0) MobileDiagnostics.Record("attachment-writing");
                 var written = await machine.RequestAsync("query", "write_upload", new JsonObject { ["session_id"] = session,
                     ["path"] = path, ["offset"] = offset, ["bytes"] = Convert.ToBase64String(buffer, 0, read) }, cancel).ConfigureAwait(false);
                 if ((string?)written?["type"] != "upload_written") throw new IOException(locale.Get("attach.upload_failed"));
+                if (offset == 0) MobileDiagnostics.Record("attachment-acknowledged");
                 offset += read;
                 progress(size == 0 ? 100 : (int)(100L * offset / size));
             }

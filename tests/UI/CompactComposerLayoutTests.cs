@@ -10,48 +10,61 @@ namespace Tcode.Tests;
 public sealed class CompactComposerLayoutTests
 {
     [TestMethod]
-    public void RotatingWithTheKeyboardOpenKeepsTheQuestionFieldVisibleAndSendsItsAnswer()
+    public void HostSettingsRefreshLeavesTheActivePassengerAnswerEditableAcrossRotation()
     {
         using var fixture = TimelineFixture.TrainBooking();
         var app = fixture.App;
-        app.Window.Resize(new Size(390, 844), 1);
-        app.Window.SetSafeAreaInsets(new Edges(0, 49, 0, 34));
-        app.RunUntilIdle();
-        app.Click("message-input");
-        app.Type("Choose a train");
-        app.Click("send-message");
-        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == "By the window"), TimeSpan.FromSeconds(20));
-        fixture.ClickText("Window");
-        const string question = "How many passengers?";
-        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == question));
-        var field = (TextEditorNode)app.FindByLabel(question);
-        app.Fill(field, "2");
-        field.Select(1, 0);
-        void Rotate(int width, int height, int keyboard)
+        void Resize(int width, int height, int keyboard)
         {
             app.Window.Resize(new Size(width, height), 1);
             app.Window.SetSafeAreaInsets(width > height ? new Edges(45, 0, 45, 21) : new Edges(0, 49, 0, 34));
             app.Window.SetKeyboardInsets(new Edges(0, 0, 0, keyboard));
             app.RunUntilIdle();
-            var current = (TextEditorNode)app.FindByLabel(question);
-            Assert.AreSame(current, app.FocusedNode);
-            Assert.AreEqual("2", current.Text);
-            Assert.AreEqual((1, 0), current.Selection);
-            var bounds = current.BoundsInWindow;
+        }
+
+        Resize(390, 844, 0);
+        app.Click("message-input");
+        app.Type("Choose a train");
+        app.Click("send-message");
+        const string question = "How many passengers?";
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == "By the window"), TimeSpan.FromSeconds(20));
+        fixture.ClickText("Window");
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == question));
+        var answer = (TextEditorNode)app.FindByLabel(question);
+        app.Click(answer);
+        app.Type("12");
+        answer.Select(2, 1);
+        Resize(390, 844, 330);
+        Assert.AreSame(answer, app.FocusedNode);
+        var result = app.Await(fixture.Shell.SendCommand("patch_settings", new()
+        {
+            ["patch"] = new JsonObject { ["type"] = "remote_host_name", ["content"] = "Reservation desk" }
+        }));
+        Assert.AreEqual("unit", (string?)result?["type"]);
+        app.RunUntilIdle();
+        Assert.IsTrue(answer.IsMounted);
+        Assert.AreSame(answer, app.FocusedNode);
+        bool compact = true;
+        foreach (var (width, height, keyboard) in new[] { (844, 390, 199), (740, 340, 178), (390, 844, 319),
+                     (834, 1194, 330), (1194, 834, 385), (834, 1194, 319) })
+        {
+            Resize(width, height, keyboard);
+            if ((width < 900) != compact)
+            {
+                compact = width < 900;
+                answer = (TextEditorNode)app.FindByLabel(question);
+            }
+            Assert.AreSame(answer, app.FocusedNode, $"At {width} × {height}");
+            Assert.AreEqual("12", answer.Text);
+            Assert.AreEqual((2, 1), answer.Selection);
+            var bounds = answer.BoundsInWindow;
             Assert.IsTrue(bounds.Height > 0 && bounds.Y >= 52 && bounds.Bottom <= height - keyboard);
         }
-        Rotate(390, 844, 330);
-        Rotate(844, 390, 199);
-        Rotate(740, 340, 178);
-        Rotate(390, 844, 319);
-        Assert.AreSame(field, app.FocusedNode);
-        Rotate(834, 1194, 330);
-        Rotate(1194, 834, 385);
-        Rotate(834, 1194, 319);
+        app.Type("3");
         app.Press(Key.Enter);
         string file = Path.Combine(fixture.Root, "booking.json");
         app.RunUntil(() => File.Exists(file) && !app.FindAll<TextNode>().Any(t => t.Content == question), TimeSpan.FromSeconds(20));
-        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"accept","content":{"seat":"W","count":2}}"""),
+        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"accept","content":{"seat":"W","count":13}}"""),
             JsonNode.Parse(File.ReadAllText(file))));
     }
 
@@ -88,6 +101,50 @@ public sealed class CompactComposerLayoutTests
             app.Press(Key.Escape);
         }
     }, mirror: mirror);
+
+    [TestMethod]
+    public void DamagedPhotoLeavesBothRetryAndRemoveWithinReachOnANarrowPhone() => WithChat(app =>
+    {
+        const string file = "Train ticket from Kyoto to Tokyo — seat number and reservation details.png";
+        app.Fill(app.FindByTestId("message-input"), "Keep the draft");
+        app.Click(app.FindByLabel("Add"));
+        app.Click(app.FindByLabel("Attach files"));
+        app.RunUntil(() => app.OpenFilePicker != null);
+        app.AnswerFilePicker(new MemoryAttachment(file, [1, 2, 3]));
+        app.RunUntil(() => app.FindAllContainingText("Retry upload").Count != 0, TimeSpan.FromSeconds(15));
+        var retry = app.FindByText("Retry upload");
+        var remove = app.FindByLabel("Remove file " + file);
+        Assert.IsTrue(retry.BoundsInWindow.X >= 0 && retry.BoundsInWindow.Right <= 320, retry.BoundsInWindow.ToString());
+        Assert.IsTrue(remove.BoundsInWindow.Right <= 320 && remove.BoundsInWindow.Height >= 44, remove.BoundsInWindow.ToString());
+        app.Click(retry);
+        app.RunUntil(() => app.FindAllContainingText("Retry upload").Count != 0);
+        app.Click(app.FindByLabel("Remove file " + file));
+        app.RunUntil(() => app.FindAllContainingText("Retry upload").Count == 0);
+        Assert.AreEqual("Keep the draft", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+    }, width: 320);
+
+    [TestMethod]
+    public void AttachmentChoicesAreNamedTouchTargetsAndCancellingPreservesTheDraft() => WithChat(app =>
+    {
+        app.Window.SetSafeAreaInsets(new Edges(0, 59, 0, 34));
+        app.Fill(app.FindByTestId("message-input"), "Orchard review");
+        foreach (string label in new[] { "Attach files", "Photo library" })
+        {
+            app.RunUntil(() => app.FindByLabel("Add").IsEffectivelyEnabled);
+            app.Click(app.FindByLabel("Add"));
+            app.RunUntil(() => app.FindAllContainingText(label).Count != 0);
+            foreach (string action in new[] { "Attach files", "Photo library", "Paste files or image", "Composer suggestions" })
+            {
+                var target = app.FindByLabel(action);
+                Assert.IsTrue(target.BoundsInWindow.Height >= 44 && target.BoundsInWindow.Bottom <= 844 - 34, action);
+            }
+            app.Click(app.FindByLabel(label));
+            app.RunUntil(() => app.OpenFilePicker != null);
+            app.CancelFilePicker();
+            app.RunUntil(() => app.FindByLabel("Add").IsEffectivelyEnabled);
+            Assert.AreEqual("Orchard review", ((TextEditorNode)app.FindByTestId("message-input")).Text);
+        }
+    });
 
     [TestMethod]
     public void ModelSheetCanBeDraggedOffScreenAndResizePreservesTheDraft() => WithChat(app =>

@@ -49,12 +49,14 @@ public sealed partial class Workspace
             if (bottom || popoverHeading) contents.Add(heading);
             contents.Add(body(Close));
             if (anchor.HasValue && !bottom) contents.AlignSelf(Align.Stretch, Align.Start);
-            var surface = Stack(contents.Padding(bottom ? new Insets(16, 0, 16, 16) : new Insets(anchor.HasValue ? (popoverHeading ? 12 : 4) : 17)))
+            var surface = Stack(contents.Padding(() => bottom
+                    ? new Insets(16 + window.SafeAreaInsets.Start, 0, 16 + window.SafeAreaInsets.End, 16 + window.SafeAreaInsets.Bottom)
+                    : new Insets(anchor.HasValue ? (popoverHeading ? 12 : 4) : 17)))
                 .AlignItems(Align.Stretch);
             if (closeButton)
                 surface.Add(Column(Design.IconButton("close", cancelText, Dismiss, 14, 26)
                         .Enabled(() => locked?.Invoke() != true))
-                    .Padding(8).AlignSelf(Align.End, Align.Start));
+                    .Padding(() => bottom ? new Insets(8, 8, 8 + window.SafeAreaInsets.End, 8) : new Insets(8)).AlignSelf(Align.End, Align.Start));
             var card = surface
                 .Width(() => bottom ? window.Size.Width : Math.Min(anchor.HasValue ? popoverWidth : wide ? 640 : 448,
                     Math.Max(160, window.Size.Width - inset * 2))).Background(Design.Popover).Border(1, Design.Border)

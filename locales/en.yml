@@ -1634,6 +1634,7 @@ attach:
   uploading: "Uploading '%{name}' to the machine"
   upload_failed: "Upload failed"
   upload_failed_detail: "'%{name}' did not reach the machine: %{error}"
+  connection_lost: "The connection closed while sending '%{name}'."
   retry: "Retry upload"
   remove_file: "Remove file"
   wait_for_files: "Files are still uploading or failed. Wait for them, or retry or remove them, before sending."

@@ -94,6 +94,32 @@ public sealed class MachineConnectionTests
     });
 
     [TestMethod]
+    public Task RevocationClosesTheUploadRouteBeforeTheClientHandlesTheFailure() => PairedHosts.RunAsync(async (hosts, ids) =>
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = deadline.Token;
+        async Task<JsonNode> Hosting(JsonObject action) => (await hosts[0].InvokeAsync(HostPeer.Local, "query", "hosting",
+            new() { ["action"] = action }, token))["content"]!;
+        await using var client = new Connection();
+        var lost = new TaskCompletionSource<(bool Closed, bool Available, string? Route, Task<bool> Discard)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var path = "";
+        await client.StartAsync(ids[0], _ => { }, _ =>
+            lost.TrySetResult((client.Closed, client.Available, client.Path, AttachmentUpload.Discard(client, "review", path))));
+        var begun = await client.RequestAsync("query", "begin_upload",
+            new JsonObject { ["session_id"] = "review", ["name"] = "schedule.txt", ["size"] = 1024 }, token);
+        path = (string)begun!["content"]!;
+        Assert.IsTrue(File.Exists(path));
+        var device = (await Hosting(Wire.Tag("state")))["devices"]![0]!;
+        await Hosting(Wire.Tag("revoke_device", (string)device["id"]!));
+        var status = await lost.Task.WaitAsync(token);
+        Assert.IsTrue(status.Closed);
+        Assert.IsFalse(status.Available);
+        Assert.IsNull(status.Route);
+        Assert.IsFalse(await status.Discard.WaitAsync(token));
+    });
+
+    [TestMethod]
     public Task AReplacementInvitationRestoresTheRevokedWorkspaceEvenWhenParked() => PairedHosts.Run((hosts, ids) =>
     {
         var limit = TimeSpan.FromSeconds(30);

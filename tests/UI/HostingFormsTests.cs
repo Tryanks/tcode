@@ -1,5 +1,6 @@
 using Fuju;
 using Fuju.Testing;
+using Tcode.Host;
 
 namespace Tcode.Tests;
 
@@ -8,7 +9,7 @@ namespace Tcode.Tests;
 public sealed class HostingFormsTests
 {
     [TestMethod]
-    public void GroupAndSpaceFormsPreserveEditsAndReflectTheHostResult()
+    public async Task GroupAndSpaceFormsPreserveEditsAndReflectTheHostResult()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-hosting-forms-");
         string? previous = Environment.GetEnvironmentVariable("TCODE_DATA_DIR");
@@ -18,6 +19,8 @@ public sealed class HostingFormsTests
             File.WriteAllText(Path.Combine(directory.FullName, "mobile.json"), """{"language":"en"}""");
             File.WriteAllText(Path.Combine(directory.FullName, "settings.json"),
                 """{"remote_hosting_enabled":true,"remote_host_name":"Field Notes","traverse":{"sources":[{"kind":"official","enabled":false}]}}""");
+            await using var host = await ApplicationHost.OpenAsync(directory.FullName, options: new(Port: 0, Advertise: false));
+            await using var endpoint = new LocalEndpoint(host);
             using var app = UITest.Mount(() => new Machines(), new Size(1200, 844));
             var workspace = app.Find<Workspace>();
             void WaitFor(Func<bool> ready) => app.RunUntil(ready, TimeSpan.FromSeconds(20));
@@ -51,7 +54,6 @@ public sealed class HostingFormsTests
                 app.Click(openSpace);
                 WaitFor(() => app.FindByLabel("Space name").IsFocused && Shows("Members run commands with Field Notes"));
                 app.Type("Notebook Space");
-                // A host preference update can rebuild the settings row while its modal is open.
                 var updated = app.Await(workspace.SendCommand("patch_settings", new()
                 {
                     ["patch"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "remote_host_name", ["content"] = "Renamed notebook" }

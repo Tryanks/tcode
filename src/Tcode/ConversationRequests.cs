@@ -8,7 +8,24 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
-    private Node PendingDecisions()
+    private Node DecisionPanels()
+    {
+        var requests = new Signal<(JsonNode? Status, JsonNode? Scope, bool ReadOnly)>((SessionStatus, Scope, ViewOnly));
+        Effect.Start(() =>
+        {
+            _ = ConversationControlsRevision;
+            var (status, scope, readOnly) = requests.Peek();
+            if (readOnly != ViewOnly || !JsonNode.DeepEquals(scope, Scope) ||
+                !JsonNode.DeepEquals(status?["pending_approvals"], SessionStatus?["pending_approvals"]) ||
+                !JsonNode.DeepEquals(status?["pending_user_input"], SessionStatus?["pending_user_input"]) ||
+                !JsonNode.DeepEquals(status?["child_requests"], SessionStatus?["child_requests"]))
+                requests.Value = (SessionStatus, Scope, ViewOnly);
+        });
+        return ScrollView(Dynamic(() => PendingDecisions(requests.Value.Status)))
+            .MaxHeight(() => Math.Clamp(window.Size.Height * .42f, 140, 360));
+    }
+
+    private Node PendingDecisions(JsonNode? status)
     {
         var requests = Column().Gap(6).AlignItems(Align.Stretch);
         void AddRequests(string id, JsonNode? approvals, JsonNode? questions)
@@ -16,13 +33,17 @@ public sealed partial class Workspace
             foreach (var approval in Elements(approvals)) requests.Add(ApprovalPanel(id, approval));
             if (questions is not null) requests.Add(QuestionPanel(id, questions));
         }
-        AddRequests(SessionId, SessionStatus?["pending_approvals"], SessionStatus?["pending_user_input"]);
-        foreach (var child in Elements(SessionStatus?["child_requests"]))
+        AddRequests(SessionId, status?["pending_approvals"], status?["pending_user_input"]);
+        foreach (var child in Elements(status?["child_requests"]))
         {
             string id = Field(child, "child_id");
-            string title = OptionalValue(Field(ThreadMeta(id), "title")) ?? id;
-            requests.Add(SubtleButton(L("chat.from_thread").Replace("%{title}", title),
-                () => _ = OpenThreadAnchor(new(id, null, null), beside: true)).AlignSelf(Align.Start));
+            requests.Add(Dynamic(() =>
+            {
+                _ = (paneOwner ?? this).IndexRevision;
+                string title = OptionalValue(Field(ThreadMeta(id), "title")) ?? id;
+                return SubtleButton(L("chat.from_thread").Replace("%{title}", title),
+                    () => _ = OpenThreadAnchor(new(id, null, null), beside: true)).AlignSelf(Align.Start);
+            }));
             AddRequests(id, child["approvals"], child["user_input"]);
         }
         return requests;

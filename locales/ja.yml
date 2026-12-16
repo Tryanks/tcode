@@ -1634,6 +1634,7 @@ attach:
   uploading: "「%{name}」をマシンにアップロード中"
   upload_failed: "アップロードに失敗しました"
   upload_failed_detail: "「%{name}」はマシンに届きませんでした: %{error}"
+  connection_lost: "「%{name}」の送信中に接続が切れました。"
   retry: "アップロードを再試行"
   remove_file: "ファイルを削除"
   wait_for_files: "アップロード中または失敗したファイルがあります。完了を待つか、再試行または削除してから送信してください。"
