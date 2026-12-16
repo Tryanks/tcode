@@ -17,3 +17,8 @@
   `mcpToolCall` item of `v2/ThreadItem.ts`, with the `_meta` keys it
   carried). The content is invented: ids, titles, code, app ids and the
   query are made up, and the image is a 1x1 JPEG.
+- The inline notifications in
+  `compaction_notifications_do_not_append_developer_messages` use
+  codex-cli 0.178.0's `v2/ItemStartedNotification.ts` and
+  `v2/ItemCompletedNotification.ts` with the `contextCompaction` item from
+  `v2/ThreadItem.ts`. The IDs, timestamps and text are invented.

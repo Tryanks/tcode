@@ -846,52 +846,42 @@ fn child_thread_deltas_and_parent_only_updates_are_ignored() {
 }
 
 #[test]
-fn instructions_ride_additional_context_and_return_after_a_mid_turn_compaction() {
+fn compaction_notifications_do_not_append_developer_messages() {
     with_actor(async |mut actor, events| {
-        actor.instructions =
-            Some("<pull_request_linking>\nLink every PR.\n</pull_request_linking>\n\n".into());
-        for delivery_id in [1, 2] {
-            actor.send_turn(delivery_id, "hello").await;
-            let req = sent(&mut actor).await;
-            assert_eq!(
-                (
-                    req["method"].as_str(),
-                    &req["params"]["additionalContext"],
-                    req["params"]["input"][0]["text"].as_str()
-                ),
-                (
-                    Some("turn/start"),
-                    &j(
-                        r#"{"tcode":{"kind":"application","value":"<pull_request_linking>\nLink every PR.\n</pull_request_linking>\n\n"}}"#
-                    ),
-                    Some("hello")
-                )
-            );
+        actor.instructions = Some("Link every PR.".into());
+        actor.send_turn(1, "hello").await;
+        actor
+            .line_s(r#"{"id":1,"result":{"turn":{"id":"turn-1"}}}"#)
+            .await;
+        actor.turn_started("turn-1").await;
+        for id in ["c1", "c2"] {
+            let item = json!({"type":"contextCompaction","id":id});
+            actor.line(json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":item,"startedAtMs":1000}})).await;
+            actor.line(json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":item,"completedAtMs":1100}})).await;
         }
-        for line in [
-            r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-2"}}}"#,
-            r#"{"method":"item/started","params":{"threadId":"thread-1","item":{"type":"contextCompaction","id":"compaction"}}}"#,
-            r#"{"method":"item/completed","params":{"threadId":"thread-1","item":{"type":"contextCompaction","id":"compaction"}}}"#,
-        ] {
-            actor.line_s(line).await;
-        }
-        let req = sent(&mut actor).await;
-        assert_eq!(
-            (req["method"].as_str(), &req["params"]),
-            (
-                Some("thread/inject_items"),
-                &j(
-                    r#"{"threadId":"thread-1","items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"<tcode><pull_request_linking>\nLink every PR.\n</pull_request_linking>\n\n</tcode>"}]}]}"#
-                )
-            )
-        );
+        actor.turn_completed("turn-1").await;
+        actor.send_turn(2, "continue").await;
+
         let compactions: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|e| match e {
                 AgentEvent::ContextCompacted(c) => Some(c.in_progress),
                 _ => None,
             })
             .collect();
-        assert_eq!(compactions, [true, false]);
+        assert_eq!(compactions, [true, false, true, false]);
+        let requests = written(&mut actor).await;
+        let methods: Vec<_> = requests
+            .iter()
+            .map(|r| r["method"].as_str().unwrap())
+            .collect();
+        assert_eq!(methods, ["turn/start", "turn/start"]);
+        for (req, text) in requests.iter().zip(["hello", "continue"]) {
+            assert_eq!(
+                req["params"]["additionalContext"],
+                json!({"tcode":{"kind":"application","value":"Link every PR."}})
+            );
+            assert_eq!(req["params"]["input"][0]["text"], text);
+        }
     });
 }
 

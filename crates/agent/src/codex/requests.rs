@@ -276,7 +276,6 @@ pub(super) fn pending_name(request: Option<&PendingRequest>) -> &'static str {
         Some(PendingRequest::Steer { .. }) => "turn/steer",
         Some(PendingRequest::SubagentMetadata { .. }) => "thread/read",
         Some(PendingRequest::GuardianApproval { .. }) => "thread/approveGuardianDeniedAction",
-        Some(PendingRequest::InjectItems) => "thread/inject_items",
         Some(PendingRequest::Revert { .. }) => "thread/revert",
         Some(PendingRequest::Compact) => "thread/compact/start",
         Some(PendingRequest::GoalChange) => "thread/goal",

@@ -194,7 +194,6 @@ impl Actor {
                                 }))
                                 .await;
                         } else if method == "item/completed" {
-                            self.restore_instructions();
                             self.events
                                 .emit(AgentEvent::ContextCompacted(Default::default()))
                                 .await;
