@@ -402,7 +402,7 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn consecutive_computer_calls_share_one_window_with_the_latest_screenshot(cx: &mut TestAppContext) {
+fn computer_and_preview_calls_keep_separate_windows_and_screenshots(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale("en");
     let (thread, cx) = ToolThread::open(cx, include_str!("fixtures/run.jsonl"));
@@ -413,14 +413,20 @@ fn consecutive_computer_calls_share_one_window_with_the_latest_screenshot(cx: &m
     thread.open_work_log(observe, cx);
     let run = format!("activity-row-run-{observe}");
     assert!(shows(cx, &run));
+    assert!(shows(cx, "activity-row-run-preview-status"));
     assert!(shows(cx, &format!("activity-row-run-{script}")));
     assert!(shows(cx, "activity-row-thought-after"));
     assert!(shows(cx, "activity-row-command-between"));
     assert!(shows(cx, &format!("image-read-{observe}-0")));
+    assert!(shows(cx, "image-read-preview-shot-0"));
     assert!(!shows(cx, &format!("activity-row-{act}")));
     click(cx, &run);
     for inside in [observe, "thought-between", act] {
         assert!(shows(cx, &format!("activity-row-{inside}")), "{inside}");
     }
+    assert!(!shows(cx, "activity-row-preview-shot"));
+    click(cx, "activity-row-run-preview-status");
+    assert!(shows(cx, "activity-row-preview-status"));
+    assert!(shows(cx, "activity-row-preview-shot"));
     thread.shutdown(cx);
 }

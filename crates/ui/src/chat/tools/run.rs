@@ -5,13 +5,19 @@ use std::path::Path;
 use agent::{ItemContent, ItemStatus};
 use tcode_core::session::{EntryContent, TimelineEntry};
 
+use super::Call;
 use super::window::{self, Argument, Chip, Header, Verb};
-use super::{Call, drives_computer};
 use crate::chat::timeline::TimelineView;
 use crate::chat::timeline::{ActivityRow, AutoActivityRecency};
 
-pub(in crate::chat) fn is_computer(entry: &TimelineEntry) -> bool {
-    Call::of(entry).is_some_and(|call| drives_computer(&call))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::chat) enum Kind {
+    Computer,
+    Preview,
+}
+
+pub(in crate::chat) fn kind(entry: &TimelineEntry) -> Option<Kind> {
+    Call::of(entry)?.run_kind()
 }
 
 fn is_thought(entry: &TimelineEntry) -> bool {
@@ -27,10 +33,10 @@ pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize
     while index < activities.len() {
         let start = index;
         index += 1;
-        if is_computer(activities[start]) {
+        if let Some(first) = kind(activities[start]) {
             let mut probe = index;
             while probe < activities.len() {
-                if is_computer(activities[probe]) {
+                if kind(activities[probe]) == Some(first) {
                     probe += 1;
                     index = probe;
                 } else if is_thought(activities[probe]) {
@@ -45,17 +51,14 @@ pub(in crate::chat) fn windows(activities: &[&TimelineEntry]) -> Vec<Range<usize
     windows
 }
 
-pub(in crate::chat) fn is_run(activities: &[&TimelineEntry], range: &Range<usize>) -> bool {
-    is_computer(activities[range.start])
-}
-
 fn key(first: &TimelineEntry) -> String {
     format!("run-{}", first.id)
 }
 
 impl TimelineView {
-    pub(in crate::chat) fn compose_computer_run(
+    pub(in crate::chat) fn compose_action_run(
         &mut self,
+        kind: Kind,
         run: &[&TimelineEntry],
         cwd: &Path,
         live_reasoning_id: Option<&str>,
@@ -80,7 +83,11 @@ impl TimelineView {
         };
         let latest_activity = super::activity(latest.entry, false, cwd);
         let step = latest_activity.header.label(latest.status);
-        let header = Header::new(IconName::Monitor, Verb("use_computer"))
+        let (icon, verb) = match kind {
+            Kind::Computer => (IconName::Monitor, Verb("use_computer")),
+            Kind::Preview => (IconName::Globe, Verb("use_preview")),
+        };
+        let header = Header::new(icon, verb)
             .argument(Argument::plain(step))
             .chip(Some(Chip::Count(super::counted(
                 "tools.actions",

@@ -1967,10 +1967,17 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if tools::run::is_run(activities, &(0..activities.len())) {
-            return vec![self.compose_computer_run(activities, cwd, live_reasoning_id, window, cx)];
-        }
         let entry = activities[0];
+        if let Some(kind) = tools::run::kind(entry) {
+            return vec![self.compose_action_run(
+                kind,
+                activities,
+                cwd,
+                live_reasoning_id,
+                window,
+                cx,
+            )];
+        }
         let recency = AutoActivityRecency::from_newer_activity_count(newer);
         if let Some(edit) = tools::diff::edit(entry, cwd) {
             if edit.by_command && edit.files.len() > 1 {
@@ -2664,7 +2671,7 @@ impl TimelineView {
         for (index, range) in windows.iter().enumerate().rev() {
             counts[index] = after;
             let window = &activities[range.clone()];
-            let shows = if tools::run::is_run(activities, range) {
+            let shows = if tools::run::kind(window[0]).is_some() {
                 false
             } else if let Some(edit) = tools::diff::edit(window[0], cwd) {
                 !(edit.by_command && edit.files.len() > 1)

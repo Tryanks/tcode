@@ -29,6 +29,8 @@ chat:
   work_log_tools: "%{count} 件のツール呼び出し"
   work_log_computer_one: "1 件のコンピューター操作"
   work_log_computer: "%{count} 件のコンピューター操作"
+  work_log_preview_one: "1 件のプレビュー操作"
+  work_log_preview: "%{count} 件のプレビュー操作"
   work_log_edit_one: "1 件の編集"
   work_log_edits: "%{count} 件の編集"
   work_log_command_one: "1 件のコマンド"
@@ -3205,6 +3207,10 @@ tools:
       running: "コンピューターを操作中"
       done: "コンピューターを操作済み"
       asked: "コンピューターを操作"
+    use_preview:
+      running: "プレビューを操作中"
+      done: "プレビューを操作済み"
+      asked: "プレビューを操作"
     find_windows:
       running: "ウィンドウを検索中"
       done: "ウィンドウを検索済み"
