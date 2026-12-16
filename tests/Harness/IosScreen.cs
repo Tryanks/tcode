@@ -102,13 +102,24 @@ internal static class IosScreen
         {
             int before = Count("picker-empty");
             await Choose(entry);
+            // Files presents a blank sheet before its remote view and toolbar arrive.
+            if (tag == "document") await Find("Recents", "Browse View (Picker)", "Search");
             var timer = Stopwatch.StartNew();
             const int closeY = 100;
             while (true)
             {
-                await Save(tag);
-                if (HasCloseButton($"artifacts/ios-{tag}.png", closeX, closeY)) break;
-                if (timer.Elapsed.TotalSeconds > 15) throw new IOException($"The {tag} picker did not show its close button.");
+                // A cold simulator may spend the entire wait encoding an earlier,
+                // blank sheet. Judge the frame at request time, before transfer and decode.
+                var requested = timer.Elapsed;
+                string data = (string?)await Request(prefix + "screenshot")
+                    ?? throw new IOException("WebDriverAgent did not return the screen.");
+                byte[] frame = Convert.FromBase64String(data);
+                if (HasCloseButton(frame, closeX, closeY))
+                {
+                    await File.WriteAllBytesAsync($"artifacts/ios-{tag}.png", frame, cancel);
+                    break;
+                }
+                if (requested.TotalSeconds >= 15) throw new IOException($"The {tag} picker did not show its close button.");
                 await Task.Delay(250, cancel);
             }
             await Request(prefix + "wda/tap", new { x = closeX, y = closeY });
@@ -122,6 +133,7 @@ internal static class IosScreen
             await Request(prefix + "wda/dragfromtoforduration", new { fromX = 6, fromY = 265, toX = 48, toY = 265, duration = 0.15 });
             await Find("Add");
             await Save("partial-back");
+            await Request(prefix + "appium/settings", new { settings = new { screenshotQuality = 0 } }); // Lossless PNG.
             for (int round = 0; round < 5; ++round)
             {
                 await DismissPicker("Attach files", "document", 364);
@@ -163,9 +175,9 @@ internal static class IosScreen
         finally { using var closed = await client.DeleteAsync(prefix.TrimEnd('/'), cancel); }
     }
 
-    private static bool HasCloseButton(string path, int x, int y)
+    private static bool HasCloseButton(byte[] frame, int x, int y)
     {
-        using var image = Image.Load<Rgba32>(File.ReadAllBytes(path));
+        using var image = Image.Load<Rgba32>(frame);
         int scale = image.Width / 402;
         if (scale < 1 || image.Height != 874 * scale) throw new IOException("Expected an iPhone 17 in portrait.");
         int Light(int dx, int dy) => image.Frames[0][(x + dx) * scale, (y + dy) * scale].G;

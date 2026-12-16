@@ -92,6 +92,8 @@ jobs:
         with:
           name: web-dist
           path: artifacts/wwwroot
+      - uses: ./.github/actions/linux-display
+        if: runner.os == 'Linux'
       - uses: ./.github/actions/package-desktop
         with:
           rid: ${{ matrix.rid }}

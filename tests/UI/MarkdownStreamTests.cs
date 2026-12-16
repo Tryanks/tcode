@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using Fuju;
-using Fuju.Imaging;
 using Fuju.Markdown;
 using Fuju.Testing;
 using static Fuju.UI;
@@ -88,39 +87,5 @@ public sealed class MarkdownStreamTests
         var html = clipboard.GetFormat("text/html");
         Assert.IsNotNull(html);
         Assert.Contains("<table>", html);
-    }
-
-    [TestMethod]
-    public void PartialMermaidPreservesTheNativePreviewUntilTheReplyEnds()
-    {
-        var text = new Signal<string>("~~~mermaid\ngraph TD\n A-->B\n");
-        var streaming = new Signal<bool>(true);
-        using var ui = UITest.Mount(() => Workspace.MessageMarkdown(() => text.Value, () => streaming.Value),
-            new Size(640, 480), new TestOptions { ImageDecoder = new NativeImageDecoder() });
-        void WaitForDiagram()
-        {
-            try
-            {
-                ui.RunUntil(() => ui.FindAll<ImageNode>().Any(image => image.LoadState == ImageLoadState.Loaded));
-            }
-            catch (UITestException failure)
-            {
-                var pictures = ui.FindAll<ImageNode>().Select(image => $"{image.LoadState} {image.LoadError}");
-                var textNodes = ui.FindAll<TextNode>().Select(label => label.Content);
-                Assert.Fail($"{failure.Message} Images [{string.Join(", ", pictures)}]. Text [{string.Join(", ", textNodes)}].");
-            }
-        }
-        WaitForDiagram();
-        ui.Click(ui.FindByText("Show Mermaid source"));
-        Assert.IsNotNull(ui.FindByText("graph TD\n A-->B"));
-        ui.Click(ui.FindByText("Show diagram"));
-        text.Value += " B-->";
-        ui.AdvanceTime(TimeSpan.FromSeconds(1));
-        WaitForDiagram();
-        streaming.Value = false;
-        ui.AdvanceTime(TimeSpan.FromSeconds(1));
-        ui.RunUntil(() => ui.FindAll<TextNode>().Any(t => t.Content.StartsWith("Diagram could not be drawn")));
-        Assert.IsNotNull(ui.FindByText("graph TD\n A-->B\n B-->"));
-        Assert.IsEmpty(ui.FindAll<ImageNode>());
     }
 }

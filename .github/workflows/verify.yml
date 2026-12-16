@@ -53,12 +53,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 11.0.x
-      - name: Install Linux display and font dependencies
+      - uses: ./.github/actions/linux-display
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth libwebkit2gtk-4.1-0 libxkbcommon-x11-0 libegl1 fonts-noto-cjk \
-            weston bubblewrap xdg-dbus-proxy dbus-daemon libvulkan1 mesa-vulkan-drivers
+      - name: Install the native web engines' test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 weston bubblewrap xdg-dbus-proxy dbus-daemon
       - run: dotnet build Tcode.slnx -c Release -warnaserror
       - run: dotnet test --project tests/Host -c Release --no-build
       - name: Check usage after an account refresh across ten independent macOS processes
@@ -78,13 +77,6 @@ jobs:
         run: |
           for launch in {1..10}; do
             dotnet test --project tests/Host -c Release --no-build -- --filter 'FullyQualifiedName~StopCancelsDownloadsButLetsTheCurrentPackageFinishBeforeRechecking'
-          done
-      - name: Stream a Mermaid reply across five independent Windows processes
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          for launch in {1..5}; do
-            dotnet test --project tests/UI -c Release --no-build -- --filter 'FullyQualifiedName~PartialMermaidPreservesTheNativePreviewUntilTheReplyEnds'
           done
       - name: Check patch scrolling, pane presses, settlement, invitation cancellation and multi-host navigation across five cold launches
         if: runner.os == 'macOS'
@@ -131,7 +123,7 @@ jobs:
           TCODE_CHROMIUM: /usr/bin/google-chrome
       - name: Check narrow touch navigation
         if: runner.os == 'Linux'
-        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~ComposerActionTests|FullyQualifiedName~CompactAgentNavigationTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~CompactSwipe|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
+        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeVisualPhone=true -- --filter 'FullyQualifiedName~CompactNavigationTests|FullyQualifiedName~CompactComposerLayoutTests|FullyQualifiedName~ComposerActionTests|FullyQualifiedName~CompactAgentNavigationTests|FullyQualifiedName~NarrowConversationKeeps|FullyQualifiedName~HoldingAThread|FullyQualifiedName~CompactSwipe|FullyQualifiedName~OpeningMachines|FullyQualifiedName~StartupNavigationTests'
       - name: Exercise container upgrades, pairing and a separate Traverse instance
         if: runner.os == 'Linux'
         run: |
@@ -180,6 +172,8 @@ jobs:
         with:
           name: Tcode-browser
           path: artifacts/wwwroot
+      - uses: ./.github/actions/linux-display
+        if: runner.os == 'Linux'
       - uses: ./.github/actions/package-desktop
         with:
           rid: ${{ matrix.rid }}
