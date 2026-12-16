@@ -283,7 +283,12 @@ public sealed partial class Workspace
             async Task Tick()
             {
                 while (await timer.WaitForNextTickAsync().ConfigureAwait(false))
-                    owner.window.Post(() => { if (!Unmounted.IsCancellationRequested) now.Value = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); });
+                    owner.window.Post(() =>
+                    {
+                        if (Unmounted.IsCancellationRequested) return;
+                        timer.Period = TimeSpan.FromMilliseconds(WindowHost?.Clock.ReducesMotion == true ? 1000 : 150);
+                        now.Value = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    });
             }
             var dots = Column().Gap(1.5f);
             int[] offsets = [90, 180, 270, 0, 90, 180, 90, 180, 270];
@@ -295,7 +300,9 @@ public sealed partial class Workspace
                     int delay = offsets[3 * y + x];
                     row.Add(Stack().Width(4).Height(4).CornerRadius(1).Background(Design.Ink).Opacity(() =>
                     {
-                        float phase = ((now.Value + 650 - delay) % 650) / 650f;
+                        long time = now.Value;
+                        if (WindowHost?.Clock.ReducesMotion == true) return .7f;
+                        float phase = ((time + 650 - delay) % 650) / 650f;
                         float wave = 1 - Math.Abs(phase * 2 - 1);
                         return .15f + .85f * wave * wave * (3 - 2 * wave);
                     }));

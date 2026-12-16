@@ -25,6 +25,7 @@ public sealed partial class Workspace
     {
         var offer = new Signal<string?>(null);
         int access = 0;
+        bool armed = false;
         var underlay = Show(() => offer.Value != null, () =>
         {
             var label = offer.Value!;
@@ -39,6 +40,7 @@ public sealed partial class Workspace
         {
             if (e.Phase == DragPhase.Started)
             {
+                armed = false;
                 access = threadAccessRevision;
                 offer.Value = SwipeLabel(id);
             }
@@ -48,6 +50,12 @@ public sealed partial class Workspace
                 access == threadAccessRevision && label == SwipeLabel(id))
             {
                 var reach = width / 3;
+                bool past = travel >= reach && label is "settle" or "unsettle";
+                if (armed != past)
+                {
+                    armed = past;
+                    GestureFeedback.Threshold(row, armed);
+                }
                 var extra = Math.Max(0, travel - reach);
                 row.Translate(-Math.Min(reach, travel) - extra * .4f, 0);
                 return;

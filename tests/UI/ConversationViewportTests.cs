@@ -9,6 +9,65 @@ namespace Tcode.Tests;
 public sealed class ConversationViewportTests
 {
     [TestMethod]
+    public void ScrollingScreenshotReturnsToTheSameLineAndStopsOnAnotherThread()
+    {
+        var messages = Enumerable.Range(0, 72).Select(i => new JsonObject
+        {
+            ["type"] = "item_completed", ["id"] = "ticket-" + i,
+            ["content"] = new JsonObject { ["kind"] = "assistant_message",
+                ["text"] = $"Station {i}\n\n" + string.Join(' ', Enumerable.Repeat("Train timetable.", 2 + i % 8 * 4)) }
+        }.ToJsonString()).ToArray();
+        using var fixture = new TimelineFixture(("schedule", messages), ("other", messages[..2]));
+        var app = fixture.App;
+        var shell = fixture.Shell;
+        app.RunUntil(() => shell.VisibleTranscript() is { List.Count: 72 });
+        var region = shell.VisibleTranscript()!.Value;
+        var list = region.List;
+        var height = region.Bottom - region.Top;
+        int Seek(Workspace.TranscriptCapture capture, int top)
+        {
+            int reached = 0;
+            var progress = Workspace.TranscriptCapture.Progress.Moving;
+            app.RunUntil(() => (progress = capture.Seek(top, out reached)) != Workspace.TranscriptCapture.Progress.Moving);
+            Assert.AreEqual(Workspace.TranscriptCapture.Progress.Ready, progress);
+            return reached;
+        }
+        using (var tail = new Workspace.TranscriptCapture(region))
+        {
+            Assert.AreEqual(-height * 2, Seek(tail, -height * 2));
+            app.RunUntilIdle();
+            Assert.IsNull(app.TryFind(n => n.TestIdentifier == "scroll-to-end"));
+        }
+        app.RunUntilIdle();
+        Assert.AreEqual(list.MaxScrollOffset.Y, list.ScrollOffset.Y, 1);
+
+        list.ScrollToIndex(27);
+        app.RunUntilIdle();
+        list.ScrollBy(0, 17);
+        app.RunUntilIdle();
+        int first = list.FirstVisibleIndex;
+        var key = "chat-message/" + list[first].Entry.Key;
+        float y = app.FindByTestId(key).BoundsInWindow.Y;
+        using (var middle = new Workspace.TranscriptCapture(region))
+        {
+            Assert.AreEqual(height / 4, Seek(middle, height / 4));
+            Assert.AreEqual(-height * 2, Seek(middle, -height * 2));
+            Assert.AreEqual(0, Seek(middle, 0));
+            Assert.AreEqual(y, app.FindByTestId(key).BoundsInWindow.Y, 1);
+            Assert.IsGreaterThan(-100000, Seek(middle, -100000));
+            Assert.AreEqual(0, list.FirstVisibleIndex);
+        }
+        app.RunUntilIdle();
+        Assert.AreEqual(first, list.FirstVisibleIndex);
+        Assert.AreEqual(y, app.FindByTestId(key).BoundsInWindow.Y, 1);
+        using var interrupted = new Workspace.TranscriptCapture(region);
+        Assert.AreEqual(-height, Seek(interrupted, -height));
+        shell.RequestThread("other", null);
+        app.RunUntil(() => app.FindAll<ListNode>().Any(n => n.TestIdentifier == "conversation-timeline" && n.Count == 2));
+        Assert.AreEqual(Workspace.TranscriptCapture.Progress.Invalid, interrupted.Seek(0, out _));
+    }
+
+    [TestMethod]
     public void ConversationOffersRewindOnItsCheckpointAndForkOnTheAnswer()
     {
         var directory = Directory.CreateTempSubdirectory("tcode-chat-actions-");

@@ -76,8 +76,12 @@ public sealed partial class Machines : Component
     {
         window = AppWindow.Current;
         if (DesignWindow.Desktop) TrackWindowSize();
+#if ANDROID || IOS
+        MobilePower.Watch(Unmounted);
+#endif
 #if ANDROID
-        MainActivity.BindBack(window, Back, Unmounted);
+        MainActivity.BindWindow(window, Back,
+            () => !Choosing && workspaces.TryGetValue(Selected, out var active) ? active.VisibleTranscript() : null, Unmounted);
 #endif
         if (Mobile) window.Post(() => MobileDiagnostics.Record("mounted"));
         machineScope = Fuju.Scope.CurrentScope;

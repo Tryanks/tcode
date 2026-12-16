@@ -71,8 +71,13 @@ public sealed class ProfileCheckTests
             Assert.AreEqual("Opus", usage.Rows("windows").Last().Text("scope"));
             Assert.AreEqual(new DateTimeOffset(2027, 5, 20, 13, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
                 usage.Rows("windows").First().Number("resets_at"));
+            Assert.AreEqual(27d, usage.Rows("windows").First()["used_percent"]!.GetValue<double>());
+            await File.WriteAllTextAsync(Path.Combine(east, "five-hour-used"), "48", cancel);
             await Command("refresh_provider_usage");
-            await Until(s => s["provider_usage"]?["claude"] != null && s["usage_checking"] is JsonArray { Count: 0 });
+            var checkedAccounts = await Until(s => s["provider_usage"]?["claude"] != null &&
+                s["usage_checking"] is JsonArray { Count: 0 });
+            var latest = checkedAccounts.Object("provider_usage").Object("east")!;
+            Assert.AreEqual(48d, latest.Rows("windows").First()["used_percent"]!.GetValue<double>());
             await host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings", new()
             {
                 ["profile_id"] = "claude",
@@ -82,8 +87,8 @@ public sealed class ProfileCheckTests
             await Command("refresh_provider_usage");
             var stale = (await Until(s => s.Object("provider_usage").Object("east").Text("error") != null))
                 .Object("provider_usage").Object("east")!;
-            Assert.IsTrue(JsonNode.DeepEquals(usage["windows"], stale["windows"]));
-            Assert.AreEqual(usage.Number("fetched_at"), stale.Number("fetched_at"));
+            Assert.IsTrue(JsonNode.DeepEquals(latest["windows"], stale["windows"]));
+            Assert.AreEqual(latest.Number("fetched_at"), stale.Number("fetched_at"));
             var refreshed = await Until(s => s["usage_checking"] is JsonArray { Count: 0 });
             Assert.IsNull(refreshed["provider_usage"]?["claude"]);
             await Command("logout_provider");

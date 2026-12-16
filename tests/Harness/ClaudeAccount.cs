@@ -40,10 +40,12 @@ internal static class ClaudeAccount
         {
             var request = JsonNode.Parse(line)!;
             if ((string?)request["request"]?["subtype"] != "get_usage") return 2;
+            var usage = Path.Combine(home, "five-hour-used");
+            int percent = File.Exists(usage) ? int.Parse(await File.ReadAllTextAsync(usage)) : 27;
             object payload = File.Exists(state) && !File.Exists(Path.Combine(home, "offline"))
                 ? new { subscription_type = "team", rate_limits = new
                 {
-                    five_hour = new { utilization = 27, resets_at = "2027-05-20T13:00:00Z" },
+                    five_hour = new { utilization = percent, resets_at = "2027-05-20T13:00:00Z" },
                     seven_day_opus = new { utilization = 40, resets_at = "2027-05-26T18:00:00Z" }
                 } }
                 : new { rate_limits_available = false };

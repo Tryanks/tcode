@@ -93,8 +93,17 @@ public sealed partial class Workspace
             if (enabled && queue.Length > 1)
             {
                 int next = index + 1;
-                line.DragSource(() => new DragContent { AllowedEffects = DragEffects.Move }.Add(QueueItemFormat, () => new QueuedDrag(host, session, key)))
+                line.DragSource(() =>
+                    {
+                        GestureFeedback.Threshold(line);
+                        return new DragContent { AllowedEffects = DragEffects.Move }.Add(QueueItemFormat, () => new QueuedDrag(host, session, key));
+                    })
                     .DropTarget(DragEffects.Move, QueueItemFormat).DragOver(s => s.Background(Design.Hover))
+                    .OnDragEnter(e =>
+                    {
+                        if (e.Data.GetLocal(QueueItemFormat) is QueuedDrag from && from.Host == HostId &&
+                            from.Session == SessionId && from.Message != key) GestureFeedback.Selection(line);
+                    })
                     .OnDrop(e =>
                     {
                         if (e.Data.GetLocal(QueueItemFormat) is not QueuedDrag from || from.Host != HostId || from.Session != SessionId || from.Message == key) return;

@@ -10,6 +10,52 @@ namespace Tcode.Tests;
 public sealed class CompactComposerLayoutTests
 {
     [TestMethod]
+    public void RotatingWithTheKeyboardOpenKeepsTheQuestionFieldVisibleAndSendsItsAnswer()
+    {
+        using var fixture = TimelineFixture.TrainBooking();
+        var app = fixture.App;
+        app.Window.Resize(new Size(390, 844), 1);
+        app.Window.SetSafeAreaInsets(new Edges(0, 49, 0, 34));
+        app.RunUntilIdle();
+        app.Click("message-input");
+        app.Type("Choose a train");
+        app.Click("send-message");
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == "By the window"), TimeSpan.FromSeconds(20));
+        fixture.ClickText("Window");
+        const string question = "How many passengers?";
+        app.RunUntil(() => app.FindAll<TextNode>().Any(t => t.Content == question));
+        var field = (TextEditorNode)app.FindByLabel(question);
+        app.Fill(field, "2");
+        field.Select(1, 0);
+        void Rotate(int width, int height, int keyboard)
+        {
+            app.Window.Resize(new Size(width, height), 1);
+            app.Window.SetSafeAreaInsets(width > height ? new Edges(45, 0, 45, 21) : new Edges(0, 49, 0, 34));
+            app.Window.SetKeyboardInsets(new Edges(0, 0, 0, keyboard));
+            app.RunUntilIdle();
+            var current = (TextEditorNode)app.FindByLabel(question);
+            Assert.AreSame(current, app.FocusedNode);
+            Assert.AreEqual("2", current.Text);
+            Assert.AreEqual((1, 0), current.Selection);
+            var bounds = current.BoundsInWindow;
+            Assert.IsTrue(bounds.Height > 0 && bounds.Y >= 52 && bounds.Bottom <= height - keyboard);
+        }
+        Rotate(390, 844, 330);
+        Rotate(844, 390, 199);
+        Rotate(740, 340, 178);
+        Rotate(390, 844, 319);
+        Assert.AreSame(field, app.FocusedNode);
+        Rotate(834, 1194, 330);
+        Rotate(1194, 834, 385);
+        Rotate(834, 1194, 319);
+        app.Press(Key.Enter);
+        string file = Path.Combine(fixture.Root, "booking.json");
+        app.RunUntil(() => File.Exists(file) && !app.FindAll<TextNode>().Any(t => t.Content == question), TimeSpan.FromSeconds(20));
+        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"action":"accept","content":{"seat":"W","count":2}}"""),
+            JsonNode.Parse(File.ReadAllText(file))));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void CompactComposerSeparatesLivePermissionAndUsageControlsFromSending(bool mirror) => WithChat(app =>

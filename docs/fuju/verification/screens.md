@@ -661,3 +661,15 @@ On the native Debian desktop with Orca and AT-SPI I read the thread's selected s
 Implementation · [Design.cs](../../../src/Tcode/Design.cs) · [Sidebar.cs](../../../src/Tcode/Sidebar.cs) · [SidebarThreadRow.cs](../../../src/Tcode/SidebarThreadRow.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs) · [WindowMenuAnchor.cs](../../../src/Tcode/WindowMenuAnchor.cs) · [ToolsChrome.cs](../../../src/Tcode/ToolsChrome.cs) · [SettingsDialog.cs](../../../src/Tcode/SettingsDialog.cs)
 
 Checks · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [MarkdownContextTests.cs](../../../tests/UI/MarkdownContextTests.cs) · [ToolDockTests.cs](../../../tests/UI/ToolDockTests.cs)
+
+### U56
+
+**Live exercise** · Mobile lifecycle parks connections once on background and reconnects on return. Keyboard cover preserves focus and keeps question fields visible. Haptics distinguish long press, threshold and selection.
+
+Two paired iroh hosts on Debian resumed their own same-named thread and delivered each pending write once. Android API 35 cycled the app between background and foreground ten times without replacing its process. The iPhone simulator restored a saved thread. I answered a local ACP form in Fuju on Linux, turned a phone through 390, 844 and 740 pixels and a tablet through 834, 1194 and 1000, then returned both to portrait. The phone kept the editor. The tablet restored its selection across the sidebar change. Both sent platform 5. See the [rotation frames](../../fuju-comparison/additional.md#answering-an-agent-during-rotation).
+
+**Limits** · The Linux window supplied safe area and keyboard insets. No physical vibration, carrier handover or live hardware keyboard check. The gesture thresholds use native feedback when the OS permits it.
+
+Implementation · [WorkspaceLifecycle.cs](../../../src/Tcode/WorkspaceLifecycle.cs) · [WorkspaceConnection.cs](../../../src/Tcode/WorkspaceConnection.cs) · [GestureFeedback.cs](../../../src/Tcode/GestureFeedback.cs) · [Design.cs](../../../src/Tcode/Design.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ConversationPrimaryAction.cs](../../../src/Tcode/ConversationPrimaryAction.cs) · [CompactThreadSwipe.cs](../../../src/Tcode/CompactThreadSwipe.cs) · [ArrangeThreads.cs](../../../src/Tcode/ArrangeThreads.cs) · [ConversationQueue.cs](../../../src/Tcode/ConversationQueue.cs)
+
+Checks · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs) · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs)

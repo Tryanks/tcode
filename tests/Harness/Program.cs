@@ -15,6 +15,8 @@ if (Environment.GetEnvironmentVariable("TCODE_FIXTURE_CLAUDE") == "yes" &&
 }
 if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity, 10); return; }
 if (args is ["--android-pair", var launcher, var desktop]) { await AndroidWake.Check(launcher, 5, desktop); return; }
+if (args is ["--android-display"]) { await AndroidWake.Check(null, 0); return; }
+if (args is ["--long-profile", var longProfile]) { PreviousProfile.Create(longProfile, longThread: true); return; }
 if (args is ["--previous-profile", var profile]) { PreviousProfile.Create(profile); return; }
 if (args is ["--restore-location", var preferences]) { PreviousProfile.RestoreLocation(preferences); return; }
 if (args is ["--mode", "rpc", ..]) { await PiRpc.RunAsync(); return; }

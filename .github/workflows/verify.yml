@@ -61,6 +61,12 @@ jobs:
             weston bubblewrap xdg-dbus-proxy dbus-daemon libvulkan1 mesa-vulkan-drivers
       - run: dotnet build Tcode.slnx -c Release -warnaserror
       - run: dotnet test --project tests/Host -c Release --no-build
+      - name: Check usage after an account refresh across ten independent macOS processes
+        if: runner.os == 'macOS'
+        run: |
+          for launch in {1..10}; do
+            dotnet test --project tests/Host -c Release --no-build -- --filter 'FullyQualifiedName~SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut'
+          done
       - run: dotnet test --project tests/Traverse -c Release --no-build
       - if: runner.os != 'Linux'
         run: dotnet test --project tests/UI -c Release --no-build
@@ -216,7 +222,7 @@ jobs:
           dotnet build src/Tcode -c Debug
           export TCODE_DATA_DIR="$RUNNER_TEMP/android-host"
           echo "TCODE_DATA_DIR=$TCODE_DATA_DIR" >> "$GITHUB_ENV"
-          dotnet run --project tests/Harness -- --previous-profile "$TCODE_DATA_DIR"
+          dotnet run --project tests/Harness -- --long-profile "$TCODE_DATA_DIR"
           dotnet src/Tcode/bin/Debug/net11.0/Tcode.dll serve --no-web --no-advertise --traverse off --name "Studio" >"$RUNNER_TEMP/android-host.log" 2>&1 </dev/null &
           echo "$!" > "$RUNNER_TEMP/android-host.pid"
           for attempt in {1..60}; do
@@ -268,6 +274,12 @@ jobs:
             dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-wake "$(cat artifacts/activity.txt)"
             sleep 2
             adb exec-out screencap -p > artifacts/android-foreground.png
+            dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --android-display
+            sleep 3
+            adb exec-out screencap -p > artifacts/android-long.png
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+            adb exec-out screencap -p > artifacts/android-returned.png
             adb shell input keyevent KEYCODE_BACK
             sleep 2
             adb exec-out run-as com.tryanks.tcode cat files/connection.log | grep -q ^back

@@ -87,6 +87,14 @@ public sealed partial class Workspace
         private Size? available;
         private float? previousMaximum;
         private long? loadingBefore;
+        private bool returningFromCapture;
+
+        internal void RestoreReadingPosition()
+        {
+            returningFromCapture = true;
+            InvalidateLayout();
+        }
+
         internal bool CanReveal(string id) => session == id && available.HasValue;
 
         internal BottomAlignedHistory(Workspace owner, ListNode<ConversationPresentation.Row, string> content, Node jump)
@@ -106,7 +114,8 @@ public sealed partial class Workspace
 
         protected override void OnUnmount()
         {
-            if (available.HasValue && view.SessionId == session && loadingBefore == null)
+            if (!view.capturingHistory.Value && !returningFromCapture && available.HasValue &&
+                view.SessionId == session && loadingBefore == null)
                 view.SaveHistory(list, session, view.HistoryFrom);
             base.OnUnmount();
         }
@@ -115,7 +124,8 @@ public sealed partial class Workspace
         {
             var size = new Size(constraints.MaxWidth, constraints.MaxHeight);
             bool resized = available != null && available.Value != size;
-            bool first = available == null && list.Count > 0;
+            bool first = (available == null || returningFromCapture) && list.Count > 0;
+            returningFromCapture = false;
             bool wasAtEnd = previousMaximum is { } maximum && list.ScrollOffset.Y >= maximum - 1;
             bool restoring = first || loadingBefore != null;
             var previous = restoring && view.messageHit == null
@@ -156,7 +166,7 @@ public sealed partial class Workspace
                     list.ScrollTo(0, previous.Offset);
                     children[0].Measure(full);
                 }
-                else if (view.messageHit == null && !AtTranscriptEnd(list) &&
+                else if (!view.capturingHistory.Value && view.messageHit == null && !AtTranscriptEnd(list) &&
                     ((resized || contentChanged) && wasAtEnd || first))
                 {
                     list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);

@@ -8,6 +8,8 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private const float ChatHeaderHeight = 52;
+
     private sealed class ChatHeader(Workspace chat, Workspace owner, Pane slot, Func<bool, List<MenuEntry>> paneMenus) : Component
     {
         private readonly Signal<float> measuredWidth = new(0);
@@ -61,8 +63,8 @@ public sealed partial class Workspace
                 if (!Design.Compact) return Desktop();
                 var (title, _, project) = Heading();
                 return Compact(title, project);
-            }).Height(52).AlignSelf(Align.Stretch);
-            return Column(header, menuAnchor).Height(52).AlignSelf(Align.Stretch);
+            }).Height(ChatHeaderHeight).AlignSelf(Align.Stretch);
+            return Column(header, menuAnchor).Height(ChatHeaderHeight).AlignSelf(Align.Stretch);
         }
 
         private readonly record struct ToolsAvailable(bool Terminal, bool Agents, bool Preview, bool PullRequests, bool Spread);
@@ -115,7 +117,7 @@ public sealed partial class Workspace
             return Column(Row(back, heading,
                     Row(Design.IconButton("search", chat.L("palette.actions"), owner.OpenPalette, 16, 44), tools)
                         .Width(SideWidth).Gap(4).Justify(Justify.End)).Padding(8, 0).AlignItems(Align.Center).Grow(),
-                Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch).Height(52);
+                Spacer().Height(1).Background(Design.Border)).AlignItems(Align.Stretch).Height(ChatHeaderHeight);
         }
 
         private IEnumerable<(string Mode, string Icon, string Key)> Tools()
@@ -184,7 +186,7 @@ public sealed partial class Workspace
             float width = measuredWidth.Value - caption - inset;
             bool overflow = width > 0 && width < 490;
             bool labels = width >= 730;
-            var bar = Row().Height(52).Padding(Math.Max(8, inset), 0, caption > 0 ? 0 : 8, 0).Gap(4)
+            var bar = Row().Height(ChatHeaderHeight).Padding(Math.Max(8, inset), 0, caption > 0 ? 0 : 8, 0).Gap(4)
                 .AlignItems(Align.Center);
             bar.Add(Design.IconButton(owner.SidebarHidden ? "panel-left-open" : "panel-left",
                 chat.L(owner.SidebarHidden ? "sidebar.expand" : "sidebar.collapse"), owner.ToggleSidebar, 14, 24));

@@ -297,6 +297,7 @@ public sealed partial class Workspace
                 .Background(Fuju.Color.Transparent).Border(0, Fuju.Color.Transparent).Padding(10, 4).FontSize(14)
                 .Hover(style => style.Background(Fuju.Color.Transparent)).Focused(style => style.Background(Fuju.Color.Transparent))
                 .OnKeyDown(e => { if (e.Key == Key.Enter && input?.IsComposing != true && Answered(i)) { e.Handled = true; Advance(i); } });
+            Design.PreserveEditor(input, answer);
             body.Add(Row(input, Dynamic(() => Design.IconButton("arrow-up",
                     L(Flag(question, "optional") && !answer.HasValue ? "userinput.skip" : "userinput.submit_custom"),
                     () => Advance(i), 12, Design.Compact ? 44 : 24).Enabled(() => Answered(i)).AlignSelf(Align.End))).MinHeight(38).AlignItems(Align.Center)

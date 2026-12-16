@@ -19,6 +19,7 @@ public sealed class MainActivity : FujuActivity
 {
     private Func<bool>? back;
     private BackCallback? callback;
+    private Action? unbindCapture;
 
     [DllImport("iroh_ffi", EntryPoint = "Java_computer_iroh_IrohAndroid_installAndroidContext")]
     private static extern void InstallAndroidContext(nint environment, nint type, nint application);
@@ -33,11 +34,14 @@ public sealed class MainActivity : FujuActivity
         return new MainApp();
     }
 
-    internal static void BindBack(AppWindow window, Func<bool> navigate, CancellationToken unmounted)
+    internal static void BindWindow(AppWindow window, Func<bool> navigate,
+        Func<Workspace.TranscriptRegion?> transcript, CancellationToken unmounted)
     {
         var surface = Java.Lang.Object.GetObject<View>(window.NativeHandle, JniHandleOwnership.DoNotTransfer);
         if (surface?.Context is not MainActivity activity) return;
         activity.back = navigate;
+        if (OperatingSystem.IsAndroidVersionAtLeast(31) && surface is SurfaceView image)
+            activity.unbindCapture = new ScrollCapture(image, transcript).Attach();
         if (OperatingSystem.IsAndroidVersionAtLeast(33) && activity.OnBackInvokedDispatcher is { } dispatcher)
         {
             activity.callback = new BackCallback(activity);
@@ -49,6 +53,8 @@ public sealed class MainActivity : FujuActivity
     private void Unbind()
     {
         back = null;
+        unbindCapture?.Invoke();
+        unbindCapture = null;
         if (OperatingSystem.IsAndroidVersionAtLeast(33) && callback is { } current)
         {
             callback = null;

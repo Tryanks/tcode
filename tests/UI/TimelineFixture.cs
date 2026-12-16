@@ -53,6 +53,18 @@ internal sealed class TimelineFixture : IDisposable
         catch { Dispose(); throw; }
     }
 
+    internal static TimelineFixture TrainBooking() => new((root, settings) =>
+    {
+        settings["providers"] = new JsonObject
+        {
+            ["codex"] = new JsonObject
+            {
+                ["binary_path"] = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : "")),
+                ["home_path"] = Directory.CreateDirectory(Path.Combine(root, "home")).FullName
+            }
+        };
+    }, ("train", ["""{"type":"item_completed","id":"plan","content":{"kind":"assistant_message","text":"Plan a trip"}}"""]));
+
     internal void ClickText(string text)
     {
         App.RunUntil(() => App.FindAll<TextNode>().Any(t => t.Content == text));

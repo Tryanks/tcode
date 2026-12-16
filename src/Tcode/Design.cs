@@ -14,8 +14,60 @@ internal static partial class Design
     internal const float SidebarWidth = 255;
     private const int CaptionButtonWidth = 46;
     internal static int CaptionWidth => OperatingSystem.IsWindows() ? 3 * CaptionButtonWidth : 0;
-    internal static bool Compact => DesignWindow.MobileLayout && CompactFor(AppWindow.Current);
+    private static readonly WindowExtensionSlot<DeviceLayout> DeviceLayoutSlot = new();
+    private static DeviceLayout? Layout => DesignWindow.MobileLayout
+        ? WindowHost.Current?.GetOrCreateExtension(DeviceLayoutSlot, static host => new DeviceLayout(host)) : null;
+    internal static bool Compact => DesignWindow.MobileLayout && (Layout?.Compact.Value ?? CompactFor(AppWindow.Current));
+    internal static void PreserveEditor(TextEditorNode editor, object draft) => Layout?.Bind(editor, draft);
     internal static bool CompactFor(AppWindow window) => DesignWindow.MobileLayout && window.Size.Width < 900;
+
+    private sealed class DeviceLayout : WindowExtension
+    {
+        private readonly AppWindow window;
+        internal readonly Signal<bool> Compact = new(false);
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextEditorNode, object> drafts = new();
+        private object? restore;
+        private (int Anchor, int Caret) selection;
+        private TextEditorNode? replacement;
+        private TextEditorNode? editor;
+        private (Size Size, Insets Keyboard, Insets Safe) viewport;
+
+        internal DeviceLayout(WindowHost host)
+        {
+            window = host.AppWindow;
+            host.RootScope.Run(() => Effect.Start(() =>
+            {
+                bool compact = CompactFor(window);
+                if (compact == Reactive.Untracked(() => Compact.Value)) return;
+                if (Reactive.Untracked(() => window.FocusedNode) is TextEditorNode focused &&
+                    drafts.TryGetValue(focused, out restore)) selection = focused.Selection;
+                Compact.Value = compact;
+            }));
+        }
+
+        internal void Bind(TextEditorNode field, object draft)
+        {
+            drafts.Add(field, draft);
+            if (ReferenceEquals(restore, draft)) replacement = field;
+        }
+
+        public override void OnAfterLayout()
+        {
+            if (replacement is { IsMounted: true, IsVisible: true } field && window.FocusedNode == null)
+            {
+                field.Focus();
+                field.Select(selection.Anchor, selection.Caret);
+            }
+            replacement = null;
+            restore = null;
+            var focused = window.FocusedNode as TextEditorNode;
+            var layout = (window.Size, window.KeyboardInsets, window.SafeAreaInsets);
+            if (editor == focused && viewport == layout) return;
+            editor = focused;
+            viewport = layout;
+            if (editor != null && viewport.Keyboard.Bottom > 0) Scroller.BringIntoView(editor);
+        }
+    }
 
     internal static float TrafficInset => OperatingSystem.IsMacOS() && AppWindow.Current.State != WindowState.FullScreen ? 80 : 0;
 

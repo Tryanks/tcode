@@ -60,7 +60,9 @@ public sealed partial class Workspace
         arrow.Draggable(e =>
         {
             bool above = e.Position.Y < -8;
-            armed.Value = above && e.Phase is not (DragPhase.Ended or DragPhase.Cancelled);
+            bool dragging = e.Phase is DragPhase.Started or DragPhase.Moved;
+            if (dragging && armed.Value != above && enabled()) GestureFeedback.Threshold(arrow, above);
+            armed.Value = dragging && above;
             if (e.Phase == DragPhase.Ended && e.Position.Y <= side && enabled()) submit(above);
         }, threshold: 3);
         return Column(arrow, Text(() => armed.Value ? steerLabel : queueLabel).FontSize(11)

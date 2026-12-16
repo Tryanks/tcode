@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Xml.Linq;
 
 internal static class AndroidWake
 {
     private const string Package = "com.tryanks.tcode";
 
-    internal static async Task Check(string activity, int rounds, string? desktop = null)
+    private delegate Task<string> AdbCommand(params string[] args);
+
+    internal static async Task Check(string? activity, int rounds, string? desktop = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var token = timeout.Token;
@@ -56,6 +59,11 @@ internal static class AndroidWake
             throw new TimeoutException($"Waiting for {stage}. Received {string.Join(", ", lines)}.");
         }
 
+        if (activity == null)
+        {
+            await CheckDisplay(Adb, WaitFor, token);
+            return;
+        }
         if (desktop != null)
         {
             var lan = NetworkInterface.GetAllNetworkInterfaces()
@@ -117,6 +125,62 @@ internal static class AndroidWake
             if (events.Count(e => e == "transport-closed") != 1 ||
                 Array.IndexOf(events, "transport-closed") > Array.IndexOf(events, "connecting"))
                 throw new IOException("The previous endpoint must close before dialing its replacement.");
+        }
+    }
+
+    private static async Task CheckDisplay(AdbCommand adb, Func<string, int, Task<string[]>> wait, CancellationToken token)
+    {
+        await adb("shell", "run-as", Package, "truncate", "-s", "0", "files/connection.log");
+        try
+        {
+            await adb("shell", "cmd", "thermalservice", "override-status", "3");
+            await wait("reduced-motion", 15);
+        }
+        finally { await adb("shell", "cmd", "thermalservice", "reset"); }
+        await wait("system-motion", 15);
+        const string duration = "accessibility_interactive_ui_timeout_ms";
+        var original = await adb("shell", "settings", "get", "secure", duration);
+        try
+        {
+            await adb("shell", "settings", "put", "secure", duration, "30000");
+            await adb("shell", "input", "keyevent", "KEYCODE_SYSRQ");
+            await wait("capture-search", 15);
+            var timer = Stopwatch.StartNew();
+            while (true)
+            {
+                var result = await adb("exec-out", "uiautomator", "dump", "/dev/tty");
+                int start = result.IndexOf("<hierarchy", StringComparison.Ordinal);
+                int end = result.IndexOf("</hierarchy>", StringComparison.Ordinal);
+                if (start >= 0 && end > start)
+                {
+                    var root = XElement.Parse(result[start..(end + "</hierarchy>".Length)]);
+                    var controls = root.Descendants("node").Where(node => (string?)node.Attribute("package") == "com.android.systemui");
+                    var action = controls.FirstOrDefault(node => (string?)node.Attribute("resource-id") == "com.android.systemui:id/screenshot_scroll_chip" ||
+                        (string?)node.Attribute("text") == "Capture more" || (string?)node.Attribute("content-desc") == "Capture more");
+                    if (action?.Attribute("bounds")?.Value.Split(['[', ']', ','], StringSplitOptions.RemoveEmptyEntries)
+                        is [var left, var top, var right, var bottom])
+                    {
+                        int x = (int.Parse(left) + int.Parse(right)) / 2;
+                        int y = (int.Parse(top) + int.Parse(bottom)) / 2;
+                        await adb("shell", "input", "tap", x.ToString(), y.ToString());
+                        break;
+                    }
+                    if (timer.Elapsed.TotalSeconds > 15)
+                        throw new IOException("Missing Android capture action. System controls " +
+                            string.Join(", ", controls.Select(node => (string?)node.Attribute("resource-id"))));
+                }
+                if (timer.Elapsed.TotalSeconds > 15) throw new TimeoutException("Waiting for the Android screenshot controls.");
+                await Task.Delay(250, token);
+            }
+            var events = await wait("capture-end", 30);
+            int tiles = events.Count(stage => stage == "capture-tile");
+            Console.WriteLine($"Android long screenshot delivered {tiles} tiles.");
+            if (tiles < 2) throw new IOException("Expected more than one tile from the long conversation.");
+        }
+        finally
+        {
+            if (original == "null") await adb("shell", "settings", "delete", "secure", duration);
+            else await adb("shell", "settings", "put", "secure", duration, original);
         }
     }
 }

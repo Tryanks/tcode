@@ -64,6 +64,7 @@ public sealed partial class Workspace
 
     private void DragThread(Node node, string id) => node.DragSource(() =>
     {
+        GestureFeedback.Threshold(node);
         var drag = new ThreadDrag(this, id, threadAccessRevision);
         return new DragContent { AllowedEffects = DragEffects.Move }.Add(ArrangeFormat, () => drag);
     });
@@ -145,6 +146,12 @@ public sealed partial class Workspace
         }
         Node Target(Node node, ArrangeSection section, ListedThread? at = null) =>
             node.DropTarget(DragEffects.Move, ArrangeFormat).DragOver(style => style.Background(Design.Hover))
+                .OnDragEnter(e =>
+                {
+                    if (e.Data.GetLocal(ArrangeFormat) is ThreadDrag drag && drag.Access == drag.Host.threadAccessRevision &&
+                        (at == null || at.Value.Host != drag.Host || at.Value.Id != drag.Session))
+                        GestureFeedback.Selection(node);
+                })
                 .OnDrop(e =>
                 {
                     if (Page == "arrange" && e.Data.GetLocal(ArrangeFormat) is ThreadDrag drag)

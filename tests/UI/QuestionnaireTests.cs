@@ -38,17 +38,7 @@ public sealed class QuestionnaireTests
     [TestMethod]
     public void RejectedAnswerLeavesTheSameFormEditableAndRetainsEarlierChoices()
     {
-        using var fixture = new TimelineFixture((root, settings) =>
-        {
-            settings["providers"] = new JsonObject
-            {
-                ["codex"] = new JsonObject
-                {
-                    ["binary_path"] = Path.Combine(AppContext.BaseDirectory, "Tcode.HarnessFixture" + (OperatingSystem.IsWindows() ? ".exe" : "")),
-                    ["home_path"] = Directory.CreateDirectory(Path.Combine(root, "home")).FullName
-                }
-            };
-        }, ("train", ["""{"type":"item_completed","id":"plan","content":{"kind":"assistant_message","text":"Plan a trip"}}"""]));
+        using var fixture = TimelineFixture.TrainBooking();
         var app = fixture.App;
         bool Shows(string label) => app.FindAll<TextNode>().Any(t => t.Content == label);
         void Send(string text)

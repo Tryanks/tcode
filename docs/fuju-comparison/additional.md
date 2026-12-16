@@ -4,6 +4,21 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Answering an agent during rotation
+
+A local ACP process asked for a platform number. I selected the answer on the tablet and kept it in focus through both width changes. The phone uses the same field throughout. These are Fuju captures on Linux with safe area and keyboard insets supplied by the test window. The area reserved for the system keyboard has no keyboard artwork. The agent received the number 5 after the turn back to portrait.
+
+| Light | Dark |
+| --- | --- |
+| [![Phone before rotation, light](additional/RailRotate-portrait-light.png)](additional/RailRotate-portrait-light.png) | [![Phone before rotation, dark](additional/RailRotate-portrait-dark.png)](additional/RailRotate-portrait-dark.png) |
+| [![Phone in landscape, light](additional/RailRotate-landscape-light.png)](additional/RailRotate-landscape-light.png) | [![Phone in landscape, dark](additional/RailRotate-landscape-dark.png)](additional/RailRotate-landscape-dark.png) |
+| [![Phone with 162 pixels above the keyboard, light](additional/RailRotate-short-light.png)](additional/RailRotate-short-light.png) | [![Phone with 162 pixels above the keyboard, dark](additional/RailRotate-short-dark.png)](additional/RailRotate-short-dark.png) |
+| [![Phone after rotating back, light](additional/RailRotate-returned-light.png)](additional/RailRotate-returned-light.png) | [![Phone after rotating back, dark](additional/RailRotate-returned-dark.png)](additional/RailRotate-returned-dark.png) |
+| [![Tablet before rotation, light](additional/RailRotatePad-portrait-light.png)](additional/RailRotatePad-portrait-light.png) | [![Tablet before rotation, dark](additional/RailRotatePad-portrait-dark.png)](additional/RailRotatePad-portrait-dark.png) |
+| [![Tablet with the sidebar visible, light](additional/RailRotatePad-landscape-light.png)](additional/RailRotatePad-landscape-light.png) | [![Tablet with the sidebar visible, dark](additional/RailRotatePad-landscape-dark.png)](additional/RailRotatePad-landscape-dark.png) |
+| [![Tablet after resizing the wide window, light](additional/RailRotatePad-short-light.png)](additional/RailRotatePad-short-light.png) | [![Tablet after resizing the wide window, dark](additional/RailRotatePad-short-dark.png)](additional/RailRotatePad-short-dark.png) |
+| [![Tablet after rotating back, light](additional/RailRotatePad-returned-light.png)](additional/RailRotatePad-returned-light.png) | [![Tablet after rotating back, dark](additional/RailRotatePad-returned-dark.png)](additional/RailRotatePad-returned-dark.png) |
+
 ## Cross-host notices, window state and touch selection
 
 With Studio and Laptop paired, retries and cancellations go to the originating host. The native Linux window loads a local page in WebKit, reopens maximized and restores its last size. A controlled Codex turn and a Claude Code task exercise both exit warnings. The last pair shows a word selection extended across a reply from a local model.

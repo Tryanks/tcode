@@ -196,12 +196,12 @@ public sealed partial class Workspace
                     "relay_undone" or "rewind_completed" or "rewind_undone" or "steer_accepted" or "steer_requested")
                     ConversationControlsRevision++;
                 if (messageHit is { } hit && hit.Session == SessionId) { window.Post(RevealMessageHit); break; }
-                if (messageList is { IsMounted: true, Count: > 0 } list && AtTranscriptEnd(list))
+                if (!capturingHistory.Value && messageList is { IsMounted: true, Count: > 0 } list && AtTranscriptEnd(list))
                 {
                     string thread = SessionId;
                     window.Post(() =>
                     {
-                        if (list.IsMounted && thread == SessionId && list.Count > 0)
+                        if (!capturingHistory.Value && list.IsMounted && thread == SessionId && list.Count > 0)
                             list.ScrollToIndex(list.Count - 1, ScrollAlignment.End);
                     });
                 }
@@ -263,6 +263,7 @@ public sealed partial class Workspace
     private Node Conversation(Signal<bool>? inlineTools = null)
     {
         if (SessionId.Length == 0) return Dynamic(EmptyConversation);
+        const float gap = 6, bottom = 8;
         var content = Column(
             Show(EmptyDesktopDraft, () => Stack().Grow()),
             Show(EmptyDesktopDraft, DraftGreeting),
@@ -270,7 +271,9 @@ public sealed partial class Workspace
                 () => Dynamic(() => loadingHistory.Value ? ProgressRing().Width(20).Height(20).AlignSelf(Align.Center)
                     : ChatAction("chevron-up", L("chat.load_earlier"), () => _ = LoadEarlier())
                         .AlignSelf(Align.Center).TestId("load-earlier"))),
-            ConversationHistory().Visible(() => !EmptyDesktopDraft()),
+            ConversationHistory().Visible(() => !EmptyDesktopDraft())
+        ).Gap(gap).AlignItems(Align.Stretch);
+        var controls = Column(
             Show(() => { _ = ConversationControlsRevision; return SessionStatus?["running_turn"] != null; },
                 () => new WorkingIndicator(this)),
             Show(() =>
@@ -278,7 +281,7 @@ public sealed partial class Workspace
                 _ = ConversationControlsRevision; _ = SessionId;
                 return Elements(SessionStatus?["pending_approvals"]).Any() || SessionStatus?["pending_user_input"] != null ||
                     Elements(SessionStatus?["child_requests"]).Any();
-            }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return PendingDecisions(); })).MaxHeight(Math.Clamp(window.Size.Height * .42f, 140, 360))),
+            }, () => ScrollView(Dynamic(() => { _ = ConversationControlsRevision; return PendingDecisions(); })).MaxHeight(() => Math.Clamp(window.Size.Height * .42f, 140, 360))),
             Show(() =>
             {
                 _ = ConversationControlsRevision; _ = SessionId;
@@ -289,12 +292,18 @@ public sealed partial class Workspace
             Dynamic(SideQuestionPanel),
             Dynamic(() => inlineTools?.Value == true ? ToolActivityShortcuts() : null),
             Dynamic(() => SessionId.Length == 0 ? Text(L("composer.no_session")) :
-                MessageComposer(HostId, SessionId, CurrentMessageDraft())),
-            Show(() => { _ = ConversationControlsRevision; return !Design.Compact && Field(SessionStatus, "git_branch").Length > 0; },
-                () => Dynamic(() => { _ = ConversationControlsRevision; return CheckoutFooter(); })),
-            Show(EmptyDesktopDraft, RecentDraftThreads),
-            Show(EmptyDesktopDraft, () => Stack().Grow())
-        ).Gap(6).Padding(() => new Insets(0, 0, 0, EmptyDesktopDraft() ? 48 : 8)).AlignItems(Align.Stretch);
+                MessageComposer(HostId, SessionId, CurrentMessageDraft()))
+        ).Gap(6).AlignItems(Align.Stretch);
+        if (Design.Compact)
+            content.Add(ScrollView(controls).MaxHeight(() => Math.Max(44, window.Size.Height -
+                Math.Max(window.SafeAreaInsets.Top, window.KeyboardInsets.Top) -
+                Math.Max(window.SafeAreaInsets.Bottom, window.KeyboardInsets.Bottom) - ChatHeaderHeight - gap - bottom)));
+        else content.Add(controls);
+        content.Add(Show(() => { _ = ConversationControlsRevision; return !Design.Compact && Field(SessionStatus, "git_branch").Length > 0; },
+            () => Dynamic(() => { _ = ConversationControlsRevision; return CheckoutFooter(); })));
+        content.Add(Show(EmptyDesktopDraft, RecentDraftThreads));
+        content.Add(Show(EmptyDesktopDraft, () => Stack().Grow()));
+        content.Padding(() => new Insets(0, 0, 0, EmptyDesktopDraft() ? 48 : bottom));
         var column = new ReadingColumn(content, resize: narrow => window.Post(() => narrowComposer.Value = narrow));
         if (OperatingSystem.IsBrowser()) column.Clip();
         AttachmentDropTarget(column);
@@ -386,7 +395,7 @@ public sealed partial class Workspace
             row => RenderConversationEntry(row.Entry, row.Response)).Gap(16).Grow().TestId("conversation-timeline");
         list.OnPointerReleased(e => KeepSelectionFocus(e, list));
         messageList = list;
-        var jump = Show(() => list.ViewportSize.Height > 0 &&
+        var jump = Show(() => !capturingHistory.Value && list.ViewportSize.Height > 0 &&
                 list.MaxScrollOffset.Y - list.ScrollOffset.Y > list.ViewportSize.Height,
             () => ChatAction("chevron-down", L("chat.scroll_end"), () => list.ScrollToIndex(list.Count - 1, ScrollAlignment.End), height: 24)
                 .Padding(12, 0).Background(Design.Secondary).Border(1, Design.Border).CornerRadius(10).TestId("scroll-to-end"));
@@ -478,6 +487,7 @@ public sealed partial class Workspace
             if (!focused && ThreadMeta(id) is { } meta)
                 draft.Synchronize((string?)meta["draft_text"], editor.IsComposing);
         });
+        Design.PreserveEditor(editor, draft);
         completions.Editor = editor;
         draft.Editor = editor;
         if (focusRequestedFor != (host, id) && !Design.Compact)

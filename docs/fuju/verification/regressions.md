@@ -4,6 +4,10 @@
 
 These cases explain changes to the checks and the behavior that exposed them. A fresh process is an independent launch. The cold runs below tested a specific change after the failure was investigated.
 
+## Cached usage after a second successful read
+
+On [macOS ARM64](https://github.com/jiayuqi7813/tcode/actions/runs/49675250092/job/153011531195), `ProfileCheckTests.SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut` compared an offline snapshot against the time of the login probe. The driver had successfully refreshed all accounts again before taking the fixture offline. Those two reads crossed a second boundary (1797378098 to 1797378099). Both supplied the same percentage. The driver now changes the second reading from 27% to 48%, waits for all probes to finish, verifies 48% and checks the failed refresh against that second sample's windows and timestamp. The production cache did not change. Ten independent Linux processes passed.
+
 ## Account and model changes
 
 On Linux I removed the intermittent `HarnessPagesTests.LeavingAnEndpointFieldKeepsThePickerAndStoredCredentialInSync` (timeout waiting for an empty list). `HarnessOverviewOpensAndReturnsFromAccountSettingsAndTheSignInForm` covers navigation, `LegacyAcpRowsAndAccountSecretsStayScopedAcrossChanges` covers secret scope and `EndpointEditsMergeOnTheHostAndChangeTheModelAndPickerTogether` checks the new host operation. No dedicated test of the full cancel/delete sequence remains. A separate run held the outbox while editing URL, model twice and clearing the model. The former client overwrote the address and left two models. The updated host saved the new URL and an empty list in order. In the mounted UI I replaced, cancelled removal, removed and re-added a synthetic API key, then added and removed a different sensitive variable.
