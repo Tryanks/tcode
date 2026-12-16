@@ -73,6 +73,16 @@ internal static partial class Design
 
     private static readonly System.Reflection.Assembly Assets = typeof(Design).Assembly;
     private static readonly HashSet<string> Resources = new(Assets.GetManifestResourceNames(), StringComparer.Ordinal);
+
+    static Design()
+    {
+        using var font = Assets.GetManifestResourceStream("Tcode.Fonts.DMSans")!;
+        var data = new byte[font.Length];
+        font.ReadExactly(data);
+        SvgFontFamilies.SansSerif ??= "DM Sans";
+        SvgFontFamilies.AddFontData(data);
+    }
+
     private static readonly Dictionary<string, ColorToken> Colors = LoadPalette();
 
     private static Dictionary<string, ColorToken> LoadPalette()
