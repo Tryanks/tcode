@@ -8,6 +8,8 @@ public sealed partial class Workspace
     internal abstract class LinuxWebKit : IPreviewScript
     {
         protected abstract nint View { get; }
+        [DllImport(WebKit)] private static extern int webkit_web_view_is_loading(nint view);
+        public bool Loading => webkit_web_view_is_loading(View) != 0;
         public string? Failure { get; protected set; }
         private const string WebKit = "Tcode.LinuxWebKit";
         private const string ScriptEngine = "Tcode.LinuxJavaScriptCore";

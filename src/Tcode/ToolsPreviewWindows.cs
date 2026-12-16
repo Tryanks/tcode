@@ -18,6 +18,7 @@ public sealed partial class Workspace
         private IComObject<ICoreWebView2>? webview;
         private CoreWebView2Events? events;
         private ulong navigation;
+        public bool Loading { get; private set; }
         public string? Failure { get; private set; }
         private bool closed, visible;
         private string? destination;
@@ -78,11 +79,14 @@ public sealed partial class Workspace
             events.NavigationStarting += (_, e) =>
             {
                 navigation = e.NavigationId;
+                Loading = true;
                 Failure = null;
             };
             events.NavigationCompleted += (_, e) =>
             {
-                if (e.NavigationId == navigation && !e.IsSuccess &&
+                if (e.NavigationId != navigation) return;
+                Loading = false;
+                if (!e.IsSuccess &&
                     e.WebErrorStatus != COREWEBVIEW2_WEB_ERROR_STATUS.COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
                     Failure = e.WebErrorStatus.ToString();
             };

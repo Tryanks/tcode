@@ -142,6 +142,9 @@ public sealed partial class Workspace
         public void Stop() => webkit_web_view_stop_loading(webview);
         public void Dispose()
         {
+#if TCODE_DESKTOP
+            DisconnectInput();
+#endif
             StopObserving();
             gtk_widget_destroy(gtkWindow);
             XFlush(display);
@@ -214,6 +217,7 @@ public sealed partial class Workspace
         public void Back() => Send(view, "goBack");
         public void Forward() => Send(view, "goForward");
         public void Reload() => Send(view, "reload");
+        public bool Loading => Send(view, "isLoading") != 0;
         public void Stop() => Send(view, "stopLoading");
         public void Dispose()
         {

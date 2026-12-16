@@ -7,6 +7,37 @@ namespace Tcode.Tests;
 [TestClass, DoNotParallelize]
 public sealed class CompactNavigationTests
 {
+#if TCODE_VISUAL_PHONE
+    [TestMethod]
+    public void PreviewControlsStayReachableAfterRotationAndReturnToTheThread()
+    {
+        using var fixture = TimelineFixture.TrainBooking();
+        var app = fixture.App;
+        app.Window.Resize(new Size(390, 844), 1);
+        app.RunUntilIdle();
+        fixture.Shell.OpenTool("preview");
+        app.RunUntilIdle();
+        foreach (var (width, height, inset) in new[] { (390, 844, 0), (844, 390, 45), (320, 640, 0) })
+        {
+            app.Window.Resize(new Size(width, height), 1);
+            app.Window.SetSafeAreaInsets(new Edges(inset, 0, inset, 21));
+            app.RunUntilIdle();
+            float right = inset;
+            foreach (var name in new[] { "Back", "Forward", "Stop loading", "Dev servers on the machine",
+                         "Copy URL", "Open in system browser", "Close preview" })
+            {
+                var bounds = app.FindByLabel(name).BoundsInWindow;
+                Assert.IsTrue(bounds.X >= right - 1 && bounds.Width >= 40 && bounds.Height >= 44 && bounds.Right <= width - inset,
+                    $"{width}: {name} {bounds} follows {right}");
+                right = bounds.Right;
+            }
+        }
+        app.Click(app.FindByLabel("Close preview"));
+        app.RunUntilIdle();
+        Assert.IsTrue(app.FindByTestId("message-input").IsMounted);
+    }
+#endif
+
     [TestMethod]
     public void TheBackControlAndLongTranslatedTitlesNeverShareSpace()
     {

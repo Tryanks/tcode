@@ -15,7 +15,6 @@ public sealed partial class Workspace
     private JsonNode? gitStatus;
     private JsonNode? previewSession;
     private JsonArray? devServers;
-    private readonly List<string> subscribedToolTopics = [];
     private bool ToolAllowed(string permission) => Scope?["type"]?.ToString() != "space"
         || (bool?)Scope?["content"]?["policy"]?[permission] == true;
 
@@ -51,13 +50,8 @@ public sealed partial class Workspace
             return;
         DisconnectTools();
         subscribedThread = thread;
-        if (ToolAllowed("preview"))
-        {
-            if (ToolString(Scope, "type") != "space") subscribedToolTopics.Add("preview_session");
-            subscribedToolTopics.Add("dev_servers");
-        }
-        foreach (var topic in subscribedToolTopics)
-            Subscribe(topic, ToolSession(thread));
+        if (ToolAllowed("preview") && ToolString(Scope, "type") != "space")
+            Subscribe("preview_session", ToolSession(thread));
         UpdateTerminalSubscriptions(SessionStatus);
     }
 
@@ -69,10 +63,7 @@ public sealed partial class Workspace
         terminalPanes = "";
         viewedTerminal = null;
         terminalLayout = "";
-        if (subscribedThread.Length > 0)
-            foreach (var topic in subscribedToolTopics)
-                Unsubscribe(topic, ToolSession(subscribedThread));
-        subscribedToolTopics.Clear();
+        if (subscribedThread.Length > 0) Unsubscribe("preview_session", ToolSession(subscribedThread));
         subscribedThread = "";
     }
 
@@ -80,6 +71,7 @@ public sealed partial class Workspace
     {
         DisconnectTools();
         gitStatus = null;
+        ShowPreviewServers = false;
         devServers = null;
         ResetPreview();
         ClearGit();
@@ -128,7 +120,7 @@ public sealed partial class Workspace
         ToolRevision++;
     }
 
-    private IPreviewSurface? previewSurface => previewViewport?.Page?.Surface;
+    private PreviewPage? previewPage => previewViewport?.Page;
     private string? previewSlot => previewViewport?.Page?.Slot;
     private void SetPreviewReady(bool ready) => PreviewReady = ready;
     [State] public partial bool PreviewReady { get; set; }
@@ -142,47 +134,58 @@ public sealed partial class Workspace
 
     [State] private partial bool ShowPreviewServers { get; set; }
 
-    private Node BuildPreview()
+    private Node PreviewBar(bool narrow)
     {
-        var field = TextField(() => PreviewAddress, value => PreviewAddress = value).Placeholder(L("preview.url_placeholder"))
-            .AccessibleName(L("preview.title")).Grow();
+        var field = TextField(() => PreviewAddress, value => PreviewAddress = value)
+            .Placeholder(L("preview.url_placeholder")).AccessibleName(L("preview.title")).MinWidth(0).Grow();
         field.OnKeyDown(e =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; _ = OpenPreview(PreviewAddress); }
         });
-        Node Action(string icon, string key, Action run) => Design.IconButton(icon, L(key), run, 16, Design.Compact ? 44 : 24);
-        var bar = Row(Action("arrow-left", "preview.back", () => previewSurface?.Back()).Enabled(() => PreviewReady),
-            Action("arrow-right", "preview.forward", () => previewSurface?.Forward()).Enabled(() => PreviewReady),
-            Action("refresh-cw", "preview.reload", () => previewSurface?.Reload()).Enabled(() => PreviewReady),
-            field,
-            Action("globe", "preview.dev_servers", () => ShowPreviewServers = !ShowPreviewServers),
-            Action("copy", "preview.copy_url", () =>
-            {
-                if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(PreviewAddress);
-            }),
-            Action("external-link", "preview.open_external", () => _ = OpenExternal(PreviewAddress)),
-            Action(DockExpanded ? "minimize" : "maximize", DockExpanded ? "diff.restore_width" : "diff.expand_width",
-                () => DockExpanded = !DockExpanded), Action("close", "preview.close", () => CloseTool()))
-            .ContextMenu(MenuFlyoutItem(L("preview.stop"), () => previewSurface?.Stop()))
-            .AlignItems(Align.Center).Padding(Design.Compact ? 16 : mountedDock?.CoversChat == true ? Math.Max(8, WindowInset) : 8,
-                0, HasCaption ? 0 : Design.Compact ? 16 : 8, 0).Height(Design.Compact ? 44 : 40).Gap(4);
-        if (HasCaption) bar.Add(Design.Caption(40));
-        return Column(bar, Show(() => ShowPreviewServers, () => Dynamic(() =>
+        Node Action(string icon, string key, Action run)
         {
-            _ = ToolRevision;
-            var rows = Column(Text(L("preview.dev_servers")).FontSize(12).Color(Design.Muted)).Padding(10).Gap(5);
-            if (devServers is not { Count: > 0 }) rows.Add(Text(L("preview.no_dev_servers")).FontSize(13).Color(Design.Muted));
-            foreach (var server in ToolItems(devServers))
-            {
-                string port = ToolString(server, "port");
-                rows.Add(SubtleButton($"{ToolString(server, "process")} · {port}", () =>
-                {
-                    ShowPreviewServers = false;
-                    _ = OpenPreview($"http://localhost:{port}/");
-                }).Enabled(!OperatingSystem.IsBrowser()));
-            }
-            return rows;
-        })),
+            var button = Design.IconButton(icon, L(key), run, 16, Design.Compact ? 44 : 24);
+            // Seven controls share the second row between the safe-area insets.
+            return Design.Compact
+                ? button.Width(() => Math.Min(44, (window.Size.Width - window.SafeAreaInsets.Horizontal - 28) / 7))
+                : button;
+        }
+        var back = Action("arrow-left", "preview.back", () => previewPage?.Control(page => page.Back())).Enabled(() => PreviewReady);
+        var forward = Action("arrow-right", "preview.forward", () => previewPage?.Control(page => page.Forward())).Enabled(() => PreviewReady);
+        var reload = Action("refresh-cw", "preview.reload", () => previewPage?.Control(page => page.Reload())).Enabled(() => PreviewReady);
+        var stop = Action("square", "preview.stop", () => previewPage?.Control(page => page.Stop())).Enabled(() => PreviewReady);
+        var servers = Action("globe", "preview.dev_servers", () => ShowPreviewServers = !ShowPreviewServers);
+        var copy = Action("copy", "preview.copy_url", () =>
+        {
+            if (window.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(PreviewAddress);
+        });
+        var external = Action("external-link", "preview.open_external", () => _ = OpenExternal(PreviewAddress));
+        var close = Action("close", Design.Compact ? "preview.close_compact" : "preview.close", () => CloseTool());
+        Node Expand() => Action(DockExpanded ? "minimize" : "maximize",
+            DockExpanded ? "diff.restore_width" : "diff.expand_width", () => DockExpanded = !DockExpanded);
+        float left = mountedDock?.CoversChat == true ? Math.Max(8, WindowInset) : 8;
+        if (narrow)
+        {
+            var address = Row(field, reload).AlignItems(Align.Center).Height(44).Gap(4)
+                .Padding(left, 0, HasCaption ? 0 : 8, 0);
+            if (!Design.Compact) address.Add(Expand());
+            if (HasCaption) address.Add(Design.Caption(44));
+            var actions = Row(back, forward, stop, Spacer().Grow(), servers, copy, external, close)
+                .AlignItems(Align.Center).Height(Design.Compact ? 44 : 32).Padding(8, 0).Gap(2);
+            return Column(address, actions).AlignItems(Align.Stretch);
+        }
+        var bar = Row(back, forward, reload, stop, field, servers, copy, external, Expand(), close)
+            .ContextMenu(MenuFlyoutItem(L("preview.stop"), () => previewPage?.Control(page => page.Stop())))
+            .AlignItems(Align.Center).Padding(left, 0, HasCaption ? 0 : 8, 0).Height(40).Gap(4);
+        if (HasCaption) bar.Add(Design.Caption(40));
+        return bar;
+    }
+
+    private Node BuildPreview()
+    {
+        var bar = Show(() => Design.Compact || (mountedDock?.SideWidth ?? window.Size.Width) < 430 + (HasCaption ? Design.CaptionWidth : 0),
+            () => PreviewBar(true), () => PreviewBar(false));
+        return Column(bar, Show(() => ShowPreviewServers && Online, () => Dynamic(PreviewServers)),
         Dynamic(() =>
         {
             _ = ToolRevision;
@@ -203,6 +206,37 @@ public sealed partial class Workspace
             return Column(frame).AlignItems(Align.Stretch).Grow().Padding(margin, margin, margin, margin);
         })
             .AlignSelf(Align.Stretch).Grow()).AlignItems(Align.Stretch).Background(Design.Paper).Grow();
+    }
+
+    private Node PreviewServers()
+    {
+        string thread = SessionId;
+        if (thread.Length == 0) return Text(L("preview.no_dev_servers")).Padding(10);
+        Subscribe("dev_servers", ToolSession(thread));
+        Fuju.Scope.CurrentScope!.CancellationToken.Register(() =>
+        {
+            Unsubscribe("dev_servers", ToolSession(thread));
+            devServers = null;
+        });
+        return Dynamic(() =>
+        {
+            _ = ToolRevision;
+            var rows = Column(Text(L("preview.dev_servers")).FontSize(12).Color(Design.Muted))
+                .AlignItems(Align.Stretch).Padding(10).Gap(5);
+            if (devServers is not { Count: > 0 }) rows.Add(Text(L("preview.no_dev_servers")).FontSize(13).Color(Design.Muted));
+            foreach (var server in ToolItems(devServers))
+            {
+                string port = ToolString(server, "port");
+                string name = $"{ToolString(server, "process")} · {port}";
+                if (server["cwd"] is JsonValue path) name += " · " + (path.ToString() is { Length: > 0 } cwd ? cwd : ".");
+                rows.Add(SubtleButton(name, () =>
+                {
+                    ShowPreviewServers = false;
+                    _ = OpenPreview($"http://localhost:{port}/");
+                }));
+            }
+            return ScrollView(rows).MaxHeight(Math.Max(80, Math.Min(280, window.Size.Height / 3)));
+        });
     }
 
     private async Task OpenPreview(string value)

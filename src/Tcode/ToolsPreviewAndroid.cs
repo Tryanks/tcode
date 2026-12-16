@@ -152,7 +152,15 @@ public sealed partial class Workspace
         private sealed class Navigation(AndroidPreview owner) : WebViewClient
         {
             public override void OnPageStarted(Android.Webkit.WebView? view, string? url, Android.Graphics.Bitmap? favicon)
-                => owner.Failure = null;
+            {
+                owner.Failure = null;
+                owner.Loading = true;
+            }
+
+            public override void OnPageFinished(Android.Webkit.WebView? view, string? url)
+            {
+                if (url == view?.Url) owner.Loading = false;
+            }
 
             public override void OnReceivedError(Android.Webkit.WebView? view, IWebResourceRequest? request, WebResourceError? error)
             {
@@ -161,6 +169,7 @@ public sealed partial class Workspace
             }
         }
 
+        public bool Loading { get; private set; }
         public string? Failure { get; private set; }
         public string? Address => view.Url;
         public void Navigate(string url)
@@ -173,7 +182,12 @@ public sealed partial class Workspace
         public void Back() { if (view.CanGoBack()) view.GoBack(); }
         public void Forward() { if (view.CanGoForward()) view.GoForward(); }
         public void Reload() => view.Reload();
-        public void Stop() => view.StopLoading();
+        public void Stop()
+        {
+            queuedUrl = null;
+            view.StopLoading();
+            Loading = false;
+        }
         private sealed class ResultCallback(TaskCompletionSource<string?> reply) : Java.Lang.Object, IValueCallback
         {
             public void OnReceiveValue(Java.Lang.Object? value) => reply.TrySetResult(value?.ToString());

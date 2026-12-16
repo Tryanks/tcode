@@ -105,6 +105,10 @@ public sealed partial class Workspace
                     Surface = TryOpen(host.window.NativeHandle, proxy, Slot, PreviewDocument.Initialize);
                 if (Surface is not IPreviewScript script)
                     throw new InvalidOperationException(host.L(proxy == null ? "preview.unavailable_hint" : "preview.remote_isolation_unavailable"));
+#if TCODE_DESKTOP
+                if (Surface is GtkPreview gtk && host.frames != null)
+                    gtk.ConnectInput(host.frames, host.window.NativeHandle);
+#endif
                 Surface.SetVisible(false);
                 if (address.Length > 0) Navigate(address);
                 viewport?.ShowSurface(Surface, "");
@@ -134,7 +138,6 @@ public sealed partial class Workspace
             Rect lastBounds = default;
             float lastScale = 0;
             bool wasVisible = false;
-            string? lastUrl = null;
             long nextInputCheck = Environment.TickCount64;
             Task? inputCheck = null;
             while (await timer.WaitForNextTickAsync(Closed) && !closed.IsCancellationRequested)
@@ -163,10 +166,9 @@ public sealed partial class Workspace
                     inputCheck = PollUserInput(script);
                 }
                 var url = surface.Address;
-                if (!string.IsNullOrWhiteSpace(url) && url != lastUrl && url != "about:blank" &&
+                if (!string.IsNullOrWhiteSpace(url) && url != address && url != "about:blank" &&
                     (previewNavigation is not { } pending || PreviewCommitted(url, pending)))
                 {
-                    lastUrl = url;
                     ShowAddress(url);
                 }
             }

@@ -71,6 +71,14 @@ public sealed partial class Workspace
             ShowSurface(null, workspace.L("preview.starting"));
         }
 
+        private bool Uncovered(Rect clip)
+        {
+            var center = new Point(clip.X + clip.Width / 2, clip.Y + clip.Height / 2);
+            for (Node? node = WindowHost?.HitTest(center); node != null; node = node.Parent)
+                if (node == this) return true;
+            return false;
+        }
+
         internal (Rect Bounds, float Scale, bool Visible) Placement()
         {
             var window = workspace.window;
@@ -79,7 +87,7 @@ public sealed partial class Workspace
             for (Node? parent = Parent; parent != null; parent = parent.Parent)
                 if (parent.ClipsContent) clip = clip.Intersect(parent.BoundsInWindow);
             bool visible = workspace.PreviewHost.HostIsVisible && IsEffectivelyVisible &&
-                WindowHost?.OverlayRoots.IsEmpty == true && clip.Width > 0 && clip.Height > 0;
+                WindowHost?.OverlayRoots.IsEmpty == true && clip.Width > 0 && clip.Height > 0 && Uncovered(clip);
             return (bounds, WindowHost?.Scale ?? 1, visible);
         }
     }

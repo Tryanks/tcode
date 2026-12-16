@@ -9,7 +9,8 @@ public sealed partial class Workspace
     {
         Task<JsonNode?> Script(string body, bool isolated);
         Task<string> Screenshot(bool fullPage, JsonNode? region);
-        string? Failure => null;
+        bool Loading { get; }
+        string? Failure { get; }
     }
 
     private sealed partial class PreviewPage
@@ -41,6 +42,13 @@ public sealed partial class Workspace
             previewNavigation = (uri.AbsoluteUri, surface.Address);
             surface.Navigate(uri.AbsoluteUri);
             ShowAddress(uri.AbsoluteUri);
+        }
+
+        internal void Control(Action<IPreviewSurface> action)
+        {
+            if (Surface == null) return;
+            previewNavigation = null;
+            action(Surface);
         }
 
         private void ShowAddress(string url)
@@ -162,6 +170,9 @@ public sealed partial class Workspace
                 _ => throw new InvalidOperationException($"Unsupported preview operation {name}"),
             };
             var result = await new PreviewDocument(script.Script).Invoke(method, args, token);
+            token.ThrowIfCancellationRequested();
+            // Stopping a transfer can leave the DOM interactive indefinitely.
+            if (name is "Status" or "Snapshot") result["loading"] = script.Loading;
             if (name == "Status")
             {
                 result["canvas"] = PreviewCanvas();

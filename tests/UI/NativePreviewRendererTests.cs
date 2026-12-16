@@ -57,6 +57,7 @@ public sealed partial class NativePreviewTests
 
                 Assert.IsTrue(await host.OnHostAsync(() =>
                     host.Subscribers("preview_session").Any(c => c.SessionId == "timetable")));
+                Assert.IsFalse(await host.OnHostAsync(() => host.Subscribers("dev_servers").Any()));
                 var next = origin + "changed";
                 var peer = new HostPeer("second");
                 var args = new JsonObject { ["client"] = new JsonObject { ["id"] = peer.Id, ["name"] = "Tablet" } };

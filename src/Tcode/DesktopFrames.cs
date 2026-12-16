@@ -128,7 +128,13 @@ internal sealed class WindowFrames(WindowHost host) : IWindowEvents
         Target.OnResize(size, scale);
     }
 
-    public void OnPointer(in PointerEvent pointerEvent) => Target.OnPointer(pointerEvent);
+    internal event Action? ClientPressed;
+    public void OnPointer(in PointerEvent pointerEvent)
+    {
+        if (pointerEvent.Kind == PointerEventKind.Down) ClientPressed?.Invoke();
+        Target.OnPointer(pointerEvent);
+    }
+
     public void OnCloseRequested() => Target.OnCloseRequested();
     public void OnClosed() => Target.OnClosed();
     public bool OnKey(in KeyEvent keyEvent) => Target.OnKey(keyEvent);

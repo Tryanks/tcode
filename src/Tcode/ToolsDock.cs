@@ -182,6 +182,8 @@ public sealed partial class Workspace
         private int widthRevision, heightRevision;
 
         internal bool CoversChat => owner.SideDockOpen && (owner.DockExpanded || !wide.Value);
+        internal float SideWidth => CoversChat ? extent.Value.Width :
+            Math.Min(rightWidth.Value, extent.Value.Width - ChatMinimum - 1);
         internal bool WouldCoverAfterSplit => owner.SideDockOpen && (owner.DockExpanded ||
             measured.Width / 2 < ChatMinimum + PanelMinimum);
 

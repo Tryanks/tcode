@@ -30,8 +30,8 @@ public sealed partial class Workspace
         Node? active = null;
         void Tab(ToolPage page, string mode, string label)
         {
-            var segment = Row(Text(L(label)).FontSize(16).MaxLines(1))
-                .Justify(Justify.Center).AlignItems(Align.Center).Padding(16, 0).Height(44)
+            var segment = Row(Text(L(label)).FontSize(14).MaxLines(1))
+                .Justify(Justify.Center).AlignItems(Align.Center).Padding(9, 0).MinWidth(44).Height(44)
                 .CornerRadius(7).Clickable(() => { if (selected != page) OpenTool(mode); }).AccessibleName(L(label))
                 .TestId("compact-panel-" + mode);
             if (selected == page) active = segment.Background(Design.Paper);
