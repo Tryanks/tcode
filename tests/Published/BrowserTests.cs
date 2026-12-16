@@ -61,7 +61,11 @@ public sealed class BrowserTests
     }
 
     [TestMethod]
-    public async Task LoopbackAttachmentAboveTwoMiBReachesTheSelectedThreadAndCanBeRemoved()
+    [DataRow("drop")]
+    [DataRow("split")]
+    [DataRow("picker")]
+    [DataRow("photo")]
+    public async Task LoopbackAttachmentReachesOnlyTheSelectedThreadAndCanBeRemoved(string source)
     {
         await using var app = new Package();
         app.BrowserHome = Directory.CreateDirectory(app.Profile("browser-home")).FullName;
@@ -77,9 +81,12 @@ public sealed class BrowserTests
         await using var browser = await OpenChromium(playwright, app);
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1200, Height = 800 }, Locale = "en-US" });
         ILocator Button(string label) => page.GetByRole(AriaRole.Button, new() { Name = label, Exact = true });
-        const string name = "行程 notes.bin";
-        var bytes = new byte[(2 << 20) + 17];
-        Random.Shared.NextBytes(bytes);
+        bool photo = source == "photo";
+        string name = photo ? "车票.png" : "行程 notes.bin";
+        byte[] bytes = photo
+            ? Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOI7tr3HwAFigKjZ9TtQgAAAABJRU5ErkJggg==")
+            : new byte[(2 << 20) + 17];
+        if (!photo) Random.Shared.NextBytes(bytes);
         var uploaded = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var errors = new ConcurrentQueue<string>();
         page.PageError += (_, error) => errors.Enqueue(error);
@@ -94,21 +101,52 @@ public sealed class BrowserTests
         {
             await SignIn(app, page, password, false);
             await Click(Button("Thread Notebook search"));
-            var target = await SurfacePoint(Button("Add"));
+            var add = Button("Add");
+            await SurfacePoint(add);
+            if (source == "split")
+            {
+                await page.Keyboard.PressAsync("Control+d");
+                await SurfacePoint(add.Nth(1));
+                await Click(Thread(page, "Second route"));
+                await Click(page.GetByTestId("message-input").First);
+            }
             string file = Path.Join(app.BrowserHome, name);
             await File.WriteAllBytesAsync(file, bytes, app.Token);
-            var driver = await page.Context.NewCDPSessionAsync(page);
-            foreach (string type in new[] { "dragEnter", "dragOver", "drop" })
-                await driver.SendAsync("Input.dispatchDragEvent", new Dictionary<string, object>
+            if (source is "picker" or "photo")
+            {
+                async Task<IFileChooser> Pick()
                 {
-                    ["type"] = type, ["x"] = target.X, ["y"] = target.Y,
-                    ["data"] = new { items = Array.Empty<object>(), files = new[] { file }, dragOperationsMask = 1 }
-                });
-            await driver.DetachAsync();
+                    await Click(add);
+                    return await page.RunAndWaitForFileChooserAsync(() => Click(page.GetByRole(AriaRole.Menuitem,
+                        new() { Name = photo ? "Photo library" : "Attach files", Exact = true })));
+                }
+                var first = await Pick();
+                Assert.IsTrue(first.IsMultiple);
+                if (photo) Assert.AreEqual("image/*", await first.Element.GetAttributeAsync("accept"));
+                await first.SetFilesAsync(Array.Empty<string>());
+                await Assertions.Expect(page.Locator("input[type=file]")).ToHaveCountAsync(0);
+                await Assertions.Expect(add).ToBeEnabledAsync();
+                Assert.IsFalse(uploaded.Task.IsCompleted);
+                var picker = await Pick();
+                await picker.SetFilesAsync(file);
+                await Assertions.Expect(page.Locator("input[type=file]")).ToHaveCountAsync(0);
+            }
+            else
+            {
+                var target = await SurfacePoint(add.Last);
+                var driver = await page.Context.NewCDPSessionAsync(page);
+                foreach (string type in new[] { "dragEnter", "dragOver", "drop" })
+                    await driver.SendAsync("Input.dispatchDragEvent", new Dictionary<string, object>
+                    {
+                        ["type"] = type, ["x"] = target.X, ["y"] = target.Y,
+                        ["data"] = new { items = Array.Empty<object>(), files = new[] { file }, dragOperationsMask = 1 }
+                    });
+                await driver.DetachAsync();
+            }
             var path = await uploaded.Task.WaitAsync(TimeSpan.FromSeconds(12), app.Token);
             Assert.AreEqual(name, Path.GetFileName(path));
-            Assert.AreEqual("review", Directory.GetParent(path)?.Parent?.Name);
-            var remove = Button("Remove file " + name);
+            Assert.AreEqual(source == "split" ? "second" : "review", Directory.GetParent(path)?.Parent?.Name);
+            var remove = Button(photo ? "Remove image" : "Remove file " + name);
             await remove.WaitForAsync();
             while (new FileInfo(path).Length != bytes.Length) await Task.Delay(20, app.Token);
             CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(path, app.Token));
@@ -121,6 +159,55 @@ public sealed class BrowserTests
             Console.Error.WriteLine(string.Join("\n", errors) + "\n" + await page.Locator("body").AriaSnapshotAsync());
             throw;
         }
+    }
+
+    [TestMethod]
+    public async Task TappingTheComposerAgainPreservesTheDraftAndDoesNotCommitAnActiveIme()
+    {
+        await using var app = new Package();
+        SeedReview(app.Profile("server"));
+        string password = Guid.NewGuid().ToString("N");
+        var setup = await app.Run("server", password, "set-password", "--password-stdin");
+        Assert.AreEqual(0, setup.Code, setup.Error);
+        await app.Start(native: false);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await OpenChromium(playwright, app);
+        var page = await browser.NewPageAsync(new()
+        {
+            ViewportSize = new() { Width = 390, Height = 844 }, Locale = "en-US", IsMobile = true, HasTouch = true
+        });
+        async Task Tap(ILocator item)
+        {
+            var point = await SurfacePoint(item);
+            await page.Touchscreen.TapAsync(point.X, point.Y);
+        }
+        await SignIn(app, page, password, guest: false);
+        var thread = Thread(page, "Second route");
+        var editor = page.GetByTestId("message-input");
+        var focused = page.Locator("textarea:focus");
+        await Tap(thread);
+        await Tap(editor);
+        await focused.WaitForAsync();
+        const string draft = "车次 🚆 917 ";
+        await page.Keyboard.InsertTextAsync(draft);
+        await Assertions.Expect(focused).ToHaveValueAsync(draft);
+        await Tap(editor);
+        await page.Keyboard.InsertTextAsync("去");
+        await Assertions.Expect(focused).ToHaveValueAsync(draft + "去");
+        var driver = await page.Context.NewCDPSessionAsync(page);
+        await driver.SendAsync("Input.imeSetComposition", new Dictionary<string, object>
+        {
+            ["text"] = "车站", ["selectionStart"] = 0, ["selectionEnd"] = 2
+        });
+        await Assertions.Expect(focused).ToHaveValueAsync(draft + "去车站");
+        await Tap(editor);
+        await page.Keyboard.InsertTextAsync("台北");
+        await driver.DetachAsync();
+        await Assertions.Expect(focused).ToHaveValueAsync(draft + "去台北");
+        await Tap(page.GetByRole(AriaRole.Button, new() { Name = "Threads", Exact = true }));
+        await Tap(thread);
+        await Tap(editor);
+        await Assertions.Expect(focused).ToHaveValueAsync(draft + "去台北");
     }
 
     private static Task<IBrowser> OpenChromium(IPlaywright playwright, Package app) =>
@@ -280,8 +367,13 @@ public sealed class BrowserTests
         File.WriteAllText(Path.Combine(profile, "sessions.json"), JsonSerializer.Serialize(new
         {
             projects = new[] { new { id = "notes", name = "Notebook", root, created_at = 100 } },
-            sessions = new[] { new { id = "review", title = "Notebook search", provider = "codex", cwd = root,
-                project_id = "notes", created_at = 101, updated_at = 102, pull_requests = new[] { link } } }
+            sessions = new object[]
+            {
+                new { id = "review", title = "Notebook search", provider = "codex", cwd = root,
+                    project_id = "notes", created_at = 101, updated_at = 102, pull_requests = new[] { link } },
+                new { id = "second", title = "Second route", provider = "codex", cwd = root,
+                    project_id = "notes", created_at = 100, updated_at = 100 }
+            }
         }));
     }
 

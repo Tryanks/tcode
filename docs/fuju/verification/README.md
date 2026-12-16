@@ -8,10 +8,10 @@ Area | Live exercise | Controlled case | Build or source | Open | Total
 [Providers and harnesses](providers.md) | 51 | 4 | 0 | 0 | 55
 [Threads and data](lifecycle.md) | 55 | 0 | 0 | 0 | 55
 [Remote access](access.md) | 53 | 0 | 0 | 0 | 53
-[MCP, terminals and preview](../tools-map.md) | 0 | 0 | 0 | 58 | 58
+[MCP, terminals and preview](tools.md) | 1 | 0 | 0 | 57 | 58
 [Files, Git and reviews](../services-map.md) | 0 | 0 | 0 | 55 | 55
-[Clients and settings](screens.md) | 55 | 1 | 0 | 3 | 59
-**Total** | 233 | 5 | 1 | 116 | 355
+[Clients and settings](screens.md) | 56 | 1 | 0 | 2 | 59
+**Total** | 235 | 5 | 1 | 114 | 355
 
 ## How to read this record
 

@@ -25,6 +25,53 @@ internal static partial class BrowserAttachments
     [JSImport("globalThis.Reflect.construct")]
     private static partial byte[] Bytes(JSObject constructor, JSObject[] args);
 
+    [JSImport("globalThis.document.createElement")]
+    private static partial JSObject Create(string tag);
+    [JSImport("globalThis.document.body.appendChild")]
+    private static partial void Append(JSObject element);
+    [JSImport("globalThis.Element.prototype.remove.call")]
+    private static partial void Remove(JSObject element);
+    [JSImport("globalThis.EventTarget.prototype.addEventListener.call")]
+    private static partial void On(JSObject input, string type, [JSMarshalAs<JSType.Function<JSType.Object>>] Action<JSObject> action);
+    [JSImport("globalThis.HTMLInputElement.prototype.showPicker.call")]
+    private static partial void ShowPicker(JSObject input);
+    [JSImport("globalThis.HTMLElement.prototype.click.call")]
+    private static partial void Click(JSObject input);
+
+    internal static async Task<StorageItem[]> PickFiles(bool images, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        using var input = Create("input");
+        input.SetProperty("type", "file");
+        input.SetProperty("multiple", true);
+        input.SetProperty("hidden", true);
+        if (images) input.SetProperty("accept", "image/*");
+        var selected = new TaskCompletionSource<StorageItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        On(input, "cancel", _ => selected.TrySetResult([]));
+        On(input, "change", evt =>
+        {
+            try
+            {
+                var list = evt.GetPropertyAsJSObject("target")!.GetPropertyAsJSObject("files")!;
+                var files = new List<StorageItem>();
+                int count = list.GetPropertyAsInt32("length");
+                for (int i = 0; i < count; i++)
+                    if (list.GetPropertyAsJSObject(i.ToString(CultureInfo.InvariantCulture)) is { } file)
+                        files.Add(new BrowserFile(file));
+                selected.TrySetResult([.. files]);
+            }
+            catch (Exception error) { selected.TrySetException(error); }
+        });
+        Append(input);
+        try
+        {
+            if (input.HasProperty("showPicker")) ShowPicker(input);
+            else Click(input);
+            return await selected.Task.WaitAsync(cancel);
+        }
+        finally { Remove(input); }
+    }
+
     internal static void Register(Func<Point?, IReadOnlyList<FileItem>, bool> receive, CancellationToken cancel)
     {
         if (!installed)

@@ -673,3 +673,15 @@ Two paired iroh hosts on Debian resumed their own same-named thread and delivere
 Implementation · [WorkspaceLifecycle.cs](../../../src/Tcode/WorkspaceLifecycle.cs) · [WorkspaceConnection.cs](../../../src/Tcode/WorkspaceConnection.cs) · [GestureFeedback.cs](../../../src/Tcode/GestureFeedback.cs) · [Design.cs](../../../src/Tcode/Design.cs) · [Conversation.cs](../../../src/Tcode/Conversation.cs) · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ConversationPrimaryAction.cs](../../../src/Tcode/ConversationPrimaryAction.cs) · [CompactThreadSwipe.cs](../../../src/Tcode/CompactThreadSwipe.cs) · [ArrangeThreads.cs](../../../src/Tcode/ArrangeThreads.cs) · [ConversationQueue.cs](../../../src/Tcode/ConversationQueue.cs)
 
 Checks · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs) · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs)
+
+### U59
+
+**Live exercise** · Browser device state persists preferences, host choice and outbox. File picker and downloads, drop position and touch keyboard recovery remain browser-local.
+
+I used Chromium 156 on Debian with the published Tryanks.Fuju.Web client over loopback TLS. With focus in the left pane, I dropped 2,097,169 bytes on the right. Only the second session received them, byte-for-byte. Removal discarded the host copy. I cancelled and reopened the browser chooser for a document and a PNG and verified both uploads. On a 390 × 844 touch viewport I re-tapped the active editor, kept a Chinese draft and a train emoji, replaced the live composition and reopened the same draft. Markdown downloaded with the expected file name and heading. Two tabs reopened after host restart with both pending renames and no duplicate deliveries. Ten installed-client cases passed in three successive runs.
+
+**Limits** · Chromium's native file system APIs were disabled by managed policy. With the ordinary file input, Playwright supplied the chosen files and checked the real host copies. The separate GTK dialog returned cancel on selection even on a standalone input. The touch trace recorded focus restoration and no blur during composition. I did not observe a physical phone keyboard.
+
+Implementation · [BrowserStorage.cs](../../../src/Web/BrowserStorage.cs) · [BrowserSession.cs](../../../src/Web/BrowserSession.cs) · [BrowserInput.cs](../../../src/Web/BrowserInput.cs) · [BrowserAttachments.cs](../../../src/Tcode/BrowserAttachments.cs) · [BrowserDownloads.cs](../../../src/BrowserPlatform/BrowserDownloads.cs) · [ConnectionBrowser.cs](../../../src/Tcode/ConnectionBrowser.cs) · [ConversationAttachments.cs](../../../src/Tcode/ConversationAttachments.cs)
+
+Checks · [BrowserTests.cs](../../../tests/Published/BrowserTests.cs) · [BrowserServerTests.cs](../../../tests/Host/Web/BrowserServerTests.cs) · [BrowserInvitationTests.cs](../../../tests/Host/Web/BrowserInvitationTests.cs)

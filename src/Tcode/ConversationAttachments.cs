@@ -72,10 +72,14 @@ public sealed partial class Workspace
     private Task ChooseFiles(string host, string session, MessageDraft draft, bool images = false) =>
         PickAttachments(host, session, draft, async cancel =>
         {
+#if TCODE_BROWSER
+            return await BrowserAttachments.PickFiles(images, cancel);
+#else
 #if IOS || ANDROID
             if (images) return await PhotoLibrary.Pick(window, cancel);
 #endif
             return await FilePicker.PickFiles(images ? new FilePickerOptions { Types = [FileType.Images] } : null, cancel);
+#endif
         });
 
     private Task ChooseFolder(string host, string session, MessageDraft draft) =>
