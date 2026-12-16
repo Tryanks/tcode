@@ -40,7 +40,6 @@ mod model_windows;
 pub(crate) mod plugins;
 pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
-const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
 const PERMISSIONS_OPTION_ID: &str = "permissions";
 
 fn permission_params(value: &str, turn: bool) -> Result<Value, String> {
@@ -735,7 +734,6 @@ enum PendingRequest {
         request_id: String,
         decision: ApprovalDecision,
     },
-    InjectItems,
     Compact,
     GoalChange,
     GoalSnapshot,
@@ -1997,25 +1995,6 @@ impl Actor {
             })
             .await;
     }
-    fn restore_instructions(&mut self) {
-        let Some(instructions) = &self.instructions else {
-            return;
-        };
-        let params = json!({
-            "threadId": self.thread_id,
-            "items": [{
-                "type": "message",
-                "role": "developer",
-                "content": [{
-                    "type": "input_text",
-                    "text": format!("<{INSTRUCTIONS_CONTEXT_KEY}>{instructions}</{INSTRUCTIONS_CONTEXT_KEY}>"),
-                }],
-            }],
-        });
-        if let Err(err) = self.request("thread/inject_items", params, PendingRequest::InjectItems) {
-            log::warn!("codex: could not restore instructions after compaction: {err}");
-        }
-    }
 
     fn read_background_terminals(&mut self) -> Result<(), String> {
         let thread_id = self.thread_id.clone();
@@ -2180,7 +2159,7 @@ impl Actor {
         }
         if let Some(instructions) = &self.instructions {
             params["additionalContext"] = json!({
-                INSTRUCTIONS_CONTEXT_KEY: {"kind": "application", "value": instructions},
+                "tcode": {"kind": "application", "value": instructions},
             });
         }
 
