@@ -48,7 +48,7 @@ internal static class DesktopMain
             }
             if (Options.Has("--cu-smoke"))
             {
-                Console.Write(Host.ToolsModule.ComputerUseSmokeAsync().GetAwaiter().GetResult());
+                Console.Write(Host.ToolsModule.ComputerUseSmokeAsync(processId: Options.SmokeProcessId).GetAwaiter().GetResult());
                 return 0;
             }
             if (Options.Command == "desktop") LoginShell.ImportAsync().GetAwaiter().GetResult();

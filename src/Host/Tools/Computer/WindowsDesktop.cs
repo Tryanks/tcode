@@ -26,11 +26,12 @@ internal sealed unsafe partial class WindowsDesktop : IDesktopSurface
         public void Dispose() { if (original != 0) SetThreadDpiAwarenessContext(original); }
     }
 
-    private static WindowRoot? Read(nint window)
+    private static WindowRoot? Read(nint window, int? processId)
     {
         if (IsWindowVisible(window) == 0 || IsIconic(window) != 0 ||
             DwmGetWindowAttribute(window, 14, out int cloaked, 4) == 0 && cloaked != 0 ||
             GetWindowThreadProcessId(window, out int pid) == 0 || pid == 0 || pid == Environment.ProcessId ||
+            processId != null && processId != pid ||
             GetWindowRect(window, out var rect) == 0 || !rect.Frame.HasArea) return null;
         char* buffer = stackalloc char[4096];
         string type = new(buffer, 0, Math.Max(0, GetClassNameW(window, buffer, 4096)));
@@ -49,7 +50,7 @@ internal sealed unsafe partial class WindowsDesktop : IDesktopSurface
         return new(pid, window, kind, app, app + ".exe", title, rect.Frame);
     }
 
-    public IReadOnlyList<WindowRoot> Windows(CancellationToken cancel)
+    public IReadOnlyList<WindowRoot> Windows(CancellationToken cancel, int? processId = null)
     {
         using var dpi = new Dpi();
         var roots = new List<WindowRoot>();
@@ -57,7 +58,7 @@ internal sealed unsafe partial class WindowsDesktop : IDesktopSurface
         for (var w = GetTopWindow(0); w != 0 && seen.Add(w); w = GetWindow(w, 2))
         {
             cancel.ThrowIfCancellationRequested();
-            if (Read(w) is { } current) roots.Add(current);
+            if (Read(w, processId) is { } current) roots.Add(current);
         }
         return roots;
     }

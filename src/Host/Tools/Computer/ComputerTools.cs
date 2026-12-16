@@ -120,28 +120,34 @@ internal sealed class ComputerTools : IDisposable
     internal static IDesktopSurface Platform() => OperatingSystem.IsWindows() ? new WindowsDesktop()
         : OperatingSystem.IsMacOS() ? new MacDesktop() : throw Unsupported();
 
-    public static Task<string> SmokeAsync(CancellationToken cancel) => Task.Run(() =>
+    public static Task<string> SmokeAsync(CancellationToken cancel, int? processId) => Task.Run(() =>
     {
         var text = new StringBuilder();
         try
         {
             var platform = Platform();
-            var roots = platform.Windows(cancel);
+            var roots = platform.Windows(cancel, processId);
+            bool canRead = Flag(ComputerUsePermissions.Status()["status"]?["accessibility"], true);
             text.Append($"cu-smoke: {roots.Count} root(s)\n");
-            int number = 0;
+            int number = 0, observed = 0;
             foreach (var root in roots.Take(20))
             {
                 cancel.ThrowIfCancellationRequested();
                 string detail;
-                try
+                if (!canRead) detail = "Accessibility permission is required.";
+                else
                 {
-                    var tree = new AccessibilityTree(platform.Observe(root, cancel));
-                    detail = $"{tree.Count} node(s), text_sparse={tree.TextSparse.ToString().ToLowerInvariant()}";
+                    try
+                    {
+                        var tree = new AccessibilityTree(platform.Observe(root, cancel));
+                        detail = $"{tree.Count} node(s), text_sparse={tree.TextSparse.ToString().ToLowerInvariant()}";
+                        observed++;
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException) { detail = $"observe failed: {e.Message}"; }
                 }
-                catch (Exception e) when (e is not OperationCanceledException) { detail = $"observe failed: {e.Message}"; }
                 text.Append($"  [@r{++number}] {root.App} pid={root.Pid} kind={root.Kind} frame={root.Frame.W:0}x{root.Frame.H:0} title={UiNode.Quote(root.Title)} -> {detail}\n");
             }
-            text.Append("cu-smoke: PASS\n");
+            text.Append(processId == null || observed > 0 ? "cu-smoke: PASS\n" : "cu-smoke: no window observed\n");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

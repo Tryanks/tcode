@@ -37,7 +37,11 @@ public sealed class DesktopTests
                 await Task.Delay(250, app.Token);
             }
             Assert.IsTrue(ready, "No window and running host were observed together.");
-            if (!reopening) await EnableWebFromAnotherWindow(app);
+            if (!reopening)
+            {
+                await ObserveWindow(app, client.Id);
+                await EnableWebFromAnotherWindow(app);
+            }
             if (OperatingSystem.IsWindows())
             {
                 if (reopening) await Windows.WaitForState(client, true, app.Token);
@@ -53,6 +57,24 @@ public sealed class DesktopTests
             await client.WaitForExitAsync();
             await output;
         }
+    }
+
+    private static async Task ObserveWindow(Package app, int pid)
+    {
+        var report = await app.Run("desktop", null, "--cu-smoke", "--pid", pid.ToString());
+        Assert.AreEqual(0, report.Code, report.Error);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Contains("unsupported", report.Output);
+            return;
+        }
+        var windows = report.Output.Split('\n').Where(line => line.StartsWith("  [@r", StringComparison.Ordinal)).ToList();
+        Assert.IsNotEmpty(windows, "The diagnostic did not find the running Tcode window.");
+        Assert.IsTrue(windows.All(line => line.Contains($" pid={pid} ", StringComparison.Ordinal)));
+        bool observed = windows.Any(line => line.Contains(" node(s), text_sparse=", StringComparison.Ordinal));
+        if (observed) return;
+        Assert.IsTrue(OperatingSystem.IsMacOS() && windows.All(line =>
+            line.EndsWith("Accessibility permission is required.", StringComparison.Ordinal)), report.Output);
     }
 
     private static class Windows

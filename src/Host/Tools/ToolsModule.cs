@@ -14,7 +14,8 @@ public sealed class ToolsModule : IHostModule, IToolRuntime, IAsyncDisposable
     private McpBindings bindings = null!;
     internal PreviewBroker Browser { get; private set; } = null!;
 
-    public static Task<string> ComputerUseSmokeAsync(CancellationToken cancel = default) => ComputerTools.SmokeAsync(cancel);
+    public static Task<string> ComputerUseSmokeAsync(CancellationToken cancel = default, int? processId = null) =>
+        ComputerTools.SmokeAsync(cancel, processId);
 
     public void Register(HostRuntime host)
     {

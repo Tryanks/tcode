@@ -11,6 +11,16 @@ namespace Tcode.Tests;
 public sealed class StartupNavigationTests
 {
     [TestMethod]
+    public void AWindowDiagnosticCannotFallBackToAllProcessesAfterAnInvalidSelection()
+    {
+        Assert.IsNull(new DesktopOptions(["--cu-smoke"]).SmokeProcessId);
+        Assert.AreEqual(245, new DesktopOptions(["--cu-smoke", "--pid", "245"]).SmokeProcessId);
+        Assert.Throws<ArgumentException>(() => new DesktopOptions(["--pid", "245"]));
+        foreach (string id in new[] { "0", "-1", "window", "999999999999" })
+            Assert.Throws<ArgumentException>(() => new DesktopOptions(["--cu-smoke", "--pid", id]));
+    }
+
+    [TestMethod]
     public void ExistingDesktopAndBrowserOnlyShortcutsStillSetTheHttpsPort()
     {
         var desktop = new DesktopOptions(["--web", "--listen", "::1", "--port", "48284"]);

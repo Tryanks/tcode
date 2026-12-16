@@ -105,7 +105,7 @@ internal sealed record ActionResult(string Outcome, string Message, string Deliv
 
 internal interface IDesktopSurface
 {
-    IReadOnlyList<WindowRoot> Windows(CancellationToken cancel);
+    IReadOnlyList<WindowRoot> Windows(CancellationToken cancel, int? processId = null);
     UiNode Observe(WindowRoot root, CancellationToken cancel);
     byte[] Capture(WindowRoot root);
     ActionResult Perform(WindowRoot root, DesktopInput input, CancellationToken cancel);

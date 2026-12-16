@@ -18,6 +18,7 @@ internal sealed class DesktopOptions
                     [--browser-only | --no-web] [--password-stdin] [--exit-on-stdin-close]
         Tcode pair [--new | --browser [--space ID]]
         Tcode status
+        Tcode --cu-smoke [--pid PROCESS_ID]
         Tcode set-password [--password-stdin] [--revoke-tokens]
 
         Use --data-dir DIRECTORY with any command to select the profile.
@@ -39,6 +40,7 @@ internal sealed class DesktopOptions
     internal readonly List<string> Forward = ["--gui-host"];
     private readonly bool browserShortcut;
     private int browserRequested;
+    internal int? SmokeProcessId { get; }
     internal string? Directory { get; private set; }
     internal string? ProxyHost { get; }
     internal string Command { get; }
@@ -67,7 +69,7 @@ internal sealed class DesktopOptions
             {
                 case "--data-dir": case "--connect": case "--pair": case "--address": case "--forget":
                 case "--password": case "--listen": case "--browser-listen": case "--browser-cert": case "--browser-key":
-                case "--browser-name": case "--name": case "--port": case "--traverse": case "--space":
+                case "--browser-name": case "--name": case "--port": case "--traverse": case "--space": case "--pid":
                     if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]))
                         throw new ArgumentException($"{key} needs a value.");
                     if (forward) Forward.Add(args[i]);
@@ -86,6 +88,12 @@ internal sealed class DesktopOptions
                     Directory = Path.GetFullPath(key);
                     break;
             }
+        }
+        if (this["--pid"] is { } process)
+        {
+            if (!Has("--cu-smoke") || !int.TryParse(process, out var pid) || pid <= 0)
+                throw new ArgumentException("Use Tcode --cu-smoke --pid with a positive process ID.");
+            SmokeProcessId = pid;
         }
         if (Has("--browser") && Command != "pair" || Has("--space") && !Has("--browser"))
             throw new ArgumentException("Use Tcode pair --browser [--space ID].");

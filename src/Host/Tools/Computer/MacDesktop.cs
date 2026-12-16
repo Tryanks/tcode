@@ -115,7 +115,7 @@ internal sealed unsafe partial class MacDesktop : IDesktopSurface
             ? new Bounds(box.X, box.Y, box.W, box.H) : default;
     }
 
-    public IReadOnlyList<WindowRoot> Windows(CancellationToken cancel)
+    public IReadOnlyList<WindowRoot> Windows(CancellationToken cancel, int? processId = null)
     {
         using var items = new Owned(CGWindowListCopyWindowInfo(1 | 16, 0));
         if (items.Handle == 0) throw new ProtocolException("observation_failed", "Core Graphics returned no windows.");
@@ -130,7 +130,7 @@ internal sealed unsafe partial class MacDesktop : IDesktopSurface
             if (item == 0 || Number(item, Constants.WindowLayer) != 0) continue;
             int pid = (int)Number(item, Constants.OwnerPid);
             long id = Number(item, Constants.WindowNumber);
-            if (id <= 0 || pid <= 0 || pid == Environment.ProcessId) continue;
+            if (id <= 0 || pid <= 0 || pid == Environment.ProcessId || processId != null && processId != pid) continue;
             var frame = Frame(item);
             if (!frame.HasArea) continue;
             if (!bundles.TryGetValue(pid, out var bundle)) bundles[pid] = bundle = Bundle(pid);
