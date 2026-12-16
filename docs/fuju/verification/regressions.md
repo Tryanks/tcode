@@ -24,7 +24,9 @@ This also affected a real press. I held the pointer down on New invitation, deli
 
 The [simulator run](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277) cancelled the native Files and Photos sheets. After the user selected Paste, an item provider tried to load the PNG representation during attachment preparation. iOS reported that the operation was unauthorized. No upload had begun.
 
-Tcode now reads the pasteboard inside the requested paste, retaining the image data for a retry on the same draft. A failed read explains how to check paste permissions or attach the file directly. The driver responds only to the named paste or link confirmation. It checks image receipt separately from upload completion. I tested the driver against a local responder with a native alert, an inline confirmation and a previously authorized paste. Those checks exercise the driver only.
+The next [iPhone 17 run](https://github.com/jiayuqi7813/tcode/actions/runs/49705970175/job/153115913360) found an image but no usable data in the returned pasteboard items. The attachment sheet now uses UIKit's [UIPasteControl](https://developer.apple.com/documentation/uikit/uipastecontrol). UIKit calls the target with the item providers for the user's selection. The keyboard path can also decode images returned directly by UIKit. The simulator checks for the native callback, an image, and the upload receipt. Because iOS can re-encode the image, the driver decodes the file on the host and compares its dimensions and samples from the opaque pixels to the original.
+
+On Debian I checked the placement of the native control in the Fuju sheet at 320 × 640, 390 × 844, 402 × 874 and 874 × 402 with a stand-in for the UIKit view. I checked that a delayed response to a closed sheet did nothing, then attached a PNG from a new sheet. A local WebDriverAgent responder covered both confirmation paths and a paste without an alert. The host comparison rejected another image of the same dimensions. The iOS build check used the .NET iOS 27.2 reference assembly. These local checks cannot exercise UIKit's grant.
 
 ## Retrying a picker upload
 
@@ -33,6 +35,8 @@ Tcode now reads the pasteboard inside the requested paste, retaining the image d
 I held the first write on a paired Linux host until the heartbeat expired, then limited individual writes on that connection's replacement. Resending the entire document failed again. After the change, only a missed heartbeat during an unfinished remote upload activates short writes for that draft for two minutes. Eleven 768-byte blocks and the last 534 bytes matched all 8,982 input bytes. The old partial file was gone. I also transferred the 1,500,650-byte photo using both write sizes. The test checks cancellation, removal of the partial file, ordered progress updates and equality of the delivered bytes. Six related checks passed in twelve fresh Linux processes.
 
 The Android driver now compares both original files with the actual uploads on the paired host. On Linux I exercised that comparison with a real encrypted connection and a separate Documents directory, then removed each upload and confirmed that the comparison failed.
+
+In the [next API 35 run](https://github.com/jiayuqi7813/tcode/actions/runs/49705970175/job/153114570278), the client completed the initial write locally but received no acknowledgement. Reconnecting with short writes delivered all 8,982 bytes of the document and all 1,500,650 bytes of the photo. On the Android emulator's virtual LAN Tcode now starts with the smaller writes. Physical devices and other routes retain their normal initial size. The driver rejects the old trace that included a reconnect and continues to compare both files byte for byte.
 
 ## Cached usage after a second successful read
 

@@ -4,6 +4,24 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Withdrawing permission to settle a thread
+
+While Claude Code waited for an answer, I opened the title menu, chose Revoke self-settle and opened the same menu again. The command disappeared. After the reply and an edit decision, the thread remained active. These are the Fuju popup windows.
+
+| Light | Dark |
+| --- | --- |
+| [![Permission to settle at the end of a turn, light](additional/RailGrant-menu-light.png)](additional/RailGrant-menu-light.png) | [![Permission to settle at the end of a turn, dark](additional/RailGrant-menu-dark.png)](additional/RailGrant-menu-dark.png) |
+| [![After withdrawing permission, light](additional/RailGrant-revoked-light.png)](additional/RailGrant-revoked-light.png) | [![After withdrawing permission, dark](additional/RailGrant-revoked-dark.png)](additional/RailGrant-revoked-dark.png) |
+
+## Questions and approvals reported by Control
+
+A second Claude Code turn inspected these conversations through Control. In the first, a person and an agent each queued a message. One was scheduled. In the second, I declined the proposed edit from the Fuju window and checked that the pending approval disappeared from Control.
+
+| Light | Dark |
+| --- | --- |
+| [![Forked conversation with a question and two queued messages, light](additional/RailDetail-queued-light.png)](additional/RailDetail-queued-light.png) | [![Forked conversation with a question and two queued messages, dark](additional/RailDetail-queued-dark.png)](additional/RailDetail-queued-dark.png) |
+| [![Proposed file and approval choices, light](additional/RailDetail-approval-light.png)](additional/RailDetail-approval-light.png) | [![Proposed file and approval choices, dark](additional/RailDetail-approval-dark.png)](additional/RailDetail-approval-dark.png) |
+
 ## Tools offered to the active harness
 
 Claude Code requested the lists for four servers. The first two views show the tool count and descriptions followed by the instruction channels. In the last view the connected ACP test process reports that it cannot attach MCP servers. The warning appears before the first tool.
@@ -270,6 +288,8 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## Android
 
+On the [API 35 emulator](https://github.com/jiayuqi7813/tcode/actions/runs/49705970175/job/153114570278), the first document upload stalled after a local write. Tcode reconnected and retried with smaller writes, then used the same route for the photo. I checked both files on the paired Linux host against their originals (8,982 and 1,500,650 bytes).
+
 [Android emulator, API 35](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153023645858). The malformed link tests rejection. A fresh invitation then connects over iroh. In a thread with 24 earlier messages I opened Capture more from the system screenshot menu. Tcode delivered 15 tiles. The foreground and returned images have the same SHA-256. System Back then returned to the thread list.
 
 | Android start · 320 × 640 | Android pair · 320 × 640 |
@@ -287,6 +307,14 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 | Android system long screenshot editor | Same reading position on returning |
 | --- | --- |
 | [![Android system long screenshot editor](additional/android-long.png)](additional/android-long.png) | [![Same reading position on returning](additional/android-returned.png)](additional/android-returned.png) |
+
+| Android document picker | Document in the draft |
+| --- | --- |
+| [![Android document picker](additional/android-document.png)](additional/android-document.png) | [![Document in the draft](additional/android-file-attached.png)](additional/android-file-attached.png) |
+
+| Android photo picker | Both files in the draft |
+| --- | --- |
+| [![Android photo picker](additional/android-photos.png)](additional/android-photos.png) | [![Both files in the draft](additional/android-photos-attached.png)](additional/android-photos-attached.png) |
 
 ## iOS
 

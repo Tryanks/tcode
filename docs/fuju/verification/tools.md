@@ -62,6 +62,42 @@ Implementation · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThr
 
 Checks · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs)
 
+### T06
+
+**Live exercise** · Thread details from `get_thread` include settlement reasons, queue counts by origin, pending questions and approval choices, terminal IDs and lineage.
+
+On Debian 13 I ran Claude Code 2.1.346 against a local endpoint with a second turn calling Control. I matched the fork parent, terminal ID, question ID, proposed edit, approval ID and the three decision labels to the live host and [Fuju views](../../fuju-comparison/additional.md#questions-and-approvals-reported-by-control). One human and one agent message were queued, one scheduled. I clicked Deny, checked the pending approval disappeared, answered the question and confirmed its removal. I checked the settlement reasons on the active and cancelled turns.
+
+**Limits** · Fork metadata came from the test journal. The model responses were local.
+
+Implementation · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThreads.cs) · [ConversationRequests.cs](../../../src/Tcode/ConversationRequests.cs) · [ToolsTerminal.cs](../../../src/Tcode/ToolsTerminal.cs)
+
+Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T07
+
+**Live exercise** · Stored search offers literal `search` with snippets, counts and anchors, excluding reasoning. `outline` summarizes committed turns, headings, files, tools, exits, errors, commits, PRs, markers and forks within budget.
+
+On Debian 13 with two Claude Code 2.1.346 turns on a local model endpoint, I used Control to search an inactive v38 journal of 235 turns and 1,182 rows. The one visible hit for Ötztal Lake led to row 583. The same phrase in reasoning did not appear. A larger search had 469 matches and two disjoint pages of nine. Requesting all segments returned 118 coarse turns and an explicit omission count of 117. Narrowing to turn 115 showed two segments, a heading, files, tool, command exit 7, failure, read marker, commit and pull request. I verified the fork source and manual reopening marker. The target still had no live provider and the record count did not change.
+
+**Limits** · The inactive journal was generated from recorded event shapes. The pull request reference was sample text.
+
+Implementation · [ControlSearch.cs](../../../src/Host/Tools/Control/ControlSearch.cs) · [ControlHistory.cs](../../../src/Host/Tools/Control/ControlHistory.cs) · [ControlOutline.cs](../../../src/Host/Tools/Control/ControlOutline.cs) · [ControlText.cs](../../../src/Host/Tools/Control/ControlText.cs)
+
+Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs)
+
+### T08
+
+**Live exercise** · Anchored reads support `read` ranges, redaction, quoting and continuation. `search_in_item` searches command or tool output with context. `file_history` returns ordered edits and truncated diff heads.
+
+On Debian 13 I used the running MCP server from the T07 setup. I followed the matching anchor with a bounded read, then paged a stored Unicode command result using a 1,700-byte limit. Forty reads covered 25,163 redacted bytes with adjacent offsets and intact character boundaries. The global search ignored the output. Searching the item found line 351 with lines 349 through 353 quoted. Three changes to one path at turns 85, 115 and 140 included relative and absolute filenames, truncated Unicode diff heads and no changes for a sibling file. A synthetic private marker was masked in snippets, output and diffs.
+
+**Limits** · Claude Code 2.1.346 used a local model endpoint. The target command output and file changes were seeded.
+
+Implementation · [ControlHistory.cs](../../../src/Host/Tools/Control/ControlHistory.cs) · [ControlText.cs](../../../src/Host/Tools/Control/ControlText.cs) · [ControlSearch.cs](../../../src/Host/Tools/Control/ControlSearch.cs)
+
+Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs)
+
 ### T09
 
 **Live exercise** · Review evidence from `review_candidates` includes pending decisions, older or manually unsettled work, linked PR state, coverage and unattributed dirty worktrees.
@@ -73,6 +109,18 @@ On Debian 13 I opened two Claude Code 2.1.346 turns against a local model endpoi
 Implementation · [ControlReview.cs](../../../src/Host/Tools/Control/ControlReview.cs) · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThreads.cs) · [GitProcess.cs](../../../src/Host/SourceControl/GitProcess.cs)
 
 Checks · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs)
+
+### T10
+
+**Live exercise** · Provider discovery through `list_providers` includes status, capabilities, usage and startable accounts, models and ACP agents under Control grants.
+
+On Debian 13 I asked Claude Code 2.1.346's Control server to list a single allowed model and one of two enabled ACP agents. Status and usage matched the host provider feed, including the local account's unavailable usage. I checked capability flags and model filtering. I added a Claude Code account while the caller remained active. It was invisible and refused until granted. I started ordinary threads on both accounts and OpenCode via ACP and got three completed turns. A second model and the other ACP agent were denied. After revocation, the new account disappeared and another start was refused.
+
+**Limits** · Used isolated homes, a small model catalog and a local model endpoint. There was no paid usage to display.
+
+Implementation · [ControlSettings.cs](../../../src/Host/Tools/Control/ControlSettings.cs) · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [ProfileUsage.cs](../../../src/Host/Providers/ProfileUsage.cs) · [AgentThreads.cs](../../../src/Host/Sessions/AgentThreads.cs)
+
+Checks · [ControlEvidenceTests.cs](../../../tests/Host/Tools/ControlEvidenceTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs)
 
 ### T11
 
@@ -97,3 +145,75 @@ On Debian 13 I held two Claude Code 2.1.346 turns open on a local model endpoint
 Implementation · [ControlOrganize.cs](../../../src/Host/Tools/Control/ControlOrganize.cs) · [ControlTools.cs](../../../src/Host/Tools/Control/ControlTools.cs) · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThreads.cs)
 
 Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs)
+
+### T13
+
+**Live exercise** · Self-settlement via `settle_self` records quoted consent for turn end or PR merge or close. A new user message or explicit revocation cancels it.
+
+On Debian 13 I ran four Claude Code 2.1.346 turns concurrently. Control rejected a blank quote and an unlinked review. Three grants waited for the working turns to end, including when I marked one linked review merged and one closed. The host recorded the correct consent once for each. A queued human message withdrew the fourth grant with no self-settlement. In light and dark Fuju windows I [revoked permission](../../fuju-comparison/additional.md#withdrawing-permission-to-settle-a-thread) in the title menu, answered a question and declined an edit. The thread stayed active.
+
+**Limits** · The linked review states came from fixture snapshots. Claude Code used the local model service.
+
+Implementation · [ControlOrganize.cs](../../../src/Host/Tools/Control/ControlOrganize.cs) · [ThreadLifetime.cs](../../../src/Host/Sessions/ThreadLifetime.cs) · [ChatHeader.cs](../../../src/Tcode/ChatHeader.cs)
+
+Checks · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs)
+
+### T14
+
+**Live exercise** · Starting work via `start_thread` supports ordinary threads, children, attachments, optional worktrees, ACP configuration and collaboration restrictions. Start provenance survives restart.
+
+On Debian 13 I started a Claude Code 2.1.346 team in a temporary Git repository. Four concurrent starts with one request ID produced a single child, one activity entry and one worktree with the committed file. I checked the attachment in the child journal, then restarted the host. Replaying the start returned the existing ID and directory, and retained an unrelated unsent draft. An unlisted model and an unlisted effort were refused. Separately, OpenCode via ACP received the non-default local/express model chosen by Control, confirmed at the model endpoint.
+
+**Limits** · The checkout, note and two model entries were local. The native and ACP adapters started real processes.
+
+Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [AgentThreads.cs](../../../src/Host/Sessions/AgentThreads.cs) · [SessionSelection.cs](../../../src/Host/Sessions/SessionSelection.cs) · [Collaborations.cs](../../../src/Host/Sessions/Collaborations.cs)
+
+Checks · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs) · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs)
+
+### T15
+
+**Live exercise** · Agent messages via `send_message` queue, steer or schedule text and attachments with a result per target. Child reports reopen for immediate messages.
+
+On Debian 13 I sent text and a file in one Control call to a running Claude Code 2.1.346 turn, an idle conversation, a settled one and an unknown ID. The three deliveries were recorded once as agent messages even after a retry. The settled conversation reopened, the unknown ID was skipped, and all three last-human timestamps were unchanged. A scheduled child follow-up left its report closed. An immediate one reopened it. I also steered one of two running children and checked exactly one acceptance on that child and none on the other.
+
+**Limits** · All agents used a local model service. Scheduled work was inspected before its due time.
+
+Implementation · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs) · [ControlThreads.cs](../../../src/Host/Tools/Control/ControlThreads.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs)
+
+Checks · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### T17
+
+**Live exercise** · One-shot watches via `notify_when` and `cancel_notify` cover idle, turn completion, input, approval, settlement and PR changes. Persisted targets keep space and machine scope.
+
+On Debian 13, with Claude Code 2.1.346 in a temporary Git project, I registered two targets plus one unknown ID. Control reported two accepted and one skipped. Replaying the same request created one registration. I added a second registration and cancelled it. After restarting the host I triggered four PR-change events for each target. One held callback contained two notices, exactly one for each ID, and the saved watch lost one target at a time until none remained. I also recorded exactly one notice each for input, approval, turn completion, idle and settlement as the conversations in T18 ran.
+
+**Limits** · The PR events were delivered at the host event boundary. See the remote exercises for space and machine routing.
+
+Implementation · [ControlWatches.cs](../../../src/Host/Tools/Control/ControlWatches.cs) · [ControlDispatch.cs](../../../src/Host/Tools/Control/ControlDispatch.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [TurnQueue.cs](../../../src/Host/Sessions/TurnQueue.cs)
+
+Checks · [ControlLifecycleTests.cs](../../../tests/Host/Tools/ControlLifecycleTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
+
+### T18
+
+**Live exercise** · Input and approval replies use `respond_input` for single and multiple answers and `respond_approval` for a lead's own child under the configured approver, with a native choice or cancellation.
+
+On Debian 13 the Claude Code 2.1.346 processes presented one single-question form and one two-question form. I sent stale, incomplete, valid and repeated answers through Control. Only the complete current answers ended the prompts. With two edits pending, an unrelated caller, manual approval mode, an expired ID and an unoffered option each failed with both decisions intact. I chose Deny by ID on one child and cancelled the other. Neither edit reached the filesystem.
+
+**Limits** · The two live edit requests came from separate children. Each was generated by the local model endpoint.
+
+Implementation · [ControlRespond.cs](../../../src/Host/Tools/Control/ControlRespond.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [ClaudeRequests.cs](../../../src/Host/Providers/ClaudeRequests.cs) · [TurnCommands.cs](../../../src/Host/Sessions/TurnCommands.cs)
+
+Checks · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs) · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs)
+
+### T19
+
+**Live exercise** · Child results via `report_result` allow replacement until turn end with a final-message fallback. Model research via `set_model_guide` replaces the assigned model's collaboration guide.
+
+On Debian 13 with Claude Code 2.1.346, I replaced a pending report before the end of a turn. The lead received only Final at 13, then a separate correction, and the failed child reported the error. The silent child produced one reminder and one marked fallback, retained on restart and delivered once. A separate Claude Code research turn submitted a model guide over MCP. It changed only the chosen profile and model, appeared with the mandate and effort in the next lead prompt and survived reload.
+
+**Limits** · Used local model responses, including an explicit HTTP error, and temporary accounts.
+
+Implementation · [ControlSettings.cs](../../../src/Host/Tools/Control/ControlSettings.cs) · [ControlRespond.cs](../../../src/Host/Tools/Control/ControlRespond.cs) · [AgentReports.cs](../../../src/Host/Sessions/AgentReports.cs) · [Collaborations.cs](../../../src/Host/Sessions/Collaborations.cs)
+
+Checks · [ControlSessionTests.cs](../../../tests/Host/Sessions/ControlSessionTests.cs) · [ControlTests.cs](../../../tests/Host/Tools/ControlTests.cs)
