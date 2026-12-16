@@ -14,6 +14,26 @@ On [Android](https://github.com/jiayuqi7813/tcode/actions/runs/49682838007/job/1
 
 On [iOS](https://github.com/jiayuqi7813/tcode/actions/runs/49682838007/job/153038226045) the simulator restored the thread, then the first WebDriverAgent request returned 400. [WebDriverAgent 16.15.3](https://github.com/appium/WebDriverAgent/blob/v16.15.3/WebDriverAgentLib/Routing/FBHTTPServer.m#L513-L525) rejects any Transfer-Encoding header. A loopback receiver with that restriction reproduced the failure on the first request from `782479ba`. The driver now serializes each request to UTF-8 with a known length. The full request sequence, including a 2,256,149-byte image request, passed the transport check. The receiver simulated prompt responses. Only the native job checks the actual OS dialogs.
 
+## Pressing New invitation during a device update
+
+I removed `IndependentManifestErrorsAndEditsFollowTheSelectedSource`. In a full Linux run Fuju could no longer reach the New invitation button between lookup and click. The same code passed in isolation. The delayed settings test still changes the source list during an edit press. [R14–R16](access.md#r14) record the live editing, duplicate rejection, cached and rejected manifests and recovery. The old combined sequence no longer runs as a single automated scenario.
+
+This also affected a real press. I held the pointer down on New invitation, delivered a device list change, waited until the device appeared, then released the pointer. The previous panel discarded the button and the host never issued an invitation. The pairing control, invitation and device list now update independently. In `ADeviceArrivalDuringAnInvitationPressLeavesPairingUsable` the same sequence creates an invitation with Traverse explicitly off. Seven related checks passed in each of 15 fresh Linux processes.
+
+## Pasting an image on iOS
+
+The [simulator run](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277) cancelled the native Files and Photos sheets. After the user selected Paste, an item provider tried to load the PNG representation during attachment preparation. iOS reported that the operation was unauthorized. No upload had begun.
+
+Tcode now reads the pasteboard inside the requested paste, retaining the image data for a retry on the same draft. A failed read explains how to check paste permissions or attach the file directly. The driver responds only to the named paste or link confirmation. It checks image receipt separately from upload completion. I tested the driver against a local responder with a native alert, an inline confirmation and a previously authorized paste. Those checks exercise the driver only.
+
+## Retrying a picker upload
+
+[Android 15](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153093571215) opened Orchard.txt on a paired host. The heartbeat timed out during the first write. The client restored the thread over the LAN, then stalled on the same write. That trace establishes the failing stage. It does not identify the cause of the stall.
+
+I held the first write on a paired Linux host until the heartbeat expired, then limited individual writes on that connection's replacement. Resending the entire document failed again. After the change, only a missed heartbeat during an unfinished remote upload activates short writes for that draft for two minutes. Eleven 768-byte blocks and the last 534 bytes matched all 8,982 input bytes. The old partial file was gone. I also transferred the 1,500,650-byte photo using both write sizes. The test checks cancellation, removal of the partial file, ordered progress updates and equality of the delivered bytes. Six related checks passed in twelve fresh Linux processes.
+
+The Android driver now compares both original files with the actual uploads on the paired host. On Linux I exercised that comparison with a real encrypted connection and a separate Documents directory, then removed each upload and confirmed that the comparison failed.
+
 ## Cached usage after a second successful read
 
 On [macOS ARM64](https://github.com/jiayuqi7813/tcode/actions/runs/49675250092/job/153011531195), `ProfileCheckTests.SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut` compared an offline snapshot against the time of the login probe. The driver had successfully refreshed all accounts again before taking the fixture offline. Those two reads crossed a second boundary (1797378098 to 1797378099). Both supplied the same percentage. The driver now changes the second reading from 27% to 48%, waits for all probes to finish, verifies 48% and checks the failed refresh against that second sample's windows and timestamp. The production cache did not change. Ten independent Linux processes and [ten macOS processes](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035) passed.

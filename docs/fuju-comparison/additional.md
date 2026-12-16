@@ -4,6 +4,16 @@
 
 These are extra product states. Each image links to the original PNG.
 
+## Tools offered to the active harness
+
+Claude Code requested the lists for four servers. The first two views show the tool count and descriptions followed by the instruction channels. In the last view the connected ACP test process reports that it cannot attach MCP servers. The warning appears before the first tool.
+
+| Light | Dark |
+| --- | --- |
+| [![Claude Code tool lists, light](additional/RailListed-live-light.png)](additional/RailListed-live-light.png) | [![Claude Code tool lists, dark](additional/RailListed-live-dark.png)](additional/RailListed-live-dark.png) |
+| [![Instruction channels and text, light](additional/RailListed-instructions-light.png)](additional/RailListed-instructions-light.png) | [![Instruction channels and text, dark](additional/RailListed-instructions-dark.png)](additional/RailListed-instructions-dark.png) |
+| [![Tools offered to an ACP harness without HTTP MCP, light](additional/RailUnlisted-unavailable-light.png)](additional/RailUnlisted-unavailable-light.png) | [![Tools offered to an ACP harness without HTTP MCP, dark](additional/RailUnlisted-unavailable-dark.png)](additional/RailUnlisted-unavailable-dark.png) |
+
 ## Recovering a failed attachment on a narrow phone
 
 A paired client at 320 × 712 selects a damaged photo with a long file name, retries and removes it. The typed draft stays in the composer. The same checks ran in the compact Linux harness in both themes.
@@ -280,6 +290,8 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 
 ## iOS
 
+On an [iPhone 17 simulator](https://github.com/jiayuqi7813/tcode/actions/runs/49699653065/job/153094995277), I opened Files and Photos from the attachment sheet and cancelled both. The later paste failed before upload. See [what happened](../fuju/verification/regressions.md#pasting-an-image-on-ios).
+
 [iOS Simulator, Xcode 27](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035). Opening the link on a running simulator brings up the system confirmation. Pairing uses a separate launch with a fresh invitation. The connected view, selected thread and foreground history come from a separate host.
 
 | iOS start · 1206 × 2622 | iOS pair · 1206 × 2622 |
@@ -293,6 +305,10 @@ Linux with Fuju’s native text and image backends. The first three views use tw
 | iOS history · 1206 × 2622 | iOS foreground · 1206 × 2622 |
 | --- | --- |
 | [![iOS history](additional/ios-history.png)](additional/ios-history.png) | [![iOS foreground](additional/ios-foreground.png)](additional/ios-foreground.png) |
+
+| iPhone Files picker | iPhone Photos picker |
+| --- | --- |
+| [![iPhone Files picker](additional/ios-document.png)](additional/ios-document.png) | [![iPhone Photos picker](additional/ios-photos.png)](additional/ios-photos.png) |
 
 ## Review and merge
 

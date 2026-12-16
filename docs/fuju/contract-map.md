@@ -80,6 +80,8 @@ The following table indexes the pinned protocol by the C# module responsible for
 
 ### Additions after the baseline
 
+`session_status.injected_tools.servers` may include `listing_requested` on each attached server. The first authorized `tools/list` request sets it for that launch. Clients hide the status when the field is absent. Relaunching the harness clears the information.
+
 `preview_rewind` and `rewind_turn` accept an optional `last_seen_checkpoint` alongside the target `checkpoint_id`. The host rejects a stale view before dispatching either operation. A return across a relay does not forward the new provider's ID to the previous provider. Existing callers can omit the field.
 
 An optional `profile_id` on `refresh_models` selects the account to probe. Omitting it keeps the existing provider-wide command. Full peers see loading and errors for additional accounts and ACP in `catalog_status`, keyed by account ID or `acp:<agent ID>`. The provider-keyed fields retain their original shape. A failed refresh preserves the last usable catalog.
