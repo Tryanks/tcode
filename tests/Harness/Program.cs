@@ -13,6 +13,7 @@ if (Environment.GetEnvironmentVariable("TCODE_FIXTURE_CLAUDE") == "yes" &&
     Environment.ExitCode = await ClaudeAccount.RunAsync(args, accountHome);
     return;
 }
+if (args is ["--test-windows"] && OperatingSystem.IsWindows()) { TestWindows.Run(); return; }
 if (args is ["--ios-screen", var simulator, var trace]) { await IosScreen.Check(simulator, trace); return; }
 if (args is ["--android-wake", var activity]) { await AndroidWake.Check(activity, 10); return; }
 if (args is ["--android-pair", var launcher, var desktop]) { await AndroidWake.Check(launcher, 5, desktop); return; }
