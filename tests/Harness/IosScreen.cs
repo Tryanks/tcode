@@ -1,5 +1,6 @@
 using System.Diagnostics;
-using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 
@@ -18,10 +19,11 @@ internal static class IosScreen
         };
         async Task<JsonNode?> Request(string path, object? body = null)
         {
-            using var response = body == null ? await client.GetAsync(path, cancel) : await client.PostAsJsonAsync(path, body, cancel);
+            using var content = body == null ? null : new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+            using var response = content == null ? await client.GetAsync(path, cancel) : await client.PostAsync(path, content, cancel);
             var value = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancel))?["value"];
             if (!response.IsSuccessStatusCode)
-                throw new IOException($"{path} failed with {response.StatusCode} ({value?["error"]}).");
+                throw new IOException($"{path} failed with {response.StatusCode} ({value?["error"]}). {value?["message"]}");
             return value;
         }
         var session = await Request("session", new { capabilities = new { alwaysMatch = new
@@ -39,20 +41,27 @@ internal static class IosScreen
         }
         Task Save(string tag) => Sim("io", "screenshot", "artifacts/ios-" + tag + ".png");
         int Count(string stage) => File.ReadLines(trace).Count(line => line == stage);
-        async Task WaitFor(string stage, int target)
+        async Task WaitFor(string stage, int target, string? prompt = null)
         {
             long start = Environment.TickCount64;
             while (Count(stage) < target)
             {
                 if (Environment.TickCount64 - start > 30000)
                     throw new TimeoutException($"Waiting for {stage}. Received {string.Join(", ", File.ReadLines(trace))}.");
+                if (prompt != null && Controls(await Tree()).FirstOrDefault(n => Name(n) == prompt) is { } button)
+                {
+                    if (prompt == "Open") await Save("system-open");
+                    await Tap(button);
+                    prompt = null;
+                }
                 await Task.Delay(250, cancel);
             }
         }
         async Task<XElement> Tree() => XElement.Parse((string)(await Request(prefix + "source"))!);
         static IEnumerable<XElement> Controls(XElement root) => root.Descendants()
             .Where(n => (string?)n.Attribute("visible") != "false" && (string?)n.Attribute("enabled") != "false");
-        static string Name(XElement n) => (string?)n.Attribute("label") ?? (string?)n.Attribute("name") ?? "";
+        static string Name(XElement n) => (string?)n.Attribute("label") is { Length: > 0 } label ? label :
+            (string?)n.Attribute("name") ?? "";
         async Task<XElement> Find(params string[] labels)
         {
             var timer = Stopwatch.StartNew();
@@ -93,19 +102,16 @@ internal static class IosScreen
                 await WaitFor("picker-empty", before + 1);
             }
             string png = Convert.ToBase64String(await File.ReadAllBytesAsync("assets/icons/app/tcode.png", cancel));
+            await Sim("launch", "com.facebook.WebDriverAgentRunner.xctrunner");
             await Request(prefix + "wda/setPasteboard", new { content = png, contentType = "image" });
+            await Sim("launch", App);
             int uploaded = Count("attachment-ready");
             await Choose("Paste files or image");
-            await Task.Delay(800, cancel);
-            if (Controls(await Tree()).FirstOrDefault(n => Name(n) == "Allow Paste") is { } paste) await Tap(paste);
-            await WaitFor("attachment-ready", uploaded + 1);
+            await WaitFor("attachment-ready", uploaded + 1, "Allow Paste");
             await Save("pasted");
             int opened = Count("link-open");
             await Sim("openurl", Link);
-            var open = await Find("Open");
-            await Save("system-open");
-            await Tap(open);
-            await WaitFor("link-open", opened + 1);
+            await WaitFor("link-open", opened + 1, "Open");
             await Find("Scan a QR code", "Invitation link");
             await Save("warm-link");
             await Sim("terminate", App);

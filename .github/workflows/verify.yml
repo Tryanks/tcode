@@ -217,6 +217,14 @@ jobs:
           awk -F"'" '/^launchable-activity:/ { print $2 }' artifacts/package.txt > artifacts/activity.txt
           test -s artifacts/activity.txt
           sudo chown "$USER" /dev/kvm
+      - name: Install the Android test image before starting the host
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3; do
+            if "$sdk" --install "system-images;android-35;google_apis;x86_64" --channel=0; then exit 0; fi
+            df -h "$ANDROID_HOME"
+          done
+          exit 1
       - name: Start the host for a local iroh connection
         run: |
           dotnet build src/Tcode -c Debug

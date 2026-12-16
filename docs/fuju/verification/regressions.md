@@ -4,6 +4,16 @@
 
 These cases explain changes to the checks and the behavior that exposed them. A fresh process is an independent launch. The cold runs below tested a specific change after the failure was investigated.
 
+## File input on the web
+
+The published-client check for the file chooser timed out. In a headed Chromium 156 window, the managed browser exposed `showOpenFilePicker` but denied file-system handles. For one-time attachment uploads the browser now uses a standard multiple-file input. It limits the photo choice to images, removes the element on cancellation or completion and reads the selected blobs through the same stream as a drop. [U59](screens.md#u59) records the native dialog limitation. The browser cases used actual input controls and checked stored bytes. Ten cases passed on Debian in each of three independent runs.
+
+## Mobile runner setup
+
+On [Android](https://github.com/jiayuqi7813/tcode/actions/runs/49682838007/job/153036410921) the SDK manager failed while unzipping the API 35 system image. The emulator never started. The workflow now installs that image before starting the host and gives the SDK manager three attempts. This does not retry an application check.
+
+On [iOS](https://github.com/jiayuqi7813/tcode/actions/runs/49682838007/job/153038226045) the simulator restored the thread, then the first WebDriverAgent request returned 400. [WebDriverAgent 16.15.3](https://github.com/appium/WebDriverAgent/blob/v16.15.3/WebDriverAgentLib/Routing/FBHTTPServer.m#L513-L525) rejects any Transfer-Encoding header. A loopback receiver with that restriction reproduced the failure on the first request from `782479ba`. The driver now serializes each request to UTF-8 with a known length. The full request sequence, including a 2,256,149-byte image request, passed the transport check. The receiver simulated prompt responses. Only the native job checks the actual OS dialogs.
+
 ## Cached usage after a second successful read
 
 On [macOS ARM64](https://github.com/jiayuqi7813/tcode/actions/runs/49675250092/job/153011531195), `ProfileCheckTests.SignInAndUsageStayWithTheChosenHomeAcrossCancellationAndSignOut` compared an offline snapshot against the time of the login probe. The driver had successfully refreshed all accounts again before taking the fixture offline. Those two reads crossed a second boundary (1797378098 to 1797378099). Both supplied the same percentage. The driver now changes the second reading from 27% to 48%, waits for all probes to finish, verifies 48% and checks the failed refresh against that second sample's windows and timestamp. The production cache did not change. Ten independent Linux processes and [ten macOS processes](https://github.com/jiayuqi7813/tcode/actions/runs/49679201038/job/153025781035) passed.
