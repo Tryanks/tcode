@@ -145,6 +145,7 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             });
         BindSidebarPreferences();
         Unmounted.Register(() => { if (connection != null) _ = connection.DisposeAsync(); });
+        Unmounted.Register(ReleasePreviews);
         ObserveDevicePreferences();
 #if IOS || ANDROID
         ObserveMobileConnection();
@@ -165,7 +166,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
             }).Grow(),
                 Show(() => Page == "palette", PaletteView),
                 Show(() => WorkspaceNotice.Length > 0, () => new NoticePosition(WorkspaceNotification())),
-                RuntimeCards())
+                RuntimeCards()
+#if TCODE_WPE
+                , HiddenPages()
+#endif
+                )
                 .AlignItems(Align.Stretch).Visible(() => MigrationState.Length == 0).Grow()
         ).AlignItems(Align.Stretch).Grow()).OnPointerPressed(Design.MovePreeditCaret).OnKeyDown(PaneShortcut);
         return CompactBackGesture(workspace, window, Back);
@@ -240,6 +245,11 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         var topic = (string?)envelope["topic"]?["type"];
         var data = envelope["event"]?["content"];
         if ((string?)Scope?["type"] == "space" && topic is "settings" or "providers" or "hosting" or "index" or "runtime_events") return;
+        if (topic == "preview")
+        {
+            PreviewEvent(envelope["topic"], type, data);
+            return;
+        }
         if (topic == "space_index" && (string?)envelope["topic"]?["content"]?["space_id"] != (string?)Scope?["content"]?["space_id"]) return;
         if (type == "scope_snapshot" && replica.SameScope(data) && !restoring)
         {
@@ -248,6 +258,8 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
         }
         if (type == "scope_snapshot" && replica.Scope != null && !replica.SameScope(data))
         {
+            previewOffered = false;
+            ReleasePreviews();
             InvalidateArtwork();
             readThrough.Clear();
             localProjectFolds.Clear();
@@ -354,6 +366,9 @@ public sealed partial class Workspace(string hostId, Action showMachines, Func<b
                 ReceiveRuntime(runtime);
                 break;
         }
+        if (type is "scope_snapshot" or "settings_snapshot" or "settings_replaced") OfferPreview();
+        if (type is "session_status_replaced" or "index_activities_changed")
+            foreach (var page in previewPages.Values.ToArray()) page.ReleaseIdle();
         if (topic != "terminal" && envelope["topic"]?["content"]?["session_id"] == null)
             DeliverPaneEvents(envelope, threadEvent: false);
         OnToolsEvent(envelope);

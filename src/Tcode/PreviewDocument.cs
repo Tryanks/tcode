@@ -290,7 +290,6 @@ internal sealed class PreviewDocument(Func<string, bool, Task<JsonNode?>> execut
         {
             token.ThrowIfCancellationRequested();
             if (failure() is { } error) throw new InvalidOperationException(error);
-            pending.Clear();
             JsonObject? page = null;
             try
             {
@@ -302,6 +301,8 @@ internal sealed class PreviewDocument(Func<string, bool, Task<JsonNode?>> execut
                 // An in-flight invocation can lose its execution context in a redirect.
                 if (failure() is { } reason) throw new InvalidOperationException(reason, ex);
             }
+            if (page == null && pending.Count > 0 && Environment.TickCount64 >= deadline) break;
+            pending.Clear();
             string current = (string?)page?["url"] ?? "";
             if (!committed(current) || page == null) pending.Add("navigation");
             if (selector != null && (bool?)page?["selector"] != true) pending.Add("selector");

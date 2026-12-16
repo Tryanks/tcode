@@ -16,6 +16,9 @@ public sealed partial class Workspace
     {
         private IComObject<ICoreWebView2Controller>? controller;
         private IComObject<ICoreWebView2>? webview;
+        private CoreWebView2Events? events;
+        private ulong navigation;
+        public string? Failure { get; private set; }
         private bool closed, visible;
         private string? destination;
         private DirectoryInfo? temporaryProfile;
@@ -71,6 +74,18 @@ public sealed partial class Workspace
             controller.IsVisible = visible;
             webview = controller.CoreWebView2;
             if (webview == null) throw new InvalidOperationException("WebView2 is unavailable");
+            events = new CoreWebView2Events(webview);
+            events.NavigationStarting += (_, e) =>
+            {
+                navigation = e.NavigationId;
+                Failure = null;
+            };
+            events.NavigationCompleted += (_, e) =>
+            {
+                if (e.NavigationId == navigation && !e.IsSuccess &&
+                    e.WebErrorStatus != COREWEBVIEW2_WEB_ERROR_STATUS.COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
+                    Failure = e.WebErrorStatus.ToString();
+            };
             await webview.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
                 new JsonObject { ["source"] = bootstrap, ["worldName"] = "tcode" }.ToJsonString());
             await webview.CallDevToolsProtocolMethodAsync("Page.addScriptToEvaluateOnNewDocument",
@@ -153,6 +168,7 @@ public sealed partial class Workspace
         public string? Address => webview?.Source;
         public void Navigate(string address)
         {
+            Failure = null;
             destination = address;
             webview?.Navigate(address);
         }
@@ -168,6 +184,7 @@ public sealed partial class Workspace
         public void Dispose()
         {
             closed = true;
+            events?.Dispose();
             webview?.Dispose();
             controller?.Object.Close();
             controller?.Dispose();

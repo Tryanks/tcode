@@ -56,10 +56,10 @@ public sealed partial class Workspace
                 view.Settings.AllowFileAccess = false;
                 view.Settings.AllowContentAccess = false;
                 view.Settings.MixedContentMode = MixedContentHandling.NeverAllow;
-                view.SetWebViewClient(new WebViewClient());
                 parent.AddView(view, new FrameLayout.LayoutParams(1, 1));
 
                 surface = new(view, parent, profile, proxy != null);
+                view.SetWebViewClient(new Navigation(surface));
                 if (proxy == null)
                 {
                     localViews++;
@@ -149,10 +149,24 @@ public sealed partial class Workspace
             view.Visibility = visible ? ViewStates.Visible : ViewStates.Invisible;
         }
 
+        private sealed class Navigation(AndroidPreview owner) : WebViewClient
+        {
+            public override void OnPageStarted(Android.Webkit.WebView? view, string? url, Android.Graphics.Bitmap? favicon)
+                => owner.Failure = null;
+
+            public override void OnReceivedError(Android.Webkit.WebView? view, IWebResourceRequest? request, WebResourceError? error)
+            {
+                if (request?.IsForMainFrame == true && error != null)
+                    owner.Failure = error.Description?.ToString() ?? error.ErrorCode.ToString();
+            }
+        }
+
+        public string? Failure { get; private set; }
         public string? Address => view.Url;
         public void Navigate(string url)
         {
             if (disposed) return;
+            Failure = null;
             if (ready.Task.IsCompletedSuccessfully) view.LoadUrl(url);
             else queuedUrl = url;
         }

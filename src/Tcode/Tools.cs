@@ -53,7 +53,7 @@ public sealed partial class Workspace
         subscribedThread = thread;
         if (ToolAllowed("preview"))
         {
-            subscribedToolTopics.Add("preview_session");
+            if (ToolString(Scope, "type") != "space") subscribedToolTopics.Add("preview_session");
             subscribedToolTopics.Add("dev_servers");
         }
         foreach (var topic in subscribedToolTopics)
@@ -81,8 +81,7 @@ public sealed partial class Workspace
         DisconnectTools();
         gitStatus = null;
         devServers = null;
-        previewSession = null;
-        PreviewAddress = "";
+        ResetPreview();
         ClearGit();
         ClearPullRequests();
         ToolRevision++;
@@ -101,9 +100,6 @@ public sealed partial class Workspace
         if (!toolsMounted) return;
         ConnectTools(SessionId);
         var topic = envelope["topic"];
-        if (ToolString(topic, "type") == "preview" &&
-            ToolString(topic?["content"]?["client"], "id") != previewClientId)
-            return;
         var message = envelope["event"];
         var item = message?["content"];
         if (item is null)
@@ -120,15 +116,8 @@ public sealed partial class Workspace
             case "session_status_replaced":
                 UpdateTerminalSubscriptions(item);
                 break;
-            case "preview_request":
-                _ = HandlePreviewRequest(item);
-                return;
-            case "preview_request_cancelled":
-                CancelPreviewRequest(item);
-                return;
             case "preview_session_replaced":
-                previewSession = item;
-                ClaimPreview(false);
+                PreviewSessionChanged(item);
                 break;
             case "dev_servers_replaced":
                 devServers = item.AsArray();
@@ -139,9 +128,8 @@ public sealed partial class Workspace
         ToolRevision++;
     }
 
-    private IPreviewSurface? previewSurface;
-    private string? previewSlot;
-    private (string Intended, string? Previous)? previewNavigation;
+    private IPreviewSurface? previewSurface => previewViewport?.Page?.Surface;
+    private string? previewSlot => previewViewport?.Page?.Slot;
     private void SetPreviewReady(bool ready) => PreviewReady = ready;
     [State] public partial bool PreviewReady { get; set; }
     [State] public partial string PreviewAddress { get; set; } = "";
@@ -198,18 +186,18 @@ public sealed partial class Workspace
         Dynamic(() =>
         {
             _ = ToolRevision;
-            if (previewSession?["renderer"] is not JsonNode renderer || ToolString(renderer, "id") == previewClientId) return null;
+            if (!PreviewElsewhere || previewSession?["renderer"] is not JsonNode renderer) return null;
             var rows = Column(Text(L("preview.elsewhere").Replace("%{device}", ToolString(renderer, "name"))).Wrap()).Padding(8).Gap(4);
             foreach (var tab in ToolItems(previewSession?["tabs"]))
             {
                 string url = ToolString(tab, "url");
                 if (url.Length > 0) rows.Add(SubtleButton(url, () => _ = OpenPreview(url)));
             }
-            if (previewSurface is IPreviewScript && !ViewOnly) rows.Add(SubtleButton(L("preview.show_here"), () => ClaimPreview(true)));
+            if (PreviewHost.previewOffered && Online) rows.Add(SubtleButton(L("preview.show_here"), () => ClaimPreview(true)));
             return rows;
-        }), Show(() => IsLocalHost || Online, () =>
+        }), Show(() => { _ = ToolRevision; return Online && !PreviewElsewhere; }, () =>
         {
-            var frame = Column(new PreviewViewport(this).AlignSelf(Align.Stretch).Grow())
+            var frame = Column(Dynamic(() => new PreviewViewport(this, SessionId).AlignSelf(Align.Stretch).Grow()).Grow())
                 .AlignItems(Align.Stretch).Grow().Padding(1).Border(1, Design.Border).CornerRadius(10).Clip();
             int margin = OperatingSystem.IsAndroid() ? 0 : 8;
             return Column(frame).AlignItems(Align.Stretch).Grow().Padding(margin, margin, margin, margin);
@@ -219,8 +207,15 @@ public sealed partial class Workspace
 
     private async Task OpenPreview(string value)
     {
-        var surface = previewSurface;
-        if (surface == null)
+        if (PreviewElsewhere && PreviewHost.previewOffered && Online)
+        {
+            if (PreviewUri(value) is not { } target) return;
+            pendingPreview = target.AbsoluteUri;
+            ClaimPreview(true);
+            return;
+        }
+        var page = previewViewport?.Page;
+        if (page?.Surface == null)
         {
             if (IsLocalHost || OperatingSystem.IsBrowser()) await OpenExternal(value);
             else Error = L("preview.remote_isolation_unavailable");
@@ -228,19 +223,39 @@ public sealed partial class Workspace
         }
         try
         {
-            NavigatePreview(surface, value);
+            page.Navigate(value);
+            page.UserActed();
         }
         catch (Exception ex) { Error = ex.Message; }
     }
 
-    private Uri? PreviewUri(string value)
+    internal static Uri? PreviewLocation(string value, bool external)
     {
         string address = value.Trim();
-        if (ushort.TryParse(address, out ushort port) && port > 0)
+        if (address.Length == 0) return null;
+        int scheme = address.IndexOf("://", StringComparison.Ordinal);
+        if (ushort.TryParse(address, out ushort port))
+        {
+            if (port == 0) return null;
             address = $"http://localhost:{port}/";
-        else if (address.StartsWith("localhost:", StringComparison.OrdinalIgnoreCase))
+        }
+        else if (address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+            address.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
+            address.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+            return !external && Uri.TryCreate(address, UriKind.Absolute, out var document) ? document : null;
+        else if (scheme <= 0 || !Uri.CheckSchemeName(address[..scheme]))
+        {
+            if (address.StartsWith("//", StringComparison.Ordinal)) address = address[2..];
+            if (address.StartsWith('/') || address.Contains('\\')) return null;
             address = "http://" + address;
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        }
+        return Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+            uri.UserInfo.Length == 0 && uri.Port != 0 ? uri : null;
+    }
+
+    private Uri? PreviewUri(string value, bool external = false)
+    {
+        if (PreviewLocation(value, external) is not { } uri)
         {
             Error = L("preview.url_placeholder");
             return null;
@@ -255,7 +270,7 @@ public sealed partial class Workspace
 
     private async Task OpenExternal(string value)
     {
-        if (PreviewUri(value) is not { } uri)
+        if (PreviewUri(value, external: true) is not { } uri)
             return;
         try
         {
@@ -264,19 +279,6 @@ public sealed partial class Workspace
                 Error = L("preview.unavailable");
         }
         catch (Exception ex) { Error = ex.Message; }
-    }
-
-    private void NavigatePreview(IPreviewSurface surface, string value)
-    {
-        if (PreviewUri(value) is not { } uri)
-            throw new InvalidOperationException(Error);
-        if (!IsLocalHost && previewSlot == null)
-            throw new InvalidOperationException(L("preview.remote_isolation_unavailable"));
-        if (surface != previewSurface)
-            return;
-        previewNavigation = (uri.AbsoluteUri, surface.Address);
-        PreviewAddress = uri.AbsoluteUri;
-        surface.Navigate(uri.AbsoluteUri);
     }
 
     private async Task<string> RoutePreview(Uri uri)

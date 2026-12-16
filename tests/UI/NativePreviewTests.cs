@@ -12,7 +12,7 @@ using Fuju;
 namespace Tcode.Tests;
 
 [TestClass, DoNotParallelize]
-public sealed class NativePreviewTests
+public sealed partial class NativePreviewTests
 {
     private const string X11 = "libX11.so.6";
     [DllImport(X11)] private static extern nint XOpenDisplay(nint name);

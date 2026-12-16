@@ -8,6 +8,20 @@ namespace Tcode;
 
 public sealed partial class Workspace
 {
+    private readonly Signal<WaylandPreview[]> hiddenPages = new([]);
+
+    private Node HiddenPages() =>
+        For(() => hiddenPages.Value, page => page, page => page.Content().Visible(false));
+
+    private void HidePage(WaylandPreview surface) =>
+        hiddenPages.Value = [.. hiddenPages.Value, surface];
+
+    private void RemoveHiddenPage(PreviewPage owner)
+    {
+        if (owner.Surface is WaylandPreview page && hiddenPages.Value.Contains(page))
+            hiddenPages.Value = hiddenPages.Value.Where(p => p != page).ToArray();
+    }
+
     internal sealed class WaylandPreview : LinuxWebKit, IPreviewSurface
     {
         private readonly Signal<Size> size = new(new Size(1, 1));

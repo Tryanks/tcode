@@ -9,6 +9,7 @@
     <DefineConstants>$(DefineConstants);TCODE_VISUAL_PHONE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Host/Tools/ToolClient.cs" Link="ToolClient.cs" Condition="'$(TcodeWebKit)' == 'true'" />
     <Compile Remove="LinuxTypographyTests.cs" Condition="!$([MSBuild]::IsOSPlatform('Linux'))" />
     <Compile Remove="PreviousReleaseTests.cs" Condition="'$(TCODE_RELEASE_058)' == ''" />
     <ProjectReference Include="../../src/Tcode/Tcode.csproj" />

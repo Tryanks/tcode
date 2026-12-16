@@ -22,18 +22,24 @@ public sealed partial class Workspace
         private Failed? failed;
         private Changed? changed;
         private nuint changedId, failedId;
+        private bool startingErrorDocument;
 
         private void ObserveNavigation()
         {
             changed = (_, stage, _) =>
             {
-                if (stage == 0) Failure = null; // WEBKIT_LOAD_STARTED
+                if (stage != 0) return;
+                if (!startingErrorDocument) Failure = null;
+                startingErrorDocument = false;
             };
             failed = (_, _, _, error, _) =>
             {
                 // WebKit reports a cancelled load while switching URLs.
-                if (error != 0 && Marshal.ReadInt32(error, 4) != 302)
+                if (error != 0 && Marshal.ReadInt32(error, 4) is not (302 or 102))
+                {
                     Failure = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8));
+                    startingErrorDocument = true;
+                }
                 return 0;
             };
             failedId = g_signal_connect_data(webview, "load-failed", Marshal.GetFunctionPointerForDelegate(failed), 0, 0, 0);

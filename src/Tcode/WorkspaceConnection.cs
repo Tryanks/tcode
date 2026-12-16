@@ -44,6 +44,7 @@ public sealed partial class Workspace
             current.StartupChanged = status => window.Post(() => { if (Current(current)) UpdateMigration(status); });
         }
 #endif
+        if (old != null) ReleasePreviews();
         ownedConnection = current;
         Online = false;
         InvalidatePermissions();
@@ -109,6 +110,7 @@ public sealed partial class Workspace
     {
         if (!Current(current)) return;
         Online = online;
+        if (!online) ReleasePreviews();
         if (online)
         {
             MachineFailure = null;
@@ -124,6 +126,7 @@ public sealed partial class Workspace
     {
         if (!Current(current)) return;
         Online = false;
+        ReleasePreviews();
         ClearRuntimeCards();
         if (OperatingSystem.IsBrowser())
         {
