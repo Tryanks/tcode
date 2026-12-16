@@ -49,6 +49,7 @@ pub(crate) struct Stylesheet {
 #[derive(Debug, Clone)]
 pub(crate) struct Rule {
     condition: Option<usize>,
+    body: String,
     pub(crate) selectors: Vec<Selector>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) order: usize,
@@ -64,6 +65,7 @@ pub(crate) struct Declaration {
 #[derive(Debug, Clone)]
 struct MediaQuery {
     branches: Vec<MediaBranch>,
+    container: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +107,7 @@ pub(crate) struct Specificity(pub(crate) u16, pub(crate) u16, pub(crate) u16);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Selector {
+    source: String,
     pub(crate) parts: Vec<(Option<Combinator>, CompoundSelector)>,
     pub(crate) pseudo_element: Option<PseudoElement>,
     pub(crate) specificity: Specificity,
@@ -121,6 +124,7 @@ pub(crate) enum Combinator {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CompoundSelector {
+    offset: usize,
     pub(crate) tag: Option<String>,
     pub(crate) universal: bool,
     pub(crate) id: Option<String>,
@@ -172,15 +176,21 @@ impl Stylesheet {
         sheet
     }
 
-    pub(crate) fn conditions(&self, env: MediaEnv) -> Vec<bool> {
-        self.conditions
+    pub(crate) fn active(&self, env: MediaEnv) -> ActiveRules<'_> {
+        let conditions: Vec<_> = self
+            .conditions
             .iter()
-            .map(|lists| lists.iter().all(|query| query.matches(env)))
-            .collect()
-    }
-
-    pub(crate) fn active(&self, conditions: &[bool]) -> ActiveRules<'_> {
-        let mut active = ActiveRules::default();
+            .map(|queries| queries.iter().all(|q| q.container || q.matches(env)))
+            .collect();
+        let mut active = ActiveRules {
+            passes: Default::default(),
+            containers: self
+                .conditions
+                .iter()
+                .map(|queries| queries.iter().filter(|q| q.container).collect())
+                .collect(),
+            env,
+        };
         for rule in &self.rules {
             if rule.condition.is_some_and(|ix| !conditions[ix]) {
                 continue;
@@ -207,19 +217,85 @@ impl Stylesheet {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct ActiveRules<'a> {
     passes: [Vec<(&'a Rule, Vec<&'a Selector>)>; 3],
+    containers: Vec<Vec<&'a MediaQuery>>,
+    env: MediaEnv,
 }
 
 impl<'a> ActiveRules<'a> {
+    pub(super) fn svg_styles(
+        &self,
+        doc: &Document,
+        node: NodeId,
+        container: Option<f32>,
+        budget: &mut Budget,
+    ) -> String {
+        let mut matching = Matching {
+            doc,
+            budget,
+            seen: HashMap::new(),
+        };
+        let mut css = String::new();
+        for (rule, selectors) in &self.passes[0] {
+            if !matching.budget.spend(1 + rule.body.len() / 64) {
+                break;
+            }
+            if !self.applies(rule, container) {
+                continue;
+            }
+            for (index, selector) in selectors.iter().enumerate() {
+                if index != 0 {
+                    css.push(',');
+                }
+                css.push_str(&selector.source);
+                'scope: for (i, (combinator, part)) in
+                    selector.parts.iter().enumerate().skip(1).rev()
+                {
+                    if *combinator != Some(Combinator::Descendant) {
+                        continue;
+                    }
+                    let mut parent = doc.nodes[node].parent;
+                    while let Some(id) = parent {
+                        if matching.budget.ran_out() {
+                            return String::new();
+                        }
+                        if matching.parts(selector, i - 1, id) {
+                            css.push(',');
+                            css.push_str(&selector.source[part.offset..]);
+                            break 'scope;
+                        }
+                        parent = doc.nodes[id].parent;
+                    }
+                }
+            }
+            css.push('{');
+            css.push_str(&rule.body);
+            css.push('}');
+        }
+        css
+    }
+
+    fn applies(&self, rule: &Rule, container: Option<f32>) -> bool {
+        rule.condition.is_none_or(|ix| {
+            self.containers[ix].iter().all(|query| {
+                container.is_some_and(|width| {
+                    query.matches(MediaEnv {
+                        viewport_width: width,
+                        ..self.env
+                    })
+                })
+            })
+        })
+    }
+
     pub(crate) fn root_properties(&self) -> Vec<(&'a str, &'a str)> {
         let mut declared = Vec::new();
         for (rule, selectors) in &self.passes[0] {
             let targets_root = selectors
                 .iter()
                 .any(|sel| sel.parts.len() == 1 && is_root_compound(&sel.parts[0].1));
-            if !targets_root {
+            if !targets_root || !self.applies(rule, None) {
                 continue;
             }
             for decl in &rule.declarations {
@@ -236,6 +312,7 @@ impl<'a> ActiveRules<'a> {
         doc: &Document,
         node_id: NodeId,
         pseudo: Option<PseudoElement>,
+        container: Option<f32>,
         budget: &mut Budget,
     ) -> Vec<&'a Declaration> {
         let pass = match pseudo {
@@ -252,6 +329,9 @@ impl<'a> ActiveRules<'a> {
         for (rule, selectors) in &self.passes[pass] {
             if matching.budget.ran_out() {
                 break;
+            }
+            if !self.applies(rule, container) {
+                continue;
             }
             let best_spec = selectors
                 .iter()
@@ -299,7 +379,15 @@ pub(crate) fn parse_declarations(raw: &str) -> Vec<Declaration> {
         } else {
             false
         };
-        if !val.is_empty() {
+        if name == "font" {
+            if let Some(properties) = font_properties(val) {
+                out.extend(properties.map(|(name, value)| Declaration {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                    important,
+                }));
+            }
+        } else if !val.is_empty() {
             out.push(Declaration {
                 name,
                 value: val.to_string(),
@@ -308,6 +396,40 @@ pub(crate) fn parse_declarations(raw: &str) -> Vec<Declaration> {
         }
     }
     out
+}
+
+fn font_properties(value: &str) -> Option<[(&str, &str); 5]> {
+    let tokens = split_whitespace_preserving_parens(value);
+    let mut style = "normal";
+    let mut weight = "normal";
+    let mut rest = value;
+    for token in tokens {
+        rest = rest.trim_start();
+        let tail = rest.strip_prefix(token)?.trim_start();
+        match token {
+            "italic" | "oblique" => style = token,
+            "normal" => {}
+            "bold" | "bolder" | "lighter" => weight = token,
+            _ if number(token).is_some_and(|n| n > 0.) => weight = token,
+            _ => {
+                let size = token.split('/').next()?;
+                let rest = rest.strip_prefix(size)?.trim_start();
+                let (height, family) = match rest.strip_prefix('/') {
+                    Some(s) => s.trim_start().split_once(char::is_whitespace)?,
+                    None => ("normal", rest),
+                };
+                return (!size.is_empty() && !family.trim().is_empty()).then_some([
+                    ("font-style", style),
+                    ("font-weight", weight),
+                    ("font-size", size),
+                    ("line-height", height),
+                    ("font-family", family.trim()),
+                ]);
+            }
+        }
+        rest = tail;
+    }
+    None
 }
 
 #[derive(Debug, Default)]
@@ -554,11 +676,17 @@ fn parse_rules(
                 let block = &cleaned[block_start..block_end];
                 pos = (block_end + 1).min(bytes.len());
                 let lower_header = header.to_ascii_lowercase();
-                let inner = if let Some(query) = lower_header.strip_prefix("@media") {
+                let inner = if let Some(query) = lower_header
+                    .strip_prefix("@media")
+                    .or_else(|| lower_header.strip_prefix("@container"))
+                {
                     let mut lists = condition
                         .map(|ix| sheet.conditions[ix].clone())
                         .unwrap_or_default();
-                    lists.push(parse_media_query(query));
+                    lists.push(MediaQuery {
+                        branches: query.split(',').map(parse_media_branch).collect(),
+                        container: lower_header.starts_with("@container"),
+                    });
                     sheet.conditions.push(lists);
                     Some(Some(sheet.conditions.len() - 1))
                 } else if lower_header.starts_with("@supports")
@@ -601,6 +729,7 @@ fn parse_rules(
         *order += 1;
         sheet.rules.push(Rule {
             condition,
+            body: body.to_owned(),
             selectors,
             declarations,
             order: *order,
@@ -703,12 +832,6 @@ fn split_declarations(s: &str) -> Vec<&str> {
         out.push(tail);
     }
     out
-}
-
-fn parse_media_query(raw: &str) -> MediaQuery {
-    MediaQuery {
-        branches: raw.split(',').map(parse_media_branch).collect(),
-    }
 }
 
 fn parse_media_branch(raw: &str) -> MediaBranch {
@@ -874,6 +997,7 @@ fn parse_selector(raw: &str, depth: usize, left_out: &mut bool) -> Option<Select
         .count()
         >= 2;
     Some(Selector {
+        source: s.to_owned(),
         parts,
         pseudo_element,
         specificity,
@@ -896,7 +1020,10 @@ fn parse_compound(
     left_out: &mut bool,
 ) -> Option<(CompoundSelector, Option<PseudoElement>)> {
     let bytes = s.as_bytes();
-    let mut compound = CompoundSelector::default();
+    let mut compound = CompoundSelector {
+        offset: *pos,
+        ..Default::default()
+    };
     let mut pseudo_el = None;
     let start = *pos;
 
@@ -1255,4 +1382,33 @@ fn attr_matches(attr: &AttrMatcher, el: &ElementData) -> bool {
         AttrOp::Suffix => !attr.value.is_empty() && val.ends_with(&attr.value),
         AttrOp::Substring => !attr.value.is_empty() && val.contains(&attr.value),
     }
+}
+
+pub(crate) fn split_whitespace_preserving_parens(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0u32;
+    let mut start = None;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => {
+                start.get_or_insert(i);
+                depth += 1;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+            }
+            c if c.is_ascii_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+            }
+            _ => {
+                start.get_or_insert(i);
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
 }

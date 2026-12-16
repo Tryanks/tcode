@@ -2,21 +2,6 @@ use gpui::{Hsla, Rgba};
 
 use super::css::{MAX_NESTING, number};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum CssColor {
-    Exact(Hsla),
-    CurrentColor,
-}
-
-impl CssColor {
-    pub(crate) fn resolve(self, current: Hsla) -> Hsla {
-        match self {
-            Self::Exact(color) => color,
-            Self::CurrentColor => current,
-        }
-    }
-}
-
 pub(crate) fn hsla_to_css(color: Hsla) -> String {
     let rgba: Rgba = color.into();
     let r = (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -30,11 +15,11 @@ pub(crate) fn hsla_to_css(color: Hsla) -> String {
     }
 }
 
-pub(crate) fn parse_color_for_mode(raw: &str, dark: bool) -> Option<CssColor> {
-    parse_nested_color(raw, dark, 0)
+pub(crate) fn parse_color_for_mode(raw: &str, dark: bool, current: Hsla) -> Option<Hsla> {
+    parse_nested_color(raw, dark, current, 0)
 }
 
-fn parse_nested_color(raw: &str, dark: bool, depth: usize) -> Option<CssColor> {
+fn parse_nested_color(raw: &str, dark: bool, current: Hsla, depth: usize) -> Option<Hsla> {
     if depth > MAX_NESTING {
         return None;
     }
@@ -43,33 +28,33 @@ fn parse_nested_color(raw: &str, dark: bool, depth: usize) -> Option<CssColor> {
         return None;
     }
     if s.eq_ignore_ascii_case("currentcolor") {
-        return Some(CssColor::CurrentColor);
+        return Some(current);
     }
     if s.eq_ignore_ascii_case("transparent") {
-        return Some(CssColor::Exact(Hsla::transparent_black()));
+        return Some(Hsla::transparent_black());
     }
     if let Some(hex) = s.strip_prefix('#') {
-        return parse_hex(hex).map(CssColor::Exact);
+        return parse_hex(hex);
     }
     let lower = s.to_ascii_lowercase();
     if let Some(inner) = strip_func(&lower, "light-dark") {
         let parts = split_top_level_commas(inner);
         if parts.len() == 2 {
             let chosen = if dark { parts[1] } else { parts[0] };
-            return parse_nested_color(chosen, dark, depth + 1);
+            return parse_nested_color(chosen, dark, current, depth + 1);
         }
         return None;
     }
     if let Some(inner) = strip_func(&lower, "rgba").or_else(|| strip_func(&lower, "rgb")) {
-        return parse_rgb(inner).map(CssColor::Exact);
+        return parse_rgb(inner);
     }
     if let Some(inner) = strip_func(&lower, "hsla").or_else(|| strip_func(&lower, "hsl")) {
-        return parse_hsl(inner).map(CssColor::Exact);
+        return parse_hsl(inner);
     }
     if let Some(inner) = strip_func(&lower, "color-mix") {
-        return parse_color_mix(inner, dark, depth);
+        return parse_color_mix(inner, dark, current, depth);
     }
-    named_color(&lower).map(|rgb| CssColor::Exact(rgb_u32(rgb, 1.0)))
+    named_color(&lower).map(|rgb| rgb_u32(rgb, 1.0))
 }
 
 fn strip_func<'a>(s: &'a str, name: &str) -> Option<&'a str> {
@@ -221,13 +206,13 @@ fn parse_alpha(raw: &str) -> Option<f32> {
     }
 }
 
-fn parse_color_mix(inner: &str, dark: bool, depth: usize) -> Option<CssColor> {
+fn parse_color_mix(inner: &str, dark: bool, current: Hsla, depth: usize) -> Option<Hsla> {
     let parts = split_top_level_commas(inner);
     if parts.len() != 3 {
         return None;
     }
-    let (c1, p1) = parse_mix_arg(parts[1], dark, depth)?;
-    let (c2, p2) = parse_mix_arg(parts[2], dark, depth)?;
+    let (c1, p1) = parse_mix_arg(parts[1], dark, current, depth)?;
+    let (c2, p2) = parse_mix_arg(parts[2], dark, current, depth)?;
     let (w1, w2) = match (p1, p2) {
         (Some(a), Some(b)) => {
             let sum = a + b;
@@ -258,10 +243,15 @@ fn parse_color_mix(inner: &str, dark: bool, depth: usize) -> Option<CssColor> {
             a: a.clamp(0.0, 1.0),
         }
     };
-    Some(CssColor::Exact(mixed.into()))
+    Some(mixed.into())
 }
 
-fn parse_mix_arg(arg: &str, dark: bool, depth: usize) -> Option<(Hsla, Option<f32>)> {
+fn parse_mix_arg(
+    arg: &str,
+    dark: bool,
+    current: Hsla,
+    depth: usize,
+) -> Option<(Hsla, Option<f32>)> {
     let trimmed = arg.trim();
     let mut color_str = trimmed;
     let mut pct = None;
@@ -276,10 +266,10 @@ fn parse_mix_arg(arg: &str, dark: bool, depth: usize) -> Option<(Hsla, Option<f3
             pct = Some(p / 100.0);
         }
     }
-    match parse_nested_color(color_str, dark, depth + 1)? {
-        CssColor::Exact(c) => Some((c, pct)),
-        CssColor::CurrentColor => None,
-    }
+    Some((
+        parse_nested_color(color_str, dark, current, depth + 1)?,
+        pct,
+    ))
 }
 
 pub(crate) fn split_top_level_commas(input: &str) -> Vec<&str> {

@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use gpui::{
-    AbsoluteLength, AlignItems, AvailableSpace, DefiniteLength, HighlightStyle, Hsla, Length,
-    ObjectFit, Overflow, Position, StrikethroughStyle, StyledImage as _, TextAlign, UnderlineStyle,
-    img, linear_color_stop, linear_gradient, relative, size,
+    AbsoluteLength, AlignItems, AvailableSpace, DefiniteLength, GridPlacement, HighlightStyle,
+    Hsla, Length, ObjectFit, Overflow, Position, StrikethroughStyle, StyledImage as _, TextAlign,
+    UnderlineStyle, img, linear_color_stop, linear_gradient, relative, size,
 };
 
 use super::dom::{Document, ElementData, MAX_DEPTH, MAX_NODES, NodeId, NodeKind};
@@ -161,7 +161,10 @@ fn render_children(
         );
     let on_baseline =
         is_flex && !in_column && parent_style.align_items == Some(AlignItems::Baseline);
-    let across = |item: AnyElement| match parent_style.justify_items.filter(|_| is_grid) {
+    let across = |item: AnyElement, own: Option<AlignItems>| match own
+        .or(parent_style.justify_items)
+        .filter(|_| is_grid)
+    {
         Some(AlignItems::Center) => div()
             .flex()
             .min_w_0()
@@ -191,7 +194,7 @@ fn render_children(
                             item = item.whitespace_nowrap();
                         }
                         let item = item.child(ctx.text.run(transformed, Vec::new()));
-                        out.push(across(item.into_any_element()));
+                        out.push(across(item.into_any_element(), None));
                     }
                 } else {
                     inline_run.push(cid);
@@ -201,7 +204,10 @@ fn render_children(
                 let Some(style) = computed.shown(cid) else {
                     continue;
                 };
-                if !is_flex_or_grid && (style.display.is_inline_like() || el.tag == "br") {
+                if !is_flex_or_grid
+                    && style.position != Position::Absolute
+                    && (style.display.is_inline_like() || el.tag == "br")
+                {
                     inline_run.push(cid);
                     continue;
                 }
@@ -235,7 +241,7 @@ fn render_children(
                     } else if style.position == Position::Absolute {
                         rendered
                     } else {
-                        across(rendered)
+                        across(rendered, style.justify_self)
                     });
                 }
             }
@@ -290,43 +296,61 @@ fn baseline_from_bottom(style: &ComputedStyle) -> f32 {
 fn decorations(style: &ComputedStyle) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if let Some(gradient) = &style.gradient {
+        let gradient = gradient.clone();
         let mut under = div()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .flex()
             .overflow_hidden();
-        if !gradient.horizontal {
-            under = under.flex_col();
-        }
         style.apply_radii(&mut under.style().corner_radii, None);
-        let angle = if gradient.horizontal { 90.0 } else { 180.0 };
-        let along = |share: f32| {
-            let part = div().flex_none();
-            if gradient.horizontal {
-                part.h_full().w(relative(share))
-            } else {
-                part.w_full().h(relative(share))
-            }
-        };
-        let stops = &gradient.stops;
-        if let Some(first) = stops.first().filter(|first| first.1 > 0.0) {
-            under = under.child(along(first.1).bg(first.0));
-        }
-        for pair in stops.windows(2) {
-            let (from, to) = (pair[0], pair[1]);
-            if to.1 > from.1 {
-                under = under.child(along(to.1 - from.1).bg(linear_gradient(
-                    angle,
-                    linear_color_stop(from.0, 0.0),
-                    linear_color_stop(to.0, 1.0),
-                )));
-            }
-        }
-        if let Some(last) = stops.last().filter(|last| last.1 < 1.0) {
-            under = under.child(along(1.0 - last.1).bg(last.0));
-        }
+        let under = under.child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let horizontal = gradient.horizontal;
+                    let extent = f32::from(if horizontal {
+                        bounds.size.width
+                    } else {
+                        bounds.size.height
+                    });
+                    let tile = extent * gradient.tile;
+                    let angle = if horizontal { 90.0 } else { 180.0 };
+                    for index in 0..(1.0 / gradient.tile).ceil() as usize {
+                        let origin = tile * index as f32;
+                        let mut paint = |start: f32, end: f32, from: Hsla, to: Hsla| {
+                            if end <= start || (from.a == 0.0 && to.a == 0.0) {
+                                return;
+                            }
+                            let mut part = bounds;
+                            if horizontal {
+                                part.origin.x += px(origin + start);
+                                part.size.width = px(end - start);
+                            } else {
+                                part.origin.y += px(origin + start);
+                                part.size.height = px(end - start);
+                            }
+                            let bg = linear_gradient(
+                                angle,
+                                linear_color_stop(from, 0.0),
+                                linear_color_stop(to, 1.0),
+                            );
+                            window.paint_quad(gpui::fill(part, bg));
+                        };
+                        let mut previous = gradient.stops[0].0;
+                        let mut start = 0.0;
+                        for &(color, at) in &gradient.stops {
+                            let end = (at.fraction * tile + at.pixels).clamp(start, tile);
+                            paint(start, end, previous, color);
+                            previous = color;
+                            start = end;
+                        }
+                        paint(start, tile, previous, previous);
+                    }
+                },
+            )
+            .size_full(),
+        );
         out.push(under.into_any_element());
     }
     for (side, width, color) in style.border_plan().strips {
@@ -343,6 +367,18 @@ fn decorations(style: &ComputedStyle) -> Vec<AnyElement> {
 }
 
 fn render_element(
+    node_id: NodeId,
+    el: &ElementData,
+    style: &ComputedStyle,
+    list_ctx: Option<ListContext>,
+    ctx: &mut RenderCtx<'_>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let child = render_box(node_id, el, style, list_ctx, ctx, cx)?;
+    Some(style.translate.apply(child))
+}
+
+fn render_box(
     node_id: NodeId,
     el: &ElementData,
     style: &ComputedStyle,
@@ -429,11 +465,14 @@ fn render_element(
     }
 
     let mut children = decorations(style);
-    if let Some(before) = ctx.computed.before(node_id) {
+    let start = children.len();
+    let before = ctx.computed.before(node_id);
+    let after = ctx.computed.after(node_id);
+    if let Some(before) = before {
         children.push(render_pseudo(before, ctx));
     }
     let outer_width = ctx.viewport_width;
-    ctx.viewport_width = (outer_width - horizontal_chrome(style, outer_width)).max(120.0);
+    ctx.viewport_width = style.content_width(outer_width).max(120.0);
     children.extend(render_children(
         &ctx.doc.nodes[node_id].children,
         style,
@@ -442,8 +481,17 @@ fn render_element(
         cx,
     ));
     ctx.viewport_width = outer_width;
-    if let Some(after) = ctx.computed.after(node_id) {
+    if let Some(after) = after {
         children.push(render_pseudo(after, ctx));
+    }
+    if style.display == DisplayKind::Inline
+        && [before, after]
+            .into_iter()
+            .flatten()
+            .any(|pseudo| pseudo.display.is_inline_like() && pseudo.position != Position::Absolute)
+    {
+        let line = h_flex().items_baseline().children(children.drain(start..));
+        children.push(line.into_any_element());
     }
 
     let scrolls_x = style.overflow_x == Some(Overflow::Scroll);
@@ -483,7 +531,7 @@ fn render_pseudo(style: &ComputedStyle, ctx: &mut RenderCtx<'_>) -> AnyElement {
     if !transformed.is_empty() {
         el = el.child(transformed);
     }
-    el.into_any_element()
+    style.translate.apply(el.into_any_element())
 }
 
 fn render_hr(style: &ComputedStyle, ctx: &RenderCtx<'_>) -> AnyElement {
@@ -528,20 +576,17 @@ fn render_list_item(
         ListStyleType::None => String::new(),
     };
 
-    let mut content = v_flex().grow_min();
-    content = content.children(children);
-
-    let mut row = h_flex().full_min().items_start().gap(px(6.0));
+    let mut row = v_flex().min_w_0().relative();
     style.apply_to(row.style(), ctx.viewport_width);
-    row.style().display = Some(gpui::Display::Flex);
-    row.style().flex_direction = Some(gpui::FlexDirection::Row);
     kids!(
         row,
         div()
-            .flex_shrink_0()
-            .text_color(ctx.theme.muted_foreground)
+            .absolute()
+            .right(relative(1.0))
+            .mr(px(6.0))
+            .whitespace_nowrap()
             .child(marker),
-        content
+        ..children
     )
     .into_any_element()
 }
@@ -737,6 +782,32 @@ fn render_static_input(
     }
 }
 
+fn column_placement(range: &Range<GridPlacement>, count: usize) -> (Option<usize>, usize) {
+    let line = |value| match value {
+        GridPlacement::Line(n) if n > 0 => Some((n as usize - 1).min(count)),
+        GridPlacement::Line(n) if n < 0 => {
+            Some((count + 1).saturating_sub(n.unsigned_abs() as usize))
+        }
+        _ => None,
+    };
+    let start = line(range.start);
+    let end = line(range.end);
+    let span = match (range.start, range.end) {
+        (GridPlacement::Span(n), _) | (_, GridPlacement::Span(n)) => n as usize,
+        _ => match (start, end) {
+            (Some(a), Some(b)) => a.abs_diff(b),
+            _ => 1,
+        },
+    }
+    .clamp(1, count);
+    let start = match (start, end) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (None, Some(b)) => Some(b.saturating_sub(span)),
+        (a, _) => a,
+    };
+    (start.map(|s| s.min(count - span)), span)
+}
+
 fn track_items(
     doc: &Document,
     computed: &Computed,
@@ -746,9 +817,9 @@ fn track_items(
     let mut items = Vec::new();
     let mut cursor = 0usize;
     for &cid in &doc.nodes[node_id].children {
-        let span = match &doc.nodes[cid].kind {
+        let placement = match &doc.nodes[cid].kind {
             NodeKind::Text(text) if text.trim().is_empty() => continue,
-            NodeKind::Text(_) => 1,
+            NodeKind::Text(_) => None,
             NodeKind::Element(_) => {
                 let Some(style) = computed.shown(cid) else {
                     continue;
@@ -756,24 +827,14 @@ fn track_items(
                 if style.position == Position::Absolute {
                     continue;
                 }
-                style.grid_location.as_ref().map_or(1, |loc| {
-                    match (&loc.column.start, &loc.column.end) {
-                        (gpui::GridPlacement::Span(n), _) | (_, gpui::GridPlacement::Span(n)) => {
-                            (*n as usize).clamp(1, col_count)
-                        }
-                        (gpui::GridPlacement::Line(s), gpui::GridPlacement::Line(e)) if *e > *s => {
-                            ((*e - *s) as usize).clamp(1, col_count)
-                        }
-                        _ => 1,
-                    }
-                })
+                style.grid_location.as_ref()
             }
         };
-        if cursor > 0 && cursor + span > col_count {
-            cursor = 0;
-        }
-        items.push((cid, cursor, span));
-        cursor = (cursor + span) % col_count;
+        let (start, span) =
+            placement.map_or((None, 1), |loc| column_placement(&loc.column, col_count));
+        let start = start.unwrap_or(if cursor + span > col_count { 0 } else { cursor });
+        items.push((cid, start, span));
+        cursor = start + span;
     }
     items
 }
@@ -811,60 +872,79 @@ fn render_track_grid(
     }
     outer = outer.children(decorations(style));
 
-    let mut row = make_track_row(style);
-    let mut filled = 0usize;
-    for (cid, start, span) in track_items(ctx.doc, ctx.computed, node_id, col_count) {
-        if start == 0 && filled > 0 {
-            outer = outer.child(room.close(row, filled));
-            row = make_track_row(style);
-        }
-        let mut cell = div().flex().flex_col();
-        let narrows = match &ctx.doc.nodes[cid].kind {
-            NodeKind::Text(text) => can_wrap(text),
-            NodeKind::Element(_) => ctx
+    let computed = ctx.computed;
+    let items = track_items(ctx.doc, computed, node_id, col_count);
+    for cells in items.chunk_by(|a, b| a.1 + a.2 <= b.1) {
+        let baseline = |id| {
+            let child = computed.shown(id).unwrap_or(style);
+            let align = child.align_self.or(style.align_items);
+            (align == Some(AlignItems::Baseline)).then(|| {
+                child.chrome().1 - child.chrome_below() + line_height(child)
+                    - baseline_from_bottom(child)
+            })
+        };
+        let first_line = cells
+            .iter()
+            .filter_map(|&(cid, _, _)| baseline(cid))
+            .fold(0.0, f32::max);
+        let mut row = make_track_row(style);
+        let mut filled = 0usize;
+        for &(cid, start, span) in cells {
+            row = room.pad(row, filled..start);
+            let mut cell = div().flex().flex_col();
+            let narrows = match &ctx.doc.nodes[cid].kind {
+                NodeKind::Text(text) => can_wrap(text),
+                NodeKind::Element(_) => ctx
+                    .computed
+                    .shown(cid)
+                    .is_some_and(|child| narrows(ctx.doc, ctx.computed, cid, child)),
+            };
+            if narrows {
+                cell = cell.min_w_0();
+            }
+            room.apply(cell.style(), start, span);
+            let mut down = style.align_items.unwrap_or(AlignItems::Stretch);
+            let rendered = match &ctx.doc.nodes[cid].kind {
+                NodeKind::Text(text) => {
+                    let normalized = normalize_text(text, style.white_space);
+                    let transformed = apply_text_transform(normalized.trim(), style.text_transform);
+                    Some(
+                        text_box(&transformed, style.font_size)
+                            .child(ctx.text.run(transformed, Vec::new()))
+                            .into_any_element(),
+                    )
+                }
+                NodeKind::Element(el) => ctx.computed.shown(cid).and_then(|child| {
+                    down = child.align_self.unwrap_or(down);
+                    ctx.stretch = down == AlignItems::Stretch;
+                    let rendered = render_element(cid, el, child, None, ctx, cx);
+                    ctx.stretch = false;
+                    rendered
+                }),
+            };
+            cell = match down {
+                AlignItems::Center => cell.justify_center(),
+                AlignItems::FlexEnd => cell.justify_end(),
+                AlignItems::Baseline => {
+                    cell.pt(px(first_line - baseline(cid).unwrap_or(first_line)))
+                }
+                _ => cell,
+            };
+            let across = ctx
                 .computed
                 .shown(cid)
-                .is_some_and(|child| narrows(ctx.doc, ctx.computed, cid, child)),
-        };
-        if narrows {
-            cell = cell.min_w_0();
+                .and_then(|child| child.justify_self)
+                .or(style.justify_items);
+            cell = match across {
+                Some(AlignItems::Center) => cell.items_center(),
+                Some(AlignItems::FlexEnd) => cell.items_end(),
+                Some(AlignItems::FlexStart | AlignItems::Baseline) => cell.items_start(),
+                _ => cell,
+            };
+            row = row.child(cell.children(rendered));
+            filled = start + span;
         }
-        room.apply(cell.style(), start, span);
-        let mut down = style.align_items.unwrap_or(AlignItems::Stretch);
-        let rendered = match &ctx.doc.nodes[cid].kind {
-            NodeKind::Text(text) => {
-                let normalized = normalize_text(text, style.white_space);
-                let transformed = apply_text_transform(normalized.trim(), style.text_transform);
-                Some(
-                    text_box(&transformed, style.font_size)
-                        .child(ctx.text.run(transformed, Vec::new()))
-                        .into_any_element(),
-                )
-            }
-            NodeKind::Element(el) => ctx.computed.shown(cid).and_then(|child| {
-                down = child.align_self.unwrap_or(down);
-                ctx.stretch = down == AlignItems::Stretch;
-                let rendered = render_element(cid, el, child, None, ctx, cx);
-                ctx.stretch = false;
-                rendered
-            }),
-        };
-        cell = match down {
-            AlignItems::Center => cell.justify_center(),
-            AlignItems::FlexEnd => cell.justify_end(),
-            _ => cell,
-        };
-        cell = match style.justify_items {
-            Some(AlignItems::Center) => cell.items_center(),
-            Some(AlignItems::FlexEnd) => cell.items_end(),
-            Some(AlignItems::FlexStart | AlignItems::Baseline) => cell.items_start(),
-            _ => cell,
-        };
-        row = row.child(cell.children(rendered));
-        filled = start + span;
-    }
-    if filled > 0 {
-        outer = outer.child(room.close(row, filled));
+        outer = outer.child(room.pad(row, filled..col_count));
     }
     for &cid in &ctx.doc.nodes[node_id].children {
         if let NodeKind::Element(el) = &ctx.doc.nodes[cid].kind
@@ -931,8 +1011,17 @@ impl TrackRoom<'_> {
         }
     }
 
-    fn close(&self, mut row: gpui::Div, filled: usize) -> gpui::Div {
-        for start in filled..self.tracks.len() {
+    fn pad(&self, mut row: gpui::Div, columns: Range<usize>) -> gpui::Div {
+        if !columns.is_empty()
+            && !self.tracks[columns.clone()]
+                .iter()
+                .any(|track| matches!(track, GridTrack::Percent(_)))
+        {
+            let mut cell = div().min_w_0();
+            self.apply(cell.style(), columns.start, columns.len());
+            return row.child(cell);
+        }
+        for start in columns {
             let mut cell = div().min_w_0();
             self.apply(cell.style(), start, 1);
             row = row.child(cell);
@@ -1174,6 +1263,41 @@ fn render_table(
     .into_any_element()
 }
 
+fn min_cell_width(doc: &Document, computed: &Computed, node: NodeId, window: &Window) -> f32 {
+    let Some(style) = computed.shown(node) else {
+        return 0.0;
+    };
+    let width = doc.nodes[node]
+        .children
+        .iter()
+        .map(|&child| match &doc.nodes[child].kind {
+            NodeKind::Element(_) => min_cell_width(doc, computed, child, window),
+            NodeKind::Text(text) => {
+                let Some(word) = words(text)
+                    .into_iter()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .max_by_key(|s| s.chars().count())
+                else {
+                    return 0.0;
+                };
+                let mut run = window.text_style().to_run(word.len());
+                run.font.family = style.font_family.clone();
+                run.font.weight = style.font_weight;
+                run.font.style = style.font_style;
+                let shaped = window.text_system().shape_line(
+                    word.to_owned().into(),
+                    px(style.font_size),
+                    &[run],
+                    None,
+                );
+                f32::from(shaped.width)
+            }
+        })
+        .fold(0.0, f32::max);
+    width + style.chrome().0
+}
+
 pub(crate) fn measure(
     doc: &Document,
     computed: &Computed,
@@ -1257,14 +1381,21 @@ pub(crate) fn measure(
                 window,
                 cx,
             );
-            let natural = f32::from(natural.width).ceil() + 1.0;
+            let natural = f32::from(natural.width).ceil() + if is_cell { 1.0 } else { 0.0 };
             widths[column] = widths[column].max(natural);
-            if computed
+            let minimum = if computed
                 .shown(item)
                 .is_some_and(|style| style.white_space == WhiteSpaceMode::NoWrap)
             {
-                widths[count + column] = widths[count + column].max(natural);
-            }
+                natural
+            } else if is_cell && !style.table_fixed {
+                min_cell_width(doc, computed, item, window)
+                    .ceil()
+                    .min(natural)
+            } else {
+                0.0
+            };
+            widths[count + column] = widths[count + column].max(minimum);
         }
         computed.set_measured(node_id, widths);
     }
@@ -1327,17 +1458,30 @@ fn render_inline_run(
     let outer = ctx.text.enter_flow();
     let mut flow = InlineFlow {
         block: parent_style,
+        lines: Vec::new(),
         items: Vec::new(),
         space: None,
         fresh: true,
     };
     flow.nodes(nodes, parent_style, None, ctx, cx);
     ctx.text.leave(outer);
+    if parent_style.white_space == WhiteSpaceMode::Pre {
+        if !flow.items.is_empty() {
+            flow.end_line();
+        }
+        return (!flow.lines.is_empty()).then(|| {
+            v_flex()
+                .items_start()
+                .children(flow.lines)
+                .into_any_element()
+        });
+    }
     (!flow.items.is_empty()).then(|| row.children(flow.items).into_any_element())
 }
 
 struct InlineFlow<'a> {
     block: &'a ComputedStyle,
+    lines: Vec<AnyElement>,
     items: Vec<AnyElement>,
     space: Option<(&'a ComputedStyle, Option<Hsla>)>,
     fresh: bool,
@@ -1475,6 +1619,9 @@ impl<'a> InlineFlow<'a> {
         let text = apply_text_transform(text, style.text_transform);
         let mut piece = div().flex_none().whitespace_nowrap();
         style.apply_text_to(piece.style());
+        if line_height(style) < line_height(self.block) {
+            piece = piece.line_height(px(line_height(self.block)));
+        }
         if let Some(background) = background {
             piece = piece.bg(background);
         }
@@ -1505,14 +1652,27 @@ impl<'a> InlineFlow<'a> {
         self.fresh = false;
     }
 
+    fn end_line(&mut self) {
+        let line = h_flex()
+            .flex_none()
+            .items_baseline()
+            .min_h(px(line_height(self.block)))
+            .children(std::mem::take(&mut self.items));
+        self.lines.push(line.into_any_element());
+    }
+
     fn line_break(&mut self, ctx: &mut RenderCtx<'_>) {
         let height = if self.fresh {
             line_height(self.block)
         } else {
             0.0
         };
-        self.items
-            .push(div().w(relative(1.0)).h(px(height)).into_any_element());
+        if self.block.white_space == WhiteSpaceMode::Pre {
+            self.end_line();
+        } else {
+            self.items
+                .push(div().w(relative(1.0)).h(px(height)).into_any_element());
+        }
         ctx.text.line_break();
         self.space = None;
         self.fresh = true;
@@ -1800,7 +1960,9 @@ fn render_svg_element(
     cx: &App,
 ) -> Option<AnyElement> {
     let (content, natural) = match ctx.computed.picture(node_id)? {
-        PictureOf::Svg { content, natural } => (*content, *natural),
+        PictureOf::Svg {
+            content, natural, ..
+        } => (*content, *natural),
         PictureOf::SvgTooLong => {
             return Some(picture_failed(&tr!("html.svg_too_long"), cx));
         }
@@ -1903,7 +2065,19 @@ fn render_raster_box(
     let viewer_source = source.clone();
     let clickable = w >= 64.0 || h >= 64.0;
 
-    let mut image = img(source).size_full().object_fit(ObjectFit::Contain);
+    let fit = if matches!(
+        style.height,
+        Some(Length::Definite(DefiniteLength::Fraction(_)))
+    ) && ctx
+        .doc
+        .element(node_id)
+        .is_some_and(|el| el.tag == "svg" && el.attr("viewbox").is_none())
+    {
+        ObjectFit::Fill
+    } else {
+        ObjectFit::Contain
+    };
+    let mut image = img(source).size_full().object_fit(fit);
     if let Some(radius) = style.radius[0] {
         style.apply_radii(&mut image.style().corner_radii, Some(radius));
     }
@@ -1928,34 +2102,27 @@ fn render_raster_box(
     maybe_center_media(element, style)
 }
 
-fn horizontal_chrome(style: &ComputedStyle, width: f32) -> f32 {
-    let padding = |length: Option<DefiniteLength>| match length {
-        Some(DefiniteLength::Absolute(gpui::AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
-        Some(DefiniteLength::Absolute(gpui::AbsoluteLength::Rems(rems))) => {
-            rems.0 * super::style::BASE_FONT_PX
-        }
-        Some(DefiniteLength::Fraction(share)) => width * share,
-        None => 0.0,
-    };
-    let border = |length: Option<gpui::AbsoluteLength>| match length {
-        Some(gpui::AbsoluteLength::Pixels(pixels)) => f32::from(pixels),
-        Some(gpui::AbsoluteLength::Rems(rems)) => rems.0 * super::style::BASE_FONT_PX,
-        None => 0.0,
-    };
-    (padding(style.padding[3])
-        + padding(style.padding[1])
-        + border(style.border_w[3])
-        + border(style.border_w[1]))
-    .max(0.0)
-}
-
 fn fit_media_box(target: &mut gpui::StyleRefinement, style: &ComputedStyle, w: f32, h: f32) {
     target.size.width = Some(match style.width {
         Some(Length::Definite(DefiniteLength::Fraction(share))) => relative(share).into(),
         _ => px(w).into(),
     });
-    target.size.height = Some(Length::Auto);
-    target.max_size.width = Some(relative(1.0).into());
+    if !matches!(
+        style.height,
+        Some(Length::Definite(DefiniteLength::Fraction(_)))
+    ) {
+        target.size.height = Some(Length::Auto);
+    }
+    if let Some(Length::Definite(DefiniteLength::Absolute(max))) = style.max_width
+        && style.max_height.is_none()
+        && matches!(style.height, None | Some(Length::Auto))
+    {
+        target.max_size.height =
+            Some((max.to_pixels(px(super::style::BASE_FONT_PX)) * (h / w)).into());
+    }
+    if target.max_size.width.is_none() {
+        target.max_size.width = Some(relative(1.0).into());
+    }
     target.aspect_ratio = Some(w / h);
     target.flex_shrink = Some(1.0);
 }
@@ -1982,21 +2149,8 @@ fn fitted_media_size(
     let aspect = nat_w / nat_h;
     let max_w = (viewport_width - 8.0).max(120.0);
 
-    let resolve_len = |len: Option<Length>, base: f32| -> Option<f32> {
-        match len? {
-            Length::Definite(DefiniteLength::Absolute(gpui::AbsoluteLength::Pixels(p))) => {
-                Some(f32::from(p))
-            }
-            Length::Definite(DefiniteLength::Absolute(gpui::AbsoluteLength::Rems(r))) => {
-                Some(r.0 * super::style::BASE_FONT_PX)
-            }
-            Length::Definite(DefiniteLength::Fraction(f)) => Some(base * f),
-            Length::Auto => None,
-        }
-    };
-
-    let explicit_w = resolve_len(style.width, max_w);
-    let explicit_h = resolve_len(style.height, 480.0);
+    let explicit_w = super::style::resolve_length(style.width, max_w);
+    let explicit_h = super::style::resolve_length(style.height, 480.0);
 
     let (mut w, mut h) = match (explicit_w, explicit_h) {
         (Some(w), Some(h)) => (w, h),

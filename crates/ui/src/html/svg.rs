@@ -178,8 +178,6 @@ impl SvgPage<'_> {
         let text = replace_ascii_case_insensitive(text, "var(--font-sans)", &self.sans());
         let text = replace_ascii_case_insensitive(&text, "var(--font-mono)", &mono);
         let text = resolve_vars_in_text(&text, self.vars, limit)?;
-        let color = hsla_to_css(self.color);
-        let text = replace_ascii_case_insensitive(&text, "currentcolor", &color);
         Some(self.with_plain_colors(&text))
     }
 
@@ -211,9 +209,9 @@ impl SvgPage<'_> {
                 break;
             };
             at = end;
-            if let Some(color) = parse_color_for_mode(&text[start..end], self.dark) {
+            if let Some(color) = parse_color_for_mode(&text[start..end], self.dark, self.color) {
                 out.push_str(&text[copied..start]);
-                out.push_str(&hsla_to_css(color.resolve(self.color)));
+                out.push_str(&hsla_to_css(color));
                 copied = end;
             }
         }
@@ -222,18 +220,10 @@ impl SvgPage<'_> {
     }
 }
 
-pub(crate) fn page_css(stylesheets: &[String], page: &SvgPage<'_>) -> String {
-    let mut css = String::new();
-    for sheet in stylesheets {
-        let Some(resolved) = page.resolve(sheet, MAX_SVG_BYTES - css.len()) else {
-            continue;
-        };
-        if !resolved.contains("]]>") && css.len() + resolved.len() < MAX_SVG_BYTES {
-            css.push('\n');
-            css.push_str(&resolved);
-        }
-    }
-    css
+pub(crate) fn page_css(sheet: &str, page: &SvgPage<'_>) -> String {
+    page.resolve(sheet, MAX_SVG_BYTES)
+        .filter(|resolved| !resolved.contains("]]>") && resolved.len() < MAX_SVG_BYTES)
+        .unwrap_or_default()
 }
 
 pub(crate) fn draws_nothing(raw_svg: &str) -> bool {
@@ -748,6 +738,18 @@ mod tests {
             <svg class="i"><use href="#dot"/></svg>"##;
         let drawn = pixels(html, cx);
         assert!(drawn.chunks(4).all(|pixel| pixel[3] == 255), "{drawn:?}");
+    }
+
+    #[gpui::test]
+    fn svg_series_inherit_their_own_colour_from_page_rules(cx: &mut TestAppContext) {
+        let html = r##"<style>#plot .first{color:#fff} #plot .second{color:#000}</style>
+            <div id="plot"><svg width="8" height="8">
+                <g class="first" fill="currentColor"><rect width="8" height="4"/></g>
+                <g class="second" fill="currentColor"><rect y="4" width="8" height="4"/></g>
+            </svg></div>"##;
+        let drawn = pixels(html, cx);
+        assert_eq!(&drawn[..4], &[255, 255, 255, 255]);
+        assert_eq!(&drawn[drawn.len() - 4..], &[0, 0, 0, 255]);
     }
 
     #[gpui::test]
