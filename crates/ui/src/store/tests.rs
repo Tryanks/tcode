@@ -190,7 +190,7 @@ impl ScriptedSpace {
                                     ServerEvent::SettingsSnapshot(Settings::default())
                                 }
                                 (Topic::Providers, Scope::Full) => {
-                                    ServerEvent::ProvidersReplaced(Default::default())
+                                    ServerEvent::ProvidersReplaced(Box::default())
                                 }
                                 _ => {
                                     let rej =
@@ -493,7 +493,10 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
     };
     for (topic, event) in [
         (Topic::Settings, ServerEvent::SettingsSnapshot(settings)),
-        (Topic::Providers, ServerEvent::ProvidersReplaced(providers)),
+        (
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(providers)),
+        ),
     ] {
         crate::test_client::push_event(&incoming, topic, event);
     }

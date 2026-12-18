@@ -3,7 +3,9 @@ use agent::ProviderKind;
 mod installation;
 #[path = "provider_updates/system_managers.rs"]
 mod system_managers;
-pub use installation::{Installation, UpdateCommand, latest_version, resolve_installation};
+pub use installation::{
+    Installation, UpdateCommand, latest_version, resolve_installation, system_package,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InstallSource {

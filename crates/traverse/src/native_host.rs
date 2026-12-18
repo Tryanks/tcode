@@ -59,6 +59,8 @@ pub struct NativeClientHost {
     multicast_lock: Option<Arc<MulticastLock>>,
     system_browser: Option<Arc<SystemBrowser>>,
     device: OnceLock<Result<DeviceIdentity, FileFailure>>,
+    update: std::sync::Mutex<Option<tcode_protocol::UpdateWay>>,
+    app_update: Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>>,
 }
 
 impl NativeClientHost {
@@ -77,6 +79,8 @@ impl NativeClientHost {
             multicast_lock: None,
             system_browser: None,
             device: OnceLock::new(),
+            update: std::sync::Mutex::new(None),
+            app_update: None,
         }
     }
 
@@ -97,7 +101,17 @@ impl NativeClientHost {
             })
             .clone()?;
         device.set_details(self.device_name(), self.device_platform());
+        if let Some(update) = self.update.lock().unwrap().clone() {
+            device.set_update_way(update);
+        }
         Ok(device)
+    }
+
+    pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
+        if let Some(Ok(device)) = self.device.get() {
+            device.set_update_way(update.clone());
+        }
+        *self.update.lock().unwrap() = Some(update);
     }
 
     pub fn network_changed(&self) {
@@ -123,6 +137,7 @@ impl NativeClientHost {
         with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
         with_machine_editor(editor: impl tcode_client::host::MachineEditor + 'static) => machine_editor = std::rc::Rc::new(editor);
+        with_app_update(update: impl tcode_client::host::AppUpdate + 'static) => app_update = std::rc::Rc::new(update);
     }
 
     fn prefs_path(&self) -> PathBuf {
@@ -302,6 +317,30 @@ impl ClientHost for NativeClientHost {
         })
     }
 
+    fn request_update(
+        &self,
+        host: &PairedHost,
+        request: tcode_protocol::UpdateRequest,
+    ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, tcode_client::ConnectionFailure>>
+    {
+        let device = self.device();
+        let host = host.clone();
+        Box::pin(async move {
+            let lost = |error: String| tcode_client::ConnectionFailure::Unreachable(Some(error));
+            let device = device.map_err(|error| lost(error.to_string()))?;
+            let (done, result) = async_channel::bounded(1);
+            crate::runtime().spawn(async move {
+                let _ = done
+                    .send(crate::client::request_update(&host, &device, request).await)
+                    .await;
+            });
+            result
+                .recv()
+                .await
+                .unwrap_or_else(|error| Err(lost(error.to_string())))
+        })
+    }
+
     fn open_in_editor(&self, path: &Path) -> Option<Result<(), String>> {
         self.editor.as_ref().map(|open| open(path))
     }
@@ -330,6 +369,10 @@ impl ClientHost for NativeClientHost {
                 }
             }
         }
+    }
+
+    fn app_update(&self) -> Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>> {
+        self.app_update.clone()
     }
 
     option_caps! {

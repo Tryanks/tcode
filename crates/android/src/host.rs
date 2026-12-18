@@ -178,6 +178,22 @@ impl JavaBridge {
         );
     }
 
+    fn install_apk(&self, apk: PathBuf) {
+        self.on_main_thread(
+            move |env, activity| {
+                let apk = env.new_string(apk.to_string_lossy())?;
+                env.call_method(
+                    activity,
+                    jni_str!("gpuiInstallApk"),
+                    jni_sig!("(Ljava/lang/String;)V"),
+                    &[JValue::Object(&apk)],
+                )?;
+                Ok(())
+            },
+            |error| log::error!("Android update install JNI call failed: {error}"),
+        );
+    }
+
     fn pick(&self, method: &'static JNIStr, what: &'static str, request_id: u64) {
         self.on_main_thread(
             move |env, activity| {
@@ -289,10 +305,15 @@ pub(crate) fn native_host(
     let picks = PickRequests::default();
     let multicast = bridge.object.clone();
     let camera = bridge.clone();
+    let installer = bridge.clone();
+    let update = crate::update::AndroidUpdate::start(data_dir.clone(), move |apk| {
+        installer.install_apk(apk)
+    });
     let host = Rc::new(
         NativeClientHost::new(data_dir, device_name)
             .with_platform(platform)
             .with_word_segmenter(SystemWords(bridge.object.clone()))
+            .with_app_update(update)
             .with_multicast_lock(move |acquire| {
                 if let Err(error) = multicast.with_env(|env, activity| {
                     env.call_method(

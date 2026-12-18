@@ -43,9 +43,73 @@ jobs:
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
+  draft:
+    name: Create the draft release
+    needs: setup
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
+      PRERELEASE: ${{ needs.setup.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.setup.outputs.tag }}
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          notes_file="$(mktemp)"
+          cat > "$notes_file" <<'NOTES'
+          ## Platform notes
+
+          - **macOS 27+** (Apple silicon): release builds are Developer ID signed and notarized when the maintainer has configured signing credentials. If you downloaded an unsigned build, clear Gatekeeper quarantine after moving the app to Applications with:
+
+            `xattr -dr com.apple.quarantine /Applications/Tcode.app`
+
+          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
+          - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
+          - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
+          - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
+
+          Windows MSI/NSIS and Linux AppImage packages are not currently produced. `SHA256SUMS.txt` lists every package; `tcode-release.json` lists them again with sizes, signed by the Tcode publisher key in `tcode-release.json.sig`, which is what Tcode's own updater checks before installing anything.
+          NOTES
+
+          image_repo="$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          {
+            printf '\n## Docker (Linux amd64 / arm64)\n\n'
+            printf 'Images: `ghcr.io/%s-headless:%s` and `ghcr.io/%s-traverse:%s`. The agent CLIs named in `TCODE_AGENTS` (all six by default) install into the data volume on first start.\n\n' \
+              "$image_repo" "$VERSION" "$image_repo" "$VERSION"
+            printf 'Save this as `docker-compose.yml`, set `TCODE_PASSWORD` in `.env`, then run `docker compose up -d`. Set `TCODE_VERSION=%s` in `.env` to pin this release.\n\n' "$VERSION"
+            printf 'Container login methods and NAS setup: https://github.com/%s/blob/%s/docs/docker.md\n\n' "$REPOSITORY" "$RELEASE_TAG"
+            printf '```yaml\n'
+            cat docker-compose.yml
+            printf '```\n'
+          } >> "$notes_file"
+
+          release_args=(
+            "$RELEASE_TAG"
+            --repo "$REPOSITORY"
+            --verify-tag
+            --title "$RELEASE_TAG"
+            --generate-notes
+            --notes-file "$notes_file"
+            --draft
+          )
+          if [[ "$PRERELEASE" == "true" ]]; then
+            release_args+=(--prerelease)
+          fi
+
+          if ! gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release create "${release_args[@]}"
+          fi
+
   package:
     name: ${{ matrix.label }}
-    needs: setup
+    needs: [setup, draft]
     strategy:
       fail-fast: false
       matrix:
@@ -358,8 +422,11 @@ jobs:
           cat > "$stage/README.txt" <<README
           Tcode ${VERSION}
 
-          Install for all users with:
-            sudo cp -R bin share /usr/local/
+          Install for this account, where Tcode can update itself, with:
+            mkdir -p ~/.local && cp -R bin share ~/.local/
+
+          Installed for all users instead (sudo cp -R bin share /usr/local/),
+          Tcode asks for administrator permission when it installs an update.
 
           Runtime requirements include ALSA, Fontconfig, Wayland/X11 libraries,
           libgbm, and a Vulkan loader plus a working Vulkan ICD/graphics driver.
@@ -372,67 +439,12 @@ jobs:
         shell: bash
         run: ls -lh dist
 
-      - name: Create release if needed and publish package
+      - name: Publish package to the draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          notes_file="$(mktemp)"
-          cat > "$notes_file" <<'NOTES'
-          ## Platform notes
-
-          - **macOS 27+** (Apple silicon): release builds are Developer ID signed and notarized when the maintainer has configured signing credentials. If you downloaded an unsigned build, clear Gatekeeper quarantine after moving the app to Applications with:
-
-            `xattr -dr com.apple.quarantine /Applications/Tcode.app`
-
-          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
-          - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
-          - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
-          - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
-
-          Packages are uploaded as soon as each platform build completes. Windows MSI/NSIS and
-          Linux AppImage packages are not currently produced. `SHA256SUMS.txt` is added after every platform package has finished.
-          NOTES
-
-          # macOS runners run bash 3.2, which has no ${var,,}.
-          image_repo="$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          {
-            printf '\n## Docker (Linux amd64 / arm64)\n\n'
-            printf 'Images: `ghcr.io/%s-headless:%s` and `ghcr.io/%s-traverse:%s`. The agent CLIs named in `TCODE_AGENTS` (all six by default) install into the data volume on first start.\n\n' \
-              "$image_repo" "$VERSION" "$image_repo" "$VERSION"
-            printf 'Save this as `docker-compose.yml`, set `TCODE_PASSWORD` in `.env`, then run `docker compose up -d`. Set `TCODE_VERSION=%s` in `.env` to pin this release.\n\n' "$VERSION"
-            printf 'Container login methods and NAS setup: https://github.com/%s/blob/%s/docs/docker.md\n\n' "$REPOSITORY" "$RELEASE_TAG"
-            printf '```yaml\n'
-            cat docker-compose.yml
-            printf '```\n'
-          } >> "$notes_file"
-
-          release_args=(
-            "$RELEASE_TAG"
-            --repo "$REPOSITORY"
-            --verify-tag
-            --title "$RELEASE_TAG"
-            --generate-notes
-            --notes-file "$notes_file"
-          )
-          if [[ "$PRERELEASE" == "true" ]]; then
-            release_args+=(--prerelease)
-          fi
-
-          if ! gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
-            if ! gh release create "${release_args[@]}"; then
-              # Another matrix job may have won the create race. Give the API a
-              # moment to expose that release, but fail if it never appears.
-              for _ in {1..6}; do
-                gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1 && break
-                sleep 2
-              done
-              gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null
-            fi
-          fi
-
           gh release upload "$RELEASE_TAG" dist/* \
             --repo "$REPOSITORY" \
             --clobber
@@ -949,9 +961,10 @@ jobs:
           retention-days: 14
 
   finalize:
-    name: Publish release checksums
+    name: Publish the release
     needs: [setup, package, package-headless, package-traverse, package-android]
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - uses: actions/checkout@v7
         with:
@@ -974,7 +987,36 @@ jobs:
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS.txt
 
-      - name: Upload packages and aggregate checksums
+      # Tcode installs an update only from assets this manifest names, and
+      # only when one of the keys in crates/services/src/version_check/release.rs
+      # signed it.
+      - name: Sign the release manifest
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          SIGNING_KEY: ${{ secrets.TCODE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          for file in *; do
+            [ "$file" = SHA256SUMS.txt ] && continue
+            jq -n --arg name "$file" --arg sha256 "$(sha256sum -- "$file" | cut -d' ' -f1)" \
+              --argjson size "$(stat -c %s -- "$file")" '{name: $name, sha256: $sha256, size: $size}'
+          done | jq -cs --arg version "$VERSION" '{version: $version, assets: .}' | tr -d '\n' > "$RUNNER_TEMP/tcode-release.json"
+          mv "$RUNNER_TEMP/tcode-release.json" tcode-release.json
+          key="$RUNNER_TEMP/signing.pem"
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$key")
+          public="$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)"
+          if ! grep -qF "\"$public\"" ../crates/services/src/version_check/release.rs; then
+            rm -f "$key"
+            echo "TCODE_UPDATE_SIGNING_KEY is not one of the publisher keys Tcode trusts" >&2
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in tcode-release.json -out tcode-release.json.sig
+          rm -f "$key"
+          [ "$(stat -c %s tcode-release.json.sig)" = 64 ]
+          jq . tcode-release.json
+
+      - name: Upload checksums and the signed manifest, then publish
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.setup.outputs.tag }}
@@ -983,6 +1025,7 @@ jobs:
           gh release upload "$RELEASE_TAG" dist/* \
             --repo "$REPOSITORY" \
             --clobber
+          gh release edit "$RELEASE_TAG" --repo "$REPOSITORY" --draft=false
 
       - name: Show published release assets
         env:

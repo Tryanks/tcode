@@ -264,6 +264,7 @@ mod pull_request_watch;
 mod pull_requests;
 mod revisioned;
 mod rewind;
+mod self_update;
 pub use rewind::RewindAt;
 mod send;
 mod session_index;
@@ -297,6 +298,7 @@ use providers::{
     provider_secret_names, session_options,
 };
 pub use revisioned::{Revisioned, RevisionedMap};
+pub use self_update::{Binary, SelfUpdateHost, update_way};
 pub use session_index::SessionIndex;
 pub use sessions::ResidentSessions;
 pub(crate) use snapshots::DomainDiff;
@@ -321,6 +323,7 @@ pub struct AppState {
     settings_store: SettingsStore,
     forge: Arc<dyn tcode_services::forge::Forge>,
     releases: Arc<ReleaseFeed>,
+    self_update: self_update::SelfUpdate,
     host_generation: u64,
     pull_requests: pull_requests::PullRequestRuntime,
     pull_request_watches: pull_request_watch::WatchRuntime,
@@ -595,7 +598,7 @@ impl AppState {
                 activity_in_flight activity_deferred settlement_deadlines settlement_timer
                 decision_revisions space_scopes space_policies space_policy_revisions machine_link
                 moves machine_work space_archives_revision space_archives space_archive_revisions
-                decision_authors residents terminal_workspaces terminal_registry
+                decision_authors residents terminal_workspaces terminal_registry self_update
                 terminal_projections command_output_feeds next_command_output_feed previews
                 dev_servers rewind_requests rewind_previews native_subagent_sessions
                 native_subagent_turns native_subagent_streams next_terminal_spawn_id

@@ -167,13 +167,24 @@ fn pair_command(args: &[String], client_host: &NativeClientHost) -> Result<Strin
 fn start_local(
     store: SessionStore,
     login_shell_unread: Option<String>,
-) -> std::io::Result<(SpawnedHost, HostMux)> {
+) -> std::io::Result<(
+    SpawnedHost,
+    HostMux,
+    async_channel::Receiver<std::path::PathBuf>,
+)> {
     let machines = tcode_client::machines::MachineLink::new();
+    let (restart, restarts) = async_channel::bounded(1);
     let mut host_services = HostServices {
         background_startup_probes: true,
         ai_title_generation: true,
         login_shell_unread,
         machines: Some(machines.clone()),
+        self_update: Some(tcode_runtime::app::SelfUpdateHost {
+            binary: tcode_runtime::app::Binary::Desktop,
+            restart: std::sync::Arc::new(move |path| {
+                let _ = restart.try_send(path);
+            }),
+        }),
         ..HostServices::default()
     };
     host_services.start_mcp_servers(true);
@@ -181,7 +192,7 @@ fn start_local(
     let mux = HostMux::new(host.attachments.clone(), host.from_host.clone())
         .with_original_backend(std::sync::Arc::new(host.clone()))
         .with_machine_link(machines);
-    Ok((host, mux))
+    Ok((host, mux, restarts))
 }
 
 fn exit_with_startup_failure(error: std::io::Error) -> ! {
@@ -299,13 +310,14 @@ fn start_local_host(login_shell_unread: Option<String>) -> Result<LocalStart, St
 struct LocalKernel {
     host: SpawnedHost,
     mux: HostMux,
+    restarts: async_channel::Receiver<std::path::PathBuf>,
     control_link: HostLink,
     _control_pump: smol::Task<()>,
 }
 
 impl LocalKernel {
     fn start(store: SessionStore, login_shell_unread: Option<String>) -> std::io::Result<Self> {
-        let (host, mux) = start_local(store, login_shell_unread)?;
+        let (host, mux, restarts) = start_local(store, login_shell_unread)?;
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
             tcode_client::attachment::AttachmentPolicy::LOCAL,
@@ -316,6 +328,7 @@ impl LocalKernel {
         Ok(Self {
             host,
             mux,
+            restarts,
             control_link,
             _control_pump: control_pump,
         })
@@ -338,6 +351,16 @@ impl LocalKernel {
                 }
             });
         }
+        let restarts = self.restarts.clone();
+        cx.spawn(async move |cx| {
+            if let Ok(path) = restarts.recv().await {
+                cx.update(|cx| {
+                    cx.set_restart_path(path);
+                    cx.restart();
+                });
+            }
+        })
+        .detach();
         let link = self.control_link.clone();
         let host = self.host.clone();
         cx.on_app_quit(move |_cx| {
@@ -585,6 +608,9 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(editor::proxy::run(&args));
     }
+    if let Some(code) = tcode_services::version_check::apply::handle_cli() {
+        std::process::exit(code);
+    }
     env_logger::init();
     tcode_services::process::raise_open_file_limit();
 
@@ -662,6 +688,24 @@ fn main() {
     application.on_reopen(MainWindow::show);
     application.with_assets(assets::Assets).run(move |cx| {
         cx.set_app_identity("com.tryanks.tcode", "Tcode");
+        let updating = native_client.clone();
+        cx.spawn(async move |cx| {
+            let way = cx
+                .background_executor()
+                .spawn(async {
+                    tcode_runtime::app::update_way(tcode_runtime::app::Binary::Desktop)
+                })
+                .await;
+            updating.set_update_way(way.clone());
+            cx.update(|cx| {
+                if cx.has_global::<RemoteController>() {
+                    cx.update_global::<RemoteController, _>(|controller, _| {
+                        controller.set_update_way(way)
+                    });
+                }
+            });
+        })
+        .detach();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let application_fonts: Vec<Cow<'static, [u8]>> = vec![
             Cow::Borrowed(assets::DM_SANS),

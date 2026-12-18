@@ -218,6 +218,20 @@ also include a `SHA256SUMS.txt` file.
 | iOS / iPadOS 27+, arm64 | `tcode-<version>-ios-arm64-unsigned.ipa` — unsigned; re-sign with your own Apple ID or install with a sideloading tool such as AltStore or Sideloadly |
 | Browser | Embedded in the headless release; open the HTTP link it prints (HTTPS only through your own tunnel). No separate signed app package |
 
+**Updates.** Tcode checks its GitHub releases and installs only packages listed
+in the release's signed `tcode-release.json`. On Windows and Linux it downloads
+an update in the background, then installs it when you restart it from
+**Settings → Harnesses** or once nothing is running; on Linux, extract the
+archive into a directory you own (`mkdir -p ~/.local && cp -R bin share ~/.local/`)
+so Tcode can replace itself, or it asks for administrator permission. On macOS
+it saves the new disk image to Downloads for you to install. The Android app
+downloads the new APK and asks Android to install it. The iOS app says when
+there is a new version and opens its download page. A package manager's
+install (the AUR package) and the container image are updated the way they were
+installed. **Machines → Update all** updates every machine a device is
+paired with, and machines in a group can update one another from **Settings →
+Machine group**.
+
 **2. Have an agent installed.** Tcode drives the CLIs, it doesn't bundle them.
 Make sure `claude`, `codex`, `pi`, `opencode`, `cursor-agent`, `grok` or `agy` is on your `PATH` — or install an ACP agent from
 the marketplace once Tcode is running.

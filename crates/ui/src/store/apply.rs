@@ -442,7 +442,7 @@ impl WorkspaceStore {
                     self.baseline_topics.insert(Topic::Settings);
                 }
                 (Topic::Providers, ServerEvent::ProvidersReplaced(status)) => {
-                    self.providers_replica = std::mem::take(status);
+                    self.providers_replica = std::mem::take(&mut **status);
                     self.baseline_topics.insert(Topic::Providers);
                 }
                 (Topic::Hosting, ServerEvent::HostingReplaced(state)) => {

@@ -31,6 +31,7 @@ mod access;
 mod group;
 mod qr;
 pub(crate) mod spaces;
+mod updates;
 
 #[cfg(target_family = "wasm")]
 pub(crate) use access::AccessSection;
@@ -43,6 +44,8 @@ pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
 
+use updates::{Offer, offer};
+
 crate::tr_scope!("hosts.");
 
 pub use crate::attachment::{AttachmentTarget, ClientAttachment, HostRequest, RequestHost};
@@ -53,6 +56,7 @@ crate::actions!(tcode_hosts =>
     struct ForgetHost(String);
     struct SetHostLabel(String);
     struct IncludeHostInGroup { group_id: String, host_id: String }
+    struct UpdateHost { host_id: String, version: String, now: bool }
 );
 
 pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
@@ -484,6 +488,7 @@ pub struct RemotePanel {
     #[cfg(feature = "remote-hosting")]
     spaces_observer: spaces::SpacesObserver,
     motion: crate::motion::owned::Owned,
+    updates: Entity<updates::MachineUpdates>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -495,7 +500,9 @@ impl RemotePanel {
     ) -> Self {
         let fixed_machine = cx.global::<ClientAttachment>().host().fixed_machine();
         let form = PairForm::new(window, cx);
+        let updates = updates::MachineUpdates::shared(cx);
         let subscriptions = vec![
+            cx.observe(&updates, |_, _, cx| cx.notify()),
             cx.observe_in(
                 &window_state,
                 window,
@@ -558,6 +565,7 @@ impl RemotePanel {
             #[cfg(feature = "remote-hosting")]
             spaces_observer: spaces::SpacesObserver::default(),
             motion: Default::default(),
+            updates,
             _subscriptions: subscriptions,
         }
     }
@@ -639,6 +647,123 @@ impl RemotePanel {
             request(HostRequest::Paired(Box::new(host)), window, cx);
         }
         cx.notify();
+    }
+
+    fn latest_tcode(&self, cx: &App) -> Option<String> {
+        let device = self
+            .client(cx)
+            .app_update()
+            .and_then(|update| update.status().latest);
+        self.stores
+            .iter()
+            .filter_map(|store| store.read(cx).tcode_update_status().latest)
+            .chain(device)
+            .reduce(|newest, version| {
+                if tcode_protocol::is_newer(&version, &newest) {
+                    version
+                } else {
+                    newest
+                }
+            })
+    }
+
+    fn update_offer(&self, host: &PairedHost, latest: Option<&str>) -> Option<Offer> {
+        if self.fixed_machine {
+            return None;
+        }
+        let latest = latest?;
+        match &host.version {
+            Some(version) if host.space_id.is_none() => offer(version, true, latest),
+            None if host.space_id.is_none() => Some(Offer::Update(latest.to_owned())),
+            _ => None,
+        }
+    }
+
+    fn update_host(&self, host: PairedHost, version: String, now: bool, cx: &mut Context<Self>) {
+        let client = self.client(cx);
+        let id = host.host_id.clone();
+        let ask: updates::Ask = Rc::new(move |request, _| {
+            let asked = client.request_update(&host, request);
+            Box::pin(async move {
+                asked
+                    .await
+                    .map_err(|reason| failure_description(&reason, false))
+            })
+        });
+        self.updates
+            .update(cx, |updates, cx| updates.start(id, version, now, ask, cx));
+    }
+
+    fn on_update_host(&mut self, action: &UpdateHost, _: &mut Window, cx: &mut Context<Self>) {
+        let host = self
+            .client(cx)
+            .load_hosts()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|host| host.host_id == action.host_id);
+        if let Some(host) = host {
+            self.update_host(host, action.version.clone(), action.now, cx);
+        }
+    }
+
+    fn updates_group(
+        &self,
+        hosts: &[PairedHost],
+        latest: Option<&str>,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let offered: Vec<PairedHost> = hosts
+            .iter()
+            .filter(|host| {
+                matches!(self.update_offer(host, latest), Some(Offer::Update(_)))
+                    && !self.updates.read(cx).underway(&host.host_id)
+            })
+            .cloned()
+            .collect();
+        let shown = crate::motion::shown(
+            "hosts-updates",
+            latest
+                .filter(|_| !offered.is_empty())
+                .map(|version| (version.to_owned(), offered)),
+            window,
+            cx,
+        )?;
+        let (version, offered) = shown.value.clone();
+        let title = if offered.len() == 1 {
+            ts!("updates.title_one", version = version.clone())
+        } else {
+            ts!(
+                "updates.title",
+                count = offered.len(),
+                version = version.clone()
+            )
+        };
+        let row = kids!(
+            crate::settings_rows::row_frame(compact, cx).dbg("hosts-updates"),
+            entry_body(
+                title.into(),
+                vec![
+                    div()
+                        .text_secondary(compact, cx)
+                        .child(t!("updates.description"))
+                        .into_any_element()
+                ],
+                cx,
+            ),
+            Button::new_dbg("hosts-update-all")
+                .primary()
+                .compact()
+                .label(t!("updates.all"))
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    for host in &offered {
+                        panel.update_host(host.clone(), version.clone(), false, cx);
+                    }
+                }))
+        )
+        .into_any_element();
+        Some(shown.fold(settings_group(t!("updates.section"), vec![row], cx)))
     }
 
     fn store_of(&self, host: &HostKey, cx: &App) -> Option<&Entity<WorkspaceStore>> {
@@ -842,6 +967,30 @@ impl RemotePanel {
         if hidden_in_group {
             lines.push(secondary_line(t!("hidden_in_group"), compact, cx));
         }
+        if let Some(version) = &host.version {
+            lines.push(secondary_line(
+                version_label(&version.app_version, version.protocol_version),
+                compact,
+                cx,
+            ));
+        }
+        let offer = self.update_offer(host, self.latest_tcode(cx).as_deref());
+        let update = self
+            .updates
+            .read(cx)
+            .line(&host.host_id)
+            .or_else(|| match &offer {
+                Some(Offer::LeftOut(reason)) => Some(updates::reason_line(reason)),
+                _ => None,
+            });
+        if let Some(update) = update {
+            lines.push(
+                div()
+                    .text_secondary(compact, cx)
+                    .child(update)
+                    .into_any_element(),
+            );
+        }
         lines.extend(reason);
         let row = kids!(
             group_entry(ss!("host-{}", host.host_id), name.clone(), compact, cx)
@@ -880,6 +1029,16 @@ impl RemotePanel {
     ) -> impl IntoElement {
         let host_id = host.host_id.clone();
         let include_group = hidden_in_group.then(|| host.group_id.clone()).flatten();
+        let waiting = self.updates.read(cx).waiting(&host.host_id);
+        let latest = self.latest_tcode(cx);
+        let update = match self.update_offer(host, latest.as_deref()) {
+            Some(Offer::Update(version))
+                if waiting || !self.updates.read(cx).underway(&host.host_id) =>
+            {
+                Some(version)
+            }
+            _ => None,
+        };
         let key = HostKey::Remote(host.host_id.clone());
         let place = self
             .stores
@@ -900,6 +1059,21 @@ impl RemotePanel {
                     .aria_label(label)
                     .dropdown_menu(move |menu, _window, _cx| {
                         let menu = menu
+                            .when_some(update.clone(), |menu, version| {
+                                let label = if waiting {
+                                    tr_s!("group.machines.update.now")
+                                } else {
+                                    tr_s!("group.machines.update.action", version = version.clone())
+                                };
+                                menu.menu(
+                                    label,
+                                    UpdateHost {
+                                        host_id: host_id.clone(),
+                                        version,
+                                        now: waiting,
+                                    },
+                                )
+                            })
                             .when(labels, |menu| {
                                 menu.menu(
                                     tr_s!("machines.label.set"),
@@ -976,6 +1150,14 @@ impl RemotePanel {
             .map_or(&[], |preference| preference.left.as_slice());
 
         let mut column = v_flex().gap(section_gap(cx));
+        let others: Vec<PairedHost> = hosts
+            .iter()
+            .filter(|host| Some(host.host_id.as_str()) != local_machine_id.as_deref())
+            .cloned()
+            .collect();
+        let latest = self.latest_tcode(cx);
+        column =
+            column.children(self.updates_group(&others, latest.as_deref(), compact, window, cx));
 
         let mut this_machine: Vec<AnyElement> = Vec::new();
         if let Some(local) = self.local_row(viewing_group, compact, window, cx) {
@@ -1487,6 +1669,7 @@ impl RemotePanel {
                 .on_action(cx.listener(Self::on_move))
                 .on_action(cx.listener(Self::on_forget))
                 .on_action(cx.listener(Self::on_set_label))
+                .on_action(cx.listener(Self::on_update_host))
                 .child(crate::settings_rows::content_column(
                     body,
                     compact,

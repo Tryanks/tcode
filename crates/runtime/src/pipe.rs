@@ -28,6 +28,7 @@ pub struct HostServices {
     pub clock: crate::clock::HostClock,
     pub provider_launcher: crate::app::ProviderLauncher,
     pub machines: Option<tcode_client::machines::MachineLink>,
+    pub self_update: Option<crate::app::SelfUpdateHost>,
 }
 
 impl HostServices {
@@ -251,6 +252,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.set_provider_launcher(services.provider_launcher);
             state.attach_machine_link(services.machines.take());
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
+            state.attach_self_update(services.self_update.take(), &mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
@@ -264,6 +266,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
                 if state.provider_update_checks_enabled() {
                     state.check_provider_versions(&mut cx);
                 }
+                state.watch_tcode_releases(&cx);
                 state.refresh_provider_usage(&mut cx);
                 state.refresh_provider_status(&mut cx);
                 state.index_session_search(&mut cx);
@@ -607,6 +610,9 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit RefreshProviderStatus => app.refresh_provider_status(cx);
         unit RefreshProviderUsage => app.refresh_provider_usage(cx);
         unit CheckProviderVersions => app.check_provider_versions(cx);
+        unit DownloadTcodeUpdate => app.download_tcode_update(cx);
+        unit ApplyTcodeUpdate { idle } => app.apply_tcode_update(idle, cx);
+        unit OpenTcodeDownload => if let Err(error) = app.open_tcode_download() { return CommandOutcome::Immediate(Err(ProtocolError::new("tcode_download", error))); };
         unit MeasureDiskUsage => app.measure_disk_usage(cx);
         unit UpdateProviders { providers } => app.update_providers(providers, cx);
         unit CancelProviderUpdate => app.cancel_provider_update(cx);
@@ -816,7 +822,7 @@ fn dispatch_query(
         MovedThread { thread_id } => query_value(cx, Ok(QueryResponse::MovedThread(app.moved_thread_machine(&thread_id).map(str::to_owned))));
         ;
         Query::Hosting { .. } => query_value(cx, Err(ProtocolError::new("unsupported", "this host has no remote hosting controls"))),
-        Query::UpdateTo(_) => query_value(cx, Ok(QueryResponse::Update(tcode_protocol::UpdateReply::refused(tcode_protocol::UpdateMode::NotifyOnly.name())))),
+        Query::UpdateTo(request) => { let reply = app.answer_update_request(request, cx); query_value(cx, Ok(QueryResponse::Update(reply))) }
         Query::UpdateMachine { machine, request } => {
             let update = app.machine_link().map(|link| link.update(&machine, request));
             cx.spawn_background(async move { update?.await.map(QueryResponse::Update) })

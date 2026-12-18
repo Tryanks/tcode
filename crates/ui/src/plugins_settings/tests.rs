@@ -36,14 +36,14 @@ fn take_commands(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<Command
 }
 
 fn providers(plugins: Vec<ProviderPluginCatalog>) -> ServerEvent {
-    ServerEvent::ProvidersReplaced(ProvidersStatus {
+    ServerEvent::ProvidersReplaced(Box::new(ProvidersStatus {
         plugins,
         harnesses: ProviderKind::NATIVE
             .into_iter()
             .map(tcode_protocol::HarnessDescription::native)
             .collect(),
         ..Default::default()
-    })
+    }))
 }
 
 fn settings() -> Settings {

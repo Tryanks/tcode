@@ -96,7 +96,7 @@ impl ClientView {
                 }
             }
             (Topic::Providers, ServerEvent::ProvidersReplaced(providers)) => {
-                self.providers = Some(providers);
+                self.providers = Some(*providers);
             }
             (
                 Topic::Providers,

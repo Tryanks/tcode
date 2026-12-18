@@ -122,7 +122,12 @@ pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<S
     let data_dir = dirs::data_dir()
         .expect("iOS gives every app container a home directory")
         .join("tcode");
-    let host = NativeClientHost::new(data_dir, device_name)
+    let host = NativeClientHost::new(data_dir, device_name);
+    let host = match crate::update::IosUpdate::start() {
+        Some(update) => host.with_app_update(update),
+        None => host,
+    };
+    let host = host
         .with_speech_recognizer(crate::speech::IosRecognizer)
         .with_platform(platform)
         .with_system_browser(system_browser())

@@ -788,6 +788,42 @@ link is the secret. Configure user lingering through your system administrator
 if this service must run after logout. Reprint the invitation with the same
 `pair` command above while it is valid.
 
+### Updates
+
+A released `tcode-headless` looks for a newer release when it starts and every
+six hours while **Settings → Harnesses → Harness update checks** is on. In a
+directory its own account can write, such as `~/.local/bin` above, it downloads
+the package named in that release's signed `tcode-release.json` into `updates/`
+in its data directory, checks it and runs it once for its version. It does not
+restart by itself: it replaces its executable when **Settings → Harnesses** on
+a connected app, or another machine of its group, asks for the update. Asked to
+update when idle, it waits until no thread, terminal or background task is
+running. On Linux and macOS it then restarts in the same process, so the
+systemd unit above keeps tracking it.
+
+The replaced executable stays beside the new one as `tcode-headless.previous`
+until the next update. To go back, stop the service, move it over
+`tcode-headless` and start the service.
+
+**Machines → Update all** on any paired device, phones included, asks every
+machine it is paired with to update. It asks each one directly, so the machine
+does not have to be open on that device. Each installs the update and restarts
+once nothing is running there; **Restart now** in a machine's menu does not
+wait. A machine that cannot update itself says why on its row. A Mac running
+the desktop app saves the disk image to its Downloads folder instead, to be
+installed there. The group page has the same for the group's machines; opened
+in a browser, it updates the machine serving the page last.
+
+In a directory that belongs to another account, such as `/usr/local/bin` for a
+service that does not run as root, it downloads the update and shows a `sudo`
+command. Run that on the machine, then choose the restart in the same place;
+requests from the group are refused.
+
+Version 0.5.9 and older have no updater. Install 0.6.0 over them by hand, once.
+
+Turn off **Let the group's machines update Tcode here** on its group page to
+refuse requests from the group.
+
 ### Build with browser support
 
 Release archives include the browser bundle. For a source build, run these

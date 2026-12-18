@@ -4,8 +4,8 @@ use agent::JsonValueExt as _;
 
 use super::InstallSource;
 use super::installation::{
-    Context, Installation, LatestQuery, UpdateCommand, canonical, env_value, output, read,
-    read_json, run, unread, which,
+    Installation, LatestQuery, Probe, UpdateCommand, canonical, env_value, output, read, read_json,
+    run, unread, which,
 };
 
 #[derive(Debug, Clone)]
@@ -78,7 +78,7 @@ pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
     }
 }
 
-pub(super) async fn resolve(ctx: &Context<'_>) -> Option<Installation> {
+pub(super) async fn resolve(ctx: &Probe<'_>) -> Option<Installation> {
     if ctx.canonical.starts_with("/nix/store") {
         return Some(ctx.managed(InstallSource::Nix, None));
     }
@@ -91,11 +91,11 @@ pub(super) async fn resolve(ctx: &Context<'_>) -> Option<Installation> {
     None
 }
 
-async fn probe_out(ctx: &Context<'_>, program: &str, args: &[&str]) -> Option<String> {
+async fn probe_out(ctx: &Probe<'_>, program: &str, args: &[&str]) -> Option<String> {
     output(&ctx.command(program, args)?).await
 }
 
-async fn linux(ctx: &Context<'_>) -> Option<Installation> {
+async fn linux(ctx: &Probe<'_>) -> Option<Installation> {
     for path in [&ctx.canonical, &ctx.binary] {
         let path = path.to_str()?;
         if let Some(out) = probe_out(ctx, "dpkg-query", &["--search", "--", path]).await
@@ -204,7 +204,7 @@ fn valid_package(package: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"+._:-".contains(&byte))
 }
 
-fn terminal(ctx: &Context<'_>, manager: &str, args: &[&str]) -> Option<UpdateCommand> {
+fn terminal(ctx: &Probe<'_>, manager: &str, args: &[&str]) -> Option<UpdateCommand> {
     let manager = which(manager, ctx.env)?;
     let privilege_command = which("sudo", ctx.env).or_else(|| which("doas", ctx.env));
     let mut command = if let Some(privilege_command) = privilege_command {
@@ -221,14 +221,14 @@ fn terminal(ctx: &Context<'_>, manager: &str, args: &[&str]) -> Option<UpdateCom
     Some(command)
 }
 
-async fn windows(ctx: &Context<'_>) -> Option<Installation> {
+async fn windows(ctx: &Probe<'_>) -> Option<Installation> {
     if let Some(installation) = scoop(ctx).or_else(|| chocolatey(ctx)) {
         return Some(installation);
     }
     winget(ctx).await
 }
 
-fn scoop(ctx: &Context<'_>) -> Option<Installation> {
+fn scoop(ctx: &Probe<'_>) -> Option<Installation> {
     let user_root = env_value(ctx.env, "SCOOP")
         .map(PathBuf::from)
         .or_else(|| ctx.home().map(|home| home.join("scoop")));
@@ -304,7 +304,7 @@ fn scoop(ctx: &Context<'_>) -> Option<Installation> {
     None
 }
 
-fn chocolatey(ctx: &Context<'_>) -> Option<Installation> {
+fn chocolatey(ctx: &Probe<'_>) -> Option<Installation> {
     let root = env_value(ctx.env, "ChocolateyInstall")
         .map(PathBuf::from)
         .or_else(|| {
@@ -327,7 +327,7 @@ fn chocolatey(ctx: &Context<'_>) -> Option<Installation> {
     Some(ctx.managed(InstallSource::Chocolatey, command))
 }
 
-async fn winget(ctx: &Context<'_>) -> Option<Installation> {
+async fn winget(ctx: &Probe<'_>) -> Option<Installation> {
     const SOURCE_SUFFIX: &str = "_Microsoft.Winget.Source_8wekyb3d8bbwe";
     for directory in ctx.canonical.ancestors().skip(1) {
         let Some(name) = directory.file_name().and_then(|name| name.to_str()) else {

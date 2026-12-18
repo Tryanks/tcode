@@ -254,13 +254,25 @@ pub(super) fn env_value(env: &[(String, String)], key: &str) -> Option<String> {
 
 pub(super) struct Context<'a> {
     pub provider: ProviderKind,
+    pub probe: Probe<'a>,
+}
+
+impl<'a> std::ops::Deref for Context<'a> {
+    type Target = Probe<'a>;
+
+    fn deref(&self) -> &Probe<'a> {
+        &self.probe
+    }
+}
+
+pub(super) struct Probe<'a> {
     pub binary: PathBuf,
     pub canonical: PathBuf,
     pub cwd: PathBuf,
     pub env: &'a [(String, String)],
 }
 
-impl Context<'_> {
+impl Probe<'_> {
     pub fn command(&self, name: &str, args: &[&str]) -> Option<UpdateCommand> {
         Some(self.at(which(name, self.env)?, args))
     }
@@ -307,11 +319,18 @@ impl Context<'_> {
     }
 }
 
-pub async fn resolve_installation(
-    provider: ProviderKind,
-    binary: &Path,
-    env: &[(String, String)],
-) -> Installation {
+impl<'a> Probe<'a> {
+    fn new(binary: &Path, cwd: PathBuf, env: &'a [(String, String)]) -> Self {
+        Self {
+            binary: binary.to_path_buf(),
+            canonical: canonical(binary).unwrap_or_else(|| binary.to_path_buf()),
+            cwd,
+            env,
+        }
+    }
+}
+
+fn display_env(env: &[(String, String)]) -> (PathBuf, Vec<(String, String)>) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let mut env = env.to_vec();
     for key in DISPLAY_ENV {
@@ -321,7 +340,22 @@ pub async fn resolve_installation(
             env.push(((*key).to_string(), value));
         }
     }
+    (cwd, env)
+}
+
+pub async fn resolve_installation(
+    provider: ProviderKind,
+    binary: &Path,
+    env: &[(String, String)],
+) -> Installation {
+    let (cwd, env) = display_env(env);
     resolve(provider, binary, &env, cwd).await
+}
+
+pub async fn system_package(binary: &Path) -> Option<Installation> {
+    let (cwd, env) = display_env(&[]);
+    canonical(binary)?;
+    super::system_managers::resolve(&Probe::new(binary, cwd, &env)).await
 }
 
 async fn resolve(
@@ -332,10 +366,7 @@ async fn resolve(
 ) -> Installation {
     let context = Context {
         provider,
-        binary: binary.to_path_buf(),
-        canonical: canonical(binary).unwrap_or_else(|| binary.to_path_buf()),
-        cwd,
-        env,
+        probe: Probe::new(binary, cwd, env),
     };
     if provider == ProviderKind::Acp || canonical(binary).is_none() {
         return context.managed(InstallSource::Unknown, None);

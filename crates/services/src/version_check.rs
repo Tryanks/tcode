@@ -6,7 +6,10 @@ use std::{
 use crate::github::{GitHubApi, GitHubError, RequestOptions, RestRequest, api::Authentication};
 use serde::Deserialize;
 
+pub mod apply;
+pub mod install;
 pub mod provider_updates;
+pub mod release;
 
 pub struct ReleaseFeed {
     api: Arc<GitHubApi>,
@@ -70,11 +73,7 @@ struct Release {
     prerelease: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Version {
-    core: (u32, u32, u32),
-    prerelease: bool,
-}
+use tcode_protocol::{AppVersion, is_newer};
 
 pub fn check(current: &str, fetched_release_json: Result<&[u8], &str>) -> Assessment {
     let release = fetched_release_json
@@ -98,48 +97,17 @@ pub fn check(current: &str, fetched_release_json: Result<&[u8], &str>) -> Assess
         update_available: false,
         failure: None,
     };
-    let Some(current_version) = parse_app_version(current) else {
+    let Some(current_version) = AppVersion::parse(current) else {
         return assessment;
     };
-    let Some(latest_version) = parse_app_version(&release.tag_name) else {
+    let Some(latest_version) = AppVersion::parse(&release.tag_name) else {
         return assessment;
     };
-
     assessment.update_available = (!release.prerelease || current.contains('-'))
-        && if latest_version.prerelease && !current_version.prerelease {
-            false
-        } else {
-            match latest_version.core.cmp(&current_version.core) {
-                std::cmp::Ordering::Greater => true,
-                std::cmp::Ordering::Less => false,
-                std::cmp::Ordering::Equal => {
-                    current_version.prerelease && !latest_version.prerelease
-                }
-            }
-        };
+        && !(latest_version.prerelease && !current_version.prerelease)
+        && is_newer(&release.tag_name, current);
 
     assessment
-}
-
-fn parse_app_version(raw: &str) -> Option<Version> {
-    let raw = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
-    let without_build = raw.split_once('+').map_or(raw, |(core, _)| core);
-    let (core, prerelease) = match without_build.split_once('-') {
-        Some((core, suffix)) if !suffix.is_empty() => (core, true),
-        Some(_) => return None,
-        None => (without_build, false),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(Version {
-        core: (major, minor, patch),
-        prerelease,
-    })
 }
 
 #[cfg(test)]

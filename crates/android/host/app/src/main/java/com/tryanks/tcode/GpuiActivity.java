@@ -1,6 +1,7 @@
 package com.tryanks.tcode;
 
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
@@ -11,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -47,6 +49,11 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
@@ -492,6 +499,62 @@ public final class GpuiActivity extends NativeActivity {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (ActivityNotFoundException error) {
             Log.w("Tcode", "No application can open this URL", error);
+        }
+    }
+
+    private static final String INSTALL_STATUS = "com.tryanks.tcode.INSTALL_STATUS";
+
+    public void gpuiInstallApk(String path) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException error) {
+                Log.w("Tcode", "No settings screen allows installing the update", error);
+            }
+            return;
+        }
+        new Thread(() -> commitInstall(new File(path)), "tcode-install").start();
+    }
+
+    private void commitInstall(File apk) {
+        PackageInstaller installer = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(getPackageName());
+        try {
+            int id = installer.createSession(params);
+            try (PackageInstaller.Session session = installer.openSession(id)) {
+                try (InputStream in = new FileInputStream(apk);
+                     OutputStream out = session.openWrite("tcode.apk", 0, apk.length())) {
+                    byte[] buffer = new byte[1 << 16];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                    session.fsync(out);
+                }
+                Intent status = new Intent(this, GpuiActivity.class).setAction(INSTALL_STATUS);
+                PendingIntent sender = PendingIntent.getActivity(this, id, status,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                session.commit(sender.getIntentSender());
+            }
+        } catch (IOException | RuntimeException error) {
+            Log.e("Tcode", "Could not hand the update to the package installer", error);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!INSTALL_STATUS.equals(intent.getAction())) return;
+        int status = intent.getIntExtra(
+                PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @SuppressWarnings("deprecation")
+            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm);
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            Log.w("Tcode", "The update was not installed: "
+                    + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
         }
     }
 

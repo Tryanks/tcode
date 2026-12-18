@@ -23,6 +23,7 @@ pub struct RemoteController {
     local_settings_link: HostLink,
     local_settings: Settings,
     start_failure: Option<String>,
+    update_way: Option<tcode_protocol::UpdateWay>,
 }
 
 impl Global for RemoteController {}
@@ -43,7 +44,15 @@ impl RemoteController {
             local_settings_link,
             local_settings,
             start_failure: None,
+            update_way: None,
         }
+    }
+
+    pub fn set_update_way(&mut self, way: tcode_protocol::UpdateWay) {
+        if let Some(host) = &self.host {
+            host.set_update_way(way.clone());
+        }
+        self.update_way = Some(way);
     }
 
     pub fn local_settings(&self) -> &Settings {
@@ -127,6 +136,9 @@ impl RemoteController {
         self.start_failure = None;
         if host.pairing_enabled() {
             host.new_invitation();
+        }
+        if let Some(way) = &self.update_way {
+            host.set_update_way(way.clone());
         }
         self.host = Some(host);
         Ok(())

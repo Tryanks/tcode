@@ -406,14 +406,16 @@ async fn connection_loop(
                         let failure = if hello["type"].as_str() == Some("hello_rejected") {
                             Some(ConnectionFailure::hello_rejected(
                                 hello["reason"].as_str(),
-                                theirs,
+                                theirs.clone(),
                             ))
                         } else if hello["type"].as_str() == Some("hello_ok")
                             && theirs
                                 .as_ref()
                                 .is_none_or(|theirs| !this_build().connects_with(theirs))
                         {
-                            Some(ConnectionFailure::ProtocolMismatch(theirs.map(Box::new)))
+                            Some(ConnectionFailure::ProtocolMismatch(
+                                theirs.clone().map(Box::new),
+                            ))
                         } else {
                             None
                         };
@@ -434,6 +436,12 @@ async fn connection_loop(
                         }
                         if hello["type"].as_str() != Some("hello_ok") {
                             break;
+                        }
+                        if let Some(theirs) = &theirs
+                            && theirs.app_version != this_build().app_version
+                            && reload_for(&theirs.app_version)
+                        {
+                            return;
                         }
                         let _ = state.try_send(ConnectionState::Syncing { path: None });
                         timer.take();
@@ -546,4 +554,16 @@ fn now_ms() -> u64 {
         .performance()
         .expect("browser performance clock")
         .now() as u64
+}
+
+fn reload_for(version: &str) -> bool {
+    const RELOADED_FOR: &str = "tcode.reloaded_for";
+    let window = crate::host::window();
+    let Ok(Some(storage)) = window.session_storage() else {
+        return false;
+    };
+    if storage.get_item(RELOADED_FOR).ok().flatten().as_deref() == Some(version) {
+        return false;
+    }
+    storage.set_item(RELOADED_FOR, version).is_ok() && window.location().reload().is_ok()
 }

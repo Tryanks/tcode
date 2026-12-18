@@ -6,6 +6,7 @@ use tcode_protocol::{
 };
 
 use super::spaces::{Resolve, Spaces, SpacesObserver};
+use super::updates::{MachineUpdates, Offer, offer, reason_line};
 use super::{Submit, open_input_dialog, report, submit_actions};
 use crate::material::{empty_row, group_row, notice, section_gap};
 use crate::overlay::Notification;
@@ -19,6 +20,8 @@ pub(crate) struct GroupSection {
     resolve: Resolve,
     observer: SpacesObserver,
     motion: crate::motion::owned::Owned,
+    updates: Entity<MachineUpdates>,
+    _updates: gpui::Subscription,
 }
 
 fn reach(access: GroupDeviceAccess) -> u8 {
@@ -58,13 +61,77 @@ fn accepts_line(machine: &GroupMachineInfo) -> SharedString {
 }
 
 impl GroupSection {
-    pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
+    pub(crate) fn new(
+        store: Entity<WorkspaceStore>,
+        resolve: Resolve,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let updates = MachineUpdates::shared(cx);
         Self {
+            _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
             store,
             resolve,
             observer: SpacesObserver::default(),
             motion: Default::default(),
+            updates,
         }
+    }
+
+    fn offer(&self, machine: &GroupMachineInfo, latest: Option<&str>, cx: &App) -> Option<Offer> {
+        if machine.this_machine && !self.store.read(cx).is_remote() {
+            return None;
+        }
+        let accepts = machine.this_machine || machine.accepts_updates != Some(false);
+        offer(machine.version.as_ref()?, accepts, latest?)
+    }
+
+    fn update_machine(
+        &mut self,
+        machine: &GroupMachineInfo,
+        version: String,
+        now: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.store.downgrade();
+        let id = (!machine.this_machine).then(|| machine.id.clone());
+        let ask = Rc::new(
+            move |request: tcode_protocol::UpdateRequest, cx: &mut gpui::AsyncApp| {
+                let asked = store.update(cx, |store, cx| {
+                    store.update_machine(id.as_deref(), request, cx)
+                });
+                Box::pin(async move { asked.map_err(|error| error.to_string())?.await }) as _
+            },
+        );
+        self.updates.update(cx, |updates, cx| {
+            updates.start(machine.id.clone(), version, now, ask, cx);
+        });
+    }
+
+    fn update_all(
+        &mut self,
+        machines: Vec<GroupMachineInfo>,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        let (attached, others): (Vec<_>, Vec<_>) = machines
+            .into_iter()
+            .partition(|machine| machine.this_machine);
+        for machine in &others {
+            self.update_machine(machine, version.clone(), false, cx);
+        }
+        let Some(attached) = attached.into_iter().next() else {
+            return;
+        };
+        let answered = self.updates.update(cx, |updates, cx| {
+            updates.answered(others.into_iter().map(|machine| machine.id).collect(), cx)
+        });
+        cx.spawn(async move |this, cx| {
+            answered.await;
+            let _ = this.update(cx, |section, cx| {
+                section.update_machine(&attached, version, false, cx);
+            });
+        })
+        .detach();
     }
 
     fn spaces(&self, cx: &mut App) -> Option<Entity<Spaces>> {
@@ -309,6 +376,35 @@ impl GroupSection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let latest = self.store.read(cx).tcode_update_status().latest;
+        let standing: std::collections::HashMap<
+            String,
+            (Option<SharedString>, bool, Option<String>),
+        > = group
+            .machines
+            .iter()
+            .map(|machine| {
+                let updates = self.updates.read(cx);
+                let offer = self.offer(machine, latest.as_deref(), cx);
+                let line = updates.line(&machine.id).or(match &offer {
+                    Some(Offer::LeftOut(reason)) => Some(reason_line(reason)),
+                    _ => None,
+                });
+                let offered = match offer {
+                    Some(Offer::Update(version)) if !updates.underway(&machine.id) => Some(version),
+                    _ => None,
+                };
+                let waiting = updates.waiting(&machine.id);
+                (machine.id.clone(), (line, waiting, offered))
+            })
+            .collect();
+        let standing = &standing;
+        let offered: Vec<GroupMachineInfo> = group
+            .machines
+            .iter()
+            .filter(|machine| standing[&machine.id].2.is_some())
+            .cloned()
+            .collect();
         let machines = group
             .machines
             .iter()
@@ -328,6 +424,9 @@ impl GroupSection {
                         .child(fade_text(text))
                 };
                 let id = machine.id.clone();
+                let (line, waiting, update_to) =
+                    standing.get(&machine.id).cloned().unwrap_or_default();
+                let restart = waiting.then(|| latest.clone()).flatten();
                 kids!(group_row(cx)
                     .dbg(format!("group-machine-{id}")), kids!(v_flex()
                             .grow_min()
@@ -346,10 +445,26 @@ impl GroupSection {
                                         version.protocol_version,
                                     )
                                     .into(),
-                                ))), if machine.this_machine => div()
+                                )), if let Some(line) = line => secondary(line)), if machine.this_machine => div()
                                 .flex_none()
                                 .text_secondary(compact, cx)
-                                .child(fade_text(t!("machines.this"))), Button::new_dbg(ss!("group-machine-rename-{}", machine.id))
+                                .child(fade_text(t!("machines.this"))), if let Some(version) = update_to => Button::new(ss!("group-machine-update-{}", machine.id))
+                                .ghost_compact()
+                                .label(t!("machines.update.action", version = version.clone()))
+                                .on_click(cx.listener({
+                                    let machine = machine.clone();
+                                    move |section, _, _, cx| {
+                                        section.update_machine(&machine, version.clone(), false, cx);
+                                    }
+                                })), if let Some(version) = restart => Button::new(ss!("group-machine-restart-{}", machine.id))
+                                .ghost_compact()
+                                .label(t!("machines.update.now"))
+                                .on_click(cx.listener({
+                                    let machine = machine.clone();
+                                    move |section, _, _, cx| {
+                                        section.update_machine(&machine, version.clone(), true, cx);
+                                    }
+                                })), Button::new_dbg(ss!("group-machine-rename-{}", machine.id))
                             .ghost_compact()
                             .label(tr!("machines.label.rename"))
                             .on_click(cx.listener(move |section, _, window, cx| {
@@ -364,12 +479,22 @@ impl GroupSection {
                     .into_any_element()
             },
         );
-        settings_group(
-            t!("machines.section"),
-            vec![rows.render(v_flex().w_full())],
-            cx,
-        )
-        .into_any_element()
+        let mut children = vec![rows.render(v_flex().w_full())];
+        if let (Some(version), true) = (latest, offered.len() > 1) {
+            children.push(
+                group_row(cx)
+                    .child(
+                        Button::new("group-machines-update-all")
+                            .ghost_outline_compact()
+                            .label(t!("machines.update.all", version = version.clone()))
+                            .on_click(cx.listener(move |section, _, _, cx| {
+                                section.update_all(offered.clone(), version.clone(), cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        settings_group(t!("machines.section"), children, cx).into_any_element()
     }
 
     fn declined_group(
@@ -817,7 +942,8 @@ mod tests {
                     cx,
                 )
             });
-            let section = cx.new(|_| GroupSection::new(store, super::super::spaces::this_machine));
+            let section =
+                cx.new(|cx| GroupSection::new(store, super::super::spaces::this_machine, cx));
             let probe = cx.new(|_| Probe(section));
             gpui_base::Root::new(probe, window, cx)
         });

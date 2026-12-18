@@ -16,7 +16,10 @@ fn host_with(
 ) -> ScriptedHost {
     let host = ScriptedHost::local(cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
-    host.push(Topic::Providers, ServerEvent::ProvidersReplaced(providers));
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(providers)),
+    );
     host.seed_index(Vec::new(), sessions);
     cx.run_until_parked();
     cx.run_until_parked();

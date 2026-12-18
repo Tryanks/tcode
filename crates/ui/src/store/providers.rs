@@ -312,6 +312,28 @@ impl WorkspaceStore {
         self.providers_replica.tcode_update.clone()
     }
 
+    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+    pub(crate) fn update_machine(
+        &self,
+        machine: Option<&str>,
+        request: tcode_protocol::UpdateRequest,
+        cx: &mut App,
+    ) -> Task<Result<tcode_protocol::UpdateReply, String>> {
+        extract_query!(
+            self,
+            match machine {
+                Some(machine) => Query::UpdateMachine {
+                    machine: machine.to_owned(),
+                    request,
+                },
+                None => Query::UpdateTo(request),
+            },
+            QueryResponse::Update(reply) => reply,
+            "update",
+            cx
+        )
+    }
+
     pub fn provider_profile_color(&self, profile_id: &str) -> u32 {
         self.settings_replica.provider_color(profile_id)
     }
