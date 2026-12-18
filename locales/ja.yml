@@ -633,7 +633,7 @@ settings:
     description: "ターンの実行中、最新のコマンドの出力を自動的に展開します。"
   provider_updates:
     title: "ハーネスのアップデート確認"
-    description: "起動時に Tcode とハーネスの新しいバージョンを確認し、t3code から Claude Code のモデル一覧を更新します。"
+    description: "起動時に Tcode とハーネスの新しいバージョンを確認し、Tcode は 6 時間ごとにも確認します。起動時に t3code から Claude Code のモデル一覧も更新します。"
   storage_migration:
     section: "データのアップグレード"
     title: "スレッドを新しい保存形式に移行中"

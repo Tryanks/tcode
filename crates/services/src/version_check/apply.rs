@@ -19,12 +19,7 @@ pub fn handle_cli() -> Option<i32> {
                 }
             }
         }
-        _ => {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::fs::remove_file(previous_of(&exe));
-            }
-            None
-        }
+        _ => None,
     }
 }
 
@@ -155,33 +150,30 @@ pub fn install_elevated(staged: &Path, target: &Path) -> Result<(), String> {
     } else {
         return Err("this system has no way to ask for administrator rights".into());
     };
+    let refused = |said: &str| {
+        if cfg!(windows) {
+            format!("the update was not given administrator rights: {said}")
+        } else {
+            format!(
+                "the update was not given administrator rights: {said}. Run the sudo command \
+                 Tcode shows, then restart to update again"
+            )
+        }
+    };
     let output = command
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| format!("could not ask for administrator rights: {error}"))?;
+        .map_err(|error| refused(&error.to_string()))?;
     if output.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&output.stderr);
-    Err(match said.trim() {
-        "" => "the update was not given administrator rights".into(),
-        said => said.to_owned(),
-    })
+    Err(refused(String::from_utf8_lossy(&output.stderr).trim()))
 }
 
-pub fn staging_dir(version: &str) -> Result<PathBuf, String> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tcode-update-{version}-{}-{nanos}",
-        std::process::id()
-    ));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(&dir)
+pub fn staging_dir(updates: &Path, version: &str) -> Result<PathBuf, String> {
+    let _ = std::fs::remove_dir_all(updates);
+    let dir = updates.join(version);
+    std::fs::create_dir_all(&dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     Ok(dir)
 }

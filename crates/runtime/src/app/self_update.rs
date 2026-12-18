@@ -43,6 +43,7 @@ pub fn update_way(binary: Binary) -> UpdateWay {
 }
 
 const IDLE_RECHECK: Duration = Duration::from_secs(30);
+const RELEASE_CHECK: Duration = Duration::from_secs(6 * 60 * 60);
 
 impl AppState {
     pub(crate) fn attach_self_update(&mut self, host: Option<SelfUpdateHost>, cx: &mut HostCx) {
@@ -59,6 +60,23 @@ impl AppState {
                 state.download_available_update(cx);
             },
         );
+    }
+
+    pub(crate) fn watch_tcode_releases(&self, cx: &HostCx) {
+        let host = cx.clone();
+        cx.spawn_detached(async move {
+            loop {
+                host.clock().timer(RELEASE_CHECK).await;
+                let checked = host.enqueue_and_wait(|state, cx| {
+                    if state.provider_update_checks_enabled() {
+                        state.check_tcode_release(cx);
+                    }
+                });
+                if checked.await.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     pub(crate) fn self_update_way(&self) -> UpdateWay {
@@ -82,7 +100,13 @@ impl AppState {
         {
             return;
         }
-        if let Some(version) = status.latest.clone() {
+        if let Some(version) = status.latest.clone()
+            && !self
+                .self_update
+                .job
+                .as_ref()
+                .is_some_and(|job| job.version != version && job.apply.is_some())
+        {
             self.start_update_download(version, None, cx);
         }
     }
@@ -179,9 +203,6 @@ impl AppState {
                 version: Some(this),
             };
         } else {
-            if let Some(staged) = self.self_update.job.take().and_then(|job| job.staged) {
-                discard(&staged);
-            }
             self.start_update_download(request.version, Some(when), cx);
         }
         let waiting = self
@@ -221,6 +242,9 @@ impl AppState {
             }
             return;
         }
+        if self.self_update.job.as_ref().is_some_and(|job| job.running) {
+            return;
+        }
         self.self_update.job = Some(Job {
             version: version.clone(),
             staged: None,
@@ -233,8 +257,9 @@ impl AppState {
             Some(UpdateProgress::new(UpdateProgress::DOWNLOADING));
         let host = cx.clone();
         let wanted = version.clone();
+        let updates = self.store.root().join("updates");
         cx.unblock_then(
-            move || fetch(install, &version, &host),
+            move || fetch(install, &version, &updates, &host),
             move |state, fetched, cx| state.finish_update_download(&wanted, fetched, cx),
         );
     }
@@ -258,8 +283,9 @@ impl AppState {
         let staged = match fetched {
             Ok(staged) => staged,
             Err(error) => {
+                let asked = job.apply.is_some();
                 self.self_update.job = None;
-                self.fail_update(version, error);
+                self.fail_update(version, asked, error);
                 return;
             }
         };
@@ -294,12 +320,12 @@ impl AppState {
         }
     }
 
-    fn fail_update(&mut self, version: &str, error: String) {
+    fn fail_update(&mut self, version: &str, asked: bool, error: String) {
         let failed = UpdateProgress {
             error: Some(error),
             ..UpdateProgress::new(UpdateProgress::FAILED)
         };
-        self.self_update.failed = Some((version.to_owned(), failed.clone()));
+        self.self_update.failed = asked.then(|| (version.to_owned(), failed.clone()));
         self.providers.tcode_update.progress = Some(failed);
     }
 
@@ -331,6 +357,7 @@ impl AppState {
         let (Some(staged), Some(when), false) = (job.staged.clone(), job.apply, job.running) else {
             return;
         };
+        let version = job.version.clone();
         let Some(target) = install.target.clone() else {
             return;
         };
@@ -342,7 +369,7 @@ impl AppState {
             {
                 let host = cx.clone();
                 cx.spawn_detached(async move {
-                    smol::Timer::after(IDLE_RECHECK).await;
+                    host.clock().timer(IDLE_RECHECK).await;
                     host.enqueue(|state, cx| {
                         if let Some(job) = state.self_update.job.as_mut() {
                             job.rechecking = false;
@@ -367,7 +394,8 @@ impl AppState {
         cx.unblock_then(
             move || {
                 if elevated {
-                    apply::install_elevated(&staged, &target)
+                    apply::preflight(&target, &version)
+                        .or_else(|_| apply::install_elevated(&staged, &target))
                 } else {
                     apply::install(&staged, &target)
                 }
@@ -392,7 +420,7 @@ impl AppState {
                         job.apply = None;
                         job.version.clone()
                     });
-                    state.fail_update(&version.unwrap_or_default(), error);
+                    state.fail_update(&version.unwrap_or_default(), true, error);
                 }
             },
         );
@@ -405,8 +433,13 @@ fn discard(staged: &std::path::Path) {
     }
 }
 
-fn fetch(install: &install::SelfInstall, version: &str, host: &HostCx) -> Result<PathBuf, String> {
-    let dir = apply::staging_dir(version)?;
+fn fetch(
+    install: &install::SelfInstall,
+    version: &str,
+    updates: &std::path::Path,
+    host: &HostCx,
+) -> Result<PathBuf, String> {
+    let dir = apply::staging_dir(updates, version)?;
     let fetched = stage(install, version, host, &dir);
     if fetched.is_err() || install.mode() == UpdateMode::DownloadOnly {
         let _ = std::fs::remove_dir_all(&dir);
@@ -470,7 +503,7 @@ mod tests {
                 target: Some(PathBuf::from("/nonexistent/tcode-headless")),
             })));
             host.providers.tcode_update.current = "1.0.0".into();
-            host.fail_update("99.0.0", "the download stopped".into());
+            host.fail_update("99.0.0", true, "the download stopped".into());
             (
                 host.answer_update_request(ask.clone(), cx),
                 host.answer_update_request(ask.clone(), cx),
@@ -486,5 +519,51 @@ mod tests {
                 .status
                 .is_some_and(|status| status.is(UpdateProgress::DOWNLOADING))
         );
+    }
+
+    #[test]
+    fn a_failed_release_check_keeps_the_offer_and_a_newer_release_is_announced() {
+        use tcode_protocol::{RuntimeNotice, RuntimeNotification, Topic};
+        use tcode_services::version_check::Assessment;
+
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-self-update-check");
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        state.subscribe(cx, Topic::RuntimeEvents);
+        let found = |version: &str| Assessment {
+            latest: Some(version.into()),
+            update_available: true,
+            ..Assessment::default()
+        };
+        let unreachable = Assessment {
+            failure: Some("GitHub did not answer".into()),
+            ..Assessment::default()
+        };
+        for (check, offered) in [
+            (found("99.0.0"), "99.0.0"),
+            (unreachable, "99.0.0"),
+            (found("99.0.0"), "99.0.0"),
+            (found("99.0.1"), "99.0.1"),
+        ] {
+            state.update(cx, |state, cx| {
+                state.host.record_release_check(check, cx);
+                let status = &state.host.providers.tcode_update;
+                assert!(status.update_available);
+                assert_eq!(status.latest.as_deref(), Some(offered));
+            });
+        }
+        cx.run_until_parked();
+        let announced: Vec<_> = cx
+            .seen()
+            .notifications()
+            .iter()
+            .filter_map(|event| match event {
+                RuntimeNotification::Notice(RuntimeNotice::TcodeUpdateAvailable { version }) => {
+                    Some(version.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(announced, ["99.0.0", "99.0.1"]);
     }
 }

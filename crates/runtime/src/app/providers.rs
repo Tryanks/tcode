@@ -1420,6 +1420,10 @@ impl AppState {
         if self.providers.version_rounds[&round].pending == 0 {
             self.providers.version_rounds.remove(&round);
         }
+        self.check_tcode_release(cx);
+    }
+
+    pub(super) fn check_tcode_release(&mut self, cx: &mut HostCx) {
         if self.providers.tcode_update.checking {
             return;
         }
@@ -1435,28 +1439,40 @@ impl AppState {
                 };
                 app_releases::check(&current, fetched)
             },
-            |state, assessment, cx| {
-                let already = state.providers.tcode_update.update_available;
-                let status = &mut state.providers.tcode_update;
-                status.checking = false;
-                status.latest = assessment.latest;
-                status.release_url = assessment.release_url;
-                status.update_available = assessment.update_available;
-                status.check_error = assessment.failure;
-                if status.update_available
-                    && !already
-                    && let Some(version) = &status.latest
-                {
-                    emit_runtime(
-                        cx,
-                        RuntimeEvent::Notice(RuntimeNotice::TcodeUpdateAvailable {
-                            version: version.clone(),
-                        }),
-                    );
-                }
-                state.download_available_update(cx);
-            },
+            |state, assessment, cx| state.record_release_check(assessment, cx),
         );
+    }
+
+    pub(super) fn record_release_check(
+        &mut self,
+        assessment: app_releases::Assessment,
+        cx: &mut HostCx,
+    ) {
+        let status = &mut self.providers.tcode_update;
+        status.checking = false;
+        status.check_error = assessment.failure;
+        if status.check_error.is_some() {
+            return;
+        }
+        let told = status
+            .update_available
+            .then(|| status.latest.take())
+            .flatten();
+        status.latest = assessment.latest;
+        status.release_url = assessment.release_url;
+        status.update_available = assessment.update_available;
+        if status.update_available
+            && told != status.latest
+            && let Some(version) = &status.latest
+        {
+            emit_runtime(
+                cx,
+                RuntimeEvent::Notice(RuntimeNotice::TcodeUpdateAvailable {
+                    version: version.clone(),
+                }),
+            );
+        }
+        self.download_available_update(cx);
     }
 
     pub fn update_providers(&mut self, providers: Vec<ProviderKind>, cx: &mut HostCx) {

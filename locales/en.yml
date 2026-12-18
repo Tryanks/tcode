@@ -633,7 +633,7 @@ settings:
     description: "Automatically expand the latest command's output while a turn is running."
   provider_updates:
     title: "Harness update checks"
-    description: "Check for newer Tcode and Harness versions on launch, and refresh the Claude Code model list from t3code."
+    description: "Check for newer Tcode and Harness versions on launch, and for Tcode again every six hours. Also refresh the Claude Code model list from t3code on launch."
   storage_migration:
     section: "DATA UPGRADE"
     title: "Moving threads to the new storage format"

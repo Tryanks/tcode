@@ -790,15 +790,30 @@ if this service must run after logout. Reprint the invitation with the same
 
 ### Updates
 
-A released `tcode-headless` in a directory its own account can write, such as
-`~/.local/bin` above, updates itself: when **Settings → Harnesses** on a
-connected app, or another machine of its group, asks for a newer release, it
-downloads the package named in that release's signed `tcode-release.json`,
-checks it, and replaces its executable. Asked to update when idle, it waits
-until no thread, terminal or background task is running. On Linux and macOS it
-then restarts in the same process, so the systemd unit above keeps tracking it. Turn off
-**Let the group's machines update Tcode here** on its group page to refuse
-requests from the group.
+A released `tcode-headless` looks for a newer release when it starts and every
+six hours while **Settings → Harnesses → Harness update checks** is on. In a
+directory its own account can write, such as `~/.local/bin` above, it downloads
+the package named in that release's signed `tcode-release.json` into `updates/`
+in its data directory, checks it and runs it once for its version. It does not
+restart by itself: it replaces its executable when **Settings → Harnesses** on
+a connected app, or another machine of its group, asks for the update. Asked to
+update when idle, it waits until no thread, terminal or background task is
+running. On Linux and macOS it then restarts in the same process, so the
+systemd unit above keeps tracking it.
+
+The replaced executable stays beside the new one as `tcode-headless.previous`
+until the next update. To go back, stop the service, move it over
+`tcode-headless` and start the service.
+
+In a directory that belongs to another account, such as `/usr/local/bin` for a
+service that does not run as root, it downloads the update and shows a `sudo`
+command. Run that on the machine, then choose the restart in the same place;
+requests from the group are refused.
+
+Version 0.5.9 and older have no updater. Install 0.6.0 over them by hand, once.
+
+Turn off **Let the group's machines update Tcode here** on its group page to
+refuse requests from the group.
 
 ### Build with browser support
 
