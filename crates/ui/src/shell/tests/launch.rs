@@ -3,11 +3,17 @@ use super::*;
 struct StaticOutbox(&'static str, fn() -> Command);
 
 impl tcode_client::outbox::Storage for StaticOutbox {
-    fn load(&self) -> Result<Vec<tcode_client::outbox::Entry>, tcode_protocol::ProtocolError> {
-        Ok(vec![tcode_client::outbox::Entry {
-            key: self.0.into(),
-            command: (self.1)(),
-        }])
+    fn load(&self) -> Result<tcode_client::outbox::Restored, tcode_protocol::ProtocolError> {
+        Ok(tcode_client::outbox::Restored {
+            entries: vec![tcode_client::outbox::Entry {
+                key: self.0.into(),
+                command: (self.1)(),
+            }],
+            unreadable: Vec::new(),
+        })
+    }
+    fn set_aside(&self, _: &[serde_json::Value]) -> Result<(), tcode_protocol::ProtocolError> {
+        Ok(())
     }
     fn save(&self, _: &[tcode_client::outbox::Entry]) -> Result<(), tcode_protocol::ProtocolError> {
         Ok(())

@@ -239,7 +239,18 @@ impl GroupSection {
             crate::settings_rows::flip_row(&self.motion, "group-device-access", compact),
             cx,
         );
-        vec![threads, projects, access]
+        let updates = ToggleRow::new(
+            "group-accept-updates",
+            tr!("group.accept_updates.title"),
+            group.accept_updates,
+            compact,
+            cx.listener(|section, checked: &bool, window, cx| {
+                section.act(GroupAction::SetAcceptUpdates(*checked), window, cx);
+            }),
+        )
+        .description(tr!("group.accept_updates.description"))
+        .into_any_element();
+        vec![threads, projects, updates, access]
     }
 
     fn leave(&mut self, group: &GroupInfo, window: &mut Window, cx: &mut Context<Self>) {
@@ -329,7 +340,13 @@ impl GroupSection {
                                         name = machine.name.clone()
                                     )
                                     .into(),
-                                ), if !machine.this_machine => secondary(accepts_line(machine))), if machine.this_machine => div()
+                                ), if !machine.this_machine => secondary(accepts_line(machine)), ..machine.version.as_ref().map(|version| secondary(
+                                    super::version_label(
+                                        &version.app_version,
+                                        version.protocol_version,
+                                    )
+                                    .into(),
+                                ))), if machine.this_machine => div()
                                 .flex_none()
                                 .text_secondary(compact, cx)
                                 .child(fade_text(t!("machines.this"))), Button::new_dbg(ss!("group-machine-rename-{}", machine.id))

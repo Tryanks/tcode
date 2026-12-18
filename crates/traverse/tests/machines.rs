@@ -2,105 +2,23 @@ mod common;
 #[path = "common/host.rs"]
 mod real_host;
 
-use common::{
-    TestDir, offline_device as device, start_host, up, wait_reconnecting, wait_rejected, wait_state,
-};
+use common::{TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state};
 use serde_json::Value;
 use tcode_client::ConnectionFailure;
 use tcode_client::host::Transport;
-use tcode_client::machines::{MACHINE_REFUSES, MachineLink, NOT_MEMBER};
+use tcode_client::machines::{MACHINE_REFUSES, NOT_MEMBER};
 use tcode_client::pairing::{PairInvite, PairedHost, parse_pair_url};
 use tcode_protocol::{
-    GroupAction, GroupDeviceAccess, HostingAction, HostingState, MachineCaller, MachineRequest,
-    MachineResponse, PROTOCOL_VERSION, ProtocolError,
+    GroupAction, GroupDeviceAccess, MachineCaller, MachineRequest, MachineResponse,
+    PROTOCOL_VERSION, ProtocolError,
 };
+use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
-use tcode_traverse::{DeviceIdentity, HostMux, TraverseHost};
+
+use real_host::{Machine, machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-machines", tag)
-}
-
-struct Machine {
-    host: Option<TraverseHost>,
-    runtime: Option<tcode_runtime::pipe::SpawnedHost>,
-    mux: HostMux,
-    link: MachineLink,
-}
-
-impl Machine {
-    fn start(dir: &TestDir, name: &str) -> Self {
-        let link = MachineLink::new();
-        let services = tcode_runtime::pipe::HostServices {
-            machines: Some(link.clone()),
-            ..Default::default()
-        };
-        let (runtime, mux) = real_host::spawn(&dir.0, services, |_| {});
-        let mux = mux.with_machine_link(link.clone());
-        let host = start_host(mux.clone(), dir, name, None);
-        Self {
-            host: Some(host),
-            runtime: Some(runtime),
-            mux,
-            link,
-        }
-    }
-
-    fn host(&self) -> &TraverseHost {
-        self.host.as_ref().unwrap()
-    }
-
-    fn id(&self) -> String {
-        self.host().endpoint_id()
-    }
-
-    fn addr(&self) -> iroh::EndpointAddr {
-        let sock =
-            std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, self.host().addr().port));
-        iroh::EndpointAddr::from_parts(self.id().parse().unwrap(), [iroh::TransportAddr::Ip(sock)])
-    }
-
-    fn group(&self, action: GroupAction) -> HostingState {
-        self.host()
-            .hosting(HostingAction::Group(action))
-            .unwrap_or_else(|e| panic!("{e:?}"))
-    }
-
-    fn state(&self) -> HostingState {
-        self.host().hosting(HostingAction::State).unwrap()
-    }
-
-    fn call(
-        &self,
-        machine: &str,
-        request: MachineRequest,
-    ) -> Result<MachineResponse, ProtocolError> {
-        tcode_traverse::block_on(self.link.call(machine, request))
-    }
-
-    fn stop_hosting(&mut self) {
-        if let Some(host) = self.host.take() {
-            host.shutdown();
-        }
-    }
-
-    fn eventually(&self, what: &str, check: impl Fn(&HostingState) -> bool) {
-        let changes = self.host().hosting_events();
-        while !check(&self.state()) {
-            changes
-                .recv_blocking()
-                .unwrap_or_else(|_| panic!("never saw {what}"));
-        }
-    }
-}
-
-impl Drop for Machine {
-    fn drop(&mut self) {
-        self.stop_hosting();
-        if let Some(rt) = self.runtime.take() {
-            real_host::stop(rt, &self.mux);
-        }
-    }
 }
 
 fn join(a: &Machine, b: &Machine) {
@@ -120,28 +38,6 @@ fn code(result: Result<MachineResponse, ProtocolError>) -> String {
     }
 }
 
-fn raw(key: iroh::SecretKey) -> iroh::Endpoint {
-    tcode_traverse::block_on(
-        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .relay_mode(iroh::RelayMode::Disabled)
-            .secret_key(key)
-            .transport_config(wire::transport_config())
-            .bind(),
-    )
-    .unwrap()
-}
-
-fn machine_key(dir: &TestDir) -> iroh::SecretKey {
-    let file: Value =
-        serde_json::from_slice(&std::fs::read(dir.0.join("traverse.json")).unwrap()).unwrap();
-    let hex = file["secret_key"].as_str().unwrap();
-    let mut bytes = [0_u8; 32];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
-    }
-    iroh::SecretKey::from_bytes(&bytes)
-}
-
 async fn first_answer(conn: &iroh::endpoint::Connection, first: &ClientLine) -> HostLine {
     let (mut send, recv) = conn.open_bi().await.unwrap();
     wire::write_line(&mut send, first).await.unwrap();
@@ -157,6 +53,7 @@ async fn machine_stream(conn: &iroh::endpoint::Connection, req: &MachineRequest)
         &mut send,
         &ClientLine::Machine {
             protocol_version: PROTOCOL_VERSION,
+            version: None,
         },
     )
     .await
@@ -164,14 +61,22 @@ async fn machine_stream(conn: &iroh::endpoint::Connection, req: &MachineRequest)
     wire::write_line(&mut send, req).await.unwrap();
     send.finish().unwrap();
     let mut reader = wire::reader(recv);
-    wire::read_control_within::<HostLine>(&mut reader, wire::MAX_LINE)
+    match wire::read_control_within::<HostLine>(&mut reader, wire::MAX_LINE)
         .await
         .unwrap()
+    {
+        HostLine::MachineReply { result, .. } => HostLine::MachineReply {
+            result,
+            version: None,
+        },
+        other => other,
+    }
 }
 
 fn pong() -> HostLine {
     HostLine::MachineReply {
         result: Ok(MachineResponse::Pong),
+        version: None,
     }
 }
 
@@ -198,6 +103,7 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
             device: DeviceClaim {
                 name: "Phone".into(),
                 platform: None,
+                app_version: None,
             },
             space: None,
         };
@@ -223,7 +129,8 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
         assert_eq!(
             machine_stream(&conn, &MachineRequest::Ping).await,
             HostLine::HelloRejected {
-                reason: HelloRejection::Unpaired
+                reason: HelloRejection::Unpaired,
+                version: None
             }
         );
     });
@@ -241,7 +148,9 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
                 device: DeviceClaim {
                     name: "Laptop".into(),
                     platform: None,
+                    app_version: None,
                 },
+                version: None,
             },
             ClientLine::Connect {
                 host: "127.0.0.1".into(),
@@ -265,7 +174,8 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
 
     a.group(GroupAction::RemoveMachine(b_id));
     tcode_traverse::block_on(async {
-        let HostLine::MachineReply { result } = machine_stream(&conn, &MachineRequest::Ping).await
+        let HostLine::MachineReply { result, .. } =
+            machine_stream(&conn, &MachineRequest::Ping).await
         else {
             panic!("no machine reply")
         };
@@ -275,7 +185,8 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
         assert_eq!(
             machine_stream(&again, &MachineRequest::Ping).await,
             HostLine::HelloRejected {
-                reason: HelloRejection::Unpaired
+                reason: HelloRejection::Unpaired,
+                version: None
             }
         );
     });

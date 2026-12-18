@@ -95,6 +95,7 @@ impl Attachment {
         } else {
             HostLink::new_remote(transport.to_host, transport.from_host, transport.originals)
         };
+        let mut unreadable_writes = 0;
         if let Some(storage) = storage {
             if matches!(target, AttachmentTarget::Remote(_)) {
                 link.set_connection_state(tcode_client::ConnectionState::Reconnecting {
@@ -102,9 +103,12 @@ impl Attachment {
                     reason: None,
                 });
             }
-            if let Err(error) = link.restore_outbox(storage) {
-                link.close();
-                return Err(error.message);
+            match link.restore_outbox(storage) {
+                Ok(set_aside) => unreadable_writes = set_aside,
+                Err(error) => {
+                    link.close();
+                    return Err(error.message);
+                }
             }
         }
         let store = cx.new(|cx| {
@@ -116,6 +120,19 @@ impl Attachment {
                 cx,
             )
         });
+        if unreadable_writes > 0 {
+            let store = store.downgrade();
+            cx.defer(move |cx| {
+                let _ = store.update(cx, |_, cx| {
+                    cx.emit(tcode_protocol::RuntimeNotification::Error(
+                        tcode_protocol::RuntimeError::External(crate::tr_s!(
+                            "errors.outbox_set_aside",
+                            count = unreadable_writes
+                        )),
+                    ));
+                });
+            });
+        }
         let runtime = AttachmentRuntime::start_link(link, transport.state, cx);
         Ok(Some(Self {
             target,

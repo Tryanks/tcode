@@ -39,7 +39,7 @@ crate::wire::wire_types! {
         PreviewRenderingReplaced(Vec<crate::PreviewSession>),
         PreviewSessionReplaced(crate::PreviewSession),
         DevServersReplaced(Vec<crate::DevServer>),
-        SessionEvent(StoredEvent),
+        SessionEvent(#[serde(deserialize_with = "crate::wire::record")] StoredEvent),
         SessionStatusReplaced(Box<SessionStatus>),
         SessionUsageChanged { usage: Option<TokenUsage>, context_window: Option<u64> },
         SessionPlanReplaced(SessionPlan),
@@ -58,7 +58,7 @@ crate::wire::wire_types! {
         LastVisitedChanged(HashMap<String, u64>),
         Runtime(RuntimeNotification),
         RewindPrefill { session_id: String, client_id: String, text: String, * attachments: String },
-        SessionSnapshot { from: u64, end: u64, records: Vec<StoredEvent>, total: u64, total_turns: u64, truncated: bool },
+        SessionSnapshot { from: u64, end: u64, #[serde(deserialize_with = "crate::wire::records")] records: Vec<StoredEvent>, total: u64, total_turns: u64, truncated: bool },
         SessionHistoryError(crate::ProtocolError),
         IndexSnapshot(IndexSnapshot),
         ScopeSnapshot { scope: Scope, host_unix_ms: u64, ! view_only: bool, ? home: PathBuf },
@@ -67,6 +67,7 @@ crate::wire::wire_types! {
         StorageMigrationReplaced(Option<StorageMigration>),
         DiskUsageReplaced(DiskUsageState),
         ProjectMovesReplaced(crate::ProjectMovesState),
+        Unreadable(crate::ProtocolError),
     }
     pub enum Scope @tagged @part { Full, Space { space_id: String, space_name: String, projects: Vec<Project>, providers: Vec<ScopedProviderChoice>, policy: crate::SpacePolicy } }
     pub struct ScopedProviderChoice @part { pub provider: ProviderKind, pub profile_id: Option<String>, pub name: String, pub models: Vec<agent::ModelSpec> }

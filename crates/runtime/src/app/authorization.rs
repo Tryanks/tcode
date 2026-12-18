@@ -102,7 +102,7 @@ impl AppState {
                 _ => Ok(()),
             },
             Principal::Machine { .. } => match payload {
-                ClientPayload::Query(Query::Machine(_)) => Ok(()),
+                ClientPayload::Query(Query::Machine(_) | Query::UpdateTo(_)) => Ok(()),
                 _ => Err(ProtocolError::out_of_scope(
                     "a machine of the group sends only machine requests",
                 )),
@@ -389,7 +389,7 @@ impl AppState {
                 ];
                 deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory];
                 deny_fields [Hosting ControlActivity NativeMcpServers ProjectMovePreview MovedThread BrowseDirectories];
-                Query::Machine(_) => Err(refusal("query")),
+                Query::Machine(_) | Query::UpdateTo(_) | Query::UpdateMachine { .. } => Err(refusal("query")),
                 Query::GenerateCommitMessage { session_id, .. } => { session(session_id)?; setup(session_id) }
                 Query::PullRequest { session_id, .. } => { git_remote()?; session(session_id) }
                 Query::ReadProjectIcon { project_id, .. } => self.projects.iter().any(|p| &p.id == project_id && project_ids.contains(&p.id)).then_some(()).ok_or_else(|| refusal("project")),
@@ -512,7 +512,9 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
                 SaveAttachment RemoveUserFile BeginUpload WriteUpload DiscardUpload
                 ProjectMovePreview
             ];
-            Query::Machine(_) => Err(view_only("this query")),
+            Query::Machine(_) | Query::UpdateTo(_) | Query::UpdateMachine { .. } => {
+                Err(view_only("this query"))
+            }
         },
     }
 }

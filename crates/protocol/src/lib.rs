@@ -71,10 +71,14 @@ pub use query::{
 pub use terminal::{TerminalDelta, TerminalFrame};
 pub use wire::{
     ClientMessage, ClientPayload, HostMessage, MAX_LINE_BYTES, Principal, ProtocolError,
-    Subscription, decode_client_line, decode_host_line, encode_line,
+    Subscription, decode_client_line, decode_host_line, encode_line, read_host_line,
 };
 
-pub const PROTOCOL_VERSION: u32 = 39;
+mod version;
+pub use version::{
+    BuildVersion, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, UpdateMode, UpdateProgress, UpdateReply,
+    UpdateRequest, UpdateWay, app_version,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

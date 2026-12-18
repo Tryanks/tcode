@@ -62,7 +62,9 @@ is derived from it. **Process** is how to build, check and submit work.
    machines of its group, whether it takes the threads they start on it, and
    whether it takes the projects they move to it; the last is off until
    switched on. What a machine itself sent out comes back to it whatever those
-   switches say.
+   switches say. A fourth switch, on until switched off, decides whether the
+   machines of its group may ask it to update itself; a device paired with
+   full access may always ask.
    An official service, **Traverse**,
    provides lookup and relay fallback: no accounts, on by default,
    self-hostable, sees only ciphertext, and never required — on a LAN, direct
@@ -134,16 +136,30 @@ is derived from it. **Process** is how to build, check and submit work.
    maintainer explicitly asks for it, with the maintainer taking part
    throughout.
 
-9. **The protocol version follows releases, not changes.** `PROTOCOL_VERSION`
-   (`crates/protocol/src/lib.rs`) is bumped once per release whose wire
-   differs from the previous release's, when that release is cut, never in
-   the pull request that changes the wire. Between releases, `main` may
-   change the wire freely under the same number: every client and host are
-   built from one tree, and compatibility is promised between releases, not
-   between commits. A pull request that changes the wire says so in its
-   description; cutting a release whose wire differs from the previous one
-   bumps the number once and lists those changes, read from the merged pull
-   requests since that release, in the release notes for that version.
+9. **A newer Tcode reads every older one.** Machines and devices are
+   upgraded one at a time, so any two versions may meet. Each build states
+   two numbers (`crates/protocol/src/version.rs`): `PROTOCOL_VERSION`, the
+   wire it speaks, and `MIN_PROTOCOL_VERSION`, the oldest wire it still
+   talks to. Two builds connect when each one's version is no lower than the
+   other's minimum. The duty of compatibility is the newer side's: a build
+   connects to, and shows in full, every release back to its minimum, and
+   decides by the other side's number what it may send it. An older build
+   reads a newer one as far as it can: what it cannot read it shows as
+   unreadable or refuses as unsupported under the request that asked, and it
+   neither drops it silently nor stops reading what follows. The wire
+   therefore only grows: nothing sent is removed, renamed or given another
+   meaning, and a field that is absent means none, or the least privilege.
+   The lines the two sides exchange before either knows the other's version
+   — pairing, the hello and its answers, the request to update, and the
+   version a group's roster carries — keep their shape for good and gain
+   only optional fields, so that a build of any age can tell the user which
+   side to update and can ask the other to update itself.
+   The first pull request after a release that changes the wire adds one to
+   `PROTOCOL_VERSION` and says so in its description; later ones before the
+   next release share that number, and cutting a release does not touch it.
+   `MIN_PROTOCOL_VERSION` rises only when the maintainer decides a rewrite
+   of most of the protocol is worth cutting older versions off; it is 40,
+   the wire of 0.6.0, the first release under this principle.
 
 10. **An intermittently failing test is historical debt.** A test that both
     passes and fails on the same code is deleted as soon as it is met,
@@ -250,6 +266,12 @@ the declaration. For a dependency imported under a different crate name, use
 Cargo's `package` alias or machete's `renamed` metadata so unused imports remain
 detectable. An `ignored` entry requires an explanation of the generated or
 implicit use it cannot detect.
+
+A change to the lines exchanged before the versions are known keeps their
+literal-message tests in `crates/traverse/src/wire.rs` passing unchanged.
+`crates/traverse/tests/released.rs` meets the released v0.5.9 host itself; CI
+downloads it, and locally it runs with `TCODE_RELEASED_0_5_9` set to that
+binary's path.
 
 New user-facing strings must be added to **every** locale file — `locales/en.yml`,
 `locales/zh-CN.yml` and `locales/ja.yml` — a parity test enforces it.
@@ -372,7 +394,7 @@ sake.
 ```
 crates/core              pure domain types and folds (the event → timeline fold
                          is shared by live streams and replay)
-crates/protocol          serializable client ↔ host contract, PROTOCOL_VERSION
+crates/protocol          serializable client ↔ host contract, the protocol version
 crates/client            transport-agnostic client endpoint; ClientHost is the
                          platform-capability contract
 crates/services          persistence, filesystem, process, git, import, probes

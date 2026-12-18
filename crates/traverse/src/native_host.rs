@@ -531,10 +531,30 @@ struct FileOutbox {
     name: String,
 }
 
+impl FileOutbox {
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, tcode_protocol::ProtocolError> {
+        match fs::read(self.data_dir.join(name)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(tcode_client::outbox::storage_error(error)),
+        }
+    }
+}
+
 impl tcode_client::outbox::Storage for FileOutbox {
-    fn load(&self) -> Result<Vec<tcode_client::outbox::Entry>, tcode_protocol::ProtocolError> {
-        crate::identity::read_json_if_present(&self.data_dir.join(&self.name))
-            .map(Option::unwrap_or_default)
+    fn load(&self) -> Result<tcode_client::outbox::Restored, tcode_protocol::ProtocolError> {
+        match self.read(&self.name)? {
+            Some(stored) => tcode_client::outbox::read(&stored),
+            None => Ok(tcode_client::outbox::Restored::default()),
+        }
+    }
+    fn set_aside(
+        &self,
+        unreadable: &[serde_json::Value],
+    ) -> Result<(), tcode_protocol::ProtocolError> {
+        let aside = format!("{}.unreadable", self.name);
+        let rows = tcode_client::outbox::set_aside(self.read(&aside)?.as_deref(), unreadable)?;
+        write_private(&self.data_dir, &self.data_dir.join(aside), &rows)
             .map_err(tcode_client::outbox::storage_error)
     }
     fn save(
@@ -573,6 +593,7 @@ mod tests {
                 group_id: None,
                 group_name: None,
                 label: None,
+                version: None,
             })
             .unwrap();
         let (locked, received) = std::sync::mpsc::channel();
@@ -710,6 +731,7 @@ mod tests {
             group_id: None,
             group_name: None,
             label: None,
+            version: None,
         };
         assert_eq!(host.remember_host(machine).unwrap_err().file, "hosts.json");
         assert_eq!(host.remove_host(MACHINE_ID).unwrap_err().file, "hosts.json");

@@ -462,7 +462,7 @@ fn command_output_subscription_uses_its_documented_wire_shape() {
     assert_wire(
         &request,
         json!({"id": 11, "payload": {"type": "subscribe", "content": {"topic": topic_wire, "after": null}}}),
-        decode_client_line,
+        |line| decode_client_line(line).map_err(|_| ProtocolError::decode("refused")),
     );
 
     for (event, event_wire) in [
@@ -571,4 +571,163 @@ fn scope_subscriptions_and_provider_choices_have_literal_wire_contracts() {
         assert_eq!(serde_json::to_value(&response).unwrap(), wire);
         assert_eq!(decode_host_line(&wire.to_string()).unwrap(), response);
     }
+}
+
+#[test]
+fn a_record_from_a_later_version_reads_as_unreadable_beside_the_records_this_one_knows() {
+    let later = json!({"ts": 5, "event": {"type": "hologram", "depth": 3}});
+    let line = json!({"type": "event", "content": {
+        "topic": {"type": "session_events", "content": {"session_id": "session-1"}},
+        "event": {"type": "session_snapshot", "content": {
+            "from": 0, "end": 2, "total": 2, "total_turns": 1, "truncated": false,
+            "records": [later, {"ts": 6, "event": {"type": "turn_started", "turn_id": "turn-1"}}],
+        }},
+    }});
+    let HostMessage::Event(EventEnvelope {
+        event: ServerEvent::SessionSnapshot { records, .. },
+        ..
+    }) = decode_host_line(&line.to_string()).unwrap()
+    else {
+        panic!("not a snapshot");
+    };
+    assert_eq!(
+        records,
+        [
+            tcode_core::session::StoredEvent {
+                origin: None,
+                author: None,
+                ts: Some(5),
+                event: AgentEvent::UnreadableRecord {
+                    line: later.to_string()
+                },
+                elided: None,
+            },
+            tcode_core::session::StoredEvent {
+                origin: None,
+                author: None,
+                ts: Some(6),
+                event: AgentEvent::TurnStarted {
+                    turn_id: "turn-1".into()
+                },
+                elided: None,
+            },
+        ]
+    );
+
+    let live = json!({"type": "event", "content": {
+        "topic": {"type": "session_events", "content": {"session_id": "session-1"}},
+        "event": {"type": "session_event", "content": later},
+    }});
+    let HostMessage::Event(EventEnvelope {
+        event: ServerEvent::SessionEvent(record),
+        ..
+    }) = decode_host_line(&live.to_string()).unwrap()
+    else {
+        panic!("not a live record");
+    };
+    assert_eq!(record, records[0]);
+}
+
+#[test]
+fn what_a_later_host_sends_past_this_version_reaches_its_waiter_or_its_topic_as_unreadable() {
+    let code = |message: HostMessage| match message {
+        HostMessage::Ack {
+            id,
+            result: Err(error),
+        } => ("ack", id, error.code),
+        HostMessage::QueryResult {
+            id,
+            result: Err(error),
+        } => ("query_result", id, error.code),
+        HostMessage::Event(EventEnvelope {
+            request_id,
+            topic: Topic::Providers,
+            event: ServerEvent::Unreadable(error),
+        }) => ("providers", request_id.unwrap_or(0), error.code),
+        other => panic!("read as {other:?}"),
+    };
+    for (line, read) in [
+        (
+            json!({"type": "query_result", "content": {"id": 7, "result": {"Ok": {"type": "hologram", "content": {"depth": 3}}}}}),
+            ("query_result", 7),
+        ),
+        (
+            json!({"type": "ack", "content": {"id": 8, "result": {"Ok": {"type": "hologram"}}}}),
+            ("ack", 8),
+        ),
+        (
+            json!({"type": "event", "content": {"request_id": 9, "topic": {"type": "providers"},
+                "event": {"type": "providers_replaced", "content": {"model_catalogs": "moved"}}}}),
+            ("providers", 9),
+        ),
+    ] {
+        let (kind, id, code) = code(decode_host_line(&line.to_string()).unwrap());
+        assert_eq!(
+            ((kind, id), code.as_str()),
+            (read, ProtocolError::UNREADABLE_REPLY)
+        );
+    }
+    assert_eq!(
+        decode_host_line(r#"{"type":"hologram","content":{"id":1}}"#)
+            .unwrap_err()
+            .code,
+        "decode_error"
+    );
+}
+
+#[test]
+fn a_request_this_host_does_not_know_is_answered_unsupported_under_its_own_id() {
+    assert_eq!(
+        decode_client_line(
+            r#"{"id":12,"payload":{"type":"command","content":{"type":"teleport","content":{"to":"mars"}}}}"#
+        )
+        .map_err(|refusal| serde_json::to_value(refusal).unwrap()["content"]["result"]["Err"]["code"].clone()),
+        Err(json!("unsupported"))
+    );
+    let refusal =
+        decode_client_line(r#"{"id":13,"payload":{"type":"query","content":{"type":"teleport"}}}"#)
+            .unwrap_err();
+    assert!(
+        matches!(&*refusal, HostMessage::QueryResult { id: 13, result: Err(error) } if error.is_from_a_version_gap()),
+        "{refusal:?}"
+    );
+    assert!(matches!(
+        *decode_client_line("{not json").unwrap_err(),
+        HostMessage::Ack { id: 0, result: Err(error) } if error.code == "decode_error"
+    ));
+}
+
+#[test]
+fn an_event_reads_around_the_parts_a_later_version_added_and_names_them() {
+    let known = encode_line(&HostMessage::Event(EventEnvelope {
+        request_id: None,
+        topic: Topic::ProjectMoves,
+        event: ServerEvent::ProjectMovesReplaced(ProjectMovesState {
+            moving: vec![ProjectMoveStatus {
+                move_id: "m1".into(),
+                project_id: "p1".into(),
+                machine: "desk".into(),
+                phase: MovePhase::SendingCode,
+                done: 1,
+                total: 2,
+                commit_unknown: false,
+                paused: None,
+            }],
+            ended: Vec::new(),
+        }),
+    }))
+    .unwrap();
+    let mut later: serde_json::Value = serde_json::from_str(&known).unwrap();
+    let moving = later["content"]["event"]["content"]["moving"]
+        .as_array_mut()
+        .unwrap();
+    let mut by_drone = moving[0].clone();
+    by_drone["phase"] = json!("airlifting");
+    by_drone["move_id"] = json!("m2");
+    moving.insert(0, by_drone);
+    moving[1]["paused"] = json!({"type": "weather", "content": {"wind": 9}});
+
+    let (message, set_aside) = read_host_line(&later.to_string()).unwrap();
+    assert_eq!(message, decode_host_line(&known).unwrap());
+    assert_eq!(set_aside, ["content.moving.0", "content.moving.0.paused"]);
 }

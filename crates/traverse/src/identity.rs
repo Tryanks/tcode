@@ -9,7 +9,7 @@ use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use tcode_protocol::GroupDeviceAccess;
 
-use crate::group::{Declined, GroupRecord, MachineAccepts, Membership};
+use crate::group::{Declined, DeviceVersion, GroupRecord, MachineAccepts, Membership};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
@@ -19,6 +19,8 @@ pub struct DeviceRecord {
     pub platform: Option<String>,
     pub created_unix: u64,
     pub access: DeviceGrant,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<DeviceVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +56,7 @@ pub struct HostIdentity {
     pub group: Option<GroupRecord>,
     pub accept_threads: bool,
     pub accept_projects: bool,
+    pub accept_updates: bool,
     pub device_access: GroupDeviceAccess,
     path: PathBuf,
 }
@@ -77,6 +80,8 @@ struct HostFile {
     accept_threads: bool,
     #[serde(default)]
     accept_projects: bool,
+    #[serde(default = "enabled")]
+    accept_updates: bool,
     #[serde(default)]
     device_access: GroupDeviceAccess,
 }
@@ -128,6 +133,7 @@ impl HostIdentity {
                     group: file.group,
                     accept_threads: file.accept_threads,
                     accept_projects: file.accept_projects,
+                    accept_updates: file.accept_updates,
                     device_access: file.device_access,
                     path,
                 };
@@ -148,6 +154,7 @@ impl HostIdentity {
                     group: None,
                     accept_threads: true,
                     accept_projects: false,
+                    accept_updates: true,
                     device_access: GroupDeviceAccess::Operate,
                     path,
                 };
@@ -178,6 +185,7 @@ impl HostIdentity {
             group: self.group.clone(),
             accept_threads: self.accept_threads,
             accept_projects: self.accept_projects,
+            accept_updates: self.accept_updates,
             device_access: self.device_access,
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
@@ -201,6 +209,7 @@ impl HostIdentity {
                 platform,
                 created_unix: now_unix(),
                 access: DeviceGrant::Full,
+                version: None,
             }),
         }
     }
@@ -244,6 +253,7 @@ impl HostIdentity {
                         platform: device.platform.clone(),
                         created_unix: now_unix(),
                         access: DeviceGrant::Full,
+                        version: device.version.clone(),
                     });
                 }
                 _ => {}
@@ -292,6 +302,7 @@ pub(crate) struct DeviceInner {
     pub(crate) secret_key: SecretKey,
     pub(crate) data_dir: PathBuf,
     details: Mutex<Details>,
+    update: Mutex<tcode_protocol::UpdateWay>,
     pub(crate) lan: Mutex<crate::lan::LanOptions>,
     pub(crate) endpoint: crate::client::DeviceEndpoint,
 }
@@ -346,6 +357,9 @@ impl DeviceIdentity {
                 secret_key,
                 data_dir: data_dir.to_owned(),
                 details: Mutex::new(details),
+                update: Mutex::new(tcode_protocol::UpdateWay::new(
+                    tcode_protocol::UpdateMode::NotifyOnly,
+                )),
                 lan: Mutex::new(crate::lan::LanOptions::default()),
                 endpoint: crate::client::DeviceEndpoint::default(),
             }),
@@ -365,7 +379,16 @@ impl DeviceIdentity {
         crate::wire::DeviceClaim {
             name: details.name.clone().unwrap_or_else(|| "Tcode".into()),
             platform: details.platform.clone(),
+            app_version: Some(tcode_protocol::app_version().into()),
         }
+    }
+
+    pub fn version(&self) -> tcode_protocol::BuildVersion {
+        tcode_protocol::BuildVersion::this_build(self.inner.update.lock().unwrap().clone())
+    }
+
+    pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
+        *self.inner.update.lock().unwrap() = update;
     }
 
     pub fn set_details(&self, name: String, platform: Option<String>) {
@@ -420,6 +443,7 @@ pub fn existing_device(
         crate::wire::DeviceClaim {
             name: file.details.name.unwrap_or_else(|| "Tcode".into()),
             platform: file.details.platform,
+            app_version: Some(tcode_protocol::app_version().into()),
         },
     )))
 }

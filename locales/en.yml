@@ -1472,6 +1472,8 @@ export:
   saved: "Saved %{name}"
   downloaded: "Downloaded %{name}"
 errors:
+  machine_is_newer: "%{machine} runs a newer Tcode than this app, and part of what it sent cannot be shown here. Update this app to see it."
+  outbox_set_aside: "%{count} unsent changes were written by another version of Tcode and cannot be sent by this one. They were kept beside the outbox, not deleted."
   title_generation_failed: "Could not regenerate the thread title. Try again."
   title_generation_empty: "Send a message before regenerating the thread title."
   title_attachment_unreadable: "The new thread title is made without %{path}, which could not be read: %{error}"
@@ -1722,12 +1724,16 @@ remote:
     relay_region: "Relay (%{region})"
     probing_direct: "Relay · trying direct"
     offline: "Offline"
+  version:
+    protocol: "protocol %{version}"
   failure:
     unreachable: "Machine unreachable"
     unreachable_cause: "Machine unreachable: %{reason}"
     timeout: "Connection timed out"
     authentication_rejected: "Access rejected"
-    protocol_mismatch: "Protocol mismatch · Update the app"
+    machine_before_versions: "This machine runs Tcode 0.5.9 or older · Update Tcode on the machine by hand"
+    machine_too_old: "This machine runs %{version}, too old for this app · Update Tcode on the machine"
+    app_too_old: "This machine runs %{version}, too new for this app · Update this app"
     host_closed: "The machine closed the connection"
     closed: "Not open to the group's other devices"
   state:
@@ -1985,6 +1991,9 @@ group:
   accept_projects:
     title: "Accept projects other machines move here"
     description: "The group's other machines may move a project here together with its threads."
+  accept_updates:
+    title: "Let the group's machines update Tcode here"
+    description: "The group's other machines may ask this machine to update itself to a version they name. A device paired with full access may always ask."
   failed: "Could not update the group: %{error}"
   leave: "Leave group"
   leave_title: "Leave «%{name}»?"

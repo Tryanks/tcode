@@ -307,6 +307,7 @@ mod tests {
             group_id: group.map(str::to_owned),
             group_name: group.map(|g| format!("Group {g}")),
             label: None,
+            version: None,
             space_id: space.then(|| "s".into()),
             space_name: space.then(|| "Shared".into()),
         }

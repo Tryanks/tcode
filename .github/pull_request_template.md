@@ -7,7 +7,7 @@ protects. For removed coverage, identify the duplicate or retired contract.
 
 List checks actually run and any validation gaps.
 
-- [ ] This change alters the wire protocol, so the next release needs a
-      `PROTOCOL_VERSION` bump: a note was added under "Unreleased" above the
-      constant in `crates/protocol/src/lib.rs` (the number itself changes only
-      when the release is cut — CONTRIBUTING.md, principle 9).
+- [ ] This change alters the wire protocol: it only adds to the wire, a
+      literal-message test shows an older version's lines still read, and if
+      it is the first such change since the last release it adds one to
+      `PROTOCOL_VERSION` (CONTRIBUTING.md, principle 9).

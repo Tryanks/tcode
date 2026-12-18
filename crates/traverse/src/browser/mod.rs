@@ -55,6 +55,7 @@ impl LoginClaim {
         DeviceClaim {
             name: self.device_name.clone(),
             platform: None,
+            app_version: None,
         }
     }
 
@@ -79,6 +80,7 @@ struct Shared {
     connections: AtomicUsize,
     live: Mutex<HashMap<uuid::Uuid, usize>>,
     devices_changed: tokio::sync::watch::Sender<()>,
+    update: Mutex<tcode_protocol::UpdateWay>,
 }
 
 pub struct BrowserServer {
@@ -89,6 +91,10 @@ pub struct BrowserServer {
 }
 
 impl BrowserServer {
+    pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
+        *self.shared.update.lock().unwrap() = update;
+    }
+
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
@@ -144,6 +150,9 @@ pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
         connections: AtomicUsize::new(0),
         live: Mutex::new(HashMap::new()),
         devices_changed: tokio::sync::watch::Sender::new(()),
+        update: Mutex::new(tcode_protocol::UpdateWay::new(
+            tcode_protocol::UpdateMode::NotifyOnly,
+        )),
     });
     let accept_shared = shared.clone();
     let accept = runtime().spawn(async move {
@@ -403,6 +412,10 @@ struct Hello {
     kind: String,
     token: String,
     device: DeviceClaim,
+    #[serde(default)]
+    protocol_version: u32,
+    #[serde(default)]
+    version: Option<tcode_protocol::BuildVersion>,
 }
 
 struct Live {
@@ -455,24 +468,7 @@ where
         .await
         .ok()
         .flatten();
-    if let Some(received) = first
-        .as_ref()
-        .and_then(|first| first["protocol_version"].as_u64())
-        && received != u64::from(tcode_protocol::PROTOCOL_VERSION)
-    {
-        let _ = ws_send_json(
-            &mut websocket,
-            &serde_json::json!({
-                "type": "hello_rejected",
-                "reason": "protocol",
-                "expected": tcode_protocol::PROTOCOL_VERSION,
-                "received": received
-            }),
-        )
-        .await;
-        let _ = websocket.close(None).await;
-        return Ok(());
-    }
+    let ours = tcode_protocol::BuildVersion::this_build(shared.update.lock().unwrap().clone());
     let hello = first
         .and_then(|first| serde_json::from_value::<Hello>(first).ok())
         .filter(|hello| hello.kind == "hello");
@@ -492,6 +488,20 @@ where
         let _ = websocket.close(None).await;
         return Ok(());
     };
+    let peer = crate::wire::peer_version(hello.protocol_version, hello.version);
+    if !ours.connects_with(&peer) {
+        let _ = ws_send_json(
+            &mut websocket,
+            &serde_json::json!({
+                "type": "hello_rejected",
+                "reason": "protocol",
+                "version": ours,
+            }),
+        )
+        .await;
+        let _ = websocket.close(None).await;
+        return Ok(());
+    }
     let token = hello.token;
     let authenticated = WebSocketConfig::default()
         .max_message_size(Some(crate::wire::MAX_LINE))
@@ -518,6 +528,7 @@ where
             "host_id": auth.host_id,
             "host_name": auth.host_name,
             "protocol_version": tcode_protocol::PROTOCOL_VERSION,
+            "version": ours,
         })
     };
     ws_send_json(&mut websocket, &hello_ok).await?;
@@ -769,6 +780,8 @@ impl Shared {
                 name: device.name.clone(),
                 created_unix: device.created_unix,
                 platform: device.platform.clone(),
+                app_version: None,
+                protocol_version: None,
                 path: live.contains_key(&device.id).then_some(PathInfo {
                     direct: true,
                     relay: None,

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage,
-    ProtocolError, Query, QueryResponse, Subscription, Topic, decode_host_line, encode_line,
+    ProtocolError, Query, QueryResponse, Subscription, Topic, encode_line,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub enum ConnectionFailure {
     Unreachable(Option<String>),
     Timeout,
     AuthenticationRejected,
-    ProtocolMismatch,
+    ProtocolMismatch(Option<Box<tcode_protocol::BuildVersion>>),
     HostClosed,
     AccessClosed,
 }
@@ -57,14 +57,17 @@ impl ConnectionFailure {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Self::AuthenticationRejected | Self::ProtocolMismatch | Self::AccessClosed
+            Self::AuthenticationRejected | Self::ProtocolMismatch(_) | Self::AccessClosed
         )
     }
 
-    pub fn hello_rejected(reason: Option<&str>) -> Self {
+    pub fn hello_rejected(
+        reason: Option<&str>,
+        version: Option<tcode_protocol::BuildVersion>,
+    ) -> Self {
         match reason {
             Some("token") => Self::AuthenticationRejected,
-            Some("protocol") => Self::ProtocolMismatch,
+            Some("protocol") => Self::ProtocolMismatch(version.map(Box::new)),
             reason => Self::Unreachable(reason.map(str::to_owned)),
         }
     }
@@ -260,8 +263,8 @@ impl HostLink {
                     continue;
                 }
             };
-            match decode_host_line(&line) {
-                Ok(HostMessage::Event(envelope)) => {
+            match tcode_protocol::read_host_line(&line) {
+                Ok((HostMessage::Event(envelope), set_aside)) => {
                     if self
                         .inner
                         .subscribed_topics
@@ -269,12 +272,24 @@ impl HostLink {
                         .unwrap()
                         .contains_key(&envelope.topic)
                     {
+                        let partly = (!set_aside.is_empty()).then(|| EventEnvelope {
+                            request_id: None,
+                            topic: envelope.topic.clone(),
+                            event: tcode_protocol::ServerEvent::Unreadable(ProtocolError::new(
+                                ProtocolError::PARTLY_UNREADABLE,
+                                set_aside.join(", "),
+                            )),
+                        });
                         let _ = self.inner.events_tx.send(envelope).await;
+                        if let Some(partly) = partly {
+                            let _ = self.inner.events_tx.send(partly).await;
+                        }
                     }
                 }
-                Ok(
+                Ok((
                     message @ (HostMessage::Ack { id, .. } | HostMessage::QueryResult { id, .. }),
-                ) => {
+                    _,
+                )) => {
                     if matches!(message, HostMessage::Ack { .. }) {
                         let mut delivery = self.inner.delivery.lock().unwrap();
                         if let Some(index) = delivery.writes.iter().position(|write| write.id == id)
@@ -383,15 +398,22 @@ impl HostLink {
         self.flush_outbox();
     }
 
-    pub fn restore_outbox(&self, storage: Arc<dyn outbox::Storage>) -> Result<(), ProtocolError> {
-        let entries = storage.load()?;
+    pub fn restore_outbox(
+        &self,
+        storage: Arc<dyn outbox::Storage>,
+    ) -> Result<usize, ProtocolError> {
+        let restored = storage.load()?;
+        if !restored.unreadable.is_empty() {
+            storage.set_aside(&restored.unreadable)?;
+            storage.save(&restored.entries)?;
+        }
         let mut delivery = self.inner.delivery.lock().unwrap();
         delivery.storage = Some(storage);
-        for entry in entries {
+        for entry in restored.entries {
             let write = Write::new(self.next_id(), entry, true)?;
             delivery.writes.push_back(write);
         }
-        Ok(())
+        Ok(restored.unreadable.len())
     }
 
     pub fn pending_commands(&self) -> Vec<(String, Command)> {
@@ -997,8 +1019,14 @@ mod tests {
     #[derive(Default)]
     struct MemoryStorage(Mutex<Vec<outbox::Entry>>, std::sync::atomic::AtomicBool);
     impl outbox::Storage for MemoryStorage {
-        fn load(&self) -> Result<Vec<outbox::Entry>, ProtocolError> {
-            Ok(self.0.lock().unwrap().clone())
+        fn load(&self) -> Result<outbox::Restored, ProtocolError> {
+            Ok(outbox::Restored {
+                entries: self.0.lock().unwrap().clone(),
+                unreadable: Vec::new(),
+            })
+        }
+        fn set_aside(&self, _: &[serde_json::Value]) -> Result<(), ProtocolError> {
+            Ok(())
         }
         fn save(&self, entries: &[outbox::Entry]) -> Result<(), ProtocolError> {
             if self.1.load(Ordering::Relaxed) {
@@ -1500,7 +1528,7 @@ mod tests {
     fn hello_rejection_reasons_preserve_legacy_retry_behavior() {
         for (wire, expected) in [
             (Some("token"), ConnectionFailure::AuthenticationRejected),
-            (Some("protocol"), ConnectionFailure::ProtocolMismatch),
+            (Some("protocol"), ConnectionFailure::ProtocolMismatch(None)),
             (None, ConnectionFailure::Unreachable(None)),
             (
                 Some("invalid hello or token"),
@@ -1511,7 +1539,7 @@ mod tests {
                 ConnectionFailure::Unreachable(Some("future reason".into())),
             ),
         ] {
-            assert_eq!(ConnectionFailure::hello_rejected(wire), expected);
+            assert_eq!(ConnectionFailure::hello_rejected(wire, None), expected);
         }
     }
 

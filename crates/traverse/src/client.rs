@@ -512,6 +512,9 @@ async fn pair_exchange(
                 PairRejection::Busy => PairError::Busy,
                 PairRejection::AlreadyMember => PairError::AlreadyMember,
                 PairRejection::SpaceUnavailable => PairError::SpaceUnavailable,
+                PairRejection::Other => PairError::Protocol(
+                    "the machine refused for a reason this version does not know".into(),
+                ),
             }),
             HostLine::Refused { reason } => Err(PairError::Protocol(reason)),
             other => Err(PairError::Protocol(format!("unexpected reply {other:?}"))),
@@ -901,6 +904,7 @@ async fn establish(
             &ClientLine::Hello {
                 protocol_version: tcode_protocol::PROTOCOL_VERSION,
                 device: device.claim(),
+                version: Some(device.version()),
             },
         )
         .await
@@ -928,22 +932,35 @@ async fn establish(
             HostLine::HelloOk {
                 protocol_version,
                 group,
+                version,
                 ..
-            } if protocol_version == tcode_protocol::PROTOCOL_VERSION => {
+            } => {
+                let theirs = wire::peer_version(protocol_version, version);
+                persist_version(device, &host.host_id, &theirs);
+                if !device.version().connects_with(&theirs) {
+                    return Err(ConnectionFailure::ProtocolMismatch(Some(Box::new(theirs))));
+                }
                 if group.is_some() || host.group_id.is_some() {
                     persist_roster(device, &host.host_id, group.as_ref());
                 }
                 Ok((send, reader))
             }
-            HostLine::HelloOk { .. }
-            | HostLine::HelloRejected {
+            HostLine::HelloRejected {
                 reason: HelloRejection::Protocol,
-            } => Err(ConnectionFailure::ProtocolMismatch),
+                version,
+            } => {
+                if let Some(theirs) = &version {
+                    persist_version(device, &host.host_id, theirs);
+                }
+                Err(ConnectionFailure::ProtocolMismatch(version.map(Box::new)))
+            }
             HostLine::HelloRejected {
                 reason: HelloRejection::Unpaired,
+                ..
             } => Err(ConnectionFailure::AuthenticationRejected),
             HostLine::HelloRejected {
                 reason: HelloRejection::Closed,
+                ..
             } => Err(ConnectionFailure::AccessClosed),
             other => Err(ConnectionFailure::Unreachable(Some(format!(
                 "unexpected reply {other:?}"
@@ -1012,6 +1029,71 @@ fn persist_roster(device: &DeviceIdentity, from: &str, roster: Option<&crate::gr
         Ok(()) => device.hosts_changed(),
         Err(error) => log::error!("could not save the group's machines: {error}"),
     }
+}
+
+fn persist_version(device: &DeviceIdentity, host_id: &str, version: &tcode_protocol::BuildVersion) {
+    let mut changed = false;
+    let result = crate::hosts::update_hosts(device.data_dir(), |hosts| {
+        if let Some(saved) = hosts.iter_mut().find(|saved| saved.host_id == host_id)
+            && saved.version.as_ref() != Some(version)
+        {
+            saved.version = Some(version.clone());
+            changed = true;
+        }
+    });
+    match result {
+        Ok(()) if changed => device.hosts_changed(),
+        Ok(()) => {}
+        Err(error) => log::error!("could not save the machine's version: {error}"),
+    }
+}
+
+pub async fn request_update(
+    host: &PairedHost,
+    device: &DeviceIdentity,
+    request: tcode_protocol::UpdateRequest,
+) -> Result<tcode_protocol::UpdateReply, ConnectionFailure> {
+    let unreachable =
+        |error: &dyn std::fmt::Display| ConnectionFailure::Unreachable(Some(error.to_string()));
+    let client = device
+        .client()
+        .await
+        .map_err(|error| unreachable(&format!("device endpoint unavailable: {error}")))?;
+    let addr = dial_addr(&host.host_id, host.relay.as_deref(), &host.addrs)
+        .ok_or_else(|| unreachable(&"invalid machine id"))?;
+    client.ensure_lookups(&host.traverse).await;
+    let connection = client
+        .endpoint
+        .connect(addr, wire::ALPN_MAIN)
+        .await
+        .map_err(|error| unreachable(&format!("{error:#}")))?;
+    let exchange = async {
+        let (mut send, recv) = connection
+            .open_bi()
+            .await
+            .map_err(|error| unreachable(&error))?;
+        wire::finish_line(&mut send, &ClientLine::Update { request })
+            .await
+            .map_err(|error| unreachable(&error))?;
+        let mut reader = wire::reader(recv);
+        let line = tokio::time::timeout(
+            wire::CONTROL_TIMEOUT,
+            wire::read_line(&mut reader, wire::MAX_CONTROL_LINE),
+        )
+        .await
+        .map_err(|_| ConnectionFailure::Timeout)?;
+        Ok(wire::update_answer(line))
+    };
+    let reply: Result<tcode_protocol::UpdateReply, ConnectionFailure> = exchange.await;
+    if let Ok(tcode_protocol::UpdateReply {
+        version: Some(version),
+        ..
+    }) = &reply
+    {
+        persist_version(device, &host.host_id, version);
+    }
+    connection.close(0_u32.into(), b"done");
+    reply
 }
 
 fn persist_addresses(device: &DeviceIdentity, host: &PairedHost) {

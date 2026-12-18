@@ -130,7 +130,8 @@ from its group and what the group's devices may do on it. Versions 3 (spaces
 and device access), 4 (the group) and 5 (space policies), written by earlier
 releases, are read as they are, with **Accept threads other machines start
 here** on, **Accept projects other machines move here** off and the group's
-devices operating the machine;
+devices operating the machine; a version 6 file without the switch for
+updates reads it as on;
 an older build reads only the versions it knows, so it refuses a file this
 build wrote. Loading a version 2 file migrates existing paired devices to
 explicit full access and starts with no spaces. Existing devices do not become
@@ -242,12 +243,13 @@ the label as **Machine name ‹name›**.
 ### What a machine accepts
 
 Under the group's name in **Settings → Machine group**, each machine
-has two switches for what the group's other machines may ask of it:
+has three switches for what the group's other machines may ask of it:
 
 | Switch | Default | What it allows |
 | --- | --- | --- |
 | **Accept threads other machines start here** | On | Threads on the group's other machines may start threads on this machine. They run under this machine's accounts, Harnesses and permissions. |
 | **Accept projects other machines move here** | Off | The group's other machines may move a project here together with its threads. |
+| **Let the group's machines update Tcode here** | On | The group's other machines may ask this machine to update itself to a version they name. A device paired with full access may always ask. |
 
 The **Machines** list in the same section says what each other machine takes:
 **Takes threads and projects from the group**, **Takes threads from the
@@ -258,7 +260,26 @@ run an older Tcode**. Moving a project offers only a machine that takes
 projects.
 
 A switch applies at once. While the group's other devices may not operate a
-machine, both switches on it are off and cannot be changed (see below).
+machine, the first two switches on it are off and cannot be changed (see
+below).
+
+Each machine in the **Machines** list, and each device in a machine's device
+list, shows the Tcode version it last reported. A machine or device that
+reported none runs Tcode 0.5.9 or older.
+
+### Different versions
+
+Machines and devices are updated one at a time, so two versions meet. From
+0.6.0 on, a newer Tcode connects to every older one back to 0.6.0 and shows
+all of it. An older Tcode connected to a newer one shows what it can read:
+what it cannot, it marks as unreadable or reports as not supported by this
+version, and says that updating this app shows the rest.
+
+Tcode 0.5.9 and older do not connect to 0.6.0 and later in either direction.
+The newer side says **This machine runs Tcode 0.5.9 or older**; the older
+side says **Protocol mismatch**. Update the older one by hand, once: from
+0.6.0 on, each side tells the other its version, and names which one to
+update.
 
 ### What the group's other devices may do
 
@@ -916,8 +937,8 @@ The browser stores machines and tokens in this origin's `localStorage` under
 `tcode.device_id` and pending writes under `tcode.outbox.<machine id>`.
 Clearing site data means you must log in with the password again. The page
 and the listener ship together: the page's first message carries the same
-protocol version native devices use, and a listener of another version answers
-**Protocol mismatch** until the page is reloaded from the running
+version native devices send, and a listener that page is too old or too new
+for says which side to update until the page is reloaded from the running
 `tcode-headless`. The page is
 plain HTTP and its WebSocket is `ws://`; anyone who can capture that LAN
 traffic can read the password, the token and the work. If you put a TLS
@@ -1356,13 +1377,16 @@ list in memory and writes it back.
 | Pairing asks for **Machine's IP address** | The dial found no path to the machine: not through its relay, its Traverse lookup or the LAN lookup. The invitation is still valid. Check that Tcode is running, that the two are on the same network or the machine has a relay (`Relay:` in the `serve` output), and that the machine's UDP port is not blocked on the LAN; then type the machine's IP address in that field (see [When nothing finds the machine](#when-nothing-finds-the-machine)). |
 | **Reconnecting to ‹machine›… (attempt N)** stays up | The device keeps trying the saved relay and addresses with growing delays, and on every attempt looks for the machine on its own network (see [Finding the machine again](#finding-the-machine-again)). If the machine moved to another network with Traverse off and the device did not move with it, pair again with a new invitation. Direct paths need UDP between the two ends; a relayed connection reaches the relay over HTTPS (TCP), so it still works where UDP is blocked, as long as the machine publishes to a relay. |
 | **Access rejected · Pair again** | The machine no longer lists this device (removed, or the machine's data directory was replaced). Pair again with a new invitation if access is intended. |
-| **Protocol mismatch · Update the app** | The machine and the device run different protocol versions. Update both. |
+| **This machine runs Tcode 0.5.9 or older · Update Tcode on the machine by hand** | The machine predates 0.6.0, the first version that connects across versions. Update it on the machine itself. |
+| **This machine runs Tcode ‹version›, too old for this app · Update Tcode on the machine** | The machine is older than the oldest version this app still talks to. |
+| **This machine runs Tcode ‹version›, too new for this app · Update this app** | This app is older than the oldest version the machine still talks to. |
+| **‹machine› runs a newer Tcode than this app, and part of what it sent cannot be shown here** | The machine is newer and sent something this app does not know. The rest keeps working; update this app to see all of it. |
 | **Connected … · Relay** when both are on the same LAN | Hole punching has not found a direct path yet, or the LAN blocks UDP between the two. The path can switch to **LAN** or **Tunnel** while connected; the machine's fixed UDP port (`47420`) allowed through its firewall helps. |
 | `tcode-headless pair` says there is no valid invitation | The last one was used or expired, or `serve` is not running. Create a new invitation from the logged-in browser's **Settings → Remote**, or restart `serve`. |
 | A self-hosted machine hosts with `Relay: none (LAN only)` | The instance's `relays.json` could not be fetched and nothing is cached; the machine is reachable on the LAN only until a background refresh (once an hour) gets the manifest. Check the URL, the instance and its certificate; Tcode does not fall back to the official service. |
 | Browser password is wrong or forgotten | After five wrong attempts, wait five minutes. To reset it, stop the host and use `set-password`; add `--revoke-tokens` if logged-in browsers should lose access. |
 | Browser page unreachable from another device | The listener binds `127.0.0.1:47420` by default. Start `serve --browser-listen 0.0.0.0:47420` and open the machine's LAN address; `serve` refuses that bind until a password is set. |
-| Browser shows **Protocol mismatch** | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
+| Browser says the machine is too old or too new for this app | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
 | Browser shows 404 | Use a `tcode-headless` build with `web`. The desktop app and builds without the bundle do not serve the browser app. |
 | Preview cannot load a dev server | Check that the dev server runs on the machine, hosting is on, the device is still paired, and its WebView supports proxy routing. Use `localhost` for a machine-loopback server. If a request was interrupted by a network move, wait for the main connection to recover and use Reload. |
 | A machine reads **Not open to the group's other devices** | That machine's **Other devices of the group** is set to **May not open**. The device is still paired and does not retry. Set it back to **May operate** or **May only view** in **Settings → Machine group** on that machine. |
