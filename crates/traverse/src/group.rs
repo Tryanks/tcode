@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tcode_client::pairing::{MAX_ADDRS, MAX_TRAVERSE, valid_host_id};
+use tcode_protocol::BuildVersion;
 
 pub const ALPN_GROUP: &[u8] = b"tcode/group/1";
 pub const MAX_GROUP_LINE: usize = 512 * 1024;
@@ -45,6 +46,41 @@ pub struct GroupMachine {
     pub label: Option<MachineLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts: Option<MachineAccepts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<MachineBuild>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineBuild {
+    #[serde(default)]
+    pub version: BuildVersion,
+    #[serde(default)]
+    pub updates: bool,
+    #[serde(default)]
+    pub counter: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceVersion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
+    #[serde(default)]
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub seen_unix: u64,
+}
+
+impl DeviceVersion {
+    pub fn same_build(&self, other: &Self) -> bool {
+        (&self.app_version, self.protocol_version) == (&other.app_version, other.protocol_version)
+    }
+
+    pub fn newer(ours: Option<Self>, theirs: Option<Self>) -> Option<Self> {
+        match (ours, theirs) {
+            (Some(ours), Some(theirs)) if theirs.seen_unix > ours.seen_unix => Some(theirs),
+            (ours, theirs) => ours.or(theirs),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +119,7 @@ impl GroupMachine {
             addrs,
             label: None,
             accepts: None,
+            build: None,
             entry: Entry {
                 state: Membership::Member,
                 counter: 0,
@@ -100,6 +137,8 @@ pub struct GroupDevice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     pub entry: Entry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<DeviceVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +176,10 @@ pub struct RosterMachine {
     pub member: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<BuildVersion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepts_updates: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,8 +324,43 @@ impl GroupState {
                 name: name.to_owned(),
                 platform: platform.map(str::to_owned),
                 entry: Self::next_entry(None, state, by),
+                version: None,
             }),
         }
+    }
+
+    pub fn saw_device(&mut self, id: &str, version: &DeviceVersion) -> bool {
+        let Some(device) = self.devices.iter_mut().find(|device| device.id == id) else {
+            return false;
+        };
+        if device
+            .version
+            .as_ref()
+            .is_some_and(|known| known.same_build(version))
+        {
+            return false;
+        }
+        device.version = Some(version.clone());
+        true
+    }
+
+    pub fn set_build(&mut self, id: &str, version: BuildVersion, updates: bool) -> bool {
+        let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
+            return false;
+        };
+        if machine
+            .build
+            .as_ref()
+            .is_some_and(|build| build.version == version && build.updates == updates)
+        {
+            return false;
+        }
+        machine.build = Some(MachineBuild {
+            version,
+            updates,
+            counter: machine.build.as_ref().map_or(1, |build| build.counter + 1),
+        });
+        true
     }
 
     pub fn set_machine(&mut self, machine: GroupMachine, state: Membership, by: &str) {
@@ -294,9 +372,11 @@ impl GroupState {
             Some(known) => {
                 let entry = Self::next_entry(Some(&known.entry), state, by);
                 let label = known.label.take();
+                let build = known.build.take();
                 *known = GroupMachine {
                     entry,
                     label,
+                    build,
                     ..machine
                 };
             }
@@ -330,9 +410,20 @@ impl GroupState {
                 Some(index) => {
                     let known = &mut self.machines[index];
                     let label = machine.label.take();
+                    let build = machine.build.take();
                     if machine.entry.rank() > known.entry.rank() {
                         machine.label = known.label.take();
+                        machine.build = known.build.take();
                         *known = machine;
+                        changed = true;
+                    }
+                    if let Some(build) = build
+                        && known
+                            .build
+                            .as_ref()
+                            .is_none_or(|ours| build.counter > ours.counter)
+                    {
+                        known.build = Some(build);
                         changed = true;
                     }
                     if let Some(label) = label
@@ -351,13 +442,18 @@ impl GroupState {
                 }
             }
         }
-        for device in other.devices {
+        for mut device in other.devices {
             match self.devices.iter().position(|known| known.id == device.id) {
                 Some(index) => {
-                    if device.entry.rank() > self.devices[index].entry.rank() {
-                        self.devices[index] = device;
+                    let known = &mut self.devices[index];
+                    let before = known.version.take();
+                    let version = DeviceVersion::newer(before.clone(), device.version.take());
+                    if device.entry.rank() > known.entry.rank() {
+                        *known = device;
                         changed = true;
                     }
+                    changed |= before != version;
+                    known.version = version;
                 }
                 None => {
                     self.devices.push(device);
@@ -395,6 +491,8 @@ impl GroupState {
                     addrs: machine.addrs.clone(),
                     member: machine.entry.is_member(),
                     label: machine.label.as_ref().and_then(|label| label.text.clone()),
+                    version: machine.build.as_ref().map(|build| build.version.clone()),
+                    accepts_updates: machine.build.as_ref().map(|build| build.updates),
                 })
                 .collect(),
         }

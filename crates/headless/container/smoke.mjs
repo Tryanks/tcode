@@ -21,7 +21,7 @@ const password = randomUUID();
 // 47420 itself is taken wherever a Tcode desktop app is running.
 const udpPort = 47520;
 const commands = ['claude', 'codex', 'pi', 'opencode', 'cursor-agent', 'grok'];
-const protocol = Number((await readFile(new URL('../../protocol/src/lib.rs', import.meta.url), 'utf8'))
+const protocol = Number((await readFile(new URL('../../protocol/src/version.rs', import.meta.url), 'utf8'))
   .match(/pub const PROTOCOL_VERSION: u32 = (\d+)/)[1]);
 
 function command(program, args, options = {}) {

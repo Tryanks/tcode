@@ -302,16 +302,36 @@ fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
 }
 
 struct WebOutbox(String);
+impl WebOutbox {
+    fn item(&self, key: &str) -> Result<Option<String>, tcode_protocol::ProtocolError> {
+        use tcode_client::outbox::storage_error;
+        storage()
+            .ok_or_else(|| storage_error("localStorage unavailable"))?
+            .get_item(key)
+            .map_err(|error| storage_error(js_error(error)))
+    }
+}
+
 impl tcode_client::outbox::Storage for WebOutbox {
-    fn load(&self) -> Result<Vec<tcode_client::outbox::Entry>, tcode_protocol::ProtocolError> {
-        let storage = storage()
-            .ok_or_else(|| tcode_client::outbox::storage_error("localStorage unavailable"))?;
-        storage
-            .get_item(&self.0)
-            .map_err(|error| tcode_client::outbox::storage_error(js_error(error)))?
-            .map_or(Ok(Vec::new()), |json| {
-                serde_json::from_str(&json).map_err(tcode_client::outbox::storage_error)
-            })
+    fn load(&self) -> Result<tcode_client::outbox::Restored, tcode_protocol::ProtocolError> {
+        match self.item(&self.0)? {
+            Some(stored) => tcode_client::outbox::read(stored.as_bytes()),
+            None => Ok(tcode_client::outbox::Restored::default()),
+        }
+    }
+    fn set_aside(
+        &self,
+        unreadable: &[serde_json::Value],
+    ) -> Result<(), tcode_protocol::ProtocolError> {
+        use tcode_client::outbox::storage_error;
+        let aside = format!("{}.unreadable", self.0);
+        let earlier = self.item(&aside)?;
+        let rows =
+            tcode_client::outbox::set_aside(earlier.as_ref().map(String::as_bytes), unreadable)?;
+        storage()
+            .ok_or_else(|| storage_error("localStorage unavailable"))?
+            .set_item(&aside, &String::from_utf8_lossy(&rows))
+            .map_err(|error| storage_error(js_error(error)))
     }
     fn save(
         &self,

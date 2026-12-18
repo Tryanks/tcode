@@ -1023,20 +1023,7 @@ fn subagent_item(event: &AgentEvent) -> bool {
 }
 
 fn unreadable_row(line: &[u8]) -> StoredEvent {
-    let line = String::from_utf8_lossy(line);
-    let line = line.trim_end_matches(['\n', '\r']);
-    let ts = serde_json::from_str::<serde_json::Value>(line)
-        .ok()
-        .and_then(|row| row.get("ts")?.as_u64());
-    StoredEvent {
-        origin: None,
-        author: None,
-        ts,
-        event: AgentEvent::UnreadableRecord {
-            line: line.to_owned(),
-        },
-        elided: None,
-    }
+    StoredEvent::unreadable(&String::from_utf8_lossy(line))
 }
 
 fn decode_row(line: &[u8]) -> Result<Option<StoredEvent>, String> {

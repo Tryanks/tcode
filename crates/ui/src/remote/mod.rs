@@ -1653,6 +1653,14 @@ impl RemotePanel {
     }
 }
 
+pub(crate) fn version_label(app_version: &str, protocol_version: u32) -> String {
+    if app_version.is_empty() {
+        tr!("remote.version.protocol", version = protocol_version).into_owned()
+    } else {
+        format!("Tcode {app_version}")
+    }
+}
+
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn device_label(name: &str, platform: Option<&str>) -> String {
     match platform {
@@ -1730,7 +1738,15 @@ fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: boo
             t!("pair_again")
         )
         .into(),
-        ProtocolMismatch => tr!("remote.failure.protocol_mismatch"),
+        ProtocolMismatch(None) => tr!("remote.failure.machine_before_versions"),
+        ProtocolMismatch(Some(theirs)) => {
+            let version = version_label(&theirs.app_version, theirs.protocol_version);
+            if theirs.protocol_version < tcode_protocol::MIN_PROTOCOL_VERSION {
+                tr!("remote.failure.machine_too_old", version = version)
+            } else {
+                tr!("remote.failure.app_too_old", version = version)
+            }
+        }
         HostClosed => tr!("remote.failure.host_closed"),
         AccessClosed => tr!("remote.failure.closed"),
     }

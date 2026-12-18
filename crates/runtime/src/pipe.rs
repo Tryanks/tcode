@@ -327,10 +327,7 @@ async fn host_loop(
             Input::Client(message) => match message {
                 Ok(AttachmentMessage { line, policy }) => match decode_client_line(&line) {
                     Ok(message) => handle_client_message(&mut state, &mut cx, message, policy),
-                    Err(error) => cx.send_message(HostMessage::Ack {
-                        id: malformed_message_id(&line).unwrap_or(0),
-                        result: Err(error),
-                    }),
+                    Err(refusal) => cx.send_message(*refusal),
                 },
                 Err(_) => break,
             },
@@ -362,13 +359,6 @@ pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx
     state.sync_terminal_handles();
     state.reap_terminal_projections();
     domain_diff.emit_changes(state, cx);
-}
-
-fn malformed_message_id(line: &str) -> Option<u64> {
-    serde_json::from_str::<serde_json::Value>(line.trim_end())
-        .ok()?
-        .get("id")?
-        .as_u64()
 }
 
 pub(crate) fn handle_client_message(
@@ -826,6 +816,11 @@ fn dispatch_query(
         MovedThread { thread_id } => query_value(cx, Ok(QueryResponse::MovedThread(app.moved_thread_machine(&thread_id).map(str::to_owned))));
         ;
         Query::Hosting { .. } => query_value(cx, Err(ProtocolError::new("unsupported", "this host has no remote hosting controls"))),
+        Query::UpdateTo(_) => query_value(cx, Ok(QueryResponse::Update(tcode_protocol::UpdateReply::refused(tcode_protocol::UpdateMode::NotifyOnly.name())))),
+        Query::UpdateMachine { machine, request } => {
+            let update = app.machine_link().map(|link| link.update(&machine, request));
+            cx.spawn_background(async move { update?.await.map(QueryResponse::Update) })
+        }
         Query::Machine(request) => {
             let Principal::Machine { machine_id, machine_name } = cx.principal.clone() else {
                 return query_value(cx, Err(ProtocolError::out_of_scope("only another machine of the group sends machine requests")));

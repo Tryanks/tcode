@@ -53,12 +53,14 @@ crate::wire::wire_types! {
         Machine(crate::MachineRequest),
         ProjectMovePreview { project_id: String, machine: String },
         MovedThread { thread_id: String },
+        UpdateTo(crate::UpdateRequest),
+        UpdateMachine { machine: String, request: crate::UpdateRequest },
     }
     pub enum QueryResponse @tagged @part {
         Hosting(HostingState),
         ComputerUsePermissions(tcode_core::permissions::ComputerUsePermissions),
         Pong,
-        SessionHistoryPage { records: Vec<tcode_core::session::StoredEvent>, from: u64, end: u64, truncated: bool },
+        SessionHistoryPage { #[serde(deserialize_with = "crate::wire::records")] records: Vec<tcode_core::session::StoredEvent>, from: u64, end: u64, truncated: bool },
         ActiveWorkspace(WorkspaceListing),
         IconImages { directory: PathBuf, parent: Option<PathBuf>, entries: Vec<IconImageEntry> },
         Directories(DirectoryListing),
@@ -86,6 +88,7 @@ crate::wire::wire_types! {
         Machine(crate::MachineResponse),
         ProjectMovePreview(crate::ProjectMovePreview),
         MovedThread(Option<String>),
+        Update(crate::UpdateReply),
     }
     pub struct SessionContentHits @default { pub hits: Vec<SessionSearchHit>, pub truncated: bool, pub unreadable: Vec<String> }
     pub struct SessionSearchHit { pub session_id: String, pub session_title: String, pub entry_id: String, pub turn: usize, pub snippet: String }
@@ -106,11 +109,11 @@ crate::wire::wire_types! {
         Join { link: String, ? address: String },
         Leave, RemoveMachine(String), Admit(String),
         SetLabel { machine: String, ? label: String },
-        SetAcceptThreads(bool), SetAcceptProjects(bool), SetDeviceAccess(GroupDeviceAccess),
+        SetAcceptThreads(bool), SetAcceptProjects(bool), SetAcceptUpdates(bool), SetDeviceAccess(GroupDeviceAccess),
     }
     pub enum GroupDeviceAccess @copy @default @snake { #[default] Operate, View, None }
-    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub device_access: GroupDeviceAccess }
-    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool }
+    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub accept_updates: bool, pub device_access: GroupDeviceAccess }
+    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool, ? pub accepts_updates: bool, ? pub version: crate::BuildVersion }
     pub enum SpaceAction @tagged {
         Create { name: String }, Rename { id: String, name: String }, Delete { id: String },
         SetProjects { id: String, project_ids: Vec<String> }, RegenerateLink { id: String },
@@ -129,7 +132,7 @@ crate::wire::wire_types! {
     pub struct TraverseRelayStatus { pub url: String, ? pub region: String, ? pub latency_ms: u32, ! pub home: bool, ? pub error: String }
     pub struct TraverseLookupStatus { pub url: String, pub state: TraverseLookupState, ? pub checked_unix: u64, ? pub error: String }
     pub enum TraverseLookupState @copy @snake { Pending, Ok, Failed }
-    pub struct HostedDevice { pub access: DeviceAccess, pub id: String, pub name: String, pub created_unix: u64, ? pub platform: String, ? pub path: PathInfo }
+    pub struct HostedDevice { pub access: DeviceAccess, pub id: String, pub name: String, pub created_unix: u64, ? pub platform: String, ? pub path: PathInfo, ? pub app_version: String, ? pub protocol_version: u32 }
     pub struct PathInfo { pub direct: bool, ? pub relay: String, ! pub lan: bool, ! pub probing_direct: bool }
 }
 

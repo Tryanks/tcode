@@ -4,6 +4,25 @@ impl WorkspaceStore {
     pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut Context<Self>) {
         let event = match envelope.event {
             ServerEvent::Runtime(event) => return cx.emit(event),
+            ServerEvent::Unreadable(error) => {
+                let message = tr_s!(
+                    "errors.machine_is_newer",
+                    machine = self.remote_host_name().unwrap_or_default().to_owned()
+                );
+                if !std::mem::replace(&mut self.told_unreadable, true) {
+                    cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
+                        message.clone(),
+                    )));
+                }
+                if !matches!(envelope.topic, Topic::SessionEvents { .. })
+                    || error.code == tcode_protocol::ProtocolError::PARTLY_UNREADABLE
+                {
+                    return;
+                }
+                ServerEvent::SessionHistoryError(tcode_protocol::ProtocolError::new(
+                    error.code, message,
+                ))
+            }
             event => event,
         };
         let change = StoreChange {

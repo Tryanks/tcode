@@ -234,7 +234,13 @@ impl AccessSection {
                         h_flex().grow_min().gap_2().items_center(),
                         row_labels(
                             super::device_label(&device.name, device.platform.as_deref()),
-                            None,
+                            device.protocol_version.map(|protocol| {
+                                super::version_label(
+                                    device.app_version.as_deref().unwrap_or_default(),
+                                    protocol,
+                                )
+                                .into()
+                            }),
                             None,
                             compact,
                             cx,

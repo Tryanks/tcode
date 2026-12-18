@@ -29,6 +29,8 @@ pub struct PairedHost {
     pub group_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<tcode_protocol::BuildVersion>,
 }
 
 impl PairedHost {
@@ -121,6 +123,7 @@ impl PairInvite {
             group_id: None,
             group_name: None,
             label: None,
+            version: None,
         }
     }
 }
@@ -282,6 +285,7 @@ mod tests {
             group_id: None,
             group_name: None,
             label: None,
+            version: None,
         };
         let mut hosts = vec![host("desk", "first"), host("laptop", "laptop")];
         remember_host(&mut hosts, host("desk", "second"));

@@ -74,6 +74,8 @@ fn machine(id: &str, this_machine: bool, accepts_projects: Option<bool>) -> Grou
         label: None,
         accepts_threads: None,
         accepts_projects,
+        accepts_updates: None,
+        version: None,
     }
 }
 
@@ -154,6 +156,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
                 declined: Vec::new(),
                 accept_threads: true,
                 accept_projects: true,
+                accept_updates: true,
                 device_access: GroupDeviceAccess::Operate,
             }),
         })),

@@ -1,4 +1,4 @@
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 
 use crate::{Command, CommandResponse, EventEnvelope, Query, QueryResponse, Topic};
 
@@ -184,6 +184,14 @@ impl ProtocolError {
     pub fn decode(message: impl Into<String>) -> Self {
         Self::new("decode_error", message)
     }
+
+    pub const UNSUPPORTED: &str = "unsupported";
+    pub const UNREADABLE_REPLY: &str = "unreadable_reply";
+    pub const PARTLY_UNREADABLE: &str = "partly_unreadable";
+
+    pub fn is_from_a_version_gap(&self) -> bool {
+        self.code == Self::UNSUPPORTED || self.code == Self::UNREADABLE_REPLY
+    }
 }
 
 impl Subscription {
@@ -205,16 +213,179 @@ pub fn encode_line<T: Serialize>(value: &T) -> Result<String, ProtocolError> {
         .map_err(|error| ProtocolError::new("encode_error", error.to_string()))
 }
 
-pub fn decode_client_line(line: &str) -> Result<ClientMessage, ProtocolError> {
-    decode_line(line)
+pub fn decode_client_line(line: &str) -> Result<ClientMessage, Box<HostMessage>> {
+    let line = line.trim_end();
+    serde_json::from_str(line).map_err(|error| {
+        let value = serde_json::from_str::<serde_json::Value>(line).unwrap_or_default();
+        let id = value["id"].as_u64();
+        let refusal = match id {
+            Some(_) => ProtocolError::new(
+                ProtocolError::UNSUPPORTED,
+                format!("this machine's version does not know that request: {error}"),
+            ),
+            None => ProtocolError::decode(error.to_string()),
+        };
+        Box::new(match (id, value["payload"]["type"].as_str()) {
+            (Some(id), Some("query")) => HostMessage::QueryResult {
+                id,
+                result: Err(refusal),
+            },
+            _ => HostMessage::Ack {
+                id: id.unwrap_or(0),
+                result: Err(refusal),
+            },
+        })
+    })
 }
 
 pub fn decode_host_line(line: &str) -> Result<HostMessage, ProtocolError> {
-    decode_line(line)
+    read_host_line(line).map(|(message, _)| message)
 }
 
-fn decode_line<T: DeserializeOwned>(line: &str) -> Result<T, ProtocolError> {
-    serde_json::from_str(line.trim_end()).map_err(|error| ProtocolError::decode(error.to_string()))
+pub fn read_host_line(line: &str) -> Result<(HostMessage, Vec<String>), ProtocolError> {
+    let line = line.trim_end();
+    let error = match serde_json::from_str(line) {
+        Ok(message) => return Ok((message, Vec::new())),
+        Err(error) => error,
+    };
+    let value = serde_json::from_str::<serde_json::Value>(line)
+        .map_err(|_| ProtocolError::decode(error.to_string()))?;
+    if let Some(read) = read_what_it_can(value.clone()) {
+        return Ok(read);
+    }
+    let unreadable = || {
+        ProtocolError::new(
+            ProtocolError::UNREADABLE_REPLY,
+            format!("this version cannot read what the machine sent: {error}"),
+        )
+    };
+    let content = &value["content"];
+    match (value["type"].as_str(), content["id"].as_u64()) {
+        (Some("ack"), Some(id)) => Ok(HostMessage::Ack {
+            id,
+            result: Err(unreadable()),
+        }),
+        (Some("query_result"), Some(id)) => Ok(HostMessage::QueryResult {
+            id,
+            result: Err(unreadable()),
+        }),
+        (Some("event"), _) => serde_json::from_value::<Topic>(content["topic"].clone())
+            .map(|topic| {
+                HostMessage::Event(EventEnvelope {
+                    request_id: content["request_id"].as_u64(),
+                    topic,
+                    event: crate::ServerEvent::Unreadable(unreadable()),
+                })
+            })
+            .map_err(|_| ProtocolError::decode(error.to_string())),
+        _ => Err(ProtocolError::decode(error.to_string())),
+    }
+    .map(|message| (message, Vec::new()))
+}
+
+const PAYLOAD: [&str; 2] = ["content", "event"];
+const MOST_SET_ASIDE: usize = 64;
+
+fn read_what_it_can(mut value: serde_json::Value) -> Option<(HostMessage, Vec<String>)> {
+    if value["type"] != "event" {
+        return None;
+    }
+    let mut set_aside = Vec::new();
+    while set_aside.len() < MOST_SET_ASIDE {
+        let error = match serde_path_to_error::deserialize::<_, HostMessage>(&value) {
+            Ok(message) => return Some((message, set_aside)),
+            Err(error) => error,
+        };
+        let mut steps = Vec::new();
+        let mut node = &value;
+        for segment in error.path().iter() {
+            let step = match segment {
+                serde_path_to_error::Segment::Seq { index } => Step::Index(*index),
+                serde_path_to_error::Segment::Map { key } => Step::Key(key.clone()),
+                serde_path_to_error::Segment::Enum { variant } => Step::Key(variant.clone()),
+                serde_path_to_error::Segment::Unknown => break,
+            };
+            let next = match &step {
+                Step::Index(index) => node.get(index),
+                Step::Key(key) => node.get(key),
+            };
+            match (next, segment) {
+                (Some(next), _) => {
+                    node = next;
+                    steps.push(step);
+                }
+                (None, serde_path_to_error::Segment::Enum { .. }) => {}
+                (None, _) => break,
+            }
+        }
+        let inside_payload = steps.len() > PAYLOAD.len() + 1
+            && steps
+                .iter()
+                .zip(PAYLOAD)
+                .all(|(step, key)| matches!(step, Step::Key(found) if found == key));
+        if !inside_payload {
+            return None;
+        }
+        let last = steps.pop()?;
+        let mut parent = &mut value;
+        for step in &steps {
+            parent = match step {
+                Step::Index(index) => parent.get_mut(index)?,
+                Step::Key(key) => parent.get_mut(key)?,
+            };
+        }
+        match (&last, parent) {
+            (Step::Index(index), serde_json::Value::Array(items)) if *index < items.len() => {
+                items.remove(*index);
+            }
+            (Step::Key(key), serde_json::Value::Object(fields)) => {
+                fields.shift_remove(key)?;
+            }
+            _ => return None,
+        }
+        steps.push(last);
+        let path = steps[PAYLOAD.len()..]
+            .iter()
+            .map(|step| match step {
+                Step::Index(index) => index.to_string(),
+                Step::Key(key) => key.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(".");
+        let inside = format!("{path}.");
+        set_aside.retain(|earlier: &String| !earlier.starts_with(&inside));
+        set_aside.push(path);
+    }
+    None
+}
+
+enum Step {
+    Index(usize),
+    Key(String),
+}
+
+pub(crate) fn record<'de, D>(deserializer: D) -> Result<tcode_core::session::StoredEvent, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(read_record(serde::Deserialize::deserialize(deserializer)?))
+}
+
+pub(crate) fn records<'de, D>(
+    deserializer: D,
+) -> Result<Vec<tcode_core::session::StoredEvent>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let rows: Vec<serde_json::Value> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(rows.into_iter().map(read_record).collect())
+}
+
+fn read_record(row: serde_json::Value) -> tcode_core::session::StoredEvent {
+    match serde::Deserialize::deserialize(&row) {
+        Ok(record) => record,
+        Err(_) => tcode_core::session::StoredEvent::unreadable(&row.to_string()),
+    }
 }
 
 pub(crate) mod base64_bytes {

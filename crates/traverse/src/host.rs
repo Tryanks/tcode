@@ -18,15 +18,15 @@ use tcode_client::pairing::{
     MAX_ADDRS, PairInvite, TRAVERSE_OFF, TRAVERSE_OFFICIAL, encode_secret, pair_url, parse_pair_url,
 };
 use tcode_protocol::{
-    DeviceAccess, GroupAction, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostedDevice,
-    HostingAction, HostingState, PathInfo, Principal, ProtocolError, SpaceAction, SpaceInfo,
-    TraverseRelayStatus, TraverseSourceStatus,
+    BuildVersion, DeviceAccess, GroupAction, GroupDeviceAccess, GroupInfo, GroupMachineInfo,
+    HostedDevice, HostingAction, HostingState, PathInfo, Principal, ProtocolError, SpaceAction,
+    SpaceInfo, TraverseRelayStatus, TraverseSourceStatus,
 };
 
 use crate::{
     group::{
-        ALPN_GROUP, GroupLine, GroupMachine, GroupRecord, GroupRejection, GroupState,
-        JoiningDevice, JoiningMachine, MAX_GROUP_LINE, Membership, Roster,
+        ALPN_GROUP, DeviceVersion, GroupLine, GroupMachine, GroupRecord, GroupRejection,
+        GroupState, JoiningDevice, JoiningMachine, MAX_GROUP_LINE, Membership, Roster,
     },
     identity::{
         DEVICE_FILE, DeviceGrant, DeviceRecord, HostIdentity, SpaceRecord, constant_time_eq,
@@ -153,6 +153,7 @@ struct Shared {
     hosting_changed: Arc<tokio::sync::Notify>,
     hosting_listeners: Broadcaster<HostingState>,
     outbound: Mutex<HashMap<String, Connection>>,
+    update: Mutex<tcode_protocol::UpdateWay>,
     #[cfg(feature = "ssh")]
     ssh: Mutex<Option<crate::ssh::Server>>,
     tasks: Tasks,
@@ -261,6 +262,9 @@ impl TraverseHost {
                 hosting_changed: Arc::new(tokio::sync::Notify::new()),
                 hosting_listeners: Broadcaster::new(),
                 outbound: Mutex::new(HashMap::new()),
+                update: Mutex::new(tcode_protocol::UpdateWay::new(
+                    tcode_protocol::UpdateMode::NotifyOnly,
+                )),
                 #[cfg(feature = "ssh")]
                 ssh: Mutex::new(None),
                 tasks: Tasks::new(),
@@ -345,6 +349,16 @@ impl TraverseHost {
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.shared.devices()
+    }
+
+    pub fn version(&self) -> BuildVersion {
+        self.shared.version()
+    }
+
+    pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
+        *self.shared.update.lock().unwrap() = update;
+        self.shared.refresh_this_machine();
+        self.shared.hosting_changed.notify_one();
     }
 
     pub fn revoke(&self, id: &str) -> io::Result<()> {
@@ -1323,7 +1337,7 @@ impl Shared {
         self.hosting_changed.notify_one();
     }
 
-    fn refresh_device(&self, remote: EndpointId, device: &DeviceClaim) {
+    fn refresh_device(&self, remote: EndpointId, device: &DeviceClaim, peer: &BuildVersion) {
         if !device.is_valid() {
             return;
         }
@@ -1332,18 +1346,58 @@ impl Shared {
             return;
         }
         let (name, platform) = device.normalized();
-        let changed = state.identity.devices.iter().any(|record| {
-            record.id == remote.to_string() && (record.name != name || record.platform != platform)
-        });
-        if !changed {
+        let id = remote.to_string();
+        let seen = DeviceVersion {
+            app_version: device
+                .app_version
+                .clone()
+                .or_else(|| Some(peer.app_version.clone()))
+                .filter(|version| !version.is_empty()),
+            protocol_version: peer.protocol_version,
+            seen_unix: now_unix(),
+        };
+        let Some(record) = state.identity.devices.iter().find(|record| record.id == id) else {
             return;
-        }
-        if let Err(error) = self.mutate_identity(&mut state, |identity| {
-            identity.admit(&remote, name, platform);
-            Ok(())
-        }) {
+        };
+        let renamed = record.name != name || record.platform != platform;
+        let rebuilt = record
+            .version
+            .as_ref()
+            .is_none_or(|known| !known.same_build(&seen));
+        if renamed
+            && let Err(error) = self.mutate_identity(&mut state, |identity| {
+                identity.admit(&remote, name, platform);
+                Ok(())
+            })
+        {
             log::warn!("could not record the connecting device's details: {error}");
         }
+        if !rebuilt {
+            return;
+        }
+        let previous = state.identity.clone();
+        if let Some(record) = state
+            .identity
+            .devices
+            .iter_mut()
+            .find(|record| record.id == id)
+        {
+            record.version = Some(seen.clone());
+        }
+        if let Some(group) = &mut state.identity.group {
+            group.state.saw_device(&id, &seen);
+        }
+        if let Err(error) = state.identity.save() {
+            state.identity = previous;
+            log::warn!("could not record the connecting device's version: {error}");
+            return;
+        }
+        self.hosting_changed.notify_one();
+        self.group_wake.notify_one();
+    }
+
+    fn version(&self) -> BuildVersion {
+        BuildVersion::this_build(self.update.lock().unwrap().clone())
     }
 
     fn host_name(&self) -> String {
@@ -1491,6 +1545,8 @@ impl Shared {
                     label: machine.label.as_ref().and_then(|label| label.text.clone()),
                     accepts_threads: machine.accepts.map(|accepts| accepts.threads),
                     accepts_projects: machine.accepts.map(|accepts| accepts.projects),
+                    accepts_updates: machine.build.as_ref().map(|build| build.updates),
+                    version: machine.build.as_ref().map(|build| build.version.clone()),
                 })
                 .collect(),
             declined: group
@@ -1504,10 +1560,19 @@ impl Shared {
                     created_unix: device.entry.changed_unix,
                     platform: device.platform.clone(),
                     path: None,
+                    app_version: device
+                        .version
+                        .as_ref()
+                        .and_then(|version| version.app_version.clone()),
+                    protocol_version: device
+                        .version
+                        .as_ref()
+                        .map(|version| version.protocol_version),
                 })
                 .collect(),
             accept_threads: state.identity.accepts().threads,
             accept_projects: state.identity.accepts().projects,
+            accept_updates: state.identity.accept_updates,
             device_access: state.identity.device_access,
         })
     }
@@ -1601,6 +1666,7 @@ impl Shared {
                         platform: device.platform,
                         created_unix: now_unix(),
                         access: DeviceGrant::Full,
+                        version: device.version,
                     });
                 }
             }
@@ -1613,6 +1679,7 @@ impl Shared {
             }
             GroupAction::SetAcceptThreads(_)
             | GroupAction::SetAcceptProjects(_)
+            | GroupAction::SetAcceptUpdates(_)
             | GroupAction::SetDeviceAccess(_) => {
                 state.identity.group.as_ref().ok_or_else(no_group)?;
                 match action {
@@ -1620,6 +1687,7 @@ impl Shared {
                     GroupAction::SetAcceptProjects(accept) => {
                         state.identity.accept_projects = accept
                     }
+                    GroupAction::SetAcceptUpdates(accept) => state.identity.accept_updates = accept,
                     GroupAction::SetDeviceAccess(access) => {
                         access_changed = state.identity.device_access != access;
                         state.identity.device_access = access;
@@ -1910,21 +1978,45 @@ impl Shared {
         let Some(known) = group.state.machine(&this.id) else {
             return;
         };
-        if !known.entry.is_member()
-            || (
-                &known.name,
-                &known.traverse,
-                &known.relay,
-                &known.addrs,
-                &known.accepts,
-            ) == (
-                &this.name,
-                &this.traverse,
-                &this.relay,
-                &this.addrs,
-                &this.accepts,
-            )
-        {
+        let version = self.version();
+        let updates = state.identity.accept_updates;
+        let build_current = known
+            .build
+            .as_ref()
+            .is_some_and(|build| build.version == version && build.updates == updates);
+        if !known.entry.is_member() {
+            return;
+        }
+        if !build_current {
+            let previous = state.identity.clone();
+            if let Some(group) = &mut state.identity.group {
+                group.state.set_build(&this.id, version, updates);
+            }
+            if let Err(error) = self.commit(&mut state, previous) {
+                log::warn!("could not record this machine's version: {error}");
+            }
+        }
+        let Some(known) = state
+            .identity
+            .group
+            .as_ref()
+            .and_then(|group| group.state.machine(&this.id))
+        else {
+            return;
+        };
+        if (
+            &known.name,
+            &known.traverse,
+            &known.relay,
+            &known.addrs,
+            &known.accepts,
+        ) == (
+            &this.name,
+            &this.traverse,
+            &this.relay,
+            &this.addrs,
+            &this.accepts,
+        ) {
             return;
         }
         let previous = state.identity.clone();
@@ -2106,7 +2198,20 @@ fn live_path(state: &State, id: &str) -> Option<PathInfo> {
 }
 
 fn hosted_device(state: &State, device: &DeviceRecord) -> HostedDevice {
+    let version = DeviceVersion::newer(
+        device.version.clone(),
+        state
+            .identity
+            .group
+            .as_ref()
+            .and_then(|group| group.state.device(&device.id))
+            .and_then(|known| known.version.clone()),
+    );
     HostedDevice {
+        app_version: version
+            .as_ref()
+            .and_then(|version| version.app_version.clone()),
+        protocol_version: version.as_ref().map(|version| version.protocol_version),
         access: device_access(device),
         id: device.id.clone(),
         name: device.name.clone(),
@@ -2298,6 +2403,7 @@ impl ProtocolHandler for MainHandler {
                     &mut send,
                     &HostLine::HelloRejected {
                         reason: HelloRejection::Unpaired,
+                        version: None,
                     },
                 )
                 .await;
@@ -2414,10 +2520,15 @@ impl StreamTask {
         let first = wire::read_first::<ClientLine>(&mut reader, wire::MAX_CONTROL_LINE).await?;
         if let Some(bridge) = &self.machine {
             return match first {
-                ClientLine::Machine { protocol_version } => {
-                    self.serve_machine(bridge, protocol_version, send, reader)
-                        .await
+                ClientLine::Machine {
+                    protocol_version,
+                    version,
+                } => {
+                    let peer = wire::peer_version(protocol_version, version);
+                    self.serve_machine(bridge, peer, send, reader).await
                 }
+                ClientLine::Update { request } => self.serve_update(request, send).await,
+                ClientLine::Unknown => refuse(send, UNKNOWN_LINE).await,
                 _ => refuse(send, MACHINE_STREAMS).await,
             };
         }
@@ -2425,12 +2536,31 @@ impl StreamTask {
             ClientLine::Hello {
                 protocol_version,
                 device,
+                version,
             } => {
-                if protocol_version != tcode_protocol::PROTOCOL_VERSION {
+                let peer = wire::peer_version(protocol_version, version);
+                let ours = self.shared.version();
+                self.shared
+                    .refresh_device(self.connection.remote_id(), &device, &peer);
+                let principal = match self.shared.principal(self.connection.remote_id()) {
+                    Ok(principal) => principal,
+                    Err(reason) => {
+                        return wire::finish_line(
+                            &mut send,
+                            &HostLine::HelloRejected {
+                                reason,
+                                version: None,
+                            },
+                        )
+                        .await;
+                    }
+                };
+                if !ours.connects_with(&peer) {
                     return wire::finish_line(
                         &mut send,
                         &HostLine::HelloRejected {
                             reason: HelloRejection::Protocol,
+                            version: Some(ours),
                         },
                     )
                     .await;
@@ -2438,15 +2568,6 @@ impl StreamTask {
                 if self.hello_done.swap(true, Ordering::AcqRel) {
                     return refuse(send, "one main stream per connection").await;
                 }
-                self.shared
-                    .refresh_device(self.connection.remote_id(), &device);
-                let principal = match self.shared.principal(self.connection.remote_id()) {
-                    Ok(principal) => principal,
-                    Err(reason) => {
-                        return wire::finish_line(&mut send, &HostLine::HelloRejected { reason })
-                            .await;
-                    }
-                };
                 *self.principal.lock().unwrap() = Some(principal.clone());
                 let group = matches!(principal, Principal::Full | Principal::Viewer { .. })
                     .then(|| self.shared.roster(self.connection.remote_id()))
@@ -2457,6 +2578,7 @@ impl StreamTask {
                         host_name: self.shared.host_name(),
                         protocol_version: tcode_protocol::PROTOCOL_VERSION,
                         group,
+                        version: Some(ours),
                     },
                 )
                 .await?;
@@ -2533,6 +2655,8 @@ impl StreamTask {
             ClientLine::Machine { .. } => {
                 refuse(send, "machine streams are for the machines of the group").await
             }
+            ClientLine::Update { request } => self.serve_update(request, send).await,
+            ClientLine::Unknown => refuse(send, UNKNOWN_LINE).await,
         }
     }
 
@@ -2711,6 +2835,40 @@ pub(crate) fn hosting_event(
         event: tcode_protocol::ServerEvent::HostingReplaced(Box::new(state)),
     })
 }
+
+impl StreamTask {
+    async fn serve_update(
+        &self,
+        request: tcode_protocol::UpdateRequest,
+        mut send: SendStream,
+    ) -> io::Result<()> {
+        let remote = self.connection.remote_id();
+        let caller = match self.shared.member_machine(&remote.to_string()) {
+            Some(machine_name) => {
+                if self.shared.state.lock().unwrap().identity.accept_updates {
+                    Ok(Principal::Machine {
+                        machine_id: remote.to_string(),
+                        machine_name,
+                    })
+                } else {
+                    Err(tcode_protocol::UpdateReply::OFF)
+                }
+            }
+            None => match self.shared.principal(remote) {
+                Ok(Principal::Full) => Ok(Principal::Full),
+                _ => Err(tcode_protocol::UpdateReply::NOT_ALLOWED),
+            },
+        };
+        let mut reply = match caller {
+            Ok(principal) => machines::ask_update(&self.shared.mux, principal, request).await,
+            Err(reason) => tcode_protocol::UpdateReply::refused(reason),
+        };
+        reply.version = Some(self.shared.version());
+        wire::finish_line(&mut send, &HostLine::UpdateReply { reply }).await
+    }
+}
+
+const UNKNOWN_LINE: &str = "this version does not know that kind of stream";
 
 async fn refuse(mut send: SendStream, reason: &str) -> io::Result<()> {
     wire::finish_line(

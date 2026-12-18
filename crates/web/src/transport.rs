@@ -401,13 +401,19 @@ async fn connection_loop(
                     Input::Event(Event::Text(line)) if !ready => {
                         let hello: serde_json::Value =
                             serde_json::from_str(&line).unwrap_or_default();
+                        let theirs: Option<tcode_protocol::BuildVersion> =
+                            serde_json::from_value(hello["version"].clone()).ok();
                         let failure = if hello["type"].as_str() == Some("hello_rejected") {
-                            Some(ConnectionFailure::hello_rejected(hello["reason"].as_str()))
+                            Some(ConnectionFailure::hello_rejected(
+                                hello["reason"].as_str(),
+                                theirs,
+                            ))
                         } else if hello["type"].as_str() == Some("hello_ok")
-                            && hello["protocol_version"].as_u64()
-                                != Some(u64::from(tcode_protocol::PROTOCOL_VERSION))
+                            && theirs
+                                .as_ref()
+                                .is_none_or(|theirs| !this_build().connects_with(theirs))
                         {
-                            Some(ConnectionFailure::ProtocolMismatch)
+                            Some(ConnectionFailure::ProtocolMismatch(theirs.map(Box::new)))
                         } else {
                             None
                         };
@@ -520,10 +526,15 @@ fn buffer_write(line: String, buffered: &mut VecDeque<String>) {
     }
 }
 
+fn this_build() -> tcode_protocol::BuildVersion {
+    tcode_protocol::BuildVersion::this_build(tcode_protocol::UpdateWay::default())
+}
+
 fn browser_hello(device: &DeviceIdentity, token: &str) -> String {
     serde_json::json!({
         "type": "hello",
         "protocol_version": tcode_protocol::PROTOCOL_VERSION,
+        "version": this_build(),
         "token": token,
         "device": {"name": device.name, "platform": device.platform},
     })

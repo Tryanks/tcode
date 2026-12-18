@@ -162,6 +162,22 @@ impl MessageOrigin {
 }
 
 impl StoredEvent {
+    pub fn unreadable(line: &str) -> Self {
+        let line = line.trim_end_matches(['\n', '\r']);
+        let ts = serde_json::from_str::<serde_json::Value>(line)
+            .ok()
+            .and_then(|row| row.get("ts")?.as_u64());
+        StoredEvent {
+            origin: None,
+            author: None,
+            ts,
+            event: AgentEvent::UnreadableRecord {
+                line: line.to_owned(),
+            },
+            elided: None,
+        }
+    }
+
     pub fn item_id(&self) -> Option<&str> {
         match &self.event {
             AgentEvent::ItemStarted(item)

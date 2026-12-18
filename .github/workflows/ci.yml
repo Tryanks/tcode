@@ -186,6 +186,19 @@ jobs:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
         run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast
 
+      # The last release from before versions could tell each other apart:
+      # what it answers a newer build is recorded from the binary itself.
+      - name: Meet the released v0.5.9 host
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/released.tar.gz" \
+            https://github.com/Tryanks/tcode/releases/download/v0.5.9/tcode-headless-0.5.9-linux-x64.tar.gz
+          echo "5adb2f3d69630bd3e572ecad256cbaca7b633b9273f7d994bf3d37464b21e81b  $RUNNER_TEMP/released.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/released"
+          tar -xzf "$RUNNER_TEMP/released.tar.gz" -C "$RUNNER_TEMP/released"
+          TCODE_RELEASED_0_5_9="$(find "$RUNNER_TEMP/released" -type f -name tcode-headless)" \
+            cargo nextest run -p tcode-traverse --test released --locked --run-ignored only
+
   macos-clippy:
     name: macOS arm64 / clippy
     if: ${{ !github.event.pull_request.draft }}

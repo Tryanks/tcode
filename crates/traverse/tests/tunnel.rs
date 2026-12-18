@@ -183,6 +183,7 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
                 device: DeviceClaim {
                     name: "raw".into(),
                     platform: None,
+                    app_version: None,
                 },
             },
         )

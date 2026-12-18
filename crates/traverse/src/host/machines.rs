@@ -6,7 +6,7 @@ use tcode_client::machines::{
 };
 use tcode_protocol::{
     ClientMessage, ClientPayload, GroupDeviceAccess, HostMessage, MachineRequest,
-    MachineRequestKind, MachineResponse, Query, QueryResponse,
+    MachineRequestKind, MachineResponse, Query, QueryResponse, UpdateReply, UpdateRequest,
 };
 
 use super::*;
@@ -106,19 +106,20 @@ impl StreamTask {
     pub(super) async fn serve_machine(
         &self,
         bridge: &MachineBridge,
-        protocol_version: u32,
+        peer: BuildVersion,
         mut send: SendStream,
         mut reader: LineReader,
     ) -> io::Result<()> {
         let line = wire::read_line(&mut reader, wire::MAX_LINE)
             .await?
             .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "no machine request"))?;
-        let result = if protocol_version != tcode_protocol::PROTOCOL_VERSION {
+        let ours = self.shared.version();
+        let result = if !ours.connects_with(&peer) {
             Err(error(
                 PROTOCOL_MISMATCH,
                 format!(
-                    "this machine speaks protocol {}, the caller {protocol_version}",
-                    tcode_protocol::PROTOCOL_VERSION
+                    "this machine speaks protocol {}, the caller {}",
+                    ours.protocol_version, peer.protocol_version
                 ),
             ))
         } else {
@@ -133,13 +134,98 @@ impl StreamTask {
                 }
             }
         };
-        wire::write_line(&mut send, &HostLine::MachineReply { result }).await?;
+        wire::write_line(
+            &mut send,
+            &HostLine::MachineReply {
+                result,
+                version: Some(ours),
+            },
+        )
+        .await?;
         send.finish().map_err(io::Error::other)?;
         Ok(())
     }
 }
 
+pub(super) async fn ask_update(
+    mux: &HostMux,
+    principal: Principal,
+    request: UpdateRequest,
+) -> UpdateReply {
+    let attachment = mux.attach(
+        principal,
+        tcode_client::attachment::AttachmentPolicy::network(),
+    );
+    let Ok(line) = tcode_protocol::encode_line(&ClientMessage {
+        id: 1,
+        key: None,
+        payload: ClientPayload::Query(Query::UpdateTo(request)),
+        principal: None,
+    }) else {
+        return UpdateReply::refused(UpdateReply::FAILED);
+    };
+    if attachment.to_host.send(line).await.is_err() {
+        return UpdateReply::refused(UpdateReply::FAILED);
+    }
+    while let Ok(line) = attachment.from_host.recv().await {
+        if let Ok(HostMessage::QueryResult { id: 1, result }) =
+            tcode_protocol::decode_host_line(&line)
+        {
+            return match result {
+                Ok(QueryResponse::Update(reply)) => reply,
+                Ok(_) => UpdateReply::refused(UpdateReply::FAILED),
+                Err(error) => UpdateReply {
+                    status: Some(tcode_protocol::UpdateProgress {
+                        state: UpdateReply::FAILED.into(),
+                        error: Some(error.message),
+                        ..Default::default()
+                    }),
+                    ..UpdateReply::refused(error.code)
+                },
+            };
+        }
+    }
+    UpdateReply::refused(UpdateReply::FAILED)
+}
+
 impl Shared {
+    pub(super) async fn machine_update(
+        &self,
+        machine_id: &str,
+        request: UpdateRequest,
+    ) -> io::Result<Result<UpdateReply, ProtocolError>> {
+        let peer = match self.member_peer(machine_id) {
+            Ok(peer) => peer,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let connection = self.machine_connection(&peer).await?;
+        let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
+        wire::finish_line(&mut send, &ClientLine::Update { request }).await?;
+        let mut reader = wire::reader(recv);
+        Ok(Ok(wire::update_answer(
+            wire::read_line(&mut reader, wire::MAX_CONTROL_LINE).await,
+        )))
+    }
+
+    fn member_peer(&self, machine_id: &str) -> Result<GroupMachine, ProtocolError> {
+        let state = self.state.lock().unwrap();
+        let Some(group) = &state.identity.group else {
+            return Err(error(NO_GROUP, "this machine is not in a group"));
+        };
+        match group
+            .state
+            .machine(machine_id)
+            .filter(|machine| machine.entry.is_member())
+        {
+            Some(machine) if machine.id != self.endpoint.id().to_string() => Ok(machine.clone()),
+            Some(_) => Err(error(NOT_MEMBER, "that is this machine")),
+            None => Err(error(
+                NOT_MEMBER,
+                "that machine is not a member of this machine's group",
+            )),
+        }
+    }
+
     pub(super) fn member_machine(&self, remote: &str) -> Option<String> {
         if remote == self.endpoint.id().to_string() {
             return None;
@@ -195,25 +281,9 @@ impl Shared {
         machine_id: &str,
         request: MachineRequest,
     ) -> io::Result<Result<MachineResponse, ProtocolError>> {
-        let peer = {
-            let state = self.state.lock().unwrap();
-            let Some(group) = &state.identity.group else {
-                return Ok(Err(error(NO_GROUP, "this machine is not in a group")));
-            };
-            match group
-                .state
-                .machine(machine_id)
-                .filter(|machine| machine.entry.is_member())
-            {
-                Some(machine) if machine.id != self.endpoint.id().to_string() => machine.clone(),
-                Some(_) => return Ok(Err(error(NOT_MEMBER, "that is this machine"))),
-                None => {
-                    return Ok(Err(error(
-                        NOT_MEMBER,
-                        "that machine is not a member of this machine's group",
-                    )));
-                }
-            }
+        let peer = match self.member_peer(machine_id) {
+            Ok(peer) => peer,
+            Err(refused) => return Ok(Err(refused)),
         };
         let connection = self.machine_connection(&peer).await?;
         let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
@@ -221,6 +291,7 @@ impl Shared {
             &mut send,
             &ClientLine::Machine {
                 protocol_version: tcode_protocol::PROTOCOL_VERSION,
+                version: Some(self.version()),
             },
         )
         .await?;
@@ -228,7 +299,7 @@ impl Shared {
         let mut reader = wire::reader(recv);
         let reply: HostLine = wire::read_first(&mut reader, wire::MAX_LINE).await?;
         Ok(match reply {
-            HostLine::MachineReply { result } => result,
+            HostLine::MachineReply { result, .. } => result,
             HostLine::HelloRejected { .. } | HostLine::Refused { .. } => Err(error(
                 NOT_MEMBER,
                 "that machine does not count this one among its group",
@@ -288,6 +359,17 @@ impl Shared {
             MachineCall::Machines { probe, reply } => {
                 let _ = reply.try_send(self.machines(probe).await);
             }
+            MachineCall::Update {
+                machine,
+                request,
+                reply,
+            } => {
+                let result = self
+                    .machine_update(&machine, request)
+                    .await
+                    .unwrap_or_else(|failure| Err(error(MACHINE_UNREACHABLE, failure.to_string())));
+                let _ = reply.try_send(result);
+            }
         }
     }
 
@@ -310,6 +392,8 @@ impl Shared {
                     this_machine: machine.id == this,
                     accepts_threads: machine.accepts.map(|accepts| accepts.threads),
                     accepts_projects: machine.accepts.map(|accepts| accepts.projects),
+                    accepts_updates: machine.build.as_ref().map(|build| build.updates),
+                    version: machine.build.as_ref().map(|build| build.version.clone()),
                     reachable: None,
                     protocol_ok: None,
                     relayed: None,

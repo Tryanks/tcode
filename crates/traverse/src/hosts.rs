@@ -71,6 +71,9 @@ pub fn apply_roster(
                 host.group_name = Some(roster.name.clone());
                 host.name.clone_from(&machine.name);
                 host.label.clone_from(&machine.label);
+                if machine.version.is_some() {
+                    host.version.clone_from(&machine.version);
+                }
                 if host.traverse.is_empty() {
                     host.traverse.clone_from(&machine.traverse);
                 }
@@ -102,6 +105,7 @@ pub fn apply_roster(
                 group_id: Some(roster.id.clone()),
                 group_name: Some(roster.name.clone()),
                 label: machine.label.clone(),
+                version: machine.version.clone(),
             }),
             None => {}
         }
@@ -205,6 +209,7 @@ mod tests {
             group_id: None,
             group_name: None,
             label: None,
+            version: None,
         }
     }
 

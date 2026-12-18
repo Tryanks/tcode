@@ -383,6 +383,38 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
 }
 
 #[gpui::test]
+fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    cx.update(crate::test_client::init);
+    let mut space = ScriptedSpace::new(cx);
+    let workspace = space.store(cx);
+    let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
+    let unreadable = |topic| {
+        envelope(
+            topic,
+            ServerEvent::Unreadable(tcode_protocol::ProtocolError::new(
+                tcode_protocol::ProtocolError::UNREADABLE_REPLY,
+                "unknown variant `teleported`",
+            )),
+        )
+    };
+    workspace.update(cx, |store, cx| {
+        store.receive(unreadable(Topic::Settings), cx);
+        store.receive(unreadable(Topic::Providers), cx);
+    });
+    cx.run_until_parked();
+    let name = workspace.read_with(cx, |store, _| store.remote_host_name().unwrap().to_owned());
+    assert_eq!(
+        reported.borrow().as_slice(),
+        [super::RuntimeEvent::Error(
+            tcode_protocol::RuntimeError::External(format!(
+                "{name} runs a newer Tcode than this app, and part of what it sent cannot be shown here. Update this app to see it."
+            ))
+        )]
+    );
+}
+
+#[gpui::test]
 fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContext) {
     use tcode_client::host::ClientHost as _;
     use tcode_core::settings::SidebarLayout;
@@ -749,6 +781,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
         group_id: None,
         group_name: None,
         label: None,
+        version: None,
         space_id: None,
         space_name: None,
     };

@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use tcode_protocol::{MachineRequest, MachineResponse, ProtocolError};
+use tcode_protocol::{
+    BuildVersion, MachineRequest, MachineResponse, ProtocolError, UpdateReply, UpdateRequest,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineInfo {
@@ -10,6 +12,8 @@ pub struct MachineInfo {
     pub this_machine: bool,
     pub accepts_threads: Option<bool>,
     pub accepts_projects: Option<bool>,
+    pub accepts_updates: Option<bool>,
+    pub version: Option<BuildVersion>,
     pub reachable: Option<bool>,
     pub protocol_ok: Option<bool>,
     pub relayed: Option<bool>,
@@ -30,6 +34,11 @@ pub enum MachineCall {
     Machines {
         probe: bool,
         reply: async_channel::Sender<Result<Vec<MachineInfo>, ProtocolError>>,
+    },
+    Update {
+        machine: String,
+        request: UpdateRequest,
+        reply: async_channel::Sender<Result<UpdateReply, ProtocolError>>,
     },
 }
 
@@ -79,6 +88,23 @@ impl MachineLink {
         let sent = self.send(MachineCall::Request {
             machine: machine.to_owned(),
             request: Box::new(request),
+            reply,
+        });
+        async move {
+            sent?;
+            answer.recv().await.unwrap_or_else(|_| Err(stopped()))
+        }
+    }
+
+    pub fn update(
+        &self,
+        machine: &str,
+        request: UpdateRequest,
+    ) -> impl Future<Output = Result<UpdateReply, ProtocolError>> + Send + 'static {
+        let (reply, answer) = async_channel::bounded(1);
+        let sent = self.send(MachineCall::Update {
+            machine: machine.to_owned(),
+            request,
             reply,
         });
         async move {
