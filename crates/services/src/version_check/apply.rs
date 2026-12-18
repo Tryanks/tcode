@@ -150,24 +150,33 @@ pub fn install_elevated(staged: &Path, target: &Path) -> Result<(), String> {
     } else {
         return Err("this system has no way to ask for administrator rights".into());
     };
-    let refused = |said: &str| {
+    let failed = |said: &str| {
         if cfg!(windows) {
-            format!("the update was not given administrator rights: {said}")
+            format!("the update was not installed: {said}")
         } else {
             format!(
-                "the update was not given administrator rights: {said}. Run the sudo command \
-                 Tcode shows, then restart to update again"
+                "the update was not installed: {said}. Run the sudo command Tcode shows, \
+                 then restart to update again"
             )
         }
     };
     let output = command
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|error| refused(&error.to_string()))?;
+        .map_err(|error| {
+            failed(&format!(
+                "could not start {}: {error}",
+                command.get_program().to_string_lossy()
+            ))
+        })?;
     if output.status.success() {
         return Ok(());
     }
-    Err(refused(String::from_utf8_lossy(&output.stderr).trim()))
+    let said = String::from_utf8_lossy(&output.stderr);
+    Err(match said.trim() {
+        "" => failed(&output.status.to_string()),
+        said => failed(said),
+    })
 }
 
 pub fn staging_dir(updates: &Path, version: &str) -> Result<PathBuf, String> {
