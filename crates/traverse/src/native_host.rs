@@ -317,6 +317,30 @@ impl ClientHost for NativeClientHost {
         })
     }
 
+    fn request_update(
+        &self,
+        host: &PairedHost,
+        request: tcode_protocol::UpdateRequest,
+    ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, tcode_client::ConnectionFailure>>
+    {
+        let device = self.device();
+        let host = host.clone();
+        Box::pin(async move {
+            let lost = |error: String| tcode_client::ConnectionFailure::Unreachable(Some(error));
+            let device = device.map_err(|error| lost(error.to_string()))?;
+            let (done, result) = async_channel::bounded(1);
+            crate::runtime().spawn(async move {
+                let _ = done
+                    .send(crate::client::request_update(&host, &device, request).await)
+                    .await;
+            });
+            result
+                .recv()
+                .await
+                .unwrap_or_else(|error| Err(lost(error.to_string())))
+        })
+    }
+
     fn open_in_editor(&self, path: &Path) -> Option<Result<(), String>> {
         self.editor.as_ref().map(|open| open(path))
     }

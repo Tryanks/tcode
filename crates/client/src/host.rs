@@ -217,8 +217,8 @@ impl DeviceFailure {
 pub trait AppUpdate {
     fn status(&self) -> tcode_protocol::TcodeUpdateStatus;
     fn changes(&self) -> async_channel::Receiver<()>;
-    fn download(&self);
-    fn install(&self);
+    fn download(&self) {}
+    fn install(&self) {}
 }
 
 pub trait ClientHost: 'static {
@@ -311,6 +311,18 @@ pub trait ClientHost: 'static {
     }
 
     fn connect(&self, host: &PairedHost) -> Transport;
+
+    fn request_update(
+        &self,
+        _host: &PairedHost,
+        _request: tcode_protocol::UpdateRequest,
+    ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, crate::ConnectionFailure>> {
+        Box::pin(async {
+            Ok(tcode_protocol::UpdateReply::refused(
+                tcode_protocol::UpdateReply::UNAVAILABLE,
+            ))
+        })
+    }
 
     fn supports_qr(&self) -> bool {
         false

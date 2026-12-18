@@ -19,5 +19,9 @@ tcode-client = { path = "../client" }
 # build unifies the desktop's features into it.
 tcode-traverse = { path = "../traverse", default-features = false, features = ["native"] }
 tcode-ui = { path = "../ui", default-features = false, features = ["voice", "native-preview"] }
+tcode-protocol = { path = "../protocol" }
 async-channel = "2"
 dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

@@ -49,6 +49,23 @@ pub(crate) struct TestHost {
     pub pair_fn: Option<PairFn>,
     pub pair_error: Option<&'static str>,
     pub watchers: RefCell<Vec<async_channel::Sender<()>>>,
+    pub latest_tcode: Option<&'static str>,
+    pub update_requests: RefCell<Vec<(String, tcode_protocol::UpdateRequest)>>,
+    pub update_reply: tcode_protocol::UpdateReply,
+}
+
+struct KnownRelease(&'static str);
+
+impl tcode_client::host::AppUpdate for KnownRelease {
+    fn status(&self) -> tcode_protocol::TcodeUpdateStatus {
+        tcode_protocol::TcodeUpdateStatus {
+            latest: Some(self.0.into()),
+            ..Default::default()
+        }
+    }
+    fn changes(&self) -> async_channel::Receiver<()> {
+        async_channel::bounded(1).1
+    }
 }
 
 impl Default for TestHost {
@@ -72,6 +89,9 @@ impl Default for TestHost {
             pair_fn: None,
             pair_error: None,
             watchers: RefCell::new(Vec::new()),
+            latest_tcode: None,
+            update_requests: RefCell::new(Vec::new()),
+            update_reply: Default::default(),
         }
     }
 }
@@ -127,6 +147,22 @@ impl TestHost {
 }
 
 impl ClientHost for TestHost {
+    fn app_update(&self) -> Option<Rc<dyn tcode_client::host::AppUpdate>> {
+        let latest = self.latest_tcode?;
+        Some(Rc::new(KnownRelease(latest)))
+    }
+    fn request_update(
+        &self,
+        host: &PairedHost,
+        request: tcode_protocol::UpdateRequest,
+    ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, tcode_client::ConnectionFailure>>
+    {
+        self.update_requests
+            .borrow_mut()
+            .push((host.host_id.clone(), request));
+        let reply = self.update_reply.clone();
+        Box::pin(async move { Ok(reply) })
+    }
     fn speech_recognizer(&self) -> Option<Rc<dyn SpeechRecognizer>> {
         self.speech.clone()
     }

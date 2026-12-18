@@ -805,6 +805,15 @@ The replaced executable stays beside the new one as `tcode-headless.previous`
 until the next update. To go back, stop the service, move it over
 `tcode-headless` and start the service.
 
+**Machines → Update all** on any paired device, phones included, asks every
+machine it is paired with to update. It asks each one directly, so the machine
+does not have to be open on that device. Each installs the update and restarts
+once nothing is running there; **Restart now** in a machine's menu does not
+wait. A machine that cannot update itself says why on its row. A Mac running
+the desktop app saves the disk image to its Downloads folder instead, to be
+installed there. The group page has the same for the group's machines; opened
+in a browser, it updates the machine serving the page last.
+
 In a directory that belongs to another account, such as `/usr/local/bin` for a
 service that does not run as root, it downloads the update and shows a `sudo`
 command. Run that on the machine, then choose the restart in the same place;

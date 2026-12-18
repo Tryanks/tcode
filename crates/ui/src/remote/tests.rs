@@ -258,3 +258,59 @@ fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppConte
     });
     assert_eq!(client.load_hosts().unwrap(), vec![host("current pairing")]);
 }
+
+#[gpui::test]
+fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAppContext) {
+    use tcode_protocol::{BuildVersion, UpdateMode, UpdateReply, UpdateRequest, UpdateWay};
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let machine = |id: &str, version: &str, mode| PairedHost {
+        version: Some(BuildVersion {
+            app_version: version.into(),
+            ..BuildVersion::this_build(UpdateWay::new(mode))
+        }),
+        ..paired_host(id, id)
+    };
+    let shared = PairedHost {
+        space_id: Some("space".into()),
+        ..machine("shared", "0.6.0", UpdateMode::InPlace)
+    };
+    let mut phone = TestHost::named("phone", "phone").with_hosts(vec![
+        machine("server", "0.6.0", UpdateMode::InPlace),
+        machine("mac", "0.6.0", UpdateMode::DownloadOnly),
+        machine("current", "0.6.1", UpdateMode::InPlace),
+        machine("packaged", "0.6.0", UpdateMode::Managed),
+        paired_host("never-connected", "never-connected"),
+        shared,
+    ]);
+    phone.latest_tcode = Some("0.6.1");
+    phone.update_reply = UpdateReply {
+        result: UpdateReply::CURRENT.into(),
+        ..Default::default()
+    };
+    let phone = Rc::new(phone);
+    let (_, cx) = mount_hosts(phone.clone(), false, 393., cx);
+    draw_settled(cx);
+    let button = cx.debug_bounds("hosts-update-all").unwrap().center();
+    cx.simulate_click(button, gpui::Modifiers::default());
+    draw_settled(cx);
+    let asked: Vec<_> = phone
+        .update_requests
+        .borrow()
+        .iter()
+        .map(|(machine, request)| {
+            (
+                machine.clone(),
+                request.version.clone(),
+                request.when.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        ["server", "mac", "never-connected"].map(|machine| (
+            machine.to_owned(),
+            "0.6.1".to_owned(),
+            UpdateRequest::IDLE.to_owned()
+        ))
+    );
+}

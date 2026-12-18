@@ -5,6 +5,9 @@ mod host;
 mod speech;
 
 #[cfg(target_os = "ios")]
+mod update;
+
+#[cfg(target_os = "ios")]
 mod entry;
 
 #[cfg(target_os = "ios")]

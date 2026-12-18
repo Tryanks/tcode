@@ -1,15 +1,12 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use std::collections::HashMap;
-use std::time::Duration;
-
 use tcode_protocol::{
     DeviceAccess, GroupAction, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostingState,
-    UpdateMode, UpdateProgress, UpdateReply,
 };
 
 use super::spaces::{Resolve, Spaces, SpacesObserver};
+use super::updates::{MachineUpdates, Offer, offer, reason_line};
 use super::{Submit, open_input_dialog, report, submit_actions};
 use crate::material::{empty_row, group_row, notice, section_gap};
 use crate::overlay::Notification;
@@ -23,144 +20,8 @@ pub(crate) struct GroupSection {
     resolve: Resolve,
     observer: SpacesObserver,
     motion: crate::motion::owned::Owned,
-    updates: HashMap<String, MachineUpdate>,
-}
-
-struct MachineUpdate {
-    version: String,
-    shown: UpdateShown,
-    _poll: gpui::Task<()>,
-}
-
-enum UpdateShown {
-    Asking,
-    Reply(Box<UpdateReply>),
-    Restarting,
-    Unreachable(String),
-}
-
-impl MachineUpdate {
-    fn underway(&self) -> bool {
-        match &self.shown {
-            UpdateShown::Asking | UpdateShown::Restarting => true,
-            UpdateShown::Reply(reply) => pending(reply),
-            UpdateShown::Unreachable(_) => false,
-        }
-    }
-}
-
-const UPDATE_POLL: Duration = Duration::from_secs(3);
-const UNANSWERED_POLLS_WHILE_RESTARTING: u32 = 40;
-
-enum Offer {
-    Update(String),
-    LeftOut(&'static str),
-}
-
-fn offer(machine: &GroupMachineInfo, latest: Option<&str>) -> Option<Offer> {
-    let latest = latest?;
-    let version = machine.version.as_ref()?;
-    if machine.this_machine || !tcode_protocol::is_newer(latest, &version.app_version) {
-        return None;
-    }
-    let mode = version.update.mode();
-    Some(
-        if version.protocol_version < tcode_protocol::MIN_PROTOCOL_VERSION {
-            Offer::LeftOut("too_old")
-        } else if machine.accepts_updates == Some(false) {
-            Offer::LeftOut(UpdateReply::OFF)
-        } else if mode != UpdateMode::InPlace {
-            Offer::LeftOut(mode.name())
-        } else {
-            Offer::Update(latest.to_owned())
-        },
-    )
-}
-
-fn updatable_to(machine: &GroupMachineInfo, latest: Option<&str>) -> Option<String> {
-    match offer(machine, latest)? {
-        Offer::Update(version) => Some(version),
-        Offer::LeftOut(_) => None,
-    }
-}
-
-fn unreached(reply: &UpdateReply) -> bool {
-    reply.result == UpdateReply::REFUSED
-        && reply.status.is_none()
-        && matches!(
-            reply.reason.as_deref(),
-            Some(UpdateReply::FAILED | UpdateReply::UNAVAILABLE | "too_old")
-        )
-}
-
-fn pending(reply: &UpdateReply) -> bool {
-    (reply.result == UpdateReply::STARTED || reply.result == UpdateReply::WAITING)
-        && !reply
-            .status
-            .as_ref()
-            .is_some_and(|status| status.is(UpdateProgress::FAILED))
-}
-
-fn update_line(version: &str, shown: &UpdateShown) -> SharedString {
-    let reply = match shown {
-        UpdateShown::Asking => return t!("machines.update.asking").into_owned().into(),
-        UpdateShown::Restarting => {
-            return t!("machines.update.installing", version = version)
-                .into_owned()
-                .into();
-        }
-        UpdateShown::Unreachable(error) => {
-            return t!("machines.update.failed", error = error)
-                .into_owned()
-                .into();
-        }
-        UpdateShown::Reply(reply) => reply,
-    };
-    let status = reply.status.clone().unwrap_or_default();
-    let failed = || {
-        t!(
-            "machines.update.failed",
-            error = status.error.clone().unwrap_or_default()
-        )
-    };
-    let line = match reply.result.as_str() {
-        UpdateReply::CURRENT => t!("machines.update.current"),
-        _ if status.is(UpdateProgress::FAILED) => failed(),
-        UpdateReply::REFUSED => match reply.reason.as_deref().unwrap_or_default() {
-            UpdateReply::OFF => t!("machines.update.refused.off"),
-            UpdateReply::NOT_ALLOWED => t!("machines.update.refused.not_allowed"),
-            "too_old" => t!("machines.update.refused.too_old"),
-            "busy" => t!("machines.update.refused.busy"),
-            reason if reason == UpdateMode::DownloadOnly.name() => {
-                t!("machines.update.refused.download_only")
-            }
-            reason if reason == UpdateMode::NeedsElevation.name() => {
-                t!("machines.update.refused.needs_elevation")
-            }
-            reason if reason == UpdateMode::Managed.name() => t!("machines.update.refused.managed"),
-            reason if reason == UpdateMode::Image.name() => t!("machines.update.refused.image"),
-            reason if reason == UpdateMode::NotifyOnly.name() => {
-                t!("machines.update.refused.notify_only")
-            }
-            reason => t!("machines.update.refused.other", reason = reason),
-        },
-        _ if status.is(UpdateProgress::DOWNLOADING) => {
-            let percent = status
-                .total
-                .filter(|total| *total > 0)
-                .map_or(0, |total| status.done.unwrap_or(0).min(total) * 100 / total);
-            t!(
-                "machines.update.downloading",
-                version = version,
-                percent = percent
-            )
-        }
-        _ if status.is(UpdateProgress::WAITING) => {
-            t!("machines.update.waiting", version = version)
-        }
-        _ => t!("machines.update.installing", version = version),
-    };
-    line.into_owned().into()
+    updates: Entity<MachineUpdates>,
+    _updates: gpui::Subscription,
 }
 
 fn reach(access: GroupDeviceAccess) -> u8 {
@@ -200,71 +61,77 @@ fn accepts_line(machine: &GroupMachineInfo) -> SharedString {
 }
 
 impl GroupSection {
-    pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
+    pub(crate) fn new(
+        store: Entity<WorkspaceStore>,
+        resolve: Resolve,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let updates = MachineUpdates::shared(cx);
         Self {
+            _updates: cx.observe(&updates, |_, _, cx| cx.notify()),
             store,
             resolve,
             observer: SpacesObserver::default(),
             motion: Default::default(),
-            updates: HashMap::new(),
+            updates,
         }
     }
 
-    fn update_machine(&mut self, machine: String, version: String, cx: &mut Context<Self>) {
-        let store = self.store.clone();
-        let key = machine.clone();
-        let wanted = version.clone();
-        let poll = cx.spawn(async move |this, cx| {
-            let mut unanswered = 0;
-            let mut underway = false;
-            loop {
-                let asked =
-                    store.update(cx, |store, cx| store.update_machine(&machine, &version, cx));
-                let (shown, again) = match asked.await {
-                    Ok(reply) if pending(&reply) => {
-                        unanswered = 0;
-                        underway = true;
-                        (UpdateShown::Reply(Box::new(reply)), true)
-                    }
-                    Ok(reply) if reply.result == UpdateReply::CURRENT => {
-                        (UpdateShown::Reply(Box::new(reply)), false)
-                    }
-                    Err(_) if underway && unanswered + 1 < UNANSWERED_POLLS_WHILE_RESTARTING => {
-                        unanswered += 1;
-                        (UpdateShown::Restarting, true)
-                    }
-                    Ok(reply)
-                        if underway
-                            && unreached(&reply)
-                            && unanswered + 1 < UNANSWERED_POLLS_WHILE_RESTARTING =>
-                    {
-                        unanswered += 1;
-                        (UpdateShown::Restarting, true)
-                    }
-                    Ok(reply) => (UpdateShown::Reply(Box::new(reply)), false),
-                    Err(error) => (UpdateShown::Unreachable(error), false),
-                };
-                let updated = this.update(cx, |section, cx| {
-                    if let Some(update) = section.updates.get_mut(&machine) {
-                        update.shown = shown;
-                    }
-                    cx.notify();
+    fn offer(&self, machine: &GroupMachineInfo, latest: Option<&str>, cx: &App) -> Option<Offer> {
+        if machine.this_machine && !self.store.read(cx).is_remote() {
+            return None;
+        }
+        let accepts = machine.this_machine || machine.accepts_updates != Some(false);
+        offer(machine.version.as_ref()?, accepts, latest?)
+    }
+
+    fn update_machine(
+        &mut self,
+        machine: &GroupMachineInfo,
+        version: String,
+        now: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.store.downgrade();
+        let id = (!machine.this_machine).then(|| machine.id.clone());
+        let ask = Rc::new(
+            move |request: tcode_protocol::UpdateRequest, cx: &mut gpui::AsyncApp| {
+                let asked = store.update(cx, |store, cx| {
+                    store.update_machine(id.as_deref(), request, cx)
                 });
-                if updated.is_err() || !again {
-                    return;
-                }
-                cx.background_executor().timer(UPDATE_POLL).await;
-            }
-        });
-        self.updates.insert(
-            key,
-            MachineUpdate {
-                version: wanted,
-                shown: UpdateShown::Asking,
-                _poll: poll,
+                Box::pin(async move { asked.map_err(|error| error.to_string())?.await }) as _
             },
         );
-        cx.notify();
+        self.updates.update(cx, |updates, cx| {
+            updates.start(machine.id.clone(), version, now, ask, cx);
+        });
+    }
+
+    fn update_all(
+        &mut self,
+        machines: Vec<GroupMachineInfo>,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        let (attached, others): (Vec<_>, Vec<_>) = machines
+            .into_iter()
+            .partition(|machine| machine.this_machine);
+        for machine in &others {
+            self.update_machine(machine, version.clone(), false, cx);
+        }
+        let Some(attached) = attached.into_iter().next() else {
+            return;
+        };
+        let answered = self.updates.update(cx, |updates, cx| {
+            updates.answered(others.into_iter().map(|machine| machine.id).collect(), cx)
+        });
+        cx.spawn(async move |this, cx| {
+            answered.await;
+            let _ = this.update(cx, |section, cx| {
+                section.update_machine(&attached, version, false, cx);
+            });
+        })
+        .detach();
     }
 
     fn spaces(&self, cx: &mut App) -> Option<Entity<Spaces>> {
@@ -510,7 +377,34 @@ impl GroupSection {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let latest = self.store.read(cx).tcode_update_status().latest;
-        let updates = &self.updates;
+        let standing: std::collections::HashMap<
+            String,
+            (Option<SharedString>, bool, Option<String>),
+        > = group
+            .machines
+            .iter()
+            .map(|machine| {
+                let updates = self.updates.read(cx);
+                let offer = self.offer(machine, latest.as_deref(), cx);
+                let line = updates.line(&machine.id).or(match &offer {
+                    Some(Offer::LeftOut(reason)) => Some(reason_line(reason)),
+                    _ => None,
+                });
+                let offered = match offer {
+                    Some(Offer::Update(version)) if !updates.underway(&machine.id) => Some(version),
+                    _ => None,
+                };
+                let waiting = updates.waiting(&machine.id);
+                (machine.id.clone(), (line, waiting, offered))
+            })
+            .collect();
+        let standing = &standing;
+        let offered: Vec<GroupMachineInfo> = group
+            .machines
+            .iter()
+            .filter(|machine| standing[&machine.id].2.is_some())
+            .cloned()
+            .collect();
         let machines = group
             .machines
             .iter()
@@ -530,11 +424,9 @@ impl GroupSection {
                         .child(fade_text(text))
                 };
                 let id = machine.id.clone();
-                let update_to = updatable_to(machine, latest.as_deref()).filter(|_| {
-                    !updates
-                        .get(&machine.id)
-                        .is_some_and(MachineUpdate::underway)
-                });
+                let (line, waiting, update_to) =
+                    standing.get(&machine.id).cloned().unwrap_or_default();
+                let restart = waiting.then(|| latest.clone()).flatten();
                 kids!(group_row(cx)
                     .dbg(format!("group-machine-{id}")), kids!(v_flex()
                             .grow_min()
@@ -553,24 +445,24 @@ impl GroupSection {
                                         version.protocol_version,
                                     )
                                     .into(),
-                                )), if let Some(line) = updates
-                                    .get(&machine.id)
-                                    .map(|update| update_line(&update.version, &update.shown))
-                                    .or_else(|| match offer(machine, latest.as_deref()) {
-                                        Some(Offer::LeftOut(reason)) => {
-                                            Some(update_line("", &UpdateShown::Reply(Box::new(UpdateReply::refused(reason)))))
-                                        }
-                                        _ => None,
-                                    }) => secondary(line)), if machine.this_machine => div()
+                                )), if let Some(line) = line => secondary(line)), if machine.this_machine => div()
                                 .flex_none()
                                 .text_secondary(compact, cx)
                                 .child(fade_text(t!("machines.this"))), if let Some(version) = update_to => Button::new(ss!("group-machine-update-{}", machine.id))
                                 .ghost_compact()
                                 .label(t!("machines.update.action", version = version.clone()))
                                 .on_click(cx.listener({
-                                    let id = machine.id.clone();
+                                    let machine = machine.clone();
                                     move |section, _, _, cx| {
-                                        section.update_machine(id.clone(), version.clone(), cx);
+                                        section.update_machine(&machine, version.clone(), false, cx);
+                                    }
+                                })), if let Some(version) = restart => Button::new(ss!("group-machine-restart-{}", machine.id))
+                                .ghost_compact()
+                                .label(t!("machines.update.now"))
+                                .on_click(cx.listener({
+                                    let machine = machine.clone();
+                                    move |section, _, _, cx| {
+                                        section.update_machine(&machine, version.clone(), true, cx);
                                     }
                                 })), Button::new_dbg(ss!("group-machine-rename-{}", machine.id))
                             .ghost_compact()
@@ -587,18 +479,6 @@ impl GroupSection {
                     .into_any_element()
             },
         );
-        let offered: Vec<String> = group
-            .machines
-            .iter()
-            .filter(|machine| {
-                updatable_to(machine, latest.as_deref()).is_some()
-                    && !self
-                        .updates
-                        .get(&machine.id)
-                        .is_some_and(MachineUpdate::underway)
-            })
-            .map(|machine| machine.id.clone())
-            .collect();
         let mut children = vec![rows.render(v_flex().w_full())];
         if let (Some(version), true) = (latest, offered.len() > 1) {
             children.push(
@@ -608,9 +488,7 @@ impl GroupSection {
                             .ghost_outline_compact()
                             .label(t!("machines.update.all", version = version.clone()))
                             .on_click(cx.listener(move |section, _, _, cx| {
-                                for machine in &offered {
-                                    section.update_machine(machine.clone(), version.clone(), cx);
-                                }
+                                section.update_all(offered.clone(), version.clone(), cx);
                             })),
                     )
                     .into_any_element(),
@@ -1064,7 +942,8 @@ mod tests {
                     cx,
                 )
             });
-            let section = cx.new(|_| GroupSection::new(store, super::super::spaces::this_machine));
+            let section =
+                cx.new(|cx| GroupSection::new(store, super::super::spaces::this_machine, cx));
             let probe = cx.new(|_| Probe(section));
             gpui_base::Root::new(probe, window, cx)
         });
@@ -1089,80 +968,5 @@ mod tests {
             });
         });
         let _ = std::fs::remove_dir_all(root);
-    }
-}
-
-#[cfg(test)]
-mod offer_tests {
-    use super::*;
-    use tcode_protocol::{BuildVersion, UpdateWay};
-
-    fn machine(version: &str, protocol: u32, mode: UpdateMode) -> GroupMachineInfo {
-        GroupMachineInfo {
-            id: "m".into(),
-            name: "m".into(),
-            this_machine: false,
-            label: None,
-            accepts_threads: None,
-            accepts_projects: None,
-            accepts_updates: None,
-            version: Some(BuildVersion {
-                app_version: version.into(),
-                protocol_version: protocol,
-                min_protocol_version: protocol,
-                update: UpdateWay::new(mode),
-            }),
-        }
-    }
-
-    fn shown(offer: Option<Offer>) -> Option<Result<String, String>> {
-        offer.map(|offer| match offer {
-            Offer::Update(version) => Ok(version),
-            Offer::LeftOut(reason) => Err(reason.to_owned()),
-        })
-    }
-
-    #[test]
-    fn a_machine_is_offered_an_update_only_when_it_can_install_one_itself() {
-        let now = tcode_protocol::PROTOCOL_VERSION;
-        let latest = Some("0.6.1");
-        let refused = |reason: &str| Some(Err(reason.to_owned()));
-        let cases = [
-            (
-                machine("0.6.0", now, UpdateMode::InPlace),
-                Some(Ok("0.6.1".to_owned())),
-            ),
-            (machine("0.6.1", now, UpdateMode::InPlace), None),
-            (machine("0.6.2", now, UpdateMode::InPlace), None),
-            (
-                machine("0.6.0", now, UpdateMode::DownloadOnly),
-                refused(UpdateMode::DownloadOnly.name()),
-            ),
-            (
-                machine("0.6.0", now, UpdateMode::Managed),
-                refused(UpdateMode::Managed.name()),
-            ),
-            (
-                machine("0.5.9", 39, UpdateMode::NotifyOnly),
-                refused("too_old"),
-            ),
-            (
-                GroupMachineInfo {
-                    accepts_updates: Some(false),
-                    ..machine("0.6.0", now, UpdateMode::InPlace)
-                },
-                refused(UpdateReply::OFF),
-            ),
-            (
-                GroupMachineInfo {
-                    this_machine: true,
-                    ..machine("0.6.0", now, UpdateMode::InPlace)
-                },
-                None,
-            ),
-        ];
-        for (machine, expected) in cases {
-            assert_eq!(shown(offer(&machine, latest)), expected, "{machine:?}");
-        }
     }
 }

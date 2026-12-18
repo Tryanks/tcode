@@ -106,6 +106,12 @@ impl BuildVersion {
     }
 }
 
+impl UpdateMode {
+    pub fn updates_on_request(self) -> bool {
+        matches!(self, Self::InPlace | Self::DownloadOnly)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateRequest {
     pub version: String,

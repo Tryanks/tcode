@@ -22,6 +22,7 @@ pub(crate) struct SelfUpdate {
     install: Option<&'static install::SelfInstall>,
     job: Option<Job>,
     failed: Option<(String, UpdateProgress)>,
+    delivered: Option<(String, PathBuf)>,
 }
 
 struct Job {
@@ -170,10 +171,21 @@ impl AppState {
             };
         }
         let mode = self.update_mode();
-        if mode != UpdateMode::InPlace {
+        if !mode.updates_on_request() {
             return UpdateReply {
                 version: Some(this),
                 ..UpdateReply::refused(mode.name())
+            };
+        }
+        if let Some((version, path)) = &self.self_update.delivered
+            && *version == request.version
+            && path.exists()
+        {
+            return UpdateReply {
+                result: UpdateReply::STARTED.into(),
+                status: Some(UpdateProgress::new(UpdateProgress::DOWNLOADED)),
+                version: Some(this),
+                ..UpdateReply::default()
             };
         }
         if let Some((_, status)) = self
@@ -292,6 +304,7 @@ impl AppState {
         if download_only {
             self.self_update.job = None;
             self.providers.tcode_update.download = Some(staged.display().to_string());
+            self.self_update.delivered = Some((version.to_owned(), staged));
             self.providers.tcode_update.progress =
                 Some(UpdateProgress::new(UpdateProgress::DOWNLOADED));
             return;
@@ -519,6 +532,36 @@ mod tests {
                 .status
                 .is_some_and(|status| status.is(UpdateProgress::DOWNLOADING))
         );
+    }
+
+    #[test]
+    fn a_machine_that_only_downloads_does_not_download_again_for_every_request() {
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-self-update-delivered");
+        let image = store.root().join("tcode.dmg");
+        std::fs::write(&image, b"image").unwrap();
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        let ask = |version: &str| UpdateRequest {
+            version: version.into(),
+            when: UpdateRequest::IDLE.into(),
+        };
+        let (same, newer) = state.update(cx, |state, cx| {
+            let host = &mut state.host;
+            host.self_update.install = Some(Box::leak(Box::new(install::SelfInstall {
+                binary: Binary::Desktop,
+                way: UpdateWay::new(UpdateMode::DownloadOnly),
+                target: None,
+            })));
+            host.providers.tcode_update.current = "1.0.0".into();
+            host.self_update.delivered = Some(("99.0.0".into(), image));
+            (
+                host.answer_update_request(ask("99.0.0"), cx),
+                host.answer_update_request(ask("99.0.1"), cx),
+            )
+        });
+        let state = |reply: UpdateReply| reply.status.map(|status| status.state);
+        assert_eq!(state(same).as_deref(), Some(UpdateProgress::DOWNLOADED));
+        assert_eq!(state(newer).as_deref(), Some(UpdateProgress::DOWNLOADING));
     }
 
     #[test]

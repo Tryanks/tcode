@@ -11639,9 +11639,13 @@ dependencies = [
  "gpui-fast",
  "gpui-ios",
  "log",
+ "serde",
+ "serde_json",
  "tcode-client",
+ "tcode-protocol",
  "tcode-traverse",
  "tcode-ui",
+ "ureq",
 ]
 
 [[package]]

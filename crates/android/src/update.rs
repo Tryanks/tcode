@@ -70,10 +70,13 @@ impl Shared {
         let assessment = releases::check(&current, json.as_deref().map_err(String::as_str));
         self.change(|status| {
             status.checking = false;
+            status.check_error = assessment.failure.clone();
+            if status.check_error.is_some() {
+                return;
+            }
             status.latest = assessment.latest.clone();
             status.release_url = assessment.release_url.clone();
             status.update_available = assessment.update_available;
-            status.check_error = assessment.failure.clone();
         });
         if let (true, Some(version)) = (assessment.update_available, assessment.latest) {
             self.download(&version);

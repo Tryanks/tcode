@@ -315,18 +315,18 @@ impl WorkspaceStore {
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn update_machine(
         &self,
-        machine: &str,
-        version: &str,
+        machine: Option<&str>,
+        request: tcode_protocol::UpdateRequest,
         cx: &mut App,
     ) -> Task<Result<tcode_protocol::UpdateReply, String>> {
         extract_query!(
             self,
-            Query::UpdateMachine {
-                machine: machine.to_owned(),
-                request: tcode_protocol::UpdateRequest {
-                    version: version.to_owned(),
-                    when: tcode_protocol::UpdateRequest::IDLE.into(),
+            match machine {
+                Some(machine) => Query::UpdateMachine {
+                    machine: machine.to_owned(),
+                    request,
                 },
+                None => Query::UpdateTo(request),
             },
             QueryResponse::Update(reply) => reply,
             "update",

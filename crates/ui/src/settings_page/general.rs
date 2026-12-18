@@ -28,7 +28,7 @@ impl SettingsPage {
         if let Some(update) = cx
             .try_global::<crate::attachment::ClientAttachment>()
             .and_then(|attachment| attachment.host().app_update())
-            .filter(|update| update.status().way.mode() == UpdateMode::InPlace)
+            .filter(|update| update.status().way.mode().updates_on_request())
         {
             if self.app_update_watch.is_none() {
                 let changes = update.changes();
@@ -194,6 +194,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let status = update.status();
         let version = status.latest.clone().unwrap_or_default();
+        let by_hand = status.way.mode() == UpdateMode::DownloadOnly;
         let progress = status.progress.clone().unwrap_or_default();
         let description = if progress.is(UpdateProgress::DOWNLOADING) {
             let percent = progress
@@ -214,6 +215,8 @@ impl SettingsPage {
                 "providers.tcode_update_failed",
                 error = progress.error.clone().unwrap_or_default()
             )
+        } else if status.update_available && by_hand {
+            t!("app_update.by_hand", version = version)
         } else if status.update_available {
             tr!("providers.tcode_update_available", version = version)
         } else if let Some(error) = status.check_error.clone() {
@@ -221,7 +224,13 @@ impl SettingsPage {
         } else {
             t!("app_update.current", version = status.current.clone())
         };
-        let action = if progress.is(UpdateProgress::READY) {
+        let page = status
+            .release_url
+            .clone()
+            .filter(|_| by_hand && status.update_available);
+        let action = if page.is_some() {
+            Some((t!("app_update.open_page"), false))
+        } else if progress.is(UpdateProgress::READY) {
             Some((t!("app_update.install"), true))
         } else if progress.is(UpdateProgress::FAILED) {
             Some((tr!("providers.tcode_update_retry"), false))
@@ -239,8 +248,10 @@ impl SettingsPage {
                 Some((label, install)) => Button::new("settings-app-update-action")
                     .primary_sm()
                     .label(label)
-                    .on_click(move |_, _, _| {
-                        if install {
+                    .on_click(move |_, _, cx| {
+                        if let Some(page) = &page {
+                            cx.open_url(page);
+                        } else if install {
                             update.install();
                         } else {
                             update.download();

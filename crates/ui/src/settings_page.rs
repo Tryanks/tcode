@@ -182,7 +182,7 @@ impl RemotePanels {
             machine_spaces: cx.new(|_| {
                 crate::remote::SpacesSection::new(store.clone(), crate::remote::spaces::for_store)
             }),
-            group: cx.new(|_| crate::remote::GroupSection::new(store.clone(), resolve)),
+            group: cx.new(|cx| crate::remote::GroupSection::new(store.clone(), resolve, cx)),
             #[cfg(feature = "remote-hosting")]
             traverse: cx
                 .has_global::<crate::remote::RemoteController>()
