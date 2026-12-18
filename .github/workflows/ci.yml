@@ -104,6 +104,12 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy -p tcode-headless --features web --all-targets --locked -- -D warnings
 
+      # The release builds this package alone, without the features the rest
+      # of the workspace turns on in the crates it shares.
+      - name: Run Clippy on the Traverse server alone
+        if: runner.os == 'Linux'
+        run: cargo clippy -p tcode-traverse-server --all-targets --locked -- -D warnings
+
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
         with:
