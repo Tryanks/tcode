@@ -44,6 +44,9 @@ const MIGRATION_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 fn main() {
+    if let Some(code) = tcode_services::version_check::apply::handle_cli() {
+        std::process::exit(code);
+    }
     env_logger::init();
     tcode_services::process::raise_open_file_limit();
     if let Err(error) = run(std::env::args().skip(1).collect()) {
@@ -155,6 +158,13 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         background_startup_probes: true,
         ai_title_generation: true,
         machines: Some(machines.clone()),
+        self_update: Some(tcode_runtime::app::SelfUpdateHost {
+            binary: tcode_runtime::app::Binary::Headless,
+            restart: Arc::new(|path| {
+                *RESTART.lock().unwrap() = Some(path);
+                interrupt();
+            }),
+        }),
         ..HostServices::default()
     };
     services.start_mcp_servers(false);
@@ -180,6 +190,8 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("could not start Traverse on UDP port {port}: {error}"))?,
     );
+    let update_way = tcode_runtime::app::update_way(tcode_runtime::app::Binary::Headless);
+    traverse_host.set_update_way(update_way.clone());
     let events = traverse_host.invitation_events();
     sync_invitation_file(&remote_data_dir, None, &[])?;
     let invitation_dir = remote_data_dir.clone();
@@ -213,6 +225,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         },
     )
     .map_err(|error| format!("could not listen for browsers: {error}"))?;
+    server.set_update_way(update_way);
     println!("Machine id: {}", traverse_host.endpoint_id());
     println!("UDP port: {port}");
     if relayed {
@@ -281,7 +294,33 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     }
     host.to_host.close();
     let _ = host.stopped.recv_blocking();
+    if let Some(path) = RESTART.lock().unwrap().take() {
+        return relaunch(&path);
+    }
     Ok(())
+}
+
+static RESTART: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+#[cfg(unix)]
+fn relaunch(path: &std::path::Path) -> Result<(), String> {
+    use std::os::unix::process::CommandExt as _;
+    let error = tcode_services::process::command(path)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(format!(
+        "could not start the updated {}: {error}",
+        path.display()
+    ))
+}
+
+#[cfg(not(unix))]
+fn relaunch(path: &std::path::Path) -> Result<(), String> {
+    tcode_services::process::command(path)
+        .args(std::env::args_os().skip(1))
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("could not start the updated {}: {error}", path.display()))
 }
 
 fn migrate_store(store: &SessionStore) -> Result<Migration, String> {
@@ -635,13 +674,7 @@ fn install_interrupt_handler() {
         fn signal(signal: i32, handler: SignalHandler) -> SignalHandler;
     }
     extern "C" fn handle_interrupt(_: i32) {
-        if !INTERRUPTED.swap(true, Relaxed) {
-            let fd = INTERRUPT_PIPE[1].load(Relaxed);
-            if fd >= 0 {
-                // SAFETY: write(2) is async-signal-safe; the buffer is static.
-                unsafe { write(fd, [1_u8].as_ptr().cast(), 1) };
-            }
-        }
+        interrupt();
     }
     const SIGINT: i32 = 2;
     const SIGTERM: i32 = 15;
@@ -657,6 +690,23 @@ fn install_interrupt_handler() {
         signal(SIGINT, handle_interrupt);
         signal(SIGTERM, handle_interrupt);
     }
+}
+
+#[cfg(unix)]
+fn interrupt() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !INTERRUPTED.swap(true, Relaxed) {
+        let fd = INTERRUPT_PIPE[1].load(Relaxed);
+        if fd >= 0 {
+            // SAFETY: write(2) is async-signal-safe; the buffer is static.
+            unsafe { write(fd, [1_u8].as_ptr().cast(), 1) };
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn interrupt() {
+    INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(not(unix))]
@@ -678,7 +728,14 @@ fn wait_for_interrupt() {
 #[cfg(not(unix))]
 fn wait_for_interrupt() {
     use std::io::Read as _;
-    let _ = std::io::stdin().read(&mut [0_u8]);
+    use std::sync::atomic::Ordering::Relaxed;
+    std::thread::spawn(|| {
+        let _ = std::io::stdin().read(&mut [0_u8]);
+        interrupt();
+    });
+    while !INTERRUPTED.load(Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[cfg(test)]

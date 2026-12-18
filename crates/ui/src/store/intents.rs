@@ -882,6 +882,9 @@ impl WorkspaceStore {
         pub fn logout_provider(profile_id: String) => LogoutProvider { profile_id };
         pub fn update_providers(providers: Vec<ProviderKind>) => UpdateProviders { providers };
         pub fn cancel_provider_update() => CancelProviderUpdate;
+        pub fn download_tcode_update() => DownloadTcodeUpdate;
+        pub fn apply_tcode_update(idle: bool) => ApplyTcodeUpdate { idle };
+        pub fn open_tcode_download() => OpenTcodeDownload;
         pub fn set_active_model_for(session_id: String, provider: ProviderKind, model: Option<String>, profile_id: Option<String>) => SetActiveModel { session_id, provider, model, profile_id };
         pub fn set_active_collaboration_for(session_id: String, collaboration_id: String) => SetActiveCollaboration { session_id, collaboration_id };
         pub fn set_active_option_for(session_id: String, id: String, value: Option<serde_json::Value>) => SetActiveOption { session_id, id, value };

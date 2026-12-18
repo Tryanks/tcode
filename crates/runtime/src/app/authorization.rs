@@ -245,9 +245,10 @@ impl AppState {
                     RefreshCollaborationTemplates ResetSettings CycleProjectSort ReloadProvider
                     RefreshHostCredentials RefreshProviderStatus RefreshProviderUsage
                     CheckProviderVersions MeasureDiskUsage CancelProviderUpdate RefreshAcpRegistry
+                    DownloadTcodeUpdate OpenTcodeDownload
                 ];
                 fields_deny [
-                    DeleteSession ControlRemoteChild RestoreDraft MarkSessionRead MarkSessionUnread
+                    ApplyTcodeUpdate DeleteSession ControlRemoteChild RestoreDraft MarkSessionRead MarkSessionUnread
                     DeleteProject MoveProject ResumeProjectMove CancelProjectMove CreateProject
                     CreateNewProject SetProjectIcon SetProjectRoot StartExternalImport
                     PatchSettings ResearchModel SetSidebarCollapsed

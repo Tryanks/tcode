@@ -788,6 +788,18 @@ link is the secret. Configure user lingering through your system administrator
 if this service must run after logout. Reprint the invitation with the same
 `pair` command above while it is valid.
 
+### Updates
+
+A released `tcode-headless` in a directory its own account can write, such as
+`~/.local/bin` above, updates itself: when **Settings → Harnesses** on a
+connected app, or another machine of its group, asks for a newer release, it
+downloads the package named in that release's signed `tcode-release.json`,
+checks it, and replaces its executable. Asked to update when idle, it waits
+until no thread, terminal or background task is running. On Linux and macOS it
+then restarts in the same process, so the systemd unit above keeps tracking it. Turn off
+**Let the group's machines update Tcode here** on its group page to refuse
+requests from the group.
+
 ### Build with browser support
 
 Release archives include the browser bundle. For a source build, run these

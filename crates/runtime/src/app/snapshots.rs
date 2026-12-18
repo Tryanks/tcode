@@ -216,7 +216,7 @@ impl DomainDiff {
                             usage_checking: providers.usage_checking.clone(),
                         }
                     } else {
-                        ServerEvent::ProvidersReplaced(providers.clone())
+                        ServerEvent::ProvidersReplaced(Box::new(providers.clone()))
                     };
                     cx.emit_domain(Topic::Providers, event);
                 }
@@ -1236,7 +1236,9 @@ impl AppState {
             }
             Topic::Index => ServerEvent::IndexSnapshot(self.index_baseline(self.index_snapshot())),
             Topic::Settings => ServerEvent::SettingsSnapshot(self.settings_snapshot()),
-            Topic::Providers => ServerEvent::ProvidersReplaced(self.providers_status_snapshot()),
+            Topic::Providers => {
+                ServerEvent::ProvidersReplaced(Box::new(self.providers_status_snapshot()))
+            }
             Topic::GitStatus { session_id } => {
                 ServerEvent::GitStatusReplaced(self.git_status_snapshot(session_id))
             }

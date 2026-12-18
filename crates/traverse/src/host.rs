@@ -356,9 +356,7 @@ impl TraverseHost {
     }
 
     pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
-        *self.shared.update.lock().unwrap() = update;
-        self.shared.refresh_this_machine();
-        self.shared.hosting_changed.notify_one();
+        self.hosting_handle().set_update_way(update);
     }
 
     pub fn revoke(&self, id: &str) -> io::Result<()> {
@@ -1414,6 +1412,12 @@ pub struct HostingHandle(Arc<Shared>);
 impl HostingHandle {
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
         self.0.hosting(action)
+    }
+
+    pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
+        *self.0.update.lock().unwrap() = update;
+        self.0.refresh_this_machine();
+        self.0.hosting_changed.notify_one();
     }
 }
 

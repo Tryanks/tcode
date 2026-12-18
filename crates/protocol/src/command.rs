@@ -50,6 +50,8 @@ crate::wire::wire_types! {
         LogoutProvider { profile_id: String },
         RefreshProviderStatus, RefreshProviderUsage, CheckProviderVersions, MeasureDiskUsage,
         UpdateProviders { providers: Vec<ProviderKind> },
+        DownloadTcodeUpdate, OpenTcodeDownload,
+        ApplyTcodeUpdate { idle: bool },
         CancelProviderUpdate,
         SetSidebarCollapsed { collapsed: bool },
         RunGitAction { session_id: String, action: GitAction, message: Option<String>, included: Option<Vec<String>>, feature_branch: Option<String> },

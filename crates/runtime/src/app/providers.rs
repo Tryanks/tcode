@@ -1454,6 +1454,7 @@ impl AppState {
                         }),
                     );
                 }
+                state.download_available_update(cx);
             },
         );
     }

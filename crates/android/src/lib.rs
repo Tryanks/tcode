@@ -2,6 +2,8 @@
 mod host;
 #[cfg(target_os = "android")]
 mod scroll_capture;
+#[cfg(target_os = "android")]
+mod update;
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]

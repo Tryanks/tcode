@@ -46,6 +46,7 @@ COPY crates/headless/container/agents.json crates/headless/container/install-age
 ARG TARGETARCH
 ENV HOME=/data/home \
     TCODE_DATA_DIR=/data/tcode \
+    TCODE_UPDATES=image \
     SHELL=/bin/bash \
     LANG=C.UTF-8 \
     NPM_CONFIG_PREFIX=/data/agents/${TARGETARCH}/npm \

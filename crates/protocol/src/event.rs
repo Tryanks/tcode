@@ -43,7 +43,7 @@ crate::wire::wire_types! {
         SessionStatusReplaced(Box<SessionStatus>),
         SessionUsageChanged { usage: Option<TokenUsage>, context_window: Option<u64> },
         SessionPlanReplaced(SessionPlan),
-        ProvidersReplaced(ProvidersStatus),
+        ProvidersReplaced(Box<ProvidersStatus>),
         ProviderUsageChanged { provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>, usage_checking: HashSet<String> },
         GitStatusReplaced(GitStatusStatus),
         IndexUpsertSession(Box<SessionMeta>),
@@ -133,7 +133,7 @@ crate::wire::wire_types! {
     pub struct ProviderUpdateRun { pub total: usize, pub completed: usize, pub current: Option<ProviderKind>, pub failed: Vec<ProviderKind> }
     pub struct ProviderUpdateAvailable { pub provider: ProviderKind, pub version: String, pub automatic: bool }
     pub struct ProviderVersionStatus @default { pub installed: Option<String>, pub latest: Option<String>, pub update_available: bool, ? pub latest_error: String, pub checking: bool, pub updating: bool, pub update_command: Option<String>, ? pub update_command_summary: String, pub update_requires_terminal: bool }
-    pub struct TcodeUpdateStatus @default { pub current: String, pub latest: Option<String>, pub release_url: Option<String>, pub update_available: bool, ? pub check_error: String, pub checking: bool }
+    pub struct TcodeUpdateStatus @default { pub current: String, pub latest: Option<String>, pub release_url: Option<String>, pub update_available: bool, ? pub check_error: String, pub checking: bool, pub way: crate::UpdateWay, pub progress: Option<crate::UpdateProgress>, pub download: Option<String> }
     pub struct AcpMarketplaceItem { pub id: String, pub name: String, pub version: String, pub description: String, pub installed: bool, pub installing: bool, pub supported: bool }
     pub struct GitStatusStatus @default { pub status: Option<GitStatus>, ? pub error: String, pub busy: bool }
     pub enum ForkAvailability @copy @snake { Available, Unsupported, Empty, Running }

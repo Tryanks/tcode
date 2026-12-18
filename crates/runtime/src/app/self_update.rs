@@ -1,0 +1,490 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tcode_protocol::{UpdateMode, UpdateProgress, UpdateReply, UpdateRequest, UpdateWay};
+use tcode_services::version_check::{apply, install, release};
+
+use super::AppState;
+use crate::host::HostCx;
+
+pub use install::Binary;
+
+#[derive(Clone)]
+pub struct SelfUpdateHost {
+    pub binary: Binary,
+    pub restart: Arc<dyn Fn(PathBuf) + Send + Sync>,
+}
+
+#[derive(Default)]
+pub(crate) struct SelfUpdate {
+    host: Option<SelfUpdateHost>,
+    install: Option<&'static install::SelfInstall>,
+    job: Option<Job>,
+    failed: Option<(String, UpdateProgress)>,
+}
+
+struct Job {
+    version: String,
+    staged: Option<PathBuf>,
+    running: bool,
+    apply: Option<When>,
+    rechecking: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum When {
+    Now,
+    Idle,
+}
+
+pub fn update_way(binary: Binary) -> UpdateWay {
+    install::detect(binary).way.clone()
+}
+
+const IDLE_RECHECK: Duration = Duration::from_secs(30);
+
+impl AppState {
+    pub(crate) fn attach_self_update(&mut self, host: Option<SelfUpdateHost>, cx: &mut HostCx) {
+        let Some(host) = host else {
+            return;
+        };
+        let binary = host.binary;
+        self.self_update.host = Some(host);
+        cx.unblock_then(
+            move || install::detect(binary),
+            |state, detected, cx| {
+                state.self_update.install = Some(detected);
+                state.providers.tcode_update.way = detected.way.clone();
+                state.download_available_update(cx);
+            },
+        );
+    }
+
+    pub(crate) fn self_update_way(&self) -> UpdateWay {
+        self.self_update.install.map_or_else(
+            || UpdateWay::new(UpdateMode::NotifyOnly),
+            |install| install.way.clone(),
+        )
+    }
+
+    fn update_mode(&self) -> UpdateMode {
+        self.self_update_way().mode()
+    }
+
+    pub(super) fn download_available_update(&mut self, cx: &mut HostCx) {
+        let status = &self.providers.tcode_update;
+        if !status.update_available
+            || !matches!(
+                self.update_mode(),
+                UpdateMode::InPlace | UpdateMode::NeedsElevation
+            )
+        {
+            return;
+        }
+        if let Some(version) = status.latest.clone() {
+            self.start_update_download(version, None, cx);
+        }
+    }
+
+    pub(crate) fn download_tcode_update(&mut self, cx: &mut HostCx) {
+        self.self_update.failed = None;
+        if let Some(version) = self.providers.tcode_update.latest.clone()
+            && self.providers.tcode_update.update_available
+            && matches!(
+                self.update_mode(),
+                UpdateMode::InPlace | UpdateMode::NeedsElevation | UpdateMode::DownloadOnly
+            )
+        {
+            self.start_update_download(version, None, cx);
+        }
+    }
+
+    pub(crate) fn apply_tcode_update(&mut self, idle: bool, cx: &mut HostCx) {
+        self.self_update.failed = None;
+        self.request_apply(idle, cx);
+    }
+
+    fn request_apply(&mut self, idle: bool, cx: &mut HostCx) {
+        let when = if idle { When::Idle } else { When::Now };
+        if let Some(job) = self.self_update.job.as_mut() {
+            job.apply = Some(when);
+            if job.staged.is_some() {
+                self.apply_staged_update(cx);
+            }
+            return;
+        }
+        if let Some(version) = self.providers.tcode_update.latest.clone()
+            && self.providers.tcode_update.update_available
+        {
+            self.start_update_download(version, Some(when), cx);
+        }
+    }
+
+    pub(crate) fn open_tcode_download(&mut self) -> Result<(), String> {
+        let path = self
+            .providers
+            .tcode_update
+            .download
+            .clone()
+            .ok_or("no Tcode download is waiting to be opened")?;
+        apply::open(std::path::Path::new(&path))
+    }
+
+    pub(crate) fn answer_update_request(
+        &mut self,
+        request: UpdateRequest,
+        cx: &mut HostCx,
+    ) -> UpdateReply {
+        let current = self.providers.tcode_update.current.clone();
+        let this = tcode_protocol::BuildVersion::this_build(self.self_update_way());
+        if !tcode_protocol::is_newer(&request.version, &current) {
+            return UpdateReply {
+                result: UpdateReply::CURRENT.into(),
+                version: Some(this),
+                ..UpdateReply::default()
+            };
+        }
+        let mode = self.update_mode();
+        if mode != UpdateMode::InPlace {
+            return UpdateReply {
+                version: Some(this),
+                ..UpdateReply::refused(mode.name())
+            };
+        }
+        if let Some((_, status)) = self
+            .self_update
+            .failed
+            .take_if(|(version, _)| *version == request.version)
+        {
+            return UpdateReply {
+                status: Some(status),
+                version: Some(this),
+                ..UpdateReply::refused(UpdateReply::FAILED)
+            };
+        }
+        let when = if request.now() { When::Now } else { When::Idle };
+        let same = self
+            .self_update
+            .job
+            .as_ref()
+            .is_some_and(|job| job.version == request.version);
+        if same {
+            self.request_apply(when == When::Idle, cx);
+        } else if self.self_update.job.as_ref().is_some_and(|job| job.running) {
+            return UpdateReply {
+                result: UpdateReply::REFUSED.into(),
+                reason: Some("busy".into()),
+                status: self.providers.tcode_update.progress.clone(),
+                version: Some(this),
+            };
+        } else {
+            if let Some(staged) = self.self_update.job.take().and_then(|job| job.staged) {
+                discard(&staged);
+            }
+            self.start_update_download(request.version, Some(when), cx);
+        }
+        let waiting = self
+            .providers
+            .tcode_update
+            .progress
+            .as_ref()
+            .is_some_and(|progress| progress.is(UpdateProgress::WAITING));
+        UpdateReply {
+            result: if waiting {
+                UpdateReply::WAITING
+            } else {
+                UpdateReply::STARTED
+            }
+            .into(),
+            reason: None,
+            status: self.providers.tcode_update.progress.clone(),
+            version: Some(this),
+        }
+    }
+
+    fn start_update_download(&mut self, version: String, apply: Option<When>, cx: &mut HostCx) {
+        let Some(install) = self.self_update.install else {
+            return;
+        };
+        if let Some(job) = self.self_update.job.as_mut()
+            && job.version == version
+        {
+            if apply.is_some() {
+                job.apply = apply;
+            }
+            if job.staged.is_some() && job.apply.is_some() {
+                self.apply_staged_update(cx);
+            } else if job.staged.is_some() && !job.running {
+                self.providers.tcode_update.progress =
+                    Some(UpdateProgress::new(UpdateProgress::READY));
+            }
+            return;
+        }
+        self.self_update.job = Some(Job {
+            version: version.clone(),
+            staged: None,
+            running: true,
+            apply,
+            rechecking: false,
+        });
+        self.providers.tcode_update.download = None;
+        self.providers.tcode_update.progress =
+            Some(UpdateProgress::new(UpdateProgress::DOWNLOADING));
+        let host = cx.clone();
+        let wanted = version.clone();
+        cx.unblock_then(
+            move || fetch(install, &version, &host),
+            move |state, fetched, cx| state.finish_update_download(&wanted, fetched, cx),
+        );
+    }
+
+    fn finish_update_download(
+        &mut self,
+        version: &str,
+        fetched: Result<PathBuf, String>,
+        cx: &mut HostCx,
+    ) {
+        let download_only = self.update_mode() == UpdateMode::DownloadOnly;
+        let Some(job) = self
+            .self_update
+            .job
+            .as_mut()
+            .filter(|job| job.version == version)
+        else {
+            return;
+        };
+        job.running = false;
+        let staged = match fetched {
+            Ok(staged) => staged,
+            Err(error) => {
+                self.self_update.job = None;
+                self.fail_update(version, error);
+                return;
+            }
+        };
+        if download_only {
+            self.self_update.job = None;
+            self.providers.tcode_update.download = Some(staged.display().to_string());
+            self.providers.tcode_update.progress =
+                Some(UpdateProgress::new(UpdateProgress::DOWNLOADED));
+            return;
+        }
+        if self.update_mode() == UpdateMode::NeedsElevation
+            && cfg!(unix)
+            && let Some(target) = self
+                .self_update
+                .install
+                .and_then(|install| install.target.as_ref())
+        {
+            self.providers.tcode_update.way.command = Some(format!(
+                "sudo '{}' --apply-update '{}' '{}'",
+                staged.display(),
+                staged.display(),
+                target.display()
+            ));
+        }
+        let Some(job) = self.self_update.job.as_mut() else {
+            return;
+        };
+        job.staged = Some(staged);
+        self.providers.tcode_update.progress = Some(UpdateProgress::new(UpdateProgress::READY));
+        if job.apply.is_some() {
+            self.apply_staged_update(cx);
+        }
+    }
+
+    fn fail_update(&mut self, version: &str, error: String) {
+        let failed = UpdateProgress {
+            error: Some(error),
+            ..UpdateProgress::new(UpdateProgress::FAILED)
+        };
+        self.self_update.failed = Some((version.to_owned(), failed.clone()));
+        self.providers.tcode_update.progress = Some(failed);
+    }
+
+    fn update_blocked_by_work(&self) -> bool {
+        self.residents.live.values().any(|session| {
+            session.turn_in_flight
+                || session.timeline.turn_running
+                || session.background_task_count > 0
+                || session.delivery_in_flight.is_some()
+                || session.terminal_workspace.in_use()
+        }) || self
+            .residents
+            .parked
+            .values()
+            .any(|session| session.terminal_workspace.in_use())
+            || self
+                .terminal_workspaces
+                .values()
+                .any(|workspace| workspace.in_use())
+    }
+
+    fn apply_staged_update(&mut self, cx: &mut HostCx) {
+        let Some(install) = self.self_update.install else {
+            return;
+        };
+        let Some(job) = self.self_update.job.as_ref() else {
+            return;
+        };
+        let (Some(staged), Some(when), false) = (job.staged.clone(), job.apply, job.running) else {
+            return;
+        };
+        let Some(target) = install.target.clone() else {
+            return;
+        };
+        if when == When::Idle && self.update_blocked_by_work() {
+            self.providers.tcode_update.progress =
+                Some(UpdateProgress::new(UpdateProgress::WAITING));
+            if let Some(job) = self.self_update.job.as_mut()
+                && !std::mem::replace(&mut job.rechecking, true)
+            {
+                let host = cx.clone();
+                cx.spawn_detached(async move {
+                    smol::Timer::after(IDLE_RECHECK).await;
+                    host.enqueue(|state, cx| {
+                        if let Some(job) = state.self_update.job.as_mut() {
+                            job.rechecking = false;
+                        }
+                        state.apply_staged_update(cx);
+                    });
+                });
+            }
+            return;
+        }
+        if let Some(job) = self.self_update.job.as_mut() {
+            job.running = true;
+        }
+        self.providers.tcode_update.progress = Some(UpdateProgress::new(UpdateProgress::APPLYING));
+        let elevated = install.mode() == UpdateMode::NeedsElevation;
+        let restart = self
+            .self_update
+            .host
+            .as_ref()
+            .map(|host| host.restart.clone());
+        let installed_at = target.clone();
+        cx.unblock_then(
+            move || {
+                if elevated {
+                    apply::install_elevated(&staged, &target)
+                } else {
+                    apply::install(&staged, &target)
+                }
+            },
+            move |state, installed, _cx| match installed {
+                Ok(()) => {
+                    if let Some(staged) = state
+                        .self_update
+                        .job
+                        .as_ref()
+                        .and_then(|job| job.staged.as_ref())
+                    {
+                        discard(staged);
+                    }
+                    if let Some(restart) = restart {
+                        restart(installed_at);
+                    }
+                }
+                Err(error) => {
+                    let version = state.self_update.job.as_mut().map(|job| {
+                        job.running = false;
+                        job.apply = None;
+                        job.version.clone()
+                    });
+                    state.fail_update(&version.unwrap_or_default(), error);
+                }
+            },
+        );
+    }
+}
+
+fn discard(staged: &std::path::Path) {
+    if let Some(dir) = staged.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn fetch(install: &install::SelfInstall, version: &str, host: &HostCx) -> Result<PathBuf, String> {
+    let dir = apply::staging_dir(version)?;
+    let fetched = stage(install, version, host, &dir);
+    if fetched.is_err() || install.mode() == UpdateMode::DownloadOnly {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    fetched
+}
+
+fn stage(
+    install: &install::SelfInstall,
+    version: &str,
+    host: &HostCx,
+    dir: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let mut reported = 0u64;
+    let archive = release::fetch_asset(version, &install.asset(version), dir, |done, total| {
+        if done - reported >= total / 100 || done == total {
+            reported = done;
+            host.enqueue(move |state, _| {
+                if let Some(progress) = state.providers.tcode_update.progress.as_mut()
+                    && progress.is(UpdateProgress::DOWNLOADING)
+                {
+                    progress.done = Some(done);
+                    progress.total = Some(total);
+                }
+            });
+        }
+    })?;
+    let name = archive
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if install.mode() == UpdateMode::DownloadOnly {
+        return apply::deliver(&archive, &name);
+    }
+    let binary = dir.join(if cfg!(windows) { "tcode.exe" } else { "tcode" });
+    apply::extract(&archive, &install.inner(version), &binary)?;
+    let _ = std::fs::remove_file(&archive);
+    apply::preflight(&binary, version)?;
+    Ok(binary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::{TestAppContext, TestClientState, TestStore};
+
+    #[test]
+    fn a_machine_that_asked_for_an_update_hears_once_that_it_failed() {
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-self-update-failure");
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        let ask = UpdateRequest {
+            version: "99.0.0".into(),
+            when: UpdateRequest::IDLE.into(),
+        };
+        let (failed, asked_again) = state.update(cx, |state, cx| {
+            let host = &mut state.host;
+            host.self_update.install = Some(Box::leak(Box::new(install::SelfInstall {
+                binary: Binary::Headless,
+                way: UpdateWay::new(UpdateMode::InPlace),
+                target: Some(PathBuf::from("/nonexistent/tcode-headless")),
+            })));
+            host.providers.tcode_update.current = "1.0.0".into();
+            host.fail_update("99.0.0", "the download stopped".into());
+            (
+                host.answer_update_request(ask.clone(), cx),
+                host.answer_update_request(ask.clone(), cx),
+            )
+        });
+        assert_eq!(failed.result, UpdateReply::REFUSED);
+        let status = failed.status.unwrap();
+        assert!(status.is(UpdateProgress::FAILED));
+        assert_eq!(status.error.as_deref(), Some("the download stopped"));
+        assert_eq!(asked_again.result, UpdateReply::STARTED);
+        assert!(
+            asked_again
+                .status
+                .is_some_and(|status| status.is(UpdateProgress::DOWNLOADING))
+        );
+    }
+}

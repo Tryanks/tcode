@@ -214,7 +214,18 @@ impl DeviceFailure {
     }
 }
 
+pub trait AppUpdate {
+    fn status(&self) -> tcode_protocol::TcodeUpdateStatus;
+    fn changes(&self) -> async_channel::Receiver<()>;
+    fn download(&self);
+    fn install(&self);
+}
+
 pub trait ClientHost: 'static {
+    fn app_update(&self) -> Option<std::rc::Rc<dyn AppUpdate>> {
+        None
+    }
+
     fn speech_recognizer(&self) -> Option<std::rc::Rc<dyn crate::speech::SpeechRecognizer>> {
         None
     }

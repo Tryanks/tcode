@@ -410,6 +410,7 @@ pub struct SettingsPage {
     control: control::ControlSection,
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
+    app_update_watch: Option<gpui::Task<()>>,
     archived_page: usize,
     hydrated: bool,
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
@@ -659,6 +660,7 @@ impl SettingsPage {
                 pushed: remote_attachment_limit,
                 dirty: false,
             },
+            app_update_watch: None,
             archived_page: 0,
             hydrated: false,
             #[cfg(all(feature = "local-permissions", target_os = "macos"))]

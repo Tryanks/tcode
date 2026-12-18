@@ -146,6 +146,26 @@ pub struct UpdateProgress {
     pub error: Option<String>,
 }
 
+impl UpdateProgress {
+    pub const DOWNLOADING: &str = "downloading";
+    pub const READY: &str = "ready";
+    pub const WAITING: &str = "waiting";
+    pub const APPLYING: &str = "applying";
+    pub const DOWNLOADED: &str = "downloaded";
+    pub const FAILED: &str = "failed";
+
+    pub fn new(state: &str) -> Self {
+        Self {
+            state: state.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn is(&self, state: &str) -> bool {
+        self.state == state
+    }
+}
+
 impl UpdateReply {
     pub const STARTED: &str = "started";
     pub const WAITING: &str = "waiting";
@@ -163,5 +183,47 @@ impl UpdateReply {
             reason: Some(reason.into()),
             ..Self::default()
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppVersion {
+    pub core: (u32, u32, u32),
+    pub prerelease: bool,
+}
+
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    let (Some(candidate), Some(current)) =
+        (AppVersion::parse(candidate), AppVersion::parse(current))
+    else {
+        return false;
+    };
+    match candidate.core.cmp(&current.core) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => current.prerelease && !candidate.prerelease,
+    }
+}
+
+impl AppVersion {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+        let without_build = raw.split_once('+').map_or(raw, |(core, _)| core);
+        let (core, prerelease) = match without_build.split_once('-') {
+            Some((core, suffix)) if !suffix.is_empty() => (core, true),
+            Some(_) => return None,
+            None => (without_build, false),
+        };
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        let patch = parts.next()?.parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            core: (major, minor, patch),
+            prerelease,
+        })
     }
 }

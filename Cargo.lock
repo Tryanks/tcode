@@ -11565,6 +11565,8 @@ dependencies = [
  "jni 0.22.4",
  "log",
  "tcode-client",
+ "tcode-protocol",
+ "tcode-services",
  "tcode-traverse",
  "tcode-ui",
 ]
@@ -11693,6 +11695,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "dirs 7.0.0",
+ "ed25519-dalek",
  "flate2",
  "futures-lite",
  "ignore",

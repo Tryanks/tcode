@@ -76,8 +76,8 @@ pub use wire::{
 
 mod version;
 pub use version::{
-    BuildVersion, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, UpdateMode, UpdateProgress, UpdateReply,
-    UpdateRequest, UpdateWay, app_version,
+    AppVersion, BuildVersion, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, UpdateMode, UpdateProgress,
+    UpdateReply, UpdateRequest, UpdateWay, app_version, is_newer,
 };
 
 #[cfg(any(test, feature = "test-support"))]
