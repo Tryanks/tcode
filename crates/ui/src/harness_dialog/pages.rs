@@ -42,8 +42,8 @@ impl HarnessDialog {
             self.render_sign_in(&description, &profile_id, window, cx)
         });
         column = column.child(self.render_identity(&profile_id, window, cx));
-        if !endpoint {
-            column = column.child(self.render_models(&profile_id, window, cx));
+        if !builtin {
+            column = column.children(self.render_models(Some(&profile_id), window, cx));
         }
         let mut advanced = Vec::new();
         if let Some(variable) = description.config_dir_env.clone() {

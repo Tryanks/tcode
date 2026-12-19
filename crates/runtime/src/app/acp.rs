@@ -149,6 +149,7 @@ impl AppState {
                     Ok(mut installed) => {
                         if let Some(previous) = state.settings.acp_agents.get(&id) {
                             installed.enabled = previous.enabled;
+                            installed.hidden_models = previous.hidden_models.clone();
                             installed.env = previous.env.clone();
                             installed.launch_args = previous.launch_args.clone();
                         }
@@ -257,6 +258,7 @@ impl AppState {
                 },
                 enabled: true,
                 env: Vec::new(),
+                hidden_models: Vec::new(),
                 launch_args: None,
             },
         );
@@ -280,8 +282,9 @@ impl AppState {
                     .filter(|args| !args.is_empty());
             }
             AcpAgentPatch::SetEnv { env } => agent.env = named(env),
+            AcpAgentPatch::SetHiddenModels { hidden_models } => agent.hidden_models = hidden_models,
         }
-        let changed = *agent != before;
+        let changed = !same_catalog_source(agent, &before);
         self.persist_settings(cx);
         if changed {
             self.refresh_acp_catalog(id, cx);
@@ -328,7 +331,10 @@ impl AppState {
             };
             host_cx.enqueue(move |state, _cx| {
                 if !state.providers.finish_acp_refresh(&id, generation)
-                    || state.settings.acp_agents.get(&id) != Some(&installed)
+                    || state
+                        .settings
+                        .acp_agent(&id)
+                        .is_none_or(|current| !same_catalog_source(current, &installed))
                 {
                     return;
                 }
@@ -394,27 +400,37 @@ impl AppState {
             .and_then(agent::AcpCatalog::default_model)
     }
 
+    pub(super) fn acp_selection_default(&self, id: &str) -> Option<&str> {
+        let catalog = self.providers.acp_catalogs.get(id)?;
+        let default = catalog.default_model()?;
+        let agent = self.settings.acp_agent(id)?;
+        if agent.hidden_models.iter().any(|model| model == default) {
+            sessions::preferred_visible_model(&catalog.models, &agent.hidden_models)
+        } else {
+            Some(default)
+        }
+    }
+
     fn seed_acp_drafts(&mut self, id: &str) {
         let Some(catalog) = self.providers.acp_catalogs.get(id).cloned() else {
             return;
         };
+        let default = self.acp_selection_default(id).map(str::to_owned);
         for active in self
             .residents
             .values_mut()
             .filter(|active| active.draft && active.meta.acp_agent_id.as_deref() == Some(id))
         {
-            seed_from_catalog(active, &catalog);
+            seed_from_catalog(active, &catalog, default.as_deref());
         }
     }
 
     pub(super) fn seed_acp_session(&self, active: &mut ActiveSession) {
-        if let Some(catalog) = active
-            .meta
-            .acp_agent_id
-            .as_deref()
-            .and_then(|id| self.providers.acp_catalogs.get(id))
+        if let Some(id) = active.meta.acp_agent_id.as_deref()
+            && let Some(catalog) = self.providers.acp_catalogs.get(id)
         {
-            seed_from_catalog(active, catalog);
+            let default = self.acp_selection_default(id);
+            seed_from_catalog(active, catalog, default);
         }
     }
 
@@ -433,6 +449,7 @@ impl AppState {
     ) {
         let provider_commands = self.cached_provider_commands(ProviderKind::Acp, None, Some(id));
         let catalog = self.providers.acp_catalogs.get(id).cloned();
+        let default = self.acp_selection_default(id).map(str::to_owned);
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
@@ -471,7 +488,7 @@ impl AppState {
         active.confirmed_option_selections.clear();
         active.provider_commands = provider_commands;
         if let Some(catalog) = &catalog {
-            seed_from_catalog(active, catalog);
+            seed_from_catalog(active, catalog, default.as_deref());
         }
         if abandoned {
             self.close_abandoned_turn(target_id, cx);
@@ -516,9 +533,21 @@ pub(super) fn adopt_stored_acp_model(meta: &mut SessionMeta) {
     }
 }
 
-fn seed_from_catalog(active: &mut ActiveSession, catalog: &agent::AcpCatalog) {
+fn same_catalog_source(a: &InstalledAgent, b: &InstalledAgent) -> bool {
+    a.enabled == b.enabled
+        && a.launch == b.launch
+        && a.launch_args == b.launch_args
+        && a.env == b.env
+        && a.version == b.version
+}
+
+fn seed_from_catalog(
+    active: &mut ActiveSession,
+    catalog: &agent::AcpCatalog,
+    default: Option<&str>,
+) {
     if active.meta.model.is_none() {
-        active.meta.model = catalog.default_model().map(str::to_owned);
+        active.meta.model = default.map(str::to_owned);
     }
     active.provider_options = catalog.options.clone();
 }

@@ -82,6 +82,7 @@ crate::wire::wire_types! {
     pub enum ExternalImportState @tagged { Progress { done: usize, total: usize, tool: String }, Finished { imported: usize, skipped: usize, * failed: ImportFailure } }
     pub struct ImportFailure { pub file: PathBuf, pub error: String }
     pub struct ProvidersStatus @part @default {
+        ! pub acp_model_visibility: bool,
         pub model_catalogs: HashMap<ProviderKind, Vec<agent::ModelSpec>>,
         pub models_loading: HashMap<ProviderKind, bool>,
         #[serde(default, skip_serializing_if = "HashMap::is_empty")] pub model_errors: HashMap<ProviderKind, String>,

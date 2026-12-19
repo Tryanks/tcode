@@ -281,6 +281,7 @@ impl ProviderCatalog {
         plugins: Vec<tcode_protocol::ProviderPluginCatalog>,
     ) -> ProvidersStatus {
         ProvidersStatus {
+            acp_model_visibility: true,
             model_catalogs: self.model_catalogs.clone(),
             models_loading: self
                 .model_refreshes

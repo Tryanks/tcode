@@ -824,6 +824,7 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
             },
             enabled: true,
             env: Vec::new(),
+            hidden_models: Vec::new(),
             launch_args: None,
         };
         for (id, name) in [("custom:alpha", "Alpha"), ("custom:beta", "Beta")] {
@@ -879,6 +880,39 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
     assert!(
         cx.debug_bounds("model-row-current").is_some(),
         "Favorites opens on the running ACP model"
+    );
+    let store = env.live.store.clone();
+    store.update(cx, |store, _| {
+        store.update_acp_agent(
+            "custom:alpha".into(),
+            tcode_core::acp::AcpAgentPatch::SetHiddenModels {
+                hidden_models: vec!["first-model".into(), "shared-model".into()],
+            },
+        )
+    });
+    env.live.wait_until(cx, "the ACP visibility edit", |cx| {
+        store.read_with(cx, |store, _| {
+            store.settings_ref().acp_agents["custom:alpha"]
+                .hidden_models
+                .len()
+                == 2
+        })
+    });
+    store.read_with(cx, |store, _| {
+        let rows = store.acp_dialog_models("custom:alpha");
+        assert!(
+            rows.iter()
+                .any(|row| row.id == "shared-model" && row.favorite && row.hidden)
+        );
+        assert!(store.picker_models_for_acp("custom:alpha").is_empty());
+        assert_eq!(store.picker_models_for_acp("custom:beta").len(), 2);
+    });
+    show_rail(&composer, PickerRail::Favorites, cx);
+    assert!(cx.debug_bounds("model-fav-0").is_none());
+    show_rail(&composer, PickerRail::Acp("custom:alpha".into()), cx);
+    assert!(
+        cx.debug_bounds("model-row-current").is_none(),
+        "hiding every model must not expose the agent-only fallback"
     );
     env.live.shutdown(cx);
 }

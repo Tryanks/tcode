@@ -365,7 +365,9 @@ impl AppState {
                 Command::SetActiveAcpAgent { session_id, id, model } => {
                     session(session_id)?;
                     policy.agent(Settings::builtin_profile_id(ProviderKind::Acp)).is_some_and(|a| a.allows_acp_agent(Some(id))).then_some(()).ok_or_else(|| policy_error("this space does not allow that ACP agent"))?;
-                    let model = model.as_deref().or_else(|| self.acp_default_model(id));
+                    let model = model.as_deref()
+                        .or_else(|| self.acp_selection_default(id))
+                        .or_else(|| self.acp_default_model(id));
                     self.model_allowed(policy, ProviderKind::Acp, None, model)
                 }
                 Command::RunGitAction { session_id, action, .. } => {

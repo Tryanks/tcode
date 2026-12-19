@@ -28,14 +28,15 @@ impl HarnessDialog {
             if self.lists_accounts(cx) {
                 column = column.child(self.render_accounts(&description, window, cx));
             } else {
-                let profile = self.builtin_id().to_owned();
-                column = kids!(
-                    column,
-                    ..self.render_sign_in(&description, &profile, window, cx),
-                    self.render_models(&profile, window, cx)
-                );
+                column = column.children(self.render_sign_in(
+                    &description,
+                    self.builtin_id(),
+                    window,
+                    cx,
+                ));
             }
         }
+        column = column.children(self.render_models(None, window, cx));
         column = column.child(self.render_run(&description, window, cx));
         column = column.children(self.render_native_mcp(cx));
         if let Some(integrations) = self.render_integrations(&description, cx) {

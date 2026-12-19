@@ -1,6 +1,22 @@
 use super::*;
 use tcode_core::control::WatchEvent;
 
+enum DraftModel {
+    Native(ProviderKind, String, Option<String>),
+    Acp(String, String),
+}
+
+pub(super) fn preferred_visible_model<'a>(
+    models: &'a [ModelSpec],
+    hidden: &[String],
+) -> Option<&'a str> {
+    models
+        .iter()
+        .filter(|model| !hidden.contains(&model.id))
+        .min_by_key(|model| !model.is_default)
+        .map(|model| model.id.as_str())
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SettleEffects {
     pub provider_detached: bool,
@@ -2173,8 +2189,8 @@ impl AppState {
                 }
                 self.residents.live.insert(session_id.clone(), parked);
             }
-            if let Some((profile, model)) = selection {
-                self.set_active_model(&session_id, profile.kind, model, Some(profile.id), cx);
+            if let Some(selection) = selection {
+                self.apply_draft_model(&session_id, selection, cx);
             }
             self.refresh_git_status(&session_id, cx);
             return Ok(session_id);
@@ -2212,8 +2228,8 @@ impl AppState {
             self.archived_revision += 1;
         }
         self.residents.live.insert(session_id.clone(), draft);
-        if let Some((profile, model)) = selection {
-            self.set_active_model(&session_id, profile.kind, model, Some(profile.id), cx);
+        if let Some(selection) = selection {
+            self.apply_draft_model(&session_id, selection, cx);
         }
         if let Some(active) = self.resident(&session_id) {
             self.refresh_session_git_branch(active.meta.id.clone(), active.meta.cwd.clone(), cx);
@@ -2222,39 +2238,67 @@ impl AppState {
         Ok(session_id)
     }
 
+    fn apply_draft_model(&mut self, id: &str, selection: DraftModel, cx: &mut HostCx) {
+        match selection {
+            DraftModel::Native(kind, profile, model) => {
+                self.set_active_model(id, kind, model, Some(profile), cx)
+            }
+            DraftModel::Acp(agent, model) => self.set_active_acp_agent(id, &agent, Some(model), cx),
+        }
+    }
+
     fn draft_model_selection(
         &self,
         meta: &SessionMeta,
-    ) -> Result<Option<(ResolvedProfile, Option<String>)>, ProtocolError> {
+    ) -> Result<Option<DraftModel>, ProtocolError> {
         let profile_id = meta
             .profile_id
             .as_deref()
             .unwrap_or_else(|| Settings::builtin_profile_id(meta.provider));
-        let profile = self.settings.resolved_profile(profile_id);
-        let hidden = profile.as_ref().is_some_and(|profile| {
-            let model = meta.model.clone().or_else(|| {
-                self.profile_models(profile)
-                    .iter()
-                    .find(|model| model.is_default)
-                    .map(|model| model.id.clone())
-            });
-            model.as_ref().map_or_else(
-                || {
-                    !profile.settings.hidden_models.is_empty()
-                        && self
-                            .profile_models(profile)
-                            .iter()
-                            .all(|model| profile.settings.hidden_models.contains(&model.id))
-                },
-                |model| profile.settings.hidden_models.contains(model),
-            )
-        });
-        if profile
-            .as_ref()
-            .is_some_and(|profile| profile.settings.enabled)
-            && !hidden
-        {
-            return Ok(None);
+        let profile = self
+            .settings
+            .resolved_profile(profile_id)
+            .filter(|profile| profile.settings.enabled);
+        if meta.provider == ProviderKind::Acp {
+            if profile.is_some()
+                && let Some(agent) = meta
+                    .acp_agent_id
+                    .as_deref()
+                    .and_then(|id| self.settings.acp_agent(id))
+                    .filter(|agent| agent.enabled && agent.offered_for_new_sessions())
+            {
+                let models = self
+                    .providers
+                    .acp_catalogs
+                    .get(&agent.id)
+                    .map_or(&[][..], |catalog| catalog.models.as_slice());
+                let visible = preferred_visible_model(models, &agent.hidden_models);
+                let hidden = meta
+                    .model
+                    .as_ref()
+                    .is_some_and(|id| agent.hidden_models.contains(id));
+                if !hidden && (models.is_empty() || visible.is_some()) {
+                    return Ok(None);
+                }
+                if let Some(model) = visible {
+                    return Ok(Some(DraftModel::Acp(agent.id.clone(), model.to_owned())));
+                }
+            }
+        } else if let Some(profile) = profile {
+            let hidden = &profile.settings.hidden_models;
+            let unavailable = match &meta.model {
+                Some(id) => hidden.contains(id),
+                None => {
+                    let models = self.profile_models(&profile);
+                    models.iter().find(|model| model.is_default).map_or_else(
+                        || !hidden.is_empty() && preferred_visible_model(&models, hidden).is_none(),
+                        |model| hidden.contains(&model.id),
+                    )
+                }
+            };
+            if !unavailable {
+                return Ok(None);
+            }
         }
         let mut profiles: Vec<_> = ProviderKind::NATIVE
             .into_iter()
@@ -2264,24 +2308,21 @@ impl AppState {
         profiles.sort_by_key(|profile| (profile.id != profile_id, profile.kind != meta.provider));
         let choice = profiles.into_iter().find_map(|profile| {
             let models = self.profile_models(&profile);
-            let model = models
-                .iter()
-                .filter(|model| !profile.settings.hidden_models.contains(&model.id))
-                .min_by_key(|model| !model.is_default)
-                .map(|model| model.id.clone());
+            let model = preferred_visible_model(&models, &profile.settings.hidden_models)
+                .map(str::to_owned);
             if model.is_none() && (!models.is_empty() || !profile.settings.hidden_models.is_empty())
             {
                 return None;
             }
-            Some((profile, model))
+            Some(DraftModel::Native(profile.kind, profile.id, model))
         });
-        let Some((profile, model)) = choice else {
+        let Some(choice) = choice else {
             return Err(ProtocolError::new(
                 "no_available_model",
                 "Enable an account and a model in Harness settings before starting a new thread.",
             ));
         };
-        Ok(Some((profile, model)))
+        Ok(Some(choice))
     }
 
     pub(super) fn commit_draft(&mut self, target_id: &str, cx: &mut HostCx) {

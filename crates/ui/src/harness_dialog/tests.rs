@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::{click_draw, draw, draw_settled, resize};
+use crate::test_frames::{click, click_draw, draw, draw_settled, resize};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use tcode_core::provider_status::ProviderAuth;
 use tcode_core::settings::{ProviderProfile, ProviderSettings};
@@ -89,6 +89,7 @@ fn settings_and_status() -> (Settings, ProvidersStatus) {
                 env: Vec::new(),
             },
             enabled: true,
+            hidden_models: Vec::new(),
             env: Vec::new(),
             launch_args: None,
         },
@@ -151,11 +152,7 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
                 "harness-plugins",
                 "harness-permission",
             ][..],
-            &[
-                "harness-models",
-                "harness-field-ConfigDir",
-                "harness-remove-agent",
-            ][..],
+            &["harness-field-ConfigDir", "harness-remove-agent"][..],
         ),
         (
             HarnessId::Native(ProviderKind::Codex),
@@ -203,6 +200,145 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+fn model(id: &str) -> agent::ModelSpec {
+    agent::ModelSpec {
+        id: id.into(),
+        display_name: id.into(),
+        is_default: true,
+        options: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (mut settings, mut status) = settings_and_status();
+    let kind = ProviderKind::ClaudeCode;
+    status.model_catalogs.insert(kind, vec![model("native")]);
+    settings
+        .profiles
+        .get_mut("work")
+        .unwrap()
+        .settings
+        .hidden_models = vec!["native".into()];
+    settings.profiles.insert(
+        "gateway".into(),
+        ProviderProfile {
+            kind,
+            settings: ProviderSettings {
+                env: vec![
+                    EnvVar {
+                        name: "ANTHROPIC_BASE_URL".into(),
+                        value: "https://gateway.test".into(),
+                        sensitive: false,
+                    },
+                    EnvVar {
+                        name: "ANTHROPIC_MODEL".into(),
+                        value: "private".into(),
+                        sensitive: false,
+                    },
+                ],
+                custom_models: vec!["private".into()],
+                ..Default::default()
+            },
+        },
+    );
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Native(kind), cx);
+    click(cx, "model-shown-0");
+    click(cx, "harness-account-claude");
+    assert!(cx.debug_bounds("harness-field-Name").is_some());
+    assert!(cx.debug_bounds("harness-models").is_none());
+    click(cx, "harness-back");
+    click(cx, "harness-account-work");
+    click(cx, "model-shown-0");
+    click(cx, "harness-back");
+    click(cx, "harness-account-gateway");
+    click(cx, "model-shown-0");
+    click_draw(cx, "harness-field-CustomModel");
+    cx.simulate_input("extra");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        sent_patches(&host),
+        vec![
+            (
+                "claude".into(),
+                ProfileSettingsPatch::SetHiddenModels(vec!["native".into()])
+            ),
+            (
+                "work".into(),
+                ProfileSettingsPatch::SetHiddenModels(Vec::new())
+            ),
+            (
+                "gateway".into(),
+                ProfileSettingsPatch::SetHiddenModels(vec!["private".into()])
+            ),
+            (
+                "gateway".into(),
+                ProfileSettingsPatch::SetCustomModels(vec!["private".into(), "extra".into()])
+            ),
+        ]
+    );
+}
+
+#[gpui::test]
+fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (settings, mut status) = settings_and_status();
+    status
+        .acp_models
+        .insert("gemini".into(), vec![model("pro")]);
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
+    assert!(cx.debug_bounds("model-shown-0").is_none());
+    host.drain_outgoing();
+    click(cx, "model-fav-0");
+    assert!(matches!(
+        host.commands().as_slice(),
+        [(_, Command::ToggleFavoriteModel {
+            acp_agent_id: Some(agent), model, ..
+        })] if agent == "gemini" && model == "pro"
+    ));
+}
+
+#[gpui::test]
+fn advertised_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (mut settings, mut status) = settings_and_status();
+    status.acp_model_visibility = true;
+    settings.acp_agents.get_mut("gemini").unwrap().hidden_models =
+        vec!["other".into(), "pro".into()];
+    status
+        .acp_models
+        .insert("gemini".into(), vec![model("pro")]);
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
+    assert!(cx.debug_bounds("harness-field-CustomModel").is_none());
+    host.drain_outgoing();
+    click(cx, "model-shown-0");
+    click(cx, "model-fav-0");
+    let commands = host.commands();
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [
+                (_, Command::UpdateAcpAgent {
+                    id,
+                    patch: tcode_core::acp::AcpAgentPatch::SetHiddenModels { hidden_models },
+                }),
+                (_, Command::ToggleFavoriteModel {
+                    provider: ProviderKind::Acp,
+                    profile_id: None,
+                    acp_agent_id: Some(agent),
+                    model,
+                }),
+            ] if id == "gemini" && hidden_models.as_slice() == ["other"] && agent == "gemini" && model == "pro"
+        ),
+        "{commands:?}"
+    );
 }
 
 #[gpui::test]
