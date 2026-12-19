@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::widgets::progress::Progress;
 use crate::widgets::{choice::Choice, choice::ChoiceGroup, tabs::TabBar, tabs::TabItem};
 use gpui_base::slider::{SliderEvent, SliderState};
 
@@ -1956,21 +1957,6 @@ fn render_overflow_pane(
     .into_any_element()
 }
 
-fn meter_bar(height: f32, fraction: f32, fill: Hsla, cx: &App) -> gpui::Div {
-    div()
-        .w_full()
-        .h(px(height))
-        .rounded_full()
-        .bg(cx.theme().muted)
-        .child(
-            div()
-                .h_full()
-                .rounded_full()
-                .bg(fill)
-                .w(gpui::relative(fraction)),
-        )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_context_meter_pane(
     usage: Option<TokenUsage>,
@@ -1986,16 +1972,12 @@ fn render_context_meter_pane(
     let muted = cx.theme().muted_foreground;
     let overloaded = pct.map(context_meter::is_overloaded).unwrap_or(false);
     let glide = |id: &str| ss!("context-pane-{id}");
-    let bar_color: Hsla = crate::motion::step(
-        glide("bar-color"),
-        if overloaded {
-            cx.theme().danger
-        } else {
-            cx.theme().primary
-        },
-        window,
-        cx,
-    );
+    crate::time::redraw_each_minute(glide("minutes"), window, cx);
+    let bar_color = if overloaded {
+        cx.theme().danger
+    } else {
+        cx.theme().primary
+    };
     let mut pane = v_flex()
         .dbg("context-pane")
         .w_full()
@@ -2051,14 +2033,15 @@ fn render_context_meter_pane(
         stat
     ));
 
-    let fraction = crate::motion::step(
-        glide("bar-fraction"),
-        pct.map_or(0., |pct| pct.clamp(0.0, 100.0) / 100.0),
-        window,
-        cx,
-    );
     if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), window, cx) {
-        pane = pane.child(shown.fold(meter_bar(6., fraction, bar_color, cx)));
+        pane = pane.child(
+            shown.fold(
+                Progress::new(glide("context"))
+                    .small()
+                    .color(bar_color)
+                    .value(pct.unwrap_or_default()),
+            ),
+        );
     }
 
     let freshness = match usage.map(|u| u.freshness) {
@@ -2133,20 +2116,6 @@ fn render_context_meter_pane(
         }
         let now = host_now;
         for (index, limit) in account.windows.iter().enumerate() {
-            let limit_id = |part: &str| glide(&format!("limit-{index}-{part}"));
-            let fill = crate::motion::step(
-                limit_id("fill"),
-                crate::usage::bar_color(limit.used_percent, cx),
-                window,
-                cx,
-            );
-            let used = crate::motion::step(
-                limit_id("used"),
-                limit.used_percent.clamp(0.0, 100.0) / 100.0,
-                window,
-                cx,
-            );
-            let window_usage = limit;
             section = section.child(
                 kids!(
                     v_flex().w_full().gap_xxs(cx),
@@ -2159,18 +2128,17 @@ fn render_context_meter_pane(
                             .text_secondary(compact, cx),
                         div()
                             .text_color(muted)
-                            .child(fade_text(crate::usage::window_label(window_usage))),
+                            .child(fade_text(crate::usage::window_label(limit))),
                         div()
                             .mono(cx)
                             .text_color(muted)
-                            .child(crate::usage::percent_label(window_usage.used_percent))
+                            .child(crate::usage::percent_label(limit.used_percent))
                     ),
-                    meter_bar(4., used, fill, cx)
+                    crate::usage::window_bar(glide(&format!("limit-{index}")), limit, now, cx)
                 )
-                .when_some(
-                    crate::usage::resets_label(window_usage.resets_at, now),
-                    |col, label| col.child(crate::typography::secondary(label, compact, cx)),
-                ),
+                .when_some(crate::usage::timing_label(limit, now, cx), |col, label| {
+                    col.child(crate::typography::secondary(label, compact, cx))
+                }),
             );
         }
         pane = pane.child(shown.fold(section));

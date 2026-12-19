@@ -1465,6 +1465,17 @@ usage:
   unavailable: "使用量を取得できません"
   resets_in: "リセットまで %{duration}"
   resets_now: "まもなくリセット"
+  recommended: "%{used} 使用済み、推奨は %{percent} まで"
+  pace:
+    ahead: "ペースより速い"
+    even: "ペースどおり"
+    under: "ペースに余裕あり"
+  spend_by:
+    section: "使用量の目盛り"
+    five_hour: "5 時間の上限を使い切る時期"
+    weekly: "週間の上限を使い切る時期"
+    at_reset: "リセット時"
+    hours_before: "リセットの %{hours} 時間前"
   window:
     five_hour: "5 時間"
     weekly: "週間"

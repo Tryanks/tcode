@@ -218,6 +218,10 @@ impl ClientHost for NativeClientHost {
             prefs["window_size"] = serde_json::json!(preferences.window_size);
             prefs["window_maximized"] = serde_json::json!(preferences.window_maximized);
             prefs["system_notifications"] = serde_json::json!(preferences.system_notifications);
+            prefs["five_hour_usage_spent_before_reset_hours"] =
+                serde_json::json!(preferences.five_hour_usage_spent_before_reset_hours);
+            prefs["weekly_usage_spent_before_reset_hours"] =
+                serde_json::json!(preferences.weekly_usage_spent_before_reset_hours);
             prefs["workspace"] = serde_json::json!(preferences.workspace);
         })
     }
@@ -831,6 +835,8 @@ mod tests {
             window_size: Some((1280, 900)),
             window_maximized: true,
             system_notifications: true,
+            five_hour_usage_spent_before_reset_hours: Some(2),
+            weekly_usage_spent_before_reset_hours: Some(12),
             workspace: Some(tcode_client::host::WorkspacePreference {
                 scope: Some(tcode_client::host::WorkspaceScope::Group {
                     group_id: "home".into(),
@@ -879,6 +885,8 @@ mod tests {
         assert!(host.load_preferences().unwrap().window_maximized);
         assert_eq!(saved["system_notifications"], true);
         assert!(host.load_preferences().unwrap().system_notifications);
+        assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
+        assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
         assert_eq!(saved["sidebar_collapsed"], true);
         assert_eq!(saved["sidebar_layout"], "grouped");
         assert_eq!(

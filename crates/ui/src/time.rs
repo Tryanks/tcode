@@ -29,6 +29,25 @@ pub(crate) fn now_secs(cx: &App) -> u64 {
     now_millis(cx) / 1000
 }
 
+struct Minutes {
+    _tick: gpui::Task<()>,
+}
+
+pub(crate) fn redraw_each_minute(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
+    window.use_keyed_state(id, cx, |_, cx| Minutes {
+        _tick: cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }),
+    });
+}
+
 pub(crate) fn format_countdown(secs: u64) -> String {
     let hours = secs / 3_600;
     let minutes = (secs % 3_600) / 60;

@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gpui::{EventEmitter, Global};
 use tcode_client::host::{ClientHost, ClientPreferences, FileFailure, WorkspacePreference};
 use tcode_core::settings::{Settings, SidebarLayout, ThemeMode};
+use tcode_core::usage::UsageWindowKind;
 
 use crate::store::HostKey;
 
@@ -219,6 +220,40 @@ impl DevicePreferences {
 
     pub(crate) fn set_system_notifications(enabled: bool, cx: &mut App) {
         Self::update(cx, |saved| saved.system_notifications = enabled);
+    }
+
+    pub(crate) fn usage_spent_before_reset_hours(kind: UsageWindowKind, cx: &App) -> u32 {
+        let saved = Self::saved(cx);
+        match kind {
+            UsageWindowKind::FiveHour => saved
+                .and_then(|saved| saved.five_hour_usage_spent_before_reset_hours)
+                .unwrap_or(1),
+            UsageWindowKind::Weekly => saved
+                .and_then(|saved| saved.weekly_usage_spent_before_reset_hours)
+                .unwrap_or(5),
+            UsageWindowKind::Other { .. } => 0,
+        }
+    }
+
+    pub(crate) fn five_hour_usage_overridden(cx: &App) -> bool {
+        Self::saved(cx)
+            .is_some_and(|saved| saved.five_hour_usage_spent_before_reset_hours.is_some())
+    }
+
+    pub(crate) fn weekly_usage_overridden(cx: &App) -> bool {
+        Self::saved(cx).is_some_and(|saved| saved.weekly_usage_spent_before_reset_hours.is_some())
+    }
+
+    pub(crate) fn set_five_hour_usage_spent_before_reset_hours(hours: Option<u32>, cx: &mut App) {
+        Self::update(cx, |saved| {
+            saved.five_hour_usage_spent_before_reset_hours = hours
+        });
+    }
+
+    pub(crate) fn set_weekly_usage_spent_before_reset_hours(hours: Option<u32>, cx: &mut App) {
+        Self::update(cx, |saved| {
+            saved.weekly_usage_spent_before_reset_hours = hours
+        });
     }
 
     pub(crate) fn right_panel_width(cx: &App) -> Option<u32> {
