@@ -104,6 +104,10 @@ impl BuildVersion {
     pub fn has_update_requests(&self) -> bool {
         !self.app_version.is_empty()
     }
+
+    pub fn takes_model_switches(&self) -> bool {
+        self.protocol_version >= 41
+    }
 }
 
 impl UpdateMode {

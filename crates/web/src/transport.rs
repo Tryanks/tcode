@@ -5,8 +5,9 @@ use futures_lite::future::race;
 use tcode_client::{
     ConnectionFailure, ConnectionState,
     heartbeat::{Heartbeat, Tick},
-    host::{DeviceIdentity, Transport},
+    host::{DeviceIdentity, LiveHost, Transport},
     outgoing::{OutgoingReceiver, subscription_key},
+    pairing::PairedHost,
     recovery::Backoff,
 };
 use wasm_bindgen::{JsCast as _, prelude::*};
@@ -136,14 +137,16 @@ impl Drop for Socket {
     }
 }
 
-pub fn connect(token: String, device: DeviceIdentity) -> Transport {
+pub fn connect(host: PairedHost, token: String, device: DeviceIdentity) -> Transport {
     let (to_host, outgoing) = tcode_client::outgoing::channel();
     let (incoming, from_host) = async_channel::unbounded();
     let (state_tx, state) = async_channel::unbounded();
     let originals = std::sync::Arc::new(BrowserOriginal(token.clone()));
+    let current_host = LiveHost::new(host);
+    let live = current_host.clone();
     wasm_bindgen_futures::spawn_local(async move {
         race(
-            connection_loop(token, device, &outgoing, &incoming, &state_tx),
+            connection_loop(token, device, &live, &outgoing, &incoming, &state_tx),
             async {
                 race(incoming.closed(), state_tx.closed()).await;
             },
@@ -158,7 +161,7 @@ pub fn connect(token: String, device: DeviceIdentity) -> Transport {
         to_host,
         from_host,
         state,
-        current_host: None,
+        current_host: Some(current_host),
     }
 }
 
@@ -328,6 +331,7 @@ async fn next(outgoing: &OutgoingReceiver, events: &Receiver<Event>) -> Input {
 async fn connection_loop(
     token: String,
     device: DeviceIdentity,
+    live: &LiveHost,
     outgoing: &OutgoingReceiver,
     incoming: &Sender<String>,
     state: &Sender<ConnectionState>,
@@ -443,6 +447,10 @@ async fn connection_loop(
                         {
                             return;
                         }
+                        live.authenticated(&PairedHost {
+                            version: theirs,
+                            ..live.snapshot()
+                        });
                         let _ = state.try_send(ConnectionState::Syncing { path: None });
                         timer.take();
                         let mut failed = false;

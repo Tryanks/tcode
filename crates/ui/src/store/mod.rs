@@ -16,7 +16,10 @@ use tcode_core::{
     provider_models::{ResolvedModel, picker_models, resolve_models},
     provider_status::ProviderSnapshot,
     session::{ReviewComment, StoredEvent, Timeline},
-    settings::{BrowserSettings, ProjectSort, ProviderSettings, ResolvedProfile, Settings},
+    settings::{
+        BrowserSettings, ProfileSettingsPatch, ProjectSort, ProviderSettings, ResolvedProfile,
+        Settings,
+    },
     ui::{ConversationDestination, RightTab},
 };
 use tcode_protocol::{AcpMarketplaceItem, RuntimeNotification as RuntimeEvent};
@@ -1002,7 +1005,7 @@ impl WorkspaceStore {
             )
             .chain(
                 self.host
-                    .acknowledged_messages()
+                    .acknowledged_commands()
                     .into_iter()
                     .filter_map(|entry| {
                         let text = message(&entry.command)?;
@@ -1056,7 +1059,7 @@ impl WorkspaceStore {
     fn retire_delivery_for(&self, session_id: &str, key: &str) {
         let matches_session = self
             .host
-            .acknowledged_messages()
+            .acknowledged_commands()
             .iter()
             .any(|entry| entry.key == key && entry.command.session_id() == Some(session_id))
             || self

@@ -179,11 +179,14 @@ fn hidden_acp_models_are_skipped_for_new_and_reused_drafts_only() {
     stored_acp(&store, &project, "model-a");
     let (state, _providers) = played_host(cx, &store);
     state.open(cx, "thread");
-    let hide = |hidden_models| Command::UpdateAcpAgent {
+    let hide = |model: &str| Command::UpdateAcpAgent {
         id: AGENT.into(),
-        patch: AcpAgentPatch::SetHiddenModels { hidden_models },
+        patch: AcpAgentPatch::SetModelShown {
+            model: model.into(),
+            shown: false,
+        },
     };
-    state.cmd_ok(cx, hide(vec!["model-a".into()]));
+    state.cmd_ok(cx, hide("model-a"));
     let draft = new_draft(&state, cx, &project);
     let status = cx.seen().status(&draft);
     assert_eq!(status.acp_agent_id.as_deref(), Some(AGENT));
@@ -195,7 +198,7 @@ fn hidden_acp_models_are_skipped_for_new_and_reused_drafts_only() {
         Some("model-b")
     );
 
-    state.cmd_ok(cx, hide(vec!["model-a".into(), "model-b".into()]));
+    state.cmd_ok(cx, hide("model-b"));
     assert_eq!(new_draft(&state, cx, &project), draft);
     assert_ne!(cx.seen().status(&draft).provider, ProviderKind::Acp);
     for provider in ProviderKind::NATIVE {

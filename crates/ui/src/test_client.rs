@@ -391,6 +391,7 @@ pub(crate) fn manual_store(
 
 fn unseeded_store(
     attachment: WorkspaceAttachment,
+    current_host: Option<tcode_client::host::LiveHost>,
     cx: &mut TestAppContext,
 ) -> (
     Entity<WorkspaceStore>,
@@ -407,7 +408,8 @@ fn unseeded_store(
     let pump = cx
         .background_executor
         .spawn(async move { pump_link.pump().await });
-    let store = cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
+    let store =
+        cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, current_host, cx));
     (store, outgoing, incoming, link, pump)
 }
 
@@ -421,7 +423,7 @@ pub(crate) fn scripted_store(
     HostLink,
     Task<()>,
 ) {
-    let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, cx);
+    let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, None, cx);
     seed_full_scope(&store, &incoming, Vec::new(), cx);
     (store, outgoing, incoming, link, pump)
 }
@@ -464,8 +466,31 @@ impl ScriptedHost {
         }
     }
 
+    pub(crate) fn remote_at(protocol: u32, cx: &mut TestAppContext) -> Self {
+        let machine = PairedHost {
+            version: Some(tcode_protocol::BuildVersion::only_protocol(protocol)),
+            ..paired_host("machine", "Machine")
+        };
+        let (store, outgoing, incoming, link, pump) = unseeded_store(
+            WorkspaceAttachment::Remote {
+                host_id: machine.host_id.clone(),
+                host_name: machine.name.clone(),
+            },
+            Some(tcode_client::host::LiveHost::new(machine)),
+            cx,
+        );
+        seed_full_scope(&store, &incoming, Vec::new(), cx);
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: Some(pump),
+        }
+    }
+
     pub(crate) fn unseeded(attachment: WorkspaceAttachment, cx: &mut TestAppContext) -> Self {
-        let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, cx);
+        let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, None, cx);
         Self {
             store,
             outgoing,

@@ -266,7 +266,7 @@ impl HarnessDialog {
             HarnessId::Acp(id) => (None, Some(id.clone())),
         };
         let can_hide = matches!(self.harness, HarnessId::Native(_))
-            || store.read(cx).supports_acp_model_visibility();
+            || store.read(cx).host_takes_model_switches();
         let fav_id = model.id.clone();
         let hide_owner = owner.to_owned();
         let hide_id = model.id.clone();
@@ -296,24 +296,18 @@ impl HarnessDialog {
                 .icon(IconName::Delete)
                 .tooltip(tr!("providers.models.remove"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let settings = this
+                    let mut custom = this
                         .store
                         .read(cx)
-                        .provider_profile_settings(&remove_profile);
-                    let mut custom = settings.custom_models;
+                        .profile_settings_with_edits_under_way(&remove_profile)
+                        .custom_models;
                     custom.retain(|id| *id != remove_id);
-                    let mut hidden = settings.hidden_models;
-                    hidden.retain(|id| *id != remove_id);
                     this.update_profile(
                         remove_profile.clone(),
                         ProfileSettingsPatch::SetCustomModels(custom),
                         cx,
                     );
-                    this.update_profile(
-                        remove_profile.clone(),
-                        ProfileSettingsPatch::SetHiddenModels(hidden),
-                        cx,
-                    );
+                    this.set_model_shown(&remove_profile, &remove_id, true, cx);
                 })),
             Button::new_dbg(ss!("model-fav-{index}"))
                 .ghost_xs()
@@ -352,35 +346,16 @@ impl HarnessDialog {
     }
 
     fn set_model_shown(&self, owner: &str, model: &str, shown: bool, cx: &mut App) {
-        self.store.update(cx, |store, _| {
-            let mut hidden_models = match &self.harness {
-                HarnessId::Native(_) => store.provider_profile_settings(owner).hidden_models,
-                HarnessId::Acp(id) => {
-                    let Some(agent) = store.installed_acp_agent(id) else {
-                        return;
-                    };
-                    agent.hidden_models
-                }
-            };
-            hidden_models.retain(|id| id != model);
-            if !shown {
-                hidden_models.push(model.to_owned());
-            }
-            match &self.harness {
-                HarnessId::Native(_) => {
-                    store.update_profile_settings(
-                        owner.to_owned(),
-                        ProfileSettingsPatch::SetHiddenModels(hidden_models),
-                    );
-                    if store.hiding_models_drops_account_reads() {
-                        store.reload_provider();
-                    }
-                }
-                HarnessId::Acp(id) => store.update_acp_agent(
-                    id.clone(),
-                    tcode_core::acp::AcpAgentPatch::SetHiddenModels { hidden_models },
-                ),
-            }
+        let model = model.to_owned();
+        self.store.update(cx, |store, _| match &self.harness {
+            HarnessId::Native(_) => store.update_profile_settings(
+                owner.to_owned(),
+                ProfileSettingsPatch::SetModelShown { model, shown },
+            ),
+            HarnessId::Acp(id) => store.update_acp_agent(
+                id.clone(),
+                tcode_core::acp::AcpAgentPatch::SetModelShown { model, shown },
+            ),
         });
     }
 }

@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use tcode_core::provider_models::set_model_shown;
+
 use super::*;
 
 pub(crate) struct AcpInstall {
@@ -282,7 +284,9 @@ impl AppState {
                     .filter(|args| !args.is_empty());
             }
             AcpAgentPatch::SetEnv { env } => agent.env = named(env),
-            AcpAgentPatch::SetHiddenModels { hidden_models } => agent.hidden_models = hidden_models,
+            AcpAgentPatch::SetModelShown { model, shown } => {
+                set_model_shown(&mut agent.hidden_models, model, shown)
+            }
         }
         let changed = !same_catalog_source(agent, &before);
         self.persist_settings(cx);

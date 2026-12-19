@@ -154,6 +154,25 @@ impl WorkspaceStore {
             .unwrap_or_default()
     }
 
+    pub(crate) fn profile_settings_with_edits_under_way(
+        &self,
+        profile_id: &str,
+    ) -> ProviderSettings {
+        let mut settings = self.provider_profile_settings(profile_id);
+        for (edited, patch) in self.host.profile_edits_under_way() {
+            if edited != profile_id {
+                continue;
+            }
+            match patch {
+                ProfileSettingsPatch::SetEnv(env) => settings.env = env,
+                ProfileSettingsPatch::SetCustomModels(models) => settings.custom_models = models,
+                ProfileSettingsPatch::SetHiddenModels(models) => settings.hidden_models = models,
+                _ => {}
+            }
+        }
+        settings
+    }
+
     pub fn provider_model_catalog(&self, provider: agent::ProviderKind) -> Vec<agent::ModelSpec> {
         self.providers_replica
             .model_catalogs
@@ -201,12 +220,13 @@ impl WorkspaceStore {
         )
     }
 
-    pub(crate) fn supports_acp_model_visibility(&self) -> bool {
-        self.providers_replica.acp_model_visibility
-    }
-
-    pub(crate) fn hiding_models_drops_account_reads(&self) -> bool {
-        !self.providers_replica.acp_model_visibility
+    pub(crate) fn host_takes_model_switches(&self) -> bool {
+        !self.is_remote()
+            || self
+                .current_host
+                .as_ref()
+                .and_then(|live| live.snapshot().version)
+                .is_some_and(|version| version.takes_model_switches())
     }
 
     pub fn acp_dialog_models(&self, agent_id: &str) -> Vec<ResolvedModel> {

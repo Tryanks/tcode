@@ -8,6 +8,7 @@ use tcode_core::{
     acp::AcpAgentPatch,
     collaboration::Templates,
     git::GitAction,
+    provider_models::set_model_shown,
     session::ReviewComment,
     settings::ProfileSettingsPatch,
     ui::{TerminalSplitDirection, WorkspaceMode},
@@ -873,7 +874,6 @@ impl WorkspaceStore {
         pub fn refresh_host_credentials() => RefreshHostCredentials;
         pub fn set_host_token(host: String, token: Option<String>, email: Option<String>) => SetHostToken { host, token, email };
         pub fn set_profile_secret(profile_id: String, name: String, value: Option<String>) => SetProfileSecret { profile_id, name, value };
-        pub fn update_profile_settings(profile_id: String, patch: ProfileSettingsPatch) => UpdateProfileSettings { profile_id, patch };
         pub fn create_third_party_profile(provider: ProviderKind, name: String, base_url: String, model: Option<String>, api_key: String, inherit_config: bool) => CreateThirdPartyProfile { provider, name, base_url, model, api_key, inherit_config };
         pub fn delete_profile(profile_id: String) => DeleteProfile { profile_id };
         pub fn start_provider_login(profile_id: String) => StartProviderLogin { profile_id };
@@ -892,6 +892,24 @@ impl WorkspaceStore {
     command_intents! {
         pub fn verify_host_token(host: String, token: String, email: Option<String>) => VerifyHostToken { host, token, email };
         pub fn create_account_profile(provider: ProviderKind, name: String, inherit_config: bool) => CreateAccountProfile { provider, name, inherit_config };
+    }
+    pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
+        match patch {
+            ProfileSettingsPatch::SetModelShown { model, shown }
+                if !self.host_takes_model_switches() =>
+            {
+                let mut hidden_models = self
+                    .profile_settings_with_edits_under_way(&profile_id)
+                    .hidden_models;
+                set_model_shown(&mut hidden_models, model, shown);
+                self.dispatch(Command::UpdateProfileSettings {
+                    profile_id,
+                    patch: ProfileSettingsPatch::SetHiddenModels(hidden_models),
+                });
+                self.reload_provider();
+            }
+            patch => self.dispatch(Command::UpdateProfileSettings { profile_id, patch }),
+        }
     }
     pub fn patch_source_control_host(
         &mut self,
@@ -940,18 +958,10 @@ impl WorkspaceStore {
         pub fn cancel_acp_install(id: String) => CancelAcpInstall { id };
         pub fn remove_acp_agent(id: String) => RemoveAcpAgent { id };
         pub fn add_custom_acp_agent(name: String, command: String, args: Vec<String>) => AddCustomAcpAgent { name, command, args };
+        pub fn update_acp_agent(id: String, patch: AcpAgentPatch) => UpdateAcpAgent { id, patch };
         pub fn set_active_acp_agent_for(session_id: String, id: String, model: Option<String>) => SetActiveAcpAgent { session_id, id, model };
         pub fn refresh_models(provider: agent::ProviderKind) => RefreshModels { provider };
         pub fn refresh_acp_catalog(id: String) => RefreshAcpCatalog { id };
-    }
-
-    pub fn update_acp_agent(&mut self, id: String, patch: AcpAgentPatch) {
-        if matches!(patch, AcpAgentPatch::SetHiddenModels { .. })
-            && !self.supports_acp_model_visibility()
-        {
-            return;
-        }
-        self.dispatch(Command::UpdateAcpAgent { id, patch });
     }
 }
 

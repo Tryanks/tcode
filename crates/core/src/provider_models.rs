@@ -179,6 +179,13 @@ pub fn resolve_models(
     rows
 }
 
+pub fn set_model_shown(hidden_models: &mut Vec<String>, model: String, shown: bool) {
+    hidden_models.retain(|hidden| *hidden != model);
+    if !shown {
+        hidden_models.push(model);
+    }
+}
+
 pub fn picker_models(
     catalog: &[ModelSpec],
     settings: &ProviderSettings,

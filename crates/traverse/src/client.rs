@@ -642,6 +642,7 @@ struct Established {
     connection: Connection,
     send: SendStream,
     reader: LineReader,
+    version: tcode_protocol::BuildVersion,
 }
 
 struct StateSender {
@@ -801,6 +802,7 @@ async fn connection_loop(
         let failure = match established {
             Ok(established) => {
                 learn_addresses(&mut host, &established.connection);
+                host.version = Some(established.version.clone());
                 live.authenticated(&host);
                 persist_addresses(&device, &host);
                 tunnels.set(Some(established.connection.clone()));
@@ -943,7 +945,7 @@ async fn establish(
                 if group.is_some() || host.group_id.is_some() {
                     persist_roster(device, &host.host_id, group.as_ref());
                 }
-                Ok((send, reader))
+                Ok((send, reader, theirs))
             }
             HostLine::HelloRejected {
                 reason: HelloRejection::Protocol,
@@ -968,10 +970,11 @@ async fn establish(
         }
     };
     match handshake.await {
-        Ok((send, reader)) => Ok(Established {
+        Ok((send, reader, version)) => Ok(Established {
             connection,
             send,
             reader,
+            version,
         }),
         Err(failure) => {
             connection.close(0_u32.into(), b"hello failed");
@@ -1125,6 +1128,7 @@ async fn relay_connected(
         connection,
         send,
         reader,
+        ..
     } = established;
     let mut send = wire::LineWriter::new(send);
     let mut reader = wire::LineStream::new(reader);

@@ -1,4 +1,5 @@
 use super::*;
+use tcode_core::provider_models::set_model_shown;
 use tcode_core::provider_status::{ProviderLogin, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_protocol::{ProviderUpdateAvailable, ProviderUpdateRun};
 use tcode_services::provider_login::{self, LoginEvent, LoginHandle};
@@ -281,7 +282,6 @@ impl ProviderCatalog {
         plugins: Vec<tcode_protocol::ProviderPluginCatalog>,
     ) -> ProvidersStatus {
         ProvidersStatus {
-            acp_model_visibility: true,
             model_catalogs: self.model_catalogs.clone(),
             models_loading: self
                 .model_refreshes
@@ -649,6 +649,9 @@ impl AppState {
             ProfileSettingsPatch::SetLaunchArgs(args) => target.launch_args = text(args),
             ProfileSettingsPatch::SetCustomModels(models) => target.custom_models = models,
             ProfileSettingsPatch::SetHiddenModels(models) => target.hidden_models = models,
+            ProfileSettingsPatch::SetModelShown { model, shown } => {
+                set_model_shown(&mut target.hidden_models, model, shown)
+            }
         }
         self.update_settings(settings, cx);
     }
