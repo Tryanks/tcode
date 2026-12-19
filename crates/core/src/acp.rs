@@ -14,12 +14,14 @@ crate::serde_types! {
         #[serde(deserialize_with = "env_rows")]
         = env: Vec<EnvVar>,
         = launch_args: Option<String>,
+        ? hidden_models: Vec<String>,
     }
 
     pub enum AcpAgentPatch @eq @tag("kind") {
         SetEnabled { enabled: bool },
         SetLaunchArgs { launch_args: Option<String> },
         SetEnv { env: Vec<EnvVar> },
+        SetHiddenModels { hidden_models: Vec<String> },
     }
 }
 
@@ -66,6 +68,7 @@ mod tests {
                 "env":[["GEMINI_MODEL","gemini-3-pro"],["A","b=c"]]}"#,
         )
         .unwrap();
+        assert!(agent.hidden_models.is_empty());
         assert_eq!(
             agent.env,
             vec![

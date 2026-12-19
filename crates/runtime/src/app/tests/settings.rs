@@ -9,6 +9,7 @@ fn acp_agent(id: &str, name: &str, version: &str, launch: agent::AcpLaunch) -> I
         launch,
         enabled: true,
         env: Vec::new(),
+        hidden_models: Vec::new(),
         launch_args: None,
     }
 }
@@ -203,10 +204,15 @@ fn unreadable_secrets_are_reported_and_never_written_over() {
     );
 }
 
-#[test]
-fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-turn-usage");
+fn usage_read_after_a_turn(
+    cx: &mut TestAppContext,
+    test_store: &TestStore,
+) -> (
+    TestEntity,
+    Providers,
+    Played,
+    smol::channel::Sender<Result<serde_json::Value, String>>,
+) {
     let account = test_store.root().join("account");
     write_files(
         &account,
@@ -219,13 +225,13 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     settings.provider_mut(ProviderKind::ClaudeCode).home_path = Some(account);
     test_store.save_settings(&settings);
     stored_thread(
-        &test_store,
+        test_store,
         "thread",
         ProviderKind::ClaudeCode,
         &test_store.root().join("project"),
         |_| {},
     );
-    let (state, providers) = played_host(cx, &test_store);
+    let (state, providers) = played_host(cx, test_store);
     state.subscribe(cx, Topic::Providers);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
     provider.play([turn_completed("turn", TurnStatus::Completed)]);
@@ -235,11 +241,23 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
         }
     };
     cx.run_until_parked();
+    (state, providers, provider, reply)
+}
+
+fn account_usage() -> serde_json::Value {
+    serde_json::json!({"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":94,"resets_at":"2026-09-04T21:20:00+00:00"}}})
+}
+
+#[test]
+fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-turn-usage");
+    let (_state, providers, _provider, reply) = usage_read_after_a_turn(cx, &test_store);
     assert_eq!(
         cx.seen().providers().usage_checking,
         HashSet::from(["claude".to_string()])
     );
-    reply.try_send(Ok(serde_json::json!({"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":94,"resets_at":"2026-09-04T21:20:00+00:00"}}}))).unwrap();
+    reply.try_send(Ok(account_usage())).unwrap();
     cx.run_until_seen(|v| v.providers().usage_checking.is_empty());
     let usage = &cx.seen().providers().provider_usage;
     assert_eq!(usage.keys().collect::<Vec<_>>(), ["claude"]);
@@ -251,6 +269,22 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
         ),
         (Some("Ultra"), 1, 1)
     );
+}
+
+#[test]
+fn hiding_models_keeps_an_accounts_usage_and_the_read_of_it_under_way() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-hidden-model-usage");
+    let (state, _providers, _provider, reply) = usage_read_after_a_turn(cx, &test_store);
+    let hide = |model: &str| Command::UpdateProfileSettings {
+        profile_id: "claude".into(),
+        patch: ProfileSettingsPatch::SetHiddenModels(vec![model.into()]),
+    };
+    state.cmd_ok(cx, hide("opus"));
+    reply.try_send(Ok(account_usage())).unwrap();
+    cx.run_until_seen(|v| v.providers().usage_checking.is_empty());
+    state.cmd_ok(cx, hide("sonnet"));
+    assert!(cx.seen().providers().provider_usage.contains_key("claude"));
 }
 
 fn inherited_profile(

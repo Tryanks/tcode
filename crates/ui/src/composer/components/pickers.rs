@@ -738,8 +738,7 @@ fn rail_rows(
             None => Vec::new(),
         },
         PickerRail::Acp(id) => {
-            let models = store.picker_models_for_acp(id);
-            if models.is_empty() {
+            if store.acp_models(id).is_empty() {
                 store
                     .installed_acp_agent(id)
                     .into_iter()
@@ -754,7 +753,8 @@ fn rail_rows(
                     })
                     .collect()
             } else {
-                models
+                store
+                    .picker_models_for_acp(id)
                     .into_iter()
                     .map(|m| ModelRow {
                         model: Some(m.id),

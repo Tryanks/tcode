@@ -1101,6 +1101,7 @@ providers:
     key_saved: "已保存 —— 输入新的 Key 即可替换"
     latest_unknown: "无法检查是否有新版本：%{error}"
     mcp: "MCP 工具"
+    default_account_models: "默认账号的模型"
     model_id: "模型标识"
     more_models: "另外 %{count} 个模型"
     name: "名称"

@@ -66,6 +66,43 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
 }
 
 #[test]
+fn v40_acp_snapshots_show_all_models_without_advertising_visibility_edits() {
+    let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
+        "type":"settings_snapshot","content":{"acp_agents":{"demo":{
+            "id":"demo","name":"Demo","launch":{"kind":"custom","command":"demo","args":[],"env":[]},
+            "enabled":true,"env":[],"launch_args":null
+        }}}
+    }}}"#;
+    let providers = r#"{"type":"event","content":{"topic":{"type":"providers"},"event":{
+        "type":"providers_replaced","content":{
+            "model_catalogs":{},"models_loading":{},"provider_versions":{},"update_run":null,
+            "acp_models":{"demo":[{"id":"pro","display_name":"Pro","is_default":true,"options":[]}]},
+            "tcode_update":{"current":"0.6.1","update_available":false,"checking":false,"way":{}},
+            "provider_snapshots":{},"provider_usage":{},"usage_checking":[],"acp_marketplace_items":[],
+            "acp_registry_loaded":false,"acp_installing":[],"providers_checking":false,
+            "secret_names":{},"plugins":[],"harnesses":[]
+        }
+    }}}"#;
+    let HostMessage::Event(EventEnvelope {
+        event: ServerEvent::SettingsSnapshot(settings),
+        ..
+    }) = decode_host_line(settings).unwrap()
+    else {
+        panic!()
+    };
+    assert!(settings.acp_agents["demo"].hidden_models.is_empty());
+    let HostMessage::Event(EventEnvelope {
+        event: ServerEvent::ProvidersReplaced(status),
+        ..
+    }) = decode_host_line(providers).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(status.acp_models["demo"][0].id, "pro");
+    assert!(!status.acp_model_visibility);
+}
+
+#[test]
 fn host_responses_preserve_errors_and_correlation() {
     let error = ProtocolError::new("not_found", "missing session");
     for (message, kind) in [

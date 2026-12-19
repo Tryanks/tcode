@@ -201,12 +201,33 @@ impl WorkspaceStore {
         )
     }
 
-    pub fn picker_models_for_acp(&self, agent_id: &str) -> Vec<ResolvedModel> {
-        picker_models(
+    pub(crate) fn supports_acp_model_visibility(&self) -> bool {
+        self.providers_replica.acp_model_visibility
+    }
+
+    pub(crate) fn hiding_models_drops_account_reads(&self) -> bool {
+        !self.providers_replica.acp_model_visibility
+    }
+
+    pub fn acp_dialog_models(&self, agent_id: &str) -> Vec<ResolvedModel> {
+        let Some(agent) = self.settings_replica.acp_agent(agent_id) else {
+            return Vec::new();
+        };
+        resolve_models(
             self.acp_models(agent_id),
-            &ProviderSettings::default(),
+            &ProviderSettings {
+                hidden_models: agent.hidden_models.clone(),
+                ..Default::default()
+            },
             &self.acp_favorite_ids(agent_id),
         )
+    }
+
+    pub fn picker_models_for_acp(&self, agent_id: &str) -> Vec<ResolvedModel> {
+        self.acp_dialog_models(agent_id)
+            .into_iter()
+            .filter(|model| !model.hidden)
+            .collect()
     }
 
     pub(super) fn favorite_ids(&self, profile_id: &str) -> Vec<String> {

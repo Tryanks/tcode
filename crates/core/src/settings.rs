@@ -1314,6 +1314,7 @@ mod tests {
                         },
                         enabled: true,
                         env: Vec::new(),
+                        hidden_models: Vec::new(),
                         launch_args: None,
                     },
                 );

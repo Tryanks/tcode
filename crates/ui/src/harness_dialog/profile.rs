@@ -136,16 +136,33 @@ impl HarnessDialog {
 
     pub(super) fn render_models(
         &mut self,
-        profile_id: &str,
+        account: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let settings = self.store.read(cx).provider_profile_settings(profile_id);
-        let models = self.store.read(cx).provider_dialog_models(
-            profile_id,
-            &settings.custom_models,
-            &settings.hidden_models,
-        );
+    ) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let (owner, models) = match &self.harness {
+            HarnessId::Native(_) => {
+                let profile = account.unwrap_or_else(|| self.builtin_id());
+                let settings = store.provider_profile_settings(profile);
+                let models = store.provider_dialog_models(
+                    profile,
+                    &settings.custom_models,
+                    &settings.hidden_models,
+                );
+                (profile, models)
+            }
+            HarnessId::Acp(id) => {
+                let models = store.acp_dialog_models(id);
+                if models.is_empty() {
+                    return None;
+                }
+                (id.as_str(), models)
+            }
+        };
+        let configured = account
+            .filter(|_| self.is_endpoint_profile(cx))
+            .map(|_| self.host_value(Field::Model, cx));
         let total = models.len();
         let folded = !self.models_open && total > MODELS_SHOWN + 1;
         let mut rows: Vec<AnyElement> = models
@@ -153,7 +170,8 @@ impl HarnessDialog {
             .enumerate()
             .take(if folded { MODELS_SHOWN } else { total })
             .map(|(index, model)| {
-                self.model_row(profile_id, index, model, &settings.hidden_models, cx)
+                let removable = model.custom && configured.as_ref() != Some(&model.id);
+                self.model_row(owner, index, model, removable, cx)
             })
             .collect();
         if folded {
@@ -173,48 +191,64 @@ impl HarnessDialog {
                     .into_any_element(),
             );
         }
-        let input = self.input(Field::CustomModel, window, cx);
-        rows.push(
-            kids!(crate::material::group_row(cx), div()
+        if matches!(self.harness, HarnessId::Native(_))
+            && (account.is_some() || self.page == Page::Overview)
+        {
+            let input = self.input(Field::CustomModel, window, cx);
+            rows.push(
+                kids!(
+                    crate::material::group_row(cx),
+                    div()
                         .grow_min()
-                        .child(Input::new(&input).placeholder(tr!("providers.harness.model_id"))), Button::new("harness-add-model")
+                        .dbg("harness-field-CustomModel")
+                        .child(Input::new(&input).placeholder(tr!("providers.harness.model_id"))),
+                    Button::new("harness-add-model")
                         .outline_xs()
                         .icon(IconName::Plus)
                         .label(tr!("providers.models.add"))
                         .on_click(
-                            cx.listener(|this, _, window, cx| this.add_custom_model(window, cx)),
-                        ))
+                            cx.listener(|this, _, window, cx| this.add_custom_model(window, cx))
+                        )
+                )
                 .into_any_element(),
-        );
-        let group = v_flex().w_full().dbg("harness-models").child(self.group(
-            Some(tr_s!("providers.models.title")),
-            rows,
-            cx,
-        ));
-        group
-            .children(crate::motion::fold_opt(
-                "slug-error",
-                self.slug_error.clone(),
-                window,
-                cx,
-                |error, _, cx| {
-                    div()
-                        .pt_1()
-                        .pl(px(crate::material::CARD_INSET))
-                        .text_secondary(false, cx)
-                        .text_color(cx.theme().danger_foreground)
-                        .child(error.clone())
-                },
-            ))
-            .into_any_element()
+            );
+        }
+        let caption = if account.is_none() && self.lists_accounts(cx) {
+            ts!("default_account_models")
+        } else {
+            tr_s!("providers.models.title")
+        };
+        let group =
+            v_flex()
+                .w_full()
+                .dbg("harness-models")
+                .child(self.group(Some(caption), rows, cx));
+        Some(
+            group
+                .children(crate::motion::fold_opt(
+                    "slug-error",
+                    self.slug_error.clone(),
+                    window,
+                    cx,
+                    |error, _, cx| {
+                        div()
+                            .pt_1()
+                            .pl(px(crate::material::CARD_INSET))
+                            .text_secondary(false, cx)
+                            .text_color(cx.theme().danger_foreground)
+                            .child(error.clone())
+                    },
+                ))
+                .into_any_element(),
+        )
     }
 
-    pub(super) fn model_row(
+    fn model_row(
         &self,
-        profile_id: &str,
+        owner: &str,
         index: usize,
         model: &ResolvedModel,
-        hidden: &[String],
+        removable: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -227,84 +261,126 @@ impl HarnessDialog {
             .join(" · ");
         let store = self.store.clone();
         let kind = self.kind();
-        let fav_profile = profile_id.to_owned();
+        let (fav_profile, fav_agent) = match &self.harness {
+            HarnessId::Native(_) => (Some(owner.to_owned()), None),
+            HarnessId::Acp(id) => (None, Some(id.clone())),
+        };
+        let can_hide = matches!(self.harness, HarnessId::Native(_))
+            || store.read(cx).supports_acp_model_visibility();
         let fav_id = model.id.clone();
-        let hide_profile = profile_id.to_owned();
+        let hide_owner = owner.to_owned();
         let hide_id = model.id.clone();
-        let hidden = hidden.to_vec();
-        let remove_profile = profile_id.to_owned();
+        let remove_profile = owner.to_owned();
         let remove_id = model.id.clone();
-        kids!(crate::material::group_row(cx), kids!(h_flex()
+        kids!(
+            crate::material::group_row(cx),
+            kids!(
+                h_flex()
                     .grow_min()
                     .gap_1p5()
                     .items_center()
-                    .text_body(false, cx), div()
-                            .clip_min()
-                            .when(model.hidden, |name| name.text_color(muted))
-                            .child(fade_text(model.name.clone())), if !capabilities.is_empty() => div()
-                                .id(("model-info", index))
-                                .flex_none()
-                                .child(Icon::new(IconName::Info).text_color(muted))
-                                .with_text_tooltip(capabilities), if model.custom => crate::material::chip(tr_s!("providers.models.custom"), cx)), if model.custom => Button::new(("model-remove", index))
-                        .ghost_xs()
-                        .icon(IconName::Delete)
-                        .tooltip(tr!("providers.models.remove"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let settings = this
-                                .store
-                                .read(cx)
-                                .provider_profile_settings(&remove_profile);
-                            let mut custom = settings.custom_models;
-                            custom.retain(|id| *id != remove_id);
-                            let mut hidden = settings.hidden_models;
-                            hidden.retain(|id| *id != remove_id);
-                            this.update_profile(
-                                remove_profile.clone(),
-                                ProfileSettingsPatch::SetCustomModels(custom),
-                                cx,
-                            );
-                            this.update_profile(
-                                remove_profile.clone(),
-                                ProfileSettingsPatch::SetHiddenModels(hidden),
-                                cx,
-                            );
-                        })), Button::new(("model-fav", index))
-                    .ghost_xs()
-                    .icon(if model.favorite {
-                        IconName::StarFill
-                    } else {
-                        IconName::Star
-                    })
-                    .tooltip(if model.favorite {
-                        tr!("providers.models.unfavorite")
-                    } else {
-                        tr!("providers.models.favorite")
-                    })
-                    .on_click(move |_, _, cx| {
-                        store.update(cx, |store, cx| {
-                            store.toggle_favorite_model(
-                                kind,
-                                Some(fav_profile.clone()),
-                                None,
-                                fav_id.clone(),
-                                cx,
-                            )
-                        });
-                    }), Switch::new(("model-shown", index))
-                    .checked(!model.hidden)
-                    .tooltip(tr!("providers.harness.show_in_picker"))
-                    .on_click(cx.listener(move |this, shown: &bool, _, cx| {
-                        let mut hidden = hidden.clone();
-                        hidden.retain(|id| *id != hide_id);
-                        if !*shown {
-                            hidden.push(hide_id.clone());
-                        }
-                        this.update_profile(
-                            hide_profile.clone(),
-                            ProfileSettingsPatch::SetHiddenModels(hidden),
+                    .text_body(false, cx),
+                div()
+                    .clip_min()
+                    .when(model.hidden, |name| name.text_color(muted))
+                    .child(fade_text(model.name.clone())),
+                if !capabilities.is_empty() => div()
+                    .id(("model-info", index))
+                    .flex_none()
+                    .child(Icon::new(IconName::Info).text_color(muted))
+                    .with_text_tooltip(capabilities),
+                if model.custom => crate::material::chip(tr_s!("providers.models.custom"), cx)
+            ),
+            if removable => Button::new(("model-remove", index))
+                .ghost_xs()
+                .icon(IconName::Delete)
+                .tooltip(tr!("providers.models.remove"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let settings = this
+                        .store
+                        .read(cx)
+                        .provider_profile_settings(&remove_profile);
+                    let mut custom = settings.custom_models;
+                    custom.retain(|id| *id != remove_id);
+                    let mut hidden = settings.hidden_models;
+                    hidden.retain(|id| *id != remove_id);
+                    this.update_profile(
+                        remove_profile.clone(),
+                        ProfileSettingsPatch::SetCustomModels(custom),
+                        cx,
+                    );
+                    this.update_profile(
+                        remove_profile.clone(),
+                        ProfileSettingsPatch::SetHiddenModels(hidden),
+                        cx,
+                    );
+                })),
+            Button::new_dbg(ss!("model-fav-{index}"))
+                .ghost_xs()
+                .icon(if model.favorite {
+                    IconName::StarFill
+                } else {
+                    IconName::Star
+                })
+                .tooltip(if model.favorite {
+                    tr!("providers.models.unfavorite")
+                } else {
+                    tr!("providers.models.favorite")
+                })
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.toggle_favorite_model(
+                            kind,
+                            fav_profile.clone(),
+                            fav_agent.clone(),
+                            fav_id.clone(),
                             cx,
-                        );
-                    })))
-            .into_any_element()
+                        )
+                    });
+                }),
+            if can_hide => div().flex_none().dbg(format!("model-shown-{index}")).child(
+                Switch::new(("model-shown", index))
+                    .checked(!model.hidden)
+                    .aria_label(format!("{} · {}", model.name, t!("show_in_picker")))
+                    .tooltip(t!("show_in_picker"))
+                    .on_click(cx.listener(move |this, shown: &bool, _, cx| {
+                        this.set_model_shown(&hide_owner, &hide_id, *shown, cx);
+                    }))
+            )
+        )
+        .into_any_element()
+    }
+
+    fn set_model_shown(&self, owner: &str, model: &str, shown: bool, cx: &mut App) {
+        self.store.update(cx, |store, _| {
+            let mut hidden_models = match &self.harness {
+                HarnessId::Native(_) => store.provider_profile_settings(owner).hidden_models,
+                HarnessId::Acp(id) => {
+                    let Some(agent) = store.installed_acp_agent(id) else {
+                        return;
+                    };
+                    agent.hidden_models
+                }
+            };
+            hidden_models.retain(|id| id != model);
+            if !shown {
+                hidden_models.push(model.to_owned());
+            }
+            match &self.harness {
+                HarnessId::Native(_) => {
+                    store.update_profile_settings(
+                        owner.to_owned(),
+                        ProfileSettingsPatch::SetHiddenModels(hidden_models),
+                    );
+                    if store.hiding_models_drops_account_reads() {
+                        store.reload_provider();
+                    }
+                }
+                HarnessId::Acp(id) => store.update_acp_agent(
+                    id.clone(),
+                    tcode_core::acp::AcpAgentPatch::SetHiddenModels { hidden_models },
+                ),
+            }
+        });
     }
 }
