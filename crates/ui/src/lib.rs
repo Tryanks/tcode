@@ -118,6 +118,18 @@ pub fn remember_window(
     device::DevicePreferences::set_window(size, maximized, cx);
 }
 
+pub fn tray_enabled(cx: &gpui::App) -> bool {
+    device::DevicePreferences::tray(cx)
+}
+
+pub fn observe_device_preferences(
+    cx: &mut gpui::App,
+    mut changed: impl FnMut(&mut gpui::App) + 'static,
+) -> gpui::Subscription {
+    let preferences = device::DevicePreferences::entity(cx);
+    cx.observe(&preferences, move |_, cx| changed(cx))
+}
+
 static CLIENT_DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 pub fn set_client_data_dir(dir: std::path::PathBuf) {

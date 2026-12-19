@@ -222,6 +222,7 @@ impl ClientHost for NativeClientHost {
                 serde_json::json!(preferences.five_hour_usage_spent_before_reset_hours);
             prefs["weekly_usage_spent_before_reset_hours"] =
                 serde_json::json!(preferences.weekly_usage_spent_before_reset_hours);
+            prefs["tray"] = serde_json::json!(preferences.tray);
             prefs["workspace"] = serde_json::json!(preferences.workspace);
         })
     }
@@ -837,6 +838,7 @@ mod tests {
             system_notifications: true,
             five_hour_usage_spent_before_reset_hours: Some(2),
             weekly_usage_spent_before_reset_hours: Some(12),
+            tray: true,
             workspace: Some(tcode_client::host::WorkspacePreference {
                 scope: Some(tcode_client::host::WorkspaceScope::Group {
                     group_id: "home".into(),
@@ -887,6 +889,7 @@ mod tests {
         assert!(host.load_preferences().unwrap().system_notifications);
         assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
         assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
+        assert!(host.load_preferences().unwrap().tray);
         assert_eq!(saved["sidebar_collapsed"], true);
         assert_eq!(saved["sidebar_layout"], "grouped");
         assert_eq!(

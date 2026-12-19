@@ -1819,19 +1819,12 @@ impl WorkspaceStore {
     }
 
     pub fn standing(&self, meta: &SessionMeta) -> tcode_core::thread_sort::Standing {
-        use tcode_core::thread_sort::Attention;
         let id = meta.id.as_str();
-        let attention = if self.pending_approval_for(id) || self.pending_user_input_for(id) {
-            Attention::Waiting
-        } else if self.turn_running_for(id) {
-            Attention::Working
-        } else if self.session_unread(id) {
-            Attention::Unread
-        } else {
-            Attention::Idle
-        };
         tcode_core::thread_sort::Standing {
-            attention,
+            attention: tcode_protocol::SessionActivity::attention(
+                self.activity(id),
+                self.session_unread(id),
+            ),
             last_activity_at: self
                 .activity(id)
                 .and_then(|activity| activity.last_activity_at),

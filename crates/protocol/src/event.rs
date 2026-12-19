@@ -359,6 +359,20 @@ impl HarnessDescription {
     }
 }
 
+impl SessionActivity {
+    pub fn attention(activity: Option<&Self>, unread: bool) -> tcode_core::thread_sort::Attention {
+        use tcode_core::thread_sort::Attention;
+        match activity {
+            Some(activity) if activity.waiting_for_approval || activity.waiting_for_input => {
+                Attention::Waiting
+            }
+            Some(activity) if activity.working => Attention::Working,
+            _ if unread => Attention::Unread,
+            _ => Attention::Idle,
+        }
+    }
+}
+
 impl BackgroundActivity {
     pub fn is_idle(&self) -> bool {
         self.tasks == 0 && self.agents == 0

@@ -256,6 +256,14 @@ impl DevicePreferences {
         });
     }
 
+    pub(crate) fn tray(cx: &App) -> bool {
+        Self::saved(cx).is_some_and(|saved| saved.tray)
+    }
+
+    pub(crate) fn set_tray(enabled: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.tray = enabled);
+    }
+
     pub(crate) fn right_panel_width(cx: &App) -> Option<u32> {
         Self::saved(cx)?.right_panel_width
     }
