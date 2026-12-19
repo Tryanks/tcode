@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use agent::AgentEvent;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
+use tcode_core::{acp::AcpAgentPatch, settings::ProfileSettingsPatch};
 
 use super::*;
 
@@ -66,7 +67,66 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
 }
 
 #[test]
-fn v40_acp_snapshots_show_all_models_without_advertising_visibility_edits() {
+fn model_switches_have_a_literal_wire_and_a_v40_clients_whole_list_still_reads() {
+    let edit = |command| ClientMessage {
+        principal: None,
+        key: Some("edit".into()),
+        id: 7,
+        payload: ClientPayload::Command(command),
+    };
+    let profile = |patch| {
+        edit(Command::UpdateProfileSettings {
+            profile_id: "work".into(),
+            patch,
+        })
+    };
+    let wire = |kind: &str, content: serde_json::Value| {
+        json!({
+            "id": 7,
+            "key": "edit",
+            "payload": {"type": "command", "content": {"type": kind, "content": content}},
+        })
+    };
+    for (message, wire) in [
+        (
+            profile(ProfileSettingsPatch::SetHiddenModels(vec!["opus".into()])),
+            wire(
+                "update_profile_settings",
+                json!({"profile_id": "work", "patch": {"kind": "set_hidden_models", "value": ["opus"]}}),
+            ),
+        ),
+        (
+            profile(ProfileSettingsPatch::SetModelShown {
+                model: "opus".into(),
+                shown: false,
+            }),
+            wire(
+                "update_profile_settings",
+                json!({"profile_id": "work", "patch": {"kind": "set_model_shown", "value": {"model": "opus", "shown": false}}}),
+            ),
+        ),
+        (
+            edit(Command::UpdateAcpAgent {
+                id: "demo".into(),
+                patch: AcpAgentPatch::SetModelShown {
+                    model: "pro".into(),
+                    shown: true,
+                },
+            }),
+            wire(
+                "update_acp_agent",
+                json!({"id": "demo", "patch": {"kind": "set_model_shown", "model": "pro", "shown": true}}),
+            ),
+        ),
+    ] {
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
+fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{
             "id":"demo","name":"Demo","launch":{"kind":"custom","command":"demo","args":[],"env":[]},
@@ -99,7 +159,6 @@ fn v40_acp_snapshots_show_all_models_without_advertising_visibility_edits() {
         panic!()
     };
     assert_eq!(status.acp_models["demo"][0].id, "pro");
-    assert!(!status.acp_model_visibility);
 }
 
 #[test]

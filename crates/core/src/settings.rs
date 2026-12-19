@@ -190,6 +190,7 @@ crate::serde_types! {
         SetDefaultPermission(Option<String>),
         SetCustomModels(Vec<String>),
         SetHiddenModels(Vec<String>),
+        SetModelShown { model: String, shown: bool },
     }
 
     pub struct PiProviderSettings @eq @default {

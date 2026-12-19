@@ -209,6 +209,7 @@ impl ClientHost for WebHost {
 
     fn connect(&self, host: &PairedHost) -> Transport {
         crate::transport::connect(
+            host.clone(),
             token_for(&host.host_id).unwrap_or_default(),
             DeviceIdentity {
                 id: device_id(),

@@ -278,7 +278,10 @@ fn hiding_models_keeps_an_accounts_usage_and_the_read_of_it_under_way() {
     let (state, _providers, _provider, reply) = usage_read_after_a_turn(cx, &test_store);
     let hide = |model: &str| Command::UpdateProfileSettings {
         profile_id: "claude".into(),
-        patch: ProfileSettingsPatch::SetHiddenModels(vec![model.into()]),
+        patch: ProfileSettingsPatch::SetModelShown {
+            model: model.into(),
+            shown: false,
+        },
     };
     state.cmd_ok(cx, hide("opus"));
     reply.try_send(Ok(account_usage())).unwrap();
@@ -482,7 +485,18 @@ fn a_settings_edit_writes_the_field_it_names() {
         value: value.into(),
         sensitive: false,
     };
+    let model_shown = |model: &str, shown| ProfileSettingsPatch::SetModelShown {
+        model: model.into(),
+        shown,
+    };
     for (profile, patch) in [
+        (
+            "work",
+            ProfileSettingsPatch::SetHiddenModels(vec!["opus".into(), "haiku".into()]),
+        ),
+        ("work", model_shown("sonnet", false)),
+        ("work", model_shown("sonnet", false)),
+        ("work", model_shown("opus", true)),
         (
             "claude",
             ProfileSettingsPatch::SetBinaryPath(Some("/opt/claude".into())),
@@ -550,6 +564,8 @@ fn a_settings_edit_writes_the_field_it_names() {
             (&claude.shared_env, &work.shared_env),
             (&vec![var("A", "1")], &vec![var("A", "1")])
         );
+        assert_eq!(work.settings.hidden_models, ["haiku", "sonnet"]);
+        assert!(claude.hidden_models.is_empty());
         assert!(
             work.settings.shared_env.is_empty()
                 && work.settings.display_name.as_deref() == Some("Office")

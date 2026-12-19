@@ -435,10 +435,12 @@ impl WorkspaceStore {
                 (Topic::Settings, ServerEvent::SettingsReplaced(settings)) => {
                     self.settings_replica = std::mem::take(settings);
                     self.settings_hydrated = true;
+                    self.host.retire_acknowledged_profile_edits();
                 }
                 (Topic::Settings, ServerEvent::SettingsSnapshot(settings)) => {
                     self.settings_replica = std::mem::take(settings);
                     self.settings_hydrated = true;
+                    self.host.retire_acknowledged_profile_edits();
                     self.baseline_topics.insert(Topic::Settings);
                 }
                 (Topic::Providers, ServerEvent::ProvidersReplaced(status)) => {

@@ -15,6 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use tcode_core::settings::ProfileSettingsPatch;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage,
     ProtocolError, Query, QueryResponse, Subscription, Topic, encode_line,
@@ -314,6 +315,7 @@ impl HostLink {
                                         | Command::ScheduleTurn { .. }
                                         | Command::Steer { .. }
                                         | Command::ConfirmRelayAndSend { .. }
+                                        | Command::UpdateProfileSettings { .. }
                                 )
                             {
                                 delivery.acknowledged.push_back(write.entry);
@@ -431,7 +433,31 @@ impl HostLink {
         self.inner.delivery_changes.1.clone()
     }
 
-    pub fn acknowledged_messages(&self) -> Vec<outbox::Entry> {
+    pub fn profile_edits_under_way(&self) -> Vec<(String, ProfileSettingsPatch)> {
+        let delivery = self.inner.delivery.lock().unwrap();
+        delivery
+            .acknowledged
+            .iter()
+            .chain(delivery.writes.iter().map(|write| &write.entry))
+            .filter_map(|entry| match &entry.command {
+                Command::UpdateProfileSettings { profile_id, patch } => {
+                    Some((profile_id.clone(), patch.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn retire_acknowledged_profile_edits(&self) {
+        self.inner
+            .delivery
+            .lock()
+            .unwrap()
+            .acknowledged
+            .retain(|entry| !matches!(entry.command, Command::UpdateProfileSettings { .. }));
+    }
+
+    pub fn acknowledged_commands(&self) -> Vec<outbox::Entry> {
         self.inner
             .delivery
             .lock()

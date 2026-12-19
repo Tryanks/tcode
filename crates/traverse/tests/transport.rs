@@ -582,7 +582,7 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
 }
 
 #[test]
-fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch() {
+fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch_and_tells_its_new_version() {
     let (host_dir, dev_dir) = (dir("restart-host"), dir("restart-phone"));
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
@@ -637,9 +637,14 @@ fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch() {
     let client = connect_sync(
         &PairedHost {
             addrs: vec![addr],
+            version: Some(tcode_protocol::BuildVersion::only_protocol(40)),
             ..paired
         },
         &phone,
+    );
+    assert_eq!(
+        client.current_host.as_ref().unwrap().snapshot().version,
+        Some(restarted.version())
     );
     client.to_host.close();
     #[cfg(unix)]

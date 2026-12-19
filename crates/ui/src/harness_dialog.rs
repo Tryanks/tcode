@@ -543,7 +543,10 @@ impl HarnessDialog {
                     _ => endpoint.model_env,
                 };
                 let Some(name) = name else { return };
-                let settings = self.store.read(cx).provider_profile_settings(&profile);
+                let settings = self
+                    .store
+                    .read(cx)
+                    .profile_settings_with_edits_under_way(&profile);
                 let previous = env_value(&settings.env, &name);
                 let mut env = settings.env.clone();
                 set_env_value(&mut env, &name, text.clone());
@@ -565,7 +568,10 @@ impl HarnessDialog {
                 ) else {
                     return;
                 };
-                let settings = self.store.read(cx).provider_profile_settings(&profile);
+                let settings = self
+                    .store
+                    .read(cx)
+                    .profile_settings_with_edits_under_way(&profile);
                 if !settings
                     .env
                     .iter()
@@ -727,7 +733,7 @@ impl HarnessDialog {
             store.update(cx, |store, _| {
                 let mut saved: Vec<EnvVar> = if keeps_endpoint {
                     store
-                        .provider_profile_settings(&id)
+                        .profile_settings_with_edits_under_way(&id)
                         .env
                         .into_iter()
                         .filter(|var| endpoint_names.contains(&var.name))
@@ -770,7 +776,7 @@ impl HarnessDialog {
         let profile = self.shown_profile();
         let store = self.store.read(cx);
         let catalog = store.profile_catalog(&profile);
-        let settings = store.provider_profile_settings(&profile);
+        let settings = store.profile_settings_with_edits_under_way(&profile);
         match validate_slug(&raw, &catalog, &settings) {
             Ok(slug) => {
                 self.slug_error = None;

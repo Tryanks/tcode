@@ -883,14 +883,17 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
     );
     let store = env.live.store.clone();
     store.update(cx, |store, _| {
-        store.update_acp_agent(
-            "custom:alpha".into(),
-            tcode_core::acp::AcpAgentPatch::SetHiddenModels {
-                hidden_models: vec!["first-model".into(), "shared-model".into()],
-            },
-        )
+        for model in ["first-model", "shared-model"] {
+            store.update_acp_agent(
+                "custom:alpha".into(),
+                tcode_core::acp::AcpAgentPatch::SetModelShown {
+                    model: model.into(),
+                    shown: false,
+                },
+            )
+        }
     });
-    env.live.wait_until(cx, "the ACP visibility edit", |cx| {
+    env.live.wait_until(cx, "both ACP visibility edits", |cx| {
         store.read_with(cx, |store, _| {
             store.settings_ref().acp_agents["custom:alpha"]
                 .hidden_models

@@ -21,7 +21,7 @@ crate::serde_types! {
         SetEnabled { enabled: bool },
         SetLaunchArgs { launch_args: Option<String> },
         SetEnv { env: Vec<EnvVar> },
-        SetHiddenModels { hidden_models: Vec<String> },
+        SetModelShown { model: String, shown: bool },
     }
 }
 

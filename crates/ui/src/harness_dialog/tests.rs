@@ -14,7 +14,16 @@ fn host_with(
     sessions: Vec<tcode_core::project::SessionMeta>,
     cx: &mut TestAppContext,
 ) -> ScriptedHost {
-    let host = ScriptedHost::local(cx);
+    seeded(ScriptedHost::local(cx), settings, providers, sessions, cx)
+}
+
+fn seeded(
+    host: ScriptedHost,
+    settings: Settings,
+    providers: ProvidersStatus,
+    sessions: Vec<tcode_core::project::SessionMeta>,
+    cx: &mut TestAppContext,
+) -> ScriptedHost {
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.push(
         Topic::Providers,
@@ -47,6 +56,17 @@ fn open<'a>(
     resize(cx, 900., 2400.);
     draw(cx);
     (dialog, cx)
+}
+
+fn retype(cx: &mut VisualTestContext, field: &'static str, text: &str) {
+    let bounds = cx.debug_bounds(field).expect(field);
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_input(text);
 }
 
 fn ready(email: Option<&str>, label: Option<&str>) -> ProviderSnapshot {
@@ -202,6 +222,35 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
     }
 }
 
+fn env_var(name: &str, value: &str) -> EnvVar {
+    EnvVar {
+        name: name.into(),
+        value: value.into(),
+        sensitive: false,
+    }
+}
+
+fn gateway(base_url: &str, model: &str) -> ProviderProfile {
+    ProviderProfile {
+        kind: ProviderKind::ClaudeCode,
+        settings: ProviderSettings {
+            env: vec![
+                env_var("ANTHROPIC_BASE_URL", base_url),
+                env_var("ANTHROPIC_MODEL", model),
+            ],
+            custom_models: vec![model.into()],
+            ..Default::default()
+        },
+    }
+}
+
+fn model_shown(model: &str, shown: bool) -> ProfileSettingsPatch {
+    ProfileSettingsPatch::SetModelShown {
+        model: model.into(),
+        shown,
+    }
+}
+
 fn model(id: &str) -> agent::ModelSpec {
     agent::ModelSpec {
         id: id.into(),
@@ -223,28 +272,9 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
         .unwrap()
         .settings
         .hidden_models = vec!["native".into()];
-    settings.profiles.insert(
-        "gateway".into(),
-        ProviderProfile {
-            kind,
-            settings: ProviderSettings {
-                env: vec![
-                    EnvVar {
-                        name: "ANTHROPIC_BASE_URL".into(),
-                        value: "https://gateway.test".into(),
-                        sensitive: false,
-                    },
-                    EnvVar {
-                        name: "ANTHROPIC_MODEL".into(),
-                        value: "private".into(),
-                        sensitive: false,
-                    },
-                ],
-                custom_models: vec!["private".into()],
-                ..Default::default()
-            },
-        },
-    );
+    settings
+        .profiles
+        .insert("gateway".into(), gateway("https://gateway.test", "private"));
     let host = host_with(settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Native(kind), cx);
     click(cx, "model-shown-0");
@@ -264,18 +294,9 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
     assert_eq!(
         sent_patches(&host),
         vec![
-            (
-                "claude".into(),
-                ProfileSettingsPatch::SetHiddenModels(vec!["native".into()])
-            ),
-            (
-                "work".into(),
-                ProfileSettingsPatch::SetHiddenModels(Vec::new())
-            ),
-            (
-                "gateway".into(),
-                ProfileSettingsPatch::SetHiddenModels(vec!["private".into()])
-            ),
+            ("claude".into(), model_shown("native", false)),
+            ("work".into(), model_shown("native", true)),
+            ("gateway".into(), model_shown("private", false)),
             (
                 "gateway".into(),
                 ProfileSettingsPatch::SetCustomModels(vec!["private".into(), "extra".into()])
@@ -285,38 +306,111 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
 }
 
 #[gpui::test]
-fn only_a_host_that_drops_account_reads_is_asked_to_read_them_again(cx: &mut TestAppContext) {
+fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (settings, mut status) = settings_and_status();
     let kind = ProviderKind::ClaudeCode;
-    status.model_catalogs.insert(kind, vec![model("native")]);
-    let host = host_with(settings, status.clone(), Vec::new(), cx);
-    let (_, cx) = open(&host, HarnessId::Native(kind), cx);
-    for drops_reads in [true, false] {
-        status.acp_model_visibility = !drops_reads;
-        host.push(
-            Topic::Providers,
-            ServerEvent::ProvidersReplaced(Box::new(status.clone())),
-        );
-        draw_settled(cx);
+    let edit = |patch| Command::UpdateProfileSettings {
+        profile_id: "claude".into(),
+        patch,
+    };
+    let hidden = |models: &[&str]| {
+        edit(ProfileSettingsPatch::SetHiddenModels(
+            models.iter().map(|model| (*model).to_owned()).collect(),
+        ))
+    };
+    for (protocol, expected) in [
+        (
+            40,
+            vec![
+                hidden(&["one"]),
+                Command::ReloadProvider,
+                hidden(&["one", "two"]),
+                Command::ReloadProvider,
+                hidden(&["one", "two", "three"]),
+                Command::ReloadProvider,
+                hidden(&["two"]),
+                Command::ReloadProvider,
+            ],
+        ),
+        (
+            41,
+            vec![
+                edit(model_shown("one", false)),
+                edit(model_shown("two", false)),
+                edit(model_shown("three", false)),
+                edit(model_shown("two", false)),
+            ],
+        ),
+    ] {
+        let (settings, mut status) = settings_and_status();
+        status
+            .model_catalogs
+            .insert(kind, vec![model("one"), model("two"), model("three")]);
+        let host = ScriptedHost::remote_at(protocol, cx);
+        let host = seeded(host, settings.clone(), status, Vec::new(), cx);
+        let (_, cx) = open(&host, HarnessId::Native(kind), cx);
         host.drain_outgoing();
-        click(cx, "model-shown-0");
-        let commands = host.commands();
-        assert!(matches!(
-            commands[0].1,
-            Command::UpdateProfileSettings {
-                patch: ProfileSettingsPatch::SetHiddenModels(_),
-                ..
+        let mut sent = Vec::new();
+        let answer = |cx: &mut VisualTestContext, sent: &mut Vec<Command>| {
+            for (id, command) in host.commands() {
+                host.ack(id, Ok(tcode_protocol::CommandResponse::Unit));
+                sent.push(command);
             }
-        ));
-        assert_eq!(
-            commands[1..]
-                .iter()
-                .any(|(_, command)| matches!(command, Command::ReloadProvider)),
-            drops_reads,
-            "{commands:?}"
-        );
+            draw(cx);
+        };
+        click(cx, "model-shown-0");
+        click(cx, "model-shown-1");
+        answer(cx, &mut sent);
+        click(cx, "model-shown-2");
+        answer(cx, &mut sent);
+        let shown_again_elsewhere = ServerEvent::SettingsReplaced(settings);
+        host.push(Topic::Settings, shown_again_elsewhere);
+        draw(cx);
+        click(cx, "model-shown-1");
+        answer(cx, &mut sent);
+        assert_eq!(sent, expected, "protocol {protocol}");
     }
+}
+
+#[gpui::test]
+fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (mut settings, status) = settings_and_status();
+    settings
+        .profiles
+        .insert("gateway".into(), gateway("https://old.test", "private"));
+    let host = host_with(settings, status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
+    click(cx, "harness-account-gateway");
+    sent_patches(&host);
+    for (field, text) in [
+        ("harness-field-BaseUrl", "https://new.test"),
+        ("harness-field-Model", "fast"),
+        ("harness-field-CustomModel", "extra"),
+        ("harness-field-CustomModel", "more"),
+    ] {
+        retype(cx, field, text);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+    }
+    let custom = |models: &[&str]| {
+        ProfileSettingsPatch::SetCustomModels(
+            models.iter().map(|model| (*model).to_owned()).collect(),
+        )
+    };
+    assert_eq!(
+        sent_patches(&host)
+            .into_iter()
+            .map(|(_, patch)| patch)
+            .collect::<Vec<_>>(),
+        [
+            ProfileSettingsPatch::SetEnv(gateway("https://new.test", "private").settings.env),
+            ProfileSettingsPatch::SetEnv(gateway("https://new.test", "fast").settings.env),
+            custom(&["fast"]),
+            custom(&["fast", "extra"]),
+            custom(&["fast", "extra", "more"]),
+        ]
+    );
 }
 
 #[gpui::test]
@@ -326,7 +420,8 @@ fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAp
     status
         .acp_models
         .insert("gemini".into(), vec![model("pro")]);
-    let host = host_with(settings, status, Vec::new(), cx);
+    let host = ScriptedHost::remote_at(40, cx);
+    let host = seeded(host, settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
     assert!(cx.debug_bounds("model-shown-0").is_none());
     host.drain_outgoing();
@@ -340,16 +435,16 @@ fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn advertised_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppContext) {
+fn an_acp_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
-    status.acp_model_visibility = true;
     settings.acp_agents.get_mut("gemini").unwrap().hidden_models =
         vec!["other".into(), "pro".into()];
     status
         .acp_models
         .insert("gemini".into(), vec![model("pro")]);
-    let host = host_with(settings, status, Vec::new(), cx);
+    let host = ScriptedHost::remote_at(41, cx);
+    let host = seeded(host, settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
     assert!(cx.debug_bounds("harness-field-CustomModel").is_none());
     host.drain_outgoing();
@@ -362,7 +457,7 @@ fn advertised_model_switch_and_favorite_target_the_installed_agent(cx: &mut Test
             [
                 (_, Command::UpdateAcpAgent {
                     id,
-                    patch: tcode_core::acp::AcpAgentPatch::SetHiddenModels { hidden_models },
+                    patch: tcode_core::acp::AcpAgentPatch::SetModelShown { model: switched, shown: true },
                 }),
                 (_, Command::ToggleFavoriteModel {
                     provider: ProviderKind::Acp,
@@ -370,7 +465,7 @@ fn advertised_model_switch_and_favorite_target_the_installed_agent(cx: &mut Test
                     acp_agent_id: Some(agent),
                     model,
                 }),
-            ] if id == "gemini" && hidden_models.as_slice() == ["other"] && agent == "gemini" && model == "pro"
+            ] if id == "gemini" && switched == "pro" && agent == "gemini" && model == "pro"
         ),
         "{commands:?}"
     );
@@ -539,14 +634,7 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
     draw(cx);
 
     click_draw(cx, "harness-account-work");
-    let name = cx.debug_bounds("harness-field-Name").unwrap();
-    cx.simulate_click(name.center(), Modifiers::default());
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-a"
-    } else {
-        "ctrl-a"
-    });
-    cx.simulate_input("Office");
+    retype(cx, "harness-field-Name", "Office");
     click_draw(cx, "harness-back");
 
     assert_eq!(
