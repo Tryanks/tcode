@@ -523,10 +523,8 @@ pub async fn read_usage(
         cmd.env(key, value);
     }
 
-    let mut child = crate::process::ProcessTree::new(
-        cmd.spawn()
-            .map_err(|err| AgentError::Spawn(format!("spawning `{binary_display}`: {err}")))?,
-    );
+    let mut child = crate::process::ProcessTree::spawn(|| cmd.spawn())
+        .map_err(|err| AgentError::Spawn(format!("spawning `{binary_display}`: {err}")))?;
     let mut stdin = child
         .stdin
         .take()

@@ -2383,19 +2383,11 @@ impl AppState {
             move |state, mut timeline, cx| {
                 let generation_matches = state.timeline_load_generations.get(&session_id).copied()
                     == Some(load.generation);
-                let target_matches = match load.target {
-                    TimelineLoadTarget::Active { .. } => {
-                        state.residents.live.contains_key(&session_id)
-                    }
-                    TimelineLoadTarget::Background => {
-                        state.residents.parked.contains_key(&session_id)
-                    }
-                };
                 if !generation_matches {
                     return;
                 }
                 state.timeline_loads.remove(&session_id);
-                if !target_matches {
+                if state.resident(&session_id).is_none() {
                     return;
                 }
                 if let Some(log) = state.event_records.get(&session_id) {

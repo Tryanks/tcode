@@ -126,17 +126,23 @@ type TreeHandle = ();
 #[cfg(windows)]
 unsafe impl Send for TreeHandle {}
 
+static SPAWNING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 fn live_trees() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, TreeHandle>> {
     LIVE_TREES.lock_recover()
 }
 
 impl<C: Leader> ProcessTree<C> {
-    pub(crate) fn new(leader: C) -> Self {
+    pub(crate) fn spawn(start: impl FnOnce() -> std::io::Result<C>) -> std::io::Result<Self> {
+        let _unlisted = SPAWNING
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let leader = start()?;
         let entry = NEXT_TREE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = tree_handle(leader.id()) {
             live_trees().insert(entry, handle);
         }
-        Self { leader, entry }
+        Ok(Self { leader, entry })
     }
 
     pub(crate) fn kill(&mut self) -> std::io::Result<()> {
@@ -213,6 +219,9 @@ impl SessionProcesses {
 }
 
 pub fn stop_every_tree() {
+    let _every_spawn_listed = SPAWNING
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for handle in live_trees().values() {
         stop_tree(handle);
     }
@@ -492,7 +501,7 @@ pub(crate) async fn held_output(
         }
         Ok(bytes)
     }
-    let mut child = processes.hold(ProcessTree::new(command.spawn()?));
+    let mut child = processes.hold(ProcessTree::spawn(|| command.spawn())?);
     let (stdout, stderr) =
         smol::future::try_zip(read_all(child.stdout.take()), read_all(child.stderr.take())).await?;
     let status = child.status().await?;
@@ -702,9 +711,9 @@ macro_rules! define_spawn_piped {
                 cmd.env(key, value);
             }
             refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-            let tree = ProcessTree::new(cmd.spawn().map_err(|err| {
+            let tree = ProcessTree::spawn(|| cmd.spawn()).map_err(|err| {
                 AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
-            })?);
+            })?;
             let mut child = match processes {
                 Some(processes) => processes.hold(tree),
                 None => tree,
@@ -844,13 +853,13 @@ mod tests {
             _ => {}
         }
 
-        let mut harness = ProcessTree::new(
+        let mut harness = ProcessTree::spawn(|| {
             this_test(harness_command(exe), "harness")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .spawn()
-                .unwrap(),
-        );
+        })
+        .unwrap();
         let _stdin = harness.stdin.take();
         let mut output = BufReader::new(harness.stdout.take().unwrap()).lines();
         let work = output
@@ -887,7 +896,7 @@ mod tests {
                 ])
                 .env(ROLE, "1")
                 .stdin(std::process::Stdio::piped());
-            ProcessTree::new(child.spawn().unwrap())
+            ProcessTree::spawn(|| child.spawn()).unwrap()
         };
         let processes = SessionProcesses::default();
         let mut running = processes.hold(harness());

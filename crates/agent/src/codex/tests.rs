@@ -100,12 +100,14 @@ impl TestActor {
 }
 
 fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
-    let mut child = crate::process::test_echo_command()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = ProcessTree::spawn(|| {
+        crate::process::test_echo_command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    })
+    .unwrap();
     let stdin = BufWriter::new(child.stdin.take().unwrap());
     let stdout = child.stdout.take().unwrap();
     let (line_tx, line_rx) = smol::channel::unbounded();
@@ -125,7 +127,7 @@ fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
     (
         TestActor(Actor {
             clock: crate::Clock::default(),
-            child: ProcessTree::new(child),
+            child,
             stderr_tail: StderrTail::default(),
             stdin,
             lines: line_rx,
