@@ -975,7 +975,15 @@ pub struct LaunchEnv {
 
 impl LaunchEnv {
     pub fn pairs(&self, provider: ProviderKind) -> Vec<(String, String)> {
-        let mut pairs = self.env.clone();
+        let mut pairs = Vec::new();
+        // upstream: #1273
+        if cfg!(windows) && provider == ProviderKind::Antigravity {
+            pairs.push((
+                "AGY_CLI_DISABLE_AUTO_UPDATE".to_string(),
+                "true".to_string(),
+            ));
+        }
+        pairs.extend(self.env.iter().cloned());
         if let Some(home) = &self.home {
             let value = home.to_string_lossy().into_owned();
             if let Some(key) = provider.harness().config_dir_env {
@@ -2590,11 +2598,21 @@ mod launch_env_tests {
                 env: configured.clone(),
                 home: None,
             };
-            assert_eq!(env.pairs(provider), configured, "{provider:?}");
-            env.home = Some(PathBuf::from("/home/user/profile"));
-            let expected: Vec<_> = configured
+            let overridable: &[(&str, &str)] = match provider {
+                ProviderKind::Antigravity if cfg!(windows) => {
+                    &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]
+                }
+                _ => &[],
+            };
+            let without_home: Vec<_> = overridable
                 .iter()
-                .cloned()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .chain(configured)
+                .collect();
+            assert_eq!(env.pairs(provider), without_home, "{provider:?}");
+            env.home = Some(PathBuf::from("/home/user/profile"));
+            let expected: Vec<_> = without_home
+                .into_iter()
                 .chain(
                     variables
                         .iter()

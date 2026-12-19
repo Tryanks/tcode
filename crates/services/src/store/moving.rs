@@ -487,7 +487,8 @@ fn sample(st: &Storage, connection: &Connection) -> io::Result<Vec<Vec<u8>>> {
     let mut decoder = codec.decoder();
     st.query_vec(
         connection,
-        "SELECT line FROM events ORDER BY random() LIMIT ?1",
+        "SELECT line FROM events WHERE key IN \
+         (SELECT key FROM events ORDER BY random() LIMIT ?1)",
         [SAMPLES as i64],
         |row| decoder.bare(&blob(row, 0)?),
     )

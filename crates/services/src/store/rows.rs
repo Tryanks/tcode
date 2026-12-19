@@ -12,6 +12,7 @@ use super::db::{Db, blob, integer, text};
 use super::source::Source;
 
 const POSITIONS: u64 = 1 << 32;
+const COPY_ROWS: u64 = 1024;
 
 pub(super) struct Storage {
     db: Db,
@@ -522,12 +523,17 @@ pub(super) fn copy(
 ) -> io::Result<()> {
     let (lo, hi) = src.keys(0..end.unwrap_or(POSITIONS));
     let shift = dst.base() - src.base();
-    st.execute(
-        connection,
-        "INSERT INTO events (key, line) SELECT key + ?3, line FROM events \
-         WHERE key >= ?1 AND key < ?2",
-        (lo, hi, shift),
-    )?;
+    let stored = self::end(st, connection, src)?;
+    let copied = end.map_or(stored, |end| end.min(stored));
+    for start in (0..copied).step_by(COPY_ROWS as usize) {
+        let (lo, hi) = src.keys(start..copied.min(start + COPY_ROWS));
+        st.execute(
+            connection,
+            "INSERT INTO events (key, line) SELECT key + ?3, line FROM events \
+             WHERE key >= ?1 AND key < ?2",
+            (lo, hi, shift),
+        )?;
+    }
     st.execute(
         connection,
         "INSERT INTO event_refs (key, hashes) SELECT key + ?3, hashes FROM event_refs \

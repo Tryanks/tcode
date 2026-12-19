@@ -65,6 +65,16 @@ pub(super) struct Db {
     readers: Mutex<Vec<Connection>>,
 }
 
+fn connect(path: &Path, database: &Database) -> io::Result<Connection> {
+    const TEMP_TABLES_IN_MEMORY: &str = "PRAGMA temp_store = MEMORY";
+    let connection = database
+        .connect()
+        .map_err(|error| sql_error(path, "connect", error))?;
+    block_on(connection.execute_batch(TEMP_TABLES_IN_MEMORY))
+        .map_err(|error| sql_error(path, TEMP_TABLES_IN_MEMORY, error))?;
+    Ok(connection)
+}
+
 impl Db {
     pub(super) fn open(path: &Path, schema: Option<&str>) -> io::Result<Self> {
         if schema.is_none() && !path.is_file() {
@@ -81,9 +91,7 @@ impl Db {
         })?;
         let database = block_on(Builder::new_local(location).build())
             .map_err(|error| open_error(path, error))?;
-        let writer = database
-            .connect()
-            .map_err(|error| sql_error(path, "connect", error))?;
+        let writer = connect(path, &database)?;
         let db = Self {
             path: path.to_path_buf(),
             cancelled: AtomicBool::new(false),
@@ -100,9 +108,7 @@ impl Db {
     }
 
     pub(super) fn connect_reader(&self) -> io::Result<Connection> {
-        self.database
-            .connect()
-            .map_err(|error| sql_error(&self.path, "connect reader", error))
+        connect(&self.path, &self.database)
     }
 
     pub(super) fn pin_reader(&self, connection: Connection) -> Arc<Mutex<Option<Connection>>> {
@@ -187,10 +193,7 @@ impl Db {
             .and_then(|mut readers| readers.pop());
         let connection = match pooled {
             Some(connection) => connection,
-            None => self
-                .database
-                .connect()
-                .map_err(|error| sql_error(&self.path, "connect", error))?,
+            None => self.connect_reader()?,
         };
         let result = body(self, &connection);
         if result.is_ok()
