@@ -202,6 +202,12 @@ impl SessionsSidebar {
         });
     }
 
+    pub(super) fn is_renaming(&self, thread: &ThreadKey) -> bool {
+        self.renaming
+            .as_ref()
+            .is_some_and(|rename| rename.thread == *thread)
+    }
+
     pub(super) fn commit_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(state) = self.renaming.take() {
             let value = state.input.read(cx).value().to_string();

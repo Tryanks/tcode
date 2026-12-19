@@ -149,6 +149,9 @@ impl SessionsSidebar {
                 .cursor_pointer()
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if this.is_renaming(&thread) {
+                            return;
+                        }
                         if event.modifiers().alt && !this.compact(cx) {
                             window.dispatch_action(
                                 Box::new(crate::panes::OpenInNewPane(thread.clone())),
