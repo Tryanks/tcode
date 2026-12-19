@@ -367,10 +367,15 @@ impl HarnessDialog {
                 hidden_models.push(model.to_owned());
             }
             match &self.harness {
-                HarnessId::Native(_) => store.update_profile_settings(
-                    owner.to_owned(),
-                    ProfileSettingsPatch::SetHiddenModels(hidden_models),
-                ),
+                HarnessId::Native(_) => {
+                    store.update_profile_settings(
+                        owner.to_owned(),
+                        ProfileSettingsPatch::SetHiddenModels(hidden_models),
+                    );
+                    if store.hiding_models_drops_account_reads() {
+                        store.reload_provider();
+                    }
+                }
                 HarnessId::Acp(id) => store.update_acp_agent(
                     id.clone(),
                     tcode_core::acp::AcpAgentPatch::SetHiddenModels { hidden_models },

@@ -3,7 +3,7 @@ use tcode_core::control::WatchEvent;
 
 enum DraftModel {
     Native(ProviderKind, String, Option<String>),
-    Acp(String, String),
+    Acp(String, Option<String>),
 }
 
 pub(super) fn preferred_visible_model<'a>(
@@ -1075,9 +1075,13 @@ impl AppState {
             || self.settings.project_settlement_overrides != settings.project_settlement_overrides
             || self.settings.settlement_automation != settings.settlement_automation;
         self.enqueue_settings(&settings, cx);
+        let reads_differ = |id: &str| {
+            providers::probed_profile(&self.settings, id)
+                != providers::probed_profile(&settings, id)
+        };
         if ProviderKind::NATIVE
-            .iter()
-            .any(|&provider| self.settings.provider(provider) != settings.provider(provider))
+            .into_iter()
+            .any(|provider| reads_differ(Settings::builtin_profile_id(provider)))
         {
             self.providers.invalidate_versions();
         }
@@ -1088,7 +1092,7 @@ impl AppState {
             .keys()
             .chain(self.providers.usage_checking.iter())
             .chain(self.providers.provider_snapshots.keys())
-            .filter(|id| self.settings.resolved_profile(id) != settings.resolved_profile(id))
+            .filter(|id| reads_differ(id))
             .cloned()
             .collect();
         for id in changed {
@@ -2243,8 +2247,22 @@ impl AppState {
             DraftModel::Native(kind, profile, model) => {
                 self.set_active_model(id, kind, model, Some(profile), cx)
             }
-            DraftModel::Acp(agent, model) => self.set_active_acp_agent(id, &agent, Some(model), cx),
+            DraftModel::Acp(agent, model) => self.set_active_acp_agent(id, &agent, model, cx),
         }
+    }
+
+    fn acp_draft_choice(&self, agent: &InstalledAgent) -> Option<DraftModel> {
+        let models = self
+            .providers
+            .acp_catalogs
+            .get(&agent.id)
+            .map_or(&[][..], |catalog| catalog.models.as_slice());
+        let visible = preferred_visible_model(models, &agent.hidden_models);
+        let offered = self.settings.provider(ProviderKind::Acp).enabled
+            && agent.enabled
+            && agent.offered_for_new_sessions()
+            && (models.is_empty() || visible.is_some());
+        offered.then(|| DraftModel::Acp(agent.id.clone(), visible.map(str::to_owned)))
     }
 
     fn draft_model_selection(
@@ -2260,28 +2278,21 @@ impl AppState {
             .resolved_profile(profile_id)
             .filter(|profile| profile.settings.enabled);
         if meta.provider == ProviderKind::Acp {
-            if profile.is_some()
-                && let Some(agent) = meta
-                    .acp_agent_id
-                    .as_deref()
-                    .and_then(|id| self.settings.acp_agent(id))
-                    .filter(|agent| agent.enabled && agent.offered_for_new_sessions())
+            if let Some(agent) = meta
+                .acp_agent_id
+                .as_deref()
+                .and_then(|id| self.settings.acp_agent(id))
+                && let Some(choice) = self.acp_draft_choice(agent)
             {
-                let models = self
-                    .providers
-                    .acp_catalogs
-                    .get(&agent.id)
-                    .map_or(&[][..], |catalog| catalog.models.as_slice());
-                let visible = preferred_visible_model(models, &agent.hidden_models);
                 let hidden = meta
                     .model
                     .as_ref()
                     .is_some_and(|id| agent.hidden_models.contains(id));
-                if !hidden && (models.is_empty() || visible.is_some()) {
+                if !hidden {
                     return Ok(None);
                 }
-                if let Some(model) = visible {
-                    return Ok(Some(DraftModel::Acp(agent.id.clone(), model.to_owned())));
+                if matches!(choice, DraftModel::Acp(_, Some(_))) {
+                    return Ok(Some(choice));
                 }
             }
         } else if let Some(profile) = profile {
@@ -2315,6 +2326,12 @@ impl AppState {
                 return None;
             }
             Some(DraftModel::Native(profile.kind, profile.id, model))
+        });
+        let choice = choice.or_else(|| {
+            self.settings
+                .installed_acp_agents()
+                .into_iter()
+                .find_map(|agent| self.acp_draft_choice(agent))
         });
         let Some(choice) = choice else {
             return Err(ProtocolError::new(

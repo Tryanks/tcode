@@ -198,6 +198,20 @@ fn hidden_acp_models_are_skipped_for_new_and_reused_drafts_only() {
     state.cmd_ok(cx, hide(vec!["model-a".into(), "model-b".into()]));
     assert_eq!(new_draft(&state, cx, &project), draft);
     assert_ne!(cx.seen().status(&draft).provider, ProviderKind::Acp);
+    for provider in ProviderKind::NATIVE {
+        state.cmd_ok(
+            cx,
+            Command::UpdateProfileSettings {
+                profile_id: Settings::builtin_profile_id(provider).into(),
+                patch: ProfileSettingsPatch::SetEnabled { enabled: false },
+            },
+        );
+    }
+    assert_eq!(new_draft(&state, cx, &project), draft);
+    assert_eq!(
+        cx.seen().status(&draft).acp_agent_id.as_deref(),
+        Some(OTHER)
+    );
     state.open(cx, "thread");
     assert_eq!(
         cx.seen().status("thread").requested_model.as_deref(),

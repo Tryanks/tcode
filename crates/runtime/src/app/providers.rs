@@ -1001,6 +1001,7 @@ impl AppState {
             return;
         }
         snapshot.checking = true;
+        let probed = probed_profile(&self.settings, &profile_id);
         let binary = self.resolve_profile_binary(&profile_id);
         let launch_env = self.prepare_profile_env(&profile_id, cx);
         let host_cx = cx.clone();
@@ -1012,7 +1013,7 @@ impl AppState {
             log::info!("probe {provider:?} profile {profile_id} -> {snapshot:?}");
             host_cx.enqueue(move |state, cx| {
                 if state.profile_revision(&profile_id) != revision
-                    || state.settings.resolved_profile(&profile_id).as_ref() != Some(&profile)
+                    || probed_profile(&state.settings, &profile_id) != probed
                 {
                     return;
                 }
@@ -1275,6 +1276,7 @@ impl AppState {
             return;
         }
         self.providers.usage_checking.insert(profile_id.clone());
+        let probed = probed_profile(&self.settings, &profile_id);
         let revision = self.profile_revision(&profile_id);
         let answer = live.and_then(|commands| {
             let (reply, answer) = smol::channel::bounded(1);
@@ -1331,7 +1333,7 @@ impl AppState {
                 usage
             });
             host_cx.enqueue(move |state, _cx| {
-                if state.settings.resolved_profile(&profile_id).as_ref() == Some(&profile) {
+                if probed_profile(&state.settings, &profile_id) == probed {
                     state.providers.complete_usage(profile_id, revision, usage);
                 }
             });
@@ -1854,6 +1856,12 @@ pub struct NewEndpointProfile<'a> {
     pub base_url: &'a str,
     pub model: Option<&'a str>,
     pub api_key: &'a str,
+}
+
+pub(super) fn probed_profile(settings: &Settings, id: &str) -> Option<ResolvedProfile> {
+    let mut profile = settings.resolved_profile(id)?;
+    profile.settings.hidden_models.clear();
+    Some(profile)
 }
 
 pub(super) fn named(env: Vec<EnvVar>) -> Vec<EnvVar> {

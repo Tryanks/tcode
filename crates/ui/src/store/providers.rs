@@ -205,6 +205,10 @@ impl WorkspaceStore {
         self.providers_replica.acp_model_visibility
     }
 
+    pub(crate) fn hiding_models_drops_account_reads(&self) -> bool {
+        !self.providers_replica.acp_model_visibility
+    }
+
     pub fn acp_dialog_models(&self, agent_id: &str) -> Vec<ResolvedModel> {
         let Some(agent) = self.settings_replica.acp_agent(agent_id) else {
             return Vec::new();

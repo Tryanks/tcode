@@ -285,6 +285,41 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
 }
 
 #[gpui::test]
+fn only_a_host_that_drops_account_reads_is_asked_to_read_them_again(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (settings, mut status) = settings_and_status();
+    let kind = ProviderKind::ClaudeCode;
+    status.model_catalogs.insert(kind, vec![model("native")]);
+    let host = host_with(settings, status.clone(), Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Native(kind), cx);
+    for drops_reads in [true, false] {
+        status.acp_model_visibility = !drops_reads;
+        host.push(
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(status.clone())),
+        );
+        draw_settled(cx);
+        host.drain_outgoing();
+        click(cx, "model-shown-0");
+        let commands = host.commands();
+        assert!(matches!(
+            commands[0].1,
+            Command::UpdateProfileSettings {
+                patch: ProfileSettingsPatch::SetHiddenModels(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            commands[1..]
+                .iter()
+                .any(|(_, command)| matches!(command, Command::ReloadProvider)),
+            drops_reads,
+            "{commands:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
