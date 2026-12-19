@@ -12,4 +12,92 @@ impl UsageWindowKind {
             other => Self::Other { minutes: other },
         }
     }
+
+    pub fn minutes(self) -> u32 {
+        match self {
+            Self::FiveHour => 300,
+            Self::Weekly => 10_080,
+            Self::Other { minutes } => minutes,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsagePace {
+    Ahead,
+    Even,
+    Under,
+}
+
+impl UsageWindow {
+    fn length_secs(&self) -> u64 {
+        u64::from(self.kind.minutes()) * 60
+    }
+
+    fn elapsed_secs(&self, now: u64) -> Option<u64> {
+        let left = self.resets_at?.checked_sub(now).filter(|left| *left > 0)?;
+        Some(self.length_secs().saturating_sub(left))
+    }
+
+    pub fn target_percent(&self, now: u64, spent_before_reset: u64) -> Option<f32> {
+        let elapsed = self.elapsed_secs(now)?;
+        let spent_after = self
+            .length_secs()
+            .checked_sub(spent_before_reset)
+            .filter(|secs| *secs > 0)?;
+        Some((elapsed as f32 / spent_after as f32 * 100.0).min(100.0))
+    }
+
+    pub fn pace(&self, now: u64, spent_before_reset: u64) -> Option<UsagePace> {
+        let target = self.target_percent(now, spent_before_reset)?;
+        if self.used_percent >= 100.0 {
+            return None;
+        }
+        let lead = self.used_percent - target;
+        Some(if lead > 5.0 {
+            UsagePace::Ahead
+        } else if lead < -5.0 {
+            UsagePace::Under
+        } else {
+            UsagePace::Even
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_is_paced_to_be_spent_ahead_of_its_reset() {
+        let reading = |used_percent, resets_at, now| {
+            let window = UsageWindow {
+                kind: UsageWindowKind::FiveHour,
+                scope: None,
+                used_percent,
+                resets_at,
+            };
+            (window.target_percent(now, 3_600), window.pace(now, 3_600))
+        };
+        let resets_at = Some(118_000);
+        assert_eq!(
+            reading(60.0, resets_at, 107_200),
+            (Some(50.0), Some(UsagePace::Ahead))
+        );
+        assert_eq!(
+            reading(52.0, resets_at, 107_200),
+            (Some(50.0), Some(UsagePace::Even))
+        );
+        assert_eq!(reading(100.0, resets_at, 107_200), (Some(50.0), None));
+        assert_eq!(
+            reading(90.0, resets_at, 114_400),
+            (Some(100.0), Some(UsagePace::Under))
+        );
+        assert_eq!(
+            reading(90.0, resets_at, 116_200),
+            (Some(100.0), Some(UsagePace::Under))
+        );
+        assert_eq!(reading(90.0, resets_at, 118_000), (None, None));
+        assert_eq!(reading(90.0, None, 107_200), (None, None));
+    }
 }

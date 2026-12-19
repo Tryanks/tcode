@@ -1458,6 +1458,17 @@ usage:
   unavailable: "用量不可用"
   resets_in: "%{duration}后重置"
   resets_now: "即将重置"
+  recommended: "已使用 %{used}，推荐用到 %{percent}"
+  pace:
+    ahead: "用得偏快"
+    even: "节奏正常"
+    under: "用得偏慢"
+  spend_by:
+    section: "用量刻度"
+    five_hour: "5 小时额度用完时间"
+    weekly: "每周额度用完时间"
+    at_reset: "重置时"
+    hours_before: "重置前 %{hours} 小时"
   window:
     five_hour: "5 小时"
     weekly: "每周"

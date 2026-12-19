@@ -1,4 +1,5 @@
 use super::*;
+use tcode_core::usage::UsageWindowKind;
 
 impl SettingsPage {
     pub(super) fn render_usage(
@@ -6,6 +7,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        crate::time::redraw_each_minute("usage-minutes", window, cx);
         let store = self.store.read(cx);
         let profiles: Vec<_> = store
             .enabled_profiles()
@@ -101,7 +103,75 @@ impl SettingsPage {
                     .into_any_element()
             },
         );
-        section.child(cards.render(v_flex().w_full()))
+        kids!(
+            v_flex().w_full().gap(crate::material::section_gap(cx)),
+            section.child(cards.render(v_flex().w_full())),
+            crate::settings_rows::settings_group(
+                tr!("usage.spend_by.section"),
+                vec![
+                    self.spend_by_row(
+                        ("usage-spend-five-hour", "reset-usage-spend-five-hour"),
+                        tr_s!("usage.spend_by.five_hour"),
+                        UsageWindowKind::FiveHour,
+                        &[0, 1, 2, 3],
+                        DevicePreferences::five_hour_usage_overridden(cx),
+                        DevicePreferences::set_five_hour_usage_spent_before_reset_hours,
+                        cx,
+                    ),
+                    self.spend_by_row(
+                        ("usage-spend-weekly", "reset-usage-spend-weekly"),
+                        tr_s!("usage.spend_by.weekly"),
+                        UsageWindowKind::Weekly,
+                        &[0, 2, 5, 12, 24, 48],
+                        DevicePreferences::weekly_usage_overridden(cx),
+                        DevicePreferences::set_weekly_usage_spent_before_reset_hours,
+                        cx,
+                    ),
+                ],
+                cx,
+            )
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spend_by_row(
+        &self,
+        (id, reset_id): (&'static str, &'static str),
+        title: String,
+        kind: UsageWindowKind,
+        choices: &[u32],
+        overridden: bool,
+        set: fn(Option<u32>, &mut App),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = |hours: u32| match hours {
+            0 => tr_s!("usage.spend_by.at_reset"),
+            hours => tr_s!("usage.spend_by.hours_before", hours = hours),
+        };
+        let chosen = DevicePreferences::usage_spent_before_reset_hours(kind, cx);
+        let options = choices
+            .iter()
+            .map(|hours| SelectRowOption {
+                value: *hours,
+                id: ss!("{id}-{hours}"),
+                label: label(*hours).into(),
+                description: None,
+                selected: *hours == chosen,
+            })
+            .collect();
+        crate::settings_rows::SelectRow::new(
+            id,
+            title,
+            label(chosen),
+            options,
+            move |hours, _, cx| set(Some(hours), cx),
+        )
+        .reset(crate::settings_rows::reset_action(
+            reset_id,
+            overridden,
+            move |_, _, cx| set(None, cx),
+        ))
+        .render_with(self.flip_row(id, cx), cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -236,7 +306,6 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
-        let fill = crate::usage::bar_color(window.used_percent, cx);
         let label = crate::usage::window_label(window);
         kids!(
             crate::material::group_row_stacked(cx),
@@ -249,21 +318,15 @@ impl SettingsPage {
                 v_flex()
                     .gap_0p5()
                     .child(crate::typography::caption(fade_text(label.clone()), cx))
-                    .when_some(
-                        crate::usage::resets_label(window.resets_at, now),
-                        |col, label| {
-                            col.child(crate::typography::secondary(label, compact, cx))
-                        },
-                    ),
+                    .when_some(crate::usage::timing_label(window, now, cx), |col, label| {
+                        col.child(crate::typography::secondary(label, compact, cx))
+                    }),
                 div()
                     .flex_none()
                     .text_meta_mono(compact, cx)
                     .child(crate::usage::percent_label(window.used_percent))
             ),
-            crate::widgets::progress::Progress::new(ss!("usage-window-{label}"))
-                .small()
-                .color(fill)
-                .value(window.used_percent)
+            crate::usage::window_bar(ss!("usage-window-{label}"), window, now, cx)
         )
         .into_any_element()
     }

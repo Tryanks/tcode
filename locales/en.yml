@@ -1465,6 +1465,17 @@ usage:
   unavailable: "Usage unavailable"
   resets_in: "Resets in %{duration}"
   resets_now: "Resets now"
+  recommended: "%{used} used, aim for %{percent}"
+  pace:
+    ahead: "Ahead of pace"
+    even: "On pace"
+    under: "Under pace"
+  spend_by:
+    section: "USAGE MARKER"
+    five_hour: "Use up the 5-hour limit"
+    weekly: "Use up the weekly limit"
+    at_reset: "At the reset"
+    hours_before: "%{hours}h before the reset"
   window:
     five_hour: "5h"
     weekly: "Weekly"
