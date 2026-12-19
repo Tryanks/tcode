@@ -24,6 +24,7 @@ impl SettingsPage {
             target_os = "android"
         ))) {
             device.push(self.system_notifications_row(cx));
+            device.push(self.tray_row(cx));
         }
         if let Some(update) = cx
             .try_global::<crate::attachment::ClientAttachment>()
@@ -279,6 +280,35 @@ impl SettingsPage {
             "reset-system-notifications",
             enabled,
             |_, _, cx| DevicePreferences::set_system_notifications(false, cx),
+        ))
+        .into_any_element()
+    }
+
+    pub(super) fn tray_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = DevicePreferences::tray(cx);
+        let compact = self.window_state.read(cx).compact;
+        ToggleRow::new(
+            "tray",
+            if cfg!(target_os = "macos") {
+                t!("tray.title_macos")
+            } else {
+                t!("tray.title")
+            },
+            enabled,
+            compact,
+            |enabled: &bool, _, cx| DevicePreferences::set_tray(*enabled, cx),
+        )
+        .description(if cfg!(target_os = "macos") {
+            t!("tray.description_macos")
+        } else if cfg!(target_os = "linux") {
+            t!("tray.description_linux")
+        } else {
+            t!("tray.description")
+        })
+        .reset(crate::settings_rows::reset_action(
+            "reset-tray",
+            enabled,
+            |_, _, cx| DevicePreferences::set_tray(false, cx),
         ))
         .into_any_element()
     }

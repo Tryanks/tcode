@@ -3,9 +3,9 @@
 use std::{borrow::Cow, cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyWindowHandle, App, BorrowAppContext as _, Bounds, Entity, ParentElement as _, Pixels, Size,
-    Styled as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowOptions, point, px, size,
+    ActivationPolicy, AnyWindowHandle, App, BorrowAppContext as _, Bounds, Entity,
+    ParentElement as _, Pixels, Size, Styled as _, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 use tcode_client::{HostLink, host::ClientHost as _, host::Transport};
 use tcode_protocol::{Command, CommandResponse};
@@ -13,7 +13,10 @@ use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
 use tcode_services::{shell_env, store::SessionStore};
 use tcode_traverse::{HostMux, NativeClientHost};
 use tcode_ui::overlay::{DialogActions, OverlayExt as _};
-use tcode_ui::remote::{AttachmentTarget, RemoteController, machine_name};
+use tcode_ui::remote::{
+    AttachmentTarget, ClientAttachment, HostRequest, RemoteController, machine_name,
+};
+use tcode_ui::store::WorkspaceStore;
 use tcode_ui::widgets::button::{Button, ButtonVariants as _};
 use tcode_ui::{
     AppShell, Quit, ShellOptions, ShellPlace, ShellSetup, WindowState, theme::ActiveTheme as _,
@@ -21,7 +24,9 @@ use tcode_ui::{
 use tcode_ui::{assets, settings};
 
 mod editor;
+mod local_threads;
 mod migration;
+mod tray;
 #[cfg(target_os = "linux")]
 mod wayland_blur;
 
@@ -58,7 +63,56 @@ fn finish_quit_prompt(window_state: &Entity<WindowState>, cx: &mut App) {
     window_state.update(cx, |state, _| state.quit_prompt_open = false);
 }
 
-fn handle_quit(_: &Quit, shell: &Entity<AppShell>, cx: &mut App) {
+fn request_quit(cx: &mut App) {
+    if migration::quit(cx) {
+        return;
+    }
+    if let Some(shell) = MainWindow::shell(cx) {
+        handle_quit(&shell, cx);
+        return;
+    }
+    let Some(mux) = MainWindow::local_mux(cx) else {
+        cx.quit();
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let threads = local_threads::current(&mux).await.unwrap_or_default();
+        let (working, background) = (threads.working(), threads.in_background());
+        cx.update(|cx| {
+            stop(Stop::Quit, working, background, cx);
+        });
+    })
+    .detach();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Quit,
+    Update,
+}
+
+impl Stop {
+    fn proceed(self, cx: &mut App) {
+        match self {
+            Self::Quit => cx.quit(),
+            Self::Update => tray::restart_to_update(cx),
+        }
+    }
+}
+
+fn stop(stop: Stop, working: usize, background: usize, cx: &mut App) {
+    if working == 0 && background == 0 {
+        stop.proceed(cx);
+        return;
+    }
+    MainWindow::show(cx);
+    match MainWindow::shell(cx) {
+        Some(shell) => confirm_stop(stop, working, background, &shell, cx),
+        None => stop.proceed(cx),
+    }
+}
+
+fn handle_quit(shell: &Entity<AppShell>, cx: &mut App) {
     let (working, background) = shell
         .read(cx)
         .local_store()
@@ -74,17 +128,45 @@ fn handle_quit(_: &Quit, shell: &Entity<AppShell>, cx: &mut App) {
         cx.quit();
         return;
     }
-    let description = if working > 0 {
-        tcode_ui::tr!("quit.description", count = working)
-    } else {
-        tcode_ui::tr!("quit.description_background", count = background)
+    confirm_stop(Stop::Quit, working, background, shell, cx);
+}
+
+fn confirm_stop(
+    stop: Stop,
+    working: usize,
+    background: usize,
+    shell: &Entity<AppShell>,
+    cx: &mut App,
+) {
+    use tcode_ui::tr;
+    let (title, confirm, description) = match (stop, working) {
+        (Stop::Quit, 0) => (
+            tr!("quit.title"),
+            tr!("quit.confirm"),
+            tr!("quit.description_background", count = background),
+        ),
+        (Stop::Quit, _) => (
+            tr!("quit.title"),
+            tr!("quit.confirm"),
+            tr!("quit.description", count = working),
+        ),
+        (Stop::Update, 0) => (
+            tr!("quit.update_title"),
+            tr!("quit.update_confirm"),
+            tr!("quit.update_description_background", count = background),
+        ),
+        (Stop::Update, _) => (
+            tr!("quit.update_title"),
+            tr!("quit.update_confirm"),
+            tr!("quit.update_description", count = working),
+        ),
     };
 
     let Some(window_handle) = cx
         .active_window()
         .or_else(|| cx.windows().into_iter().next())
     else {
-        cx.quit();
+        stop.proceed(cx);
         return;
     };
 
@@ -104,18 +186,18 @@ fn handle_quit(_: &Quit, shell: &Entity<AppShell>, cx: &mut App) {
                     (state.clone(), state.clone(), state.clone(), state.clone());
                 alert
                     .bg(cx.theme().popover)
-                    .title(tcode_ui::tr!("quit.title"))
+                    .title(title.clone())
                     .description(description.clone())
                     .footer(
                         DialogActions::new()
                             .child(
                                 Button::new("quit-working-sessions")
-                                    .label(tcode_ui::tr!("quit.confirm"))
+                                    .label(confirm.clone())
                                     .danger()
                                     .on_click(move |_, window, cx| {
                                         finish_quit_prompt(&quit_state, cx);
                                         window.close_dialog(cx);
-                                        cx.quit();
+                                        stop.proceed(cx);
                                     }),
                             )
                             .child(
@@ -141,7 +223,7 @@ fn handle_quit(_: &Quit, shell: &Entity<AppShell>, cx: &mut App) {
         .is_err()
     {
         finish_quit_prompt(&window_state, cx);
-        cx.quit();
+        stop.proceed(cx);
     }
 }
 
@@ -293,14 +375,20 @@ fn saved_window_bounds(client: &NativeClientHost, cx: &App) -> WindowBounds {
 enum LocalStart {
     Started(LocalKernel),
     Migrate(SessionStore),
+    InUse(String),
 }
 
 fn start_local_host(login_shell_unread: Option<String>) -> Result<LocalStart, String> {
     let store = SessionStore::open_host(None).map_err(|error| {
         tcode_ui::tr!("hosts.local.default_settings", reason = error.to_string()).into_owned()
     })?;
-    if store.needs_migration().map_err(|error| error.to_string())? {
-        return Ok(LocalStart::Migrate(store));
+    match store.needs_migration() {
+        Ok(true) => return Ok(LocalStart::Migrate(store)),
+        Ok(false) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
+            return Ok(LocalStart::InUse(error.to_string()));
+        }
+        Err(error) => return Err(error.to_string()),
     }
     LocalKernel::start(store, login_shell_unread)
         .map(LocalStart::Started)
@@ -446,12 +534,15 @@ fn remember_window(window: &gpui::Window, cx: &mut App) {
     tcode_ui::remember_window(size, maximized, cx);
 }
 
+type OwnedKernel = Rc<RefCell<Option<Rc<LocalKernel>>>>;
+
 #[derive(Clone)]
 struct MainWindow(Rc<MainWindowState>);
 
 struct MainWindowState {
     native_client: Rc<NativeClientHost>,
     local: tcode_ui::attachment::LocalTransport,
+    kernel: OwnedKernel,
     throttle_inactive: bool,
     shown: RefCell<Shown>,
     closed_bounds: std::cell::Cell<Option<WindowBounds>>,
@@ -471,12 +562,14 @@ impl MainWindow {
     fn install(
         native_client: Rc<NativeClientHost>,
         local: tcode_ui::attachment::LocalTransport,
+        kernel: OwnedKernel,
         throttle_inactive: bool,
         cx: &mut App,
     ) -> Self {
         let this = Self(Rc::new(MainWindowState {
             native_client,
             local,
+            kernel,
             throttle_inactive,
             shown: RefCell::new(Shown::Closed(None)),
             closed_bounds: Default::default(),
@@ -489,16 +582,22 @@ impl MainWindow {
                     .is_some_and(|window| window.window_id() == closed)
                 {
                     this.release(cx);
+                    if tray::keeps_running(cx) {
+                        cx.set_activation_policy(ActivationPolicy::Accessory);
+                    }
                 }
             }
         })
         .detach();
+        let mut tray_setting = Some(tcode_ui::observe_device_preferences(cx, tray::sync));
         cx.on_app_quit({
             let this = this.clone();
             move |cx| {
                 if let Some(window) = this.window() {
                     let _ = window.update(cx, |_, window, cx| remember_window(window, cx));
                 }
+                drop(tray_setting.take());
+                tray::remove(cx);
                 async {}
             }
         })
@@ -535,9 +634,8 @@ impl MainWindow {
         let this = self.clone();
         let _ = window.update(cx, |_, window, cx| {
             window.on_window_should_close(cx, move |window, cx| {
-                if cfg!(target_os = "macos") {
-                    remember_window(window, cx);
-                    this.0.closed_bounds.set(Some(window.window_bounds()));
+                if cfg!(target_os = "macos") || tray::keeps_running(cx) {
+                    this.keep_bounds(window, cx);
                     true
                 } else {
                     window.dispatch_action(Box::new(Quit), cx);
@@ -559,6 +657,37 @@ impl MainWindow {
         }
     }
 
+    fn local_mux(cx: &App) -> Option<HostMux> {
+        let kernel = cx.try_global::<Self>()?.0.kernel.borrow();
+        Some(kernel.as_ref()?.mux.clone())
+    }
+
+    fn with_local(
+        cx: &mut App,
+        act: impl FnOnce(&Entity<AppShell>, &Entity<WorkspaceStore>, &mut App) + 'static,
+    ) {
+        Self::show(cx);
+        let (Some(window), Some(shell)) = (
+            cx.try_global::<Self>().and_then(Self::window),
+            Self::shell(cx),
+        ) else {
+            return;
+        };
+        if let Some(store) = shell.read(cx).local_store() {
+            act(&shell, &store, cx);
+            return;
+        }
+        let request = cx.global::<ClientAttachment>().requester();
+        let _ = window.update(cx, |_, window, cx| {
+            request(HostRequest::Open(AttachmentTarget::Local), window, cx);
+            window.defer(cx, move |_, cx| {
+                if let Some(store) = shell.read(cx).local_store() {
+                    act(&shell, &store, cx);
+                }
+            });
+        });
+    }
+
     fn shell(cx: &App) -> Option<Entity<AppShell>> {
         match &*cx.try_global::<Self>()?.0.shown.borrow() {
             Shown::Open { shell, .. } => Some(shell.clone()),
@@ -575,13 +704,40 @@ impl MainWindow {
         *self.0.shown.borrow_mut() = Shown::Closed(Some(place));
     }
 
+    fn keep_bounds(&self, window: &gpui::Window, cx: &mut App) {
+        remember_window(window, cx);
+        self.0.closed_bounds.set(Some(window.window_bounds()));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn toggle(cx: &mut App) {
+        if tray::keeps_running(cx)
+            && let Some(this) = cx.try_global::<Self>().cloned()
+            && let Some(window) = this.window()
+            && window
+                .update(cx, |_, window, _| tray::in_front(window))
+                .unwrap_or(false)
+        {
+            let _ = window.update(cx, |_, window, cx| {
+                this.keep_bounds(window, cx);
+                window.remove_window();
+            });
+        } else {
+            Self::show(cx);
+        }
+    }
+
     fn show(cx: &mut App) {
         let Some(this) = cx.try_global::<Self>().cloned() else {
             return;
         };
         if let Some(window) = this.window() {
             if window
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    tray::activate(window);
+                    window.activate_window();
+                })
                 .is_ok()
             {
                 cx.activate(true);
@@ -592,6 +748,7 @@ impl MainWindow {
         let Shown::Closed(place) = this.0.shown.replace(Shown::Closed(None)) else {
             return;
         };
+        cx.set_activation_policy(ActivationPolicy::Regular);
         this.open(
             ShellSetup {
                 reopen: place,
@@ -663,6 +820,8 @@ fn main() {
         return;
     }
 
+    #[cfg(not(target_os = "macos"))]
+    let raise_dir = data_dir.clone();
     let connect = arg_value(&args, "--connect");
     let initial_target = {
         let native_client = native_client.clone();
@@ -683,6 +842,13 @@ fn main() {
         }
     };
     let started = start_local_host(login_shell_unread.clone());
+    #[cfg(not(target_os = "macos"))]
+    if matches!(started, Ok(LocalStart::InUse(_)))
+        && arg_value(&args, "--connect").is_none()
+        && tray::raise_running(&raise_dir)
+    {
+        return;
+    }
 
     let application = gpui_platform::application();
     application.on_reopen(MainWindow::show);
@@ -748,15 +914,7 @@ fn main() {
             .load_preferences()
             .ok()
             .and_then(|preferences| preferences.appearance);
-        cx.on_action::<Quit>(move |action, cx| {
-            if migration::quit(cx) {
-                return;
-            }
-            match MainWindow::shell(cx) {
-                Some(shell) => handle_quit(action, &shell, cx),
-                None => cx.quit(),
-            }
-        });
+        cx.on_action::<Quit>(|_, cx| request_quit(cx));
 
         let migrated_login_shell = login_shell_unread.clone();
         let launch = move |cx: &mut App, started: Result<LocalKernel, String>| {
@@ -769,7 +927,8 @@ fn main() {
                 Ok((kernel, settings)) => (Some(kernel), None, settings),
                 Err(reason) => (None, Some(reason), settings::Settings::default()),
             };
-            let owned = Rc::new(RefCell::new(kernel.clone()));
+            let owned: OwnedKernel = Rc::new(RefCell::new(kernel.clone()));
+            let owned_kernel = owned.clone();
             let local: tcode_ui::attachment::LocalTransport = Rc::new(move |cx| {
                 if let Some(kernel) = owned.borrow().as_ref() {
                     return Ok(kernel.transport());
@@ -779,17 +938,20 @@ fn main() {
                         kernel.own(&data_dir, cx)?;
                         let transport = kernel.transport();
                         *owned.borrow_mut() = Some(Rc::new(kernel));
+                        cx.defer(tray::sync);
                         Ok(transport)
                     }
                     LocalStart::Migrate(_) => {
                         Err(tcode_ui::tr!("hosts.local.needs_migration").into_owned())
                     }
+                    LocalStart::InUse(reason) => Err(reason),
                 }
             });
 
             let main_window = MainWindow::install(
                 native_client.clone(),
                 local,
+                owned_kernel,
                 !local_settings.inactive_frame_throttle_disabled,
                 cx,
             );
@@ -851,7 +1013,7 @@ fn main() {
                     Ok(())
                 });
             }
-            Err(reason) => {
+            Ok(LocalStart::InUse(reason)) | Err(reason) => {
                 log::error!("the local host did not start: {reason}");
                 launch(cx, Err(reason))
             }

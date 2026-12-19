@@ -137,6 +137,8 @@ pub struct ClientPreferences {
     pub window_maximized: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_notifications: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tray: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub five_hour_usage_spent_before_reset_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
