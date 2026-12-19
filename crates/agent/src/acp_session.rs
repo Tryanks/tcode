@@ -3694,10 +3694,8 @@ impl Terminal {
         for var in env {
             cmd.env(&var.name, &var.value);
         }
-        let mut child =
-            crate::process::ProcessTree::new(cmd.spawn().map_err(|err| {
-                sdk::Error::new(-32603, format!("could not run `{command}`: {err}"))
-            })?);
+        let mut child = crate::process::ProcessTree::spawn(|| cmd.spawn())
+            .map_err(|err| sdk::Error::new(-32603, format!("could not run `{command}`: {err}")))?;
         let stdout = child.stdout.take().ok_or_else(|| {
             sdk::Error::new(-32603, format!("`{command}` started without piped stdout"))
         })?;

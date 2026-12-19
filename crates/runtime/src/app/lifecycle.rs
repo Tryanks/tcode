@@ -46,6 +46,15 @@ impl AppState {
         if !idle {
             return;
         }
+        if let Some(history_settled) = self.timeline_settled(session_id) {
+            let session_id = session_id.to_owned();
+            let host_cx = cx.clone();
+            cx.spawn_detached(async move {
+                let _ = history_settled.recv().await;
+                host_cx.enqueue(move |state, cx| state.ensure_session_started(&session_id, cx));
+            });
+            return;
+        }
         let Some(meta) = self
             .resident(session_id)
             .map(|session| session.meta.clone())

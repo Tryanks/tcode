@@ -100,6 +100,10 @@ impl Page {
 
     pub fn focus_field(&mut self) {
         self.session.click(100, 214);
+        while !matches!(
+            self.turn("the field taking text"),
+            Some(Event::TextInput { caret: Some(_), .. })
+        ) {}
         self.run_until("the field's focus", |state| state["active"] == "INPUT");
     }
 
