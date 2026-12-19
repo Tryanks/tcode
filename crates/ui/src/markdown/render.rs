@@ -1645,7 +1645,11 @@ fn render_scroll_table(
                 .id(ss!("{}-viewport", options.path))
                 .w_full()
                 .overflow_x_scroll_area()
-                .child(track),
+                .sideways_bar()
+                .child(track)
+                .child(crate::scroll::SidewaysBarRoom {
+                    content_width: px(total_width),
+                }),
         )
         .into_any_element()
 }

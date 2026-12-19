@@ -12,14 +12,15 @@ use std::{ops::Range, panic::Location, rc::Rc};
 
 use crate::motion::Instant;
 use crate::motion::{ListScroll, ScrollTarget};
-use crate::widgets::scrollbar::Scrollbar;
+use crate::widgets::scrollbar::{Scrollbar, TRACK};
 
 use gpui::{
-    AnyElement, App, Axis, Bounds, Div, Element, ElementId, Hsla, InteractiveElement, IntoElement,
-    ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement, Pixels,
-    Refineable as _, RenderOnce, ScrollHandle, ScrollStrategy, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, UniformListScrollHandle, Window, canvas,
-    div, list, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, AvailableSpace, Axis, Bounds, Div, Element, ElementId, GlobalElementId, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ListAlignment, ListOffset,
+    ListSizingBehavior, ListState, ParentElement, Pixels, Refineable as _, RenderOnce,
+    ScrollHandle, ScrollStrategy, Stateful, StatefulInteractiveElement, Style, StyleRefinement,
+    Styled, UniformListScrollHandle, Window, canvas, div, list, prelude::FluentBuilder as _, px,
+    relative, size, uniform_list,
 };
 use gpui_base::{InteractiveElementExt as _, ScrollBounce, ScrollbarHandle, StyledExt as _};
 
@@ -230,6 +231,7 @@ pub(crate) struct ScrollArea<E: InteractiveElement + Styled + ParentElement + El
     handle: Option<ScrollHandle>,
     wheel_sideways: bool,
     edge_fades: Option<(Hsla, Pixels)>,
+    sideways_bar: bool,
 }
 
 impl<E> ScrollArea<E>
@@ -246,8 +248,11 @@ where
             handle: None,
             wheel_sideways: false,
             edge_fades: None,
+            sideways_bar: false,
         }
     }
+
+    crate::builders!(flag => pub(crate) sideways_bar);
 
     pub(crate) fn wheel_sideways(mut self) -> Self {
         self.wheel_sideways = true;
@@ -331,9 +336,69 @@ where
                 surface,
                 radius
             )),
-            AreaMask::new(self.axis, &scroll_handle, (self.id, "mask"))
-                .wheel_sideways(self.wheel_sideways)
+            AreaMask::new(self.axis, &scroll_handle, (self.id.clone(), "mask"))
+                .wheel_sideways(self.wheel_sideways),
+            if self.sideways_bar && !window.is_inspector_picking(cx) => div().fill_abs().child(
+                gpui_base::Scrollbar::horizontal(&scroll_handle)
+                    .id((self.id, "scrollbar"))
+                    .mode(gpui_base::ScrollbarMode::Always),
+            )
         )
+    }
+}
+
+pub(crate) struct SidewaysBarRoom {
+    pub(crate) content_width: Pixels,
+}
+
+impl Element for SidewaysBarRoom {
+    crate::element_head!((), ());
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let content_width = self.content_width;
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        let layout = window.request_measured_layout(style, move |known, available, _, _| {
+            let width = known.width.or(match available.width {
+                AvailableSpace::Definite(width) => Some(width),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
+            });
+            let overflows = width.is_some_and(|width| width < content_width);
+            size(
+                width.unwrap_or_default(),
+                if overflows { TRACK } else { px(0.) },
+            )
+        });
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
     }
 }
 
