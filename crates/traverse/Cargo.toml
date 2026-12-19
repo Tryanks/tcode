@@ -45,7 +45,7 @@ base64 = { version = "0.23", optional = true }
 futures-lite = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
 getrandom = "0.4"
-iroh = { version = "1.5", default-features = false, features = ["metrics", "portmapper", "tls-ring", "unstable-net-report"] }
+iroh = { version = "1.7", default-features = false, features = ["metrics", "portmapper", "tls-ring-ml-kem", "unstable-net-report"] }
 log = "0.4"
 mdns-sd = { version = "0.22", default-features = false, features = ["async", "logging"] }
 pbkdf2 = { version = "0.13", optional = true }
