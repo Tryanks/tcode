@@ -903,3 +903,33 @@ fn a_collapsed_sidebar_stays_available_through_its_interactions(cx: &mut TestApp
     settle(cx);
     assert_eq!(overlay(cx), None, "leaving the window releases the sidebar");
 }
+
+#[gpui::test]
+fn clicking_the_rename_field_keeps_editing_and_leaves_the_shown_thread(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, host, cx) = mount_panes(cx);
+    let row = bounds("sidebar-thread-thread-2", cx).center();
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_down(row, MouseButton::Right, none);
+    cx.simulate_mouse_up(row, MouseButton::Right, none);
+    settle(cx);
+    click_settle("menu-item-2", cx);
+    cx.simulate_input("Renamed");
+    settle(cx);
+
+    tap_settle(row, cx);
+    assert_eq!(pane_threads(&shell, cx), [Some("thread-1".to_owned())]);
+
+    keys("enter", cx);
+    draw(cx);
+    let renames: Vec<_> = sent(&host)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            ClientPayload::Command(Command::RenameSession { session_id, title }) => {
+                Some((session_id, title))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(renames, [("thread-2".to_owned(), "Renamed".to_owned())]);
+}

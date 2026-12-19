@@ -838,11 +838,7 @@ impl SessionsSidebar {
             .py_0()
             .bg(fill)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this
-                    .renaming
-                    .as_ref()
-                    .is_some_and(|rename| rename.thread == click)
-                {
+                if this.is_renaming(&click) {
                     return;
                 }
                 let Some(store) = this.store_of(&click.host) else {
