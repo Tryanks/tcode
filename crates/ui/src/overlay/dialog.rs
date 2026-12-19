@@ -47,7 +47,10 @@ impl Default for DialogButtons {
             cancel_text: None,
             ok_variant: ButtonVariant::Primary,
             show_cancel: false,
-            on_ok: Rc::new(|_, _, _| true),
+            on_ok: Rc::new(|_, _, cx| {
+                cx.propagate();
+                false
+            }),
             on_cancel: Rc::new(|_, _, _| true),
             on_close: Rc::new(|_, _, _| {}),
         }

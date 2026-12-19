@@ -814,6 +814,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_dialog_leaves_enter_to_the_control_with_the_keyboard(cx: &mut TestAppContext) {
+        use crate::widgets::{
+            Button,
+            input::{Input, InputState},
+        };
+
+        cx.update(crate::test_client::init);
+        let (root, cx) = open_empty_root(cx);
+        let applied = Rc::new(std::cell::Cell::new(false));
+        let field = cx.update(|window, cx| {
+            let field = cx.new(|cx| InputState::new(window, cx));
+            let (input, apply) = (field.clone(), applied.clone());
+            window.open_dialog(cx, move |dialog, _, _| {
+                let apply = apply.clone();
+                dialog.child(Input::new(&input)).child(
+                    Button::new("apply")
+                        .label("Apply")
+                        .on_click(move |_, _, _| apply.set(true)),
+                )
+            });
+            field.update(cx, |field, cx| field.focus(window, cx));
+            field
+        });
+        draw(cx);
+        let enter = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("enter");
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+            draw(cx);
+        };
+
+        cx.simulate_input("typed");
+        enter(cx);
+        assert_eq!(
+            overlays(&root, cx).read_with(cx, |h, _| h.open_dialogs()),
+            1,
+            "Enter must not close a dialog over what was typed in it"
+        );
+        field.read_with(cx, |field, _| assert_eq!(field.value(), "typed"));
+
+        cx.simulate_keystrokes("tab");
+        enter(cx);
+        assert!(
+            applied.get(),
+            "Enter must press the button with the keyboard"
+        );
+    }
+
+    #[gpui::test]
     fn project_dialog_enter_cases(cx: &mut TestAppContext) {
         for (kind, invalid) in [
             ("create", false),
