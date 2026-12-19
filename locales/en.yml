@@ -1108,6 +1108,7 @@ providers:
     key_saved: "Saved — enter a new key to replace it"
     latest_unknown: "Couldn't check for a newer version: %{error}"
     mcp: "MCP tools"
+    default_account_models: "Models for the default account"
     model_id: "Model ID"
     more_models: "%{count} more models"
     name: "Name"

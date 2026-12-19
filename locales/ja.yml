@@ -1108,6 +1108,7 @@ providers:
     key_saved: "保存済み — 置き換えるには新しいキーを入力"
     latest_unknown: "新しいバージョンを確認できませんでした: %{error}"
     mcp: "MCP ツール"
+    default_account_models: "デフォルトアカウントのモデル"
     model_id: "モデル ID"
     more_models: "ほか %{count} 個のモデル"
     name: "名前"

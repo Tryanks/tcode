@@ -940,10 +940,18 @@ impl WorkspaceStore {
         pub fn cancel_acp_install(id: String) => CancelAcpInstall { id };
         pub fn remove_acp_agent(id: String) => RemoveAcpAgent { id };
         pub fn add_custom_acp_agent(name: String, command: String, args: Vec<String>) => AddCustomAcpAgent { name, command, args };
-        pub fn update_acp_agent(id: String, patch: AcpAgentPatch) => UpdateAcpAgent { id, patch };
         pub fn set_active_acp_agent_for(session_id: String, id: String, model: Option<String>) => SetActiveAcpAgent { session_id, id, model };
         pub fn refresh_models(provider: agent::ProviderKind) => RefreshModels { provider };
         pub fn refresh_acp_catalog(id: String) => RefreshAcpCatalog { id };
+    }
+
+    pub fn update_acp_agent(&mut self, id: String, patch: AcpAgentPatch) {
+        if matches!(patch, AcpAgentPatch::SetHiddenModels { .. })
+            && !self.supports_acp_model_visibility()
+        {
+            return;
+        }
+        self.dispatch(Command::UpdateAcpAgent { id, patch });
     }
 }
 

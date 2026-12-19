@@ -9,6 +9,7 @@ fn acp_agent(id: &str, name: &str, version: &str, launch: agent::AcpLaunch) -> I
         launch,
         enabled: true,
         env: Vec::new(),
+        hidden_models: Vec::new(),
         launch_args: None,
     }
 }

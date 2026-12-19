@@ -271,6 +271,7 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
             },
             enabled: true,
             env: Vec::new(),
+            hidden_models: Vec::new(),
             launch_args: None,
         },
     );

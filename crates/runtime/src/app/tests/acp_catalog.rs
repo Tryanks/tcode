@@ -16,6 +16,7 @@ fn installed(id: &str) -> InstalledAgent {
         },
         enabled: true,
         env: Vec::new(),
+        hidden_models: Vec::new(),
         launch_args: None,
     }
 }
@@ -169,6 +170,47 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
         [ev::select(agent::ACP_MODE_OPTION_ID, "yolo")]
     );
     assert_eq!(roles(status).len(), 2);
+}
+
+#[test]
+fn hidden_acp_models_are_skipped_for_new_and_reused_drafts_only() {
+    let cx = &mut TestAppContext::default();
+    let (store, project) = acp_store("tcode-acp-visibility");
+    stored_acp(&store, &project, "model-a");
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, "thread");
+    let hide = |hidden_models| Command::UpdateAcpAgent {
+        id: AGENT.into(),
+        patch: AcpAgentPatch::SetHiddenModels { hidden_models },
+    };
+    state.cmd_ok(cx, hide(vec!["model-a".into()]));
+    let draft = new_draft(&state, cx, &project);
+    let status = cx.seen().status(&draft);
+    assert_eq!(status.acp_agent_id.as_deref(), Some(AGENT));
+    assert_eq!(status.requested_model.as_deref(), Some("model-b"));
+    state.cmd_ok(cx, choose_agent(&draft, OTHER, None));
+    state.cmd_ok(cx, choose_agent(&draft, AGENT, None));
+    assert_eq!(
+        cx.seen().status(&draft).requested_model.as_deref(),
+        Some("model-b")
+    );
+
+    state.cmd_ok(cx, hide(vec!["model-a".into(), "model-b".into()]));
+    assert_eq!(new_draft(&state, cx, &project), draft);
+    assert_ne!(cx.seen().status(&draft).provider, ProviderKind::Acp);
+    state.open(cx, "thread");
+    assert_eq!(
+        cx.seen().status("thread").requested_model.as_deref(),
+        Some("model-a")
+    );
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
+    let settings = SettingsStore::new(store.root().clone()).try_load().unwrap();
+    assert_eq!(
+        settings.acp_agents[AGENT].hidden_models,
+        ["model-a", "model-b"]
+    );
+    assert!(settings.acp_agents[OTHER].hidden_models.is_empty());
+    assert_eq!(store.load_acp_catalog(AGENT), Some(catalog()));
 }
 
 #[test]

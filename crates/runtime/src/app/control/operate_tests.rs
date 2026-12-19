@@ -267,6 +267,7 @@ fn acp_test_settings() -> Settings {
         },
         enabled,
         env: Vec::new(),
+        hidden_models: Vec::new(),
         launch_args: None,
     };
     for (id, name, enabled) in [
