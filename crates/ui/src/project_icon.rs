@@ -90,10 +90,7 @@ pub(crate) fn open(
         picker.browse(picker.project.root.clone(), window, cx)
     });
     window.open_entity_dialog(cx, picker, |dialog, _, _, _| {
-        dialog
-            .on_ok(|_, _, _| false)
-            .title(tr!("project_icon.title"))
-            .wide()
+        dialog.title(tr!("project_icon.title")).wide()
     });
 }
 
