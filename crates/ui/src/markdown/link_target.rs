@@ -6,11 +6,13 @@ pub(super) enum LinkTarget {
     Local(PathBuf),
     Thread(OpenThreadAnchor),
     MachineThread(OpenMachineThreadAnchor),
+    Annotation(OpenAnnotationAnchor),
 }
 
 crate::actions!(tcode_markdown @debug =>
     pub struct OpenThreadAnchor { pub thread_id: String, pub position: Option<u64> }
     pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
+    pub struct OpenAnnotationAnchor { pub user_entry_id: String, pub index: usize }
 );
 
 const THREAD_SCHEME: &str = "tcode-thread://";
@@ -37,6 +39,9 @@ impl LinkTarget {
                 Some(position) => format!("{}@{}#{position}", anchor.thread_id, anchor.machine),
                 None => format!("{}@{}", anchor.thread_id, anchor.machine),
             },
+            Self::Annotation(anchor) => {
+                crate::tr_s!("annotations.show_annotated_text", index = anchor.index)
+            }
         }
     }
 
@@ -51,11 +56,18 @@ impl LinkTarget {
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
             Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
+            Self::Annotation(anchor) => window.dispatch_action(Box::new(anchor), cx),
         }
     }
 }
 
 pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) -> LinkTarget {
+    if let Some((user_entry_id, index)) = tcode_core::annotations::parse_annotation_uri(url) {
+        return LinkTarget::Annotation(OpenAnnotationAnchor {
+            user_entry_id,
+            index,
+        });
+    }
     if let Some(anchor) = url.strip_prefix(THREAD_SCHEME) {
         let (thread_id, position) = match anchor.split_once('#') {
             Some((id, position)) => (id, position.parse().ok()),

@@ -217,6 +217,42 @@ impl SelectionDocument {
         self.span().is_some()
     }
 
+    pub(crate) fn span_positions(&self) -> Option<(DocPoint, DocPoint)> {
+        let (start, end) = self.span()?;
+        Some((start.clone(), end.clone()))
+    }
+
+    pub(crate) fn selection_anchor_bounds(&self) -> Option<Bounds<Pixels>> {
+        let (_, end) = self.span()?;
+        let frame = self.frame.borrow();
+        let viewport = frame.viewport;
+        for participant in frame.participants.iter().rev() {
+            if participant.entry != end.entry {
+                continue;
+            }
+            for run in participant.runs.borrow().iter().rev() {
+                if let Some(range) = self.run_range(participant.entry, &run.origin, run.text.len())
+                {
+                    let pos = run
+                        .layout
+                        .position_for_index(range.end)
+                        .or_else(|| run.layout.position_for_index(range.start))?;
+                    let height = run.layout.line_height();
+                    let rect = Bounds::new(pos, gpui::size(px(1.), height));
+                    if viewport.is_none_or(|vp| {
+                        rect.bottom() >= vp.top()
+                            && rect.top() <= vp.bottom()
+                            && rect.right() >= vp.left()
+                            && rect.left() <= vp.right()
+                    }) {
+                        return Some(rect);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub fn selected_text(&self, cx: &App) -> String {
         let Some((start, end)) = self.span() else {
             return String::new();
@@ -1082,21 +1118,147 @@ impl Membership {
     }
 }
 
-pub(crate) fn paint_selected(
-    selected: &std::ops::Range<usize>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnnotationHighlight {
+    Pending,
+    Draft,
+    Flash,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnotationMark {
+    pub number: usize,
+    pub text: String,
+    pub offset: Option<usize>,
+    pub kind: AnnotationHighlight,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedAnnotationMark {
+    pub(crate) number: usize,
+    pub(crate) start: TextPosition,
+    pub(crate) end: TextPosition,
+    pub(crate) kind: AnnotationHighlight,
+}
+
+pub(crate) fn locate_annotation_marks(
+    root: &BlockNode,
+    marks: &[AnnotationMark],
+) -> Vec<ResolvedAnnotationMark> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let mut combined = String::new();
+    let mut map: Vec<(Vec<u32>, u32, usize, usize)> = Vec::new();
+    root.for_each_segment(&mut |path, line, text, _| {
+        let path_vec = path.to_vec();
+        for (byte_idx, ch) in text.char_indices() {
+            combined.push(ch);
+            if !ch.is_whitespace() {
+                map.push((path_vec.clone(), line, byte_idx, byte_idx + ch.len_utf8()));
+            }
+        }
+    });
+    if map.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for mark in marks {
+        let Some((start_ix, end_ix)) =
+            tcode_core::annotations::find_compact(&combined, &mark.text, mark.offset)
+        else {
+            continue;
+        };
+        let (Some(start_pos), Some(end_pos)) = (map.get(start_ix), map.get(end_ix - 1)) else {
+            continue;
+        };
+        out.push(ResolvedAnnotationMark {
+            number: mark.number,
+            start: TextPosition {
+                path: start_pos.0.clone(),
+                line: start_pos.1,
+                offset: start_pos.2,
+            },
+            end: TextPosition {
+                path: end_pos.0.clone(),
+                line: end_pos.1,
+                offset: end_pos.3,
+            },
+            kind: mark.kind,
+        });
+    }
+    out
+}
+
+pub(crate) fn compact_offset_before(root: &BlockNode, position: &TextPosition) -> usize {
+    let mut count = 0;
+    root.for_each_segment(&mut |path, line, text, _| {
+        let seg_start = TextPosition {
+            path: path.to_vec(),
+            line,
+            offset: 0,
+        };
+        let seg_end = TextPosition {
+            offset: text.len(),
+            ..seg_start.clone()
+        };
+        if seg_end <= *position {
+            count += text.chars().filter(|ch| !ch.is_whitespace()).count();
+        } else if seg_start < *position {
+            let cut = position.offset.min(text.len());
+            let mut safe = cut;
+            while !text.is_char_boundary(safe) {
+                safe -= 1;
+            }
+            count += text[..safe].chars().filter(|ch| !ch.is_whitespace()).count();
+        }
+    });
+    count
+}
+
+pub(crate) fn annotation_run_range(
+    mark: &ResolvedAnnotationMark,
+    origin: &RunOrigin,
+    len: usize,
+) -> Option<(std::ops::Range<usize>, bool)> {
+    let run_start = origin.position(0);
+    let run_end = origin.position(len);
+    if mark.end <= run_start || mark.start >= run_end {
+        return None;
+    }
+    let local = |point: &TextPosition, default: usize| {
+        if *point.path == *origin.path && point.line == origin.line {
+            point.offset.saturating_sub(origin.base).min(len)
+        } else {
+            default
+        }
+    };
+    let start = local(&mark.start, 0);
+    let end = local(&mark.end, len);
+    if start >= end {
+        return None;
+    }
+    let is_end = *mark.end.path == *origin.path
+        && mark.end.line == origin.line
+        && mark.end.offset <= origin.base + len
+        && mark.end.offset > origin.base;
+    Some((start..end, is_end))
+}
+
+pub(crate) fn paint_highlight_range(
+    range: &std::ops::Range<usize>,
+    color: gpui::Hsla,
     text_layout: &TextLayout,
     bounds: Bounds<Pixels>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let (Some(start_position), Some(end_position)) = (
-        text_layout.position_for_index(selected.start),
-        text_layout.position_for_index(selected.end),
+        text_layout.position_for_index(range.start),
+        text_layout.position_for_index(range.end),
     ) else {
         return;
     };
     let line_height = text_layout.line_height();
-    let color = cx.theme().selection;
     let paint = |bounds, window: &mut Window| {
         window.paint_quad(quad(
             bounds,
@@ -1140,6 +1302,75 @@ pub(crate) fn paint_selected(
         ),
         window,
     );
+}
+
+pub(crate) fn paint_annotation_badge(
+    number: usize,
+    range_end: usize,
+    draft: bool,
+    text_layout: &TextLayout,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(end_pos) = text_layout.position_for_index(range_end) else {
+        return;
+    };
+    let label = SharedString::from(number.to_string());
+    let font_size = px(10.);
+    let theme = cx.theme();
+    let fg = theme.primary_foreground;
+    let bg = if draft {
+        theme.primary.alpha(0.85)
+    } else {
+        theme.primary
+    };
+    let text_style = window.text_style();
+    let mut font = text_style.font();
+    font.weight = gpui::FontWeight::SEMIBOLD;
+    let run = gpui::TextRun {
+        len: label.len(),
+        font,
+        color: fg,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let shaped = window
+        .text_system()
+        .shape_line(label, font_size, &[run], None);
+    let badge_h = px(16.);
+    let badge_w = (shaped.width + px(8.)).max(badge_h);
+    let origin = point(end_pos.x - badge_w * 0.35, end_pos.y - badge_h * 0.65);
+    window.paint_quad(quad(
+        Bounds::new(origin, gpui::size(badge_w, badge_h)),
+        badge_h * 0.5,
+        bg,
+        Edges::default(),
+        gpui::transparent_black(),
+        BorderStyle::default(),
+    ));
+    let text_origin = point(
+        origin.x + (badge_w - shaped.width) * 0.5,
+        origin.y + (badge_h - font_size) * 0.5 - px(1.),
+    );
+    let _ = shaped.paint(
+        text_origin,
+        font_size,
+        gpui::TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+}
+
+pub(crate) fn paint_selected(
+    selected: &std::ops::Range<usize>,
+    text_layout: &TextLayout,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    paint_highlight_range(selected, cx.theme().selection, text_layout, bounds, window);
 }
 
 #[cfg(test)]

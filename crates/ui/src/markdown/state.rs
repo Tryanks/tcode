@@ -25,7 +25,10 @@ use super::{
     mermaid,
     nodes::BlockNode,
     render::{self, RootItem},
-    selection::{Membership, PaintedRun, PaintedRuns, RunOrigin, SelectionDocument},
+    selection::{
+        AnnotationMark, Membership, PaintedRun, PaintedRuns, ResolvedAnnotationMark, RunOrigin,
+        SelectionDocument, locate_annotation_marks,
+    },
     stream_fade::{FadeFrame, Fades, StreamFade},
 };
 
@@ -96,6 +99,8 @@ pub struct MarkdownState {
     motion: crate::motion::owned::Owned,
     layout_revision: usize,
     pub(super) selection: Option<Membership>,
+    annotation_marks: Vec<AnnotationMark>,
+    pub(super) resolved_annotations: Vec<ResolvedAnnotationMark>,
     owns_selection: bool,
     own_selection_focus_out: Option<gpui::Subscription>,
     pub(super) runs: PaintedRuns,
@@ -154,6 +159,8 @@ impl MarkdownState {
             motion: Default::default(),
             layout_revision: 0,
             selection: None,
+            annotation_marks: Vec::new(),
+            resolved_annotations: Vec::new(),
             owns_selection: false,
             own_selection_focus_out: None,
             runs: PaintedRuns::default(),
@@ -278,6 +285,19 @@ impl MarkdownState {
         });
         self.owns_selection = false;
         self.own_selection_focus_out = None;
+        cx.notify();
+    }
+
+    pub(crate) fn set_annotation_marks(
+        &mut self,
+        marks: Vec<AnnotationMark>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.annotation_marks == marks {
+            return;
+        }
+        self.annotation_marks = marks;
+        self.resolved_annotations = locate_annotation_marks(&self.parsed, &self.annotation_marks);
         cx.notify();
     }
 
@@ -609,6 +629,7 @@ impl MarkdownState {
         let invalid = first_changed + kept;
         let old_item_count = self.items.len();
         self.parsed = Rc::new(BlockNode::Root { children: blocks });
+        self.resolved_annotations = locate_annotation_marks(&self.parsed, &self.annotation_marks);
         self.items = items.into();
         self.layout_revision = self.layout_revision.wrapping_add(1);
 
@@ -647,6 +668,7 @@ impl MarkdownState {
         let parsed_document = super::parse::parse_document(&self.text);
         self.items = root_items(&parsed_document.root);
         self.parsed = Rc::new(parsed_document.root);
+        self.resolved_annotations = locate_annotation_marks(&self.parsed, &self.annotation_marks);
         self.root_block_starts = parsed_document.root_starts;
         self.defines_links = parsed_document.defines_links;
         self.layout_revision = self.layout_revision.wrapping_add(1);

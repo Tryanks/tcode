@@ -14,7 +14,10 @@ use gpui::{
 
 use super::{
     nodes::LinkMark,
-    selection::{PaintedRun, RunOrigin},
+    selection::{
+        AnnotationHighlight, PaintedRun, RunOrigin, annotation_run_range, paint_annotation_badge,
+        paint_highlight_range,
+    },
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
 
@@ -45,6 +48,7 @@ pub(super) struct Inline {
     text_layout: TextLayout,
     origin: Option<RunOrigin>,
     selected: Option<Range<usize>>,
+    annotation_ranges: Vec<(Range<usize>, usize, AnnotationHighlight, bool)>,
     link_rows: Rc<Vec<LinkRow>>,
 }
 
@@ -79,6 +83,7 @@ impl Inline {
             text_layout,
             origin: None,
             selected: None,
+            annotation_ranges: Vec::new(),
             link_rows: Rc::default(),
         }
     }
@@ -248,6 +253,16 @@ impl Element for Inline {
                 .collect(),
         );
         let view = self.view.read(cx);
+        if let Some(origin) = &self.origin {
+            self.annotation_ranges = view
+                .resolved_annotations
+                .iter()
+                .filter_map(|mark| {
+                    let (range, is_end) = annotation_run_range(mark, origin, self.text.len())?;
+                    Some((range, mark.number, mark.kind, is_end))
+                })
+                .collect();
+        }
         if let (Some(origin), Some(_)) = (&self.origin, &view.selection) {
             self.selected = view.selected_range(origin, self.text.len(), cx);
             view.register_run(PaintedRun {
@@ -288,6 +303,26 @@ impl Element for Inline {
         } else {
             self.interactive_text
                 .paint(global_id, None, bounds, &mut (), hitbox, window, cx);
+        }
+
+        for (range, number, kind, is_end) in &self.annotation_ranges {
+            let color = match kind {
+                AnnotationHighlight::Pending | AnnotationHighlight::Draft => {
+                    cx.theme().primary.alpha(0.22)
+                }
+                AnnotationHighlight::Flash => cx.theme().primary.alpha(0.45),
+            };
+            paint_highlight_range(range, color, &text_layout, bounds, window);
+            if *is_end && *number > 0 {
+                paint_annotation_badge(
+                    *number,
+                    range.end,
+                    *kind == AnnotationHighlight::Draft,
+                    &text_layout,
+                    window,
+                    cx,
+                );
+            }
         }
 
         if let Some(selected) = &self.selected {
