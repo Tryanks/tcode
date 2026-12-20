@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tcode_client::speech::SpeechModel;
 use tcode_protocol::{SpeechModelState, SpeechModelStatus};
 
+#[cfg(not(linked_engine))]
+use crate::package::{self, PACKAGE};
+
 struct Published {
     repository: &'static str,
     revision: &'static str,
@@ -36,36 +39,51 @@ pub struct ModelFiles {
 }
 
 impl ModelFiles {
+    fn model(&self) -> PathBuf {
+        self.dir.join("sense-voice-small")
+    }
+
     pub(crate) fn recognizer(&self) -> PathBuf {
-        self.dir.join(RECOGNIZER.name)
+        self.model().join(RECOGNIZER.name)
     }
 
     pub(crate) fn speech_detector(&self) -> PathBuf {
-        self.dir.join(SPEECH_DETECTOR.name)
+        self.model().join(SPEECH_DETECTOR.name)
     }
 
-    fn state(&self) -> SpeechModelState {
-        if !runs_here() {
-            SpeechModelState::Unsupported
-        } else if self.recognizer().exists() && self.speech_detector().exists() {
-            SpeechModelState::Ready
-        } else {
-            SpeechModelState::Absent
+    #[cfg(not(linked_engine))]
+    pub(crate) fn engine(&self) -> PathBuf {
+        self.dir.join("engine")
+    }
+
+    fn look(&self) -> (SpeechModelState, u64) {
+        let missing: u64 = FILES
+            .iter()
+            .filter(|file| !self.model().join(file.name).exists())
+            .map(|file| file.size)
+            .sum();
+        #[cfg(not(linked_engine))]
+        let (missing, on_disk) = match PACKAGE {
+            None => return (SpeechModelState::Unsupported, 0),
+            Some(_) if package::installed(&self.engine()) => {
+                let engine: u64 = std::fs::read_dir(self.engine())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|entry| entry.metadata().ok())
+                    .map(|metadata| metadata.len())
+                    .sum();
+                (missing, SIZE + engine)
+            }
+            Some(package) => (missing + package.size(), 0),
+        };
+        #[cfg(linked_engine)]
+        let on_disk = SIZE;
+        match missing {
+            0 => (SpeechModelState::Ready, on_disk),
+            missing => (SpeechModelState::Absent, missing),
         }
     }
-}
-
-#[cfg(target_arch = "x86_64")]
-fn runs_here() -> bool {
-    is_x86_feature_detected!("avx2")
-        && is_x86_feature_detected!("fma")
-        && is_x86_feature_detected!("f16c")
-        && is_x86_feature_detected!("bmi2")
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-fn runs_here() -> bool {
-    true
 }
 
 #[derive(Clone)]
@@ -79,6 +97,7 @@ struct Shared {
 
 struct Held {
     state: SpeechModelState,
+    size: u64,
     error: Option<String>,
     download: Option<Arc<()>>,
 }
@@ -86,11 +105,13 @@ struct Held {
 impl ModelStore {
     pub fn new(data_dir: &Path) -> Self {
         let files = ModelFiles {
-            dir: data_dir.join("speech").join("sense-voice-small"),
+            dir: data_dir.join("speech"),
         };
+        let (state, size) = files.look();
         Self(Arc::new(Shared {
             held: Mutex::new(Held {
-                state: files.state(),
+                state,
+                size,
                 error: None,
                 download: None,
             }),
@@ -109,7 +130,7 @@ impl SpeechModel for ModelStore {
         let held = self.0.held();
         Some(SpeechModelStatus {
             state: held.state,
-            size: SIZE,
+            size: held.size,
             error: held.error.clone(),
         })
     }
@@ -140,8 +161,8 @@ impl SpeechModel for ModelStore {
     fn cancel_download(&self) {
         self.0.change(|held| {
             if held.download.take().is_some() {
-                held.state = SpeechModelState::Absent;
                 let _ = std::fs::remove_dir_all(&self.0.files.dir);
+                (held.state, held.size) = self.0.files.look();
             }
         });
     }
@@ -151,7 +172,7 @@ impl SpeechModel for ModelStore {
             if held.state == SpeechModelState::Ready {
                 let deleted = std::fs::remove_dir_all(&self.0.files.dir);
                 held.error = deleted.err().map(|error| error.to_string());
-                held.state = self.0.files.state();
+                (held.state, held.size) = self.0.files.look();
             }
         });
     }
@@ -178,21 +199,21 @@ impl Shared {
         self.change(|held| {
             if held.wants(download) {
                 held.download = None;
-                held.state = self.files.state();
+                (held.state, held.size) = self.files.look();
                 held.error = fetched.err();
             }
         });
     }
 
     fn fetch(&self, download: &Arc<()>) -> Result<(), String> {
-        let dir = &self.files.dir;
-        let unwritable = |error| format!("could not write {}: {error}", dir.display());
-        std::fs::create_dir_all(dir).map_err(unwritable)?;
+        let unwritable = |error| format!("could not write {}: {error}", self.files.dir.display());
+        let model = self.files.model();
+        std::fs::create_dir_all(&model).map_err(unwritable)?;
         let mut before = 0;
         for file in FILES {
-            let to = dir.join(file.name);
+            let to = model.join(file.name);
             if !to.exists() {
-                let part = dir.join(format!("{}.part", file.name));
+                let part = model.join(format!("{}.part", file.name));
                 let urls = HOSTS.map(|host| {
                     format!(
                         "{host}/{}/resolve/{}/{}",
@@ -205,8 +226,23 @@ impl Shared {
                 if held.wants(download) {
                     std::fs::rename(&part, &to).map_err(unwritable)?;
                 }
+                before += file.size;
             }
-            before += file.size;
+        }
+        #[cfg(not(linked_engine))]
+        if let Some(package) = PACKAGE
+            && !package::installed(&self.files.engine())
+        {
+            let progress = |done| self.progress(download, before + done);
+            let unpacked = package.fetch(&self.files.dir, progress)?;
+            let engine = self.files.engine();
+            let held = self.held();
+            if held.wants(download) {
+                if engine.exists() {
+                    std::fs::remove_dir_all(&engine).map_err(unwritable)?;
+                }
+                std::fs::rename(&unpacked, &engine).map_err(unwritable)?;
+            }
         }
         Ok(())
     }
@@ -219,8 +255,9 @@ impl Shared {
         let SpeechModelState::Downloading { done } = held.state else {
             return false;
         };
+        let size = held.size;
         drop(held);
-        if now.abs_diff(done) >= SIZE / 1000 {
+        if now.abs_diff(done) >= size / 1000 {
             self.change(|held| {
                 if held.wants(download) {
                     held.state = SpeechModelState::Downloading { done: now };

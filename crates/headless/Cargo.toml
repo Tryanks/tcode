@@ -10,8 +10,6 @@ path = "src/main.rs"
 [features]
 default = []
 web = []
-# Dictation recognises speech on the GPU through Vulkan; see crates/speech.
-vulkan = ["tcode-speech/vulkan"]
 
 [dependencies]
 agent = { path = "../agent", default-features = false }

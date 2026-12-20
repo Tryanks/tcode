@@ -4,7 +4,7 @@ use async_channel::Sender;
 use tcode_client::speech::{SpeechError, Transcriber, Transcription};
 use tcode_protocol::DictationUpdate;
 
-use crate::engine::{self, Backend, Heard};
+use crate::engine::{self, Heard};
 use crate::model::ModelStore;
 
 pub struct ThreadTranscriber(ModelStore);
@@ -26,8 +26,8 @@ impl Transcriber for ThreadTranscriber {
             let tell = |update| {
                 let _ = updates.try_send(update);
             };
-            if let Err(error) = engine::transcribe(&files, Backend::Cpu, &heard, tell) {
-                tell(DictationUpdate::Failed(error.to_string()));
+            if let Err(error) = engine::transcribe(&files, false, &heard, tell) {
+                tell(DictationUpdate::Failed(error));
             }
         });
         Ok(Box::new(Recording(audio)))
