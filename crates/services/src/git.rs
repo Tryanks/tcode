@@ -14,6 +14,7 @@ const NEW_PREFIX: &str = "b/";
 fn patch_command() -> Vec<String> {
     vec![
         "diff".into(),
+        "--no-ext-diff".into(),
         format!("--src-prefix={OLD_PREFIX}"),
         format!("--dst-prefix={NEW_PREFIX}"),
     ]
@@ -684,6 +685,7 @@ pub(crate) mod tests {
         let git = |args: &[&str]| run(&root, args);
         let base = "main";
         git(&["config", "diff.mnemonicPrefix", "true"]);
+        git(&["config", "diff.external", "echo"]);
         git(&["checkout", "-b", "feature"]);
         std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
         std::fs::write(root.join("untracked.txt"), "new\n").unwrap();
