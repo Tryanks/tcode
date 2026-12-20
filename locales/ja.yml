@@ -3216,6 +3216,8 @@ control:
     deleted_thread: "削除されたスレッド"
   reference:
     group: "スレッド"
+  agent_reference:
+    group: "エージェント"
   follow_up:
     marker: "フォローアップ中"
     add: "フォローアップに追加"

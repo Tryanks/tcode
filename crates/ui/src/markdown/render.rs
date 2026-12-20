@@ -880,11 +880,20 @@ fn marks_for_node(marks: &[(Range<usize>, TextMark)], offset: usize, cx: &mut Ap
             fonts.push((range.clone(), cx.theme().mono_font_family.clone()));
         }
         if let Some(link) = mark.link.clone() {
-            highlight.color = Some(cx.theme().link);
-            highlight.underline = Some(gpui::UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            });
+            if let Some(agent) = tcode_core::agent_mention::AgentMentionRef::parse_url(&link.url) {
+                let tint: gpui::Hsla =
+                    tcode_core::provider_colors::builtin_provider_color(agent.provider)
+                        .map(|color| gpui::rgb(color).into())
+                        .unwrap_or_else(|| cx.theme().primary);
+                highlight.background_color = Some(tint.opacity(0.16));
+                highlight.font_weight = Some(FontWeight::MEDIUM);
+            } else {
+                highlight.color = Some(cx.theme().link);
+                highlight.underline = Some(gpui::UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                });
+            }
             links.push((range.clone(), link));
         }
         highlights.push((range, highlight));

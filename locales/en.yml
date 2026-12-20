@@ -3216,6 +3216,8 @@ control:
     deleted_thread: "deleted thread"
   reference:
     group: "Threads"
+  agent_reference:
+    group: "Agents"
   follow_up:
     marker: "On Follow-up"
     add: "Add to Follow-up"

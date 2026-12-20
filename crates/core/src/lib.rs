@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 pub mod acp;
+pub mod agent_mention;
 pub mod attachments;
 pub mod collaboration;
 pub mod control;

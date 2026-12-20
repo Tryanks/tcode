@@ -63,8 +63,8 @@ use gpui_base::ElementExt as _;
 
 use crate::attachments::attach_error_message;
 use crate::composer_trigger::{
-    ComposerTrigger, TriggerKind, detect_composer_trigger, serialize_composer_file_link,
-    serialize_composer_thread_link,
+    ComposerTrigger, TriggerKind, detect_composer_trigger, serialize_composer_agent_link,
+    serialize_composer_file_link, serialize_composer_thread_link,
 };
 use crate::context_meter;
 use crate::provider_card::profile_glyph;

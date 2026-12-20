@@ -142,6 +142,20 @@ pub fn provider_key(provider: ProviderKind) -> &'static str {
     }
 }
 
+pub fn provider_from_key(key: &str) -> Option<ProviderKind> {
+    match key.trim() {
+        "codex" => Some(ProviderKind::Codex),
+        "claude" => Some(ProviderKind::ClaudeCode),
+        "pi" => Some(ProviderKind::Pi),
+        "opencode" => Some(ProviderKind::OpenCode),
+        "cursor" => Some(ProviderKind::Cursor),
+        "grok" => Some(ProviderKind::Grok),
+        "antigravity" => Some(ProviderKind::Antigravity),
+        "acp" => Some(ProviderKind::Acp),
+        _ => None,
+    }
+}
+
 pub fn acp_color_key(agent_id: &str) -> String {
     format!("acp:{agent_id}")
 }

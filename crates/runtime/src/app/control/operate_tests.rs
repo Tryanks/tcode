@@ -1049,3 +1049,65 @@ fn only_the_thread_researching_a_guide_is_given_the_tool_that_writes_it() {
     assert_eq!(guides[0].text, "Brief it one change at a time.");
     assert_eq!(guides[0].thread_id.as_deref(), Some("research"));
 }
+
+#[test]
+fn start_thread_rejects_raw_agent_mention_urls_with_split_field_hints() {
+    let store = TestStore::new("tcode-control-agent-mention-hint");
+    let root = store.root().join("project");
+    stored_project(&store, "a", &root, |_| {});
+    store.thread_in("lead", ProviderKind::ClaudeCode, "a", &root, |_| {});
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = controlled_host(cx, &store);
+
+    let in_provider = state
+        .control_op(
+            cx,
+            "lead",
+            ControlOp::StartThread(StartThreadParams {
+                project_id: None,
+                cwd: None,
+                workspace: None,
+                subagent: Some(true),
+                provider: "tcode-agent://codex/gpt-5.4".into(),
+                acp_agent: None,
+                model: None,
+                profile: None,
+                options: None,
+                title: None,
+                message: "review".into(),
+                attachments: None,
+                request_id: "r1".into(),
+            }),
+        )
+        .unwrap_err();
+    assert!(in_provider.contains("provider: \"codex\""), "{in_provider}");
+    assert!(in_provider.contains("model: \"gpt-5.4\""), "{in_provider}");
+
+    let in_model = state
+        .control_op(
+            cx,
+            "lead",
+            ControlOp::StartThread(StartThreadParams {
+                project_id: None,
+                cwd: None,
+                workspace: None,
+                subagent: Some(true),
+                provider: "claude".into(),
+                acp_agent: None,
+                model: Some("tcode-agent://acp/devin?model=sonnet".into()),
+                profile: None,
+                options: None,
+                title: None,
+                message: "review".into(),
+                attachments: None,
+                request_id: "r2".into(),
+            }),
+        )
+        .unwrap_err();
+    assert!(in_model.contains("provider: \"acp\""), "{in_model}");
+    assert!(in_model.contains("acp_agent: \"devin\""), "{in_model}");
+    assert!(
+        in_model.contains("options: {\"acp:model\": \"sonnet\"}"),
+        "{in_model}"
+    );
+}

@@ -1,7 +1,7 @@
 use std::pin::Pin;
 
 use super::*;
-use crate::app::orchestrate::{provider_named, resolve_child_permission, resolve_child_worktree};
+use crate::app::orchestrate::{resolve_child_permission, resolve_child_worktree};
 use crate::app::sessions::{directory_within, fork_refusal, read_attachments};
 use control_mcp::{
     ActionResponse, BatchResponse, BatchResult, ControlThreadParams, ControlThreadResponse,
@@ -11,10 +11,11 @@ use control_mcp::{
     SetModelGuideParams, StartThreadParams, StartThreadResponse, TerminalOp, TerminalParams,
     Workspace,
 };
+use tcode_core::agent_mention::AgentMentionRef;
 use tcode_core::control::{StartedBy, action};
 use tcode_core::project::ChildExpectation;
 use tcode_core::pull_request::{PullRequestKey, PullRequestSource};
-use tcode_core::settings::provider_key;
+use tcode_core::settings::{provider_from_key, provider_key};
 use tcode_protocol::{Command, CommandResponse, PullRequestAction, PullRequestActionResult};
 
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
@@ -305,11 +306,19 @@ impl AppState {
             Some(workspace) => workspace == Workspace::Worktree,
             None => subagent && self.settings.subagents.child_worktrees,
         };
-        let provider = provider_named(&params.provider).ok_or_else(|| {
-            format!(
-                "unknown provider: {}; start_thread starts any provider list_providers lists",
-                params.provider.trim()
-            )
+        let provider = provider_from_key(&params.provider).ok_or_else(|| {
+            if let Some(mention) = AgentMentionRef::parse_url(params.provider.trim()) {
+                format!(
+                    "unknown provider: {}; split the tcode-agent:// link into {}",
+                    params.provider.trim(),
+                    mention.start_thread_hint()
+                )
+            } else {
+                format!(
+                    "unknown provider: {}; start_thread starts any provider list_providers lists",
+                    params.provider.trim()
+                )
+            }
         })?;
         let acp_agent_id = params
             .acp_agent
@@ -381,6 +390,12 @@ impl AppState {
             .model
             .map(|model| model.trim().to_owned())
             .filter(|model| !model.is_empty());
+        if let Some(mention) = model.as_deref().and_then(AgentMentionRef::parse_url) {
+            return Err(format!(
+                "invalid model: pass split fields instead of a tcode-agent:// link ({})",
+                mention.start_thread_hint()
+            ));
+        }
         if provider == ProviderKind::Acp && model.is_some() {
             return Err(
                 "model is not supported for acp; pass options: {\"acp:model\": \"...\"} instead"

@@ -188,19 +188,27 @@ pub(super) fn slash_command(
 
 pub(crate) type ComposerDestination = String;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum MenuIcon {
     File,
     Folder,
     Command,
     Skill,
     Thread,
+    Agent {
+        provider: agent::ProviderKind,
+        profile_id: Option<String>,
+    },
 }
 
 #[derive(Clone, PartialEq)]
 pub(super) enum MenuAccept {
     InsertPath(String),
     InsertThread(String),
+    InsertAgent {
+        target: tcode_core::agent_mention::AgentMentionRef,
+        label: String,
+    },
     InsertSkill(String),
     InsertCommand(String),
     InsertLater,

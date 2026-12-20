@@ -126,6 +126,14 @@ pub fn serialize_composer_thread_link(thread_id: &str, title: &str) -> String {
     format!("[@{label}]({url})")
 }
 
+pub fn serialize_composer_agent_link(
+    target: &tcode_core::agent_mention::AgentMentionRef,
+    label: &str,
+) -> String {
+    let label = escape_markdown_link_label(label);
+    format!("[@{label}]({})", target.to_url())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

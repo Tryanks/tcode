@@ -3209,6 +3209,8 @@ control:
     deleted_thread: "已删除的线程"
   reference:
     group: "线程"
+  agent_reference:
+    group: "代理"
   follow_up:
     marker: "待跟进"
     add: "加入待跟进"

@@ -6,6 +6,7 @@ pub(super) enum LinkTarget {
     Local(PathBuf),
     Thread(OpenThreadAnchor),
     MachineThread(OpenMachineThreadAnchor),
+    Agent(tcode_core::agent_mention::AgentMentionRef),
 }
 
 crate::actions!(tcode_markdown @debug =>
@@ -37,6 +38,7 @@ impl LinkTarget {
                 Some(position) => format!("{}@{}#{position}", anchor.thread_id, anchor.machine),
                 None => format!("{}@{}", anchor.thread_id, anchor.machine),
             },
+            Self::Agent(agent) => agent.display_summary(),
         }
     }
 
@@ -51,6 +53,7 @@ impl LinkTarget {
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
             Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
+            Self::Agent(_) => {}
         }
     }
 }
@@ -72,6 +75,9 @@ pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) 
             thread_id: thread_id.to_owned(),
             position,
         });
+    }
+    if let Some(agent) = tcode_core::agent_mention::AgentMentionRef::parse_url(url) {
+        return LinkTarget::Agent(agent);
     }
     if let Some(path) = file_url_path(url, elsewhere) {
         return LinkTarget::Local(path);
@@ -283,6 +289,15 @@ mod tests {
                 "{target}"
             );
         }
+        assert_eq!(
+            resolve_link("tcode-agent://codex/gpt-5.4", None, false),
+            LinkTarget::Agent(tcode_core::agent_mention::AgentMentionRef {
+                provider: agent::ProviderKind::Codex,
+                profile_id: None,
+                acp_agent_id: None,
+                model: Some("gpt-5.4".into()),
+            })
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -130,13 +130,6 @@ pub(in crate::chat) struct ThreadCard {
     copy: Vec<(String, String)>,
 }
 
-fn provider_named(name: &str) -> Option<ProviderKind> {
-    ProviderKind::NATIVE
-        .into_iter()
-        .chain([ProviderKind::Acp])
-        .find(|kind| tcode_core::settings::provider_key(*kind) == name.trim())
-}
-
 fn joined<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> String {
     parts
         .into_iter()
@@ -197,7 +190,7 @@ impl TimelineView {
                     .thread_id
                     .as_deref()
                     .and_then(|id| store.thread_meta(id));
-                let requested = start.provider.and_then(provider_named);
+                let requested = start.provider.and_then(tcode_core::settings::provider_from_key);
                 let mark = match (meta, requested) {
                     (Some(meta), _) => Mark::Profile(meta.provider, meta.profile_id.clone()),
                     (None, Some(provider)) => Mark::Provider(provider),
@@ -286,7 +279,7 @@ impl TimelineView {
         let machine = crate::machines::machine(start.machine?, cx);
         let there = machine.store.as_ref().map(|store| store.read(cx));
         let meta = there.and_then(|store| store.thread_meta(start.thread_id.as_deref()?));
-        let requested = start.provider.and_then(provider_named);
+        let requested = start.provider.and_then(tcode_core::settings::provider_from_key);
         let mark = match (meta, requested) {
             (Some(meta), _) => Mark::Profile(meta.provider, meta.profile_id.clone()),
             (None, Some(provider)) => Mark::Provider(provider),
