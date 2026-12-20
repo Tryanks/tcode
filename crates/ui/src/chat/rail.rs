@@ -155,9 +155,7 @@ fn fits(body: f32, width: f32, column: f32) -> bool {
 }
 
 fn reach(body: f32, width: f32, column: f32) -> f32 {
-    (CHAT_CONTENT_MAX_WIDTH + 2. * span(width) - body)
-        .clamp(0., span(width) - CHAT_CONTENT_MIN_PADDING)
-        .min((body - column - 2. * CHAT_CONTENT_MIN_PADDING).max(0.))
+    (width + CHAT_RAIL_EDGE).min((body - column - 2. * CHAT_CONTENT_MIN_PADDING).max(0.))
 }
 
 fn side_widest(body: f32) -> f32 {
@@ -582,8 +580,12 @@ impl RailView {
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
+        let inset_top = cx.theme().tokens.spacing.sm;
+        let header_height = crate::material::bar_height(crate::material::Bar::Section, false);
         let header = kids!(
             crate::material::card_header_row(cx)
+                .h(px(header_height) + inset_top)
+                .pt(inset_top)
                 .dbg(format!("rail-card-{key}"))
                 .relative()
                 .opacity(presence),
