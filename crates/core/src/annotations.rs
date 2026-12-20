@@ -297,7 +297,10 @@ fn percent_decode(input: &str) -> Option<String> {
 }
 
 pub fn annotation_uri(user_entry_id: &str, index: usize) -> String {
-    format!("{ANNOTATION_SCHEME}{}/{index}", percent_encode(user_entry_id))
+    format!(
+        "{ANNOTATION_SCHEME}{}/{index}",
+        percent_encode(user_entry_id)
+    )
 }
 
 pub fn parse_annotation_uri(uri: &str) -> Option<(String, usize)> {
@@ -332,15 +335,19 @@ pub fn link_annotations(markdown: &str, user_entry_id: &str, count: usize) -> St
                 count_fence += 1;
             }
             if count_fence >= 3 {
-                replace_citations(&markdown[plain_start..index], user_entry_id, count, &mut out);
+                replace_citations(
+                    &markdown[plain_start..index],
+                    user_entry_id,
+                    count,
+                    &mut out,
+                );
                 let start = index;
                 index += count_fence;
                 while index < bytes.len() {
                     if bytes[index] == b'\n' {
                         let line_start = index + 1;
                         let mut close = 0;
-                        while line_start + close < bytes.len()
-                            && bytes[line_start + close] == fence
+                        while line_start + close < bytes.len() && bytes[line_start + close] == fence
                         {
                             close += 1;
                         }
@@ -365,7 +372,12 @@ pub fn link_annotations(markdown: &str, user_entry_id: &str, count: usize) -> St
                 ticks += 1;
             }
             if let Some(close_rel) = find_inline_code_end(&markdown[index + ticks..], ticks) {
-                replace_citations(&markdown[plain_start..index], user_entry_id, count, &mut out);
+                replace_citations(
+                    &markdown[plain_start..index],
+                    user_entry_id,
+                    count,
+                    &mut out,
+                );
                 let end = index + ticks + close_rel + ticks;
                 out.push_str(&markdown[index..end]);
                 index = end;
@@ -376,7 +388,12 @@ pub fn link_annotations(markdown: &str, user_entry_id: &str, count: usize) -> St
         if bytes[index] == b'['
             && let Some(end) = find_markdown_link_end(&markdown[index..])
         {
-            replace_citations(&markdown[plain_start..index], user_entry_id, count, &mut out);
+            replace_citations(
+                &markdown[plain_start..index],
+                user_entry_id,
+                count,
+                &mut out,
+            );
             out.push_str(&markdown[index..index + end]);
             index += end;
             plain_start = index;
@@ -520,11 +537,7 @@ pub fn compact(text: &str) -> String {
     text.chars().filter(|ch| !ch.is_whitespace()).collect()
 }
 
-pub fn find_compact(
-    haystack: &str,
-    needle: &str,
-    offset: Option<usize>,
-) -> Option<(usize, usize)> {
+pub fn find_compact(haystack: &str, needle: &str, offset: Option<usize>) -> Option<(usize, usize)> {
     let hay = compact(haystack);
     let want = compact(needle);
     if want.is_empty() {
@@ -610,7 +623,8 @@ mod tests {
         .unwrap();
         let second = Annotation::new("entry-2", None, "second snippet", None, None).unwrap();
 
-        let prompt = append_annotations_to_prompt("Explain please", &[first.clone(), second.clone()]);
+        let prompt =
+            append_annotations_to_prompt("Explain please", &[first.clone(), second.clone()]);
         assert!(prompt.starts_with("Explain please\n\n<annotations>\n"));
         assert!(prompt.contains("Annotation 1"));
         assert_eq!(strip_annotations(&prompt), "Explain please");
