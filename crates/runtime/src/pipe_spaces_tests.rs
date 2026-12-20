@@ -412,6 +412,10 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         },
         Topic::StorageMigration,
         Topic::DiskUsage,
+        Topic::SpeechModel,
+        Topic::Dictation {
+            dictation_id: "theirs".into(),
+        },
         Topic::SpaceIndex {
             space_id: "other".into(),
         },

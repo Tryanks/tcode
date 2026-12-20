@@ -1,5 +1,6 @@
 package com.tryanks.tcode;
 
+import android.Manifest;
 import android.app.NativeActivity;
 import android.app.PendingIntent;
 import android.app.Activity;
@@ -95,6 +96,7 @@ public final class GpuiActivity extends NativeActivity {
 
     private static final int REQUEST_CAMERA = 6102;
     private static final int REQUEST_IMAGES = 6103;
+    private static final int REQUEST_MICROPHONE = 6104;
     private static final int HOST_OK = 0;
     private static final int HOST_CANCELLED = 1;
     private static final int HOST_ERROR = 2;
@@ -108,6 +110,7 @@ public final class GpuiActivity extends NativeActivity {
     private boolean keyboardShowPending;
     private long cameraRequest;
     private long imageRequest;
+    private long microphoneRequest;
     private ConnectivityManager.NetworkCallback networkCallback;
     private android.net.wifi.WifiManager.MulticastLock multicastLock;
 
@@ -268,6 +271,7 @@ public final class GpuiActivity extends NativeActivity {
     private native void nativeImagePicked(long requestId, String name, String mime, byte[] bytes);
     private native void nativeImagePickFinished(long requestId, int status, String error);
     private native void nativeNetworkChanged();
+    private native void nativeMicrophoneAnswered(long requestId, boolean allowed);
     private native void nativeScrollCaptureSearch(long request);
     private native void nativeScrollCaptureStart();
     private native void nativeScrollCaptureImage(long request, int top);
@@ -643,6 +647,32 @@ public final class GpuiActivity extends NativeActivity {
      * {@link #nativeImagePicked} per image and {@link #nativeImagePickFinished}
      * once, in that order; a dismissed picker finishes with no images.
      */
+    public void gpuiRequestMicrophone(long requestId) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            nativeMicrophoneAnswered(requestId, true);
+            return;
+        }
+        if (microphoneRequest != 0) {
+            nativeMicrophoneAnswered(microphoneRequest, false);
+        }
+        microphoneRequest = requestId;
+        requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_MICROPHONE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_MICROPHONE || microphoneRequest == 0) {
+            return;
+        }
+        long request = microphoneRequest;
+        microphoneRequest = 0;
+        nativeMicrophoneAnswered(request, grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+    }
+
     public void gpuiPickImages(long requestId) {
         if (imageRequest != 0) {
             nativeImagePickFinished(requestId, HOST_ERROR, "busy");

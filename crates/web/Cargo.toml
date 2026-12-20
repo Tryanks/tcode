@@ -19,7 +19,7 @@ gpui_web = { package = "gpui-fast-web", version = "0.1.20", default-features = f
 console_error_panic_hook = "0.1"
 tcode-core = { path = "../core", default-features = false }
 tcode-protocol = { path = "../protocol", default-features = false }
-tcode-client = { path = "../client" }
+tcode-client = { path = "../client", features = ["microphone"] }
 tcode-ui = { path = "../ui", default-features = false }
 async-channel = "2"
 futures-lite = "2"
@@ -36,4 +36,7 @@ web-sys = { version = "=0.3.107", features = [
     "AbortController", "AbortSignal", "Request", "RequestInit", "Response", "Headers",
     "ReadableStream", "ReadableStreamDefaultReader",
     "PointerEvent", "MouseEvent", "UiEvent", "HtmlElement", "HtmlTextAreaElement", "VisualViewport",
+    "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "DomException",
+    "AudioContext", "BaseAudioContext", "AudioNode", "AudioDestinationNode", "AudioWorklet",
+    "Worklet", "AudioWorkletNode", "MediaStreamAudioSourceNode", "MessagePort",
 ] }

@@ -1,3 +1,7 @@
+use std::{any::Any, future::Future, pin::Pin, rc::Rc, sync::Arc};
+
+use tcode_protocol::{DictationUpdate, SpeechModelStatus};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
     Ready,
@@ -8,6 +12,17 @@ pub enum SpeechEvent {
     PermissionDenied,
     Unsupported,
     Error(SpeechError),
+}
+
+impl From<DictationUpdate> for SpeechEvent {
+    fn from(update: DictationUpdate) -> Self {
+        match update {
+            DictationUpdate::Hypothesis(text) => Self::Hypothesis(text),
+            DictationUpdate::Phrase(text) => Self::Phrase(text),
+            DictationUpdate::Finished => Self::Finished,
+            DictationUpdate::Failed(error) => Self::Error(SpeechError::Recognizer(error)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +65,14 @@ pub trait SpeechSession {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    System,
+    InsecurePage,
+}
+
 pub trait SpeechRecognizer {
-    fn is_available(&self, locale: &str) -> bool;
+    fn availability(&self, locale: &str) -> Result<(), Unavailable>;
     fn permission_refresh(&self) -> Option<fn()> {
         None
     }
@@ -62,16 +83,79 @@ pub trait SpeechRecognizer {
     ) -> Result<Box<dyn SpeechSession>, SpeechError>;
 }
 
-#[cfg(all(feature = "voice", any(target_os = "macos", target_os = "windows")))]
+pub const SAMPLE_RATE: u32 = 16_000;
+
+pub trait Transcriber: Send + Sync {
+    fn start(
+        &self,
+        updates: async_channel::Sender<DictationUpdate>,
+    ) -> Result<Box<dyn Transcription>, SpeechError>;
+}
+
+pub trait Transcription: Send {
+    fn hear(&mut self, samples: &[f32]);
+    fn finish(&mut self);
+}
+
+pub trait SpeechModel: Send + Sync {
+    fn status(&self) -> Option<SpeechModelStatus>;
+    fn changes(&self) -> async_channel::Receiver<()>;
+    fn download(&self);
+    fn cancel_download(&self);
+    fn delete(&self);
+}
+
+pub fn to_pcm(samples: &[f32]) -> Vec<u8> {
+    samples
+        .iter()
+        .flat_map(|sample| ((sample.clamp(-1., 1.) * 32767.) as i16).to_le_bytes())
+        .collect()
+}
+
+pub fn from_pcm(pcm: &[u8]) -> Vec<f32> {
+    pcm.as_chunks()
+        .0
+        .iter()
+        .map(|&sample| f32::from(i16::from_le_bytes(sample)) / 32768.)
+        .collect()
+}
+
+pub type Opening = Pin<Box<dyn Future<Output = Result<Capture, SpeechError>>>>;
+
+pub struct Capture {
+    pub sample_rate: u32,
+    pub audio: async_channel::Receiver<Result<Vec<f32>, SpeechError>>,
+    pub stream: Box<dyn Any>,
+}
+
+pub trait Microphone {
+    fn availability(&self) -> Result<(), Unavailable> {
+        Ok(())
+    }
+
+    fn open(&self) -> Opening;
+}
+
+#[derive(Clone)]
+pub struct ModelSpeech {
+    pub recognizer: Rc<dyn SpeechRecognizer>,
+    pub model: Arc<dyn SpeechModel>,
+}
+
+pub(crate) mod host;
+pub use host::HostSpeech;
+#[cfg(any(feature = "microphone", all(feature = "voice", target_os = "macos")))]
 mod level;
 #[cfg(all(feature = "voice", target_os = "macos"))]
 mod macos;
-#[cfg(all(feature = "voice", target_os = "windows"))]
-mod windows;
+#[cfg(feature = "microphone")]
+mod microphone;
+#[cfg(feature = "microphone")]
+mod resample;
 #[cfg(all(feature = "voice", target_os = "macos"))]
-pub use macos::SystemRecognizer;
-#[cfg(all(feature = "voice", target_os = "windows"))]
-pub use windows::SystemRecognizer;
+pub use macos::{SystemRecognizer, request_microphone};
+#[cfg(feature = "microphone")]
+pub use microphone::MicrophoneRecognizer;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SpeechStatus {

@@ -416,6 +416,7 @@ async fn pump(
                                             | "storage_migration_replaced"
                                             | "disk_usage_replaced"
                                             | "project_moves_replaced"
+                                            | "speech_model_replaced"
                                     )
                                 })
                                 .map(|kind| format!("{kind}:{topic}"));

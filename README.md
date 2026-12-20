@@ -68,6 +68,15 @@ Queued messages show above the composer and offer a steer action where supported
 send it as context), an embedded preview browser the agent can drive over MCP,
 and a live plan/task panel.
 
+**Voice input.** The composer's microphone types what you say. On Windows, Linux
+and Android, Tcode recognizes speech on the device itself with SenseVoice Small
+(Chinese, Cantonese, English, Japanese and Korean), downloaded once from
+**Settings → Voice input** (about 250 MB) and run on the GPU through Vulkan on
+Windows x64 and Linux where a driver offers one. macOS uses Apple's dictation
+unless you choose the local model there, which runs on Metal; iOS uses Apple's
+dictation. In the browser the page records and the machine serving it
+recognizes the speech; browsers let only HTTPS pages record.
+
 <div align="center">
 <img src="docs/images/diff.png" width="49%" alt="Diff panel">
 <img src="docs/images/queue.png" width="49%" alt="Queued messages above the composer">
@@ -283,6 +292,13 @@ T3 Tools, and Tcode keeps borrowing good ideas from it: it reads T3 Code's
 
 Built with [GPUI](https://gpui.rs) and
 [gpui-kit](https://github.com/longbridge/gpui-kit).
+
+Voice input recognizes speech with
+[SenseVoice Small](https://github.com/FunAudioLLM/SenseVoice), published by
+FunAudioLLM of Alibaba's Tongyi Lab under the
+[FunASR Model License](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE),
+run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) on
+[ggml](https://github.com/ggml-org/ggml).
 
 ## License
 

@@ -257,6 +257,12 @@ mod jni_exports {
         fn Java_com_tryanks_tcode_GpuiActivity_nativeNetworkChanged() {
             crate::host::network_changed();
         }
+        fn Java_com_tryanks_tcode_GpuiActivity_nativeMicrophoneAnswered(
+            request_id: jlong,
+            allowed: jboolean
+        ) {
+            crate::host::deliver_microphone_answer(request_id as u64, allowed);
+        }
     }
 
     env_exports! {

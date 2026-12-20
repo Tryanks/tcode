@@ -17,6 +17,12 @@ concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  # MSVC compiles ggml for Arm only with GGML_NATIVE, whose probes would run
+  # the target's code; their answers are the Armv8.0 baseline every Windows on
+  # Arm device has.
+  WINDOWS_ARM_ENGINE_CMAKE_ARGS: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=ON -DGGML_MACHINE_SUPPORTS_dotprod=OFF -DGGML_MACHINE_SUPPORTS_i8mm=OFF -DGGML_MACHINE_SUPPORTS_sve=OFF -DGGML_MACHINE_SUPPORTS_sme=OFF -DGGML_MACHINE_SUPPORTS_fma=ON
+
 # Tag-scoped caches, Cargo's or Docker's, cannot warm the next release and
 # evict the main CI caches from the shared Actions quota.
 jobs:
@@ -124,6 +130,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows
             arch: x64
+            vulkan: true
           - label: Windows arm64
             os: windows-2022
             target: aarch64-pc-windows-msvc
@@ -134,11 +141,13 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux
             arch: x64
+            vulkan: true
           - label: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux
             arch: arm64
+            vulkan: true
           - label: iOS arm64
             # The host targets iOS 27 (UIWindowScene.displayLink); macos-26 images
             # ship only Xcode 26.x, so the IPA needs GitHub's Xcode 27 image.
@@ -175,14 +184,32 @@ jobs:
             build-essential clang cmake pkg-config libssl-dev libzstd-dev \
             libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev libvulkan-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev
+            glslc spirv-headers libwebkit2gtk-4.1-dev libgtk-3-dev
+
+      - &install-vulkan-sdk
+        # LunarG prunes old SDK downloads: a version bump needs its URL to exist.
+        name: Install the Vulkan SDK
+        if: matrix.platform == 'windows' && matrix.vulkan
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.350.0
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\vulkan_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe"
+          & "$env:RUNNER_TEMP\vulkan_sdk.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
 
       - name: Build release binary
         if: matrix.platform != 'ios'
         shell: bash
         run: |
           start=$SECONDS
-          cargo build --release --locked --target "${{ matrix.target }}"
+          features=()
+          if [[ "${{ matrix.vulkan }}" == true ]]; then features=(--features vulkan); fi
+          if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
+            export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
+          fi
+          cargo build --release --locked --target "${{ matrix.target }}" "${features[@]}"
           elapsed=$((SECONDS - start))
           echo "### ${{ matrix.label }} build: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
@@ -200,6 +227,26 @@ jobs:
             echo "::error::tcode links a GTK/WebKitGTK library directly; add it to crates/platform/gtk-dlopen"
             exit 1
           fi
+          if grep libvulkan <<<"$needed"; then
+            echo "::error::tcode links the Vulkan loader directly; forward the function in crates/speech/src/vulkan.rs"
+            exit 1
+          fi
+
+      # Speech recognition loads the Vulkan loader when it starts
+      # (crates/speech/src/vulkan.rs), so Tcode starts on a machine without one.
+      - &check-windows-vulkan
+        name: Check the Windows binary does not import the Vulkan loader
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for binary in target/${{ matrix.target }}/release/tcode*.exe; do
+            imports=$(llvm-readobj --coff-imports "$binary")
+            if grep -i 'vulkan-1' <<<"$imports"; then
+              echo "::error::$binary imports the Vulkan loader; forward the function in crates/speech/src/vulkan.rs"
+              exit 1
+            fi
+          done
 
       - name: Build unsigned iOS app
         if: matrix.platform == 'ios'
@@ -512,6 +559,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows
             arch: x64
+            vulkan: true
           - label: Windows arm64
             os: windows-2022
             target: aarch64-pc-windows-msvc
@@ -522,11 +570,13 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux
             arch: x64
+            vulkan: true
           - label: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux
             arch: arm64
+            vulkan: true
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -549,7 +599,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang cmake pkg-config libssl-dev libzstd-dev
+            build-essential clang cmake pkg-config libssl-dev libzstd-dev \
+            libvulkan-dev glslc spirv-headers
+
+      - *install-vulkan-sdk
 
       - name: Download browser bundle
         uses: actions/download-artifact@v8
@@ -559,7 +612,27 @@ jobs:
 
       - name: Build headless server with embedded web client
         shell: bash
-        run: cargo build -p tcode-headless --release --locked --features web --target "${{ matrix.target }}"
+        run: |
+          features=web
+          if [[ "${{ matrix.vulkan }}" == true ]]; then features=web,vulkan; fi
+          if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
+            export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
+          fi
+          cargo build -p tcode-headless --release --locked --features "$features" --target "${{ matrix.target }}"
+
+      - name: Check the Linux server does not link the Vulkan loader
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          needed=$(readelf -d "target/${{ matrix.target }}/release/tcode-headless" | grep NEEDED)
+          echo "$needed"
+          if grep libvulkan <<<"$needed"; then
+            echo "::error::tcode-headless links the Vulkan loader directly; forward the function in crates/speech/src/vulkan.rs"
+            exit 1
+          fi
+
+      - *check-windows-vulkan
 
       - name: Package Unix server
         if: matrix.platform != 'windows'
@@ -898,6 +971,7 @@ jobs:
         run: |
           sdkmanager 'ndk;27.1.12297006'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
 
       # Signing credentials are optional. With none of the four ANDROID_* secrets the

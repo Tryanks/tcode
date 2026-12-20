@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-voice = ["dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-av-foundation", "dep:objc2-speech", "dep:windows", "dep:cpal"]
+# The operating system's own dictation.
+voice = ["dep:block2", "dep:objc2", "dep:objc2-foundation", "dep:objc2-av-foundation", "dep:objc2-speech"]
+# Dictation that records a microphone itself and has the audio transcribed.
+microphone = ["dep:rubato"]
 
 [dependencies]
 tcode-protocol = { path = "../protocol", default-features = false }
@@ -16,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 futures-lite = "2"
+rubato = { version = "5.1", default-features = false, optional = true }
 uuid = { version = "1", features = ["v4", "js"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -35,7 +39,3 @@ objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSString"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "SFSpeechRecognizer"], optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-cpal = { version = "0.18.2", optional = true }
-windows = { version = "0.101", features = ["Foundation_Collections", "Globalization", "Media_SpeechRecognition", "Win32_Foundation"], optional = true }

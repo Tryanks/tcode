@@ -1,9 +1,10 @@
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
+
+use crate::download;
 
 pub const MANIFEST: &str = "tcode-release.json";
 pub const SIGNATURE: &str = "tcode-release.json.sig";
@@ -129,70 +130,24 @@ pub fn fetch_asset(
     version: &str,
     name: &str,
     dir: &Path,
-    progress: impl FnMut(u64, u64),
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<std::path::PathBuf, String> {
     let manifest = fetch_manifest(version)?;
     let asset = manifest
         .asset(name)
         .ok_or_else(|| format!("Tcode {version} has no {name}"))?;
     let to = dir.join(&asset.name);
-    if !already_fetched(&to, asset) {
-        download(version, asset, &to, progress)?;
-    }
+    download::fetch(
+        &[asset_url(version, &asset.name)],
+        asset.size,
+        &asset.sha256,
+        &to,
+        |done| {
+            progress(done, asset.size);
+            true
+        },
+    )?;
     Ok(to)
-}
-
-fn already_fetched(path: &Path, asset: &Asset) -> bool {
-    std::fs::read(path).is_ok_and(|bytes| {
-        bytes.len() as u64 == asset.size
-            && hex(&Sha256::digest(&bytes)).eq_ignore_ascii_case(&asset.sha256)
-    })
-}
-
-pub fn download(
-    version: &str,
-    asset: &Asset,
-    to: &Path,
-    mut progress: impl FnMut(u64, u64),
-) -> Result<(), String> {
-    let url = asset_url(version, &asset.name);
-    let mut body = get(&agent(), &url, Duration::from_secs(60 * 60))?.into_reader();
-    let mut file = std::fs::File::create(to)
-        .map_err(|error| format!("could not create {}: {error}", to.display()))?;
-    let mut hasher = Sha256::new();
-    let mut done = 0u64;
-    let mut buffer = vec![0u8; 256 * 1024];
-    loop {
-        let read = body
-            .read(&mut buffer)
-            .map_err(|error| format!("download of {} stopped: {error}", asset.name))?;
-        if read == 0 {
-            break;
-        }
-        done += read as u64;
-        if done > asset.size {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        file.write_all(&buffer[..read])
-            .map_err(|error| format!("could not write {}: {error}", to.display()))?;
-        progress(done, asset.size);
-    }
-    file.sync_all()
-        .map_err(|error| format!("could not write {}: {error}", to.display()))?;
-    let digest = hex(&hasher.finalize());
-    if done != asset.size || !digest.eq_ignore_ascii_case(&asset.sha256) {
-        let _ = std::fs::remove_file(to);
-        return Err(format!(
-            "{} does not match the signed release (size {done} of {}, sha256 {digest})",
-            asset.name, asset.size
-        ));
-    }
-    Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

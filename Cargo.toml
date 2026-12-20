@@ -9,6 +9,7 @@ members = [
     "crates/headless",
     "crates/web",
     "crates/services",
+    "crates/speech",
     "crates/runtime",
     "crates/term",
     "crates/mcp-host",

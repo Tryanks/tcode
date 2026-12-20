@@ -4,7 +4,9 @@ use std::{
     slice,
     sync::atomic::{AtomicU64, Ordering},
 };
-use tcode_client::speech::{SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession};
+use tcode_client::speech::{
+    SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession, Unavailable,
+};
 
 pub(crate) struct IosRecognizer;
 struct Session(u64);
@@ -21,9 +23,12 @@ unsafe extern "C" {
 }
 
 impl SpeechRecognizer for IosRecognizer {
-    fn is_available(&self, locale: &str) -> bool {
+    fn availability(&self, locale: &str) -> Result<(), Unavailable> {
         // SAFETY: Swift copies the locale synchronously on the UIKit main thread.
-        unsafe { tcode_ios_host_speech_available(locale.as_ptr(), locale.len()) != 0 }
+        match unsafe { tcode_ios_host_speech_available(locale.as_ptr(), locale.len()) } {
+            0 => Err(Unavailable::System),
+            _ => Ok(()),
+        }
     }
 
     fn start(

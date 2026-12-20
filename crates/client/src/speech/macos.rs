@@ -2,7 +2,9 @@
 // Licensed under Apache-2.0; see LICENSE-APACHE.
 // Modified for Tcode client sessions and native capture.
 
-use super::{SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession, level::LevelMeter};
+use super::{
+    SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession, Unavailable, level::LevelMeter,
+};
 use async_channel::{Receiver, Sender, unbounded};
 use block2::RcBlock;
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
@@ -55,11 +57,7 @@ impl SystemRecognizer {
             "NSMicrophoneUsageDescription",
         ]
         .iter()
-        .all(|key| {
-            NSBundle::mainBundle()
-                .objectForInfoDictionaryKey(&NSString::from_str(key))
-                .is_some()
-        });
+        .all(|key| described(key));
         // SAFETY: Swift copies the locale before returning.
         let supported = described
             && unsafe { tcode_macos_speech_available(locale.as_ptr(), locale.len()) } != 0;
@@ -71,8 +69,12 @@ impl SystemRecognizer {
 }
 
 impl SpeechRecognizer for SystemRecognizer {
-    fn is_available(&self, _: &str) -> bool {
-        self.supported && SPEECH_AUTHORIZATION.load(Ordering::Relaxed) != DENIED
+    fn availability(&self, _: &str) -> Result<(), Unavailable> {
+        if self.supported && SPEECH_AUTHORIZATION.load(Ordering::Relaxed) != DENIED {
+            Ok(())
+        } else {
+            Err(Unavailable::System)
+        }
     }
 
     fn permission_refresh(&self) -> Option<fn()> {
@@ -116,6 +118,40 @@ impl SpeechRecognizer for SystemRecognizer {
         }
         let task = Box::pin(run(recognition.clone(), receiver));
         Ok(Box::new(Session { recognition, task }))
+    }
+}
+
+fn described(key: &str) -> bool {
+    NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str(key))
+        .is_some()
+}
+
+pub async fn request_microphone() -> Result<(), SpeechError> {
+    if !described("NSMicrophoneUsageDescription") {
+        return Err(SpeechError::Unsupported);
+    }
+    let (answer, answered) = async_channel::bounded(1);
+    ask_for_microphone(move |granted| {
+        _ = answer.try_send(granted);
+    });
+    match answered.recv().await {
+        Ok(true) => Ok(()),
+        _ => Err(SpeechError::PermissionDenied),
+    }
+}
+
+fn ask_for_microphone(answer: impl Fn(bool) + 'static) {
+    // SAFETY: reading the audio media type constant.
+    let audio = unsafe { AVMediaTypeAudio }.expect("AVFoundation defines the audio media type");
+    // SAFETY: the audio media type is valid for capture authorization.
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
+    if status == AVAuthorizationStatus::NotDetermined {
+        let handler = RcBlock::new(move |granted: objc2::runtime::Bool| answer(granted.as_bool()));
+        // SAFETY: callers checked the usage description; the callback only answers.
+        unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &handler) };
+    } else {
+        answer(status == AVAuthorizationStatus::Authorized);
     }
 }
 
@@ -194,27 +230,10 @@ impl Recognition {
     }
 
     fn authorize_microphone(&self) {
-        // SAFETY: reading the audio media type constant.
-        let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
-            self.emit(SpeechEvent::Unsupported);
-            return;
-        };
-        // SAFETY: the audio media type is valid for capture authorization.
-        let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
         let events = self.events.clone();
-        if status == AVAuthorizationStatus::NotDetermined {
-            let handler = RcBlock::new(move |granted: objc2::runtime::Bool| {
-                _ = events.try_send(Event::Microphone(granted.as_bool()));
-            });
-            // SAFETY: usage descriptions were checked; callback only sends a message.
-            unsafe {
-                AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &handler)
-            };
-        } else {
-            _ = events.try_send(Event::Microphone(
-                status == AVAuthorizationStatus::Authorized,
-            ));
-        }
+        ask_for_microphone(move |granted| {
+            _ = events.try_send(Event::Microphone(granted));
+        });
     }
 
     fn begin(&mut self) {

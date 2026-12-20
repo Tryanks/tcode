@@ -480,8 +480,8 @@ impl tcode_client::speech::SpeechSession for Listening {
 }
 
 impl tcode_client::speech::SpeechRecognizer for Recognizer {
-    fn is_available(&self, _: &str) -> bool {
-        true
+    fn availability(&self, _: &str) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
     }
     fn start(
         &self,
@@ -538,6 +538,91 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
     events.try_send(SpeechEvent::Finished).unwrap();
     cx.run_until_parked();
     assert_eq!(sent_texts(&host), ["Note: fix the bug before lunch"]);
+}
+
+#[derive(Default)]
+struct AbsentModel {
+    downloads: std::sync::atomic::AtomicUsize,
+}
+
+impl AbsentModel {
+    fn downloads(&self) -> usize {
+        self.downloads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl tcode_client::speech::SpeechModel for AbsentModel {
+    fn status(&self) -> Option<tcode_protocol::SpeechModelStatus> {
+        Some(tcode_protocol::SpeechModelStatus {
+            state: match self.downloads() {
+                0 => tcode_protocol::SpeechModelState::Absent,
+                _ => tcode_protocol::SpeechModelState::Downloading { done: 0 },
+            },
+            size: 1,
+            error: None,
+        })
+    }
+    fn changes(&self) -> async_channel::Receiver<()> {
+        async_channel::bounded(1).1
+    }
+    fn download(&self) {
+        self.downloads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn cancel_download(&self) {}
+    fn delete(&self) {}
+}
+
+#[gpui::test]
+fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_it(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let recognizer = std::rc::Rc::new(Recognizer::default());
+    let model = std::sync::Arc::new(AbsentModel::default());
+    let speech = tcode_client::speech::ModelSpeech {
+        recognizer: recognizer.clone(),
+        model: model.clone(),
+    };
+    cx.update(|cx| {
+        let client = crate::test_client::TestHost {
+            model_speech: Some(speech),
+            ..Default::default()
+        };
+        crate::test_client::attach(std::rc::Rc::new(client), true, cx);
+        crate::device::DevicePreferences::set_model_dictation(true, cx);
+    });
+    let (_composer, cx) = composer_on(&host, status, cx);
+    let recording = || recognizer.events.borrow().is_some();
+
+    click_draw(cx, "voice-mic");
+    assert!(cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
+    assert_eq!(
+        model.downloads(),
+        0,
+        "nothing is fetched before the user agrees"
+    );
+    cx.update(|window, cx| window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx));
+    draw_settled(cx);
+    assert_eq!(model.downloads(), 0);
+
+    click_draw(cx, "voice-mic");
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(gpui_base::actions::Confirm { secondary: false }),
+            cx,
+        )
+    });
+    draw_settled(cx);
+    assert_eq!(model.downloads(), 1, "agreeing starts the download");
+
+    click_draw(cx, "voice-mic");
+    assert!(!cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
+    assert_eq!(model.downloads(), 1);
+    assert!(
+        !recording(),
+        "the mic never records before the model is there"
+    );
 }
 
 #[gpui::test]

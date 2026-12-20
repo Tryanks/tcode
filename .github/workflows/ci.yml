@@ -68,13 +68,42 @@ jobs:
             build-essential clang cmake pkg-config libssl-dev libzstd-dev \
             libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev \
-            libvulkan-dev libwebkit2gtk-4.1-dev libgtk-3-dev xvfb
+            libvulkan-dev glslc spirv-headers libwebkit2gtk-4.1-dev libgtk-3-dev xvfb
 
       - name: Check formatting
         run: cargo fmt --all --check
 
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # LunarG prunes old SDK downloads: a version bump needs its URL to exist.
+      - name: Install the Vulkan SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.350.0
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\vulkan_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe"
+          & "$env:RUNNER_TEMP\vulkan_sdk.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
+          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
+
+      # Release builds for Windows and Linux recognise speech on the GPU.
+      - name: Run Clippy on the speech engine with Vulkan
+        if: runner.os != 'macOS'
+        run: cargo clippy -p tcode-speech --features vulkan,microphone --all-targets --locked -- -D warnings
+
+      # The release builds Windows on Arm with MSVC, which compiles ggml only
+      # with GGML_NATIVE; its probes would run the target's code, so their
+      # answers are given: the Armv8.0 baseline every Windows on Arm device has.
+      - name: Check the speech engine for Windows on Arm
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=ON -DGGML_MACHINE_SUPPORTS_dotprod=OFF -DGGML_MACHINE_SUPPORTS_i8mm=OFF -DGGML_MACHINE_SUPPORTS_sve=OFF -DGGML_MACHINE_SUPPORTS_sme=OFF -DGGML_MACHINE_SUPPORTS_fma=ON
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo clippy -p tcode-speech --features microphone --target aarch64-pc-windows-msvc --all-targets --locked -- -D warnings
 
       # The container image runs tcode-headless with the browser bundle built
       # in. Release publishing builds both with fat LTO and smoke-tests the
@@ -341,6 +370,7 @@ jobs:
         run: |
           sdkmanager 'ndk;27.1.12297006'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
 
       - name: Install cargo-ndk
         uses: taiki-e/cache-cargo-install-action@v3

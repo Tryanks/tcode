@@ -38,6 +38,7 @@ pub(crate) struct TestHost {
     pub supports_qr: bool,
     pub expect_host_id: Option<String>,
     pub speech: Option<Rc<dyn SpeechRecognizer>>,
+    pub model_speech: Option<tcode_client::speech::ModelSpeech>,
     pub outbox: Option<Arc<dyn Storage>>,
     pub drops: Option<async_channel::Receiver<DroppedFiles>>,
     pub hosts: RefCell<Vec<PairedHost>>,
@@ -78,6 +79,7 @@ impl Default for TestHost {
             supports_qr: false,
             expect_host_id: None,
             speech: None,
+            model_speech: None,
             outbox: None,
             drops: None,
             hosts: RefCell::new(Vec::new()),
@@ -165,6 +167,9 @@ impl ClientHost for TestHost {
     }
     fn speech_recognizer(&self) -> Option<Rc<dyn SpeechRecognizer>> {
         self.speech.clone()
+    }
+    fn model_speech(&self, _: &HostLink) -> Option<tcode_client::speech::ModelSpeech> {
+        self.model_speech.clone()
     }
     fn outbox_storage(&self, _: &str) -> Option<Arc<dyn Storage>> {
         self.outbox.clone()

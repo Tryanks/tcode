@@ -17,7 +17,6 @@ use components::steer_gesture::SteerGesture;
 pub(crate) use components::user_input::{
     question_custom_box, question_option_row, question_send_tooltip,
 };
-#[cfg(feature = "voice")]
 use components::voice::Voice;
 use model::*;
 crate::tr_scope!("composer.");
@@ -184,7 +183,6 @@ pub struct Composer {
     stop_wait: Option<(Instant, gpui::Task<()>)>,
     queue_scroll: gpui::ScrollHandle,
     steer_gesture: Option<SteerGesture>,
-    #[cfg(feature = "voice")]
     voice: Voice,
     focus_handle: gpui::FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -194,19 +192,12 @@ impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Composer {
     fn can_send(&self, cx: &App) -> bool {
-        #[cfg(feature = "voice")]
-        let dictating = self.dictating(cx);
-        #[cfg(not(feature = "voice"))]
-        let dictating = false;
         self.interactive(cx)
-            && (self.draft_has_text || !self.pending_annotations().is_empty() || dictating)
+            && (self.draft_has_text || !self.pending_annotations().is_empty() || self.dictating(cx))
     }
 
     fn send_awaits_dictation(&self) -> bool {
-        #[cfg(feature = "voice")]
-        return self.voice.pending_submit.is_some();
-        #[cfg(not(feature = "voice"))]
-        false
+        self.voice.pending_submit.is_some()
     }
 
     fn interactive(&self, cx: &App) -> bool {
@@ -358,7 +349,7 @@ impl Composer {
             placeholder: Default::default(),
             disabled: false,
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &user_input_custom,
                 window,
@@ -377,12 +368,8 @@ impl Composer {
             }),
         ];
 
-        #[cfg(feature = "voice")]
-        let (voice, subscriptions) = {
-            let mut subscriptions = subscriptions;
-            let voice = Voice::new(window, cx, &mut subscriptions);
-            (voice, subscriptions)
-        };
+        let link = workspace_store.read(cx).host_link();
+        let voice = Voice::new(link, window, cx, &mut subscriptions);
 
         let scene = crate::motion::Epoch::default();
         scene.show(session_id.as_deref());
@@ -441,7 +428,6 @@ impl Composer {
             stop_wait: None,
             queue_scroll: gpui::ScrollHandle::new(),
             steer_gesture: None,
-            #[cfg(feature = "voice")]
             voice,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -593,7 +579,6 @@ impl Composer {
         if self.draft_save.is_some() {
             return true;
         }
-        #[cfg(feature = "voice")]
         if self.dictating(cx) {
             return true;
         }
@@ -635,7 +620,6 @@ impl Composer {
         if self.input_destination == destination {
             return;
         }
-        #[cfg(feature = "voice")]
         self.abort_dictation(cx);
         self.input.update(cx, |input, cx| {
             crate::widgets::input::commit_marked_text(input, window, cx);
@@ -856,7 +840,6 @@ impl Composer {
         if self.subagent(cx) || self.view_only(cx) || self.moving_to(cx).is_some() {
             return;
         }
-        #[cfg(feature = "voice")]
         if self.submit_after_dictation(steer, cx) {
             return;
         }
@@ -1055,7 +1038,6 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(feature = "voice")]
         self.abort_dictation(cx);
         input.update(cx, |state, cx| state.replace_all("", window, cx));
         self.pending_images.clear();
@@ -1719,10 +1701,7 @@ impl Composer {
 
         let control_row_base = h_flex().full_min().overflow_hidden().gap_1().items_center();
 
-        #[cfg(feature = "voice")]
         let mic = self.render_mic_button(cx);
-        #[cfg(not(feature = "voice"))]
-        let mic: Option<AnyElement> = None;
         let mic = self
             .motion
             .shown(
@@ -2051,7 +2030,6 @@ impl Composer {
                         cx.stop_propagation();
                         return;
                     }
-                    #[cfg(feature = "voice")]
                     if key == "escape" && this.stop_dictation(cx) {
                         cx.stop_propagation();
                         return;

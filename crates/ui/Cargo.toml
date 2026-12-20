@@ -21,7 +21,6 @@ remote = ["remote-hosting"]
 desktop = [
     "native-dialogs",
     "native-preview",
-    "voice",
     "local-permissions",
     "pasteboard-image",
     "window-attention",
@@ -58,8 +57,6 @@ native-preview = [
     "dep:windows",
     "dep:tempfile",
 ]
-# System dictation in the composer, including ClientHost recognizers.
-voice = ["tcode-client/voice"]
 # macOS TCC permission status, grant and relaunch for a *local* attachment.
 local-permissions = ["dep:computer-use-mcp"]
 # Reading an image off the macOS AppKit pasteboard.
@@ -127,6 +124,8 @@ raw-window-handle = { version = "0.6", features = ["std"] }
 async-lock = { version = "3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# macOS's own dictation, which the composer uses unless a local model is chosen.
+tcode-client = { path = "../client", features = ["voice"] }
 computer-use-mcp = { path = "../computer-use-mcp", optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2 = "0.6.4"

@@ -94,6 +94,7 @@ impl AppState {
                 Topic::CommandOutput { .. } => self.open_command_output(&subscription.topic),
                 Topic::Preview { client } => self.preview_client_subscribed(client, cx),
                 Topic::DevServers { .. } => self.dev_servers_subscribed(cx),
+                Topic::Dictation { dictation_id } => self.start_dictation(dictation_id, cx),
                 _ => {}
             }
         }
@@ -113,6 +114,9 @@ impl AppState {
         }
         if let Topic::Preview { client } = &subscription.topic {
             self.preview_client_unsubscribed(client, cx);
+        }
+        if let Topic::Dictation { dictation_id } = &subscription.topic {
+            self.end_dictation(dictation_id);
         }
         if let Topic::SpaceIndex { space_id } = &subscription.topic {
             self.space_scopes.remove(space_id);
