@@ -19,6 +19,7 @@ mod view;
 use gpui::{App, KeyBinding};
 use gpui_base::input::SelectAll;
 
+pub(crate) use link_target::{AGENT_SCHEME, THREAD_SCHEME};
 pub use link_target::{OpenMachineThreadAnchor, OpenThreadAnchor};
 pub use selection::{SelectionArea, SelectionDocument, SelectionGesture};
 pub use state::{ImageResolver, MarkdownState};
