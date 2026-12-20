@@ -1,17 +1,54 @@
 use crate::ui_prelude::*;
 use gpui::{EventEmitter, Task};
-use std::{cell::RefCell, rc::Rc};
-use tcode_client::speech::{Dictation, SpeechEvent, SpeechRecognizer, SpeechSession};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+use tcode_client::HostLink;
+use tcode_client::speech::{
+    Dictation, SpeechEvent, SpeechModel, SpeechRecognizer, SpeechSession, Unavailable,
+};
 pub(super) use tcode_client::speech::{DictationEvent, SpeechStatus};
+use tcode_protocol::SpeechModelState;
+
+use crate::ContextSpawnExt as _;
+use crate::device::DevicePreferences;
 
 struct Session {
     platform: Rc<RefCell<Box<dyn SpeechSession>>>,
     _events: Task<()>,
 }
 
-pub(super) struct SpeechState {
-    recognizer: Option<Rc<dyn SpeechRecognizer>>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Setup {
     locale: &'static str,
+    model_dictation: bool,
+}
+
+fn speech_locale() -> &'static str {
+    let locale = rust_i18n::locale();
+    if locale.starts_with("zh") {
+        "zh-CN"
+    } else if locale.starts_with("ja") {
+        "ja-JP"
+    } else {
+        "en-US"
+    }
+}
+
+pub(super) enum Readiness {
+    Usable,
+    Absent {
+        model: Arc<dyn SpeechModel>,
+        size: u64,
+    },
+    Downloading,
+    Unusable(&'static str),
+}
+
+pub(super) struct SpeechState {
+    link: HostLink,
+    setup: Option<Setup>,
+    recognizer: Option<Rc<dyn SpeechRecognizer>>,
+    model: Option<Arc<dyn SpeechModel>>,
+    _model_changes: Option<Task<()>>,
     dictation: Dictation,
     session: Option<Session>,
 }
@@ -19,28 +56,67 @@ pub(super) struct SpeechState {
 impl EventEmitter<DictationEvent> for SpeechState {}
 
 impl SpeechState {
-    pub(super) fn new(_: &mut Context<Self>) -> Self {
+    pub(super) fn new(link: HostLink) -> Self {
         Self {
+            link,
+            setup: None,
             recognizer: None,
-            locale: "en-US",
+            model: None,
+            _model_changes: None,
             dictation: Dictation::default(),
             session: None,
         }
     }
 
-    pub(super) fn recognizer(mut self, recognizer: Rc<dyn SpeechRecognizer>) -> Self {
-        self.recognizer = Some(recognizer);
-        self
+    pub(super) fn follow_setup(&mut self, cx: &mut Context<Self>) {
+        let setup = Setup {
+            locale: speech_locale(),
+            model_dictation: DevicePreferences::model_dictation(cx),
+        };
+        if self.setup == Some(setup) {
+            return;
+        }
+        self.cancel(cx);
+        self.setup = Some(setup);
+        let (recognizer, model) = engine(setup, &self.link, cx);
+        self.recognizer = recognizer;
+        self._model_changes = model
+            .as_ref()
+            .map(|model| cx.spawn_recv(model.changes(), |_, (), cx| cx.notify()));
+        self.model = model;
+        cx.notify();
     }
 
-    pub(super) fn has_recognizer(&self) -> bool {
-        self.recognizer.is_some()
+    pub(super) fn readiness(&self) -> Option<Readiness> {
+        let recognizer = self.recognizer.as_ref()?;
+        let model = match &self.model {
+            Some(model) => Some((model, model.status()?)),
+            None => None,
+        };
+        let locale = self.setup.map_or("en-US", |setup| setup.locale);
+        match recognizer.availability(locale) {
+            Err(Unavailable::InsecurePage) => {
+                return Some(Readiness::Unusable("composer.voice_needs_https"));
+            }
+            Err(Unavailable::System) => {
+                return Some(Readiness::Unusable("composer.voice_unavailable"));
+            }
+            Ok(()) => {}
+        }
+        Some(match model {
+            None => Readiness::Usable,
+            Some((model, status)) => match status.state {
+                SpeechModelState::Ready => Readiness::Usable,
+                SpeechModelState::Absent => Readiness::Absent {
+                    model: model.clone(),
+                    size: status.size,
+                },
+                SpeechModelState::Downloading { .. } => Readiness::Downloading,
+                SpeechModelState::Unsupported => Readiness::Unusable("composer.voice_unsupported"),
+            },
+        })
     }
-    pub(super) fn is_available(&self, _: &App) -> bool {
-        self.recognizer
-            .as_ref()
-            .is_some_and(|recognizer| recognizer.is_available(self.locale))
-    }
+
     pub(super) fn refresh_permission(&self, cx: &mut Context<Self>) {
         let Some(refresh) = self
             .recognizer
@@ -73,12 +149,12 @@ impl SpeechState {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        let Some(recognizer) = self.recognizer.clone() else {
+        let (Some(recognizer), Some(setup)) = (self.recognizer.clone(), self.setup) else {
             return;
         };
         let id = self.dictation.start();
         let (sender, receiver) = async_channel::unbounded();
-        let platform = match recognizer.start(self.locale, sender) {
+        let platform = match recognizer.start(setup.locale, sender) {
             Ok(platform) => Rc::new(RefCell::new(platform)),
             Err(error) => {
                 self.on_events(id, [SpeechEvent::Error(error)], cx);
@@ -154,19 +230,24 @@ impl SpeechState {
     }
 }
 
-pub(super) fn configure(mut state: SpeechState, locale: &'static str, cx: &App) -> SpeechState {
-    state.locale = locale;
-    let recognizer = cx
-        .global::<crate::remote::ClientAttachment>()
-        .host()
-        .speech_recognizer();
-    if let Some(recognizer) = recognizer {
-        return state.recognizer(recognizer);
+type Engine = (
+    Option<Rc<dyn SpeechRecognizer>>,
+    Option<Arc<dyn SpeechModel>>,
+);
+
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn engine(setup: Setup, link: &HostLink, cx: &App) -> Engine {
+    let host = cx.global::<crate::remote::ClientAttachment>().host();
+    if let Some(recognizer) = host.speech_recognizer() {
+        return (Some(recognizer), None);
     }
-    state.recognizer = None;
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    if state.recognizer.is_none() {
-        state = state.recognizer(Rc::new(tcode_client::speech::SystemRecognizer::new(locale)));
+    #[cfg(target_os = "macos")]
+    if !setup.model_dictation {
+        let recognizer = tcode_client::speech::SystemRecognizer::new(setup.locale);
+        return (Some(Rc::new(recognizer)), None);
     }
-    state
+    match host.model_speech(link) {
+        Some(speech) => (Some(speech.recognizer), Some(speech.model)),
+        None => (None, None),
+    }
 }

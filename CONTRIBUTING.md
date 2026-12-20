@@ -207,8 +207,8 @@ has the detection and sandbox details.
 
 Platform prerequisites:
 
-- **macOS** — Xcode command-line tools.
-- **Windows** — MSVC toolchain.
+- **macOS** — Xcode command-line tools and CMake.
+- **Windows** — MSVC toolchain and CMake on `PATH`.
 - **Linux** — a Vulkan driver plus the usual GPUI build deps and WebKitGTK 4.1
   with GTK 3 for the embedded preview. The Debian list is the one CI installs:
 
@@ -235,6 +235,15 @@ Platform prerequisites:
   first asked for, and on a machine without them the Preview says why it is
   unavailable.
 
+The speech engine (`crates/speech`, through transcribe.cpp) builds its C++ with
+CMake. Release builds for Windows x64 and Linux add `--features vulkan` to
+recognize speech on the GPU; that also needs `glslc` and the Vulkan and SPIR-V
+headers (`glslc spirv-headers` on Debian/Ubuntu, the LunarG Vulkan SDK on
+Windows). The binary does not link the Vulkan loader:
+`crates/speech/src/vulkan.rs` loads it when recognition starts, and without one
+speech is recognized on the CPU. On Windows on Arm, MSVC builds the engine only
+with `TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=ON` set.
+
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
 
@@ -258,7 +267,9 @@ and blocking work goes through `Host::unblock`. A new approved site carries an
 CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
 and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
 bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the container scripts and Compose files. Use the commands and
+binary) and checks the container scripts and Compose files. On Linux and Windows
+it runs Clippy on the speech engine with Vulkan, and on Windows also on the
+engine built for Windows on Arm. Use the commands and
 tool version in [the workflow](.github/workflows/ci.yml) to reproduce those
 checks. Fix warnings
 at their source; a platform-specific lint exception needs a concrete reason at
@@ -411,6 +422,8 @@ crates/ui                the one GPUI shell every client opens via `run_shell`;
                          owns localization (crates/ui/src/i18n.rs) and presentation
 crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
 crates/headless          headless host binary
+crates/speech            on-device speech recognition: the speech model a device
+                         downloads, the recognizer process and microphone capture
 crates/ios, crates/android, crates/web
                          platform bootstrap only: a ClientHost and a call into
                          `tcode_ui::run_shell`

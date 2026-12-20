@@ -19,6 +19,7 @@ use jni::{
     strings::JNIStr,
 };
 use tcode_client::host::{DeviceFailure, HostFuture, PickedFile};
+use tcode_client::speech::{Microphone, Opening, SpeechError};
 use tcode_traverse::NativeClientHost;
 
 const RESULT_OK: i32 = 0;
@@ -43,6 +44,10 @@ enum BridgeEvent {
         error: Option<String>,
     },
     NetworkChanged,
+    MicrophoneAnswered {
+        request_id: u64,
+        allowed: bool,
+    },
 }
 
 struct PickRequest {
@@ -51,6 +56,7 @@ struct PickRequest {
 }
 
 type PickRequests = Rc<RefCell<HashMap<u64, PickRequest>>>;
+type MicrophoneRequests = Rc<RefCell<HashMap<u64, async_channel::Sender<bool>>>>;
 
 #[derive(Clone)]
 struct JniObject {
@@ -194,6 +200,24 @@ impl JavaBridge {
         );
     }
 
+    fn request_microphone(&self, request_id: u64) {
+        self.on_main_thread(
+            move |env, activity| {
+                env.call_method(
+                    activity,
+                    jni_str!("gpuiRequestMicrophone"),
+                    jni_sig!("(J)V"),
+                    &[JValue::Long(request_id as i64)],
+                )?;
+                Ok(())
+            },
+            move |error| {
+                log::error!("Android microphone permission JNI call failed: {error}");
+                deliver_microphone_answer(request_id, false);
+            },
+        );
+    }
+
     fn pick(&self, method: &'static JNIStr, what: &'static str, request_id: u64) {
         self.on_main_thread(
             move |env, activity| {
@@ -236,6 +260,26 @@ impl JavaBridge {
                 deliver_result(request_id, 2, Some(error));
             },
         );
+    }
+}
+
+struct AndroidMicrophone {
+    bridge: JavaBridge,
+    requests: MicrophoneRequests,
+}
+
+impl Microphone for AndroidMicrophone {
+    fn open(&self) -> Opening {
+        let (answer, answered) = async_channel::bounded(1);
+        let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        self.requests.borrow_mut().insert(request_id, answer);
+        self.bridge.request_microphone(request_id);
+        Box::pin(async move {
+            if !answered.recv().await.unwrap_or(false) {
+                return Err(SpeechError::PermissionDenied);
+            }
+            tcode_speech::DeviceMicrophone.open().await
+        })
     }
 }
 
@@ -303,6 +347,14 @@ pub(crate) fn native_host(
     >::new()));
     let pending = callbacks.clone();
     let picks = PickRequests::default();
+    let microphone_requests = MicrophoneRequests::default();
+    let speech = tcode_speech::model_speech(
+        &data_dir,
+        AndroidMicrophone {
+            bridge: bridge.clone(),
+            requests: microphone_requests.clone(),
+        },
+    );
     let multicast = bridge.object.clone();
     let camera = bridge.clone();
     let installer = bridge.clone();
@@ -313,6 +365,7 @@ pub(crate) fn native_host(
         NativeClientHost::new(data_dir, device_name)
             .with_platform(platform)
             .with_word_segmenter(SystemWords(bridge.object.clone()))
+            .with_model_speech(speech)
             .with_app_update(update)
             .with_multicast_lock(move |acquire| {
                 if let Err(error) = multicast.with_env(|env, activity| {
@@ -355,6 +408,14 @@ pub(crate) fn native_host(
         while let Some(event) = receiver.next().await {
             cx.update(|_cx| match event {
                 BridgeEvent::NetworkChanged => events_host.network_changed(),
+                BridgeEvent::MicrophoneAnswered {
+                    request_id,
+                    allowed,
+                } => {
+                    if let Some(answer) = microphone_requests.borrow_mut().remove(&request_id) {
+                        let _ = answer.try_send(allowed);
+                    }
+                }
                 BridgeEvent::ImagePicked { request_id, image } => {
                     if let Some(request) = picks.borrow_mut().get_mut(&request_id) {
                         request.images.push(image);
@@ -442,6 +503,16 @@ pub(crate) fn deliver_result(request_id: u64, status: i32, value: Option<String>
             value,
         },
         "camera result",
+    );
+}
+
+pub(crate) fn deliver_microphone_answer(request_id: u64, allowed: bool) {
+    send_event(
+        BridgeEvent::MicrophoneAnswered {
+            request_id,
+            allowed,
+        },
+        "microphone permission answer",
     );
 }
 

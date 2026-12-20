@@ -23,6 +23,10 @@ const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
     ("/index.html", include_bytes!("../../web/dist/index.html")),
     ("/auth.mjs", include_bytes!("../../web/dist/auth.mjs")),
     (
+        "/microphone.js",
+        include_bytes!("../../web/dist/microphone.js"),
+    ),
+    (
         "/tcode_web.js",
         include_bytes!("../../web/dist/tcode_web.js"),
     ),
@@ -48,6 +52,9 @@ fn main() {
         std::process::exit(code);
     }
     env_logger::init();
+    if std::env::args().nth(1).as_deref() == Some(tcode_speech::COMMAND) {
+        return tcode_speech::run();
+    }
     tcode_services::process::raise_open_file_limit();
     if let Err(error) = run(std::env::args().skip(1).collect()) {
         eprintln!("tcode-headless: {error}");
@@ -154,6 +161,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     }
     check_bind(browser_listen, &remote_data_dir).map_err(|error| error.to_string())?;
     let machines = tcode_client::machines::MachineLink::new();
+    let speech_model = tcode_speech::ModelStore::new(&remote_data_dir);
     let mut services = HostServices {
         background_startup_probes: true,
         ai_title_generation: true,
@@ -164,6 +172,10 @@ fn serve_command(args: &[String]) -> Result<(), String> {
                 *RESTART.lock().unwrap() = Some(path);
                 interrupt();
             }),
+        }),
+        speech: Some(tcode_runtime::app::SpeechHost {
+            model: Arc::new(speech_model.clone()),
+            transcriber: Arc::new(tcode_speech::WorkerTranscriber::new(speech_model)),
         }),
         ..HostServices::default()
     };

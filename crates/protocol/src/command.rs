@@ -49,6 +49,9 @@ crate::wire::wire_types! {
         CancelProviderLogin { profile_id: String },
         LogoutProvider { profile_id: String },
         RefreshProviderStatus, RefreshProviderUsage, CheckProviderVersions, MeasureDiskUsage,
+        DownloadSpeechModel, CancelSpeechModelDownload, DeleteSpeechModel,
+        DictationAudio { dictation_id: String, #[serde(with = "crate::wire::base64_bytes")] pcm: Vec<u8> },
+        FinishDictation { dictation_id: String },
         UpdateProviders { providers: Vec<ProviderKind> },
         DownloadTcodeUpdate, OpenTcodeDownload,
         ApplyTcodeUpdate { idle: bool },
@@ -244,6 +247,8 @@ impl Command {
                 | Self::RefreshProviderUsage
                 | Self::CheckProviderVersions
                 | Self::MeasureDiskUsage
+                | Self::DictationAudio { .. }
+                | Self::FinishDictation { .. }
                 | Self::RefreshAcpRegistry
                 | Self::RefreshModels { .. }
                 | Self::RefreshAcpCatalog { .. }

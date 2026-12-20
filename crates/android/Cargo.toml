@@ -24,3 +24,4 @@ futures = "0.3"
 jni = "0.22"
 tcode-protocol = { path = "../protocol" }
 tcode-services = { path = "../services" }
+tcode-speech = { path = "../speech", features = ["microphone"] }

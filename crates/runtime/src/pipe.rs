@@ -29,6 +29,7 @@ pub struct HostServices {
     pub provider_launcher: crate::app::ProviderLauncher,
     pub machines: Option<tcode_client::machines::MachineLink>,
     pub self_update: Option<crate::app::SelfUpdateHost>,
+    pub speech: Option<crate::app::SpeechHost>,
 }
 
 impl HostServices {
@@ -253,6 +254,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.attach_machine_link(services.machines.take());
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
+            state.attach_speech(services.speech.take(), &mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
@@ -614,6 +616,11 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit ApplyTcodeUpdate { idle } => app.apply_tcode_update(idle, cx);
         unit OpenTcodeDownload => if let Err(error) = app.open_tcode_download() { return CommandOutcome::Immediate(Err(ProtocolError::new("tcode_download", error))); };
         unit MeasureDiskUsage => app.measure_disk_usage(cx);
+        unit DownloadSpeechModel => if let Some(model) = app.speech_model() { model.download(); };
+        unit CancelSpeechModelDownload => if let Some(model) = app.speech_model() { model.cancel_download(); };
+        unit DeleteSpeechModel => if let Some(model) = app.speech_model() { model.delete(); };
+        unit DictationAudio { dictation_id pcm } => app.hear_dictation(&dictation_id, &pcm);
+        unit FinishDictation { dictation_id } => app.finish_dictation(&dictation_id);
         unit UpdateProviders { providers } => app.update_providers(providers, cx);
         unit CancelProviderUpdate => app.cancel_provider_update(cx);
         unit SetSidebarCollapsed { collapsed } => app.set_sidebar_collapsed(collapsed, cx);
@@ -1700,6 +1707,10 @@ mod terminal_replication_tests;
 #[cfg(test)]
 #[path = "pipe_spaces_tests.rs"]
 mod spaces_tests;
+
+#[cfg(test)]
+#[path = "pipe_speech_tests.rs"]
+mod speech_tests;
 
 #[cfg(test)]
 #[path = "pipe_project_creation_tests.rs"]

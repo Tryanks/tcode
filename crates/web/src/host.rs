@@ -3,6 +3,7 @@ use tcode_client::host::{
     PickedFile, Transport, persistent_device_id,
 };
 use tcode_client::pairing::PairedHost;
+use tcode_client::speech::{HostSpeech, MicrophoneRecognizer, ModelSpeech};
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
 #[derive(Default)]
@@ -237,6 +238,15 @@ impl ClientHost for WebHost {
 
     fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
         self.dropped_files.clone()
+    }
+
+    fn model_speech(&self, link: &tcode_client::HostLink) -> Option<ModelSpeech> {
+        let speech = std::sync::Arc::new(HostSpeech::new(link.clone()));
+        let microphone = std::rc::Rc::new(crate::microphone::BrowserMicrophone);
+        Some(ModelSpeech {
+            recognizer: std::rc::Rc::new(MicrophoneRecognizer::new(microphone, speech.clone())),
+            model: speech,
+        })
     }
 
     fn supports_artifact_delivery(&self) -> bool {
