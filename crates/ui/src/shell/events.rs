@@ -258,7 +258,8 @@ impl AppShell {
                     let store = store.clone();
                     let id = id.clone();
                     let slot = slot.clone();
-                    crate::widgets::button::Button::new("condition-watch-open-thread")
+                    let button_id = ss!("condition-watch-open-thread-{slot}");
+                    crate::widgets::button::Button::new(button_id)
                         .small()
                         .outline()
                         .label(tr!("pull_requests.open_thread"))

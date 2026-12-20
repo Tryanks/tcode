@@ -35,15 +35,18 @@ fn shown(rail: &RailView, cx: &App) -> Option<Shown> {
             (id, named)
         })
         .collect();
+    let thread_paused = store
+        .thread_meta(session_id)
+        .is_some_and(|meta| meta.condition_watches_paused);
     let conditions: Vec<ShownCondition> = store
         .condition_watches(session_id)
         .iter()
         .filter(|watch| watch.active())
         .map(|watch| ShownCondition {
             id: watch.id.clone(),
-            label: watch.display_label().to_owned(),
+            label: crate::chat::model::one_line(watch.display_label()),
             detail: watch.last_summary.clone(),
-            paused: watch.paused,
+            paused: watch.paused || thread_paused,
         })
         .collect();
     let source = store.fork_source(session_id);
@@ -83,10 +86,11 @@ pub(super) fn body(
         .into_any_element()
     });
     let session_id = rail.session_id.clone();
+    let can_change = !rail.workspace_store.read(cx).view_only();
     let watches: Vec<_> = watched.into_iter().map(|(watched_id, (title, thread_id))| {
         let label = tr_s!("chat.rail_watching", title = title.as_str());
         let row_id = ss!("rail-watching-{watched_id}");
-        let stop = session_id.clone().map(|session_id| {
+        let stop = session_id.clone().filter(|_| can_change).map(|session_id| {
             Button::new(ss!("rail-stop-watching-{watched_id}"))
                 .motion(&rail.motion)
                 .ghost_xs()
@@ -131,7 +135,7 @@ pub(super) fn body(
         };
         let watch_id = condition.id;
         let row_id = ss!("rail-condition-{watch_id}");
-        let toggle = session_id.clone().map(|session_id| {
+        let toggle = session_id.clone().filter(|_| can_change).map(|session_id| {
             let watch_id = watch_id.clone();
             let paused = condition.paused;
             Button::new(ss!("rail-toggle-condition-{watch_id}"))
@@ -154,7 +158,7 @@ pub(super) fn body(
                     });
                 }))
         });
-        let cancel = session_id.clone().map(|session_id| {
+        let cancel = session_id.clone().filter(|_| can_change).map(|session_id| {
             Button::new(ss!("rail-cancel-condition-{watch_id}"))
                 .motion(&rail.motion)
                 .ghost_xs()
