@@ -8,8 +8,20 @@ pub use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 const MAX_RAW_DIFF_BYTES: usize = 200 * 1024;
 pub const MAX_FILE_TEXT_BYTES: u64 = 512 * 1024;
 
+const OLD_PREFIX: &str = "a/";
+const NEW_PREFIX: &str = "b/";
+
+fn patch_command() -> Vec<String> {
+    vec![
+        "diff".into(),
+        format!("--src-prefix={OLD_PREFIX}"),
+        format!("--dst-prefix={NEW_PREFIX}"),
+    ]
+}
+
 fn diff_args(revision: String, ignore_whitespace: bool) -> Vec<String> {
-    let mut args = vec!["diff".into(), revision];
+    let mut args = patch_command();
+    args.push(revision);
     if ignore_whitespace {
         args.push("-w".into());
     }
@@ -120,7 +132,7 @@ fn split_git_patch(raw: &str, cwd: &Path, repo_prefix: &str) -> Vec<ParsedFileCh
                 .or_else(|| {
                     patch.lines().find_map(|line| {
                         line.strip_prefix("--- ")
-                            .and_then(|path| patch_path(path, Some("a/")))
+                            .and_then(|path| patch_path(path, Some(OLD_PREFIX)))
                     })
                 });
             let new_path = patch
@@ -132,7 +144,7 @@ fn split_git_patch(raw: &str, cwd: &Path, repo_prefix: &str) -> Vec<ParsedFileCh
                 .or_else(|| {
                     patch.lines().find_map(|line| {
                         line.strip_prefix("+++ ")
-                            .and_then(|path| patch_path(path, Some("b/")))
+                            .and_then(|path| patch_path(path, Some(NEW_PREFIX)))
                     })
                 });
             let path = new_path.as_deref().or(old_path.as_deref())?;
@@ -323,7 +335,8 @@ pub fn load_git_diff(
                 .filter(|p| !p.is_empty())
             {
                 let path = String::from_utf8_lossy(path).to_string();
-                let args = vec!["diff".into(), "--no-index".into(), "/dev/null".into(), path];
+                let mut args = patch_command();
+                args.extend(["--no-index".into(), "/dev/null".into(), path]);
                 if let Ok(output) = git_output(cwd, &args)
                     && (output.status.success() || output.status.code() == Some(1))
                 {
@@ -670,6 +683,7 @@ pub(crate) mod tests {
         let (temp, root) = scratch_repo("tcode-diff-scope");
         let git = |args: &[&str]| run(&root, args);
         let base = "main";
+        git(&["config", "diff.mnemonicPrefix", "true"]);
         git(&["checkout", "-b", "feature"]);
         std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
         std::fs::write(root.join("untracked.txt"), "new\n").unwrap();
