@@ -1,3 +1,4 @@
+pub(super) mod annotations;
 pub(super) mod approval;
 pub(super) mod checkout;
 mod context_window;

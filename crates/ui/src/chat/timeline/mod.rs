@@ -3,6 +3,7 @@ use crate::markdown::SelectionGesture;
 use crate::motion::STEP;
 use gpui::WeakEntity;
 
+mod annotations;
 mod expansion;
 mod glide;
 mod list;
@@ -15,6 +16,7 @@ pub(super) mod rows;
 mod spine;
 
 use crate::motion::list_rows::{Arrival, Glide, RowGlide};
+pub(in crate::chat) use annotations::TimelineEvent;
 pub(super) use expansion::{
     AutoActivityExpansions, AutoActivityRecency, auto_activity_snapshot_keys,
 };
@@ -102,6 +104,11 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) highlighted_turn: Option<usize>,
     pub(in crate::chat) located: Option<String>,
     located_unmark: Option<gpui::Task<()>>,
+    pub(super) pending_annotations: Vec<tcode_core::annotations::Annotation>,
+    pub(super) flashed_annotation: Option<tcode_core::annotations::Annotation>,
+    flashed_annotation_unmark: Option<gpui::Task<()>>,
+    annotation_draft: Option<annotations::AnnotationDraft>,
+    pub(super) expanded_sent_annotations: HashSet<String>,
     pub(in crate::chat) copied: CopiedMark,
     pub(in crate::chat) capture: Option<CaptureSession>,
     machines: crate::machines::Followed,
@@ -155,6 +162,7 @@ impl TimelineView {
             cx.subscribe(&selection, |this, _, gesture, cx| {
                 this.hold_still_for_selection(*gesture, cx)
             }),
+            cx.observe(&selection, |_, _, cx| cx.notify()),
         ];
         let spine =
             cx.new(|_| spine::SpineView::new(workspace_store.clone(), session_id.clone(), scene));
@@ -213,6 +221,11 @@ impl TimelineView {
             copy_when_loaded: None,
             located: None,
             located_unmark: None,
+            pending_annotations: Vec::new(),
+            flashed_annotation: None,
+            flashed_annotation_unmark: None,
+            annotation_draft: None,
+            expanded_sent_annotations: HashSet::new(),
             hover: crate::motion::ListHover::new(crate::material::HOVER).in_scene(scene),
             list_scroll,
             sent_message: None,
@@ -473,6 +486,7 @@ impl TimelineView {
             return self.render_compact_draft_empty(&cwd, cx);
         }
         let timeline = self.render_timeline_list(&cwd, cx);
+        let annotation_popover = self.render_annotation_popover(window, cx);
         v_flex()
             .grow_min_h()
             .relative()
@@ -492,6 +506,9 @@ impl TimelineView {
                         },
                     ),
             )
+            .when_some(annotation_popover, |timeline, popover| {
+                timeline.child(popover)
+            })
             .when(!compact && !self.is_side(), |timeline| {
                 timeline.child(
                     div()

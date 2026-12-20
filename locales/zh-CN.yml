@@ -1,6 +1,24 @@
 app:
   name: "Tcode"
   window_menu: "窗口"
+annotations:
+  count_one: "1 条批注"
+  count_other: "%{count} 条批注"
+  placeholder: "添加可选评论…"
+  add: "添加批注"
+  discard: "丢弃"
+  edit: "编辑评论"
+  save: "保存"
+  cancel: "取消"
+  remove: "移除批注"
+  clear_all: "移除所有批注"
+  selected_text: "选中文本："
+  user_comment: "评论："
+  show_in_conversation: "在对话中显示"
+  show_annotated_text: "显示批注文本 %{index}"
+  annotate_selection: "批注选中内容"
+  show_list: "显示批注"
+  hide_list: "隐藏批注"
 attention:
   waiting: "%{harness} 正在等待你的决定。"
 chat:

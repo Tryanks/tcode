@@ -160,6 +160,8 @@ impl TimelineView {
                         stream_running: running,
                         resident_ids: &resident_ids,
                     });
+                    let annotations_ctx =
+                        tcode_core::annotations::annotation_contexts(&timeline.entries);
                     let mut texts = Vec::new();
                     let mut visuals = Vec::new();
                     let last = timeline.entries.len().checked_sub(1);
@@ -180,7 +182,8 @@ impl TimelineView {
                         {
                             None
                         } else {
-                            let Some(text) = entry_markdown(entry) else {
+                            let Some(text) = entry_markdown(entry, annotations_ctx.get(&entry.id))
+                            else {
                                 continue;
                             };
                             Some(text)
@@ -228,6 +231,7 @@ impl TimelineView {
             }
         }
         self.place_messages_in_selection(cx);
+        self.sync_annotation_marks(cx);
         let mut rebuilt_rows = rebuilt_rows
             .into_iter()
             .filter(|row| *row < self.rows.len())
@@ -434,6 +438,7 @@ impl TimelineView {
         let row = self.markdown_row(&id, cx);
         self.md_states.insert(id, state);
         self.place_messages_in_selection(cx);
+        self.sync_annotation_marks(cx);
         if let Some(row) = row.filter(|row| *row < self.rows.len()) {
             self.list_state.remeasure_items(row..row + 1);
         }
@@ -511,14 +516,22 @@ impl TimelineView {
     }
 }
 
-fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
+fn entry_markdown(
+    entry: &TimelineEntry,
+    citation: Option<&(String, usize)>,
+) -> Option<String> {
     match &entry.content {
-        EntryContent::Item(
-            ItemContent::AssistantMessage { text, .. } | ItemContent::Plan { markdown: text },
-        ) => Some(text.clone()),
+        EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(match citation {
+            Some((user_entry_id, count)) => {
+                tcode_core::annotations::link_annotations(text, user_entry_id, *count)
+            }
+            None => text.clone(),
+        }),
+        EntryContent::Item(ItemContent::Plan { markdown: text }) => Some(text.clone()),
         content => {
             let (text, _, _) = user_content(content)?;
-            Some(plain_text_as_markdown(text))
+            let visible = tcode_core::annotations::strip_annotations(text);
+            Some(plain_text_as_markdown(&visible))
         }
     }
 }
@@ -555,6 +568,8 @@ pub(in crate::chat) fn transcript_selection(
                 .with_timeline_for(
                     chat.session_id.as_deref(),
                     |timeline| {
+                        let annotations_ctx =
+                            tcode_core::annotations::annotation_contexts(&timeline.entries);
                         let (start, end) = (*range.start() as usize, *range.end() as usize);
                         timeline
                             .entries
@@ -571,7 +586,10 @@ pub(in crate::chat) fn transcript_selection(
                                     } else {
                                         Rc::new(
                                             crate::markdown::parse::parse_document(
-                                                &entry_markdown(entry)?,
+                                                &entry_markdown(
+                                                    entry,
+                                                    annotations_ctx.get(&entry.id),
+                                                )?,
                                             )
                                             .root,
                                         )

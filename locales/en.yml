@@ -1,6 +1,24 @@
 app:
   name: "Tcode"
   window_menu: "Window"
+annotations:
+  count_one: "1 annotation"
+  count_other: "%{count} annotations"
+  placeholder: "Add an optional comment…"
+  add: "Add annotation"
+  discard: "Discard"
+  edit: "Edit comment"
+  save: "Save"
+  cancel: "Cancel"
+  remove: "Remove annotation"
+  clear_all: "Remove all annotations"
+  selected_text: "Selected text:"
+  user_comment: "Comment:"
+  show_in_conversation: "Show in conversation"
+  show_annotated_text: "Show annotated text %{index}"
+  annotate_selection: "Annotate selection"
+  show_list: "Show annotations"
+  hide_list: "Hide annotations"
 attention:
   waiting: "%{harness} is waiting for your decision."
 chat:

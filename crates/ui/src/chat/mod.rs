@@ -293,11 +293,31 @@ impl ChatView {
             drawer
         });
         composer.update(cx, |composer, _| composer.share_scene(&scene));
-        subscriptions.push(cx.subscribe(&composer, |this, _, event, cx| {
+        subscriptions.push(cx.subscribe(&composer, |this, composer, event, cx| {
             match event {
                 crate::composer::ComposerEvent::Sent => this
                     .timeline
                     .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
+                crate::composer::ComposerEvent::AnnotationsChanged => {
+                    let annotations = composer.read(cx).pending_annotations().to_vec();
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.sync_pending_annotations(annotations, cx)
+                    });
+                }
+                crate::composer::ComposerEvent::LocateAnnotation(annotation) => {
+                    let annotation = annotation.clone();
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.locate_annotation(&annotation, cx)
+                    });
+                }
+            }
+        }));
+        subscriptions.push(cx.subscribe(&timeline, |this, _, event, cx| match event {
+            timeline::TimelineEvent::AddAnnotation(annotation) => {
+                let annotation = annotation.clone();
+                this.composer.update(cx, |composer, cx| {
+                    composer.add_annotation(annotation, cx)
+                });
             }
         }));
         subscriptions.push(cx.on_focus_in(
@@ -614,7 +634,8 @@ impl Render for ChatView {
                     })
                 }),
             cx => Self::on_link_dialog, Self::on_move_thread_dialog,
-            Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel
+            Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel,
+            Self::on_open_annotation_anchor
         );
 
         if self.held {

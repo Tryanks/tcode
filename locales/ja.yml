@@ -1,6 +1,24 @@
 app:
   name: "Tcode"
   window_menu: "ウィンドウ"
+annotations:
+  count_one: "1 件の注釈"
+  count_other: "%{count} 件の注釈"
+  placeholder: "任意のコメントを追加…"
+  add: "注釈を追加"
+  discard: "破棄"
+  edit: "コメントを編集"
+  save: "保存"
+  cancel: "キャンセル"
+  remove: "注釈を削除"
+  clear_all: "すべての注釈を削除"
+  selected_text: "選択テキスト:"
+  user_comment: "コメント:"
+  show_in_conversation: "会話内で表示"
+  show_annotated_text: "注釈 %{index} のテキストを表示"
+  annotate_selection: "選択範囲に注釈を付ける"
+  show_list: "注釈を表示"
+  hide_list: "注釈を隠す"
 attention:
   waiting: "%{harness} があなたの判断を待っています。"
 chat:

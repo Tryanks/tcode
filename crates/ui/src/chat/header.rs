@@ -689,6 +689,17 @@ impl ChatView {
         }
     }
 
+    pub(super) fn on_open_annotation_anchor(
+        &mut self,
+        anchor: &crate::markdown::OpenAnnotationAnchor,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.timeline.update(cx, |timeline, cx| {
+            timeline.open_annotation_link(&anchor.user_entry_id, anchor.index, cx);
+        });
+    }
+
     pub(super) fn on_show_agent_tools(
         &mut self,
         _: &crate::pull_requests::ShowAgentTools,

@@ -98,6 +98,8 @@ enum PickerRail {
 
 pub enum ComposerEvent {
     Sent,
+    AnnotationsChanged,
+    LocateAnnotation(tcode_core::annotations::Annotation),
 }
 
 fn auto_grow_rows(compact: bool) -> (usize, usize) {
@@ -166,6 +168,8 @@ pub struct Composer {
     workspace_loading: bool,
     pending_images: Vec<PendingImage>,
     pending_files: Vec<components::files::PendingFile>,
+    pending_annotations: std::collections::HashMap<String, Vec<tcode_core::annotations::Annotation>>,
+    annotation_editor: Option<components::annotations::AnnotationEditor>,
     next_file_id: u64,
     images_session: Option<String>,
     image_load_generation: u64,
@@ -277,6 +281,8 @@ impl Composer {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
             self.session_id = session_id;
+            self.annotation_editor = None;
+            cx.emit(ComposerEvent::AnnotationsChanged);
             cx.notify();
         }
     }
@@ -419,6 +425,8 @@ impl Composer {
             workspace_loading: false,
             pending_images: Vec::new(),
             pending_files: Vec::new(),
+            pending_annotations: Default::default(),
+            annotation_editor: None,
             next_file_id: 0,
             images_session: None,
             image_load_generation: 0,
@@ -823,6 +831,7 @@ impl Composer {
         !self.input.read(cx).value().trim().is_empty()
             || !self.pending_images.is_empty()
             || !self.pending_files.is_empty()
+            || !self.pending_annotations().is_empty()
             || self
                 .workspace_store
                 .read(cx)
@@ -875,6 +884,7 @@ impl Composer {
             return;
         }
         if terminal_contexts.is_empty()
+            && self.pending_annotations().is_empty()
             && let Some(later) = parse_later(&text, crate::time::now_local(cx))
         {
             let (delay_secs, message) = match later {
@@ -915,6 +925,7 @@ impl Composer {
             return;
         }
         if terminal_contexts.is_empty()
+            && self.pending_annotations().is_empty()
             && let Some(command) =
                 slash_command(&text, compact_offered, goal_offered, side_questions_offered)
         {
@@ -990,6 +1001,10 @@ impl Composer {
         }
         let (whole, paths) = self.carried_files();
         let sent_text = text_with_file_paths(&text, &paths);
+        let sent_text = tcode_core::annotations::append_annotations_to_prompt(
+            &sent_text,
+            self.pending_annotations(),
+        );
         let attachment_paths = self
             .pending_images
             .iter()
@@ -1043,6 +1058,7 @@ impl Composer {
         input.update(cx, |state, cx| state.replace_all("", window, cx));
         self.pending_images.clear();
         self.pending_files.clear();
+        self.clear_annotations(cx);
         self.image_load_generation = self.image_load_generation.wrapping_add(1);
         self.pending_image_loads = 0;
         self.workspace_store.update(cx, |store, _cx| {
@@ -1396,6 +1412,7 @@ impl DesktopAction {
 
 #[derive(Clone)]
 enum ChipRow {
+    Annotations(Vec<tcode_core::annotations::Annotation>),
     Terminal(Vec<tcode_protocol::TerminalContextStatus>),
     Review(Vec<tcode_core::session::ReviewComment>),
 }
@@ -1418,7 +1435,14 @@ impl Composer {
         let composer_state = self.composer_state(cx);
         let terminal = &composer_state.terminal_contexts;
         let review = store.review_comments_for(self.session_id.as_deref(), cx);
+        let annotations = self.pending_annotations();
         let mut rows = Vec::new();
+        if !annotations.is_empty() {
+            rows.push((
+                gpui::SharedString::from("annotations"),
+                ChipRow::Annotations(annotations.to_vec()),
+            ));
+        }
         if !terminal.is_empty() {
             rows.push((
                 gpui::SharedString::from("terminal"),
@@ -1439,6 +1463,17 @@ impl Composer {
             |key, row, window, cx| {
                 let id = self.motion_key(format_args!("chips-{key}"));
                 let chips = match row {
+                    ChipRow::Annotations(annotations) => crate::motion::keyed::keyed_owned(
+                        &self.motion,
+                        id.clone(),
+                        crate::motion::keyed::Fold::Across(px(0.)),
+                        std::iter::once((gpui::SharedString::from("tray"), annotations.clone())),
+                        window,
+                        cx,
+                        |_, annotations, _, cx| {
+                            chip(self.render_annotation_chip(annotations, cx))
+                        },
+                    ),
                     ChipRow::Terminal(contexts) => crate::motion::keyed::keyed_owned(
                         &self.motion,
                         id.clone(),
