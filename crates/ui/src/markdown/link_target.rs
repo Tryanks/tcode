@@ -13,7 +13,7 @@ crate::actions!(tcode_markdown @debug =>
     pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
 );
 
-const THREAD_SCHEME: &str = "tcode-thread://";
+pub(crate) const THREAD_SCHEME: &str = "tcode-thread://";
 
 impl OpenThreadAnchor {
     pub fn url(&self) -> String {
@@ -93,6 +93,17 @@ pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) 
             }
         }
         index += 1;
+    }
+    let raw_count = candidates.len();
+    for index in 0..raw_count {
+        if let Ok(decoded) = percent_encoding::percent_decode_str(&candidates[index]).decode_utf8()
+            && decoded.as_ref() != candidates[index]
+        {
+            let decoded = decoded.into_owned();
+            if !candidates.contains(&decoded) {
+                candidates.push(decoded);
+            }
+        }
     }
 
     if elsewhere {
@@ -204,6 +215,8 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         let file = root.join("src/lib.rs");
         std::fs::write(&file, "test").unwrap();
+        let spaced = root.join("src/my (file)#1.rs");
+        std::fs::write(&spaced, "test").unwrap();
 
         for target in [
             "https://example.com/docs#L12",
@@ -233,6 +246,10 @@ mod tests {
                 "{target}"
             );
         }
+        assert_eq!(
+            resolve_link("src/my%20%28file%29%231.rs", Some(&root), false),
+            LinkTarget::Local(spaced)
+        );
         assert_eq!(
             resolve_link(file.to_str().unwrap(), None, false),
             LinkTarget::Local(file)
@@ -268,6 +285,8 @@ mod tests {
             ("file:///srv/app/src/lib.rs:42:7", "/srv/app/src/lib.rs"),
             ("~/downloads/archive.tar.gz", "~/downloads/archive.tar.gz"),
             ("src/lib.rs#L12", "/srv/app/src/lib.rs"),
+            ("src/my%20file.rs", "/srv/app/src/my file.rs"),
+            ("src/file%23L10.rs", "/srv/app/src/file#L10.rs"),
             ("C:\\app\\src\\lib.rs:42", "C:\\app\\src\\lib.rs"),
         ] {
             assert_eq!(
