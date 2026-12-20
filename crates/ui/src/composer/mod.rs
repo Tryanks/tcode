@@ -168,7 +168,8 @@ pub struct Composer {
     workspace_loading: bool,
     pending_images: Vec<PendingImage>,
     pending_files: Vec<components::files::PendingFile>,
-    pending_annotations: std::collections::HashMap<String, Vec<tcode_core::annotations::Annotation>>,
+    pending_annotations:
+        std::collections::HashMap<String, Vec<tcode_core::annotations::Annotation>>,
     annotation_editor: Option<components::annotations::AnnotationEditor>,
     next_file_id: u64,
     images_session: Option<String>,
@@ -197,7 +198,8 @@ impl Composer {
         let dictating = self.dictating(cx);
         #[cfg(not(feature = "voice"))]
         let dictating = false;
-        self.interactive(cx) && (self.draft_has_text || dictating)
+        self.interactive(cx)
+            && (self.draft_has_text || !self.pending_annotations().is_empty() || dictating)
     }
 
     fn send_awaits_dictation(&self) -> bool {
@@ -1470,9 +1472,7 @@ impl Composer {
                         std::iter::once((gpui::SharedString::from("tray"), annotations.clone())),
                         window,
                         cx,
-                        |_, annotations, _, cx| {
-                            chip(self.render_annotation_chip(annotations, cx))
-                        },
+                        |_, annotations, _, cx| chip(self.render_annotation_chip(annotations, cx)),
                     ),
                     ChipRow::Terminal(contexts) => crate::motion::keyed::keyed_owned(
                         &self.motion,

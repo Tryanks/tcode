@@ -1,8 +1,9 @@
 use super::super::*;
+use crate::widgets::Popover;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{InputEvent, Textarea, TextareaState};
-use crate::widgets::Popover;
-use gpui::{Anchor, Subscription};
+use crate::widgets::scrollbar::Scrollbar;
+use gpui::{Anchor, ScrollHandle, Subscription};
 use tcode_core::annotations::{Annotation, normalize_comment};
 
 pub(in super::super) fn count_label(count: usize) -> Cow<'static, str> {
@@ -90,6 +91,7 @@ impl Composer {
     fn start_editing_annotation(
         &mut self,
         index: usize,
+        popover: gpui::WeakEntity<PopoverState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -109,6 +111,7 @@ impl Composer {
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 let text = input.read(cx).value().to_string();
                 this.update_annotation_comment(index, Some(text), cx);
+                let _ = popover.update(cx, |_, cx| cx.notify());
             }
         });
         input.update(cx, |state, cx| state.focus(window, cx));
@@ -130,6 +133,7 @@ impl Composer {
         let composer = cx.entity();
         let compact = self.compact;
         let trigger = Button::new("annotation-tray-chip")
+            .dbg("annotation-tray-chip")
             .motion(&self.button_motion())
             .ghost_sm()
             .chip()
@@ -157,12 +161,19 @@ impl Composer {
                         .map(|editor| (editor.index, editor.input.clone()));
                     (composer.pending_annotations().to_vec(), editor)
                 });
+                let scroll = window
+                    .use_keyed_state("annotation-tray-scroll", cx, |_, _| ScrollHandle::default())
+                    .read(cx)
+                    .clone();
                 let list = v_flex()
+                    .id("annotation-tray-list")
                     .w(px(if compact { 320. } else { 360. }))
                     .max_w(px(420.))
                     .max_h(px(360.))
-                    .overflow_y_scrollbar()
+                    .overflow_y_scroll_area()
+                    .track_scroll(&scroll)
                     .p_2()
+                    .pr_3()
                     .gap_1p5()
                     .children(items.into_iter().enumerate().map(|(index, item)| {
                         let jump_item = item.clone();
@@ -264,10 +275,7 @@ impl Composer {
                                             .child(tr!("annotations.user_comment")),
                                     )
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(theme.foreground)
-                                            .child(comment),
+                                        div().text_sm().text_color(theme.foreground).child(comment),
                                     )
                                 }),
                         };
@@ -281,8 +289,14 @@ impl Composer {
                                     .icon(IconName::Pencil)
                                     .aria_tooltip(tr_s!("annotations.edit"))
                                     .on_click(move |_, window, cx| {
+                                        let weak_popover = state_edit.downgrade();
                                         composer_edit.update(cx, |this, cx| {
-                                            this.start_editing_annotation(index, window, cx);
+                                            this.start_editing_annotation(
+                                                index,
+                                                weak_popover,
+                                                window,
+                                                cx,
+                                            );
                                         });
                                         state_edit.update(cx, |_, cx| cx.notify());
                                     }),
@@ -299,8 +313,9 @@ impl Composer {
                                             this.pending_annotations().is_empty()
                                         });
                                         if empty {
-                                            state_remove
-                                                .update(cx, |popover, cx| popover.dismiss(window, cx));
+                                            state_remove.update(cx, |popover, cx| {
+                                                popover.dismiss(window, cx)
+                                            });
                                         } else {
                                             state_remove.update(cx, |_, cx| cx.notify());
                                         }
@@ -323,8 +338,13 @@ impl Composer {
                             .child(body)
                             .child(actions)
                     }));
-                let _ = window;
-                list.into_any_element()
+                crate::kids!(
+                    div().relative(),
+                    list,
+                    if !window.is_inspector_picking(cx) => Scrollbar::vertical(&scroll)
+                        .id("annotation-tray-scrollbar")
+                )
+                .into_any_element()
             });
         h_flex()
             .items_center()
