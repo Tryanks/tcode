@@ -1,4 +1,4 @@
-use crate::material::event_card::{self, CardTone};
+use crate::material::event_card::CardTone;
 use crate::ui_prelude::*;
 use gpui::{ClickEvent, Role};
 use gpui_base::StyledExt as _;
@@ -7,7 +7,6 @@ use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
 
-const BODY_MAX_HEIGHT: f32 = 320.;
 const RECORD_LINE: f32 = 12.5;
 const RECORD_TIME: f32 = 11.5;
 const RECORD_GLYPH: f32 = 15.;
@@ -157,70 +156,23 @@ pub(crate) fn update_card(
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
-    let key = key.to_owned();
     let tone = tone(notice);
-    let (glyph, color) = glyph(notice, cx);
-    let kinds = SharedString::from(crate::pull_requests::watch_notice_kinds(notice));
-    let message = message.to_owned();
-    let motion = motion.clone();
-    crate::motion::Sampled::new(move |window, cx| {
-        let muted = cx.theme().muted_foreground;
-        let header = kids!(
-            crate::material::accessible_clickable(
-                event_card::header(true, cx),
-                ss!("pull-request-update-toggle-{key}"),
-                Role::Button,
-                ss!("{title} · {kinds}"),
-                cx,
-            )
-            .aria_expanded(expanded)
-            .cursor_pointer()
-            .on_click(on_toggle),
-            event_card::icon_tile(IconName::GitPullRequest, cx),
-            event_card::header_text(title.clone(), None, cx),
-            event_card::status(
-                Some(Icon::new(glyph).text_color(color).into_any_element()),
-                kinds.clone(),
-                color,
-                cx,
-            ),
-            crate::widgets::Chevron::owned_icon(
-                &motion,
-                ss!("pull-request-update-chevron-{key}"),
-                expanded,
-                window,
-                cx,
-            )
-            .text_color(muted)
-        );
-        let body = event_card::fold_section(
-            &motion,
-            format!("pull-request-update-fold-{key}"),
+    let (status_glyph, status_color) = glyph(notice, cx);
+    let status_label = SharedString::from(crate::pull_requests::watch_notice_kinds(notice));
+    super::disclosure::fold_card(
+        super::disclosure::FoldCard {
+            prefix: "pull-request-update",
+            key: key.to_owned(),
+            tone,
+            tile_icon: IconName::GitPullRequest,
+            title,
+            status_glyph,
+            status_label,
+            status_color,
+            message: message.to_owned(),
             expanded,
-            window,
-            cx,
-            |_, cx| {
-                div()
-                    .id(ss!("pull-request-update-body-{key}"))
-                    .w_full()
-                    .max_h(px(BODY_MAX_HEIGHT))
-                    .overflow_y_scroll_area()
-                    .child(
-                        div()
-                            .w_full()
-                            .text_body(false, cx)
-                            .text_color(muted)
-                            .child(message.clone()),
-                    )
-            },
-        );
-        let selector = key.clone();
-        kids!(
-            event_card::event_card(tone, cx).dbg(selector),
-            header,
-            ..body
-        )
-        .into_any_element()
-    })
-    .into_any_element()
+        },
+        on_toggle,
+        motion,
+    )
 }

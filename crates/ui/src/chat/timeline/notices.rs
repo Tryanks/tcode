@@ -369,6 +369,33 @@ impl TimelineView {
         )
     }
 
+    pub(super) fn compose_condition_watch_update(
+        &self,
+        (turn, key, steering): (usize, String, bool),
+        notice: &tcode_core::condition_watch::ConditionWatchNotice,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = std::iter::once(one_line(&notice.label))
+            .chain(steering.then(|| tr_s!("chat.steering")))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let expanded = self.expanded.contains(&key);
+        let toggle_key = key.clone();
+        components::disclosure::condition_watch_card(
+            &key,
+            title.into(),
+            notice,
+            message,
+            expanded,
+            cx.listener(move |this, _, _, cx| {
+                this.toggle_expanded(turn, &toggle_key, cx);
+            }),
+            &self.motion,
+            cx,
+        )
+    }
+
     pub(super) fn compose_host_message(
         &self,
         (entry, text, cwd, steering): (&TimelineEntry, &str, &Path, Option<SteeringStatus>),

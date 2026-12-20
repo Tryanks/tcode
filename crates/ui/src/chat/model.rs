@@ -938,9 +938,8 @@ pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
             .map(|index| format!("orchestrate-callback-{entry_id}-{index}"))
             .collect(),
         HostNotice::PullRequest { .. } => vec![format!("pull-request-update-{entry_id}")],
-        HostNotice::ReportReminder
-        | HostNotice::Control(_)
-        | HostNotice::ConditionWatch(_) => Vec::new(),
+        HostNotice::ConditionWatch(_) => vec![format!("condition-watch-update-{entry_id}")],
+        HostNotice::ReportReminder | HostNotice::Control(_) => Vec::new(),
     }
 }
 

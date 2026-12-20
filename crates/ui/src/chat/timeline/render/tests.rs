@@ -54,15 +54,25 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         ),
         entry(
             "watch",
-                steer(
-                    format!(
-                        "{}{} idle",
-                        tcode_core::notice::CONTROL_CALLBACK_PREFIX,
-                        tcode_core::notice::control_header("worker", None, "Worker")
-                    ),
-                    SteeringStatus::Pending,
+            steer(
+                format!(
+                    "{}{} idle",
+                    tcode_core::notice::CONTROL_CALLBACK_PREFIX,
+                    tcode_core::notice::control_header("worker", None, "Worker")
                 ),
+                SteeringStatus::Pending,
             ),
+        ),
+        entry(
+            "condition",
+            steer(
+                format!(
+                    "{}w-1 (\"Deploy job\") matched: condition matched (exit code 0) (attempt 1)\nstdout: DONE",
+                    tcode_core::condition_watch::CONDITION_WATCH_PREFIX
+                ),
+                SteeringStatus::Accepted,
+            ),
+        ),
         ]);
 
     let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
@@ -77,6 +87,15 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("pull-request-update-wake").is_some(),
         "the watch's wake is not its card"
+    );
+    assert!(
+        cx.debug_bounds("condition-watch-update-condition").is_some(),
+        "the condition watch's wake is not its collapsed card"
+    );
+    assert!(
+        cx.debug_bounds("condition-watch-update-body-condition-watch-update-condition")
+            .is_none(),
+        "the condition watch card should start collapsed"
     );
     for card in [
         "callback-card-orchestrate-callback-results-0",
