@@ -19,7 +19,9 @@ mod view;
 use gpui::{App, KeyBinding};
 use gpui_base::input::SelectAll;
 
-pub use link_target::{OpenAnnotationAnchor, OpenMachineThreadAnchor, OpenThreadAnchor};
+pub use link_target::{
+    EditPendingAnnotation, OpenAnnotationAnchor, OpenMachineThreadAnchor, OpenThreadAnchor,
+};
 pub use selection::{
     AnnotationHighlight, AnnotationMark, SelectionArea, SelectionDocument, SelectionGesture,
 };

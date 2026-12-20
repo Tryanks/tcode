@@ -217,36 +217,45 @@ impl SelectionDocument {
         self.span().is_some()
     }
 
+    pub(crate) fn is_selecting(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     pub(crate) fn span_positions(&self) -> Option<(DocPoint, DocPoint)> {
         let (start, end) = self.span()?;
         Some((start.clone(), end.clone()))
     }
 
     pub(crate) fn selection_anchor_bounds(&self) -> Option<Bounds<Pixels>> {
-        let (_, end) = self.span()?;
+        let (start, _) = self.span()?;
         let frame = self.frame.borrow();
         let viewport = frame.viewport;
-        for participant in frame.participants.iter().rev() {
-            if participant.entry != end.entry {
+        for participant in &frame.participants {
+            if participant.entry != start.entry {
                 continue;
             }
-            for run in participant.runs.borrow().iter().rev() {
-                if let Some(range) = self.run_range(participant.entry, &run.origin, run.text.len())
-                {
-                    let pos = run
-                        .layout
-                        .position_for_index(range.end)
-                        .or_else(|| run.layout.position_for_index(range.start))?;
-                    let height = run.layout.line_height();
-                    let rect = Bounds::new(pos, gpui::size(px(1.), height));
-                    if viewport.is_none_or(|vp| {
-                        rect.bottom() >= vp.top()
-                            && rect.top() <= vp.bottom()
-                            && rect.right() >= vp.left()
-                            && rect.left() <= vp.right()
-                    }) {
-                        return Some(rect);
-                    }
+            for run in participant.runs.borrow().iter() {
+                let Some(range) = self.run_range(participant.entry, &run.origin, run.text.len())
+                else {
+                    continue;
+                };
+                let Some(start_pos) = run.layout.position_for_index(range.start) else {
+                    continue;
+                };
+                let end_pos = run.layout.position_for_index(range.end);
+                let height = run.layout.line_height();
+                let right = match end_pos {
+                    Some(end) if end.y == start_pos.y => end.x.max(start_pos.x + px(1.)),
+                    _ => run.bounds.right().max(start_pos.x + px(1.)),
+                };
+                let rect = Bounds::from_corners(start_pos, point(right, start_pos.y + height));
+                if viewport.is_none_or(|vp| {
+                    rect.bottom() >= vp.top()
+                        && rect.top() <= vp.bottom()
+                        && rect.right() >= vp.left()
+                        && rect.left() <= vp.right()
+                }) {
+                    return Some(rect);
                 }
             }
         }
@@ -1210,7 +1219,10 @@ pub(crate) fn compact_offset_before(root: &BlockNode, position: &TextPosition) -
             while !text.is_char_boundary(safe) {
                 safe -= 1;
             }
-            count += text[..safe].chars().filter(|ch| !ch.is_whitespace()).count();
+            count += text[..safe]
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .count();
         }
     });
     count

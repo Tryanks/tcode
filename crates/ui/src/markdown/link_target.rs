@@ -13,7 +13,39 @@ crate::actions!(tcode_markdown @debug =>
     pub struct OpenThreadAnchor { pub thread_id: String, pub position: Option<u64> }
     pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
     pub struct OpenAnnotationAnchor { pub user_entry_id: String, pub index: usize }
+    pub struct EditPendingAnnotation {
+        pub index: usize,
+        pub anchor_x_bits: u32,
+        pub anchor_y_bits: u32,
+        pub anchor_w_bits: u32,
+        pub anchor_h_bits: u32,
+    }
 );
+
+impl EditPendingAnnotation {
+    pub fn new(index: usize, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
+        Self {
+            index,
+            anchor_x_bits: f32::from(bounds.origin.x).to_bits(),
+            anchor_y_bits: f32::from(bounds.origin.y).to_bits(),
+            anchor_w_bits: f32::from(bounds.size.width).to_bits(),
+            anchor_h_bits: f32::from(bounds.size.height).to_bits(),
+        }
+    }
+
+    pub fn anchor_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        gpui::Bounds::new(
+            gpui::point(
+                gpui::px(f32::from_bits(self.anchor_x_bits)),
+                gpui::px(f32::from_bits(self.anchor_y_bits)),
+            ),
+            gpui::size(
+                gpui::px(f32::from_bits(self.anchor_w_bits)),
+                gpui::px(f32::from_bits(self.anchor_h_bits)),
+            ),
+        )
+    }
+}
 
 const THREAD_SCHEME: &str = "tcode-thread://";
 

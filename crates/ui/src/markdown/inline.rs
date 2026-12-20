@@ -168,6 +168,35 @@ impl Inline {
             .find(|(range, _)| range.contains(&offset))
             .map(|(range, link)| (range.clone(), link.clone()))
     }
+
+    fn annotation_for_position(
+        layout: &TextLayout,
+        annotations: &[(Range<usize>, usize, AnnotationHighlight, bool)],
+        position: Point<Pixels>,
+    ) -> Option<(usize, Range<usize>)> {
+        let offset = layout.index_for_position(position).ok()?;
+        annotations.iter().find_map(|(range, number, kind, _)| {
+            (*kind == AnnotationHighlight::Pending && *number > 0 && range.contains(&offset))
+                .then(|| (*number - 1, range.clone()))
+        })
+    }
+
+    fn annotation_anchor_bounds(
+        layout: &TextLayout,
+        range: &Range<usize>,
+        fallback: Point<Pixels>,
+    ) -> Bounds<Pixels> {
+        let height = layout.line_height();
+        let Some(start) = layout.position_for_index(range.start) else {
+            return Bounds::new(fallback, gpui::size(px(1.), height));
+        };
+        let end = layout.position_for_index(range.end);
+        let right = match end {
+            Some(end) if end.y == start.y => end.x.max(start.x + px(1.)),
+            _ => layout.bounds().right().max(start.x + px(1.)),
+        };
+        Bounds::from_corners(start, point(right, start.y + height))
+    }
 }
 
 impl Element for Inline {
@@ -349,7 +378,7 @@ impl Element for Inline {
             cx,
         );
 
-        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, annotations = self.annotation_ranges, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
                 }
@@ -358,7 +387,16 @@ impl Element for Inline {
                         let origin = Self::link_for_position(&layout, &links, event.position)
                             .is_some()
                             .then_some(event.position);
-                        view.update(cx, |state, _| state.link_press_origin = origin);
+                        let annotation = if origin.is_none() {
+                            Self::annotation_for_position(&layout, &annotations, event.position)
+                                .map(|(index, _)| (event.position, index))
+                        } else {
+                            None
+                        };
+                        view.update(cx, |state, _| {
+                            state.link_press_origin = origin;
+                            state.annotation_press_origin = annotation;
+                        });
                     }
                     MouseButton::Right => {
                         Self::record_link(&view, &layout, &links, &text, event.position, cx);
@@ -378,6 +416,7 @@ impl Element for Inline {
 
         window.on_mouse_event({
             let links = self.links.clone();
+            let annotations = self.annotation_ranges.clone();
             let layout = text_layout;
             let hitbox = hitbox.clone();
             let view = self.view.clone();
@@ -388,17 +427,41 @@ impl Element for Inline {
                 {
                     return;
                 }
-                let Some(origin) = view.update(cx, |state, _| state.link_press_origin.take())
-                else {
-                    return;
-                };
-                let moved = event.position - origin;
-                if event.click_count != 1 || moved.x.abs() > px(3.) || moved.y.abs() > px(3.) {
+                let (link_origin, annotation_origin) = view.update(cx, |state, _| {
+                    (
+                        state.link_press_origin.take(),
+                        state.annotation_press_origin.take(),
+                    )
+                });
+                if let Some(origin) = link_origin {
+                    let moved = event.position - origin;
+                    if event.click_count == 1
+                        && moved.x.abs() <= px(3.)
+                        && moved.y.abs() <= px(3.)
+                        && let Some(link) = Self::link_for_position(&layout, &links, event.position)
+                    {
+                        cx.stop_propagation();
+                        MarkdownState::open_link(&view, &link.url, window, cx);
+                    }
                     return;
                 }
-                if let Some(link) = Self::link_for_position(&layout, &links, event.position) {
-                    cx.stop_propagation();
-                    MarkdownState::open_link(&view, &link.url, window, cx);
+                if let Some((origin, pressed_index)) = annotation_origin {
+                    let moved = event.position - origin;
+                    if event.click_count == 1
+                        && moved.x.abs() <= px(3.)
+                        && moved.y.abs() <= px(3.)
+                        && let Some((index, range)) =
+                            Self::annotation_for_position(&layout, &annotations, event.position)
+                        && index == pressed_index
+                    {
+                        let anchor =
+                            Self::annotation_anchor_bounds(&layout, &range, event.position);
+                        cx.stop_propagation();
+                        window.dispatch_action(
+                            Box::new(super::EditPendingAnnotation::new(index, anchor)),
+                            cx,
+                        );
+                    }
                 }
             }
         });
