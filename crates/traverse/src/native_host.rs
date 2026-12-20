@@ -47,6 +47,7 @@ macro_rules! option_caps {
 
 pub struct NativeClientHost {
     speech: Option<std::rc::Rc<dyn tcode_client::speech::SpeechRecognizer>>,
+    model_speech: Option<tcode_client::speech::ModelSpeech>,
     words: Option<std::rc::Rc<dyn tcode_client::words::WordSegmenter>>,
     data_dir: PathBuf,
     default_device_name: String,
@@ -67,6 +68,7 @@ impl NativeClientHost {
     pub fn new(data_dir: PathBuf, device_name: impl Into<String>) -> Self {
         Self {
             speech: None,
+            model_speech: None,
             words: None,
             data_dir,
             default_device_name: device_name.into(),
@@ -131,6 +133,7 @@ impl NativeClientHost {
         with_qr_scanner(scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static) => qr_scanner = Box::new(scanner);
         with_word_segmenter(segmenter: impl tcode_client::words::WordSegmenter + 'static) => words = std::rc::Rc::new(segmenter);
         with_speech_recognizer(recognizer: impl tcode_client::speech::SpeechRecognizer + 'static) => speech = std::rc::Rc::new(recognizer);
+        with_model_speech(speech: tcode_client::speech::ModelSpeech) => model_speech = speech;
         with_image_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => image_picker = Box::new(picker);
         with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
         with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
@@ -179,6 +182,13 @@ impl ClientHost for NativeClientHost {
         self.speech.clone()
     }
 
+    fn model_speech(
+        &self,
+        _: &tcode_client::HostLink,
+    ) -> Option<tcode_client::speech::ModelSpeech> {
+        self.model_speech.clone()
+    }
+
     fn word_segmenter(&self) -> Option<std::rc::Rc<dyn tcode_client::words::WordSegmenter>> {
         self.words.clone().or_else(tcode_client::words::system)
     }
@@ -223,6 +233,7 @@ impl ClientHost for NativeClientHost {
             prefs["weekly_usage_spent_before_reset_hours"] =
                 serde_json::json!(preferences.weekly_usage_spent_before_reset_hours);
             prefs["tray"] = serde_json::json!(preferences.tray);
+            prefs["model_dictation"] = serde_json::json!(preferences.model_dictation);
             prefs["workspace"] = serde_json::json!(preferences.workspace);
         })
     }
@@ -839,6 +850,7 @@ mod tests {
             five_hour_usage_spent_before_reset_hours: Some(2),
             weekly_usage_spent_before_reset_hours: Some(12),
             tray: true,
+            model_dictation: true,
             workspace: Some(tcode_client::host::WorkspacePreference {
                 scope: Some(tcode_client::host::WorkspaceScope::Group {
                     group_id: "home".into(),
@@ -890,6 +902,7 @@ mod tests {
         assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
         assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
         assert!(host.load_preferences().unwrap().tray);
+        assert!(host.load_preferences().unwrap().model_dictation);
         assert_eq!(saved["sidebar_collapsed"], true);
         assert_eq!(saved["sidebar_layout"], "grouped");
         assert_eq!(

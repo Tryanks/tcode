@@ -1915,10 +1915,6 @@ fn held_history<'a>(store: &'a WorkspaceStore, session_id: &str) -> &'a HeldHist
 }
 
 impl WorkspaceStore {
-    pub(crate) fn host_link(&self) -> tcode_client::HostLink {
-        self.host.clone()
-    }
-
     pub(crate) fn is_archived_in_replica(&self, id: &str) -> bool {
         !self.index_replica.0.iter().any(|meta| meta.id == id)
             && self.index_summary.archived_counts.values().sum::<usize>() > 0

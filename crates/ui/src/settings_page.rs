@@ -9,6 +9,7 @@ mod nav;
 mod providers;
 pub(crate) mod thread_behavior;
 mod usage;
+mod voice;
 
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;
@@ -101,6 +102,7 @@ enum Section {
     Group,
     #[cfg(feature = "remote-hosting")]
     Traverse,
+    Voice,
     Archived,
     Maintenance,
 }
@@ -117,6 +119,7 @@ const SECTIONS: &[Section] = &[
     Section::Traverse,
     #[cfg(feature = "remote-hosting")]
     Section::MachineSpaces,
+    Section::Voice,
     Section::Threads,
     Section::Control,
     Section::Collaboration,
@@ -136,8 +139,7 @@ enum SectionGroup {
     Machine,
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-const fn remote_group() -> SectionGroup {
+const fn device_or_machine() -> SectionGroup {
     if cfg!(target_family = "wasm") {
         SectionGroup::Machine
     } else {
@@ -197,11 +199,12 @@ struct SettingsCapabilities {
     hosting: bool,
     local_permissions: bool,
     remote_attachment: bool,
+    voice: bool,
 }
 
 impl SettingsCapabilities {
     #[cfg_attr(not(feature = "remote-hosting"), allow(unused_variables))]
-    fn current(store: &WorkspaceStore, cx: &App) -> Self {
+    fn current(store: &WorkspaceStore, voice: bool, cx: &App) -> Self {
         #[cfg(feature = "remote-hosting")]
         let hosting = cx.has_global::<crate::remote::RemoteController>();
         #[cfg(not(feature = "remote-hosting"))]
@@ -211,6 +214,7 @@ impl SettingsCapabilities {
             hosting,
             local_permissions: cfg!(all(feature = "local-permissions", target_os = "macos")),
             remote_attachment: store.is_remote(),
+            voice,
         }
     }
 
@@ -279,15 +283,16 @@ impl Section {
             ),
             Self::Plugins => m!("plugins", Puzzle, "settings.plugins", G::Machine),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => m!("remote", Network, "settings.remote", remote_group()),
+            Self::Remote => m!("remote", Network, "settings.remote", device_or_machine()),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => m!("spaces", Users, "settings.spaces", remote_group()),
+            Self::Spaces => m!("spaces", Users, "settings.spaces", device_or_machine()),
             #[cfg(feature = "remote-hosting")]
             Self::MachineSpaces => m!("machine-spaces", Users, "settings.spaces", G::Machine),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => m!("group", HardDrive, "settings.group", remote_group()),
+            Self::Group => m!("group", HardDrive, "settings.group", device_or_machine()),
             #[cfg(feature = "remote-hosting")]
-            Self::Traverse => m!("traverse", Link, "settings.traverse", remote_group()),
+            Self::Traverse => m!("traverse", Link, "settings.traverse", device_or_machine()),
+            Self::Voice => m!("voice", Mic, "settings.voice.title", device_or_machine()),
             Self::Archived => m!("archived", Inbox, "settings.archived", G::Machine),
             Self::Maintenance => m!(
                 "maintenance",
@@ -316,12 +321,16 @@ impl Section {
             Self::Traverse => cx.hosting,
             #[cfg(feature = "remote-hosting")]
             Self::MachineSpaces => cx.remote_attachment,
+            Self::Voice => cx.voice,
             _ => true,
         }
     }
 
     fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
-        self.applies(cx) && (full_scope || matches!(self, Self::General | Self::Archived))
+        self.applies(cx)
+            && (full_scope
+                || matches!(self, Self::General | Self::Archived)
+                || (self == Self::Voice && self.group() == SectionGroup::Device))
     }
 
     fn id(self) -> &'static str {
@@ -411,6 +420,8 @@ pub struct SettingsPage {
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
     app_update_watch: Option<gpui::Task<()>>,
+    speech: Option<tcode_client::speech::ModelSpeech>,
+    _speech_changes: Option<gpui::Task<()>>,
     archived_page: usize,
     hydrated: bool,
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
@@ -468,6 +479,7 @@ impl SettingsPage {
             "group" => Section::Group,
             #[cfg(feature = "remote-hosting")]
             "traverse" => Section::Traverse,
+            "voice" => Section::Voice,
             "archived" => Section::Archived,
             "thread_behavior" | "threads" => Section::Threads,
             "maintenance" => Section::Maintenance,
@@ -512,7 +524,14 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let capabilities = SettingsCapabilities::current(store.read(cx), cx);
+        let speech = cx
+            .try_global::<crate::attachment::ClientAttachment>()
+            .and_then(|attachment| attachment.host().model_speech(&store.read(cx).host_link()));
+        let speech_changes = speech.as_ref().map(|speech| {
+            use crate::ContextSpawnExt as _;
+            cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.notify())
+        });
+        let capabilities = SettingsCapabilities::current(store.read(cx), speech.is_some(), cx);
         let title_generation = store.read(cx).settings().title_generation;
         let title_model_picker = cx.new(|cx| {
             ProviderModelPicker::selection(
@@ -661,6 +680,8 @@ impl SettingsPage {
                 dirty: false,
             },
             app_update_watch: None,
+            speech,
+            _speech_changes: speech_changes,
             archived_page: 0,
             hydrated: false,
             #[cfg(all(feature = "local-permissions", target_os = "macos"))]
@@ -1132,6 +1153,7 @@ impl SettingsPage {
             Section::Group => v_flex().child(self.remote.group.clone()),
             #[cfg(feature = "remote-hosting")]
             Section::Traverse => v_flex().children(self.remote.traverse.clone()),
+            Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
             Section::Maintenance => self.render_maintenance(window, cx),
         };

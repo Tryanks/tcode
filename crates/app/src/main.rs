@@ -769,6 +769,9 @@ fn main() {
         std::process::exit(code);
     }
     env_logger::init();
+    if std::env::args().nth(1).as_deref() == Some(tcode_speech::COMMAND) {
+        return tcode_speech::run();
+    }
     tcode_services::process::raise_open_file_limit();
 
     if std::env::args().any(|arg| arg == "--cu-smoke") {
@@ -796,7 +799,11 @@ fn main() {
             .with_editor_opener(|path| {
                 tcode_services::desktop::open_in_zed(path).map_err(|error| error.to_string())
             })
-            .with_machine_editor(editor::ZedRemote::new(data_dir.clone())),
+            .with_machine_editor(editor::ZedRemote::new(data_dir.clone()))
+            .with_model_speech(tcode_speech::model_speech(
+                &data_dir,
+                tcode_speech::DeviceMicrophone,
+            )),
     );
 
     if let Some(index) = args.iter().position(|arg| arg == "--pair") {

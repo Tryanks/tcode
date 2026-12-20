@@ -4,6 +4,7 @@ pub mod bitbucket;
 pub mod collaboration_templates;
 pub mod desktop;
 pub mod disk_usage;
+pub mod download;
 pub mod export;
 pub mod forge;
 pub mod forgejo;

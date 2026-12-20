@@ -155,6 +155,7 @@ struct HostLinkInner {
     connection_state: Mutex<ConnectionState>,
     connection_state_tx: async_channel::Sender<ConnectionState>,
     connection_state_rx: async_channel::Receiver<ConnectionState>,
+    speech: speech::host::Routes,
 }
 
 #[derive(Clone)]
@@ -201,6 +202,7 @@ impl HostLink {
                 connection_state: Mutex::new(ConnectionState::Connected { path: None }),
                 connection_state_tx,
                 connection_state_rx,
+                speech: Default::default(),
             }),
         }
     }
@@ -272,6 +274,7 @@ impl HostLink {
                         .lock()
                         .unwrap()
                         .contains_key(&envelope.topic)
+                        && !self.inner.speech.take(&envelope)
                     {
                         let partly = (!set_aside.is_empty()).then(|| EventEnvelope {
                             request_id: None,
@@ -922,6 +925,9 @@ impl HostLink {
             drop(pending);
             for write in &mut self.inner.delivery.lock().unwrap().writes {
                 write.sent = false;
+            }
+            for topic in self.inner.speech.disconnected() {
+                self.inner.subscribed_topics.lock().unwrap().remove(&topic);
             }
         }
         drop(current);

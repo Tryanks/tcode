@@ -264,6 +264,14 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.tray = enabled);
     }
 
+    pub(crate) fn model_dictation(cx: &App) -> bool {
+        Self::saved(cx).is_some_and(|saved| saved.model_dictation)
+    }
+
+    pub(crate) fn set_model_dictation(enabled: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.model_dictation = enabled);
+    }
+
     pub(crate) fn right_panel_width(cx: &App) -> Option<u32> {
         Self::saved(cx)?.right_panel_width
     }
