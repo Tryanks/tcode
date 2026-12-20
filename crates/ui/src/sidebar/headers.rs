@@ -853,10 +853,12 @@ impl SessionsSidebar {
                     project_id: project.id.clone(),
                 };
                 item.child(
-                    div().w_full().pl(px(THREAD_INDENT)).child(
+                    div().w_full().pl(px(THREAD_INDENT)).py_1().child(
                         Button::new_dbg(ss!("show-more-{name}"))
                             .text()
-                            .xsmall()
+                            .text_secondary(self.compact(cx), cx)
+                            .px_2()
+                            .py_1()
                             .label(label.clone())
                             .aria_expanded(*expanded)
                             .on_click(cx.listener(move |this, _, _, cx| {

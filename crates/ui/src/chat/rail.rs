@@ -582,30 +582,32 @@ impl RailView {
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
-        let header = kids!(
-            crate::material::card_header_row(cx)
-                .dbg(format!("rail-card-{key}"))
-                .relative()
-                .opacity(presence),
-            Icon::new(card.icon()).small().muted_fg(cx),
-            div()
-                .flex_none()
-                .text_body(false, cx)
-                .font_medium()
-                .fg(cx)
-                .child(fade_text(card.title())),
-            div()
-                .grow_clip()
-                .text_secondary(false, cx)
-                .child(self.motion.cross_fade_part(
-                    format!("rail-card-summary-{key}"),
-                    summary.unwrap_or_default(),
-                    window,
-                    cx,
-                    |summary, _, _| fade_text(summary.clone()).into_any_element(),
-                ),)
-        )
-        .into_any_element();
+        let header = div()
+            .pt(cx.theme().tokens.spacing.sm)
+            .child(kids!(
+                crate::material::card_header_row(cx)
+                    .dbg(format!("rail-card-{key}"))
+                    .relative()
+                    .opacity(presence),
+                Icon::new(card.icon()).small().muted_fg(cx),
+                div()
+                    .flex_none()
+                    .text_body(false, cx)
+                    .font_medium()
+                    .fg(cx)
+                    .child(fade_text(card.title())),
+                div()
+                    .grow_clip()
+                    .text_secondary(false, cx)
+                    .child(self.motion.cross_fade_part(
+                        format!("rail-card-summary-{key}"),
+                        summary.unwrap_or_default(),
+                        window,
+                        cx,
+                        |summary, _, _| fade_text(summary.clone()).into_any_element(),
+                    ),)
+            ))
+            .into_any_element();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()
