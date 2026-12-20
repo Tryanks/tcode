@@ -93,6 +93,7 @@ pub struct Input {
     disabled: bool,
     aria_label: Option<SharedString>,
     placeholder: Option<SharedString>,
+    token_renderer: Option<gpui_base::input::InlineTokenRenderer>,
 }
 
 impl Input {
@@ -111,10 +112,20 @@ impl Input {
             disabled: false,
             aria_label: None,
             placeholder: None,
+            token_renderer: None,
         }
     }
     crate::builders!(val => pub appearance(bool), pub disabled(bool));
     crate::builders!(into into => pub aria_label(impl Into<SharedString>), pub placeholder(impl Into<SharedString>));
+    pub fn token<R: IntoElement>(
+        mut self,
+        render: impl Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> R + 'static,
+    ) -> Self {
+        self.token_renderer = Some(std::rc::Rc::new(move |token, window, cx| {
+            render(token, window, cx).into_any_element()
+        }));
+        self
+    }
 }
 
 fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyElement> {
@@ -292,6 +303,7 @@ impl RenderOnce for Input {
             });
             state.set_disabled(self.disabled, cx);
             state.set_text_align(self.style.text.text_align.unwrap_or(TextAlign::Left), cx);
+            state.install_token_presentation(self.token_renderer.clone(), None, false);
         }));
         let placeholder = dispatch_state!(&self.state, |base| base
             .read(cx)
@@ -465,6 +477,13 @@ impl Textarea {
         pub aria_label(label: impl Into<SharedString>), pub placeholder(placeholder: impl Into<SharedString>));
     pub fn h(mut self, value: impl Into<DefiniteLength>) -> Self {
         self.input.height = Some(value.into());
+        self
+    }
+    pub fn token<R: IntoElement>(
+        mut self,
+        render: impl Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> R + 'static,
+    ) -> Self {
+        self.input = self.input.token(render);
         self
     }
 }

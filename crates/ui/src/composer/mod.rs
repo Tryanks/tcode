@@ -458,6 +458,7 @@ impl Composer {
             }
             InputEvent::Change => {
                 self.queued_refill = None;
+                self.sync_mention_tokens(cx);
                 self.recompute_trigger(cx);
                 self.draft_text_changed(cx);
                 cx.notify();
@@ -593,13 +594,22 @@ impl Composer {
         })
     }
 
+    fn sync_mention_tokens(&self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().to_string();
+        let content = crate::composer_trigger::mention_input_content(&text);
+        self.input.update(cx, |input, cx| {
+            let _ = input.set_tokens(content, cx);
+        });
+    }
+
     fn apply_host_draft_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if normalize_draft_text(&self.input.read(cx).value()) == normalize_draft_text(&text) {
             return;
         }
         let end = text.len();
+        let content = crate::composer_trigger::mention_input_content(&text);
         self.input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
+            input.set_value(content, window, cx);
             input.set_selected_range(end..end, cx);
         });
         self.draft_has_text = draft_has_text(&self.input, cx);
@@ -2199,6 +2209,22 @@ struct ComposerField {
     disabled: bool,
 }
 
+fn render_mention_token(
+    token: &gpui_base::input::InlineTokenContext,
+    _window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    h_flex()
+        .items_center()
+        .max_w(token.available_width())
+        .overflow_hidden()
+        .text_color(theme.link)
+        .underline()
+        .when(token.is_selected(), |this| this.bg(theme.selection))
+        .child(token.token().label().clone())
+}
+
 impl Render for ComposerField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draft_key = crate::hash_key(&self.input.read(cx).value());
@@ -2209,7 +2235,8 @@ impl Render for ComposerField {
                 .disabled(self.disabled)
                 .appearance(false)
                 .text_size(px(15.))
-                .line_height(px(22.)),
+                .line_height(px(22.))
+                .token(render_mention_token),
         )
         .on_change(draft_key)
     }

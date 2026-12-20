@@ -1303,10 +1303,31 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     host.seed_index(Vec::new(), vec![other]);
     host.seed_status(status);
     cx.run_until_parked();
-    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
     cx.simulate_input("@release");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
+    let tokens: Vec<_> = composer.read_with(cx, |composer, cx| {
+        composer
+            .input
+            .read(cx)
+            .tokens()
+            .iter()
+            .map(|span| {
+                (
+                    span.token().label().to_string(),
+                    span.token().text().to_string(),
+                )
+            })
+            .collect()
+    });
+    assert_eq!(
+        tokens,
+        [(
+            "@Release notes".into(),
+            "[@Release notes](tcode-thread://release-thread)".into(),
+        )]
+    );
     cx.simulate_input("go");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
