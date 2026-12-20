@@ -231,6 +231,8 @@ impl WorkspaceStore {
         pub fn set_parked(session_id: String, parked: bool) => SetParked { session_id, parked };
         pub fn revoke_self_settle(session_id: String) => RevokeSelfSettle { session_id };
         pub fn stop_watching_threads(session_id: String, thread_ids: Vec<String>) => StopWatchingThreads { session_id, thread_ids };
+        pub fn cancel_condition_watches(session_id: String, ids: Vec<String>) => CancelConditionWatches { session_id, ids };
+        pub fn set_condition_watches_paused(session_id: String, watch_id: Option<String>, paused: bool) => SetConditionWatchesPaused { session_id, watch_id, paused };
         pub fn make_session_active(session_id: String) => UnsettleSession { session_id };
         pub fn archive_session(session_id: String) => ArchiveSession { session_id };
         pub fn unarchive_session(session_id: String) => UnarchiveSession { session_id };

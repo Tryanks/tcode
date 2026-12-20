@@ -450,6 +450,9 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
     if wakes.notify > 0 {
         parts.push(tr_s!("sidebar.keeps_notify", count = wakes.notify));
     }
+    if wakes.conditions > 0 {
+        parts.push(tr_s!("sidebar.keeps_conditions", count = wakes.conditions));
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 

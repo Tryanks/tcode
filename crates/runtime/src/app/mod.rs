@@ -261,6 +261,7 @@ mod preview;
 mod providers;
 mod pull_request_stacks;
 mod pull_request_watch;
+mod condition_watch;
 mod pull_requests;
 mod revisioned;
 mod rewind;
@@ -327,6 +328,7 @@ pub struct AppState {
     host_generation: u64,
     pull_requests: pull_requests::PullRequestRuntime,
     pull_request_watches: pull_request_watch::WatchRuntime,
+    condition_watches: condition_watch::ConditionWatchRuntime,
     store_writes: smol::channel::Sender<StoreWrite>,
     store_write_receiver: Option<smol::channel::Receiver<StoreWrite>>,
     store_write_failures: smol::channel::Sender<StoreWriteFailure>,
@@ -595,6 +597,7 @@ impl AppState {
             ]
             [
                 host_generation store_writer store_failed archived_revision activity_priority
+                condition_watches
                 activity_in_flight activity_deferred settlement_deadlines settlement_timer
                 decision_revisions space_scopes space_policies space_policy_revisions machine_link
                 moves machine_work space_archives_revision space_archives space_archive_revisions

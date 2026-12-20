@@ -454,6 +454,7 @@ impl AppState {
             background_work,
             unsettled_children,
             pull_request_watches,
+            condition_watches,
             pending_human_message,
             scheduled_wake,
             pending_agent_message,
@@ -495,6 +496,7 @@ impl AppState {
             (background_work, reason::BACKGROUND_WORK),
             (unsettled_children, reason::UNSETTLED_CHILDREN),
             (pull_request_watches, reason::PULL_REQUEST_WATCHES),
+            (condition_watches, reason::CONDITION_WATCHES),
             (pending_human_message, reason::PENDING_HUMAN_MESSAGE),
             (scheduled_wake, reason::SCHEDULED_WAKE),
         ]

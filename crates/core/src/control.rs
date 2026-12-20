@@ -287,6 +287,8 @@ pub mod action {
     pub const NOTIFY_WHEN: &str = "notify_when";
     /// Detail: the removed watch ids.
     pub const CANCEL_NOTIFY: &str = "cancel_notify";
+    pub const WATCH_CONDITION: &str = "watch_condition";
+    pub const CANCEL_CONDITION_WATCH: &str = "cancel_condition_watch";
     /// Detail: the request id.
     pub const RESPOND_INPUT: &str = "respond_input";
     /// Detail: the approval id.

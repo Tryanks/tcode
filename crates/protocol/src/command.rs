@@ -104,6 +104,8 @@ crate::wire::wire_types! {
         DismissSettleSuggestion { session_id: String },
         RevokeSelfSettle { session_id: String },
         StopWatchingThreads { session_id: String, thread_ids: Vec<String> },
+        CancelConditionWatches { session_id: String, ids: Vec<String> },
+        SetConditionWatchesPaused { session_id: String, ? watch_id: String, paused: bool },
         CancelAgent { session_id: String },
         ControlRemoteChild { session_id: String, machine: String, thread_id: String, op: tcode_core::control::RemoteChildOp },
         SetAutoSettle { session_id: String, enabled: bool },
@@ -201,7 +203,8 @@ impl Command {
             ToggleTerminalPanel CloseTerminalPanel RestartTerminal NewTerminal SplitTerminal
             ActivateTerminal CloseTerminal CaptureTerminalSelection RemoveTerminalContext
             AddReviewComment RemoveReviewComment SettleChildren SettleSession SetFollowUp
-            SetParked DismissSettleSuggestion RevokeSelfSettle StopWatchingThreads CancelAgent
+            SetParked DismissSettleSuggestion RevokeSelfSettle StopWatchingThreads
+            CancelConditionWatches SetConditionWatchesPaused CancelAgent
             ControlRemoteChild UnsettleSession PinSession UnpinSession ReorderPinned
             SetAutoSettle ArchiveSession MoveSession UnarchiveSession RenameSession
             RegenerateSessionTitle CancelTitleGeneration DeleteSession MergeWorktree

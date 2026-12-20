@@ -1523,6 +1523,14 @@ impl WorkspaceStore {
         threads
     }
 
+    pub(crate) fn condition_watches(
+        &self,
+        session_id: &str,
+    ) -> &[tcode_core::condition_watch::ConditionWatch] {
+        self.thread_meta(session_id)
+            .map_or(&[], |meta| meta.condition_watches.as_slice())
+    }
+
     pub fn pull_requests(
         &self,
         session_id: &str,

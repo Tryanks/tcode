@@ -256,6 +256,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
+            state.start_condition_watch_worker(&mut cx);
             state.pump_control_requests(&mut cx);
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
@@ -662,6 +663,8 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit DismissSettleSuggestion { session_id } => app.dismiss_settle_suggestion(&session_id, cx);
         unit RevokeSelfSettle { session_id } => app.revoke_self_settle(&session_id, cx);
         unit StopWatchingThreads { session_id thread_ids } => app.stop_watching_threads(&session_id, &thread_ids, cx);
+        unit CancelConditionWatches { session_id ids } => app.cancel_condition_watches(&session_id, &ids, cx);
+        unit SetConditionWatchesPaused { session_id watch_id paused } => app.set_condition_watches_paused(&session_id, watch_id.as_deref(), paused, cx);
         unit CancelAgent { session_id } => app.cancel_child(&session_id, cx);
         pend_unit ControlRemoteChild { session_id machine thread_id op } => app.control_remote_child(&session_id, &machine, &thread_id, op, cx);
         unit SetAutoSettle { session_id enabled } => app.set_auto_settle(&session_id, enabled, cx);

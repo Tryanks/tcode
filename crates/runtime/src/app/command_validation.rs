@@ -18,6 +18,7 @@ impl AppState {
                     && matches!(
                         message.kind,
                         super::active_session::QueuedMessageKind::PullRequestWake { .. }
+                            | super::active_session::QueuedMessageKind::ConditionWatchWake { .. }
                     )
             })
     }
@@ -217,7 +218,7 @@ impl AppState {
             MarkSessionUnread MarkSessionRead ForkThread MoveSession WatchPullRequest
             SetPullRequestWatchesPaused RunPullRequestAction StopStackRebase
             EditPullRequestReviewDraft SetFollowUp SetParked DismissSettleSuggestion
-            RevokeSelfSettle StopWatchingThreads
+            RevokeSelfSettle StopWatchingThreads CancelConditionWatches SetConditionWatchesPaused
         } {
             return if self.sessions.iter().any(|m| m.id == session_id)
                 || self.resident(session_id).is_some()

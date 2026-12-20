@@ -454,6 +454,9 @@ impl AppState {
             ControlOp::MoveThread(p) => self.op_move_thread(caller, p, cx),
             ControlOp::NotifyWhen(p) => self.op_notify_when(caller, p, cx),
             ControlOp::CancelNotify(p) => self.op_cancel_notify(caller, p, cx),
+            ControlOp::WatchCondition(p) => self.op_watch_condition(caller, p, cx),
+            ControlOp::ListConditionWatches(_) => self.op_list_condition_watches(caller),
+            ControlOp::CancelConditionWatch(p) => self.op_cancel_condition_watch(caller, p, cx),
             ControlOp::RespondInput(p) => self.op_respond_input(caller, p, cx),
             ControlOp::RespondApproval(p) => self.op_respond_approval(caller, p, cx),
             ControlOp::ReportResult(p) => self.op_report_result(caller, p),
@@ -616,7 +619,7 @@ impl AppState {
             ControlOp::ListMachines(_) | ControlOp::StartThreadOnMachine(_) => {
                 refused("reaches no other machine")
             }
-            ControlOp::Terminal(_) | ControlOp::ReadTerminal(_) if !policy.terminals => {
+            ControlOp::Terminal(_) | ControlOp::ReadTerminal(_) | ControlOp::WatchCondition(_) if !policy.terminals => {
                 refused("needs terminals, which the space does not allow")
             }
             ControlOp::PullRequest(_) | ControlOp::GetPullRequest(_) if !policy.git_remote => {

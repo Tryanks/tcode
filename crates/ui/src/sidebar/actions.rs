@@ -283,7 +283,17 @@ impl SessionsSidebar {
             store.update(cx, |store, _| {
                 let session_id = action.0.session_id.clone();
                 let watched = store.watched_threads(&session_id);
-                store.stop_watching_threads(session_id, watched)
+                if !watched.is_empty() {
+                    store.stop_watching_threads(session_id.clone(), watched);
+                }
+                let conditions: Vec<String> = store
+                    .condition_watches(&session_id)
+                    .iter()
+                    .map(|watch| watch.id.clone())
+                    .collect();
+                if !conditions.is_empty() {
+                    store.cancel_condition_watches(session_id, conditions);
+                }
             });
         }
     }

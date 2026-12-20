@@ -5,6 +5,8 @@ pub(crate) fn action_detail_readable(key: &str) -> bool {
         key,
         action::NOTIFY_WHEN
             | action::CANCEL_NOTIFY
+            | action::WATCH_CONDITION
+            | action::CANCEL_CONDITION_WATCH
             | action::RESPOND_INPUT
             | action::RESPOND_APPROVAL
             | action::TERMINAL_INPUT
@@ -73,6 +75,8 @@ pub(crate) fn changes_only_the_thread(key: &str) -> bool {
             | action::SETTLE_SELF
             | action::NOTIFY_WHEN
             | action::CANCEL_NOTIFY
+            | action::WATCH_CONDITION
+            | action::CANCEL_CONDITION_WATCH
     )
 }
 
@@ -98,6 +102,8 @@ pub(crate) fn action_label(key: &str) -> String {
         action::SETTLE_SELF => "control.action.settle_self",
         action::NOTIFY_WHEN => "control.action.notify_when",
         action::CANCEL_NOTIFY => "control.action.cancel_notify",
+        action::WATCH_CONDITION => "control.action.watch_condition",
+        action::CANCEL_CONDITION_WATCH => "control.action.cancel_condition_watch",
         action::RESPOND_INPUT => "control.action.respond_input",
         action::RESPOND_APPROVAL => "control.action.respond_approval",
         action::TERMINAL_OPEN => "control.action.terminal_open",

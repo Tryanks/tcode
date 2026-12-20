@@ -3,6 +3,7 @@
 pub mod acp;
 pub mod attachments;
 pub mod collaboration;
+pub mod condition_watch;
 pub mod control;
 pub mod fuzzy;
 pub mod git;

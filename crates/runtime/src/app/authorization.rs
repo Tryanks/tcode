@@ -267,7 +267,7 @@ impl AppState {
                     Interrupt StopBackgroundTask MoveToBackground ForceTerminate RenameSession
                     CancelTitleGeneration ArchiveSession UnarchiveSession SettleChildren
                     SettleSession SetFollowUp SetParked DismissSettleSuggestion RevokeSelfSettle
-                    StopWatchingThreads CancelAgent UnsettleSession SetAutoSettle PinSession
+                    StopWatchingThreads CancelConditionWatches SetConditionWatchesPaused CancelAgent UnsettleSession SetAutoSettle PinSession
                     UnpinSession ReorderPinned RewindTurn PreviewRewind UndoRewind
                     OpenRewoundBranch AddReviewComment RemoveReviewComment LoadBranches
                     CheckoutBranch MergeWorktree SetDraftWorkspace SetDraftText

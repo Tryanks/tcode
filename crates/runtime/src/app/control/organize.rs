@@ -557,6 +557,16 @@ fn describe_settle(effects: SettleEffects) -> Vec<String> {
             count(effects.pull_request_watches_ended, "PR watch", "PR watches")
         ));
     }
+    if effects.condition_watches_ended > 0 {
+        described.push(format!(
+            "{} ended",
+            count(
+                effects.condition_watches_ended,
+                "condition watch",
+                "condition watches"
+            )
+        ));
+    }
     if effects.terminals_checked > 0 {
         described.push(format!(
             "{} checked; those at an idle shell closed",

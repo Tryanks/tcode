@@ -149,7 +149,7 @@ crate::wire::wire_types! {
     pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
     pub enum AskingKind @copy @snake { Approval, Question }
     pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
-    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
+    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32, ~ pub conditions: u32 }
     pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64 }
     pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
@@ -208,6 +208,7 @@ crate::wire::wire_types! {
     pub enum MergeWorktreeFailure @copy @snake { Missing, DirtyWorktree, DestinationDetached, DirtyDestination, DivergedConflict, Git }
     pub enum RuntimeToast @tagged {
         PullRequestWatch { session_id: String, number: u64, notice: tcode_core::pull_request_watch::WatchNotice },
+        ConditionWatch { session_id: String, watch_id: String, label: String, outcome: tcode_core::condition_watch::ConditionWatchOutcome },
         PullRequestStack { session_id: String, target: tcode_core::pull_request::PullRequestKey, stack: u64, layers: Vec<u64>, base: String, result: crate::PullRequestActionResult, late: bool },
         ProviderUpdatesAvailable { updates: Vec<ProviderUpdateAvailable> },
         ProviderUpdateStarted { operation: RuntimeOperationId, run: ProviderUpdateRun },
@@ -385,7 +386,10 @@ impl BackgroundActivity {
 
 impl ThreadWakes {
     pub fn is_empty(&self) -> bool {
-        self.pull_requests.is_empty() && self.scheduled_at.is_none() && self.notify == 0
+        self.pull_requests.is_empty()
+            && self.scheduled_at.is_none()
+            && self.notify == 0
+            && self.conditions == 0
     }
 }
 

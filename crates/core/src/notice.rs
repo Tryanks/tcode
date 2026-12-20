@@ -1,3 +1,4 @@
+use crate::condition_watch::{self, ConditionWatchNotice};
 use crate::pull_request_watch::{self, WatchNotice};
 
 pub const CONTROL_CALLBACK_PREFIX: &str = "[control] ";
@@ -97,6 +98,7 @@ pub fn control_thread(message: &str) -> Option<ControlThread<'_>> {
 pub enum HostNotice {
     Orchestrate(Vec<OrchestrateCallback>),
     PullRequest { number: u64, notice: WatchNotice },
+    ConditionWatch(ConditionWatchNotice),
     ReportReminder,
     Control(Vec<String>),
 }
@@ -107,6 +109,9 @@ pub fn host_notice(text: &str) -> Option<HostNotice> {
     }
     if text.trim() == CHILD_REPORT_REMINDER.trim() {
         return Some(HostNotice::ReportReminder);
+    }
+    if let Some(notice) = condition_watch::parse_message(text) {
+        return Some(HostNotice::ConditionWatch(notice));
     }
     if let Some(messages) = parse_control(text) {
         return Some(HostNotice::Control(messages));

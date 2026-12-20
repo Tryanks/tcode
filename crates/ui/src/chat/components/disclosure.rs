@@ -21,6 +21,15 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             number = number,
             kinds = crate::pull_requests::watch_notice_kinds(notice)
         ),
+        HostNotice::ConditionWatch(notice) => {
+            use tcode_core::condition_watch::ConditionWatchOutcome;
+            let key = match notice.outcome {
+                ConditionWatchOutcome::Matched => "chat.condition_watch_matched",
+                ConditionWatchOutcome::Failed => "chat.condition_watch_failed",
+                ConditionWatchOutcome::TimedOut => "chat.condition_watch_timed_out",
+            };
+            tr_s!(key, label = notice.label.as_str())
+        }
         HostNotice::ReportReminder => tr_s!("chat.report_reminder"),
         HostNotice::Control(messages) => messages.join(" · "),
     }

@@ -158,7 +158,10 @@ impl AppState {
             | ControlOp::PatchSettings(_)
             | ControlOp::SetModelGuide(_)
             | ControlOp::ListMachines(_)
-            | ControlOp::StartThreadOnMachine(_) => not_for_machines(),
+            | ControlOp::StartThreadOnMachine(_)
+            | ControlOp::WatchCondition(_)
+            | ControlOp::ListConditionWatches(_)
+            | ControlOp::CancelConditionWatch(_) => not_for_machines(),
         }
     }
 

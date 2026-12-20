@@ -1303,7 +1303,9 @@ impl TimelineView {
                     cx,
                 ));
             }
-            HostNotice::ReportReminder | HostNotice::Control(_) => {
+            HostNotice::ReportReminder
+            | HostNotice::Control(_)
+            | HostNotice::ConditionWatch(_) => {
                 column = column.child(self.compose_host_message(
                     (entry, text, cwd, steering),
                     &notice,

@@ -21,6 +21,7 @@ pub(super) fn preferred_visible_model<'a>(
 pub struct SettleEffects {
     pub provider_detached: bool,
     pub pull_request_watches_ended: usize,
+    pub condition_watches_ended: usize,
     pub terminals_checked: usize,
     pub unpinned: bool,
     pub input_closed: bool,
@@ -1239,6 +1240,9 @@ impl AppState {
                     .filter(|link| link.watch.is_some())
                     .count()
             }),
+            condition_watches_ended: meta
+                .as_ref()
+                .map_or(0, |meta| meta.condition_watches.len()),
             terminals_checked: self
                 .thread_terminal_workspace(id)
                 .map_or(0, |workspace| workspace.terminals.len()),
@@ -1265,6 +1269,7 @@ impl AppState {
         meta.settled_override = Some(SettledOverride::Settled);
         meta.unsettled_at = None;
         self.end_pull_request_watches(&mut meta);
+        self.end_condition_watches(&mut meta);
         meta.pinned_at = None;
         meta.pin_order = None;
         self.detach_provider_to_idle(id, cx);
@@ -1504,6 +1509,7 @@ impl AppState {
             .collect();
         for mut meta in changed {
             self.end_pull_request_watches(&mut meta);
+            self.end_condition_watches(&mut meta);
             meta.control_watches.clear();
             self.persist_meta(&meta, cx);
         }
@@ -1597,6 +1603,7 @@ impl AppState {
         self.sessions
             .retain(|meta| !deleted.contains(meta.id.as_str()));
         self.end_control_watches_on(&deleted, cx);
+        self.drop_condition_watches_for(&deleted);
         self.thread_activity
             .retain(|id, _| !deleted.contains(id.as_str()));
         self.settlement_deadlines

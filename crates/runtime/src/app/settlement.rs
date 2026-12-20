@@ -263,6 +263,10 @@ impl AppState {
                 && tcode_core::pull_request::watched(&meta.pull_requests)
                     .next()
                     .is_some(),
+            condition_watches: meta
+                .condition_watches
+                .iter()
+                .any(|watch| !watch.paused && watch.active()),
             pending_human_message: resident.is_some_and(|session| {
                 session
                     .queue

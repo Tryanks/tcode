@@ -506,6 +506,7 @@ impl AppState {
     pub fn shutdown_all(&mut self, cx: &mut HostCx) {
         self.stop_storage_pass();
         self.stop_pull_request_workers();
+        self.stop_condition_watch_worker();
         for id in self
             .mcp
             .computer_use

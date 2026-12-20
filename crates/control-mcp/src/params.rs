@@ -2,6 +2,7 @@
 //! runtime that answers it, plus the shapes the tools have in common.
 
 use serde::{Deserialize, Serialize};
+use tcode_core::condition_watch::{ConditionMatcher, ConditionWatchMode};
 use tcode_core::control::{ControlScope, SelfSettleWhen, WatchEvent};
 
 /// `"<thread_id>#<position>"`: the thread and the position of one stored entry.
@@ -292,6 +293,21 @@ param_types! {
         ? request_id: String => "Idempotency key.",
     }
     struct CancelNotifyParams @schema { ids: Vec<String> => "Watch ids notify_when returned." }
+    struct WatchConditionParams @schema {
+        command: String => "Shell command to run in the thread's checkout (or cwd).",
+        ? cwd: String => "Working directory for the command, relative to the thread's cwd or absolute; defaults to the thread's cwd.",
+        ? label: String => "Short label shown to the user and in wake messages.",
+        ? mode: ConditionWatchMode => "poll (default: re-run every interval_secs) or exit (run once and wait until it ends).",
+        ? interval_secs: u64 => "Seconds between checks in poll mode; default 30, minimum 5.",
+        ? until: ConditionMatcher => "Success matcher (exit_code, stdout_contains, stderr_contains, stdout_regex, stderr_regex, output_changed; all given predicates must match). Defaults to {\"exit_code\": 0}.",
+        ? fail_when: ConditionMatcher => "Optional early-failure matcher; wakes with failed when it matches.",
+        ? max_attempts: u32 => "Maximum check attempts before timing out.",
+        ? timeout_secs: u64 => "Maximum seconds to wait before timing out.",
+        ? max_consecutive_errors: u32 => "Consecutive check spawn/execution errors before failing; default 8.",
+        ? request_id: String => "Idempotency key for safe retries.",
+    }
+    struct ListConditionWatchesParams @default @schema {}
+    struct CancelConditionWatchParams @schema { ids: Vec<String> => "Watch ids watch_condition returned." }
     struct RespondInputParams @schema {
         thread_id: String => "The thread with the pending user-input request.",
         ? question_id: String => "The request id as get_thread lists it; omit for the only pending one.",
@@ -350,6 +366,7 @@ pub mod settlement_reason {
     pub const BACKGROUND_WORK: &str = "background_work";
     pub const UNSETTLED_CHILDREN: &str = "unsettled_children";
     pub const PULL_REQUEST_WATCHES: &str = "pull_request_watches";
+    pub const CONDITION_WATCHES: &str = "condition_watches";
     pub const PENDING_HUMAN_MESSAGE: &str = "pending_human_message";
     pub const SCHEDULED_WAKE: &str = "scheduled_wake";
     /// No inactivity rule applies (the settings turn it off) and no linked pull request ended.

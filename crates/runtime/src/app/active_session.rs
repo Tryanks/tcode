@@ -34,6 +34,10 @@ pub(super) enum QueuedMessageKind {
         key: tcode_core::pull_request::PullRequestKey,
         id: String,
     },
+    ConditionWatchWake {
+        watch_id: String,
+        id: String,
+    },
 }
 
 impl QueuedMessage {

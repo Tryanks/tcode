@@ -195,6 +195,7 @@ impl AppState {
         self.commit_draft(target_id, cx);
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
+        self.resume_condition_watches(target_id, cx);
 
         let default_window = self.default_context_window(target_id);
         let rewinding = self
@@ -393,6 +394,7 @@ impl AppState {
         };
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
+        self.resume_condition_watches(target_id, cx);
 
         let default_window = self.default_context_window(target_id);
         let Some(active) = self.resident_mut(target_id) else {
@@ -641,6 +643,9 @@ impl AppState {
         self.mutate_resident_meta(session_id, true, cx, |_| {});
         if let QueuedMessageKind::PullRequestWake { key, id } = &message.kind {
             self.acknowledge_pull_request_wake(session_id, key, id, &message.text, cx);
+        }
+        if let QueuedMessageKind::ConditionWatchWake { watch_id, id } = &message.kind {
+            self.acknowledge_condition_watch_wake(session_id, watch_id, id, cx);
         }
         if message.kept_settings {
             self.record_event(session_id, &AgentEvent::SettingsKept, cx);
@@ -946,6 +951,7 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<Vec<tcode_protocol::UnsentMessage>, tcode_protocol::ProtocolError> {
         self.pause_pull_request_watches(target_id, cx);
+        self.pause_condition_watches(target_id, cx);
         let now = cx.clock().unix_millis();
         if let Some(active) = self
             .resident_mut(target_id)
