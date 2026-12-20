@@ -677,8 +677,13 @@ fn condition_watch_persists_matches_and_disarms() {
     std::fs::write(&status_file, "Pending").unwrap();
 
     let caller = scene.turn(cx, "caller", "Wait for job");
+    let read_cmd = if cfg!(windows) {
+        "type status.txt"
+    } else {
+        "cat status.txt"
+    };
     let params = json!({
-        "command": "cat status.txt",
+        "command": read_cmd,
         "label": "Deploy job",
         "interval_secs": 5,
         "until": { "stdout_contains": "Succeeded" },
@@ -686,11 +691,26 @@ fn condition_watch_persists_matches_and_disarms() {
     });
     let created = caller.control(cx, "watch_condition", params.clone()).unwrap();
     assert_eq!(created["id"], "job-1");
+    assert_eq!(created["interval_secs"], 5);
     let duplicate = caller.control(cx, "watch_condition", params).unwrap();
     assert_eq!(duplicate["id"], "job-1");
     let listed = caller.control(cx, "list_condition_watches", json!({})).unwrap();
     assert_eq!(listed["watches"].as_array().unwrap().len(), 1);
     assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
+    let mut saw_attempt = false;
+    for _ in 0..500 {
+        scene.state.update(cx, |app, _| {
+            saw_attempt = app
+                .find_meta("caller")
+                .is_some_and(|meta| meta.condition_watches.iter().any(|w| w.attempts >= 1));
+        });
+        if saw_attempt {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_attempt, "initial poll attempt should complete before restart");
     scene.end_turn(cx, &caller, "caller");
     cx.run_until_parked();
     drop(scene);
@@ -751,6 +771,37 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
             )
             .is_err()
     );
+    assert!(
+        caller
+            .control(
+                cx,
+                "watch_condition",
+                json!({ "command": "echo hi", "request_id": "bad id (1)" })
+            )
+            .is_err()
+    );
+    assert!(
+        caller
+            .control(
+                cx,
+                "watch_condition",
+                json!({ "command": "echo hi", "request_id": "   " })
+            )
+            .is_err()
+    );
+    assert!(
+        caller
+            .control(
+                cx,
+                "watch_condition",
+                json!({
+                    "command": "echo hi",
+                    "mode": "exit",
+                    "until": { "output_changed": true }
+                })
+            )
+            .is_err()
+    );
     let sub = scene.turn(cx, "sub", "Try watch");
     assert!(
         sub.control(cx, "watch_condition", json!({ "command": "echo hi" }))
@@ -758,7 +809,7 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
     );
     scene.end_turn(cx, &sub, "sub");
 
-    caller
+    let failing = caller
         .control(
             cx,
             "watch_condition",
@@ -772,6 +823,7 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
             }),
         )
         .unwrap();
+    assert!(failing.get("interval_secs").is_none());
     scene.end_turn(cx, &caller, "caller");
     let (delivery_id, callback) = caller.next_turn(cx);
     match host_notice(&callback) {
@@ -825,12 +877,17 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
     );
     cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
 
+    let slow_cmd = if cfg!(windows) {
+        "ping -n 31 127.0.0.1 >nul"
+    } else {
+        "exec sleep 30"
+    };
     caller
         .control(
             cx,
             "watch_condition",
             json!({
-                "command": "sleep 30",
+                "command": slow_cmd,
                 "mode": "exit",
                 "timeout_secs": 10,
                 "label": "Slow job",
