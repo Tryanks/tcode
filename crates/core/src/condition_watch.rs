@@ -178,12 +178,7 @@ impl ConditionWatch {
             ConditionWatchMode::Poll => self.last_checked_at_ms.is_none_or(|at| {
                 now_ms.saturating_sub(at) >= self.interval_secs.saturating_mul(1000)
             }),
-            ConditionWatchMode::Exit => {
-                self.consecutive_errors > 0
-                    && self.last_checked_at_ms.is_none_or(|at| {
-                        now_ms.saturating_sub(at) >= self.interval_secs.saturating_mul(1000)
-                    })
-            }
+            ConditionWatchMode::Exit => false,
         }
     }
 }
@@ -253,7 +248,7 @@ pub fn evaluate_attempt(
             watch.consecutive_errors = watch.consecutive_errors.saturating_add(1);
             watch.last_exit_code = None;
             watch.last_summary = Some(truncate_chars(&error, MAX_SUMMARY_CHARS));
-            if watch.consecutive_errors >= watch.max_consecutive_errors {
+            if watch.mode == ConditionWatchMode::Exit || watch.consecutive_errors >= watch.max_consecutive_errors {
                 return CheckEvaluation::Fire {
                     outcome: ConditionWatchOutcome::Failed,
                     reason: format!(
@@ -370,6 +365,13 @@ pub fn parse_message(text: &str) -> Option<ConditionWatchNotice> {
         outcome,
         body: body.to_owned(),
     })
+}
+
+pub fn valid_request_id(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
 }
 
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {

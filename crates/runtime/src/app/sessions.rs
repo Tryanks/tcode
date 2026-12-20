@@ -1240,9 +1240,12 @@ impl AppState {
                     .filter(|link| link.watch.is_some())
                     .count()
             }),
-            condition_watches_ended: meta
-                .as_ref()
-                .map_or(0, |meta| meta.condition_watches.len()),
+            condition_watches_ended: meta.as_ref().map_or(0, |meta| {
+                meta.condition_watches
+                    .iter()
+                    .filter(|watch| watch.active())
+                    .count()
+            }),
             terminals_checked: self
                 .thread_terminal_workspace(id)
                 .map_or(0, |workspace| workspace.terminals.len()),

@@ -151,6 +151,7 @@ crate::serde_types! {
         ? started_by: Option<crate::control::StartedBy>,
         ? control_watches: Vec<crate::control::ControlWatch>,
         ? condition_watches: Vec<crate::condition_watch::ConditionWatch>,
+        ? condition_watches_paused: bool,
         ? remote_parent: Option<crate::control::RemoteParent>,
         ? remote_children: Vec<crate::control::RemoteChild>,
         ? remote_watches: Vec<crate::control::RemoteWatch>,
@@ -329,7 +330,7 @@ impl SessionMeta {
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id guide_for parent_session_id native_subagent
                 cancelled_at expectation follow_up parked_at settle_suggestion_dismissed_at
-                self_settle started_by control_watches condition_watches remote_parent remote_children remote_watches
+                self_settle started_by control_watches condition_watches condition_watches_paused remote_parent remote_children remote_watches
             ]
         }
     }

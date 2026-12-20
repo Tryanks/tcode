@@ -42,7 +42,8 @@ struct ConditionWatchView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<&'a str>,
     mode: ConditionWatchMode,
-    interval_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval_secs: Option<u64>,
     until: &'a ConditionMatcher,
     #[serde(skip_serializing_if = "Option::is_none")]
     fail_when: Option<&'a ConditionMatcher>,
@@ -69,7 +70,7 @@ impl<'a> From<&'a ConditionWatch> for ConditionWatchView<'a> {
             cwd: &watch.cwd,
             label: watch.label.as_deref(),
             mode: watch.mode,
-            interval_secs: watch.interval_secs,
+            interval_secs: (watch.mode == ConditionWatchMode::Poll).then_some(watch.interval_secs),
             until: &watch.until,
             fail_when: watch.fail_when.as_ref(),
             max_attempts: watch.max_attempts,
@@ -156,12 +157,11 @@ async fn run_check(command: String, cwd: PathBuf) -> Result<CommandOutput, Strin
             None => Ok((String::new(), false)),
         }
     };
-    let (out_res, err_res, status_res) = smol::future::zip(
+    let ((out_res, err_res), status_res) = smol::future::zip(
         smol::future::zip(read_out, read_err),
         child.status(),
     )
-    .await
-    .pipe(|((o, e), s)| (o, e, s));
+    .await;
     let status = status_res.map_err(|error| format!("failed to wait for command: {error}"))?;
     let (stdout, out_truncated) =
         out_res.map_err(|error| format!("failed to read stdout: {error}"))?;
@@ -175,20 +175,22 @@ async fn run_check(command: String, cwd: PathBuf) -> Result<CommandOutput, Strin
     })
 }
 
-trait PipeExt: Sized {
-    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
-        f(self)
-    }
-}
-
-impl<T> PipeExt for T {}
-
 fn redact_output(output: &CommandOutput) -> (Option<String>, Option<String>) {
     let (stdout, _) = tcode_services::thread_index::redact(&output.stdout);
     let (stderr, _) = tcode_services::thread_index::redact(&output.stderr);
     let stdout = (!stdout.trim().is_empty()).then_some(stdout);
     let stderr = (!stderr.trim().is_empty()).then_some(stderr);
     (stdout, stderr)
+}
+
+fn redacted_summary(output: &CommandOutput, stdout: Option<&str>, stderr: Option<&str>) -> String {
+    CommandOutput {
+        exit_code: output.exit_code,
+        stdout: stdout.unwrap_or_default().to_owned(),
+        stderr: stderr.unwrap_or_default().to_owned(),
+        truncated: output.truncated,
+    }
+    .summary()
 }
 
 fn resolve_cwd(base: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
@@ -216,6 +218,27 @@ struct WakeOutput<'a> {
     stdout: Option<&'a str>,
     stderr: Option<&'a str>,
     truncated: bool,
+}
+
+fn prepare_wake(
+    watch: &mut ConditionWatch,
+    outcome: ConditionWatchOutcome,
+    reason: &str,
+    output: Option<WakeOutput<'_>>,
+) -> (String, ConditionWatchOutcome, PendingWake) {
+    let label = watch.display_label().to_owned();
+    let (stdout, stderr, truncated) = match output {
+        Some(output) => (output.stdout, output.stderr, output.truncated),
+        None => (None, None, false),
+    };
+    let text = watch::format_wake_message(watch, outcome, reason, stdout, stderr, truncated);
+    let pending = PendingWake {
+        id: uuid::Uuid::new_v4().to_string(),
+        text,
+        last: true,
+    };
+    watch.pending_wake = Some(pending.clone());
+    (label, outcome, pending)
 }
 
 impl AppState {
@@ -258,7 +281,19 @@ impl AppState {
         if meta.is_settled() {
             return Err("This thread is settled. Unsettle it before starting a new watch.".into());
         }
-        if let Some(existing) = params.request_id.as_deref().and_then(|request_id| {
+        let request_id = match params.request_id {
+            Some(raw) => {
+                if !watch::valid_request_id(&raw) {
+                    return Err(
+                        "request_id must be non-empty and contain only ASCII letters, digits, '.', '_', ':', or '-'"
+                            .into(),
+                    );
+                }
+                Some(raw)
+            }
+            None => None,
+        };
+        if let Some(existing) = request_id.as_deref().and_then(|request_id| {
             meta.condition_watches
                 .iter()
                 .find(|watch| watch.id == request_id)
@@ -295,22 +330,27 @@ impl AppState {
         if let Some(fail_when) = &params.fail_when {
             fail_when.validate()?;
         }
+        if mode == ConditionWatchMode::Exit
+            && (until.output_changed
+                || params.fail_when.as_ref().is_some_and(|m| m.output_changed))
+        {
+            return Err("output_changed is only supported in poll mode".into());
+        }
         let now_ms = cx.clock().unix_millis();
         let deadline_ms = params
             .timeout_secs
             .map(|secs| now_ms.saturating_add(secs.saturating_mul(1000)));
-        let label = params
+        let raw_label = params
             .label
             .map(|label| label.trim().to_owned())
-            .filter(|label| !label.is_empty());
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| command.clone());
+        let (label, _) = tcode_services::thread_index::redact(&raw_label);
         let watch = ConditionWatch {
-            id: params
-                .request_id
-                .filter(|id| !id.trim().is_empty())
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             command,
             cwd,
-            label,
+            label: Some(label),
             mode,
             interval_secs,
             until,
@@ -397,9 +437,14 @@ impl AppState {
         let Some(mut meta) = self.find_meta(thread) else {
             return (Vec::new(), ids.to_vec());
         };
-        let (removed, unknown): (Vec<String>, Vec<String>) = ids
-            .iter()
-            .cloned()
+        let mut unique_ids = Vec::new();
+        for id in ids {
+            if !unique_ids.contains(id) {
+                unique_ids.push(id.clone());
+            }
+        }
+        let (removed, unknown): (Vec<String>, Vec<String>) = unique_ids
+            .into_iter()
             .partition(|id| meta.condition_watches.iter().any(|watch| &watch.id == id));
         if !removed.is_empty() {
             meta.condition_watches
@@ -425,6 +470,30 @@ impl AppState {
         let Some(mut meta) = self.find_meta(thread) else {
             return;
         };
+        if watch_id.is_none() {
+            let mut changed = meta.condition_watches_paused != paused;
+            meta.condition_watches_paused = paused;
+            if paused {
+                for watch in &meta.condition_watches {
+                    self.condition_watches
+                        .running
+                        .remove(&(thread.to_owned(), watch.id.clone()));
+                }
+            }
+            for watch in &mut meta.condition_watches {
+                if watch.paused != paused {
+                    watch.paused = paused;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.store_meta(meta, cx);
+                if !paused {
+                    self.sweep_condition_watches(cx);
+                }
+            }
+            return;
+        }
         let mut changed = false;
         for watch in &mut meta.condition_watches {
             if watch_id.is_some_and(|id| id != watch.id) {
@@ -438,7 +507,6 @@ impl AppState {
                 self.condition_watches
                     .running
                     .remove(&(thread.to_owned(), watch.id.clone()));
-                self.discard_condition_watch_wakes(thread, Some(&watch.id));
             }
         }
         if changed {
@@ -450,16 +518,40 @@ impl AppState {
     }
 
     pub(super) fn pause_condition_watches(&mut self, thread: &str, cx: &mut HostCx) {
-        self.set_condition_watches_paused(thread, None, true, cx);
+        let Some(mut meta) = self.find_meta(thread) else {
+            return;
+        };
+        if !meta.condition_watches_paused {
+            meta.condition_watches_paused = true;
+            for watch in &meta.condition_watches {
+                self.condition_watches
+                    .running
+                    .remove(&(thread.to_owned(), watch.id.clone()));
+            }
+            self.store_meta(meta, cx);
+        }
     }
 
     pub(super) fn resume_condition_watches(&mut self, thread: &str, cx: &mut HostCx) {
-        self.set_condition_watches_paused(thread, None, false, cx);
+        let Some(mut meta) = self
+            .find_meta(thread)
+            .filter(|meta| meta.condition_watches_paused)
+        else {
+            return;
+        };
+        meta.condition_watches_paused = false;
+        self.store_meta(meta, cx);
+        self.sweep_condition_watches(cx);
     }
 
     pub(super) fn end_condition_watches(&mut self, meta: &mut SessionMeta) -> usize {
-        let ended = meta.condition_watches.len();
-        if ended > 0 {
+        meta.condition_watches_paused = false;
+        let ended = meta
+            .condition_watches
+            .iter()
+            .filter(|watch| watch.active())
+            .count();
+        if !meta.condition_watches.is_empty() {
             for watch in &meta.condition_watches {
                 self.condition_watches
                     .running
@@ -494,6 +586,9 @@ impl AppState {
                 || meta.remote_parent.is_some()
             {
                 to_end.push(meta.id.clone());
+                continue;
+            }
+            if meta.condition_watches_paused {
                 continue;
             }
             for watch in &meta.condition_watches {
@@ -537,14 +632,7 @@ impl AppState {
             self.condition_watches
                 .running
                 .remove(&(thread.clone(), watch_id.clone()));
-            self.fire_condition_watch(
-                &thread,
-                &watch_id,
-                ConditionWatchOutcome::TimedOut,
-                "timeout elapsed before condition matched",
-                None,
-                cx,
-            );
+            self.fire_timeout(&thread, &watch_id, now_ms, cx);
         }
 
         for (thread, watch_id, command, cwd, remaining_ms) in to_launch {
@@ -615,7 +703,11 @@ impl AppState {
 
         let Some(mut meta) = self
             .find_meta(thread)
-            .filter(|meta| meta.archived_at.is_none() && !meta.is_settled())
+            .filter(|meta| {
+                meta.archived_at.is_none()
+                    && !meta.is_settled()
+                    && !meta.condition_watches_paused
+            })
         else {
             return;
         };
@@ -630,40 +722,40 @@ impl AppState {
         let now_ms = cx.clock().unix_millis();
         match outcome {
             CommandOutcome::TimedOut => {
-                watch.attempts = watch.attempts.saturating_add(1);
                 watch.last_checked_at_ms = Some(now_ms);
                 watch.last_summary = Some("timeout elapsed".into());
-                self.store_meta(meta, cx);
-                self.fire_condition_watch(
-                    thread,
-                    watch_id,
+                let fired = prepare_wake(
+                    watch,
                     ConditionWatchOutcome::TimedOut,
                     "timeout elapsed before condition matched",
                     None,
-                    cx,
                 );
+                self.store_meta(meta, cx);
+                self.emit_prepared_wake(thread, watch_id, fired, cx);
             }
             CommandOutcome::Error(error) => {
                 let (error, _) = tcode_services::thread_index::redact(&error);
                 let evaluation = watch::evaluate_attempt(watch, Err(error), now_ms);
+                let fired = match evaluation {
+                    CheckEvaluation::Fire { outcome, reason } => {
+                        Some(prepare_wake(watch, outcome, &reason, None))
+                    }
+                    CheckEvaluation::Continue => None,
+                };
                 self.store_meta(meta, cx);
-                if let CheckEvaluation::Fire { outcome, reason } = evaluation {
-                    self.fire_condition_watch(thread, watch_id, outcome, &reason, None, cx);
+                if let Some(fired) = fired {
+                    self.emit_prepared_wake(thread, watch_id, fired, cx);
                 }
             }
             CommandOutcome::Output(output) => {
                 let (stdout, stderr) = redact_output(&output);
+                let summary = redacted_summary(&output, stdout.as_deref(), stderr.as_deref());
                 let truncated = output.truncated;
                 let evaluation = watch::evaluate_attempt(watch, Ok(output), now_ms);
-                if let Some(summary) = watch.last_summary.as_deref() {
-                    let (redacted, _) = tcode_services::thread_index::redact(summary);
-                    watch.last_summary = Some(redacted);
-                }
-                self.store_meta(meta, cx);
-                if let CheckEvaluation::Fire { outcome, reason } = evaluation {
-                    self.fire_condition_watch(
-                        thread,
-                        watch_id,
+                watch.last_summary = Some(summary);
+                let fired = match evaluation {
+                    CheckEvaluation::Fire { outcome, reason } => Some(prepare_wake(
+                        watch,
                         outcome,
                         &reason,
                         Some(WakeOutput {
@@ -671,25 +763,25 @@ impl AppState {
                             stderr: stderr.as_deref(),
                             truncated,
                         }),
-                        cx,
-                    );
+                    )),
+                    CheckEvaluation::Continue => None,
+                };
+                self.store_meta(meta, cx);
+                if let Some(fired) = fired {
+                    self.emit_prepared_wake(thread, watch_id, fired, cx);
                 }
             }
         }
     }
 
-    fn fire_condition_watch(
-        &mut self,
-        thread: &str,
-        watch_id: &str,
-        outcome: ConditionWatchOutcome,
-        reason: &str,
-        output: Option<WakeOutput<'_>>,
-        cx: &mut HostCx,
-    ) {
+    fn fire_timeout(&mut self, thread: &str, watch_id: &str, now_ms: u64, cx: &mut HostCx) {
         let Some(mut meta) = self
             .find_meta(thread)
-            .filter(|meta| meta.archived_at.is_none())
+            .filter(|meta| {
+                meta.archived_at.is_none()
+                    && !meta.is_settled()
+                    && !meta.condition_watches_paused
+            })
         else {
             return;
         };
@@ -700,19 +792,25 @@ impl AppState {
         else {
             return;
         };
-        let label = watch.display_label().to_owned();
-        let (stdout, stderr, truncated) = match output {
-            Some(output) => (output.stdout, output.stderr, output.truncated),
-            None => (None, None, false),
-        };
-        let text = watch::format_wake_message(watch, outcome, reason, stdout, stderr, truncated);
-        let pending = PendingWake {
-            id: uuid::Uuid::new_v4().to_string(),
-            text,
-            last: true,
-        };
-        watch.pending_wake = Some(pending.clone());
+        watch.last_checked_at_ms = Some(now_ms);
+        watch.last_summary = Some("timeout elapsed".into());
+        let fired = prepare_wake(
+            watch,
+            ConditionWatchOutcome::TimedOut,
+            "timeout elapsed before condition matched",
+            None,
+        );
         self.store_meta(meta, cx);
+        self.emit_prepared_wake(thread, watch_id, fired, cx);
+    }
+
+    fn emit_prepared_wake(
+        &mut self,
+        thread: &str,
+        watch_id: &str,
+        (label, outcome, pending): (String, ConditionWatchOutcome, PendingWake),
+        cx: &mut HostCx,
+    ) {
         self.deliver_condition_watch_wake(thread, watch_id, &pending, cx);
         emit_runtime(
             cx,

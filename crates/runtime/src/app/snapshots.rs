@@ -686,11 +686,14 @@ impl<'a> ActivityProjection<'a> {
                     .flat_map(|watch| &watch.thread_ids)
                     .collect::<HashSet<_>>()
                     .len() as u32,
-                conditions: meta
-                    .condition_watches
-                    .iter()
-                    .filter(|watch| !watch.paused && watch.active())
-                    .count() as u32,
+                conditions: if meta.condition_watches_paused {
+                    0
+                } else {
+                    meta.condition_watches
+                        .iter()
+                        .filter(|watch| !watch.paused && watch.active())
+                        .count() as u32
+                },
             },
             waiting_for_approval: !approvals.is_empty(),
             waiting_for_input: input.is_some(),
