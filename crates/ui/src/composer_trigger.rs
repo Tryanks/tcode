@@ -110,6 +110,15 @@ fn encode_markdown_link_destination(path: &str) -> String {
         .replace('\\', "%5C")
 }
 
+const MENTION_LINK_SCHEMES: &[&str] = &[crate::markdown::THREAD_SCHEME];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MentionLink<'a> {
+    pub(crate) label: String,
+    pub(crate) destination: &'a str,
+    pub(crate) len: usize,
+}
+
 pub fn serialize_composer_file_link(path: &str) -> String {
     let label = escape_markdown_link_label(basename(path));
     let dest = encode_markdown_link_destination(path);
@@ -124,6 +133,92 @@ pub fn serialize_composer_thread_link(thread_id: &str, title: &str) -> String {
     }
     .url();
     format!("[@{label}]({url})")
+}
+
+pub(crate) fn parse_mention_link(text: &str) -> Option<MentionLink<'_>> {
+    let rest = text.strip_prefix('[')?;
+    let mut label = String::new();
+    let mut chars = rest.char_indices().peekable();
+    let mut close_bracket = None;
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\n' | '\r' | '[' => return None,
+            '\\' => match chars.peek().copied() {
+                Some((_, escaped @ ('\\' | '[' | ']'))) => {
+                    chars.next();
+                    label.push(escaped);
+                }
+                _ => label.push('\\'),
+            },
+            ']' => {
+                close_bracket = Some(index);
+                break;
+            }
+            _ => label.push(ch),
+        }
+    }
+    let close_bracket = close_bracket?;
+    if label.is_empty() {
+        return None;
+    }
+    let after_open_paren = rest[close_bracket + 1..].strip_prefix('(')?;
+    let close_paren = after_open_paren.find(')')?;
+    let destination = &after_open_paren[..close_paren];
+    if destination.is_empty()
+        || destination
+            .bytes()
+            .any(|b| b <= b' ' || matches!(b, b'(' | b')' | b'<' | b'>' | b'\\'))
+    {
+        return None;
+    }
+    let len = 1 + close_bracket + 1 + 1 + close_paren + 1;
+    let raw = &text[..len];
+    let recognized = MENTION_LINK_SCHEMES.iter().any(|scheme| {
+        destination
+            .strip_prefix(scheme)
+            .is_some_and(|tail| !tail.is_empty())
+    }) || is_composer_file_link(raw, destination);
+    recognized.then_some(MentionLink {
+        label,
+        destination,
+        len,
+    })
+}
+
+fn is_composer_file_link(raw: &str, destination: &str) -> bool {
+    if destination.contains("://") || destination.starts_with("mailto:") {
+        return false;
+    }
+    let Ok(decoded) = percent_encoding::percent_decode_str(destination).decode_utf8() else {
+        return false;
+    };
+    !decoded.is_empty() && serialize_composer_file_link(&decoded) == raw
+}
+
+pub(crate) fn mention_input_content(text: &str) -> gpui_base::input::InputContent {
+    let mut content = gpui_base::input::InputContent::new(text.to_owned());
+    let mut index = 0;
+    let mut prev_char: Option<char> = None;
+    while let Some(ch) = text[index..].chars().next() {
+        if ch == '['
+            && !prev_char.is_some_and(|prev| prev.is_ascii_alphanumeric() || prev == '_')
+            && let Some(link) = parse_mention_link(&text[index..])
+        {
+            let raw = &text[index..index + link.len];
+            let token =
+                gpui_base::input::InlineToken::new(link.destination.to_owned(), raw.to_owned())
+                    .with_label(link.label);
+            if let Ok(updated) = content.clone().with_token(index..index + link.len, token) {
+                content = updated;
+            }
+            index += link.len;
+            prev_char = Some(')');
+            continue;
+        }
+        index += ch.len_utf8();
+        prev_char = Some(ch);
+    }
+    content
 }
 
 #[cfg(test)]

@@ -168,6 +168,19 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
+pub(crate) fn bubble_text_width(text: &str, font_size: Pixels, window: &Window) -> Pixels {
+    let text_style = window.text_style();
+    text.lines().fold(px(0.), |width, line| {
+        let run = text_style.to_run(line.len());
+        width.max(
+            window
+                .text_system()
+                .layout_line(line, font_size, &[run], None)
+                .width,
+        )
+    })
+}
+
 pub(crate) fn user_bubble(
     data: BubbleData<'_>,
     handlers: BubbleHandlers,
@@ -197,16 +210,10 @@ pub(crate) fn user_bubble(
     let menu_items = bubble_menu_items(Arc::from(visible), offered.clone());
     let prose = crate::typography::chat_prose(cx);
     let (padding_y, padding_x) = crate::material::user_bubble_padding(compact);
-    let text_style = window.text_style();
-    let text_width = visible.lines().fold(px(0.), |width, line| {
-        let run = text_style.to_run(line.len());
-        width.max(
-            window
-                .text_system()
-                .layout_line(line, prose.size, &[run], None)
-                .width,
-        )
-    });
+    let measured = markdown
+        .as_ref()
+        .map(|markdown| markdown.read(cx).rendered_text());
+    let text_width = bubble_text_width(measured.as_deref().unwrap_or(visible), prose.size, window);
 
     let hover_key = ss!("user-{entry_id}");
     let reveals = !pinned && !compact;

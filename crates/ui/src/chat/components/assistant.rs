@@ -389,6 +389,47 @@ mod tests {
         state.read_with(cx, |state, _| state.rendered_text())
     }
 
+    fn rendered_links(
+        state: &Entity<MarkdownState>,
+        cx: &mut TestAppContext,
+    ) -> Vec<(String, String)> {
+        use crate::markdown::nodes::BlockNode;
+        fn collect(block: &BlockNode, out: &mut Vec<(String, String)>) {
+            match block {
+                BlockNode::Root { children }
+                | BlockNode::Blockquote { children }
+                | BlockNode::List { children, .. }
+                | BlockNode::ListItem { children, .. } => {
+                    for child in children {
+                        collect(child, out);
+                    }
+                }
+                BlockNode::Paragraph(paragraph)
+                | BlockNode::Heading {
+                    children: paragraph,
+                    ..
+                } => {
+                    for inline in &paragraph.children {
+                        for (range, mark) in &inline.marks {
+                            if let Some(link) = &mark.link {
+                                out.push((
+                                    inline.text[range.clone()].to_owned(),
+                                    link.url.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        state.read_with(cx, |state, _| {
+            let mut links = Vec::new();
+            collect(&state.parsed_root(), &mut links);
+            links
+        })
+    }
+
     #[gpui::test]
     fn plain_text_markdown_escapes_inline_and_block_syntax(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -401,6 +442,7 @@ mod tests {
             "`not code`",
             "before\n``` not a fence\n``` still not a fence",
             "[not a link](https://example.com)",
+            "callbacks[key](key)",
             "你好，世界！（测试）",
             "&#32; literal entity",
             "<div>not html</div>",
@@ -423,7 +465,53 @@ mod tests {
             let markdown = plain_text_as_markdown(input);
             let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
             assert_eq!(rendered(&state, cx), expected, "input: {input:?}");
+            assert!(
+                rendered_links(&state, cx).is_empty(),
+                "input should not create links: {input:?}"
+            );
         }
+    }
+
+    #[gpui::test]
+    fn plain_text_markdown_renders_composer_mentions_as_hyperlinks(cx: &mut TestAppContext) {
+        use crate::composer_trigger::{serialize_composer_file_link, serialize_composer_thread_link};
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+
+        let dir = serialize_composer_file_link(".agents");
+        let file = serialize_composer_file_link("crates/core/src/annotations.rs");
+        let special = serialize_composer_file_link("dir/*[a_b]*.md");
+        let thread = serialize_composer_thread_link(
+            "ee74292a-4887-4f96-9cf4-f871786e133d",
+            "Fix *panic* in [PR #1]",
+        );
+        let input = format!("{dir}\n{thread}\n看{file} and [prefix {special}\n!{file}");
+
+        let markdown = plain_text_as_markdown(&input);
+        let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
+        assert_eq!(
+            rendered(&state, cx),
+            ".agents\n@Fix *panic* in [PR #1]\n看annotations.rs and [prefix *[a_b]*.md\n!annotations.rs\n"
+        );
+        assert_eq!(
+            rendered_links(&state, cx),
+            vec![
+                (".agents".into(), ".agents".into()),
+                (
+                    "@Fix *panic* in [PR #1]".into(),
+                    "tcode-thread://ee74292a-4887-4f96-9cf4-f871786e133d".into(),
+                ),
+                (
+                    "annotations.rs".into(),
+                    "crates/core/src/annotations.rs".into(),
+                ),
+                ("*[a_b]*.md".into(), "dir/*%5Ba_b%5D*.md".into()),
+                (
+                    "annotations.rs".into(),
+                    "crates/core/src/annotations.rs".into(),
+                ),
+            ]
+        );
     }
 
     #[gpui::test]

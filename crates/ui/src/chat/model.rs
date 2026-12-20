@@ -875,26 +875,40 @@ pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     }
 }
 
+fn push_escaped_inline(markdown: &mut String, text: &str) {
+    use std::fmt::Write as _;
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            let _ = write!(markdown, "&#{};", ch as u32);
+        } else {
+            markdown.push(ch);
+        }
+    }
+}
+
 pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut markdown = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
+    let mut index = 0;
     let mut at_line_start = true;
     let mut line_is_empty = true;
+    let mut prev_char: Option<char> = None;
 
-    while let Some(ch) = chars.next() {
+    while let Some(ch) = text[index..].chars().next() {
         if ch == '\n' {
-            let mut newline_count = 1;
-            while chars.next_if_eq(&'\n').is_some() {
+            let mut newline_count = 0;
+            while text[index..].starts_with('\n') {
                 newline_count += 1;
+                index += 1;
             }
 
-            if newline_count == 1 && !line_is_empty && chars.peek().is_some() {
+            if newline_count == 1 && !line_is_empty && index < text.len() {
                 markdown.push_str("<br>");
             } else {
                 markdown.extend(std::iter::repeat_n('\n', newline_count));
             }
             at_line_start = true;
             line_is_empty = true;
+            prev_char = Some('\n');
             continue;
         }
 
@@ -903,21 +917,42 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
             match ch {
                 ' ' => {
                     markdown.push_str("&#32;");
+                    index += 1;
+                    prev_char = Some(' ');
                     continue;
                 }
                 '\t' => {
                     markdown.push_str("&#9;");
+                    index += 1;
+                    prev_char = Some('\t');
                     continue;
                 }
                 _ => at_line_start = false,
             }
         }
 
+        if ch == '['
+            && !prev_char.is_some_and(|prev| prev.is_ascii_alphanumeric() || prev == '_')
+            && let Some(link) = crate::composer_trigger::parse_mention_link(&text[index..])
+        {
+            markdown.push('[');
+            push_escaped_inline(&mut markdown, &link.label);
+            markdown.push_str("](");
+            markdown.push_str(link.destination);
+            markdown.push(')');
+            index += link.len;
+            prev_char = Some(')');
+            continue;
+        }
+
         if ch.is_ascii_punctuation() {
-            markdown.push_str(&format!("&#{};", ch as u32));
+            use std::fmt::Write as _;
+            let _ = write!(markdown, "&#{};", ch as u32);
         } else {
             markdown.push(ch);
         }
+        index += ch.len_utf8();
+        prev_char = Some(ch);
     }
 
     markdown
