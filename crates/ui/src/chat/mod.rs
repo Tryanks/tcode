@@ -313,11 +313,22 @@ impl ChatView {
             }
         }));
         subscriptions.push(cx.subscribe(&timeline, |this, _, event, cx| match event {
-            timeline::TimelineEvent::AddAnnotation(annotation) => {
+            timeline::TimelineAnnotationEvent::Add(annotation) => {
                 let annotation = annotation.clone();
+                this.composer
+                    .update(cx, |composer, cx| composer.add_annotation(annotation, cx));
+            }
+            timeline::TimelineAnnotationEvent::Update { index, comment } => {
+                let index = *index;
+                let comment = comment.clone();
                 this.composer.update(cx, |composer, cx| {
-                    composer.add_annotation(annotation, cx)
+                    composer.update_annotation_comment(index, comment, cx)
                 });
+            }
+            timeline::TimelineAnnotationEvent::Remove(index) => {
+                let index = *index;
+                this.composer
+                    .update(cx, |composer, cx| composer.remove_annotation(index, cx));
             }
         }));
         subscriptions.push(cx.on_focus_in(
@@ -635,7 +646,7 @@ impl Render for ChatView {
                 }),
             cx => Self::on_link_dialog, Self::on_move_thread_dialog,
             Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel,
-            Self::on_open_annotation_anchor
+            Self::on_open_annotation_anchor, Self::on_edit_pending_annotation
         );
 
         if self.held {

@@ -516,10 +516,7 @@ impl TimelineView {
     }
 }
 
-fn entry_markdown(
-    entry: &TimelineEntry,
-    citation: Option<&(String, usize)>,
-) -> Option<String> {
+fn entry_markdown(entry: &TimelineEntry, citation: Option<&(String, usize)>) -> Option<String> {
     match &entry.content {
         EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(match citation {
             Some((user_entry_id, count)) => {

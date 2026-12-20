@@ -16,7 +16,7 @@ pub(super) mod rows;
 mod spine;
 
 use crate::motion::list_rows::{Arrival, Glide, RowGlide};
-pub(in crate::chat) use annotations::TimelineEvent;
+pub(in crate::chat) use annotations::TimelineAnnotationEvent;
 pub(super) use expansion::{
     AutoActivityExpansions, AutoActivityRecency, auto_activity_snapshot_keys,
 };
@@ -260,6 +260,11 @@ impl TimelineView {
     fn hold_still_for_selection(&mut self, gesture: SelectionGesture, cx: &mut Context<Self>) {
         match gesture {
             SelectionGesture::Began => {
+                if let Some(draft) = self.annotation_draft.take()
+                    && draft.held
+                {
+                    self.sync_annotation_marks(cx);
+                }
                 self.selection_hold = Some(self.list_state.is_following_tail());
                 let scrolled = -self.list_state.scroll_px_offset_for_scrollbar().y;
                 self.list_state.set_follow_mode(FollowMode::Normal);
@@ -896,6 +901,10 @@ impl TimelineView {
             self.highlighted_turn = None;
             self.located = None;
             self.located_unmark = None;
+            self.annotation_draft = None;
+            self.flashed_annotation = None;
+            self.flashed_annotation_unmark = None;
+            self.expanded_sent_annotations.clear();
             self.session_key = session_key;
             self.painted_tail_start = None;
             self.markdown_visible_rows = tail_row_window(self.rows.len());

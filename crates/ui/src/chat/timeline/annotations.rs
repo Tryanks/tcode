@@ -7,17 +7,24 @@ use gpui::{Bounds, deferred};
 use gpui_base::{Placement, Positioner};
 use tcode_core::annotations::{Annotation, assistant_message_numbers, parse_annotations};
 
-pub(in crate::chat) enum TimelineEvent {
-    AddAnnotation(Annotation),
+pub(in crate::chat) enum TimelineAnnotationEvent {
+    Add(Annotation),
+    Update {
+        index: usize,
+        comment: Option<String>,
+    },
+    Remove(usize),
 }
 
-impl gpui::EventEmitter<TimelineEvent> for TimelineView {}
+impl gpui::EventEmitter<TimelineAnnotationEvent> for TimelineView {}
 
 pub(super) struct AnnotationDraft {
+    pub(super) editing_index: Option<usize>,
     pub(super) entry_id: String,
     pub(super) message_number: Option<usize>,
     pub(super) text: String,
     pub(super) offset: Option<usize>,
+    pub(super) anchor: Option<Bounds<Pixels>>,
     pub(super) held: bool,
     pub(super) input: Entity<TextareaState>,
     _subscription: gpui::Subscription,
@@ -33,6 +40,13 @@ impl TimelineView {
             return;
         }
         self.pending_annotations = annotations;
+        if self
+            .annotation_draft
+            .as_ref()
+            .is_some_and(|draft| draft.editing_index.is_some())
+        {
+            self.annotation_draft = None;
+        }
         self.sync_annotation_marks(cx);
         cx.notify();
     }
@@ -50,7 +64,11 @@ impl TimelineView {
                     kind: AnnotationHighlight::Pending,
                 });
         }
-        if let Some(draft) = self.annotation_draft.as_ref().filter(|draft| draft.held) {
+        if let Some(draft) = self
+            .annotation_draft
+            .as_ref()
+            .filter(|draft| draft.held && draft.editing_index.is_none())
+        {
             by_entry
                 .entry(draft.entry_id.clone())
                 .or_default()
@@ -83,20 +101,20 @@ impl TimelineView {
         &self,
         cx: &App,
     ) -> Option<(String, Option<usize>, String, Option<usize>)> {
+        let store = self.workspace_store.read(cx);
+        if store.view_only() || store.native_subagent_readonly_for(self.session_id.as_deref(), cx) {
+            return None;
+        }
         let selection = self.selection.read(cx);
+        if selection.is_selecting() || selection.touch_layout().is_some() {
+            return None;
+        }
         let (start, end) = selection.span_positions()?;
         if start.entry != end.entry {
             return None;
         }
-        let text = selection.selected_text(cx);
-        let normalized = tcode_core::annotations::normalize_selection_text(&text);
-        if normalized.is_empty() {
-            return None;
-        }
         let entry_index = start.entry as usize;
-        let (entry_id, message_number) = self
-            .workspace_store
-            .read(cx)
+        let (entry_id, message_number) = store
             .with_timeline_for(
                 self.session_id.as_deref(),
                 |timeline| {
@@ -114,30 +132,39 @@ impl TimelineView {
                 cx,
             )
             .flatten()?;
-        let offset = self
-            .md_states
-            .get(&entry_id)
-            .map(|md| compact_offset_before(&md.state.read(cx).parsed_root(), &start.position));
+        let root = self.md_states.get(&entry_id)?.state.read(cx).parsed_root();
+        let text = root.text_between(&start.position, &end.position);
+        let normalized = tcode_core::annotations::normalize_selection_text(&text);
+        if normalized.is_empty() {
+            return None;
+        }
+        let offset = Some(compact_offset_before(&root, &start.position));
         Some((entry_id, message_number, normalized, offset))
     }
 
     pub(super) fn sync_annotation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.annotation_draft.as_ref().is_some_and(|draft| draft.held) {
+        if self
+            .annotation_draft
+            .as_ref()
+            .is_some_and(|draft| draft.held)
+        {
             return;
         }
         let target = self.selected_annotation_target(cx);
         let Some((entry_id, message_number, text, offset)) = target else {
-            if self.annotation_draft.take().is_some() {
-                self.sync_annotation_marks(cx);
-            }
+            self.annotation_draft = None;
             return;
         };
+        let anchor = self.selection.read(cx).selection_anchor_bounds();
         if let Some(draft) = self.annotation_draft.as_mut()
             && draft.entry_id == entry_id
             && draft.text == text
             && draft.offset == offset
         {
             draft.message_number = message_number;
+            if anchor.is_some() {
+                draft.anchor = anchor;
+            }
             return;
         }
         let input = cx.new(|cx| {
@@ -163,14 +190,57 @@ impl TimelineView {
                 _ => {}
             });
         self.annotation_draft = Some(AnnotationDraft {
+            editing_index: None,
             entry_id,
             message_number,
             text,
             offset,
+            anchor,
             held: false,
             input,
             _subscription: subscription,
         });
+    }
+
+    pub(in crate::chat) fn edit_pending_annotation(
+        &mut self,
+        index: usize,
+        anchor: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(annotation) = self.pending_annotations.get(index).cloned() else {
+            return;
+        };
+        let initial = annotation.comment.clone().unwrap_or_default();
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .default_value(initial)
+                .placeholder(tr_s!("annotations.placeholder"))
+                .auto_grow(1, 3)
+                .submit_on_enter(true)
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.commit_annotation_draft(window, cx);
+            }
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.annotation_draft = Some(AnnotationDraft {
+            editing_index: Some(index),
+            entry_id: annotation.entry_id,
+            message_number: None,
+            text: annotation.text,
+            offset: annotation.offset,
+            anchor: Some(anchor),
+            held: true,
+            input,
+            _subscription: subscription,
+        });
+        self.selection
+            .update(cx, |selection, cx| selection.clear(cx));
+        self.sync_annotation_marks(cx);
+        cx.notify();
     }
 
     pub(in crate::chat) fn commit_annotation_draft(
@@ -182,15 +252,35 @@ impl TimelineView {
             return;
         };
         let comment = draft.input.read(cx).value().to_string();
-        if let Some(annotation) = Annotation::new(
+        if let Some(index) = draft.editing_index {
+            cx.emit(TimelineAnnotationEvent::Update {
+                index,
+                comment: Some(comment),
+            });
+        } else if let Some(annotation) = Annotation::new(
             draft.entry_id,
             draft.message_number,
             &draft.text,
             Some(&comment),
             draft.offset,
         ) {
-            cx.emit(TimelineEvent::AddAnnotation(annotation));
+            cx.emit(TimelineAnnotationEvent::Add(annotation));
         }
+        self.selection
+            .update(cx, |selection, cx| selection.clear(cx));
+        self.sync_annotation_marks(cx);
+        cx.notify();
+    }
+
+    pub(in crate::chat) fn remove_editing_annotation(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self
+            .annotation_draft
+            .take()
+            .and_then(|draft| draft.editing_index)
+        else {
+            return;
+        };
+        cx.emit(TimelineAnnotationEvent::Remove(index));
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
         self.sync_annotation_marks(cx);
@@ -268,23 +358,30 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_annotation_draft(window, cx);
-        let draft = self.annotation_draft.as_ref()?;
+        let live_anchor = self.selection.read(cx).selection_anchor_bounds();
+        let draft = self.annotation_draft.as_mut()?;
+        if live_anchor.is_some() {
+            draft.anchor = live_anchor;
+        }
         let held = draft.held;
-        let anchor = self.selection.read(cx).selection_anchor_bounds();
+        let anchor = live_anchor.or(draft.anchor);
         if anchor.is_none() && !held {
             return None;
         }
         let viewport = window.fully_visible_bounds();
         let width = px(320.).min(viewport.size.width - px(16.));
-        let anchor = anchor.unwrap_or_else(|| {
-            Bounds::new(viewport.center(), gpui::size(px(1.), px(1.)))
-        });
-        let next_number = self.pending_annotations.len() + 1;
+        let anchor =
+            anchor.unwrap_or_else(|| Bounds::new(viewport.center(), gpui::size(px(1.), px(1.))));
+        let editing_index = draft.editing_index;
+        let next_number = editing_index
+            .map(|index| index + 1)
+            .unwrap_or(self.pending_annotations.len() + 1);
         let input = draft.input.clone();
         let theme = cx.theme().clone();
         let popover = crate::material::overlay_contour(
             h_flex()
                 .id("annotation-popover")
+                .dbg("annotation-popover")
                 .w(width)
                 .items_center()
                 .gap_1()
@@ -324,22 +421,45 @@ impl TimelineView {
         )
         .child(
             Button::new("annotation-popover-discard")
+                .dbg("annotation-popover-discard")
                 .ghost_sm()
                 .square()
                 .icon(IconName::Close)
-                .aria_tooltip(tr_s!("annotations.discard"))
+                .aria_tooltip(tr_s!(if editing_index.is_some() {
+                    "annotations.cancel"
+                } else {
+                    "annotations.discard"
+                }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.discard_annotation_draft(cx);
                 })),
         )
+        .when(editing_index.is_some(), |row| {
+            row.child(
+                Button::new("annotation-popover-remove")
+                    .dbg("annotation-popover-remove")
+                    .ghost_sm()
+                    .square()
+                    .icon(IconName::Trash)
+                    .aria_tooltip(tr_s!("annotations.remove"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.remove_editing_annotation(cx);
+                    })),
+            )
+        })
         .child(div().flex_1().min_w_0().child(Textarea::new(&input)))
         .child(
             Button::new("annotation-popover-add")
+                .dbg("annotation-popover-add")
                 .primary()
                 .small()
                 .square()
                 .icon(IconName::Check)
-                .aria_tooltip(tr_s!("annotations.add"))
+                .aria_tooltip(tr_s!(if editing_index.is_some() {
+                    "annotations.save"
+                } else {
+                    "annotations.add"
+                }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.commit_annotation_draft(window, cx);
                 })),
@@ -393,12 +513,8 @@ impl TimelineView {
         if !open {
             return pill.into_any_element();
         }
-        let list = v_flex()
-            .w_full()
-            .max_w(px(420.))
-            .gap_1()
-            .pt_1()
-            .children(annotations.iter().enumerate().map(|(index, item)| {
+        let list = v_flex().w_full().max_w(px(420.)).gap_1().pt_1().children(
+            annotations.iter().enumerate().map(|(index, item)| {
                 let jump = item.clone();
                 h_flex()
                     .w_full()
@@ -448,20 +564,128 @@ impl TimelineView {
                                         .text_color(theme.muted_foreground)
                                         .child(tr!("annotations.user_comment")),
                                 )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme.foreground)
-                                        .child(comment),
-                                )
+                                .child(div().text_sm().text_color(theme.foreground).child(comment))
                             }),
                     )
-            }));
+            }),
+        );
         v_flex()
             .items_end()
             .gap_0p5()
             .child(pill)
             .child(list)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::chat::tests::*;
+    use crate::test_frames::draw_settled;
+    use gpui::{
+        AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+    };
+
+    #[gpui::test]
+    fn selecting_assistant_text_opens_annotation_popover_and_commits_to_composer(
+        cx: &mut TestAppContext,
+    ) {
+        let thread = ScriptedThread::new(
+            cx,
+            log_of(&single_assistant_timeline(
+                "reply-1",
+                "Alpha beta gamma delta epsilon.",
+            )),
+            0,
+            false,
+        );
+        cx.run_until_parked();
+        let store = thread.store.clone();
+        let window_state = cx.new(|_| crate::window_state::WindowState::default());
+        let window = cx.add_window(|window, cx| {
+            crate::chat::ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(size(px(1_024.), px(700.)));
+        draw_settled(cx);
+
+        let block = cx
+            .debug_bounds("markdown-block-0")
+            .expect("assistant message block");
+        let start = point(block.left() + px(2.), block.center().y);
+        let end = point(block.left() + px(120.), block.center().y);
+
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_none(),
+            "popover must not appear while still dragging"
+        );
+
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_some(),
+            "popover must appear after selecting assistant text"
+        );
+
+        let add = cx
+            .debug_bounds("annotation-popover-add")
+            .expect("add annotation button");
+        cx.simulate_click(add.center(), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_none(),
+            "popover must close after committing"
+        );
+        assert!(
+            cx.debug_bounds("annotation-tray-chip").is_some(),
+            "composer tray chip must appear after adding an annotation"
+        );
+
+        let block = cx
+            .debug_bounds("markdown-block-0")
+            .expect("assistant message block after composer tray appeared");
+        let annotated_point = point(block.left() + px(24.), block.center().y);
+        cx.simulate_click(annotated_point, Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_some(),
+            "clicking an annotated passage must reopen the annotation popover for editing"
+        );
+        assert!(
+            cx.debug_bounds("annotation-popover-remove").is_some(),
+            "editing an existing annotation must offer remove"
+        );
+        let save = cx
+            .debug_bounds("annotation-popover-add")
+            .expect("save annotation button");
+        cx.simulate_click(save.center(), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_none(),
+            "popover must close after saving edited annotation"
+        );
+
+        let start = point(block.left() + px(2.), block.center().y);
+        let end = point(block.left() + px(120.), block.center().y);
+
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        let discard = cx
+            .debug_bounds("annotation-popover-discard")
+            .expect("discard annotation button");
+        cx.simulate_click(discard.center(), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("annotation-popover").is_none(),
+            "popover must close after discarding"
+        );
     }
 }

@@ -700,6 +700,19 @@ impl ChatView {
         });
     }
 
+    pub(super) fn on_edit_pending_annotation(
+        &mut self,
+        action: &crate::markdown::EditPendingAnnotation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = action.index;
+        let anchor = action.anchor_bounds();
+        self.timeline.update(cx, |timeline, cx| {
+            timeline.edit_pending_annotation(index, anchor, window, cx);
+        });
+    }
+
     pub(super) fn on_show_agent_tools(
         &mut self,
         _: &crate::pull_requests::ShowAgentTools,
