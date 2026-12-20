@@ -110,6 +110,18 @@ fn encode_markdown_link_destination(path: &str) -> String {
         .replace('\\', "%5C")
 }
 
+const MENTION_LINK_SCHEMES: &[&str] = &[
+    crate::markdown::THREAD_SCHEME,
+    crate::markdown::AGENT_SCHEME,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MentionLink<'a> {
+    pub(crate) label: String,
+    pub(crate) destination: &'a str,
+    pub(crate) len: usize,
+}
+
 pub fn serialize_composer_file_link(path: &str) -> String {
     let label = escape_markdown_link_label(basename(path));
     let dest = encode_markdown_link_destination(path);
@@ -132,6 +144,66 @@ pub fn serialize_composer_agent_link(
 ) -> String {
     let label = escape_markdown_link_label(label);
     format!("[@{label}]({})", target.to_url())
+}
+
+pub(crate) fn parse_mention_link(text: &str) -> Option<MentionLink<'_>> {
+    let rest = text.strip_prefix('[')?;
+    let mut label = String::new();
+    let mut chars = rest.char_indices().peekable();
+    let mut close_bracket = None;
+    while let Some((index, ch)) = chars.next() {
+        match ch {
+            '\n' | '\r' | '[' => return None,
+            '\\' => match chars.peek().copied() {
+                Some((_, escaped @ ('\\' | '[' | ']'))) => {
+                    chars.next();
+                    label.push(escaped);
+                }
+                _ => label.push('\\'),
+            },
+            ']' => {
+                close_bracket = Some(index);
+                break;
+            }
+            _ => label.push(ch),
+        }
+    }
+    let close_bracket = close_bracket?;
+    if label.is_empty() {
+        return None;
+    }
+    let after_open_paren = rest[close_bracket + 1..].strip_prefix('(')?;
+    let close_paren = after_open_paren.find(')')?;
+    let destination = &after_open_paren[..close_paren];
+    if destination.is_empty()
+        || destination
+            .bytes()
+            .any(|b| b <= b' ' || matches!(b, b'(' | b')' | b'<' | b'>' | b'\\'))
+    {
+        return None;
+    }
+    let len = 1 + close_bracket + 1 + 1 + close_paren + 1;
+    let raw = &text[..len];
+    let recognized = MENTION_LINK_SCHEMES.iter().any(|scheme| {
+        destination
+            .strip_prefix(scheme)
+            .is_some_and(|tail| !tail.is_empty())
+    }) || is_composer_file_link(raw, destination);
+    recognized.then_some(MentionLink {
+        label,
+        destination,
+        len,
+    })
+}
+
+fn is_composer_file_link(raw: &str, destination: &str) -> bool {
+    if destination.contains("://") || destination.starts_with("mailto:") {
+        return false;
+    }
+    let Ok(decoded) = percent_encoding::percent_decode_str(destination).decode_utf8() else {
+        return false;
+    };
+    !decoded.is_empty() && serialize_composer_file_link(&decoded) == raw
 }
 
 #[cfg(test)]
