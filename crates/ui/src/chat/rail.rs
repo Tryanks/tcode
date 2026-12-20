@@ -155,7 +155,9 @@ fn fits(body: f32, width: f32, column: f32) -> bool {
 }
 
 fn reach(body: f32, width: f32, column: f32) -> f32 {
-    (width + CHAT_RAIL_EDGE).min((body - column - 2. * CHAT_CONTENT_MIN_PADDING).max(0.))
+    (CHAT_CONTENT_MAX_WIDTH + 2. * span(width) - body)
+        .clamp(0., span(width) - CHAT_CONTENT_MIN_PADDING)
+        .min((body - column - 2. * CHAT_CONTENT_MIN_PADDING).max(0.))
 }
 
 fn side_widest(body: f32) -> f32 {
