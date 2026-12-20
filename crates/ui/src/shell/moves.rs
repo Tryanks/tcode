@@ -9,6 +9,7 @@ pub(super) struct PendingMoved {
     position: Option<u64>,
     pane: Option<WeakEntity<ThreadPanel>>,
     moved: bool,
+    asked: bool,
 }
 
 pub(crate) struct MachineThread {
@@ -225,7 +226,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if let Some(host) = self.machine_host(&target.machine, cx) {
-            let pending = PendingMoved {
+            let mut pending = PendingMoved {
                 thread: ThreadKey {
                     host,
                     session_id: target.thread_id,
@@ -233,12 +234,13 @@ impl AppShell {
                 position: target.position,
                 pane: pane.map(|pane| pane.downgrade()),
                 moved: target.moved,
+                asked: false,
             };
             let waiting = self
                 .pending_moved
                 .iter()
                 .any(|waiting| waiting.thread == pending.thread);
-            if !waiting && !self.show_pending_moved(&pending, window, cx) {
+            if !waiting && !self.show_pending_moved(&mut pending, window, cx) {
                 self.pending_moved.push(pending);
             }
             return;
@@ -280,7 +282,7 @@ impl AppShell {
 
     fn show_pending_moved(
         &mut self,
-        pending: &PendingMoved,
+        pending: &mut PendingMoved,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -295,9 +297,9 @@ impl AppShell {
             .thread_meta(&pending.thread.session_id)
             .is_none()
         {
-            if !pending.moved && store.read(cx).index_hydrated() {
-                window.push_notification(Notification::warning(tr!("control.anchor_missing")), cx);
-                return true;
+            if !pending.asked && store.read(cx).index_hydrated() {
+                pending.asked = true;
+                self.ask_for_pending_moved(&store, pending.thread.clone(), window, cx);
             }
             return false;
         }
@@ -329,11 +331,42 @@ impl AppShell {
             return;
         }
         let pending = std::mem::take(&mut self.pending_moved);
-        for waiting in pending {
-            if waiting.thread.host != *host || !self.show_pending_moved(&waiting, window, cx) {
+        for mut waiting in pending {
+            if waiting.thread.host != *host || !self.show_pending_moved(&mut waiting, window, cx) {
                 self.pending_moved.push(waiting);
             }
         }
+    }
+
+    fn ask_for_pending_moved(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        thread: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = store.update(cx, |store, cx| {
+            store.find_thread(thread.session_id.clone(), cx)
+        });
+        cx.spawn_in_then(window, found, move |shell, found, window, cx| {
+            let error = match found {
+                Ok(true) => return shell.reconcile_pending_moved(&thread.host, window, cx),
+                Ok(false) => None,
+                Err(error) => Some(error),
+            };
+            let Some(at) = shell
+                .pending_moved
+                .iter()
+                .position(|pending| pending.thread == thread)
+            else {
+                return;
+            };
+            if shell.pending_moved[at].moved && error.is_none() {
+                return;
+            }
+            shell.pending_moved.remove(at);
+            anchor_missing(error, window, cx);
+        });
     }
 
     pub(super) fn on_open_machine_thread_anchor(
@@ -354,4 +387,16 @@ impl AppShell {
             cx,
         );
     }
+}
+
+pub(super) fn anchor_missing(
+    error: Option<ProtocolError>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) {
+    let text = match error {
+        Some(error) => error.message,
+        None => tr_s!("control.anchor_missing"),
+    };
+    window.push_notification(Notification::warning(text), cx);
 }

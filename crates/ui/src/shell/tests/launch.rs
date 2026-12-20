@@ -287,11 +287,11 @@ fn cold_start_discards_transient_settings_and_pair_pages(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn cold_start_discards_a_missing_session_after_index_in_either_delivery_order(
+fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_delivery_order(
     cx: &mut TestAppContext,
 ) {
     let _g = locale();
-    for status_first in [false, true] {
+    for (status_first, settled) in [(false, false), (true, false), (false, true), (true, true)] {
         let (shell, host, client, cx) =
             mount_restored(cx, &["hosts", "threads", "thread", "panel"], true);
         assert!(
@@ -308,15 +308,70 @@ fn cold_start_discards_a_missing_session_after_index_in_either_delivery_order(
             restore_status(&shell, &host, cx);
         }
         restore_index(&shell, &host, false, cx);
+        host.drain_observed();
+        let read = host
+            .observed
+            .borrow()
+            .iter()
+            .find_map(|message| match &message.payload {
+                ClientPayload::Query(tcode_protocol::Query::ThreadFamily { session_id })
+                    if session_id == "thread-a" =>
+                {
+                    Some(message.id)
+                }
+                _ => None,
+            })
+            .expect("the window reads the unlisted thread from its host");
+        let family = if settled {
+            let mut meta = codex_meta("/project", "thread-a", 0);
+            meta.settled_at = Some(1);
+            Ok(tcode_protocol::QueryResponse::ThreadFamily(
+                tcode_protocol::SessionPage {
+                    sessions: vec![meta],
+                    ..Default::default()
+                },
+            ))
+        } else {
+            Err(tcode_protocol::ProtocolError::new(
+                "thread_not_found",
+                "no thread thread-a to read",
+            ))
+        };
+        answer_query(&host, read, family);
+        let kept = if settled {
+            if !status_first {
+                restore_status(&shell, &host, cx);
+            }
+            host.send([
+                ev_settings(Default::default()),
+                ev_snap("thread-a", 0, Vec::new()),
+            ]);
+            await_loaded(&shell, "thread-a", cx);
+            vec![
+                Destination::Threads,
+                Destination::Thread,
+                Destination::Panel,
+            ]
+        } else {
+            await_restore_update(&shell, cx, |store, _| !store.family_unread("thread-a"));
+            vec![Destination::Threads]
+        };
         shell.read_with(cx, |s, cx| {
-            assert_eq!(s.window_state.read(cx).history(), [Destination::Threads]);
-            assert_eq!(s.page_thread(cx).map(|t| t.session_id), None);
+            assert_eq!(s.window_state.read(cx).history(), kept);
+            assert_eq!(
+                s.page_thread(cx).map(|t| t.session_id),
+                settled.then(|| "thread-a".to_owned())
+            );
         });
         cx.executor().advance_clock(Duration::from_millis(151));
         draw(cx);
         assert_eq!(
             client.load_preferences().unwrap().navigation.unwrap()["history"],
-            serde_json::json!(["threads"])
+            if settled {
+                serde_json::json!(["threads", "thread", "panel"])
+            } else {
+                serde_json::json!(["threads"])
+            }
         );
     }
 }
