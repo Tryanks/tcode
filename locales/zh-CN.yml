@@ -719,6 +719,9 @@ settings:
   title_generation:
     title: "线程标题模型"
     description: "用于生成和重新生成线程标题，始终使用 low 推理强度。自动时，每个线程用它自己的账号命名，账号有小模型时用小模型。"
+  agent_titles:
+    title: "线程自行命名"
+    description: "由执行任务的模型在理解请求后用 set_title 为线程命名，目标改变时再更新，不另外运行模型。即使“允许线程使用 tcode_control”已关闭，set_title 也会通过 tcode_control 提供；一次调用是否需要你批准，由 Harness 的权限模式决定。你或发起线程给定的标题、导入会话自带的标题会一直保留，直到“重新生成标题”。模型始终未命名的线程以第一条消息作为标题。无法使用 Tcode 工具的 Harness 仍使用线程标题模型。"
 model_picker:
   automatic: "自动"
   no_models: "暂无可用模型。"
@@ -3463,6 +3466,10 @@ tools:
       running: "安排收尾本线程中"
       done: "已安排收尾本线程"
       asked: "安排收尾本线程"
+    set_title:
+      running: "为本线程命名中"
+      done: "已为本线程命名"
+      asked: "为本线程命名"
     approve:
       running: "答复审批中"
       done: "已答复审批"

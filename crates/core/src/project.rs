@@ -71,6 +71,12 @@ crate::serde_types! {
         Active,
     }
 
+    pub enum TitleOrigin @eq @copy @snake {
+        Placeholder,
+        Automatic,
+        Given,
+    }
+
     pub struct ForkOrigin @eq {
         thread_id: String,
         title: String,
@@ -112,6 +118,7 @@ crate::serde_types! {
         ? pull_request_operations: Vec<crate::pull_request::PullRequestStackOperation>,
         id: String,
         title: String,
+        ? title_origin: Option<TitleOrigin>,
         provider: ProviderKind,
         ? profile_id: Option<String>,
         cwd: PathBuf,
@@ -314,6 +321,7 @@ impl SessionMeta {
             [
                 id: uuid::Uuid::new_v4().to_string();
                 title: format!("New {} session", provider.display_name());
+                title_origin: Some(TitleOrigin::Placeholder);
                 provider: provider;
                 cwd: cwd;
                 model: model;

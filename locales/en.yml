@@ -719,6 +719,9 @@ settings:
   title_generation:
     title: "Thread title model"
     description: "Generates and regenerates thread titles, always at low reasoning effort. Automatic names each thread on its own account, with a small model when the account has one."
+  agent_titles:
+    title: "Threads name themselves"
+    description: "The model doing the work titles its thread with set_title once it understands the request, and again if the goal changes, so no separate model runs. set_title comes through tcode_control even when Let threads use tcode_control is off, and whether a call needs your approval follows the harness's permission mode. A title you or a starting thread gave, or an imported session came with, is kept until Regenerate title. A thread the model never titles keeps its first message as its title. Harnesses that cannot take Tcode's tools still use the title model."
 model_picker:
   automatic: "Automatic"
   no_models: "No models available."
@@ -3470,6 +3473,10 @@ tools:
       running: "Arranging to settle this thread"
       done: "Arranged to settle this thread"
       asked: "Arrange to settle this thread"
+    set_title:
+      running: "Naming this thread"
+      done: "Named this thread"
+      asked: "Name this thread"
     approve:
       running: "Answering an approval"
       done: "Answered an approval"

@@ -705,6 +705,52 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
     );
 }
 
+#[test]
+fn an_imported_thread_keeps_the_title_its_harness_had_for_it() {
+    use tcode_core::project::TitleOrigin;
+    let home = Home::new("import-title");
+    let store = crate::store::SessionStore::open_at(home.root.join("store")).unwrap();
+    let project = tcode_core::project::Project::from_root(home.cwd.clone());
+    let named = Transcript::new(CLAUDE_TRANSCRIPT);
+    let unnamed = Transcript::new(
+        &[
+            claude_line(1, None, "user", "Start"),
+            claude_line(2, Some(1), "assistant", "First answer."),
+        ]
+        .join("\n"),
+    );
+    let mut existing = std::collections::HashSet::new();
+    for (transcript, id) in [(&named, "claude:named"), (&unnamed, "claude:unnamed")] {
+        let thread = super::ExternalThread {
+            source: super::SourceTool::ClaudeCode,
+            file: transcript.0.clone(),
+            external_id: id.into(),
+            title_hint: None,
+            last_active_ms: 0,
+            profile_id: None,
+        };
+        assert!(matches!(
+            super::import_thread(&store, &project, &thread, &mut existing),
+            super::ImportOutcome::Imported
+        ));
+    }
+
+    let mut imported: Vec<_> = store
+        .load_index()
+        .unwrap()
+        .into_iter()
+        .map(|meta| (meta.title, meta.title_origin))
+        .collect();
+    imported.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        imported,
+        [
+            ("Readme review".to_owned(), Some(TitleOrigin::Given)),
+            ("Start".to_owned(), Some(TitleOrigin::Automatic)),
+        ]
+    );
+}
+
 fn claude_line(n: u32, parent: Option<u32>, role: &str, content: &str) -> String {
     let uuid = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
     let parent = parent.map_or("null".to_owned(), |p| format!("\"{}\"", uuid(p)));
