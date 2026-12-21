@@ -118,6 +118,9 @@ impl AppShell {
             .iter()
             .any(|meta| meta.id == *session_id && meta.archived_at.is_none())
         {
+            if store.read(cx).family_unread(session_id) {
+                return;
+            }
             let pending = self
                 .pending_navigation_restore
                 .take()

@@ -187,7 +187,7 @@ impl WorkspaceStore {
     }
 }
 
-fn unexpected(answer: &QueryResponse) -> ProtocolError {
+pub(super) fn unexpected(answer: &QueryResponse) -> ProtocolError {
     ProtocolError::new(
         "unexpected_response",
         format!("unexpected response: {answer:?}"),

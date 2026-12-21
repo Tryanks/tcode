@@ -399,6 +399,44 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
 }
 
 #[gpui::test]
+fn a_link_to_a_thread_settled_long_ago_opens_it(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (mut local, cx) = mount_local_host("settled-link", cx, None, |root, disk| {
+        let proj = tcode_core::project::Project::from_root(root.join("project"));
+        disk.upsert_project(&proj).unwrap();
+        for (id, settled_at) in [("active", None), ("settled", Some(1))] {
+            let mut meta = tcode_core::project::SessionMeta::new(
+                agent::ProviderKind::Codex,
+                proj.root.clone(),
+                None,
+            );
+            meta.id = id.into();
+            meta.project_id = Some(proj.id.clone());
+            meta.settled_at = settled_at;
+            disk.upsert_meta(&meta).unwrap();
+        }
+    });
+    let (shell, store) = (local.shell.clone(), local.store.clone());
+    store_show(&store, "active", cx);
+    wait_baseline(&store, &mut local.driver, "active", cx);
+
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(crate::markdown::OpenThreadAnchor {
+                thread_id: "settled".into(),
+                position: None,
+            }),
+            cx,
+        )
+    });
+    local.driver.wait_until(cx, "the linked thread", |cx| {
+        shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
+            == Some("settled".into())
+    });
+    local.shutdown(cx);
+}
+
+#[gpui::test]
 fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount(cx);

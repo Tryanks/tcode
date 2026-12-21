@@ -1,11 +1,12 @@
 mod engine;
+mod library;
 #[cfg(feature = "microphone")]
 mod microphone;
 mod model;
+#[cfg(not(linked_engine))]
+mod package;
 #[cfg(target_os = "android")]
 mod thread;
-#[cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
-mod vulkan;
 #[cfg(not(target_os = "android"))]
 mod worker;
 

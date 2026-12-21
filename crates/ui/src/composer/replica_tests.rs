@@ -1402,6 +1402,341 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
+    cx: &mut TestAppContext,
+) {
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.provider = ProviderKind::ClaudeCode;
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let mut catalogs = std::collections::HashMap::new();
+    catalogs.insert(
+        ProviderKind::ClaudeCode,
+        vec![ModelSpec {
+            id: "claude-opus-4-5".into(),
+            display_name: "Claude Opus 4.5".into(),
+            is_default: true,
+            options: Vec::new(),
+        }],
+    );
+    catalogs.insert(
+        ProviderKind::Codex,
+        vec![ModelSpec {
+            id: "gpt-5.4".into(),
+            display_name: "GPT-5.4".into(),
+            is_default: true,
+            options: Vec::new(),
+        }],
+    );
+    host.seed_settings(tcode_core::settings::Settings::default());
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            model_catalogs: catalogs,
+            ..Default::default()
+        })),
+    );
+    host.seed_status(status.clone());
+    cx.run_until_parked();
+
+    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@g");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_none());
+
+    cx.simulate_input("pt");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    cx.simulate_input("review");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    assert_eq!(
+        sent_texts(&host),
+        ["[@GPT-5.4](tcode-agent://codex/gpt-5.4) review"]
+    );
+    assert!(
+        commands_matching(&host, |cmd| {
+            matches!(cmd, Command::SetActiveModel { .. }).then_some(())
+        })
+        .is_empty()
+    );
+
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: false,
+    });
+    host.seed_status(status);
+    cx.run_until_parked();
+    cx.simulate_input("@gpt");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_none());
+}
+
+#[gpui::test]
+fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppContext) {
+    use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
+    use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
+
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.provider = ProviderKind::ClaudeCode;
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let mut catalogs = std::collections::HashMap::new();
+    catalogs.insert(
+        ProviderKind::ClaudeCode,
+        vec![ModelSpec {
+            id: "claude-opus-4-5".into(),
+            display_name: "Claude Opus 4.5".into(),
+            is_default: true,
+            options: Vec::new(),
+        }],
+    );
+    catalogs.insert(
+        ProviderKind::Codex,
+        vec![
+            ModelSpec {
+                id: "gpt-5.4".into(),
+                display_name: "GPT-5.4".into(),
+                is_default: true,
+                options: Vec::new(),
+            },
+            ModelSpec {
+                id: "gpt-5.4-mini".into(),
+                display_name: "GPT-5.4 Mini".into(),
+                is_default: false,
+                options: Vec::new(),
+            },
+        ],
+    );
+    let mut settings = tcode_core::settings::Settings::default();
+    settings.control.agents = AgentScope::Only(vec![AgentGrant {
+        profile_id: "codex".into(),
+        models: ModelGrant::Only(vec!["gpt-5.4".into()]),
+        acp_agents: Vec::new(),
+    }]);
+    host.seed_settings(settings.clone());
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            model_catalogs: catalogs,
+            ..Default::default()
+        })),
+    );
+    host.seed_status(status.clone());
+    cx.run_until_parked();
+
+    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@opus");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_none());
+
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("@mini");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_none());
+
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("@gpt");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        sent_texts(&host),
+        ["[@GPT-5.4](tcode-agent://codex/gpt-5.4)"]
+    );
+
+    settings.control.agents = AgentScope::Every;
+    settings.collaborations = vec![Collaboration {
+        id: "team".into(),
+        name: "Team".into(),
+        lead: ModelRef {
+            provider: ProviderKind::ClaudeCode,
+            profile_id: None,
+            model: "claude-opus-4-5".into(),
+        },
+        lead_mandate: String::new(),
+        members: vec![CollaborationMember {
+            id: "m1".into(),
+            model: ModelRef {
+                provider: ProviderKind::Codex,
+                profile_id: None,
+                model: "gpt-5.4-mini".into(),
+            },
+            mandate: String::new(),
+            efforts: Vec::new(),
+        }],
+        favorite: false,
+    }];
+    host.seed_settings(settings);
+    status.collaboration_id = Some("team".into());
+    host.seed_status(status);
+    cx.run_until_parked();
+
+    cx.simulate_input("@opus");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_none());
+
+    cx.simulate_keystrokes("secondary-a backspace");
+    cx.simulate_input("@gpt");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        sent_texts(&host),
+        ["[@GPT-5.4 Mini](tcode-agent://codex/gpt-5.4-mini)"]
+    );
+}
+
+#[gpui::test]
+fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes(cx: &mut TestAppContext) {
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let mut other =
+        tcode_core::project::SessionMeta::new(status.provider, std::env::temp_dir(), None);
+    other.id = "release-thread".into();
+    other.title = "Release notes".into();
+    host.seed_index(Vec::new(), vec![other]);
+    host.seed_status(status);
+    cx.run_until_parked();
+    let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@release");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    draw_settled(cx);
+
+    let input = composer.read_with(cx, |composer, _| composer.input.clone());
+    let chips = |cx: &mut VisualTestContext| {
+        input.read_with(cx, |state, _| {
+            state
+                .tokens()
+                .iter()
+                .map(|span| {
+                    (
+                        span.range(),
+                        span.token().id().to_string(),
+                        span.token().label().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let written = "[@Release notes](tcode-thread://release-thread)";
+    assert_eq!(
+        chips(cx),
+        [(
+            0..written.len(),
+            "tcode-thread://release-thread".to_owned(),
+            "Release notes".to_owned(),
+        )],
+        "the written link shows as one chip"
+    );
+
+    cx.simulate_keystrokes("left left");
+    assert_eq!(
+        input.read_with(cx, |state, _| state.selected_range()),
+        0..0,
+        "the caret steps over the chip, never into it"
+    );
+
+    cx.simulate_keystrokes("right right backspace backspace");
+    draw_settled(cx);
+    assert_eq!(
+        input.read_with(cx, |state, _| state.value().to_string()),
+        "",
+        "one backspace takes the whole chip"
+    );
+    assert!(chips(cx).is_empty());
+}
+
+#[gpui::test]
+fn an_at_project_is_written_as_a_project_link(cx: &mut TestAppContext) {
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    host.seed_index(
+        vec![tcode_core::project::Project {
+            id: "app".into(),
+            name: "Ledger".into(),
+            ..tcode_core::project::Project::from_root(std::env::temp_dir().join("ledger"))
+        }],
+        Vec::new(),
+    );
+    host.seed_status(status);
+    cx.run_until_parked();
+    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@ledger");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(sent_texts(&host), ["[@Ledger](tcode-project://app)"]);
+}
+
+#[gpui::test]
+fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch(cx: &mut TestAppContext) {
+    use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
+
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    host.seed_settings(tcode_core::settings::Settings {
+        collaborations: vec![Collaboration {
+            id: "delivery".into(),
+            name: "Delivery panel".into(),
+            lead: ModelRef {
+                provider: ProviderKind::ClaudeCode,
+                profile_id: None,
+                model: "claude-opus-4-5".into(),
+            },
+            lead_mandate: String::new(),
+            members: vec![CollaborationMember {
+                id: "m1".into(),
+                model: ModelRef {
+                    provider: ProviderKind::Codex,
+                    profile_id: None,
+                    model: "gpt-5.4".into(),
+                },
+                mandate: String::new(),
+                efforts: Vec::new(),
+            }],
+            favorite: false,
+        }],
+        ..tcode_core::settings::Settings::default()
+    });
+    host.seed_status(status);
+    cx.run_until_parked();
+    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@delivery");
+    draw_settled(cx);
+    click_draw(cx, "menu-row-0");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        sent_texts(&host),
+        ["[@Delivery panel](tcode-agent://collab/delivery)"]
+    );
+}
+
+#[gpui::test]
 fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     cx: &mut TestAppContext,
 ) {

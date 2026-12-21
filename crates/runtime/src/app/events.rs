@@ -1402,7 +1402,8 @@ pub(super) fn sanitize_generated_title(raw: &str) -> Option<String> {
 }
 
 pub(super) fn truncate_title(text: &str) -> String {
-    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stripped = tcode_core::mention::strip_mentions(text);
+    let normalized = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.chars().count() <= TITLE_MAX_CHARS {
         return normalized;
     }

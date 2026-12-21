@@ -678,7 +678,7 @@ settings:
       absent: "Recognizes Chinese, Cantonese, English, Japanese and Korean. A %{size} download."
       downloading: "Downloading: %{done} of %{size}"
       ready: "Ready. It takes %{size} of disk space."
-      unsupported: "This machine's processor cannot run the model: it lacks AVX2."
+      unsupported: "The model cannot run on this platform: there is no speech engine for it."
       failed: "The download failed: %{error}"
       download: "Download"
       retry: "Try again"
@@ -1323,6 +1323,9 @@ composer:
   group_builtin: "Built-in"
   group_provider: "%{provider}"
   group_files: "Files"
+  group_projects: "Projects"
+  collaboration_members: "%{count} collaborators"
+  collaboration_kind: "Collaboration"
   group_skills: "Skills"
   trigger_results: "Composer suggestions"
   trigger_option: "%{primary} %{secondary}"
@@ -1338,7 +1341,7 @@ composer:
   voice_enable_dictation: "macOS reports that Siri or Dictation is disabled. Microphone permission alone is not enough. Turn on Dictation in System Settings → Keyboard, then try voice input again."
   voice_open_dictation_settings: "Open Dictation Settings"
   voice_needs_https: "Voice input needs this page to be opened over HTTPS"
-  voice_unsupported: "This machine's processor cannot run the speech model"
+  voice_unsupported: "Voice input cannot run on this platform"
   voice_downloading: "The speech model is downloading. Click to see its progress"
   voice_model_offer_title: "Download the speech model and turn on voice input?"
   voice_model_offer: "Voice input recognizes speech on this device with SenseVoice Small, a %{size} download. Recordings never leave the device."
@@ -3234,6 +3237,8 @@ control:
     deleted_thread: "deleted thread"
   reference:
     group: "Threads"
+  agent_reference:
+    group: "Agents"
   follow_up:
     marker: "On Follow-up"
     add: "Add to Follow-up"
@@ -3765,3 +3770,7 @@ machines:
     machine_name: "Machine name %{name}"
   moved_in:
     from: "Moved in from %{machine}"
+mention:
+  open: "Open"
+  new_thread: "New thread"
+  copy_link: "Copy link"

@@ -294,7 +294,7 @@ impl AppState {
 
     pub(super) fn provider_label(&self, provider: ProviderKind, profile: Option<&str>) -> String {
         match profile {
-            Some(id) => self.profile_display_name(id),
+            Some(id) => self.settings.profile_display_name(id),
             None => provider.display_name().to_string(),
         }
     }
@@ -307,7 +307,10 @@ impl AppState {
             .as_deref()
             .and_then(|id| self.settings.acp_agent(id))
             .map(|agent| agent.name.clone())
-            .unwrap_or_else(|| self.profile_display_name(meta.effective_profile_id()))
+            .unwrap_or_else(|| {
+                self.settings
+                    .profile_display_name(meta.effective_profile_id())
+            })
     }
 
     pub(super) fn close_abandoned_turn(&mut self, session_id: &str, cx: &mut HostCx) {

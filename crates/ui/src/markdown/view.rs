@@ -214,6 +214,16 @@ impl Element for MarkdownView {
                                 tr_s!("annotations.show_annotated_text", index = anchor.index),
                                 anchor,
                             ),
+                            LinkTarget::Agent { .. } | LinkTarget::Project { .. } => menu
+                                .separator()
+                                .menu(
+                                    ts!("link_copy_address"),
+                                    CopyText(pending.raw_url.to_string()),
+                                )
+                                .menu(
+                                    ts!("link_copy_text"),
+                                    CopyText(pending.text.to_string()),
+                                ),
                         },
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
@@ -254,7 +264,9 @@ impl Element for MarkdownView {
                                     .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                                 LinkTarget::Thread(_)
                                 | LinkTarget::MachineThread(_)
-                                | LinkTarget::Annotation(_) => menu,
+                                | LinkTarget::Annotation(_)
+                                | LinkTarget::Agent { .. }
+                                | LinkTarget::Project { .. } => menu,
                             }
                         }
                     };

@@ -12,10 +12,6 @@ name = "Tcode"
 identifier = "com.tryanks.tcode"
 icon = ["../../assets/icons/app/tcode.icns"]
 
-[features]
-# Dictation recognises speech on the GPU through Vulkan; see crates/speech.
-vulkan = ["tcode-speech/vulkan"]
-
 [dependencies]
 tcode-client = { path = "../client" }
 tcode-core = { path = "../core" }

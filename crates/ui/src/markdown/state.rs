@@ -410,11 +410,23 @@ impl MarkdownState {
             }
             return crate::store::remote_image(uri.clone()).into();
         }
-        let path = match self.base_dir() {
-            Some(base_dir) => base_dir.join(path),
+        let resolved = match self.base_dir() {
+            Some(base_dir) => base_dir.join(&path),
             None => path,
         };
-        host_file(path)
+        let resolved = if !resolved.exists()
+            && let Ok(decoded) = percent_encoding::percent_decode_str(uri.as_ref()).decode_utf8()
+            && decoded.as_ref() != uri.as_ref()
+        {
+            let decoded = PathBuf::from(decoded.into_owned());
+            match self.base_dir() {
+                Some(base_dir) => base_dir.join(decoded),
+                None => decoded,
+            }
+        } else {
+            resolved
+        };
+        host_file(resolved)
     }
 
     pub(super) fn glide(&self, path: &str) -> crate::motion::GlideState {

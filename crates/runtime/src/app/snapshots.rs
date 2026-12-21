@@ -1123,7 +1123,7 @@ impl AppState {
                         }
                         Some(tcode_protocol::ScopedProviderChoice {
                             provider: kind,
-                            name: self.profile_display_name(&profile.id),
+                            name: self.settings.profile_display_name(&profile.id),
                             profile_id: Some(profile.id),
                             models,
                         })

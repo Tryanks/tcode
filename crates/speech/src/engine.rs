@@ -3,11 +3,8 @@ use std::time::{Duration, Instant};
 
 use tcode_client::speech::SAMPLE_RATE;
 use tcode_protocol::DictationUpdate;
-pub(crate) use transcribe_cpp::Backend;
-use transcribe_cpp::{
-    Itn, Model, ModelOptions, RunOptions, Session, SessionOptions, VadSessionOptions,
-};
 
+use crate::library::{Library, Session};
 use crate::model::ModelFiles;
 
 const SECOND: usize = SAMPLE_RATE as usize;
@@ -20,33 +17,24 @@ pub(crate) enum Heard {
 
 pub(crate) fn transcribe(
     files: &ModelFiles,
-    backend: Backend,
+    gpu: bool,
     audio: &Receiver<Heard>,
     mut tell: impl FnMut(DictationUpdate),
-) -> Result<(), transcribe_cpp::Error> {
-    let model = Model::load_with(
-        files.recognizer(),
-        &ModelOptions {
-            backend,
-            ..ModelOptions::default()
-        },
-    )?;
+) -> Result<(), String> {
+    #[cfg(linked_engine)]
+    let library = Library::linked(gpu)?;
+    #[cfg(not(linked_engine))]
+    let library = Library::open(&files.engine(), gpu)?;
+    let model = library.model(&files.recognizer())?;
     let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
     let mut recognizer = Recognizer {
-        session: model.session_with(&SessionOptions {
-            n_threads: threads as i32,
-            ..SessionOptions::default()
-        })?,
-        options: RunOptions {
-            itn: Itn::On,
-            ..RunOptions::default()
-        },
+        session: model.session(threads)?,
         before: None,
         took: Duration::ZERO,
         at: Instant::now(),
     };
-    let mut speech = Model::load(files.speech_detector())?
-        .vad_session_with(&VadSessionOptions { n_threads: 1 })?;
+    let detector = library.model(&files.speech_detector())?;
+    let mut speech = detector.speech_detector()?;
     let mut phrases = Phrases::default();
     let mut waiting = Vec::new();
     let mut previewed = 0;
@@ -63,7 +51,7 @@ pub(crate) fn transcribe(
         }
         let (frames, rest) = waiting.as_chunks::<FRAME>();
         for frame in frames {
-            for speaking in speech.stream_feed(frame)?.probs {
+            for &speaking in speech.feed(frame)? {
                 if let Some(phrase) = phrases.hear(frame, speaking) {
                     tell(DictationUpdate::Phrase(recognizer.phrase(&phrase)?));
                     previewed = 0;
@@ -88,22 +76,21 @@ pub(crate) fn transcribe(
     Ok(())
 }
 
-struct Recognizer {
-    session: Session,
-    options: RunOptions,
+struct Recognizer<'m> {
+    session: Session<'m>,
     before: Option<char>,
     took: Duration,
     at: Instant,
 }
 
-impl Recognizer {
+impl Recognizer<'_> {
     fn rested(&self) -> bool {
         self.at.elapsed() >= self.took * 6
     }
 
-    fn preview(&mut self, audio: &[f32]) -> Result<String, transcribe_cpp::Error> {
+    fn preview(&mut self, audio: &[f32]) -> Result<String, String> {
         let start = Instant::now();
-        let text = self.session.run(audio, &self.options)?.text;
+        let text = self.session.run(audio)?;
         self.at = Instant::now();
         self.took = self.at - start;
         if !text.contains(char::is_alphanumeric) {
@@ -112,7 +99,7 @@ impl Recognizer {
         Ok(written(self.before, &text))
     }
 
-    fn phrase(&mut self, audio: &[f32]) -> Result<String, transcribe_cpp::Error> {
+    fn phrase(&mut self, audio: &[f32]) -> Result<String, String> {
         let text = self.preview(audio)?;
         self.before = text.chars().last().or(self.before);
         Ok(text)

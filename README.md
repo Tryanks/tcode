@@ -71,11 +71,14 @@ and a live plan/task panel.
 **Voice input.** The composer's microphone types what you say. On Windows, Linux
 and Android, Tcode recognizes speech on the device itself with SenseVoice Small
 (Chinese, Cantonese, English, Japanese and Korean), downloaded once from
-**Settings → Voice input** (about 250 MB) and run on the GPU through Vulkan on
-Windows x64 and Linux where a driver offers one. macOS uses Apple's dictation
-unless you choose the local model there, which runs on Metal; iOS uses Apple's
-dictation. In the browser the page records and the machine serving it
-recognizes the speech; browsers let only HTTPS pages record.
+**Settings → Voice input** (about 250 MB). On Windows x64, Linux and macOS the
+speech engine, transcribe.cpp's own build of 3 to 23 MB, is downloaded with it
+and runs on the GPU through Vulkan on Windows x64 and Linux where a driver
+offers one; on Windows x64 it needs the Microsoft Visual C++ Redistributable.
+macOS uses Apple's dictation unless you choose the local model there, which
+runs on Metal; iOS uses Apple's dictation. In the browser the page records and
+the machine serving it recognizes the speech; browsers let only HTTPS pages
+record.
 
 <div align="center">
 <img src="docs/images/diff.png" width="49%" alt="Diff panel">
