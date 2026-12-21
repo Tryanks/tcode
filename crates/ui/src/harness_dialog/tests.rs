@@ -156,8 +156,14 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
     assert_eq!(
         host.store
             .read_with(cx, |store, _| store.provider_profile_display_name("claude")),
-        "Claude Code (user)",
-        "beside a second account, the default one is named for who it is"
+        "Claude Code",
+        "the harness account needs no telling apart from the one that carries a name"
+    );
+    assert_eq!(
+        host.store
+            .read_with(cx, |store, _| store.provider_profile_display_name("work")),
+        "Claude Code (Work)",
+        "the account the user named is the one that says which it is"
     );
     for (harness, present, absent) in [
         (

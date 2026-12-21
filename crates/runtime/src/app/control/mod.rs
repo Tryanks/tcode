@@ -639,15 +639,39 @@ impl AppState {
                 refused("cannot start a thread outside the space's projects")
             }
             ControlOp::StartThread(params) => {
-                let provider = super::orchestrate::provider_named(&params.provider)
-                    .ok_or_else(|| format!("unknown provider: {}", params.provider.trim()))?;
-                let profile = params
-                    .profile
+                let lead = params
+                    .collaboration
                     .as_deref()
                     .map(str::trim)
-                    .filter(|id| !id.is_empty());
-                self.model_allowed(policy, provider, profile, params.model.as_deref())
-                    .map_err(refusal)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| {
+                        self.settings
+                            .collaboration(id)
+                            .map(|collaboration| collaboration.lead.clone())
+                    });
+                match lead {
+                    Some(None) => Ok(()),
+                    Some(Some(lead)) => self
+                        .model_allowed(
+                            policy,
+                            lead.provider,
+                            lead.profile_id.as_deref(),
+                            Some(&lead.model),
+                        )
+                        .map_err(refusal),
+                    None => {
+                        let key = params.provider.as_deref().unwrap_or_default();
+                        let provider = tcode_core::settings::provider_from_key(key)
+                            .ok_or_else(|| format!("unknown provider: {}", key.trim()))?;
+                        let profile = params
+                            .profile
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|id| !id.is_empty());
+                        self.model_allowed(policy, provider, profile, params.model.as_deref())
+                            .map_err(refusal)
+                    }
+                }
             }
             ControlOp::RespondApproval(params)
                 if policy.approval == tcode_protocol::SpaceApproval::ReviewedOnly =>

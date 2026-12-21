@@ -1298,6 +1298,9 @@ composer:
   group_builtin: "内置"
   group_provider: "%{provider}"
   group_files: "文件"
+  group_projects: "项目"
+  collaboration_members: "%{count} 位协作者"
+  collaboration_kind: "协作"
   group_skills: "技能"
   trigger_results: "输入建议"
   trigger_option: "%{primary} %{secondary}"
@@ -3209,6 +3212,8 @@ control:
     deleted_thread: "已删除的线程"
   reference:
     group: "线程"
+  agent_reference:
+    group: "代理"
   follow_up:
     marker: "待跟进"
     add: "加入待跟进"
@@ -3740,3 +3745,7 @@ machines:
     machine_name: "主机名 %{name}"
   moved_in:
     from: "从 %{machine} 移入"
+mention:
+  open: "打开"
+  new_thread: "新建对话"
+  copy_link: "复制链接"

@@ -6,6 +6,7 @@ pub mod collaboration;
 pub mod control;
 pub mod fuzzy;
 pub mod git;
+pub mod mention;
 pub mod notice;
 pub mod permissions;
 pub mod project;

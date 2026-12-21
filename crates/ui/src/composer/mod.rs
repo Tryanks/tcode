@@ -60,12 +60,10 @@ crate::actions!(tcode_composer =>
     }
 );
 use gpui_base::ElementExt as _;
+use tcode_core::mention::{AgentTarget, MentionRef};
 
 use crate::attachments::attach_error_message;
-use crate::composer_trigger::{
-    ComposerTrigger, TriggerKind, detect_composer_trigger, serialize_composer_file_link,
-    serialize_composer_thread_link,
-};
+use crate::composer_trigger::{ComposerTrigger, TriggerKind, detect_composer_trigger};
 use crate::context_meter;
 use crate::provider_card::profile_glyph;
 use crate::settings::provider_label;
@@ -82,6 +80,7 @@ use tcode_protocol::WorkspaceListing;
 
 const FILE_MENU_ROW_CAP: usize = 50;
 const THREAD_MENU_ROW_CAP: usize = 5;
+const PROJECT_MENU_ROW_CAP: usize = 3;
 const SEND_SIZE: f32 = 32.;
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
@@ -340,6 +339,7 @@ impl Composer {
             glide: Default::default(),
             placeholder: Default::default(),
             disabled: false,
+            base_dir: None,
         });
         let mut subscriptions = vec![
             cx.subscribe_in(
@@ -594,6 +594,7 @@ impl Composer {
     }
 
     fn on_input_notified(&mut self, input: Entity<TextareaState>, cx: &mut Context<Self>) {
+        sync_mention_tokens(&input, cx);
         let has_text = draft_has_text(&input, cx);
         if self.draft_has_text != has_text {
             self.draft_has_text = has_text;
@@ -1909,11 +1910,13 @@ impl Composer {
         let chip_rows = self.render_chip_rows(window, cx);
         let input = self.input.clone();
         let draft_glide = self.motion.glide_state(self.motion_key("draft-glide"));
+        let base_dir = self.workspace.as_ref().map(|(root, _)| root.clone());
         self.field.update(cx, |field, _| {
             field.input = input;
             field.glide = draft_glide;
             field.placeholder = desired_placeholder.into();
             field.disabled = subagent || view_only;
+            field.base_dir = base_dir;
         });
 
         let composer_focused = !subagent && self.has_keyboard(window, cx);
@@ -2173,11 +2176,36 @@ fn draft_has_text(input: &Entity<TextareaState>, cx: &App) -> bool {
     !input.read(cx).value().trim().is_empty()
 }
 
+fn sync_mention_tokens(input: &Entity<TextareaState>, cx: &mut App) {
+    input.update(cx, |state, cx| {
+        let text = state.value();
+        let selection = state.selected_range();
+        let mut content = gpui_base::input::InputContent::new(text.clone());
+        for mention in tcode_core::mention::mentions(&text) {
+            let inside = |at: usize| mention.range.start < at && at < mention.range.end;
+            if inside(selection.start) || inside(selection.end) {
+                continue;
+            }
+            let token = gpui_base::input::InlineToken::new(
+                mention.target.url(),
+                text[mention.range.clone()].to_string(),
+            )
+            .with_label(mention.label.clone());
+            match content.clone().with_token(mention.range.clone(), token) {
+                Ok(next) => content = next,
+                Err(_) => continue,
+            }
+        }
+        let _ = state.set_tokens(content, cx);
+    });
+}
+
 struct ComposerField {
     input: Entity<TextareaState>,
     glide: crate::motion::GlideState,
     placeholder: gpui::SharedString,
     disabled: bool,
+    base_dir: Option<PathBuf>,
 }
 
 impl Render for ComposerField {
@@ -2190,7 +2218,31 @@ impl Render for ComposerField {
                 .disabled(self.disabled)
                 .appearance(false)
                 .text_size(px(15.))
-                .line_height(px(22.)),
+                .line_height(px(22.))
+                .token({
+                    let base_dir = self.base_dir.clone();
+                    move |token, _, cx| {
+                        let target = MentionRef::parse(token.token().id()).unwrap_or_else(|| {
+                            MentionRef::DecodedPath(token.token().id().to_string())
+                        });
+                        let chip = crate::mention_chip::chip(
+                            ("composer-mention", token.range().start),
+                            token.token().label().clone(),
+                            &target,
+                            token.is_selected(),
+                            cx,
+                        )
+                        .h(token.line_height());
+                        crate::widgets::menu::DropdownMenu::dropdown_menu(
+                            chip,
+                            crate::mention_chip::menu(
+                                target,
+                                token.token().label().clone(),
+                                base_dir.clone(),
+                            ),
+                        )
+                    }
+                }),
         )
         .on_change(draft_key)
     }

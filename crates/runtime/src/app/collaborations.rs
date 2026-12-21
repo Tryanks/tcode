@@ -42,6 +42,12 @@ impl AppState {
         self.preview_draft_or_persist_active(target_id, cx);
     }
 
+    pub(super) fn collaboration_name(&self, id: &str) -> String {
+        self.settings
+            .collaboration(id)
+            .map_or_else(|| id.to_owned(), |collaboration| collaboration.name.clone())
+    }
+
     pub(super) fn collaboration_brief(&self, meta: &SessionMeta) -> Option<String> {
         let collaboration = self
             .settings
@@ -69,7 +75,7 @@ impl AppState {
             .iter()
             .find(|spec| spec.id == model.model)
             .map_or_else(|| model.model.clone(), |spec| spec.display_name.clone());
-        (name, self.profile_display_name(model.profile()))
+        (name, self.settings.profile_display_name(model.profile()))
     }
 
     pub(super) fn refresh_collaboration_briefs(&mut self) {
@@ -108,7 +114,7 @@ impl AppState {
             ))
         };
         let Some(access) = scope.agent(profile) else {
-            return refused(self.profile_display_name(profile));
+            return refused(self.settings.profile_display_name(profile));
         };
         if provider == ProviderKind::Acp {
             return if access.allows_acp_agent(acp_agent_id) {
@@ -129,7 +135,7 @@ impl AppState {
             refused(format!(
                 "the model {} of {}",
                 model.as_deref().unwrap_or("the profile's default"),
-                self.profile_display_name(profile)
+                self.settings.profile_display_name(profile)
             ))
         }
     }

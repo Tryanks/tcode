@@ -193,16 +193,11 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
     let (padding_y, padding_x) = crate::material::user_bubble_padding(compact);
     let primary = theme.primary;
     let prose = crate::typography::chat_prose(cx);
-    let text_style = window.text_style();
-    let text_width = text.lines().fold(px(0.), |width, line| {
-        let run = text_style.to_run(line.len());
-        width.max(
-            window
-                .text_system()
-                .layout_line(line, prose.size, &[run], None)
-                .width,
-        )
-    });
+    let measured = markdown
+        .as_ref()
+        .map(|markdown| markdown.read(cx).rendered_text());
+    let text_width =
+        super::bubble::bubble_text_width(measured.as_deref().unwrap_or(text), prose.size, window);
     let caption = match sender {
         Sender::Tcode => h_flex().child(t!("from_tcode")),
         Sender::Threads(threads) => {

@@ -1020,14 +1020,6 @@ impl AppState {
     }
 }
 
-pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
-    let name = name.trim();
-    ProviderKind::NATIVE
-        .into_iter()
-        .chain([ProviderKind::Acp])
-        .find(|kind| tcode_core::settings::provider_key(*kind) == name)
-}
-
 pub(super) fn resolve_child_permission(
     descriptor: Option<OptionDescriptor>,
     mode: ChildApprovalMode,
