@@ -276,29 +276,20 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         tcode_protocol::Principal::Full,
         tcode_client::attachment::AttachmentPolicy::network(),
     );
-    let shutdown_id = 1_u64;
-    let shutdown_line = serde_json::to_string(&tcode_protocol::ClientMessage {
-        principal: None,
-        key: None,
-        id: shutdown_id,
-        payload: tcode_protocol::ClientPayload::Command(
-            tcode_protocol::Command::ShutdownAllAndFlush,
-        ),
-    })
-    .map_err(|error| error.to_string())?;
-    shutdown_connection
-        .to_host
-        .send_blocking(shutdown_line)
-        .map_err(|error| format!("could not stop this machine: {error}"))?;
-    while let Ok(line) = shutdown_connection.from_host.recv_blocking() {
-        let Ok(message) = serde_json::from_str::<tcode_protocol::HostMessage>(line.trim_end())
-        else {
-            continue;
-        };
-        if matches!(message, tcode_protocol::HostMessage::Ack { id, .. } if id == shutdown_id) {
-            break;
-        }
-    }
+    println!("Stopping the threads at work; press Ctrl-C again to stop them at once");
+    let threads_stopped = run_on_host(
+        &shutdown_connection,
+        1,
+        tcode_protocol::Command::SuspendThreads {
+            cause: tcode_core::project::CutOffCause::Quit,
+        },
+    )?;
+    smol::block_on(smol::future::or(threads_stopped, interrupted_again()));
+    smol::block_on(run_on_host(
+        &shutdown_connection,
+        2,
+        tcode_protocol::Command::ShutdownAllAndFlush,
+    )?);
     let _ = std::fs::remove_file(remote_data_dir.join(INVITATION_FILE));
     server.shutdown();
     if let Ok(traverse_host) = Arc::try_unwrap(traverse_host) {
@@ -310,6 +301,38 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         return relaunch(&path);
     }
     Ok(())
+}
+
+fn run_on_host(
+    connection: &tcode_traverse::Connection,
+    id: u64,
+    command: tcode_protocol::Command,
+) -> Result<impl Future<Output = ()>, String> {
+    let line = serde_json::to_string(&tcode_protocol::ClientMessage {
+        principal: None,
+        key: None,
+        id,
+        payload: tcode_protocol::ClientPayload::Command(command),
+    })
+    .map_err(|error| error.to_string())?;
+    connection
+        .to_host
+        .send_blocking(line)
+        .map_err(|error| format!("could not stop this machine: {error}"))?;
+    let from_host = connection.from_host.clone();
+    Ok(async move {
+        while let Ok(line) = from_host.recv().await {
+            let answered = serde_json::from_str::<tcode_protocol::HostMessage>(line.trim_end());
+            if matches!(answered, Ok(tcode_protocol::HostMessage::Ack { id: of, .. }) if of == id) {
+                return;
+            }
+        }
+    })
+}
+
+async fn interrupted_again() {
+    INTERRUPTED.store(false, std::sync::atomic::Ordering::Relaxed);
+    smol::unblock(wait_for_interrupt).await
 }
 
 static RESTART: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);

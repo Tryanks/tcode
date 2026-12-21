@@ -50,6 +50,7 @@ pub(super) enum StatusKind {
     Answer,
     Agent(crate::store::SubThreadState),
     Working,
+    Interrupted,
     Failed,
     Background,
     Waiting,
@@ -63,6 +64,7 @@ impl StatusKind {
             StatusKind::Answer => tr!("sidebar.waiting_input"),
             StatusKind::Agent(state) => Cow::Owned(state.label().to_string()),
             StatusKind::Working => tr!("sidebar.working"),
+            StatusKind::Interrupted => tr!("sidebar.interrupted"),
             StatusKind::Failed => tr!("sidebar.failed"),
             StatusKind::Background => tr!("sidebar.background"),
             StatusKind::Waiting => tr!("sidebar.waiting"),
@@ -72,7 +74,9 @@ impl StatusKind {
 
     pub(super) fn tone(self) -> Option<StatusTone> {
         match self {
-            StatusKind::Approval | StatusKind::Answer => Some(StatusTone::Warning),
+            StatusKind::Approval | StatusKind::Answer | StatusKind::Interrupted => {
+                Some(StatusTone::Warning)
+            }
             StatusKind::Agent(state) => state.tone(),
             StatusKind::Failed => Some(StatusTone::Danger),
             StatusKind::Working
@@ -138,6 +142,8 @@ impl RowStatus {
             status(StatusKind::Failed)
         } else if working {
             status(StatusKind::Working)
+        } else if state.cut_off {
+            status(StatusKind::Interrupted)
         } else if state.background != (0, 0) {
             status(StatusKind::Background)
         } else if !state.wakes.is_empty() {

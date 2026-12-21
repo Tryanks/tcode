@@ -371,6 +371,10 @@ impl HarnessDescription {
 }
 
 impl SessionActivity {
+    pub fn at_work(&self) -> bool {
+        self.working || self.background.tasks > 0
+    }
+
     pub fn attention(activity: Option<&Self>, unread: bool) -> tcode_core::thread_sort::Attention {
         use tcode_core::thread_sort::Attention;
         match activity {

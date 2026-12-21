@@ -198,6 +198,7 @@ struct Link {
     stamped: bool,
     connected: bool,
     attention: crate::attention::ApprovalAttention,
+    cut_off: crate::cut_off::CutOffPrompt,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -212,6 +213,7 @@ impl Link {
     }
 
     fn close(&mut self, cx: &mut App) {
+        crate::cut_off::withdraw(&self.key(), cx);
         if let Some(open) = self.open.take() {
             open.close(cx).close();
         }

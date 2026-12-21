@@ -531,6 +531,12 @@ impl NotificationList {
         self.manager.is_empty()
     }
 
+    pub fn contains(&self, id: &NotificationId) -> bool {
+        self.manager
+            .iter()
+            .any(|(known, _, status)| known == id && status != ToastTransitionStatus::Ending)
+    }
+
     pub fn contains_type(&self, kind: TypeId) -> bool {
         self.manager.iter().any(|(id, _, status)| {
             status != ToastTransitionStatus::Ending

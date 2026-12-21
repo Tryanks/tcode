@@ -382,6 +382,7 @@ struct ThreadFlags {
     working: bool,
     settle_blocked: bool,
     failed: bool,
+    cut_off: bool,
     background: (u32, u32),
     wakes: tcode_protocol::ThreadWakes,
     forks: bool,
@@ -409,6 +410,7 @@ struct ThreadRowState {
     waiting_agent: Option<WaitingAgent>,
     native_asking: Option<(row::StatusKind, SharedString)>,
     failed: bool,
+    cut_off: bool,
     auto_settle_enabled: bool,
     is_worktree: bool,
     show_unread: bool,
@@ -960,6 +962,7 @@ fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<St
                     working: store.turn_running_for(&meta.id),
                     settle_blocked: store.settle_blocked_for(&meta.id),
                     failed: store.failed_for(&meta.id),
+                    cut_off: meta.cut_off.is_some(),
                     background: {
                         let (tasks, agents) = store.activity(&meta.id).map_or((0, 0), |activity| {
                             (activity.background.tasks, activity.background.agents)

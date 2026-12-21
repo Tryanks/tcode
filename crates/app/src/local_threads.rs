@@ -65,15 +65,8 @@ impl LocalThreads {
         }
     }
 
-    pub(crate) fn working(&self) -> usize {
-        self.activity.values().filter(|it| it.working).count()
-    }
-
-    pub(crate) fn in_background(&self) -> usize {
-        self.activity
-            .values()
-            .filter(|it| !it.working && it.background.tasks > 0)
-            .count()
+    pub(crate) fn at_work(&self) -> usize {
+        self.activity.values().filter(|it| it.at_work()).count()
     }
 
     pub(crate) fn activity(&self, id: &str) -> Option<&SessionActivity> {

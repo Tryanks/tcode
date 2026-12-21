@@ -11744,6 +11744,7 @@ dependencies = [
  "qrcode",
  "serde",
  "serde_json",
+ "smol",
  "tcode-client",
  "tcode-core",
  "tcode-protocol",
