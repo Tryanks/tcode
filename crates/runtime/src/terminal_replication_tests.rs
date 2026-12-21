@@ -200,7 +200,7 @@ struct Session {
 fn terminal_session() -> Session {
     let clock =
         ManualClock::starting_at(std::time::UNIX_EPOCH + Duration::from_secs(1_780_000_000));
-    let (pipe, session_id) = fixture_on(clock.host_clock());
+    let (pipe, session_id) = fixture_on(crate::clock::HostClock::manual(&clock));
     pipe.cmd(Command::ToggleTerminalPanel {
         session_id: session_id.clone(),
     });

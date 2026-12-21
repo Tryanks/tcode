@@ -2461,7 +2461,7 @@ impl AppState {
                     session.timeline = timeline;
                 }
                 state.repair_orphaned_turn(&session_id, cx);
-                state.interrupt_unowned_background_work(&session_id, cx);
+                state.interrupt_unowned_process_work(&session_id, cx);
             },
         );
     }
@@ -2507,23 +2507,21 @@ impl AppState {
         );
     }
 
-    pub(super) fn interrupt_unowned_background_work(&mut self, id: &str, cx: &mut HostCx) {
-        let has_process = |session: &ActiveSession| !matches!(session.runtime, Runtime::Idle);
-        let Some(session) = self.resident(id).filter(|session| !has_process(session)) else {
-            return;
-        };
-        if session.meta.native_subagent.is_some()
-            && (self.native_subagent_turns.get(id) == Some(&true)
-                || session
-                    .meta
-                    .parent_session_id
-                    .as_deref()
-                    .and_then(|parent| self.resident(parent))
-                    .is_some_and(has_process))
-        {
+    fn interrupt_unowned_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        if self.native_subagent_turns.get(id) == Some(&true) || self.owner_process_runs(id) {
             return;
         }
-        for item in session.timeline.interrupted_background_items() {
+        self.interrupt_process_work(id, cx);
+    }
+
+    pub(super) fn interrupt_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        let Some(items) = self
+            .resident(id)
+            .map(|session| session.timeline.interrupted_process_work())
+        else {
+            return;
+        };
+        for item in items {
             self.record_event(id, &AgentEvent::ItemCompleted(item), cx);
         }
     }

@@ -1006,6 +1006,7 @@ impl AppState {
             return Ok(());
         }
         active.shutdown_to_idle();
+        self.interrupt_native_subagent_work(&session_id, cx);
         self.mcp.computer_use.revoke(&session_id);
         self.requeue_unconfirmed_steers(&session_id, cx);
         self.clear_approvals(&session_id);

@@ -242,13 +242,22 @@ impl AppState {
     }
 
     fn native_subagent_owner_id(&self, mirror_id: &str) -> Option<String> {
+        let mut walked = HashSet::new();
         let mut owner = self.find_meta(mirror_id);
-        while let Some(meta) = owner.take_if(|meta| meta.native_subagent.is_some()) {
+        while let Some(meta) =
+            owner.take_if(|meta| meta.native_subagent.is_some() && walked.insert(meta.id.clone()))
+        {
             owner = meta
                 .parent_session_id
                 .and_then(|parent| self.find_meta(&parent));
         }
         owner.map(|meta| meta.id)
+    }
+
+    pub(super) fn owner_process_runs(&self, id: &str) -> bool {
+        self.native_subagent_owner_id(id)
+            .and_then(|owner| self.resident(&owner))
+            .is_some_and(|owner| !matches!(owner.runtime, Runtime::Idle))
     }
 
     pub(super) fn has_running_native_subagents(&self, session_id: &str) -> bool {
@@ -404,6 +413,13 @@ impl AppState {
         parent_session_id: &str,
         cx: &mut HostCx,
     ) {
+        if self
+            .find_meta(parent_session_id)
+            .is_some_and(|meta| meta.native_subagent.is_some())
+            && self.owner_process_runs(parent_session_id)
+        {
+            return;
+        }
         self.native_subagent_streams
             .retain(|(session_id, _), _| session_id != parent_session_id);
         let mut native_children: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -423,6 +439,14 @@ impl AppState {
                 }
             }
         }
+        let ended: Vec<_> = std::iter::once(parent_session_id.to_string())
+            .chain(
+                self.sessions
+                    .iter()
+                    .filter(|meta| descendants.contains(meta.id.as_str()))
+                    .map(|meta| meta.id.clone()),
+            )
+            .collect();
         let running: Vec<_> = self
             .sessions
             .iter()
@@ -432,6 +456,9 @@ impl AppState {
             })
             .filter_map(|meta| Some((meta.id.clone(), meta.native_subagent.clone()?)))
             .collect();
+        for id in ended {
+            self.interrupt_process_work(&id, cx);
+        }
         for (mirror_id, subagent_item_id) in running {
             self.sync_mirror_turn(
                 &mirror_id,
