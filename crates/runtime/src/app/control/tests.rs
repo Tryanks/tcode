@@ -818,6 +818,14 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
     );
     scene.end_turn(cx, &sub, "sub");
 
+    scene.state.cmd_ok(
+        cx,
+        Command::SetConditionWatchesPaused {
+            session_id: "caller".into(),
+            watch_id: None,
+            paused: true,
+        },
+    );
     let failing = caller
         .control(
             cx,
@@ -834,6 +842,14 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
         .unwrap();
     assert!(failing.get("interval_secs").is_none());
     scene.end_turn(cx, &caller, "caller");
+    scene.state.cmd_ok(
+        cx,
+        Command::SetConditionWatchesPaused {
+            session_id: "caller".into(),
+            watch_id: None,
+            paused: false,
+        },
+    );
     let (delivery_id, callback) = caller.next_turn(cx);
     match host_notice(&callback) {
         Some(HostNotice::ConditionWatch(notice)) => {
