@@ -1039,9 +1039,9 @@ mod tests {
                 return;
             }
             Ok("harness") => {
-                let work = this_test(command(exe), "work").spawn().unwrap();
+                let mut work = this_test(command(exe), "work").spawn().unwrap();
                 println!("work {}", work.id());
-                let _ = wait_for_stdin();
+                let _ = work.wait();
                 return;
             }
             _ => {}

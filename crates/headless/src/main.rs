@@ -332,7 +332,12 @@ fn run_on_host(
 
 async fn interrupted_again() {
     INTERRUPTED.store(false, std::sync::atomic::Ordering::Relaxed);
-    smol::unblock(wait_for_interrupt).await
+    let (again, waited) = smol::channel::bounded(1);
+    std::thread::spawn(move || {
+        wait_for_interrupt();
+        let _ = again.try_send(());
+    });
+    let _ = waited.recv().await;
 }
 
 static RESTART: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
