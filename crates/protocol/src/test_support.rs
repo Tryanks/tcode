@@ -194,6 +194,7 @@ pub fn session_activity() -> SessionActivity {
         fork: ForkAvailability::Available,
         agent: None,
         latest_activity: None,
+        held_messages: 0,
     }
 }
 

@@ -357,6 +357,7 @@ impl TurnBoundaries {
             | AgentEvent::SteerRejected { .. }
             | AgentEvent::TurnRetry { .. }
             | AgentEvent::TurnAccepted { .. }
+            | AgentEvent::ContinuationDeclined
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }
             | AgentEvent::SettingsApplied { .. }

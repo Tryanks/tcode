@@ -10,7 +10,8 @@ use async_channel::{Receiver, Sender};
 
 use super::{
     Capture, Microphone, Opening, SpeechError, SpeechEvent, SpeechRecognizer, SpeechSession,
-    Transcriber, Transcription, Unavailable, level::LevelMeter, resample::Resampler,
+    Transcriber, Transcription, Unavailable, VoiceRecorder, level::LevelMeter, recording_seconds,
+    resample::Resampler, to_pcm, wav,
 };
 
 pub struct MicrophoneRecognizer {
@@ -60,6 +61,73 @@ impl SpeechRecognizer for MicrophoneRecognizer {
     }
 }
 
+pub struct MicrophoneRecorder(Rc<dyn Microphone>);
+
+impl MicrophoneRecorder {
+    pub fn new(microphone: impl Microphone + 'static) -> Self {
+        Self(Rc::new(microphone))
+    }
+}
+
+impl VoiceRecorder for MicrophoneRecorder {
+    fn availability(&self) -> Result<(), Unavailable> {
+        self.0.availability()
+    }
+
+    fn start(
+        &self,
+        max_bytes: u64,
+        events: Sender<SpeechEvent>,
+    ) -> Result<Box<dyn SpeechSession>, SpeechError> {
+        let (stop, stopped) = async_channel::bounded(1);
+        let opening = self.0.open();
+        let take = Take {
+            pcm: Vec::new(),
+            max_pcm: (recording_seconds(max_bytes) * super::PCM_BYTES_PER_SECOND) as usize,
+            events: events.clone(),
+        };
+        Ok(Box::new(Session {
+            stop,
+            recording: Box::pin(async move {
+                if let Err(error) = record(opening, Box::new(take), stopped, &events).await {
+                    let _ = events.try_send(SpeechEvent::Error(error));
+                }
+            }),
+        }))
+    }
+}
+
+struct Take {
+    pcm: Vec<u8>,
+    max_pcm: usize,
+    events: Sender<SpeechEvent>,
+}
+
+impl Take {
+    fn deliver(&mut self) {
+        let pcm = std::mem::take(&mut self.pcm);
+        let _ = self.events.try_send(if pcm.is_empty() {
+            SpeechEvent::Finished
+        } else {
+            SpeechEvent::Recorded(wav(&pcm))
+        });
+    }
+}
+
+impl Transcription for Take {
+    fn hear(&mut self, samples: &[f32]) {
+        self.pcm.extend(to_pcm(samples));
+        if self.pcm.len() >= self.max_pcm {
+            self.pcm.truncate(self.max_pcm);
+            self.deliver();
+        }
+    }
+
+    fn finish(&mut self) {
+        self.deliver();
+    }
+}
+
 struct Session {
     stop: Sender<()>,
     recording: Pin<Box<dyn Future<Output = ()>>>,
@@ -106,20 +174,28 @@ async fn record(
             transcription.hear(&resampler.push(&samples));
         };
         let _ = events.try_send(SpeechEvent::Ready);
-        while let Some(Ok(samples)) =
-            futures_lite::future::or(async { Some(audio.recv().await) }, async {
-                stop().await;
-                None
-            })
-            .await
-        {
-            hear(samples?);
+        let heard = async {
+            while let Some(Ok(samples)) =
+                futures_lite::future::or(async { Some(audio.recv().await) }, async {
+                    stop().await;
+                    None
+                })
+                .await
+            {
+                hear(samples?);
+            }
+            drop(stream);
+            while let Ok(samples) = audio.try_recv() {
+                hear(samples?);
+            }
+            Ok(())
         }
-        drop(stream);
-        while let Ok(samples) = audio.try_recv() {
-            hear(samples?);
-        }
+        .await;
         transcription.hear(&resampler.finish());
+        if heard.is_err() {
+            transcription.finish();
+            return heard;
+        }
     }
     transcription.finish();
     std::future::pending().await

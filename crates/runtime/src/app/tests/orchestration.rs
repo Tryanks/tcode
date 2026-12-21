@@ -550,9 +550,20 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
     let mut project = Project::from_root(root.clone());
     project.id = "a".into();
     store.upsert_project(&project).unwrap();
-    for (id, p) in [("caller", "a"), ("same", "a"), ("other", "b")] {
+    for (id, p) in [
+        ("caller", "a"),
+        ("same", "a"),
+        ("other", "b"),
+        ("loose", "a"),
+    ] {
         stored_thread(&store, id, ProviderKind::Codex, &root, |m| {
             m.project_id = Some(p.into());
+            if id == "loose" {
+                m.option_selections = vec![agent::OptionSelection {
+                    id: "permissions".into(),
+                    value: "full_access".into(),
+                }];
+            }
         });
     }
     let (state, providers) = controlled_host(cx, &store);
@@ -567,6 +578,7 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
     };
     let shared = || tcode_protocol::SpacePolicy {
         git_remote: false,
+        approval: tcode_protocol::SpaceApproval::NoUnrestricted,
         ..tcode_protocol::SpacePolicy::unrestricted()
     };
     state
@@ -619,6 +631,27 @@ fn control_calls_in_a_members_turn_stay_inside_the_space() {
             .control(cx, "get_settings", serde_json::json!({}))
             .unwrap_err()
             .contains("in this space")
+    );
+    let to_loose = |cx: &mut TestAppContext, mode: Option<&str>| {
+        let mut args = serde_json::json!({ "thread_ids": ["loose"], "text": "now" });
+        if let Some(mode) = mode {
+            args["mode"] = mode.into();
+        }
+        caller.control(cx, "send_message", args).unwrap()["results"][0].clone()
+    };
+    let sent = [
+        to_loose(cx, None),
+        to_loose(cx, Some("steer")),
+        to_loose(cx, Some("queue")),
+    ];
+    assert_eq!(
+        sent.each_ref().map(|result| result["outcome"].clone()),
+        ["skipped", "skipped", "applied"],
+        "only a message that would set the thread running now is refused"
+    );
+    assert_eq!(
+        sent[2]["delivery"], "queued",
+        "a message the space holds back is said to start a turn"
     );
 
     providers.hold();
@@ -833,4 +866,83 @@ fn a_disabled_leads_child_report_waits_instead_of_steering() {
     fleet.lead.fence(cx, "parent");
     fleet.state.cmd_ok(cx, toggle(true));
     assert!(fleet.lead.next_turn(cx).1.ends_with("retained report"));
+}
+
+#[test]
+fn a_report_joins_a_turn_only_once_the_turns_own_message_is_taken() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("report-before-acceptance");
+    let fleet = Fleet::new(cx, &store, ProviderKind::Grok, &["child"], |_| {});
+    fleet.lead.play([completed_turn("turn")]);
+    fleet.lead.fence(cx, "parent");
+    fleet.state.send(cx, "parent", "Next step");
+    let (delivery_id, _) = fleet.lead.next_turn(cx);
+    fleet.child("child").play([
+        report_result_event("report", "the build is green"),
+        completed_turn("turn-1"),
+    ]);
+    fleet.child("child").fence(cx, "child");
+
+    fleet.lead.play([ev::turn_started("turn-2")]);
+    fleet.lead.fence(cx, "parent");
+    assert!(
+        next_command(&fleet.lead.commands).is_err(),
+        "the report is steered before the turn's own message is taken"
+    );
+    fleet.lead.play([AgentEvent::TurnAccepted { delivery_id }]);
+    assert!(fleet.lead.next_steer(cx).ends_with("the build is green"));
+}
+
+#[test]
+fn a_report_arriving_while_the_leads_turn_starts_is_steered_into_it() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("report-while-starting");
+    let fleet = Fleet::new(cx, &store, ProviderKind::Codex, &["child"], |_| {});
+    fleet.lead.play([completed_turn("turn")]);
+    fleet.lead.fence(cx, "parent");
+    fleet.state.send(cx, "parent", "Next step");
+    let (delivery_id, _) = fleet.lead.next_turn(cx);
+    fleet.child("child").play([
+        report_result_event("report", "the build is green"),
+        completed_turn("turn-1"),
+    ]);
+    fleet.child("child").fence(cx, "child");
+    let pending: Vec<_> = cx
+        .seen()
+        .status("parent")
+        .queued_messages
+        .iter()
+        .map(|message| message.pending)
+        .collect();
+    assert_eq!(
+        pending,
+        [None, Some(tcode_protocol::QueuedPending::Joining)]
+    );
+    assert!(next_command(&fleet.lead.commands).is_err());
+
+    fleet.lead.play([
+        AgentEvent::TurnAccepted { delivery_id },
+        ev::turn_started("turn-2"),
+    ]);
+    let SessionCommand::Steer {
+        request_id, text, ..
+    } = fleet.lead.next_command(cx)
+    else {
+        panic!("the report joins the turn that started");
+    };
+    assert!(text.ends_with("the build is green"), "{text}");
+    let undelivered = |cx: &TestAppContext| {
+        cx.seen()
+            .session("child")
+            .and_then(|meta| meta.expectation.clone())
+            .and_then(|expectation| expectation.undelivered)
+    };
+    assert!(undelivered(cx).is_some());
+    fleet.lead.play([AgentEvent::SteerAccepted { request_id }]);
+    fleet.lead.fence(cx, "parent");
+    assert_eq!(
+        undelivered(cx),
+        None,
+        "the report is taken when the steer is"
+    );
 }

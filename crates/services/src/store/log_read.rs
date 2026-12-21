@@ -1,11 +1,14 @@
 use std::{
     borrow::Cow,
+    collections::HashSet,
     io,
     ops::Range,
     sync::{Arc, Mutex},
 };
 
+use agent::AgentEvent;
 use serde::Deserialize;
+use tcode_core::project::CutOffWaiting;
 use tcode_core::session::StoredEvent;
 use turso::Connection;
 
@@ -24,6 +27,14 @@ struct EventAddress {
     pub item_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadTail {
+    pub open: bool,
+    pub last_turn_id: Option<String>,
+    pub last_ts: Option<u64>,
+    pub waiting: Option<CutOffWaiting>,
+}
+
 pub struct LogRead {
     store: SessionStore,
     connection: Arc<Mutex<Option<Connection>>>,
@@ -34,6 +45,51 @@ pub struct LogRead {
 }
 
 impl SessionStore {
+    pub fn thread_tail(&self, id: &str) -> io::Result<ThreadTail> {
+        self.read("read the end of a thread", |st, connection| {
+            let mut tail = ThreadTail::default();
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(tail);
+            };
+            let end = rows::end(st, connection, &thread)?;
+            let codec = st.codec();
+            let mut decoder = codec.decoder();
+            let mut answered = HashSet::new();
+            rows::visit(st, connection, &thread, 0..end, true, |_, row| {
+                let bytes = st.decode(&mut decoder, &row, Mode::Bare)?.bytes;
+                let Some(record) = read_row(&bytes) else {
+                    return Ok(true);
+                };
+                tail.last_ts = tail.last_ts.or(record.ts);
+                match record.event {
+                    AgentEvent::TurnStarted { turn_id } => {
+                        tail.open = true;
+                        tail.last_turn_id = Some(turn_id);
+                        return Ok(false);
+                    }
+                    AgentEvent::TurnCompleted { .. } | AgentEvent::ProviderStartFailed { .. } => {
+                        return Ok(false);
+                    }
+                    AgentEvent::ApprovalResolved { request_id, .. }
+                    | AgentEvent::UserInputResolved { request_id, .. } => {
+                        answered.insert(request_id);
+                    }
+                    AgentEvent::ApprovalRequested(request) if !answered.contains(&request.id) => {
+                        tail.waiting = tail.waiting.or(Some(CutOffWaiting::Approval));
+                    }
+                    AgentEvent::UserInputRequested { request_id, .. }
+                        if !answered.contains(&request_id) =>
+                    {
+                        tail.waiting = tail.waiting.or(Some(CutOffWaiting::Question));
+                    }
+                    _ => {}
+                }
+                Ok(true)
+            })?;
+            Ok(tail)
+        })
+    }
+
     pub fn snapshot_log(&self, id: &str) -> io::Result<LogRead> {
         self.run("pin event log", |st| {
             let connection = st.connect_reader()?;

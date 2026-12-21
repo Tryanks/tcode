@@ -38,7 +38,7 @@
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code to pair with a Tcode host.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Dictate text into your Tcode draft.</string>
+    <string>Dictate text into your Tcode draft, or send what you say as a recording.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Transcribe speech into your Tcode draft without sending a message.</string>
     <key>UIApplicationSceneManifest</key>

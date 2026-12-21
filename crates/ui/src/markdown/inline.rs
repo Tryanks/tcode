@@ -46,6 +46,7 @@ pub(super) struct Inline {
     origin: Option<RunOrigin>,
     selected: Option<Range<usize>>,
     link_rows: Rc<Vec<LinkRow>>,
+    faded: Option<super::fade::Faded>,
 }
 
 struct LinkRow {
@@ -80,6 +81,7 @@ impl Inline {
             origin: None,
             selected: None,
             link_rows: Rc::default(),
+            faded: None,
         }
     }
 
@@ -231,6 +233,21 @@ impl Element for Inline {
         let hitbox = self
             .interactive_text
             .prepaint(id, inspector_id, bounds, &mut (), window, cx);
+        let (math_glyph, layout) = (self.math_glyph, self.text_layout.clone());
+        self.faded = super::fade::prepaint(
+            bounds,
+            move || match math_glyph {
+                Some((glyph, baseline)) => Rc::new(move |window: &mut Window, _: &mut App| {
+                    paint_math_glyph(bounds, glyph, baseline, window)
+                }),
+                None => Rc::new(move |window: &mut Window, cx: &mut App| {
+                    layout.paint_background(window, cx).ok();
+                    layout.paint_foreground(window, cx).ok();
+                }),
+            },
+            window,
+            cx,
+        );
         self.link_rows = Rc::new(
             self.links
                 .iter()
@@ -275,24 +292,19 @@ impl Element for Inline {
         if self.origin.is_some() && self.view.read(cx).is_selectable() {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
-        if let Some((glyph, baseline)) = self.math_glyph {
-            let style = window.text_style();
-            let font_id = window.text_system().resolve_font(&style.font());
-            let _ = window.paint_glyph(
-                bounds.origin + point(px(0.), baseline),
-                font_id,
-                glyph,
-                style.font_size.to_pixels(window.rem_size()),
-                style.color,
-            );
-        } else {
-            self.interactive_text
-                .paint(global_id, None, bounds, &mut (), hitbox, window, cx);
-        }
-
-        if let Some(selected) = &self.selected {
-            super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
-        }
+        let (math_glyph, interactive_text, selected) =
+            (self.math_glyph, &mut self.interactive_text, &self.selected);
+        super::fade::paint(self.faded.as_mut(), window, cx, |window, cx| {
+            match math_glyph {
+                Some((glyph, baseline)) => paint_math_glyph(bounds, glyph, baseline, window),
+                None => {
+                    interactive_text.paint(global_id, None, bounds, &mut (), hitbox, window, cx)
+                }
+            }
+            if let Some(selected) = selected {
+                super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
+            }
+        });
 
         let owner = window.use_keyed_state("tcode-tooltip-trigger", cx, |_, _| {
             crate::overlay::TooltipOwner::default()
@@ -368,6 +380,23 @@ impl Element for Inline {
             }
         });
     }
+}
+
+fn paint_math_glyph(
+    bounds: Bounds<Pixels>,
+    glyph: gpui::GlyphId,
+    baseline: Pixels,
+    window: &mut Window,
+) {
+    let style = window.text_style();
+    let font_id = window.text_system().resolve_font(&style.font());
+    let _ = window.paint_glyph(
+        bounds.origin + point(px(0.), baseline),
+        font_id,
+        glyph,
+        style.font_size.to_pixels(window.rem_size()),
+        style.color,
+    );
 }
 
 pub(super) fn text_runs(

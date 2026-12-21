@@ -99,10 +99,9 @@ impl AcpPanel {
         if state.shows(0) {
             layers.push((
                 0,
-                material::semantic_chip(
+                material::status_chip(
+                    material::StatusTone::Success,
                     tr!("providers.acp.installed"),
-                    cx.theme().success.opacity(0.12),
-                    cx.theme().success_foreground,
                     cx,
                 )
                 .into_any_element(),

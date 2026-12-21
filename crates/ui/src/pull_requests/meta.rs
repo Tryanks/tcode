@@ -502,7 +502,7 @@ impl PullRequestView {
                 .px_2()
                 .py_2()
                 .text_secondary(compact, cx)
-                .text_color(cx.theme().warning)
+                .text_color(cx.theme().warning_foreground)
                 .child(t!("meta.read_failed", reason = reason(error)))
                 .into_any_element(),
             (None, None) => loading_line(row_height, compact, cx).into_any_element(),

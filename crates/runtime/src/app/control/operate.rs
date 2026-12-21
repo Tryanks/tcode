@@ -1,13 +1,14 @@
 use std::pin::Pin;
 
 use super::*;
+use crate::app::active_session::Envelope;
 use crate::app::orchestrate::{resolve_child_permission, resolve_child_worktree};
 use crate::app::sessions::{directory_within, fork_refusal, read_attachments};
 use control_mcp::{
-    ActionResponse, BatchResponse, BatchResult, ControlThreadParams, ControlThreadResponse,
-    CreateProjectParams, CreateProjectResponse, GitOp, GitParams, MoveThreadParams,
-    MoveThreadResponse, Outcome, PatchSettingsParams, PullRequestOp, PullRequestParams,
-    RewindParams, RewindScope, RunChange, RunOp, RunResult, SendMessageParams, SendMode,
+    ActionResponse, BatchResult, ControlThreadParams, ControlThreadResponse, CreateProjectParams,
+    CreateProjectResponse, GitOp, GitParams, MoveThreadParams, MoveThreadResponse, Outcome,
+    PatchSettingsParams, PullRequestOp, PullRequestParams, RewindParams, RewindScope, RunChange,
+    RunOp, RunResult, SendDelivery, SendMessageParams, SendMode, SendResponse, SendResult,
     SetModelGuideParams, StartThreadParams, StartThreadResponse, TerminalOp, TerminalParams,
     Workspace,
 };
@@ -16,7 +17,9 @@ use tcode_core::mention::{AgentTarget, MentionRef};
 use tcode_core::project::ChildExpectation;
 use tcode_core::pull_request::{PullRequestKey, PullRequestSource};
 use tcode_core::settings::{provider_from_key, provider_key};
-use tcode_protocol::{Command, CommandResponse, PullRequestAction, PullRequestActionResult};
+use tcode_protocol::{
+    Command, CommandResponse, PullRequestAction, PullRequestActionResult, QueuedPending,
+};
 
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
 
@@ -612,16 +615,24 @@ impl AppState {
             return Err("this thread was archived before its subagent could start".into());
         }
         let response = start_thread_response(&meta, true);
+        let envelope = Envelope {
+            sender: Some(self.caller_ref(caller)),
+            sent_at: Some(cx.clock().unix_millis()),
+            message_id: Some(uuid::Uuid::new_v4().to_string()),
+            ..Envelope::default()
+        };
+        let mut started = self.control_action(caller, action::START_THREAD, None);
+        started.message_id = envelope.message_id.clone();
         let leads_collaboration = meta.collaboration_id.is_some();
         let id = if meta.has_lead() {
-            self.install_subagent(meta, message, attachments, cx)
+            self.install_subagent(meta, message, attachments, envelope, cx)
         } else {
-            self.install_background_thread(meta, message, attachments, cx)
+            self.install_background_thread(meta, message, attachments, envelope, cx)
         };
         if leads_collaboration {
             self.refresh_collaboration_briefs();
         }
-        self.audit(caller, &id, action::START_THREAD, None, cx);
+        self.audit_action(&id, started, cx);
         to_json(&response)
     }
 
@@ -648,11 +659,11 @@ impl AppState {
                         target,
                         params.text.clone(),
                         attachments.clone(),
-                        &params.mode,
+                        params.mode.as_ref(),
                         cx,
                     ));
                 }
-                to_json(&BatchResponse { results })
+                to_json(&SendResponse { results })
             },
         )
     }
@@ -663,44 +674,57 @@ impl AppState {
         target: &str,
         text: String,
         attachments: Vec<Attachment>,
-        mode: &SendMode,
+        mode: Option<&SendMode>,
         cx: &mut HostCx,
-    ) -> BatchResult {
+    ) -> SendResult {
+        let skipped = |reason: String| SendResult {
+            result: batch(target, Outcome::Skipped, reason),
+            delivery: None,
+            title: None,
+            machine: None,
+            message_id: None,
+            due: None,
+        };
         if let Some(reason) = self
             .batch_target(caller, target)
             .err()
             .or_else(|| self.agent_write_refusal(target))
         {
-            return batch(target, Outcome::Skipped, reason);
+            return skipped(reason);
         }
         self.ensure_resident(target, cx);
-        let command = match mode {
-            SendMode::Schedule { at } => Command::ScheduleTurn {
+        let due = match mode {
+            Some(SendMode::Schedule { at }) => Some(*at),
+            _ => None,
+        };
+        let deliver_now = !matches!(mode, Some(SendMode::Queue | SendMode::Schedule { .. }));
+        let command = match due {
+            Some(at) => Command::ScheduleTurn {
                 session_id: target.to_owned(),
                 text: text.clone(),
                 attachment_paths: Vec::new(),
-                due: tcode_protocol::TurnDue::AtUnixSecs(*at),
+                due: tcode_protocol::TurnDue::AtUnixSecs(at),
             },
-            SendMode::Queue | SendMode::Steer => Command::SendTurn {
+            None => Command::SendTurn {
                 session_id: target.to_owned(),
                 text: text.clone(),
                 attachment_paths: Vec::new(),
             },
         };
         if let Err(error) = self.validate_command_target(&command) {
-            return batch(target, Outcome::Skipped, error.message);
+            return skipped(error.message);
         }
-        if matches!(mode, SendMode::Steer)
+        if deliver_now
             && let Some(space) = &caller.space
             && let Err(error) = self.session_setup_allowed(&space.policy, target)
         {
-            return batch(target, Outcome::Skipped, refusal(error));
+            return skipped(refusal(error));
         }
         let mut side_effects = Vec::new();
         if self.find_meta(target).is_some_and(|meta| meta.is_settled()) {
             side_effects.push("unsettled: a message reopens a settled thread".to_owned());
         }
-        if !matches!(mode, SendMode::Schedule { .. })
+        if due.is_none()
             && let Some(superseded) = self.open_subagent_expectation(caller, target, cx)
         {
             side_effects.push(
@@ -712,41 +736,82 @@ impl AppState {
                 .to_owned(),
             );
         }
-        let routing = self.resident(target).map(|session| session.route(true));
-        let delivery = match mode {
-            SendMode::Steer if routing == Some(SendRouting::Steer) => "steered",
-            SendMode::Schedule { .. } => "scheduled",
-            SendMode::Steer => {
-                side_effects.push(
-                    if routing == Some(SendRouting::QueueUnsupported) {
-                        "the provider cannot steer this running turn; queued instead"
-                    } else {
-                        "no turn was running; queued instead"
-                    }
-                    .to_owned(),
-                );
-                "queued"
-            }
-            SendMode::Queue => "queued",
+        let steering = due.is_none()
+            && deliver_now
+            && self.resident(target).is_some_and(ActiveSession::steers_now);
+        let (key, reason) = match (due, steering) {
+            (Some(_), _) => (action::SEND_SCHEDULED, "scheduled"),
+            (None, true) => (action::SEND_STEERED, "steered"),
+            (None, false) => (action::SEND_QUEUED, "queued"),
         };
-        let key = match delivery {
-            "steered" => action::SEND_STEERED,
-            "scheduled" => action::SEND_SCHEDULED,
-            _ => action::SEND_QUEUED,
+        let message_id = uuid::Uuid::new_v4().to_string();
+        let envelope = Envelope {
+            sender: Some(self.caller_ref(caller)),
+            sent_at: Some(cx.clock().unix_millis()),
+            message_id: Some(message_id.clone()),
+            due: None,
+            steer_when_running: deliver_now,
         };
-        self.audit(caller, target, key, None, cx);
-        match (mode, delivery) {
-            (_, "steered") => self.steer_assembled(target, text, attachments, cx),
-            (SendMode::Schedule { at }, _) => {
-                self.schedule_agent_message(target, text, attachments, *at, cx)
+        let mut sent = self.control_action(caller, key, None);
+        sent.message_id = Some(message_id.clone());
+        sent.due = due;
+        self.audit_action(target, sent, cx);
+        let delivery = match due {
+            Some(at) => {
+                self.schedule_agent_message(target, text, attachments, at, envelope, cx);
+                SendDelivery::Scheduled
             }
-            _ => self.queue_agent_message(target, text, attachments, cx),
+            None if steering => {
+                let default_window = self.default_context_window(target);
+                if let Some(session) = self.resident_mut(target) {
+                    let mut message = session.stamped(text, attachments, default_window, cx);
+                    message.envelope = envelope;
+                    self.steer_now_or_send(target, message, cx);
+                }
+                SendDelivery::Steering
+            }
+            None => {
+                self.queue_agent_message(target, text, attachments, envelope, cx);
+                self.resident(target)
+                    .and_then(|session| {
+                        let queued = session.queue.iter().find(|queued| {
+                            queued.envelope.message_id.as_deref() == Some(message_id.as_str())
+                        })?;
+                        Some(match session.pending_of(queued) {
+                            Some(QueuedPending::Joining) => SendDelivery::Joining,
+                            Some(QueuedPending::Unsupported) => SendDelivery::QueuedUnsupported,
+                            Some(QueuedPending::AfterTurn) => SendDelivery::Queued,
+                            None if session.delivery_in_flight == Some(queued.id)
+                                || !(session.queue_held || self.queued_held(session, queued)) =>
+                            {
+                                SendDelivery::Starting
+                            }
+                            None => SendDelivery::Queued,
+                        })
+                    })
+                    .unwrap_or(SendDelivery::Queued)
+            }
+        };
+        let reason = match delivery {
+            SendDelivery::Starting => "started",
+            _ => reason,
+        };
+        if delivery == SendDelivery::QueuedUnsupported {
+            side_effects
+                .push("the provider cannot steer this running turn; queued instead".to_owned());
         }
-        BatchResult {
-            target: target.to_owned(),
-            outcome: Outcome::Applied,
-            reason: Some(delivery.to_owned()),
-            side_effects: (!side_effects.is_empty()).then_some(side_effects),
+        SendResult {
+            result: BatchResult {
+                target: target.to_owned(),
+                outcome: Outcome::Applied,
+                reason: Some(reason.to_owned()),
+                side_effects: (!side_effects.is_empty()).then_some(side_effects),
+            },
+            delivery: Some(delivery),
+            title: self.find_meta(target).map(|meta| meta.title),
+            machine: None,
+            message_id: Some(message_id),
+            due,
         }
     }
 
@@ -775,16 +840,21 @@ impl AppState {
         target: &str,
         text: String,
         attachments: Vec<Attachment>,
+        envelope: Envelope,
         cx: &mut HostCx,
     ) {
         self.reactivate_session(target, cx);
         let default_window = self.default_context_window(target);
         let space = cx.space.clone();
-        self.queue_automatic_turn(
+        self.queue_turn(
             target,
             |session| {
+                if session.meta.cut_off.is_some() {
+                    session.queue_held = false;
+                }
                 session.push_queued(text, attachments);
                 session.stamp_origin(default_window, MessageOrigin::Agent, space);
+                session.seal_last(envelope);
             },
             cx,
         );
@@ -796,6 +866,7 @@ impl AppState {
         text: String,
         attachments: Vec<Attachment>,
         at: u64,
+        envelope: Envelope,
         cx: &mut HostCx,
     ) {
         let default_window = self.default_context_window(target);
@@ -804,6 +875,10 @@ impl AppState {
         };
         session.push_scheduled(text, attachments, UNIX_EPOCH + Duration::from_secs(at));
         session.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
+        session.seal_last(Envelope {
+            steer_when_running: false,
+            ..envelope
+        });
         let idle = matches!(session.runtime, Runtime::Idle);
         self.reactivate_session(target, cx);
         if idle {

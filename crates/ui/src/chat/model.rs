@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use agent::{FileChange, ItemContent, ItemStatus, TurnStatus};
+use tcode_core::control::action::is_receipt;
 use tcode_core::notice::{HostNotice, host_notice};
 use tcode_core::session::{EntryContent, SteeringStatus, TimelineEntry, TurnMeta, TurnTiming};
 
@@ -44,6 +45,7 @@ pub(crate) enum Segment<'a> {
     Visualize(&'a TimelineEntry),
     PullRequest(&'a TimelineEntry),
     ThreadCard(&'a TimelineEntry),
+    Outbound(Vec<&'a TimelineEntry>),
     Error(&'a TimelineEntry),
     RequestRetry(&'a TimelineEntry),
     Warnings(Vec<&'a TimelineEntry>),
@@ -193,6 +195,19 @@ pub(crate) fn segment_entries<'a>(
             {
                 single(&mut segments, &mut ranges, Segment::ThreadCard(entry));
             }
+            EntryContent::Item(ItemContent::ToolCall { .. })
+                if super::tools::threads::outbound(entry).is_some() =>
+            {
+                if continues_outbound_run(&segments, &ranges, entries, index) {
+                    let Some(Segment::Outbound(run)) = segments.last_mut() else {
+                        unreachable!("an outbound run continues the last segment");
+                    };
+                    run.push(entry);
+                    ranges.last_mut().expect("an outbound run has a range").end = index + 1;
+                } else {
+                    single(&mut segments, &mut ranges, Segment::Outbound(vec![entry]));
+                }
+            }
             EntryContent::Item(item)
                 if matches!(item, ItemContent::ImageRead { .. })
                     || matches!(item, ItemContent::ToolCall { image_reads, status: ItemStatus::Completed, .. } if !image_reads.is_empty())
@@ -299,7 +314,8 @@ pub(crate) fn segment_entries<'a>(
                 if action.action == tcode_core::control::action::START_THREAD
                     && action.detail.is_some() => {}
             EntryContent::ControlAction(action)
-                if crate::control::changes_only_the_thread(&action.action) => {}
+                if crate::control::changes_only_the_thread(&action.action)
+                    || is_receipt(&action.action) => {}
             EntryContent::ControlAction(action)
                 if continues_control_run(&segments, &ranges, entries, index, action) =>
             {
@@ -366,6 +382,21 @@ pub(crate) fn segment_entries<'a>(
         ranges,
         pending_steers,
     }
+}
+
+fn continues_outbound_run(
+    segments: &[Segment<'_>],
+    ranges: &[Range<usize>],
+    entries: &[Arc<TimelineEntry>],
+    index: usize,
+) -> bool {
+    let (Some(Segment::Outbound(_)), Some(range)) = (segments.last(), ranges.last()) else {
+        return false;
+    };
+    entries[range.end..index].iter().all(|between| {
+        matches!(&between.content, EntryContent::ControlAction(skipped)
+            if is_receipt(&skipped.action) || crate::control::changes_only_the_thread(&skipped.action))
+    })
 }
 
 fn continues_control_run(
@@ -971,13 +1002,83 @@ pub(crate) fn user_notice(content: &EntryContent) -> Option<HostNotice> {
 }
 
 pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
-    match notice {
+    let mut keys: Vec<String> = match notice {
         HostNotice::Orchestrate(callbacks) => (0..callbacks.len())
             .map(|index| format!("orchestrate-callback-{entry_id}-{index}"))
             .collect(),
         HostNotice::PullRequest { .. } => vec![format!("pull-request-update-{entry_id}")],
         HostNotice::ConditionWatch(_) => vec![format!("condition-watch-update-{entry_id}")],
-        HostNotice::ReportReminder | HostNotice::Control(_) => Vec::new(),
+        HostNotice::Control(messages) => (0..messages.len())
+            .map(|index| format!("control-wake-{entry_id}-{index}"))
+            .collect(),
+        HostNotice::ReportReminder => vec![format!("report-reminder-{entry_id}")],
+    };
+    keys.extend(keys.last().map(|last| received_key(last)));
+    keys
+}
+
+pub(crate) fn received_key(key: &str) -> String {
+    format!("received-{key}")
+}
+
+pub(crate) struct ControlWake<'a> {
+    pub(crate) thread_id: &'a str,
+    pub(crate) machine: Option<&'a str>,
+    pub(crate) title: String,
+    pub(crate) event: Option<tcode_core::control::WatchEvent>,
+    pub(crate) event_name: &'a str,
+    pub(crate) detail: Option<&'a str>,
+}
+
+pub(crate) fn control_wake(message: &str) -> Option<ControlWake<'_>> {
+    let thread = tcode_core::notice::control_thread(message)?;
+    let header =
+        tcode_core::notice::control_header(thread.thread_id, thread.machine, &thread.title);
+    let rest = message.strip_prefix(header.as_str())?.trim_start();
+    let (event_name, detail) = match rest.split_once(':') {
+        Some((name, detail)) if !name.contains(char::is_whitespace) => (
+            name,
+            Some(detail.trim()).filter(|detail| !detail.is_empty()),
+        ),
+        _ => (rest.trim(), None),
+    };
+    let event = serde_json::from_value(serde_json::Value::String(event_name.to_owned())).ok();
+    Some(ControlWake {
+        thread_id: thread.thread_id,
+        machine: thread.machine,
+        title: thread.title,
+        event,
+        event_name,
+        detail,
+    })
+}
+
+impl ControlWake<'_> {
+    pub(crate) fn sentence(&self, actor: &str) -> String {
+        use tcode_core::control::WatchEvent;
+        match self.event {
+            Some(WatchEvent::TurnCompleted) => tr_s!("chat.woke.turn_completed", actor = actor),
+            Some(WatchEvent::Idle) => tr_s!("chat.woke.idle", actor = actor),
+            Some(WatchEvent::NeedsInput) => tr_s!("chat.woke.needs_input", actor = actor),
+            Some(WatchEvent::NeedsApproval) => tr_s!("chat.woke.needs_approval", actor = actor),
+            Some(WatchEvent::Settled) => tr_s!("chat.woke.settled", actor = actor),
+            Some(WatchEvent::PrChanged) => tr_s!("chat.woke.pr_changed", actor = actor),
+            None => format!("{actor} {}", self.event_name),
+        }
+    }
+
+    pub(crate) fn label(&self) -> String {
+        self.sentence(&one_line(&self.title))
+    }
+
+    pub(crate) fn request_detail(&self) -> Option<String> {
+        let detail = self.detail?;
+        let detail = match detail.rfind(" (request_id: ") {
+            Some(at) => &detail[..at],
+            None => detail,
+        };
+        let detail = serde_json::from_str::<String>(detail).unwrap_or_else(|_| detail.to_owned());
+        Some(detail).filter(|detail| !detail.trim().is_empty())
     }
 }
 
@@ -1149,6 +1250,9 @@ pub(in crate::chat) mod tests {
                     actor_machine: None,
                     action: action.into(),
                     detail: detail.map(str::to_owned),
+                    message_id: None,
+                    due: None,
+                    delivery: None,
                 }),
             )
         };
@@ -1200,6 +1304,83 @@ pub(in crate::chat) mod tests {
                 && entry_ids(actions) == ["in-child", "interrupted"]
         ));
         assert_eq!(segmented.ranges, vec![0..1, 1..2, 2..3, 3..4, 4..7, 7..10]);
+    }
+
+    #[test]
+    fn thread_writes_stand_as_outbound_rows_and_receipts_are_not_drawn() {
+        let control = |id: &str, tool: &str, input: serde_json::Value| {
+            tool_call(
+                id,
+                &format!("mcp__tcode_control__{tool}"),
+                input,
+                ItemStatus::Completed,
+                Some(r#"{"results":[]}"#),
+                vec![],
+            )
+        };
+        let receipt = |id: &str, action: &str| {
+            entry(
+                id,
+                EntryContent::ControlAction(agent::ControlAction {
+                    actor_thread_id: "peer".into(),
+                    actor_title: "Peer".into(),
+                    actor_machine: None,
+                    action: action.into(),
+                    detail: None,
+                    message_id: Some("m1".into()),
+                    due: None,
+                    delivery: None,
+                }),
+            )
+        };
+        let entries = [
+            control(
+                "send",
+                "send_message",
+                serde_json::json!({"thread_ids": ["peer"], "text": "hi"}),
+            ),
+            receipt("delivered", tcode_core::control::action::MESSAGE_DELIVERED),
+            control(
+                "watch",
+                "notify_when",
+                serde_json::json!({"thread_ids": ["peer"], "events": ["turn_completed"]}),
+            ),
+            control(
+                "stop",
+                "control_thread",
+                serde_json::json!({"changes": [{"thread_id": "peer", "op": "interrupt"}]}),
+            ),
+            control(
+                "squash",
+                "control_thread",
+                serde_json::json!({"changes": [{"thread_id": "peer", "op": "compact"}]}),
+            ),
+            receipt("dropped", tcode_core::control::action::MESSAGE_DROPPED),
+            control(
+                "again",
+                "send_message",
+                serde_json::json!({"thread_ids": ["peer"], "text": "again"}),
+            ),
+        ];
+        let segmented = segment_entries(&entries, false);
+        assert!(
+            matches!(
+                segmented.flow.as_slice(),
+                [
+                    Segment::Outbound(promoted),
+                    Segment::ActivityRun(folded),
+                    Segment::Outbound(last),
+                ] if entry_ids(promoted) == ["send", "watch", "stop"]
+                    && entry_ids(folded) == ["squash"]
+                    && entry_ids(last) == ["again"]
+            ),
+            "{:?}",
+            segmented
+                .flow
+                .iter()
+                .map(std::mem::discriminant)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

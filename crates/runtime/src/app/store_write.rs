@@ -11,10 +11,7 @@ const DELTA_WINDOW: Duration = Duration::from_millis(200);
 pub(super) enum StoreWrite {
     AppendEvent {
         id: String,
-        ts: u64,
-        author: Option<Author>,
-        origin: Option<MessageOrigin>,
-        event: Box<AgentEvent>,
+        record: Box<StoredEvent>,
         streams: Option<Option<SupersededStream<u64>>>,
         metas: Vec<SessionMeta>,
     },
@@ -23,6 +20,10 @@ pub(super) enum StoreWrite {
         initial: bool,
     },
     UpsertProject(Project),
+    ReplaceQueue {
+        id: String,
+        messages: Vec<tcode_core::session::StoredQueuedMessage>,
+    },
     RemoveSessions {
         ids: Vec<String>,
         kept_worktrees: Vec<PathBuf>,
@@ -89,21 +90,13 @@ impl StoreWrite {
         Some(Ok(match self {
             StoreWrite::AppendEvent {
                 id,
-                ts,
-                author,
-                origin,
-                event,
+                record,
                 streams,
                 metas,
             } => {
-                match Mutation::append_authored_event(
-                    id,
-                    *ts,
-                    event,
-                    author.as_ref(),
-                    *origin,
-                    |bytes| history::append_projection(bytes, *ts, event, author.as_ref(), *origin),
-                ) {
+                match Mutation::append_record(id, record, |bytes| {
+                    history::append_projection(bytes, record)
+                }) {
                     Ok(mutation) => std::iter::once(match streams {
                         Some(superseded) => mutation.superseding(superseded.clone()),
                         None => mutation,
@@ -115,6 +108,9 @@ impl StoreWrite {
             }
             StoreWrite::UpsertMeta { meta, .. } => vec![Mutation::upsert_meta((**meta).clone())],
             StoreWrite::UpsertProject(project) => vec![Mutation::upsert_project(project.clone())],
+            StoreWrite::ReplaceQueue { id, messages } => {
+                vec![Mutation::replace_queue(id, messages.clone())]
+            }
             StoreWrite::RemoveSessions {
                 ids,
                 kept_worktrees,
@@ -144,14 +140,14 @@ impl StoreWrite {
     fn is_streamed_delta(&self) -> bool {
         matches!(
             self,
-            StoreWrite::AppendEvent { event, .. } if matches!(**event, AgentEvent::Delta { .. })
+            StoreWrite::AppendEvent { record, .. } if matches!(record.event, AgentEvent::Delta { .. })
         )
     }
 
     fn member(self) -> Member {
         let (failure, completion): (fn(String) -> RuntimeError, _) = match self {
             StoreWrite::AppendEvent { .. } => (|error| RuntimeError::PersistEvent { error }, None),
-            StoreWrite::UpsertMeta { initial: true, .. } => {
+            StoreWrite::UpsertMeta { initial: true, .. } | StoreWrite::ReplaceQueue { .. } => {
                 (|error| RuntimeError::PersistSession { error }, None)
             }
             StoreWrite::UpsertMeta { initial: false, .. } => {
@@ -471,6 +467,7 @@ impl StoreWriter {
             StoreWrite::AppendEvent { .. }
             | StoreWrite::UpsertMeta { .. }
             | StoreWrite::UpsertProject(_)
+            | StoreWrite::ReplaceQueue { .. }
             | StoreWrite::RemoveSessions { .. }
             | StoreWrite::RemoveProject(_)
             | StoreWrite::Fork { .. } => unreachable!("database writes are batched"),

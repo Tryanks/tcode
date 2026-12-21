@@ -79,6 +79,8 @@ pub(super) fn wire_record(record: &StoredEvent) -> Cow<'_, StoredEvent> {
     Cow::Owned(StoredEvent {
         origin: record.origin,
         author: record.author.clone(),
+        sender: record.sender.clone(),
+        delivery: record.delivery.clone(),
         ts: record.ts,
         event,
         elided,
@@ -195,24 +197,11 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
     Some((event, elided))
 }
 
-pub(super) fn append_projection(
-    bytes: usize,
-    ts: u64,
-    event: &AgentEvent,
-    author: Option<&Author>,
-    origin: Option<MessageOrigin>,
-) -> Option<(String, Vec<u8>)> {
-    if bytes < HISTORY_PREVIEW_CACHE_BYTES || !oversized_output(event) {
+pub(super) fn append_projection(bytes: usize, record: &StoredEvent) -> Option<(String, Vec<u8>)> {
+    if bytes < HISTORY_PREVIEW_CACHE_BYTES || !oversized_output(&record.event) {
         return None;
     }
-    let record = StoredEvent {
-        origin,
-        author: author.cloned(),
-        ts: Some(ts),
-        event: event.clone(),
-        elided: None,
-    };
-    let Cow::Owned(preview) = wire_record(&record) else {
+    let Cow::Owned(preview) = wire_record(record) else {
         return None;
     };
     match serde_json::to_vec(&preview) {

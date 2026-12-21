@@ -456,6 +456,7 @@ mod tests {
                     model: None,
                     resume: None,
                     fork: None,
+                    continue_cut_off: false,
                     binary_path: Some(launcher.clone()),
                     option_selections: Vec::new(),
                     mcp_servers: Vec::new(),

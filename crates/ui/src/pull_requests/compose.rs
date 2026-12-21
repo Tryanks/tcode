@@ -883,7 +883,7 @@ pub(super) struct EditorSpec {
 fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElement {
     let line = div()
         .text_secondary(compact, cx)
-        .text_color(cx.theme().warning);
+        .text_color(cx.theme().warning_foreground);
     crate::motion::Sampled::new(move |window, cx| {
         match crate::motion::shown(SharedString::from(id), text, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),

@@ -9,13 +9,16 @@ use agent::{
 use serde::{Deserialize, Serialize};
 
 use crate::git::merge_file_changes_by_path;
+use crate::project::{CutOff, CutOffCause};
 use crate::relay::{one_line, truncate_chars};
 
 mod boundaries;
+mod queue;
 mod streams;
 mod superseded;
 
 pub use boundaries::{RewindCut, TurnBoundaries, TurnBoundaryChange, TurnStarts};
+pub use queue::{QueuedMessageKind, StoredQueuedMessage};
 pub use streams::{ItemStreams, SupersededStream};
 pub use superseded::{TurnSnapshots, drop_turn_diffs};
 
@@ -42,6 +45,22 @@ fn synthetic_entry_id(
 }
 
 pub const RESUME_PROMPT: &str = "Continue from where you left off.";
+
+pub fn cut_off_prompt(cut_off: &CutOff) -> String {
+    let opening = match cut_off.cause {
+        CutOffCause::Quit | CutOffCause::Restart => "Tcode was closed while you were working",
+        CutOffCause::Unclean => "Tcode stopped unexpectedly while you were working",
+    };
+    let rest = if cut_off.background_only {
+        "which stopped the work you had running in the background. Your last turn had already \
+         finished. Check what that work completed, and run again only what you still need."
+    } else {
+        "which stopped your last turn before it finished. Continue the task from where you left \
+         off. Any command or tool call that was running may have partly run or not run at all: \
+         check the current state before repeating it."
+    };
+    format!("{opening}, {rest}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewComment {
@@ -151,9 +170,13 @@ pub fn append_review_comments_to_prompt(prompt: &str, comments: &[ReviewComment]
 
 crate::serde_types! {
     pub struct Author @eq { device_id: String, name: String }
-    pub struct StoredEvent { ? origin: Option<MessageOrigin>, ? author: Option<Author>, ts: Option<u64>, event: AgentEvent, ? elided: Option<u64> }
+    pub struct StoredEvent { ? origin: Option<MessageOrigin>, ? author: Option<Author>, ? sender: Option<ThreadRef>, ? delivery: Option<MessageDelivery>, ts: Option<u64>, event: AgentEvent, ? elided: Option<u64> }
     pub enum MessageOrigin @copy @eq @snake { Human, Agent, Server }
+    pub struct ThreadRef @eq { thread_id: String, title: String, ? machine: Option<String> }
+    pub struct MessageDelivery @eq { how: DeliveryHow, ? sent_at: Option<u64>, ? due: Option<u64>, ? message_id: Option<String> }
 }
+
+pub use agent::DeliveryHow;
 
 impl MessageOrigin {
     pub fn legacy(has_parent: bool) -> Self {
@@ -170,6 +193,8 @@ impl StoredEvent {
         StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts,
             event: AgentEvent::UnreadableRecord {
                 line: line.to_owned(),
@@ -194,6 +219,8 @@ impl StoredEvent {
         StoredEvent {
             origin: self.origin,
             author: self.author.clone(),
+            sender: self.sender.clone(),
+            delivery: self.delivery.clone(),
             ts: self.ts,
             event: AgentEvent::RecordWithheld { bytes, row },
             elided: None,
@@ -206,6 +233,8 @@ impl From<AgentEvent> for StoredEvent {
         StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts: None,
             event,
             elided: None,
@@ -1126,6 +1155,7 @@ impl Timeline {
                 self.last_turn_status = None;
             }
             AgentEvent::TurnAccepted { .. }
+            | AgentEvent::ContinuationDeclined
             | AgentEvent::WorktreeRequested { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }

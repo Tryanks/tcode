@@ -715,6 +715,7 @@ impl<'a> ActivityProjection<'a> {
             latest_activity: resident
                 .filter(|_| working)
                 .and_then(|session| session.timeline.latest_activity()),
+            held_messages: self.state.held_messages(&meta.id, resident),
         }
     }
 }
@@ -1309,7 +1310,7 @@ impl AppState {
         })
     }
 
-    fn open_requests<'a>(
+    pub(super) fn open_requests<'a>(
         &'a self,
         session_id: &str,
         session: &'a ActiveSession,
@@ -1466,6 +1467,10 @@ impl AppState {
                             .map(|duration| duration.as_secs())
                     }),
                     space_held: self.queued_held(session, message),
+                    origin: Some(message.origin),
+                    sender: message.envelope.sender.clone(),
+                    message_id: message.envelope.message_id.clone(),
+                    pending: session.pending_of(message),
                 })
                 .collect(),
             review_comment_drafts: self

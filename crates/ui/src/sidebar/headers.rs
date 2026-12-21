@@ -569,7 +569,7 @@ impl SessionsSidebar {
                     menu.menu_element(ProjectDelete(id.clone()), move |_window, cx| {
                         div()
                             .flex_1()
-                            .text_color(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
                             .child(fade_text(delete_label.clone()))
                     })
                 })
@@ -920,6 +920,7 @@ impl SessionsSidebar {
             settle_blocked: own_flags.settle_blocked,
             background: own_flags.background,
             failed: own_flags.failed && own_flags.wakes.scheduled_at.is_none(),
+            cut_off: own_flags.cut_off,
             wakes: own_flags.wakes,
             waiting_agent: own_flags.waiting_agent,
             native_asking: own_flags.native_asking,

@@ -137,23 +137,23 @@ struct InlineDiff {
 
 struct InlineDiffTheme {
     highlight: Arc<HighlightTheme>,
-    added: Hsla,
-    removed: Hsla,
+    added_word_bg: Hsla,
+    removed_word_bg: Hsla,
 }
 
 impl InlineDiffTheme {
     fn from_theme(cx: &App) -> Self {
         Self {
             highlight: cx.theme().highlight_theme.clone(),
-            added: cx.theme().success,
-            removed: cx.theme().danger,
+            added_word_bg: cx.theme().success_border,
+            removed_word_bg: cx.theme().danger_border,
         }
     }
 
     fn matches(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.highlight, &other.highlight)
-            && self.added == other.added
-            && self.removed == other.removed
+            && self.added_word_bg == other.added_word_bg
+            && self.removed_word_bg == other.removed_word_bg
     }
 }
 
@@ -198,8 +198,8 @@ impl InlineDiffCache {
                 crate::highlight::language_name_for_path(&row.path),
                 &theme.highlight,
                 &DiffColors {
-                    added_word_bg: theme.added.opacity(0.30),
-                    removed_word_bg: theme.removed.opacity(0.28),
+                    added_word_bg: theme.added_word_bg,
+                    removed_word_bg: theme.removed_word_bg,
                 },
                 &HighlightStyle::default(),
             );
@@ -285,14 +285,8 @@ fn render_inline_diff_row(
     cx: &App,
 ) -> impl gpui::IntoElement + use<> {
     let (background, accent) = match row.kind {
-        RowKind::Added => (
-            Some(cx.theme().success.opacity(0.13)),
-            Some(cx.theme().success),
-        ),
-        RowKind::Removed => (
-            Some(cx.theme().danger.opacity(0.12)),
-            Some(cx.theme().danger),
-        ),
+        RowKind::Added => (Some(cx.theme().success_subtle), Some(cx.theme().success)),
+        RowKind::Removed => (Some(cx.theme().danger_subtle), Some(cx.theme().danger)),
         RowKind::Context => (None, None),
     };
     let gutter = |line: Option<u32>| {

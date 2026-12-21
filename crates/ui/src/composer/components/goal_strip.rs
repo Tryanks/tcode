@@ -19,9 +19,9 @@ fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
     match status {
         GoalStatus::Active => (IconName::CircleDot, theme.primary),
         GoalStatus::Paused => (IconName::Pause, theme.muted_foreground),
-        GoalStatus::Complete => (IconName::CircleCheck, theme.success),
+        GoalStatus::Complete => (IconName::CircleCheck, theme.success_foreground),
         GoalStatus::Blocked | GoalStatus::UsageLimited | GoalStatus::BudgetLimited => {
-            (IconName::TriangleAlert, theme.warning)
+            (IconName::TriangleAlert, theme.warning_foreground)
         }
     }
 }

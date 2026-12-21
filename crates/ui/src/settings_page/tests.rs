@@ -483,6 +483,9 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
                 actor_machine: None,
                 action: "send_message".into(),
                 detail: None,
+                message_id: None,
+                due: None,
+                delivery: None,
             },
         };
         host.reply_query(

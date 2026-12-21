@@ -17,6 +17,7 @@ pub(in crate::chat) enum WithheldLoad {
 pub(in crate::chat) struct RenderedRow {
     pub(in crate::chat) content: AnyElement,
     pub(in crate::chat) trailer: Option<gpui::Div>,
+    pub(in crate::chat) hollow: bool,
 }
 
 pub(in crate::chat) struct ActivityRow {
@@ -52,6 +53,7 @@ impl TimelineView {
         let segmented = segment_entries(own, turn.running);
         let segments = &segmented.flow;
         let mut ending = None;
+        let mut hollow = false;
 
         for segment in segments.iter() {
             match segment {
@@ -105,9 +107,10 @@ impl TimelineView {
                         &entry.id, request, answer, cx,
                     ));
                 }
-                Segment::ControlAction(run) => {
-                    column = column.child(self.compose_control_actions(run, cx));
-                }
+                Segment::ControlAction(run) => match self.compose_control_actions(index, run, cx) {
+                    Some(line) => column = column.child(line),
+                    None => hollow = segments.len() == 1,
+                },
                 Segment::Rewind(entry) => {
                     column = column.child(self.compose_rewound(index, entry, cx));
                 }
@@ -250,7 +253,10 @@ impl TimelineView {
                     column = column.child(self.compose_pull_request_record(entry, cx));
                 }
                 Segment::ThreadCard(entry) => {
-                    column = column.child(self.compose_thread_card(entry, window, cx));
+                    column = column.child(self.compose_thread_card(index, entry, window, cx));
+                }
+                Segment::Outbound(run) => {
+                    column = column.child(self.compose_outbound(index, run, window, cx));
                 }
                 Segment::Withheld(entry) => {
                     let EntryContent::Withheld { bytes, row } = entry.content else {
@@ -276,7 +282,7 @@ impl TimelineView {
                     column = column.child(self.compose_said(index, said, cx));
                 }
                 Segment::Warnings(warnings) => {
-                    let tint = cx.theme().warning;
+                    let tint = cx.theme().warning_foreground;
                     let lines: Vec<AnyElement> = warnings
                         .iter()
                         .filter_map(|entry| match &entry.content {
@@ -453,6 +459,7 @@ impl TimelineView {
             return RenderedRow {
                 content,
                 trailer: None,
+                hollow,
             };
         }
         let mut column = v_flex().w_full().gap(px(SEGMENT_GAP));
@@ -462,7 +469,7 @@ impl TimelineView {
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), index);
         let motion = self.motion.scope(format!("turn-{number}"));
-        let gap_above = (!segments.is_empty()).then(|| px(SEGMENT_GAP) * trailer_gap);
+        let gap_above = (!segments.is_empty() && !hollow).then(|| px(SEGMENT_GAP) * trailer_gap);
 
         let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
             self.session_id.as_deref(),
@@ -728,6 +735,7 @@ impl TimelineView {
                     column
                 )
             }),
+            hollow: hollow && !trailing,
         }
     }
 
@@ -968,7 +976,7 @@ impl TimelineView {
         self.open_diff(turn, Some(path), cx);
     }
 
-    fn compose_user(
+    pub(super) fn compose_user(
         &self,
         args: components::bubble::UserMessageArgs<'_>,
         window: &mut Window,
@@ -1026,30 +1034,10 @@ impl TimelineView {
         let copied = self.copied.is(&copy_key);
         let mark = copy_key;
         let copy_text: Arc<str> = Arc::from(visible);
+        let expanded_key = format!("user-expanded-{entry_id}");
+        let expanded = self.expanded.contains(&expanded_key);
         let image_host = self.workspace_store.read(cx).image_host();
-        let images = attachments
-            .iter()
-            .filter(|path| components::bubble::is_image_path(path))
-            .map(|path| {
-                let path = PathBuf::from(path);
-                let title = path
-                    .file_name()
-                    .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
-                    .into_owned();
-                Box::new(cx.listener(move |_, _, window, cx| {
-                    crate::image_viewer::open(
-                        crate::image_viewer::ViewerSource::original(
-                            image_host,
-                            tcode_protocol::OriginalTarget::File { path: path.clone() },
-                            crate::store::image_preview(image_host, path.clone(), 120., true),
-                        ),
-                        title.clone(),
-                        window,
-                        cx,
-                    );
-                })) as components::bubble::ClickHandler
-            })
-            .collect();
+        let images = self.image_openers(attachments, cx);
         let steer = steering.map(|steering| {
             let key = ss!("steer-{entry_id}");
             let site = SharedString::new_static(match steering {
@@ -1076,6 +1064,7 @@ impl TimelineView {
                 compact: self.window_state.read(cx).compact,
                 pinned,
                 copied,
+                expanded,
                 markdown,
                 rewind,
                 rewind_failure,
@@ -1089,6 +1078,16 @@ impl TimelineView {
                     this.mark_copied(mark.clone(), cx);
                 })),
                 images,
+                toggle_expanded: Rc::new(cx.listener({
+                    let entry_id = entry_id.to_owned();
+                    move |this, _, _, cx| {
+                        if !this.expanded.remove(&expanded_key) {
+                            this.expanded.insert(expanded_key.clone());
+                        }
+                        this.remeasure_activity(turn, &entry_id, cx);
+                        cx.notify();
+                    }
+                })),
             },
             window,
             cx,
@@ -1098,11 +1097,15 @@ impl TimelineView {
             None => bubble,
         };
 
-        if let Some(author) = self.workspace_store.read(cx).message_byline_for(
-            self.session_id.as_deref(),
-            entry_id,
-            cx,
-        ) {
+        let byline = self
+            .workspace_store
+            .read(cx)
+            .message_source_for(self.session_id.as_deref(), entry_id, cx)
+            .and_then(|source| match source {
+                crate::store::MessageSource::User(byline) => byline,
+                _ => None,
+            });
+        if let Some(author) = byline {
             kids!(
                 v_flex().w_full().items_end().gap(px(2.)),
                 div()
@@ -1264,171 +1267,7 @@ impl TimelineView {
             .cloned()
     }
 
-    fn compose_user_entry(
-        &self,
-        (turn, entry, cwd, pinned): (usize, &TimelineEntry, &Path, bool),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (text, steering, attachments) = user_content(&entry.content).expect("a user entry");
-        let Some(notice) = user_notice(&entry.content) else {
-            return self.compose_user(
-                (turn, &entry.id, text, cwd, attachments, steering, pinned),
-                window,
-                cx,
-            );
-        };
-        let pending = steering == Some(SteeringStatus::Pending);
-        let mut column = v_flex().w_full().gap_2();
-        let mut keys = notice_keys(&notice, &entry.id).into_iter();
-        let mut key = || keys.next().expect("a key per notice row");
-        match &notice {
-            HostNotice::Orchestrate(callbacks) => {
-                for callback in callbacks {
-                    column = column.child(self.compose_callback_card(
-                        turn,
-                        key(),
-                        pending,
-                        callback,
-                        window,
-                        cx,
-                    ));
-                }
-            }
-            HostNotice::PullRequest { number, notice } => {
-                column = column.child(self.compose_pull_request_update(
-                    (turn, key(), pending),
-                    (*number, notice),
-                    text,
-                    cx,
-                ));
-            }
-            HostNotice::ConditionWatch(notice) => {
-                column = column.child(self.compose_condition_watch_update(
-                    (turn, key(), pending),
-                    notice,
-                    text,
-                    cx,
-                ));
-            }
-            HostNotice::ReportReminder | HostNotice::Control(_) => {
-                column = column.child(self.compose_host_message(
-                    (entry, text, cwd, steering),
-                    &notice,
-                    window,
-                    cx,
-                ));
-            }
-        }
-        column.into_any_element()
-    }
-
-    fn compose_callback_card(
-        &self,
-        turn: usize,
-        key: String,
-        steering: bool,
-        callback: &OrchestrateCallback,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let request = self.callback_request(turn, &key, callback, window, cx);
-        let expanded = self.expanded.contains(&key);
-        let child_id = callback.child_id.clone();
-        let machine = callback
-            .machine
-            .as_deref()
-            .map(|machine| crate::machines::machine(machine, cx));
-        let child_store = match &machine {
-            Some(machine) => machine.store.clone(),
-            None => Some(self.workspace_store.clone()),
-        };
-        let (glyph, detail) = {
-            let store = child_store.as_ref().map(|store| store.read(cx));
-            let meta = store.and_then(|store| {
-                store.thread_meta(&child_id).or_else(|| {
-                    store
-                        .archived_sessions()
-                        .iter()
-                        .find(|meta| meta.id == child_id)
-                })
-            });
-            let glyph = store.zip(meta).map(|(store, meta)| {
-                crate::provider_card::profile_glyph(
-                    store,
-                    meta.provider,
-                    meta.profile_id.as_deref(),
-                )
-            });
-            let detail = store.zip(meta).map(|(store, meta)| {
-                std::iter::once(meta.provider.display_name().to_owned())
-                    .chain(meta.model.as_deref().map(|model| {
-                        store
-                            .thread_model_name(&child_id, model)
-                            .unwrap_or_else(|| model.to_owned())
-                    }))
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            });
-            let detail = match (&machine, detail) {
-                (Some(machine), Some(detail)) => Some(format!("{} · {detail}", machine.name)),
-                (Some(machine), None) => Some(machine.name.clone()),
-                (None, detail) => detail,
-            };
-            (glyph, detail)
-        };
-        let exists = glyph.is_some();
-        let store = self.workspace_store.clone();
-        let host = self.agent_host(cx);
-        let origin = ss!("callback-{key}");
-        let beside = machine.is_none();
-        let on_open = exists.then(|| {
-            let origin = origin.clone();
-            let machine = machine.as_ref().map(|machine| machine.id.clone());
-            Box::new(
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| match &machine {
-                    Some(machine) => {
-                        crate::machines::open_thread(machine, &child_id, None, cx);
-                    }
-                    None => crate::agents_panel::open_agent(
-                        &store,
-                        child_id.clone(),
-                        host.clone(),
-                        Some(origin.clone()),
-                        window,
-                        cx,
-                    ),
-                },
-            ) as components::changed_files::ClickHandler
-        });
-        let toggle_key = key.clone();
-        let card = components::callback_card::callback_card(
-            &key,
-            callback,
-            components::callback_card::CallbackChild {
-                glyph,
-                detail,
-                on_open,
-            },
-            request,
-            steering,
-            expanded,
-            cx.listener(move |this, _, _, cx| {
-                this.toggle_expanded(turn, &toggle_key, cx);
-            }),
-            self.hover.clone(),
-            &self.motion,
-        );
-        if exists && beside {
-            self.side_origins
-                .mark(origin, px(crate::material::event_card::RADIUS), card)
-                .into_any_element()
-        } else {
-            card
-        }
-    }
-
-    fn callback_request(
+    pub(super) fn callback_request(
         &self,
         turn: usize,
         key: &str,

@@ -265,6 +265,7 @@ impl AppState {
                     UninstallProviderPlugin SetProviderPluginEnabled UpdateProviderPlugin
                     AddProviderMarketplace RemoveProviderMarketplace ResolvePluginChallenge
                     CancelPluginOperation StopPluginListing DictationAudio FinishDictation
+                    SuspendThreads
                 ];
                 session [
                     Interrupt StopBackgroundTask MoveToBackground ForceTerminate RenameSession
@@ -379,6 +380,11 @@ impl AppState {
                     Ok(())
                 }
                 Command::ForkThread { id, .. } => session(id),
+                Command::RestoreCutOff { session_ids } => session_ids.iter().try_for_each(|id| {
+                    session(id)?;
+                    setup(id)
+                }),
+                Command::DismissCutOff { session_ids } => session_ids.iter().try_for_each(|id| session(id)),
                 Command::MoveSession { session_id, project_id, .. } => {
                     session(session_id)?;
                     project_ids.contains(project_id).then_some(()).ok_or_else(|| refusal("project"))

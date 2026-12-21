@@ -413,7 +413,7 @@ impl AppState {
                     apply::install(&staged, &target)
                 }
             },
-            move |state, installed, _cx| match installed {
+            move |state, installed, cx| match installed {
                 Ok(()) => {
                     if let Some(staged) = state
                         .self_update
@@ -424,7 +424,12 @@ impl AppState {
                         discard(staged);
                     }
                     if let Some(restart) = restart {
-                        restart(installed_at);
+                        let stopped =
+                            state.suspend_threads(tcode_core::project::CutOffCause::Restart, cx);
+                        cx.spawn_detached(async move {
+                            let _ = stopped.recv().await;
+                            restart(installed_at);
+                        });
                     }
                 }
                 Err(error) => {

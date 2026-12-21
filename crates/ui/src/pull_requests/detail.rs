@@ -785,7 +785,8 @@ impl PullRequestView {
             gpui::ElementId::from(ss!("pr-detail-{}-{}-{part}", key.repository, key.number))
         };
         let glyph = crate::motion::status_icon(id("state"), glyph, color, window, cx);
-        let color = crate::motion::step(id("state-chip"), color, window, cx);
+        let chip_mark =
+            crate::motion::step(id("state-chip"), super::state_mark(badge, cx), window, cx);
         let synced = crate::motion::shown(id("synced"), snapshot.clone(), window, cx);
         let title = snapshot
             .as_ref()
@@ -812,7 +813,7 @@ impl PullRequestView {
                         super::number_tooltip(link.as_ref(), self.store.read(cx).host_now_secs(cx));
                     move |_, _| Tooltip::new(label.clone())
                 }),
-            material::semantic_chip(tr!(state_label), color.opacity(0.1), color, cx,)
+            material::marked_status_chip(chip_mark, tr!(state_label), cx)
         );
         if let Some(synced) = &synced {
             let snapshot = &synced.value;
@@ -928,7 +929,7 @@ impl PullRequestView {
                 "conflict",
                 conflict,
                 IconName::GitMergeConflict,
-                cx.theme().warning,
+                cx.theme().warning_foreground,
                 label
             );
         }
@@ -1942,7 +1943,7 @@ impl PullRequestView {
             _ => div()
                 .p(cx.theme().tokens.spacing.md)
                 .child(kids!(
-                    material::notice(cx.theme().danger, cx)
+                    material::notice(crate::material::StatusTone::Danger, cx)
                         .flex_col()
                         .items_start(),
                     crate::typography::title(title, cx),

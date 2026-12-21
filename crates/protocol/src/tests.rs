@@ -126,6 +126,38 @@ fn model_switches_have_a_literal_wire_and_a_v40_clients_whole_list_still_reads()
 }
 
 #[test]
+fn cut_off_commands_have_a_literal_wire() {
+    let wire = |kind: &str, content: serde_json::Value| json!({"id": 1, "payload": {"type": "command", "content": {"type": kind, "content": content}}});
+    let ids = || vec!["child".to_owned(), "lead".to_owned()];
+    for (command, wire) in [
+        (
+            Command::SuspendThreads {
+                cause: tcode_core::project::CutOffCause::Restart,
+            },
+            wire("suspend_threads", json!({"cause": "restart"})),
+        ),
+        (
+            Command::RestoreCutOff { session_ids: ids() },
+            wire("restore_cut_off", json!({"session_ids": ["child", "lead"]})),
+        ),
+        (
+            Command::DismissCutOff { session_ids: ids() },
+            wire("dismiss_cut_off", json!({"session_ids": ["child", "lead"]})),
+        ),
+    ] {
+        let message = ClientMessage {
+            principal: None,
+            key: None,
+            id: 1,
+            payload: ClientPayload::Command(command),
+        };
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{
@@ -205,6 +237,8 @@ fn event_envelopes_keep_stored_record_shape_and_optional_request_id() {
         event: ServerEvent::SessionEvent(tcode_core::session::StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts: Some(123),
             event: AgentEvent::TurnStarted {
                 turn_id: "turn-1".into(),
@@ -639,6 +673,7 @@ fn scope_subscriptions_and_provider_choices_have_literal_wire_contracts() {
                 display_name: "Model".into(),
                 is_default: true,
                 options: vec![],
+                hears: false,
             }],
         }],
         policy: SpacePolicy::new_space(),
@@ -699,6 +734,8 @@ fn a_record_from_a_later_version_reads_as_unreadable_beside_the_records_this_one
             tcode_core::session::StoredEvent {
                 origin: None,
                 author: None,
+                sender: None,
+                delivery: None,
                 ts: Some(5),
                 event: AgentEvent::UnreadableRecord {
                     line: later.to_string()
@@ -708,6 +745,8 @@ fn a_record_from_a_later_version_reads_as_unreadable_beside_the_records_this_one
             tcode_core::session::StoredEvent {
                 origin: None,
                 author: None,
+                sender: None,
+                delivery: None,
                 ts: Some(6),
                 event: AgentEvent::TurnStarted {
                     turn_id: "turn-1".into()

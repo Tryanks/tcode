@@ -1,8 +1,7 @@
-use crate::material::event_card::CardTone;
+use crate::material::event_card;
 use crate::ui_prelude::*;
-use gpui::{ClickEvent, Role};
+use gpui::Role;
 use gpui_base::StyledExt as _;
-use tcode_core::pull_request::PullRequestBadgeState;
 use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
@@ -101,78 +100,107 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
     .into_any_element()
 }
 
-fn tone(notice: &WatchNotice) -> CardTone {
-    match notice {
-        WatchNotice::Update { kinds, .. }
-            if kinds.iter().any(|kind| {
-                matches!(
-                    kind,
-                    WatchChangeKind::ChecksFailed | WatchChangeKind::MergeConflict
-                )
-            }) =>
-        {
-            CardTone::Warning
-        }
-        WatchNotice::Unreadable => CardTone::Warning,
-        WatchNotice::Update { .. } | WatchNotice::Closed | WatchNotice::Merged => CardTone::Neutral,
+fn chip(notice: &WatchNotice, label: SharedString, cx: &App) -> gpui::Div {
+    use crate::material::{StatusTone, marked_status_chip, quiet_status_chip, status_chip};
+    if matches!(notice, WatchNotice::Merged) {
+        return marked_status_chip(cx.theme().merged, label, cx);
     }
-}
-
-fn glyph(notice: &WatchNotice, cx: &App) -> (IconName, gpui::Hsla) {
-    let theme = cx.theme();
-    match notice {
+    let tone = match notice {
         WatchNotice::Update { kinds, .. } => {
             let has = |kind| kinds.contains(&kind);
-            if has(WatchChangeKind::ChecksFailed) {
-                (IconName::CircleX, theme.warning)
-            } else if has(WatchChangeKind::MergeConflict) {
-                (IconName::GitMergeConflict, theme.warning)
+            if has(WatchChangeKind::ChecksFailed) || has(WatchChangeKind::MergeConflict) {
+                Some(StatusTone::Warning)
             } else if has(WatchChangeKind::ChecksPassed) {
-                (IconName::CircleCheck, theme.success)
-            } else if has(WatchChangeKind::NewComments) {
-                (IconName::MessageSquare, theme.muted_foreground)
+                Some(StatusTone::Success)
             } else {
-                (IconName::EyeOff, theme.muted_foreground)
+                None
             }
         }
-        WatchNotice::Merged => {
-            let (glyph, color, _) =
-                crate::pull_requests::appearance(PullRequestBadgeState::Merged, cx);
-            (glyph, color)
-        }
-        WatchNotice::Closed => (IconName::GitPullRequestClosed, theme.muted_foreground),
-        WatchNotice::Unreadable => (IconName::TriangleAlert, theme.warning),
+        WatchNotice::Merged => None,
+        WatchNotice::Closed => None,
+        WatchNotice::Unreadable => Some(StatusTone::Warning),
+    };
+    match tone {
+        Some(tone) => status_chip(tone, label, cx),
+        None => quiet_status_chip(label, cx),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct Update {
+    pub(crate) key: String,
+    pub(crate) title: SharedString,
+    pub(crate) line: Option<SharedString>,
+    pub(crate) at: Option<SharedString>,
+    pub(crate) received: event_card::Received,
+}
+
 pub(crate) fn update_card(
-    key: &str,
-    title: SharedString,
+    update: Update,
     notice: &WatchNotice,
-    message: &str,
-    expanded: bool,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
 ) -> AnyElement {
-    let tone = tone(notice);
-    let (status_glyph, status_color) = glyph(notice, cx);
-    let status_label = SharedString::from(crate::pull_requests::watch_notice_kinds(notice));
-    super::disclosure::fold_card(
-        super::disclosure::FoldCard {
-            prefix: "pull-request-update",
-            key: key.to_owned(),
-            tone,
-            tile_icon: IconName::GitPullRequest,
+    let kinds = SharedString::from(crate::pull_requests::watch_notice_kinds(notice));
+    let notice = notice.clone();
+    let motion = motion.clone();
+    crate::motion::Sampled::new(move |window, cx| {
+        let Update {
+            key,
             title,
-            status_glyph,
-            status_label,
-            status_color,
-            message: message.to_owned(),
-            expanded,
-        },
-        on_toggle,
-        motion,
-    )
+            line,
+            at,
+            received,
+        } = update;
+        let muted = cx.theme().muted_foreground;
+        let on_toggle = received.on_toggle.clone();
+        let text = kids!(
+            v_flex().grow_clip(),
+            div()
+                .min_w_0()
+                .text_token(&cx.theme().tokens.typography.sm)
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(fade_text(title.clone())),
+            ..line.map(|line| {
+                div()
+                    .min_w_0()
+                    .text_xs_tok(cx)
+                    .text_color(muted)
+                    .dbg(format!("pull-request-update-line-{key}"))
+                    .child(fade_text(line))
+            })
+        );
+        let header = kids!(
+            crate::material::accessible_clickable(
+                event_card::header(false, cx),
+                ss!("pull-request-update-toggle-{key}"),
+                Role::Button,
+                ss!("{title} · {kinds}"),
+                cx,
+            )
+            .aria_expanded(received.expanded)
+            .cursor_pointer()
+            .on_click(move |event, window, cx| on_toggle(event, window, cx)),
+            event_card::icon_tile(IconName::GitPullRequest, cx),
+            text,
+            ..at.map(|at| div()
+                .flex_none()
+                .text_xs_tok(cx)
+                .text_color(muted)
+                .child(at)),
+            chip(&notice, kinds.clone(), cx)
+                .flex_none()
+                .dbg(format!("pull-request-update-chip-{key}")),
+            crate::widgets::Chevron::owned_icon(
+                &motion,
+                ss!("pull-request-update-chevron-{key}"),
+                received.expanded,
+                window,
+                cx,
+            )
+            .text_color(muted)
+        );
+        let body = received.fold_labelled_in_card(&motion, window, cx);
+        kids!(event_card::event_card(cx).dbg(key), header, ..body).into_any_element()
+    })
+    .into_any_element()
 }

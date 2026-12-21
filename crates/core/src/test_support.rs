@@ -50,6 +50,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         parent_session_id: None,
         native_subagent: None,
         cancelled_at: None,
+        cut_off: None,
         expectation: None,
         follow_up: None,
         parked_at: None,
@@ -71,6 +72,8 @@ pub fn stored(ts: u64, event: AgentEvent) -> StoredEvent {
     StoredEvent {
         origin: None,
         author: None,
+        sender: None,
+        delivery: None,
         ts: Some(ts),
         event,
         elided: None,

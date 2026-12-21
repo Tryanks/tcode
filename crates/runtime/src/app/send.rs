@@ -1,5 +1,6 @@
-use super::active_session::{QueuedMessageKind, native_skill_invocation};
+use super::active_session::{Envelope, QueuedMessageKind, native_skill_invocation, unix_secs};
 use super::*;
+use tcode_core::control::action;
 use tcode_protocol::TurnDue;
 
 impl AppState {
@@ -110,21 +111,23 @@ impl AppState {
             })
             .collect();
         for (session_id, id) in due {
-            let Some(message) = self
+            if let Some(held) = self
                 .resident_mut(&session_id)
-                .and_then(|s| s.take_queued(id))
-            else {
+                .filter(|session| session.queue_held)
+            {
+                for message in held.queue.iter_mut().filter(|message| message.id == id) {
+                    message.envelope.due = message.not_before.take().and_then(unix_secs);
+                }
+                continue;
+            }
+            let default_window = self.default_context_window(&session_id);
+            let Some(message) = self.resident_mut(&session_id).and_then(|session| {
+                let message = session.take_queued(id)?;
+                Some(session.came_due(message, default_window))
+            }) else {
                 continue;
             };
-            let author = std::mem::replace(&mut cx.author, message.author);
-            let space = std::mem::replace(&mut cx.space, message.space);
-            let origin = cx.origin.replace(message.origin);
-            let key = std::mem::replace(&mut cx.delivery_key, message.delivery_key);
-            self.send_turn_assembled(&session_id, message.text, message.attachments, cx);
-            cx.author = author;
-            cx.space = space;
-            cx.origin = origin;
-            cx.delivery_key = key;
+            self.send_queued_message(&session_id, message, cx);
         }
 
         let parked_ids: Vec<String> = self.residents.parked.keys().cloned().collect();
@@ -133,12 +136,16 @@ impl AppState {
             if let Some(parked) = self.residents.parked.get_mut(&session_id) {
                 for message in &mut parked.queue {
                     if message.not_before.is_some_and(|time| time <= now) {
-                        message.not_before = None;
+                        message.envelope.due = message.not_before.take().and_then(unix_secs);
                         had_due = true;
                     }
                 }
             }
-            if !had_due {
+            if !had_due
+                || self
+                    .resident(&session_id)
+                    .is_some_and(|parked| parked.queue_held)
+            {
                 continue;
             }
 
@@ -182,16 +189,54 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) {
-        let relay_pending = self.relay_confirmation(target_id).is_some();
-        if let Some(active) = self.resident(target_id)
-            && active.draft
-            && !active.preparing_worktree
-            && let WorkspaceMode::NewWorktree { base } = active.draft_workspace.clone()
-        {
+        if let Some(base) = self.worktree_draft_base(target_id) {
             self.begin_worktree_prep(target_id, text, attachments, base, cx);
             return;
         }
+        self.enqueue_and_send(target_id, cx, |active, default_window, cx| {
+            active.push_queued(text, attachments);
+            active.stamp_queued(default_window, cx);
+        });
+    }
 
+    pub(super) fn send_queued_message(
+        &mut self,
+        target_id: &str,
+        message: QueuedMessage,
+        cx: &mut HostCx,
+    ) {
+        if let Some(base) = self.worktree_draft_base(target_id) {
+            let author = std::mem::replace(&mut cx.author, message.author);
+            let space = std::mem::replace(&mut cx.space, message.space);
+            let origin = cx.origin.replace(message.origin);
+            let key = std::mem::replace(&mut cx.delivery_key, message.delivery_key);
+            self.begin_worktree_prep(target_id, message.text, message.attachments, base, cx);
+            cx.author = author;
+            cx.space = space;
+            cx.origin = origin;
+            cx.delivery_key = key;
+            return;
+        }
+        self.enqueue_and_send(target_id, cx, |active, _, _| active.enqueue(message));
+    }
+
+    fn worktree_draft_base(&self, target_id: &str) -> Option<String> {
+        let active = self.resident(target_id)?;
+        match &active.draft_workspace {
+            WorkspaceMode::NewWorktree { base } if active.draft && !active.preparing_worktree => {
+                Some(base.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn enqueue_and_send(
+        &mut self,
+        target_id: &str,
+        cx: &mut HostCx,
+        enqueue: impl FnOnce(&mut ActiveSession, Option<u64>, &HostCx),
+    ) {
+        let relay_pending = self.relay_confirmation(target_id).is_some();
         self.commit_draft(target_id, cx);
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
@@ -206,8 +251,7 @@ impl AppState {
             return;
         };
 
-        active.push_queued(text, attachments);
-        active.stamp_queued(default_window, cx);
+        enqueue(active, default_window, cx);
         if relay_pending {
             return;
         }
@@ -252,6 +296,35 @@ impl AppState {
     }
 
     pub(super) fn queue_automatic_turn(
+        &mut self,
+        id: &str,
+        push: impl FnOnce(&mut ActiveSession),
+        cx: &mut HostCx,
+    ) {
+        let waits_for_restore = self
+            .find_meta(id)
+            .filter(|meta| meta.cut_off.is_some())
+            .filter(|_| {
+                self.resident(id).is_none_or(|session| {
+                    matches!(session.runtime, Runtime::Idle)
+                        && !session.continuing
+                        && (session.queue.is_empty() || session.queue_held)
+                })
+            });
+        let Some(meta) = waits_for_restore else {
+            self.queue_turn(id, push, cx);
+            return;
+        };
+        if self.resident(id).is_none() {
+            self.load_background_session(meta, cx);
+        }
+        if let Some(session) = self.resident_mut(id) {
+            push(session);
+            session.queue_held = !session.queue.is_empty();
+        }
+    }
+
+    pub(super) fn queue_turn(
         &mut self,
         id: &str,
         push: impl FnOnce(&mut ActiveSession),
@@ -403,6 +476,7 @@ impl AppState {
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
+        active.queue_held = false;
         active.push_queued(text, attachments);
         active.stamp_queued(default_window, cx);
         if let Some(mut message) = active.queue.pop() {
@@ -545,7 +619,7 @@ impl AppState {
         let Some(active) = self.resident(id) else {
             return;
         };
-        if active.queue.is_empty() && active.requested_command.is_none() {
+        if (active.queue.is_empty() || active.queue_held) && active.requested_command.is_none() {
             return;
         }
         if provider_execution::resolve_selection(
@@ -582,6 +656,9 @@ impl AppState {
         target_id: &str,
         cx: &mut HostCx,
     ) -> Result<bool, ()> {
+        if self.suspending() {
+            return Ok(false);
+        }
         self.refresh_policy_holds(target_id);
         if let Some(active) = self.resident_mut(target_id).filter(|active| {
             active.interrupt_requested
@@ -631,8 +708,17 @@ impl AppState {
             );
             return;
         };
+        let how = if message.envelope.due.is_some() {
+            DeliveryHow::Scheduled
+        } else if message.behind_turn {
+            DeliveryHow::AfterTurn
+        } else {
+            DeliveryHow::Started
+        };
         let author = std::mem::replace(&mut cx.author, message.author.clone());
         let origin = cx.origin.replace(message.origin);
+        let sender = std::mem::replace(&mut cx.sender, message.envelope.sender.clone());
+        let delivery = cx.delivery.replace(message.envelope.delivery(how));
         self.record_user_message(
             session_id,
             &message.text,
@@ -643,6 +729,15 @@ impl AppState {
         );
         cx.author = author;
         cx.origin = origin;
+        cx.sender = sender;
+        cx.delivery = delivery;
+        self.write_receipt(
+            session_id,
+            &message.envelope,
+            action::MESSAGE_DELIVERED,
+            Some(how),
+            cx,
+        );
         self.mutate_resident_meta(session_id, true, cx, |_| {});
         if let QueuedMessageKind::PullRequestWake { key, id } = &message.kind {
             self.acknowledge_pull_request_wake(session_id, key, id, &message.text, cx);
@@ -656,6 +751,12 @@ impl AppState {
             self.record_event(session_id, &AgentEvent::ContextWindowChanged { window }, cx);
         }
         self.maybe_generate_title(session_id, &message.text, &message.attachments, cx);
+        if self
+            .resident(session_id)
+            .is_some_and(|resident| resident.timeline.turn_running)
+        {
+            self.promote_queued_steers(session_id, cx);
+        }
     }
 
     pub(super) fn on_background_turn_completed(&mut self, session_id: &str, cx: &mut HostCx) {
@@ -664,6 +765,9 @@ impl AppState {
             return;
         };
         parked.turn_in_flight = false;
+        if self.suspension.is_some() {
+            return;
+        }
         let waiting = !parked.queue.is_empty() && !parked.queue_held;
         if waiting
             && parked.restart_required()
@@ -751,6 +855,37 @@ impl AppState {
         request_id
     }
 
+    pub(super) fn write_receipt(
+        &mut self,
+        target_id: &str,
+        envelope: &Envelope,
+        key: &str,
+        how: Option<DeliveryHow>,
+        cx: &mut HostCx,
+    ) {
+        let Some((sender, message_id)) = envelope.local_sender() else {
+            return;
+        };
+        if sender == target_id || self.find_meta(sender).is_none() {
+            return;
+        }
+        let receipt = agent::ControlAction {
+            actor_thread_id: target_id.to_owned(),
+            actor_title: self
+                .find_meta(target_id)
+                .map(|meta| meta.title)
+                .unwrap_or_default(),
+            actor_machine: None,
+            action: key.to_owned(),
+            detail: None,
+            message_id: Some(message_id.to_owned()),
+            due: None,
+            delivery: how,
+        };
+        let sender = sender.to_owned();
+        self.record_event(&sender, &AgentEvent::ControlAction(receipt), cx);
+    }
+
     pub fn steer(
         &mut self,
         target_id: &str,
@@ -798,25 +933,92 @@ impl AppState {
                 );
             }
             SendRouting::Steer => {
-                let session_id = active.meta.id.clone();
-                let wire_text = native_skill_invocation(text.clone(), &active.provider_commands);
-                let request_id = self.record_steer_request(&session_id, &text, &attachments, cx);
-
-                let steer = PendingSteer {
-                    request_id,
-                    text: text.clone(),
-                    attachments: attachments.clone(),
-                    author: cx.author.clone(),
-                    space: cx.space.clone(),
-                    origin: cx.origin,
-                    reports: Vec::new(),
+                let default_window = self.default_context_window(target_id);
+                let Some(active) = self.resident_mut(target_id) else {
+                    return;
                 };
-                if !self.hand_over_steer(target_id, steer, wire_text, cx) {
-                    self.report_error(RuntimeError::ProcessGone, cx);
-                    self.send_turn_assembled(target_id, text, attachments, cx);
-                } else if self.settings.background_commands_on_steer {
-                    self.background_awaited_commands(&session_id);
+                let message = active.stamped(text, attachments, default_window, cx);
+                self.steer_now_or_send(target_id, message, cx);
+            }
+        }
+    }
+
+    pub(super) fn steer_now_or_send(
+        &mut self,
+        target_id: &str,
+        message: QueuedMessage,
+        cx: &mut HostCx,
+    ) {
+        match self.steer_message(target_id, message, cx) {
+            Ok(()) => {
+                if self.settings.background_commands_on_steer {
+                    self.background_awaited_commands(target_id);
                 }
+            }
+            Err(message) => {
+                self.report_error(RuntimeError::ProcessGone, cx);
+                self.send_queued_message(target_id, *message, cx);
+            }
+        }
+    }
+
+    pub(super) fn steer_message(
+        &mut self,
+        target_id: &str,
+        message: QueuedMessage,
+        cx: &mut HostCx,
+    ) -> Result<(), Box<QueuedMessage>> {
+        let Some(active) = self.resident(target_id) else {
+            return Err(Box::new(message));
+        };
+        let session_id = active.meta.id.clone();
+        let wire_text = native_skill_invocation(message.text.clone(), &active.provider_commands);
+        let key = std::mem::replace(&mut cx.delivery_key, message.delivery_key.clone());
+        let author = std::mem::replace(&mut cx.author, message.author.clone());
+        let origin = cx.origin.replace(message.origin);
+        let sender = std::mem::replace(&mut cx.sender, message.envelope.sender.clone());
+        let delivery = cx
+            .delivery
+            .replace(message.envelope.delivery(DeliveryHow::Steered));
+        let request_id =
+            self.record_steer_request(&session_id, &message.text, &message.attachments, cx);
+        cx.delivery_key = key;
+        cx.author = author;
+        cx.origin = origin;
+        cx.sender = sender;
+        cx.delivery = delivery;
+        let steer = PendingSteer::of(request_id, message.clone());
+        if !self.hand_over_steer(target_id, steer, wire_text, cx) {
+            return Err(Box::new(message));
+        }
+        if let QueuedMessageKind::PullRequestWake { key, id } = &message.kind {
+            self.acknowledge_pull_request_wake(target_id, key, id, &message.text, cx);
+        }
+        Ok(())
+    }
+
+    fn next_promotable(&self, session_id: &str) -> Option<u64> {
+        let active = self
+            .resident(session_id)
+            .filter(|active| active.steers_now())?;
+        active
+            .queue
+            .iter()
+            .find(|message| active.promotable(message) && !self.queued_held(active, message))
+            .map(|message| message.id)
+    }
+
+    pub(super) fn promote_queued_steers(&mut self, session_id: &str, cx: &mut HostCx) {
+        while let Some((index, message)) = self.next_promotable(session_id).and_then(|id| {
+            let active = self.resident_mut(session_id)?;
+            let index = active.queue.iter().position(|message| message.id == id)?;
+            Some((index, active.queue.remove(index)))
+        }) {
+            if let Err(message) = self.steer_message(session_id, message, cx) {
+                if let Some(active) = self.resident_mut(session_id) {
+                    active.queue.insert(index.min(active.queue.len()), *message);
+                }
+                return;
             }
         }
     }
@@ -880,18 +1082,27 @@ impl AppState {
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
-        let Some(message) = active.take_queued(id) else {
+        let steers = active.steers_now();
+        let unsupported = active.route(true) == SendRouting::QueueUnsupported
+            && !matches!(&active.runtime, Runtime::Live(commands) if commands.input_allowed().is_err());
+        let agent = active.meta.provider.display_name();
+        let Some(mut message) = active.take_queued(id) else {
             return;
         };
-        let command_key = std::mem::replace(&mut cx.delivery_key, message.delivery_key);
-        let author = std::mem::replace(&mut cx.author, message.author);
-        let space = std::mem::replace(&mut cx.space, message.space);
-        let origin = cx.origin.replace(message.origin);
-        self.steer_assembled(target_id, message.text, message.attachments, cx);
-        cx.delivery_key = command_key;
-        cx.author = author;
-        cx.space = space;
-        cx.origin = origin;
+        message.not_before = None;
+        if steers {
+            self.steer_now_or_send(target_id, message, cx);
+        } else {
+            self.send_queued_message(target_id, message, cx);
+            if unsupported {
+                self.report_error(
+                    RuntimeError::SteerUnsupported {
+                        agent: agent.to_string(),
+                    },
+                    cx,
+                );
+            }
+        }
         self.reschedule_scheduled_wake(cx);
     }
 
@@ -901,6 +1112,13 @@ impl AppState {
             .and_then(|active| active.take_queued(id))
         {
             self.reports_dropped(&message.reports, cx);
+            self.write_receipt(
+                target_id,
+                &message.envelope,
+                action::MESSAGE_DROPPED,
+                None,
+                cx,
+            );
         }
         self.reschedule_scheduled_wake(cx);
         self.evaluate_thread_settlement(target_id, cx);
@@ -936,7 +1154,7 @@ impl AppState {
             return Err(provider_command_error("The provider is no longer running."));
         };
         commands.try_send(SessionCommand::RetryTurn { turn_id })?;
-        active.turn_in_flight = true;
+        active.turn_began();
         self.enter_member_turn(target_id, cx);
         Ok(())
     }
@@ -956,6 +1174,13 @@ impl AppState {
         self.pause_pull_request_watches(target_id, cx);
         self.pause_condition_watches(target_id, cx);
         let now = cx.clock().unix_millis();
+        if let Some(active) = self
+            .resident_mut(target_id)
+            .filter(|active| active.continuing)
+        {
+            active.shutdown_to_idle();
+            return Ok(Vec::new());
+        }
         if let Some(active) = self
             .resident_mut(target_id)
             .filter(|active| active.preparing_turn() && active.delivery_in_flight.is_none())

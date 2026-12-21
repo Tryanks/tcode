@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::active_session::QueuedMessageKind;
+use super::active_session::{Envelope, QueuedMessageKind};
 use super::control::Caller;
 use super::*;
 use control_mcp::{CancelConditionWatchParams, WatchConditionParams};
@@ -829,30 +829,39 @@ impl AppState {
             watch_id: watch_id.to_owned(),
             id: wake.id.clone(),
         };
-        if self
-            .resident(thread)
-            .is_some_and(|session| session.queue.iter().any(|message| message.kind == kind))
-        {
+        if self.resident(thread).is_some_and(|session| {
+            session.queue.iter().any(|message| message.kind == kind)
+                || session
+                    .pending_steers
+                    .iter()
+                    .any(|steer| steer.kind == kind)
+        }) {
             return;
         }
-        let can_steer = self
-            .resident(thread)
-            .is_some_and(|session| session.turn_in_flight && session.can_steer());
-        if can_steer {
+        if let Some(session) = self
+            .resident_mut(thread)
+            .filter(|session| session.steers_now())
+        {
             let mut steer_cx = cx.clone();
-            steer_cx.origin = Some(MessageOrigin::Server);
             steer_cx.author = None;
             steer_cx.delivery_key = Some(wake.id.clone());
-            if self.steer_host_message(thread, &wake.text, Vec::new(), &mut steer_cx) {
-                self.acknowledge_condition_watch_wake(thread, watch_id, &wake.id, cx);
+            let message = session.host_message(
+                MessageOrigin::Server,
+                wake.text.clone(),
+                kind.clone(),
+                &steer_cx,
+            );
+            if self.steer_message(thread, message, cx).is_ok() {
                 return;
             }
         }
         let text = wake.text.clone();
+        let envelope = Envelope::from_host(cx);
         self.queue_automatic_turn(
             thread,
             move |session| {
                 session.push_server_message(text, kind);
+                session.seal_last(envelope);
             },
             cx,
         );

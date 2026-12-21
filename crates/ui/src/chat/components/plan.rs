@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::markdown::{MarkdownState, MarkdownView};
-use crate::material::event_card::{self, CardTone};
+use crate::material::event_card;
 use crate::widgets::copy::copy_button;
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
 use agent::{ApprovalOption, ApprovalOptionKind};
@@ -69,11 +69,6 @@ pub(crate) fn plan_block(
             },
         )
     });
-    let tone = if decision.is_some() {
-        CardTone::Waiting
-    } else {
-        CardTone::Neutral
-    };
     let subtitle = (!expanded).then(|| plan_preview(text)).flatten();
     let toggle_id = ss!("plan-toggle-{id}");
     let toggle_selector = format!("plan-toggle-{id}");
@@ -137,7 +132,7 @@ pub(crate) fn plan_block(
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         menu_items(menu, window, cx)
     };
-    event_card::event_card(tone, cx)
+    event_card::event_card(cx)
         .id(ss!("plan-{id}"))
         .dbg(format!("plan-card-{id}"))
         .flex_none()

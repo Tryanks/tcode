@@ -230,6 +230,7 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
                 display_name: "Listed model".into(),
                 is_default: true,
                 options: Vec::new(),
+                hears: false,
             }],
         )
         .unwrap();
@@ -970,4 +971,45 @@ fn clicking_the_rename_field_keeps_editing_and_leaves_the_shown_thread(cx: &mut 
         })
         .collect();
     assert_eq!(renames, [("thread-2".to_owned(), "Renamed".to_owned())]);
+}
+
+#[gpui::test]
+fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (_shell, host, cx) = mount(cx);
+    let cut_off = |id: &str| tcode_core::project::SessionMeta {
+        cut_off: Some(tcode_core::project::CutOff {
+            at: 1,
+            cause: tcode_core::project::CutOffCause::Quit,
+            waiting: None,
+            background_only: false,
+            unsent: false,
+            continues_natively: false,
+        }),
+        ..codex_meta("/project", id, 1)
+    };
+    let prompt = |cx: &mut VisualTestContext| {
+        settle(cx);
+        cx.update(|window, cx| {
+            window.has_notification1::<crate::cut_off::CutOffNotice>(
+                crate::store::HostKey::Local.name().to_string(),
+                cx,
+            )
+        })
+    };
+    host.send([ev_index(vec![cut_off("first")], Vec::new())]);
+    assert!(prompt(cx));
+    cx.update(|window, cx| {
+        window.remove_notification1::<crate::cut_off::CutOffNotice>(
+            crate::store::HostKey::Local.name().to_string(),
+            cx,
+        )
+    });
+    host.send([ev_index(vec![cut_off("first")], Vec::new())]);
+    assert!(!prompt(cx), "the same threads do not bring it back");
+    host.send([ev_index(
+        vec![cut_off("first"), cut_off("second")],
+        Vec::new(),
+    )]);
+    assert!(prompt(cx));
 }

@@ -1,9 +1,11 @@
 use super::super::*;
+use crate::device::DevicePreferences;
 use crate::motion::STEP;
-use crate::overlay::Notification;
+use crate::overlay::{DialogButtons, Notification};
+use crate::widgets::radio::{RadioList, RadioOption};
 use client::{DictationEvent as SpeechEvent, Readiness, SpeechState, SpeechStatus};
 use gpui_base::input::InputEditsEvent;
-use tcode_client::speech::{Revision, SpeechModel};
+use tcode_client::speech::{Revision, SpeechModel, recording_seconds};
 
 mod client;
 
@@ -11,6 +13,12 @@ pub(in super::super) struct Voice {
     state: Entity<SpeechState>,
     insertion: Option<Insertion>,
     pub(in super::super) pending_submit: Option<bool>,
+    sending: Option<Sending>,
+}
+
+struct Sending {
+    file: u64,
+    steer: bool,
 }
 
 struct Insertion {
@@ -49,8 +57,13 @@ impl Voice {
             state,
             insertion: None,
             pending_submit: None,
+            sending: None,
         }
     }
+}
+
+fn clock(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 impl Composer {
@@ -61,9 +74,16 @@ impl Composer {
         self.voice
             .state
             .update(cx, |state, cx| state.follow_setup(cx));
+        let hears = self.model_hears(cx);
         let state = self.voice.state.read(cx);
-        let readiness = state.readiness()?;
         let status = state.status();
+        let take = state.take().filter(|_| status.is_active());
+        let choice = DevicePreferences::send_recordings(cx);
+        let may_record = hears && state.records() && choice != Some(false);
+        let readiness = match state.readiness() {
+            _ if may_record || take.is_some() => Readiness::Usable,
+            readiness => readiness?,
+        };
         let preparing = matches!(status, SpeechStatus::Connecting | SpeechStatus::Stopping);
         let unusable = match readiness {
             Readiness::Unusable(reason) if !status.is_active() => Some(reason),
@@ -75,10 +95,14 @@ impl Composer {
             tr!("composer.voice_stop_waiting")
         } else if preparing {
             tr!("composer.voice_preparing")
+        } else if take.is_some() {
+            tr!("composer.voice_record_stop")
         } else if status.is_active() {
             tr!("composer.voice_stop")
         } else if matches!(readiness, Readiness::Downloading) {
             tr!("composer.voice_downloading")
+        } else if may_record && choice == Some(true) {
+            tr!("composer.voice_record_start")
         } else {
             tr!("composer.voice_start")
         }
@@ -91,7 +115,7 @@ impl Composer {
             let color = crate::motion::step(
                 "voice-mic-color",
                 if recording {
-                    theme.danger
+                    theme.danger_foreground
                 } else {
                     theme.muted_foreground
                 },
@@ -127,34 +151,152 @@ impl Composer {
                 },
             )
         });
-        Some(
-            Button::new("voice-mic")
+        let mic = Button::new("voice-mic")
+            .ghost()
+            .with_size(px(BAR_ICON_SIZE))
+            .square()
+            .dbg("voice-mic")
+            .disabled(unusable.is_some())
+            .aria_tooltip(tooltip)
+            .child(mark)
+            .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)));
+        let discard = take.map(|take| {
+            Button::new("voice-discard")
                 .ghost()
-                .with_size(px(BAR_ICON_SIZE))
-                .square()
-                .dbg("voice-mic")
-                .disabled(unusable.is_some())
-                .aria_tooltip(tooltip)
-                .child(mark)
-                .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)))
-                .into_any_element(),
-        )
+                .chip()
+                .touch(self.compact)
+                .dbg("voice-discard")
+                .icon(IconName::Close)
+                .label(format!(
+                    "{} / {}",
+                    clock(take.seconds()),
+                    clock(recording_seconds(take.max_bytes))
+                ))
+                .muted_fg(cx)
+                .aria_tooltip(tr!("composer.voice_record_discard"))
+                .on_click(cx.listener(|this, _, _, cx| this.abort_dictation(cx)))
+        });
+        Some(kids!(h_flex().flex_none().gap_1().items_center(), ..discard, mic).into_any_element())
+    }
+
+    fn model_hears(&self, cx: &App) -> bool {
+        let state = self.composer_state(cx);
+        let answering = state
+            .pending_user_input
+            .as_ref()
+            .is_some_and(|pending| pending.delivery.is_blocking());
+        !answering
+            && state.pending_plan.is_none()
+            && state
+                .active_model_spec
+                .as_ref()
+                .is_some_and(|model| model.hears)
     }
 
     fn press_mic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.voice.state.read(cx);
-        if !state.status().is_active() {
-            match state.readiness() {
-                Some(Readiness::Absent { model, size }) => {
-                    return self.offer_speech_model(model, size, window, cx);
-                }
-                Some(Readiness::Downloading) => {
-                    return crate::shell::open_settings_section("voice", cx);
-                }
-                _ => {}
+        if state.status().is_active() {
+            self.voice
+                .state
+                .update(cx, |state, cx| state.stop_or_give_up(cx));
+            return;
+        }
+        if self.model_hears(cx) && state.records() {
+            match DevicePreferences::send_recordings(cx) {
+                None => return self.ask_how_to_use_the_mic(window, cx),
+                Some(true) => return self.record_message(cx),
+                Some(false) => {}
             }
         }
-        self.voice.state.update(cx, |state, cx| state.toggle(cx));
+        self.dictate(window, cx);
+    }
+
+    fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.voice.state.read(cx).readiness() {
+            Some(Readiness::Absent { model, size }) => {
+                self.offer_speech_model(model, size, window, cx)
+            }
+            Some(Readiness::Downloading) => crate::shell::open_settings_section("voice", cx),
+            Some(Readiness::Usable) => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
+            Some(Readiness::Unusable(_)) | None => {}
+        }
+    }
+
+    fn record_message(&mut self, cx: &mut Context<Self>) {
+        use crate::attachments::TransferLink;
+        use tcode_core::attachments::MAX_BYTES;
+        let max_bytes = match self.workspace_store.read(cx).attachment_link() {
+            TransferLink::Local | TransferLink::Lan => MAX_BYTES,
+            TransferLink::Tunnel | TransferLink::Relay | TransferLink::Unknown => {
+                DevicePreferences::remote_attachment_limit_bytes(cx).min(MAX_BYTES)
+            }
+        };
+        self.voice
+            .state
+            .update(cx, |state, cx| state.record(max_bytes, cx));
+    }
+
+    fn ask_how_to_use_the_mic(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self
+            .composer_state(cx)
+            .active_model_spec
+            .as_ref()
+            .map(|model| model.display_name.clone())
+            .unwrap_or_default();
+        let composer = cx.entity();
+        let compact = self.compact;
+        let send = Rc::new(Cell::new(false));
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let option = |value: bool, id: &'static str, title, description| {
+                let send = send.clone();
+                RadioOption::new(id, title)
+                    .description(description)
+                    .selected(send.get() == value)
+                    .on_select(move |window, _| {
+                        send.set(value);
+                        window.refresh();
+                    })
+            };
+            let options = RadioList::new("voice-use").compact(compact).options([
+                option(
+                    false,
+                    "voice-use-text",
+                    tr!("settings.voice.hearing.text"),
+                    tr!("settings.voice.hearing.text_description"),
+                ),
+                option(
+                    true,
+                    "voice-use-recording",
+                    tr!("settings.voice.hearing.recording"),
+                    tr!("settings.voice.hearing.recording_description"),
+                )
+                .badge(
+                    crate::material::badge_pill(true, compact, cx).child(tr!("choice.recommended")),
+                ),
+            ]);
+            let chosen = send.clone();
+            alert
+                .title(tr!("composer.voice_use_title", model = model.clone()))
+                .description(kids!(
+                    v_flex().gap_3(),
+                    div().child(tr!("composer.voice_use_body")),
+                    crate::material::group(cx).child(options)
+                ))
+                .button_props(
+                    DialogButtons::default()
+                        .ok_text(tr!("composer.voice_use_confirm"))
+                        .show_cancel(true),
+                )
+                .on_ok(clone_move!(composer => move |_, window, cx| {
+                    let send = chosen.get();
+                    DevicePreferences::set_send_recordings(send, cx);
+                    composer.update(cx, |composer, cx| match send {
+                        true => composer.record_message(cx),
+                        false => composer.dictate(window, cx),
+                    });
+                    true
+                }))
+        });
     }
 
     fn offer_speech_model(
@@ -199,8 +341,12 @@ impl Composer {
 
     pub(in super::super) fn stop_dictation(&mut self, cx: &mut Context<Self>) -> bool {
         let status = self.voice.state.read(cx).status();
-        if status.is_active() {
-            self.voice.state.update(cx, |state, cx| state.toggle(cx));
+        if self.voice.state.read(cx).take().is_some() && status.is_active() {
+            self.abort_dictation(cx);
+        } else if status.is_active() {
+            self.voice
+                .state
+                .update(cx, |state, cx| state.stop_or_give_up(cx));
         }
         status.is_active()
     }
@@ -210,6 +356,9 @@ impl Composer {
         steer: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.recording_on_its_way() {
+            return true;
+        }
         if !self.voice.state.read(cx).status().is_active() {
             return false;
         }
@@ -221,7 +370,49 @@ impl Composer {
     pub(in super::super) fn abort_dictation(&mut self, cx: &mut Context<Self>) {
         self.voice.insertion = None;
         self.voice.pending_submit = None;
+        self.voice.sending = None;
         self.voice.state.update(cx, |state, cx| state.cancel(cx));
+    }
+
+    pub(in super::super) fn recording_on_its_way(&self) -> bool {
+        self.voice
+            .sending
+            .as_ref()
+            .is_some_and(|sending| self.has_file(sending.file))
+    }
+
+    fn take_recording(
+        &mut self,
+        wav: Vec<u8>,
+        stopped_by_user: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let steer = self.voice.pending_submit.take().unwrap_or(false);
+        let file = self.attach_recording(wav, window, cx);
+        if !stopped_by_user {
+            window.notify_info(tr!("composer.voice_record_ended"), cx);
+        } else if !self.model_hears(cx) {
+            window.notify_info(tr!("composer.voice_record_unheard"), cx);
+        } else {
+            self.voice.sending = Some(Sending { file, steer });
+        }
+    }
+
+    pub(super) fn recording_settled(
+        &mut self,
+        file: u64,
+        uploaded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sending) = self.voice.sending.take_if(|sending| sending.file == file) else {
+            return;
+        };
+        if uploaded {
+            let input = self.input.clone();
+            self.submit(&input, sending.steer, window, cx);
+        }
     }
 
     fn on_dictation_event(
@@ -232,7 +423,8 @@ impl Composer {
     ) {
         match event {
             SpeechEvent::Started => {
-                if self.voice.state.read(cx).status().is_active() {
+                let state = self.voice.state.read(cx);
+                if state.status().is_active() && state.take().is_none() {
                     self.focus(window, cx);
                     let edits =
                         cx.subscribe(&self.input, |this, _, event: &InputEditsEvent, cx| {
@@ -254,6 +446,10 @@ impl Composer {
                     self.submit(&input, steer, window, cx);
                 }
             }
+            SpeechEvent::Recorded {
+                wav,
+                stopped_by_user,
+            } => self.take_recording(wav.clone(), *stopped_by_user, window, cx),
             SpeechEvent::Error(error) => {
                 self.voice.insertion = None;
                 self.voice.pending_submit = None;

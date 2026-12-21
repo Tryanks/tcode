@@ -129,6 +129,9 @@ pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<S
     };
     let host = host
         .with_speech_recognizer(crate::speech::IosRecognizer)
+        .with_voice_recorder(tcode_client::speech::MicrophoneRecorder::new(
+            crate::microphone::IosMicrophone,
+        ))
         .with_platform(platform)
         .with_system_browser(system_browser())
         .with_qr_scanner(|| {

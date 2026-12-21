@@ -123,35 +123,15 @@ pub(crate) fn harness_row(
     let glyph = provider_glyph(harness.kind());
     let key = harness.key();
     let chip = trouble.map(|trouble| {
-        let theme = cx.theme();
-        let (label, bg, fg) = match trouble {
-            Trouble::NotInstalled => (
-                "providers.harness.not_installed",
-                theme.danger,
-                theme.danger_foreground,
-            ),
-            Trouble::Failed => (
-                "providers.harness.failed",
-                theme.danger,
-                theme.danger_foreground,
-            ),
-            Trouble::SignedOut => (
-                "providers.harness.signed_out",
-                theme.warning,
-                theme.warning_foreground,
-            ),
-            Trouble::NeedsAttention => (
-                "providers.status.needs_attention",
-                theme.warning,
-                theme.warning_foreground,
-            ),
-            Trouble::Outdated => (
-                "providers.harness.outdated",
-                theme.warning,
-                theme.warning_foreground,
-            ),
+        use crate::material::StatusTone;
+        let (label, tone) = match trouble {
+            Trouble::NotInstalled => ("providers.harness.not_installed", StatusTone::Danger),
+            Trouble::Failed => ("providers.harness.failed", StatusTone::Danger),
+            Trouble::SignedOut => ("providers.harness.signed_out", StatusTone::Warning),
+            Trouble::NeedsAttention => ("providers.status.needs_attention", StatusTone::Warning),
+            Trouble::Outdated => ("providers.harness.outdated", StatusTone::Warning),
         };
-        crate::material::semantic_chip(tr!(label), bg.opacity(0.12), fg, cx).flex_none()
+        crate::material::status_chip(tone, tr!(label), cx).flex_none()
     });
     let store = store.clone();
     let toggled = harness.clone();
@@ -188,7 +168,7 @@ pub(crate) fn harness_row(
                 .child(
                     Icon::empty()
                         .path("icons/download.svg")
-                        .text_color(cx.theme().info),
+                        .text_color(cx.theme().info_foreground),
                 )
                 .with_text_tooltip(tr!("providers.update_title")))
     .on_click(on_open);

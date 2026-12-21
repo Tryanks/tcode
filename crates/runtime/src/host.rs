@@ -33,6 +33,8 @@ pub struct HostCx {
     pub(crate) author: Option<tcode_core::session::Author>,
     pub(crate) space: Option<String>,
     pub(crate) origin: Option<tcode_core::session::MessageOrigin>,
+    pub(crate) sender: Option<tcode_core::session::ThreadRef>,
+    pub(crate) delivery: Option<tcode_core::session::MessageDelivery>,
     pub(crate) delivery_key: Option<String>,
     pub(crate) completed: std::sync::Arc<std::sync::Mutex<CompletedCommands>>,
     clock: crate::clock::HostClock,
@@ -54,6 +56,8 @@ impl HostCx {
             author: None,
             space: None,
             origin: None,
+            sender: None,
+            delivery: None,
         }
     }
 

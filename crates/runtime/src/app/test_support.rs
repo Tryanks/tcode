@@ -1169,6 +1169,8 @@ pub(super) fn controlled_host(
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
         state.pump_control_requests(cx);
+        state.sweep_cut_off_threads(cx);
+        state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
         state.start_activity(cx);
     });
@@ -1199,6 +1201,8 @@ pub(super) fn played_host(
     state.set_provider_launcher(providers.launcher());
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
+        state.sweep_cut_off_threads(cx);
+        state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
         state.start_activity(cx);
     });
@@ -1226,6 +1230,7 @@ pub(super) fn model_spec(id: &str, name: &str, is_default: bool) -> agent::Model
         display_name: name.into(),
         is_default,
         options: Vec::new(),
+        hears: false,
     }
 }
 

@@ -257,7 +257,7 @@ impl PluginsSettingsPanel {
                 } else if account.failure().is_some() {
                     Icon::new(IconName::TriangleAlert)
                         .xsmall()
-                        .text_color(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
                         .into_any_element()
                 } else {
                     crate::empty()

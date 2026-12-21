@@ -1,5 +1,7 @@
 use super::*;
-use tcode_core::session::{Author, MessageOrigin};
+use tcode_core::control::action;
+use tcode_core::notice::HostNotice;
+use tcode_core::session::{Author, MessageDelivery, MessageOrigin, ThreadRef};
 
 pub(super) const HISTORY_WINDOW_SCREENS: f32 = 6.;
 pub(super) const HISTORY_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
@@ -9,7 +11,25 @@ pub(super) struct HeldHistory {
     pub(super) end: u64,
     pub(super) records: Vec<StoredEvent>,
     pub(super) attribution: Attribution,
+    owner: String,
     pages: Vec<HeldPage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    Thread(ThreadRef),
+    Tcode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Receipt {
+    Delivered {
+        how: Option<tcode_core::session::DeliveryHow>,
+        at: Option<u64>,
+    },
+    Dropped {
+        at: Option<u64>,
+    },
 }
 
 #[derive(Default)]
@@ -17,11 +37,21 @@ pub(super) struct Attribution {
     pub(super) authors: HashMap<String, Option<Author>>,
     pub(super) distinct_authors: HashSet<Option<String>>,
     pub(super) origins: HashMap<String, MessageOrigin>,
+    pub(super) senders: HashMap<String, Sent>,
+    pub(super) deliveries: HashMap<String, MessageDelivery>,
+    pub(super) arrivals: HashMap<String, String>,
+    pub(super) receipts: HashMap<String, Receipt>,
+    pub(super) first_message: Option<String>,
+    unpaired: Vec<ThreadRef>,
 }
 
 impl Attribution {
-    fn index(&mut self, record: &StoredEvent) {
+    fn index(&mut self, owner: &str, record: &StoredEvent) {
         let entry_id = match &record.event {
+            agent::AgentEvent::ControlAction(control) => {
+                self.index_action(owner, record.ts, control);
+                return;
+            }
             agent::AgentEvent::ItemStarted(item)
             | agent::AgentEvent::ItemUpdated(item)
             | agent::AgentEvent::ItemCompleted(item)
@@ -44,6 +74,83 @@ impl Attribution {
         if let Some(origin) = record.origin {
             self.origins.entry(entry_id.clone()).or_insert(origin);
         }
+        let text = match &record.event {
+            agent::AgentEvent::ItemCompleted(agent::ThreadItem {
+                content: agent::ItemContent::UserMessage { text, .. },
+                ..
+            })
+            | agent::AgentEvent::SteerRequested { text, .. } => text,
+            _ => return,
+        };
+        if self.first_message.is_none() {
+            self.first_message = Some(entry_id.clone());
+        }
+        if let Some(delivery) = &record.delivery {
+            if let Some(message_id) = &delivery.message_id {
+                self.arrivals.insert(message_id.clone(), entry_id.clone());
+            }
+            self.deliveries.insert(entry_id.clone(), delivery.clone());
+        }
+        if record.origin != Some(MessageOrigin::Agent) || self.senders.contains_key(entry_id) {
+            return;
+        }
+        let sent = match (&record.sender, tcode_core::notice::host_notice(text)) {
+            (Some(sender), _) => Some(Sent::Thread(sender.clone())),
+            (None, Some(notice)) => Self::notice_sender(&notice),
+            (None, None) => self.unpaired.pop().map(Sent::Thread),
+        };
+        if let Some(sent) = sent {
+            self.senders.insert(entry_id.clone(), sent);
+        }
+    }
+
+    fn index_action(&mut self, owner: &str, at: Option<u64>, control: &agent::ControlAction) {
+        let receipt = match control.action.as_str() {
+            action::MESSAGE_DELIVERED => Receipt::Delivered {
+                how: control.delivery,
+                at,
+            },
+            action::MESSAGE_DROPPED => Receipt::Dropped { at },
+            action::SEND_QUEUED | action::SEND_STEERED | action::SEND_SCHEDULED
+                if control.actor_thread_id != owner && control.message_id.is_none() =>
+            {
+                self.unpaired.push(ThreadRef {
+                    thread_id: control.actor_thread_id.clone(),
+                    title: control.actor_title.clone(),
+                    machine: control.actor_machine.clone(),
+                });
+                return;
+            }
+            _ => return,
+        };
+        if let Some(message_id) = &control.message_id {
+            self.receipts.insert(message_id.clone(), receipt);
+        }
+    }
+
+    fn notice_sender(notice: &HostNotice) -> Option<Sent> {
+        match notice {
+            HostNotice::Orchestrate(callbacks) => callbacks.first().map(|callback| {
+                Sent::Thread(ThreadRef {
+                    thread_id: callback.child_id.clone(),
+                    title: callback.title.clone(),
+                    machine: callback.machine.clone(),
+                })
+            }),
+            HostNotice::Control(messages) => messages
+                .first()
+                .and_then(|message| tcode_core::notice::control_thread(message))
+                .map(|thread| {
+                    Sent::Thread(ThreadRef {
+                        thread_id: thread.thread_id.to_owned(),
+                        title: thread.title,
+                        machine: thread.machine.map(str::to_owned),
+                    })
+                }),
+            HostNotice::PullRequest { .. }
+            | HostNotice::ConditionWatch(_)
+            | HostNotice::ReportReminder => Some(Sent::Tcode),
+        }
     }
 }
 
@@ -54,13 +161,14 @@ struct HeldPage {
 }
 
 impl HeldHistory {
-    pub(super) fn new(from: u64, end: u64, records: Vec<StoredEvent>) -> Self {
+    pub(super) fn new(owner: &str, from: u64, end: u64, records: Vec<StoredEvent>) -> Self {
         let mut held = Self {
             from,
             end,
             records,
             pages: Vec::new(),
             attribution: Attribution::default(),
+            owner: owner.to_owned(),
         };
         held.rebuild_attribution();
         held
@@ -68,7 +176,7 @@ impl HeldHistory {
 
     pub(super) fn extend(&mut self, records: Vec<StoredEvent>, end: u64) {
         for record in &records {
-            self.attribution.index(record);
+            self.attribution.index(&self.owner, record);
         }
         self.records.extend(records);
         self.end = end;
@@ -102,7 +210,7 @@ impl HeldHistory {
     fn rebuild_attribution(&mut self) {
         self.attribution = Attribution::default();
         for record in &self.records {
-            self.attribution.index(record);
+            self.attribution.index(&self.owner, record);
         }
     }
 

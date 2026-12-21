@@ -28,7 +28,7 @@ impl PluginsSettingsPanel {
                     .as_ref()
                     .is_none_or(|catalog| catalog.loading && catalog.marketplaces.is_empty())
             });
-        let success = cx.theme().success;
+        let success = cx.theme().success_foreground;
         let muted = cx.theme().muted_foreground;
         let mut rows: Vec<AnyElement> = names
             .into_iter()
@@ -377,10 +377,9 @@ impl PluginsSettingsPanel {
                 .into_any_element()
         });
         let badges = installed_in.iter().map(|account| {
-            material::semantic_chip(
+            material::status_chip(
+                material::StatusTone::Success,
                 tr!("providers.plugins.installed_in", name = account.name),
-                cx.theme().success.opacity(0.12),
-                cx.theme().success,
                 cx,
             )
         });
@@ -405,7 +404,7 @@ impl PluginsSettingsPanel {
                         col.child(crate::typography::secondary(description, self.touch, cx))
                     }), ..components_line(entry, self.touch, cx), if entry.source.kind == PluginSourceKind::Command => div()
                                 .text_secondary(self.touch, cx)
-                                .text_color(cx.theme().warning)
+                                .text_color(cx.theme().warning_foreground)
                                 .child(tr!("providers.plugins.command_source"))), ..install.map(|install| div().flex_none().child(install)))
             .into_any_element()
     }

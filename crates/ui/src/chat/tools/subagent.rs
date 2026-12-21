@@ -11,8 +11,6 @@ pub(in crate::chat) enum Started<'a> {
         description: &'a str,
         status: ItemStatus,
         summary: Option<&'a str>,
-        model: Option<&'a str>,
-        effort: Option<&'a str>,
     },
     Thread(threads::Start<'a>),
 }
@@ -24,15 +22,12 @@ pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Started<'_>> {
             description,
             status,
             summary,
-            model,
-            effort,
+            ..
         }) => Some(Started::Native {
             agent_type,
             description,
             status: *status,
             summary: summary.as_deref().filter(|text| !text.trim().is_empty()),
-            model: model.as_deref(),
-            effort: effort.as_deref(),
         }),
         EntryContent::Item(ItemContent::ToolCall { .. }) => {
             threads::start(entry).map(Started::Thread)

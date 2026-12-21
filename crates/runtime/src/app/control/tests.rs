@@ -211,6 +211,9 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
             actor_machine: None,
             action: action.into(),
             detail: None,
+            message_id: None,
+            due: None,
+            delivery: None,
         },
     };
     let log = vec![
@@ -850,6 +853,47 @@ fn condition_watch_persists_matches_and_disarms() {
     }
     run_callback_turn(cx, &caller, "caller", delivery_id);
     cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
+}
+
+#[test]
+fn condition_watch_steer_disarms_only_after_the_harness_accepts_it() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-condition-watch-steer");
+    let scene = Scene::new(cx, &store, &["caller"]);
+    std::fs::create_dir_all(scene.root.join("caller")).unwrap();
+    let caller = scene.turn(cx, "caller", "Wait for job");
+    caller
+        .control(
+            cx,
+            "watch_condition",
+            json!({ "command": "echo done", "mode": "exit", "request_id": "job-1" }),
+        )
+        .unwrap();
+
+    let SessionCommand::Steer {
+        request_id, text, ..
+    } = caller.next_command(cx)
+    else {
+        panic!("expected the wake to steer the running turn");
+    };
+    assert!(
+        matches!(host_notice(&text), Some(HostNotice::ConditionWatch(notice)) if notice.id == "job-1")
+    );
+    let listed = caller
+        .control(cx, "list_condition_watches", json!({}))
+        .unwrap();
+    assert_eq!(listed["watches"][0]["pending_wake"], true);
+    scene
+        .state
+        .update(cx, |app, cx| app.sweep_condition_watches(cx));
+    assert!(caller.commands.is_empty());
+
+    caller.play([AgentEvent::SteerAccepted { request_id }]);
+    caller.fence(cx, "caller");
+    let listed = caller
+        .control(cx, "list_condition_watches", json!({}))
+        .unwrap();
+    assert_eq!(listed["watches"], json!([]));
 }
 
 #[test]

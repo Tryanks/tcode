@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
-use gpui::{ClickEvent, ObjectFit, Role, StyledImage as _, img};
-use std::rc::Rc;
+use gpui::{ClickEvent, ObjectFit, Role, ScrollHandle, StyledImage as _, img};
+use std::{cell::Cell, rc::Rc};
 
 use tcode_core::session::SteeringStatus;
 
@@ -15,6 +15,11 @@ use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
 use crate::widgets::copy::{action_button, copy_button};
 
 pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(crate) type SharedClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+const CLAMP_LINES: f32 = 10.;
+const FADE_LINES: f32 = 2.;
+const HINT: Pixels = px(20.);
 pub(crate) type UserMessageArgs<'a> = (
     usize,
     &'a str,
@@ -36,6 +41,7 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) pinned: bool,
     pub(crate) compact: bool,
     pub(crate) copied: bool,
+    pub(crate) expanded: bool,
     pub(crate) markdown: Option<Entity<MarkdownState>>,
     pub(crate) rewind: Option<(RewindMenu, AnyElement)>,
     pub(crate) rewind_failure: Option<AnyElement>,
@@ -81,6 +87,89 @@ pub(crate) fn is_image_path(path: &str) -> bool {
     ))
 }
 
+pub(crate) fn attachment_strip(
+    entry_id: &str,
+    attachments: &[String],
+    images: Vec<ClickHandler>,
+    image_host: crate::store::ImageHost,
+    end: bool,
+    motion: &crate::motion::owned::Owned,
+    cx: &App,
+) -> (Option<gpui::Div>, Option<gpui::Div>) {
+    let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
+        attachments.iter().partition(|path| is_image_path(path));
+    let files = (!file_paths.is_empty()).then(|| {
+        h_flex()
+            .gap_2()
+            .when(end, |strip| strip.justify_end())
+            .flex_wrap()
+            .children(
+                file_paths
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, path)| file_chip(entry_id, index, path, cx)),
+            )
+    });
+    let thumbnails = (!image_paths.is_empty()).then(|| {
+        h_flex()
+            .gap_2()
+            .when(end, |strip| strip.justify_end())
+            .flex_wrap()
+            .children(
+                image_paths
+                    .into_iter()
+                    .zip(images)
+                    .enumerate()
+                    .map(|(image_index, (path, on_click))| {
+                        let menu_path = path.clone();
+                        let path = PathBuf::from(path);
+                        crate::material::accessible_clickable(
+                            div(),
+                            ss!("user-image-{entry_id}-{image_index}"),
+                            Role::Button,
+                            tr_s!("markdown.open_image"),
+                            cx,
+                        )
+                        .size(px(120.))
+                        .rounded(crate::material::radius_card(cx))
+                        .overflow_hidden()
+                        .bg(cx.theme().muted)
+                        .cursor_pointer()
+                        .child(crate::motion::Sampled::new({
+                            let source = crate::store::image_preview(image_host, path, 120., true);
+                            let id = ss!("user-image-{entry_id}-{image_index}");
+                            let motion = motion.clone();
+                            move |window, cx| {
+                                let arrived = crate::motion::image_arrival(
+                                    crate::motion::Clock::from(&motion),
+                                    id,
+                                    &source,
+                                    STEP,
+                                    window,
+                                    cx,
+                                );
+                                img(source)
+                                    .id("attachment-image")
+                                    .size(px(120.))
+                                    .rounded(crate::material::radius_card(cx))
+                                    .object_fit(ObjectFit::Cover)
+                                    .opacity(arrived)
+                                    .with_fallback(crate::image_viewer::unpreviewed(
+                                        true, false, cx,
+                                    ))
+                                    .into_any_element()
+                            }
+                        }))
+                        .on_click(on_click)
+                        .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+    });
+
+    (thumbnails, files)
+}
+
 fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::IntoElement {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
@@ -104,7 +193,13 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
         .max_w(px(420.))
         .overflow_hidden()
         .tooltip(menu_path.clone())
-        .icon(IconName::File)
+        .icon(
+            if tcode_core::attachments::mime_from_path(path).starts_with("audio/") {
+                IconName::Mic
+            } else {
+                IconName::File
+            },
+        )
         .child(
             div()
                 .flex_none()
@@ -128,6 +223,43 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
 pub(crate) struct BubbleHandlers {
     pub(crate) copy: ClickHandler,
     pub(crate) images: Vec<ClickHandler>,
+    pub(crate) toggle_expanded: SharedClickHandler,
+}
+
+#[derive(Clone, Default)]
+struct Natural(Rc<Cell<Pixels>>);
+
+fn clamped(
+    id: SharedString,
+    content: AnyElement,
+    natural: Natural,
+    limit: Pixels,
+    reach: Pixels,
+    open: f32,
+) -> AnyElement {
+    let clip = ScrollHandle::new();
+    let held = (open < 1.).then(|| limit + (natural.0.get() - limit).max(px(0.)) * open);
+    let fade = crate::markdown::FadeOut {
+        clip: clip.clone(),
+        reach,
+        inset: HINT * (1. - open),
+        strength: 1. - open,
+    };
+    let body = div()
+        .id(id)
+        .track_scroll(&clip)
+        .when_some(held, |body, held| body.max_h(held))
+        .overflow_hidden()
+        .child(content)
+        .into_any_element();
+    crate::motion::wrap_prepaint(None, body, move |_, _, body, window, cx| {
+        let body = body.as_mut().expect("child");
+        crate::markdown::fading(Some(fade.clone()), || body.prepaint(window, cx));
+        let measured = clip.bounds().size.height + clip.max_offset().y;
+        if (natural.0.replace(measured) > limit) != (measured > limit) {
+            window.refresh();
+        }
+    })
 }
 
 pub(crate) fn rewind_button(
@@ -166,10 +298,6 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
         fade_text(tr!("rewind.in_progress"))
     )
     .into_any_element()
-}
-
-pub(crate) fn bubble_text_width(text: &str, font_size: Pixels, window: &Window) -> Pixels {
-    bubble_width_of(text, text, font_size, window)
 }
 
 pub(crate) fn bubble_width_of(
@@ -212,6 +340,7 @@ pub(crate) fn user_bubble(
         pinned,
         compact,
         copied,
+        expanded,
         markdown,
         rewind,
         rewind_failure,
@@ -220,7 +349,11 @@ pub(crate) fn user_bubble(
         motion,
     } = data;
     let (offered, mut rewind) = rewind.unzip();
-    let BubbleHandlers { copy, images } = handlers;
+    let BubbleHandlers {
+        copy,
+        images,
+        toggle_expanded,
+    } = handlers;
     let menu_items = bubble_menu_items(Arc::from(visible), offered.clone());
     let prose = crate::typography::chat_prose(cx);
     let (padding_y, padding_x) = crate::material::user_bubble_padding(compact);
@@ -233,6 +366,56 @@ pub(crate) fn user_bubble(
         prose.size,
         window,
     );
+
+    let natural = motion.keep::<Natural>(format!("user-natural-{entry_id}"));
+    let limit = prose.line_height * CLAMP_LINES;
+    let reach = prose.line_height * FADE_LINES;
+    let long = natural.0.get() > limit;
+    let collapse = (long && expanded).then(|| {
+        let toggle = toggle_expanded.clone();
+        action_button(
+            ss!("collapse-user-{entry_id}"),
+            IconName::ChevronsDownUp,
+            tr_s!("chat.message_collapse"),
+            cx,
+        )
+        .touch_in_row(compact)
+        .motion(&motion)
+        .dbg(format!("collapse-user-{entry_id}"))
+        .on_click(move |event, window, cx| toggle(event, window, cx))
+    });
+    let expand = (long && !expanded).then(|| {
+        crate::material::accessible_clickable(
+            div(),
+            ss!("expand-user-{entry_id}"),
+            Role::Button,
+            tr_s!("chat.message_expand"),
+            cx,
+        )
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(reach + HINT + padding_y)
+        .rounded_b(crate::material::radius_user_bubble())
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .child(kids!(
+            h_flex()
+                .h(HINT + padding_y)
+                .px(padding_x)
+                .gap_1()
+                .items_center()
+                .text_xs_tok(cx)
+                .muted_fg(cx),
+            tr!("chat.message_expand"),
+            Icon::new(IconName::ChevronDown).size_3()
+        ))
+        .dbg(format!("expand-user-{entry_id}"))
+        .on_click(move |event, window, cx| toggle_expanded(event, window, cx))
+    });
 
     let hover_key = ss!("user-{entry_id}");
     let reveals = !pinned && !compact;
@@ -260,72 +443,15 @@ pub(crate) fn user_bubble(
         });
         kids!(
             h_flex().gap(gap).items_center().justify_end(),
+            ..collapse,
             ..copy,
             ..rewind
         )
         .into_any_element()
     }));
 
-    let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
-        attachments.iter().partition(|path| is_image_path(path));
-    let files = (!file_paths.is_empty()).then(|| {
-        h_flex().gap_2().justify_end().flex_wrap().children(
-            file_paths
-                .into_iter()
-                .enumerate()
-                .map(|(index, path)| file_chip(entry_id, index, path, cx)),
-        )
-    });
-    let thumbnails = (!image_paths.is_empty()).then(|| {
-        h_flex().gap_2().justify_end().flex_wrap().children(
-            image_paths
-                .into_iter()
-                .zip(images)
-                .enumerate()
-                .map(|(image_index, (path, on_click))| {
-                    let menu_path = path.clone();
-                    let path = PathBuf::from(path);
-                    crate::material::accessible_clickable(
-                        div(),
-                        ss!("user-image-{entry_id}-{image_index}"),
-                        Role::Button,
-                        tr_s!("markdown.open_image"),
-                        cx,
-                    )
-                    .size(px(120.))
-                    .rounded(crate::material::radius_card(cx))
-                    .overflow_hidden()
-                    .bg(cx.theme().muted)
-                    .cursor_pointer()
-                    .child(crate::motion::Sampled::new({
-                        let source = crate::store::image_preview(image_host, path, 120., true);
-                        let id = ss!("user-image-{entry_id}-{image_index}");
-                        let motion = motion.clone();
-                        move |window, cx| {
-                            let arrived = crate::motion::image_arrival(
-                                crate::motion::Clock::from(&motion),
-                                id,
-                                &source,
-                                STEP,
-                                window,
-                                cx,
-                            );
-                            img(source)
-                                .id("attachment-image")
-                                .size(px(120.))
-                                .rounded(crate::material::radius_card(cx))
-                                .object_fit(ObjectFit::Cover)
-                                .opacity(arrived)
-                                .with_fallback(crate::image_viewer::unpreviewed(true, false, cx))
-                                .into_any_element()
-                        }
-                    }))
-                    .on_click(on_click)
-                    .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
-                })
-                .collect::<Vec<_>>(),
-        )
-    });
+    let (thumbnails, files) =
+        attachment_strip(entry_id, attachments, images, image_host, true, &motion, cx);
 
     let content = markdown.map_or_else(
         || div().child(visible.to_string()).into_any_element(),
@@ -339,6 +465,11 @@ pub(crate) fn user_bubble(
                 .into_any_element()
         },
     );
+    let (open_key, clamp_id) = (ss!("user-open-{entry_id}"), ss!("user-clamp-{entry_id}"));
+    let content = crate::motion::Sampled::new(clone_move!(motion => move |window, cx| {
+        let open = motion.transition(open_key, if expanded { 1f32 } else { 0. }, window, cx);
+        clamped(clamp_id, content, natural, limit, reach, open)
+    }));
     let bubble_selector = format!("user-bubble-{entry_id}");
     kids!(v_flex()
     .id(hover_key.clone())
@@ -384,6 +515,7 @@ pub(crate) fn user_bubble(
                 _ => None,
             };
             div()
+                .relative()
                 .w((text_width + padding_x * 2.).ceil() + px(3.))
                 .flex_none()
                 .max_w_3_4()
@@ -400,6 +532,7 @@ pub(crate) fn user_bubble(
                 .fg(cx)
                 .text_token(&prose)
                 .child(content)
+                .children(expand)
         }, ..tags, kids!(h_flex()
             .max_w_full()
             .min_w_0()

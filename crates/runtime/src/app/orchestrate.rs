@@ -1,9 +1,11 @@
+use super::active_session::{Envelope, QueuedMessageKind};
 use super::*;
 use tcode_core::control::RemoteParent;
 use tcode_core::notice::{
-    CHILD_REPORT_REMINDER, ORCHESTRATE_APPROVAL_ID_PHRASE, ORCHESTRATE_APPROVAL_PHRASE,
-    ORCHESTRATE_FALLBACK_LABEL, ORCHESTRATE_QUESTION_ID_PHRASE, ORCHESTRATE_QUESTION_PHRASE,
-    ORCHESTRATE_QUESTIONS_PHRASE, ORCHESTRATE_REPORT_LABEL, callback_header,
+    CHILD_REPORT_FOOTER, CHILD_REPORT_REMINDER, ORCHESTRATE_APPROVAL_ID_PHRASE,
+    ORCHESTRATE_APPROVAL_PHRASE, ORCHESTRATE_FALLBACK_LABEL, ORCHESTRATE_QUESTION_ID_PHRASE,
+    ORCHESTRATE_QUESTION_PHRASE, ORCHESTRATE_QUESTIONS_PHRASE, ORCHESTRATE_REPORT_LABEL,
+    callback_header,
 };
 use tcode_core::project::ChildExpectation;
 use tcode_core::settlement::{AgentDelivery, AgentReport};
@@ -22,8 +24,6 @@ impl Lead {
         }
     }
 }
-
-pub(super) const CHILD_REPORT_FOOTER: &str = "\n\n---\nThe tcode_control report_result tool is the only channel through which your work reaches the thread that started you as its subagent; it cannot see your transcript, and your own turns, waits, background tasks and wake-ups never reach it. When your work is complete, send your complete final report through it once, then end your turn. Make the report self-contained: for a discussion, give your reasoning, recommendations, disagreements, and open questions; for execution, include files changed and commands actually run with their outcomes. Include the evidence behind your conclusions. Only if the tool call fails, write that same complete report as your final message instead — it is sent back as the fallback.";
 
 pub(super) struct PullRequestRegistration {
     pub(super) registration: agent::McpRegistration,
@@ -353,13 +353,12 @@ impl AppState {
             && meta.provider.caps().mcp_servers
     }
 
-    /// Start a subagent, a thread whose `parent_session_id` names the thread that started it,
-    /// owing that thread the report for its first message.
     pub(super) fn install_subagent(
         &mut self,
         mut meta: SessionMeta,
         message: String,
         attachments: Vec<Attachment>,
+        envelope: Envelope,
         cx: &mut HostCx,
     ) -> String {
         let message = if meta.provider.caps().mcp_servers {
@@ -368,7 +367,7 @@ impl AppState {
             message
         };
         meta.expectation = Some(ChildExpectation::opened(cx.clock().unix_secs()));
-        self.install_background_thread(meta, message, attachments, cx)
+        self.install_background_thread(meta, message, attachments, envelope, cx)
     }
 
     pub(super) fn install_background_thread(
@@ -376,6 +375,7 @@ impl AppState {
         meta: SessionMeta,
         first_message: String,
         attachments: Vec<Attachment>,
+        envelope: Envelope,
         cx: &mut HostCx,
     ) -> String {
         self.record_new_meta(&meta, cx);
@@ -396,6 +396,7 @@ impl AppState {
         let first = session.queue.last_mut().unwrap();
         first.origin = MessageOrigin::Agent;
         first.space = cx.space.clone();
+        first.envelope = envelope;
         self.residents.parked.insert(id.clone(), session);
         self.reactivate_session(&id, cx);
         self.ensure_session_started(&id, cx);
@@ -413,11 +414,13 @@ impl AppState {
             self.interrupt_native_subagent_work(thread_id, cx);
         } else {
             self.drop_background(thread_id, cx);
+            self.forget_stored_queue(thread_id, cx);
         }
         let Some(mut meta) = self.find_meta(thread_id) else {
             return;
         };
         meta.cancelled_at = Some(cx.clock().unix_secs());
+        meta.cut_off = None;
         meta.expectation = None;
         meta.updated_at = cx.clock().unix_secs();
         if let Some(child) = self.resident_mut(thread_id) {
@@ -495,6 +498,7 @@ impl AppState {
         );
         child.meta = meta;
         child.draft = false;
+        self.adopt_stored_queue(&mut child, cx);
         self.residents.parked.insert(thread_id.clone(), child);
         self.schedule_timeline_load(thread_id, TimelineLoadTarget::Background, cx);
     }
@@ -524,13 +528,20 @@ impl AppState {
         message: String,
         cx: &mut HostCx,
     ) -> Result<&'static str, String> {
-        let can_steer = self
-            .resident(thread_id)
-            .is_some_and(|child| child.turn_in_flight && child.can_steer());
-        if can_steer && self.steer_host_message(thread_id, &message, Vec::new(), cx) {
-            return Ok("steered");
-        }
-        if !can_steer {
+        if let Some(child) = self
+            .resident_mut(thread_id)
+            .filter(|child| child.steers_now())
+        {
+            let steer = child.host_message(
+                MessageOrigin::Agent,
+                message.clone(),
+                QueuedMessageKind::User,
+                cx,
+            );
+            if self.steer_message(thread_id, steer, cx).is_ok() {
+                return Ok("steered");
+            }
+        } else {
             self.reactivate_session(thread_id, cx);
         }
         if self.residents.live.contains_key(thread_id) {
@@ -538,6 +549,7 @@ impl AppState {
             let child = self.resident_mut(thread_id).unwrap();
             child.push_queued(message, Vec::new());
             child.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
+            child.seal_last(Envelope::from_host(cx));
             let idle = matches!(child.runtime, Runtime::Idle);
             if self.dispatch_next_queued(thread_id, cx).is_err() {
                 return Err("child provider is unavailable".into());
@@ -553,6 +565,7 @@ impl AppState {
         let queued = child.queue.last_mut().unwrap();
         queued.origin = MessageOrigin::Agent;
         queued.space = cx.space.clone();
+        queued.envelope = Envelope::from_host(cx);
         let idle = matches!(child.runtime, Runtime::Idle);
         if !idle && !child.turn_in_flight {
             self.on_background_turn_completed(thread_id, cx);
@@ -561,26 +574,6 @@ impl AppState {
             self.ensure_session_started(thread_id, cx);
         }
         Ok("queued")
-    }
-
-    pub(super) fn steer_host_message(
-        &mut self,
-        thread: &str,
-        text: &str,
-        reports: Vec<ReportHandover>,
-        cx: &mut HostCx,
-    ) -> bool {
-        let request_id = self.record_steer_request(thread, text, &[], cx);
-        let steer = PendingSteer {
-            request_id,
-            text: text.to_owned(),
-            attachments: Vec::new(),
-            author: cx.author.clone(),
-            space: cx.space.clone(),
-            origin: cx.origin,
-            reports,
-        };
-        self.hand_over_steer(thread, steer, text.to_owned(), cx)
     }
 
     pub(super) fn thread_quiescent(&self, id: &str) -> bool {
@@ -997,15 +990,25 @@ impl AppState {
             .or(callback_cx.space);
         let cx = &mut callback_cx;
         let space = cx.space.clone();
-        let can_steer = self
-            .resident(parent_id)
-            .is_some_and(|parent| parent.turn_in_flight && parent.can_steer());
         let reports: Vec<_> = report.into_iter().collect();
-        if can_steer && self.steer_host_message(parent_id, &text, reports.clone(), cx) {
-            return;
+        if let Some(parent) = self
+            .resident_mut(parent_id)
+            .filter(|parent| parent.steers_now())
+        {
+            let mut message = parent.host_message(
+                MessageOrigin::Agent,
+                text.clone(),
+                QueuedMessageKind::OrchestrateCallback,
+                cx,
+            );
+            message.reports = reports.clone();
+            if self.steer_message(parent_id, message, cx).is_ok() {
+                return;
+            }
         }
 
         self.reactivate_session(parent_id, cx);
+        let envelope = Envelope::from_host(cx);
         self.queue_automatic_turn(
             parent_id,
             |parent| {
@@ -1013,6 +1016,8 @@ impl AppState {
                 if let Some(message) = parent.queue.iter_mut().find(|message| message.id == id) {
                     message.reports.extend(reports);
                     message.space = space.or(message.space.take());
+                    message.envelope.steer_when_running = true;
+                    message.envelope.sent_at = message.envelope.sent_at.or(envelope.sent_at);
                 }
             },
             cx,

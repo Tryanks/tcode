@@ -1,12 +1,14 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::draw_settled;
+use crate::test_frames::{click_settled, draw_settled};
 use agent::ItemStatus;
 use gpui::TestAppContext;
 use tcode_core::session::TurnMeta;
 
 #[gpui::test]
-fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
+fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
+    cx: &mut TestAppContext,
+) {
     use gpui::{VisualTestContext, px, size};
     use tcode_core::session::SteeringStatus;
 
@@ -15,6 +17,7 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         status,
         attachments: Vec::new(),
     };
+    let results = "[orchestrate] thread a (\"First\") reported.\nResult (reported via report_result):\none\n\n[orchestrate] thread b (\"Second\") failed.\nthe provider closed";
     let mut timeline = Timeline::default();
     timeline.turns = vec![TurnMeta {
         running: true,
@@ -33,10 +36,7 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         entry("steer", steer("also do this".into(), SteeringStatus::Pending)),
         entry(
             "results",
-            steer(
-                "[orchestrate] thread a (\"First\") reported.\nResult (reported via report_result):\none\n\n[orchestrate] thread b (\"Second\") failed.\nthe provider closed".into(),
-                SteeringStatus::Pending,
-            ),
+            steer(results.into(), SteeringStatus::Pending),
         ),
         entry(
             "request",
@@ -94,7 +94,7 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         "the condition watch's wake is not its collapsed card"
     );
     assert!(
-        cx.debug_bounds("condition-watch-update-body-condition-watch-update-condition")
+        cx.debug_bounds("received-condition-watch-update-condition-copy")
             .is_none(),
         "the condition watch card should start collapsed"
     );
@@ -105,19 +105,6 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
     ] {
         assert!(cx.debug_bounds(card).is_some(), "{card} is not a card");
     }
-    for pending in [
-        "callback-card-steering-orchestrate-callback-results-0",
-        "callback-card-steering-orchestrate-callback-results-1",
-    ] {
-        assert!(
-            cx.debug_bounds(pending).is_some(),
-            "{pending} is not marked"
-        );
-    }
-    assert!(
-        cx.debug_bounds("callback-card-steering-orchestrate-callback-request-0")
-            .is_none()
-    );
     assert!(
         cx.debug_bounds("callback-card-gone-orchestrate-callback-request-0")
             .is_some(),
@@ -129,39 +116,360 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         "a request no child waits on is offered an answer"
     );
     for bubble in [
-        "steering-wake",
-        "steering-results",
-        "steering-request",
-        "steering-reminder",
-        "steering-watch",
+        "user-bubble-wake",
+        "user-bubble-results",
+        "user-bubble-request",
+        "user-bubble-reminder",
+        "user-bubble-watch",
     ] {
         assert!(cx.debug_bounds(bubble).is_none(), "{bubble} is a bubble");
     }
-    for message in ["incoming-reminder", "incoming-watch"] {
-        assert!(
-            cx.debug_bounds(message).is_some(),
-            "{message} is not a message"
-        );
-    }
     assert!(
-        cx.debug_bounds("incoming-open-watch-0").is_some(),
-        "the message does not name its thread"
+        cx.debug_bounds("activity-report-reminder-reminder")
+            .is_some(),
+        "Tcode's reminder is not a line"
     );
     assert!(
-        cx.debug_bounds("incoming-steering-watch").is_some(),
-        "the pending message is not marked"
+        cx.debug_bounds("activity-actor-control-wake-watch-0")
+            .is_some(),
+        "the wake does not name the thread it watched"
     );
-
-    let body = "callback-card-body-orchestrate-callback-request-0";
-    assert!(cx.debug_bounds(body).is_none());
+    assert!(
+        cx.debug_bounds("received-orchestrate-callback-results-0-toggle")
+            .is_none(),
+        "a callback merged with a later one carries its own copy of the text"
+    );
     let toggle = cx
-        .debug_bounds("callback-card-toggle-orchestrate-callback-request-0")
-        .expect("a request offers its whole text");
+        .debug_bounds("received-orchestrate-callback-results-1-toggle")
+        .expect("the last merged callback does not disclose what the agent received");
     cx.simulate_click(toggle.center(), gpui::Modifiers::default());
     draw_settled(cx);
+    let copy = cx
+        .debug_bounds("received-orchestrate-callback-results-1-copy")
+        .expect("the disclosure does not open");
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(results),
+        "the disclosure does not hold the whole stored text"
+    );
+}
+
+fn open_recorded(
+    cx: &mut TestAppContext,
+    threads: Vec<(tcode_core::project::SessionMeta, Vec<agent::AgentEvent>)>,
+) -> (
+    gpui::Entity<crate::store::WorkspaceStore>,
+    gpui::Entity<ChatView>,
+    &mut gpui::VisualTestContext,
+) {
+    cx.update(crate::markdown::init);
+    let shown = threads.last().expect("a thread to show").0.id.clone();
+    let mut live = crate::test_client::LiveHost::with_services(
+        cx,
+        "recorded-thread",
+        tcode_runtime::pipe::HostServices::default(),
+        |disk, _| {
+            for (meta, log) in threads {
+                record_thread(disk, &meta, log);
+            }
+        },
+    );
+    let store = live.store.clone();
+    store.update(cx, |store, cx| store.show_alone(shown.clone(), cx));
+    live.wait_until(cx, "the thread's timeline", |cx| {
+        store.read_with(cx, |store, cx| {
+            !store.chat_loading_for(Some(&shown), cx)
+                && store.session_status_for(Some(&shown), cx).is_some()
+        })
+    });
+    cx.on_quit(move || drop(live));
+    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    let (chat, window) = open_chat(cx, false, store.clone(), window_state, shown);
+    (store, chat, window)
+}
+
+fn turn_of(id: &str, items: Vec<agent::AgentEvent>) -> Vec<agent::AgentEvent> {
+    std::iter::once(agent::AgentEvent::TurnStarted { turn_id: id.into() })
+        .chain(items)
+        .chain([agent::AgentEvent::TurnCompleted {
+            turn_id: id.into(),
+            status: agent::TurnStatus::Completed,
+            usage: None,
+        }])
+        .collect()
+}
+
+fn done(id: &str, content: ItemContent) -> agent::AgentEvent {
+    agent::AgentEvent::ItemCompleted(agent::ThreadItem {
+        id: id.into(),
+        parent_item_id: None,
+        content,
+    })
+}
+
+#[gpui::test]
+fn a_message_another_thread_put_in_is_a_card_never_a_user_bubble(cx: &mut TestAppContext) {
+    let lead = thread_meta(None);
+    let mut child = thread_meta(None);
+    child.parent_session_id = Some(lead.id.clone());
+    let user = |id: &str, text: &str| {
+        done(
+            id,
+            ItemContent::UserMessage {
+                text: text.into(),
+                attachments: Vec::new(),
+            },
+        )
+    };
+    let log = [
+        turn_of("first", vec![user("brief", "Survey the parser.")]),
+        turn_of("second", vec![user("later", "Write the table.")]),
+    ]
+    .concat();
+    let (_, _, cx) = open_recorded(cx, vec![(lead, Vec::new()), (child, log)]);
+    for id in ["brief", "later"] {
+        assert!(
+            cx.debug_bounds(format!("callback-card-message-{id}").leak())
+                .is_some(),
+            "{id} is not a message card"
+        );
+        assert!(
+            cx.debug_bounds(format!("user-bubble-{id}").leak())
+                .is_none(),
+            "{id} is drawn as the user's own message"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut TestAppContext) {
+    let lead = thread_meta(None);
+    let mut child = thread_meta(None);
+    child.parent_session_id = Some(lead.id.clone());
+    let user = |id: &str, text: String| {
+        done(
+            id,
+            ItemContent::UserMessage {
+                text,
+                attachments: Vec::new(),
+            },
+        )
+    };
+    let long = (1..=5)
+        .map(|step| format!("- Step {step}: survey the parser."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let log = [
+        turn_of("first", vec![user("brief", long)]),
+        turn_of(
+            "second",
+            vec![user("later", "Write the table.\nKeep it short.".into())],
+        ),
+    ]
+    .concat();
+    let (_, _, cx) = open_recorded(cx, vec![(lead, Vec::new()), (child, log)]);
+    draw_settled(cx);
+
     assert!(
-        cx.debug_bounds(body).is_some(),
-        "the request is not shown whole"
+        cx.debug_bounds("callback-card-toggle-message-later")
+            .is_none(),
+        "a message that fits offers to show more of itself"
+    );
+    let body = "callback-card-body-message-brief";
+    let cut = cx
+        .debug_bounds(body)
+        .expect("the long message's body")
+        .size
+        .height;
+    click_settled(cx, "callback-card-toggle-message-brief");
+    let whole = cx
+        .debug_bounds(body)
+        .expect("the long message's body")
+        .size
+        .height;
+    assert!(
+        whole > cut,
+        "a message of five lines is not cut until it is shown in full"
+    );
+}
+
+#[gpui::test]
+fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
+    let thread = thread_meta(None);
+    let action = |actor: &str, key: &str, message_id: Option<&str>| {
+        agent::AgentEvent::ControlAction(agent::ControlAction {
+            actor_thread_id: actor.into(),
+            actor_title: format!("{actor} title"),
+            actor_machine: None,
+            action: key.into(),
+            detail: None,
+            message_id: message_id.map(str::to_owned),
+            due: None,
+            delivery: None,
+        })
+    };
+    let sent = done(
+        "send",
+        ItemContent::ToolCall {
+            name: "mcp__tcode_control__send_message".into(),
+            input: serde_json::json!({"thread_ids": ["peer"], "text": "Keep the old bindings."}),
+            output: Some(
+                r#"{"results":[{"target":"peer","outcome":"applied","reason":"queued"}]}"#.into(),
+            ),
+            status: ItemStatus::Completed,
+            image_reads: Vec::new(),
+            family: None,
+        },
+    );
+    let log = [
+        turn_of(
+            "told",
+            vec![
+                sent,
+                action(&thread.id, tcode_core::control::action::SEND_QUEUED, None),
+            ],
+        ),
+        turn_of(
+            "untold",
+            vec![action(
+                &thread.id,
+                tcode_core::control::action::INTERRUPT,
+                None,
+            )],
+        ),
+        turn_of(
+            "lost",
+            vec![action(
+                "peer",
+                tcode_core::control::action::SEND_QUEUED,
+                Some("gone"),
+            )],
+        ),
+    ]
+    .concat();
+    let id = thread.id.clone();
+    let (store, _, cx) = open_recorded(cx, vec![(thread, log)]);
+    let recorded: Vec<(String, String, String)> = store.read_with(cx, |store, cx| {
+        store
+            .with_timeline_for(
+                Some(&id),
+                |timeline| {
+                    timeline
+                        .entries
+                        .iter()
+                        .filter_map(|entry| match &entry.content {
+                            EntryContent::ControlAction(action) => Some((
+                                entry.id.clone(),
+                                action.actor_thread_id.clone(),
+                                action.action.clone(),
+                            )),
+                            _ => None,
+                        })
+                        .collect()
+                },
+                cx,
+            )
+            .unwrap_or_default()
+    });
+    let entry_of = |actor: &str, key: &str| {
+        recorded
+            .iter()
+            .find(|(_, by, done)| by == actor && done == key)
+            .map(|(entry, _, _)| entry.clone())
+            .expect("the action is recorded")
+    };
+    let told = entry_of(&id, tcode_core::control::action::SEND_QUEUED);
+    assert!(
+        cx.debug_bounds(format!("activity-{told}").leak()).is_none(),
+        "a thread's own send is told twice"
+    );
+    let untold = entry_of(&id, tcode_core::control::action::INTERRUPT);
+    assert!(
+        cx.debug_bounds(format!("activity-{untold}").leak())
+            .is_some(),
+        "a thread's own action no row tells is hidden"
+    );
+    assert!(
+        cx.debug_bounds(format!("activity-actor-{untold}").leak())
+            .is_none(),
+        "a thread's own action names the thread as someone else"
+    );
+    let lost = entry_of("peer", tcode_core::control::action::SEND_QUEUED);
+    assert!(
+        cx.debug_bounds(format!("activity-lost-{lost}").leak())
+            .is_some(),
+        "a message that never arrived is not reported"
+    );
+}
+
+#[gpui::test]
+fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &mut TestAppContext) {
+    use crate::chat::timeline::outbound::SendState;
+    use tcode_core::session::DeliveryHow;
+    let thread = thread_meta(None);
+    let sent = done(
+        "send",
+        ItemContent::ToolCall {
+            name: "mcp__tcode_control__send_message".into(),
+            input: serde_json::json!({"thread_ids": ["peer"], "text": "Rebase on main."}),
+            output: Some(
+                serde_json::json!({"results": [{
+                    "target": "peer",
+                    "outcome": "applied",
+                    "reason": "queued",
+                    "delivery": "queued",
+                    "message_id": "m1",
+                }]})
+                .to_string(),
+            ),
+            status: ItemStatus::Completed,
+            image_reads: Vec::new(),
+            family: None,
+        },
+    );
+    let delivered = agent::AgentEvent::ControlAction(agent::ControlAction {
+        actor_thread_id: "peer".into(),
+        actor_title: "peer title".into(),
+        actor_machine: None,
+        action: tcode_core::control::action::MESSAGE_DELIVERED.into(),
+        detail: None,
+        message_id: Some("m1".into()),
+        due: None,
+        delivery: Some(DeliveryHow::AfterTurn),
+    });
+    let log = [turn_of("sending", vec![sent]), vec![delivered]].concat();
+    let id = thread.id.clone();
+    let (store, chat, cx) = open_recorded(cx, vec![(thread, log)]);
+    let entry = store
+        .read_with(cx, |store, cx| {
+            store.with_timeline_for(
+                Some(&id),
+                |timeline| {
+                    timeline
+                        .entries
+                        .iter()
+                        .find(|entry| entry.id == "send")
+                        .cloned()
+                },
+                cx,
+            )
+        })
+        .flatten()
+        .expect("the send is recorded");
+    let call = crate::chat::tools::threads::outbound(&entry).expect("the send is an outbound row");
+    let states = chat.read_with(cx, |chat, cx| chat.timeline.read(cx).states(&call, cx));
+    assert!(
+        matches!(
+            states.as_slice(),
+            [SendState::Delivered {
+                how: Some(DeliveryHow::AfterTurn),
+                ..
+            }]
+        ),
+        "{states:?}"
     );
 }
 

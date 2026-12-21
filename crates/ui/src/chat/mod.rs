@@ -108,9 +108,9 @@ crate::actions!(tcode_chat =>
 use self::model::{
     LimitResumeAction, RowRenderArgs, Segment, activity_run_duration_ms, displayed_error_text,
     divergent_served_model, entry_in_progress, hidden_running_activities, latest_message_ids,
-    limit_resume_action, live_edit_counts, notice_keys, partition_activity_run,
-    plain_text_as_markdown, segment_entries, timeline_overdraw, user_content, user_notice,
-    work_log_capsule_label, work_log_counts, work_log_key, work_log_outcome,
+    limit_resume_action, live_edit_counts, partition_activity_run, plain_text_as_markdown,
+    segment_entries, timeline_overdraw, user_content, user_notice, work_log_capsule_label,
+    work_log_counts, work_log_key, work_log_outcome,
 };
 use self::timeline::rows::{
     ListSync, RowPart, TimelineContinuity, TimelineRow, TurnIndexCache, row_of_entry, rows_of_turn,
@@ -860,7 +860,7 @@ impl ChatView {
                 (line, failure.is_some())
             });
             let status = motion.shown("status", status, window, cx).map(|status| {
-                let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
+                let (danger, muted) = (cx.theme().danger_foreground, cx.theme().muted_foreground);
                 let line = motion.cross_fade(
                     "status-line",
                     status.value.clone(),

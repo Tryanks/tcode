@@ -14,7 +14,7 @@ use super::detail::{PullRequestView, TextState, reason};
 use crate::ui_prelude::*;
 use crate::{
     diff::list::DiffList, diff::list::DiffListHost, diff::list::DiffSelectionMenu,
-    diff::list::FileLayout, diff::list::FileMenu, diff::list::GapState, diff::list::kind_rail,
+    diff::list::FileLayout, diff::list::FileMenu, diff::list::GapState, diff::list::kind_tone,
     diff::list::render_list, diff::list::render_notice, diff::model::DiffColors,
     diff::model::ExpandDir, diff::model::FileDiffInput, diff::model::RenderedFile,
     diff::model::build_file, diff::model::reconstruct_from_text, material, overlay::Notification,
@@ -1007,7 +1007,8 @@ impl PullRequestView {
             .w_full()
             .text_xs_tok(cx)
             .cursor_pointer(),
-            Icon::new(IconName::File).text_color(kind_rail(file.kind, cx).unwrap_or(muted)),
+            Icon::new(IconName::File)
+                .text_color(kind_tone(file.kind).map_or(muted, |tone| tone.foreground(cx)),),
             kids!(
                 h_flex().grow_clip(),
                 div()
@@ -1447,7 +1448,7 @@ impl DiffListHost for PullRequestView {
         let changed = self.viewed_state(path) == Viewed::Changed;
         let text = div()
             .text_secondary(false, cx)
-            .text_color(cx.theme().warning);
+            .text_color(cx.theme().warning_foreground);
         Some(
             crate::motion::sampled_fade_if(
                 gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),

@@ -438,7 +438,7 @@ impl MoveProjectDialog {
                     .children(preview.blockers.iter().map(|blocker| {
                         div()
                             .text_secondary(false, cx)
-                            .text_color(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
                             .child(blocker_sentence(blocker, machine))
                     }))
                     .into_any_element(),
@@ -473,7 +473,7 @@ impl Render for MoveProjectDialog {
             (Some(Preview::Failed(reason)), _) => Some(
                 div()
                     .text_secondary(false, cx)
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .child(t!("preview_failed", reason = reason.clone()))
                     .into_any_element(),
             ),
@@ -732,7 +732,7 @@ impl Render for MoveProgress {
                 ..self.error.clone().map(|error| {
                     div()
                         .text_secondary(false, cx)
-                        .text_color(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
                         .child(error)
                 })
             )

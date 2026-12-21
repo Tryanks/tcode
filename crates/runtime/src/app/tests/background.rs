@@ -456,7 +456,21 @@ fn a_report_queued_when_the_host_stops_reaches_the_lead_once_after_it_starts() {
 
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
+    cx.run_until_parked();
+    assert_eq!(
+        providers.count(),
+        0,
+        "the lead was cut off with its own turn"
+    );
+    state.cmd_ok(
+        cx,
+        Command::RestoreCutOff {
+            session_ids: vec!["parent".into()],
+        },
+    );
     let lead = providers.started(cx, 0);
+    lead.start_turn(cx, "restored");
+    lead.play([completed_turn("restored")]);
     let (delivery_id, text) = lead.next_turn(cx);
     assert!(text.contains("the provider closed"), "{text}");
     lead.play([AgentEvent::TurnAccepted { delivery_id }]);
