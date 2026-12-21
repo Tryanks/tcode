@@ -1034,6 +1034,8 @@ impl TimelineView {
         let copied = self.copied.is(&copy_key);
         let mark = copy_key;
         let copy_text: Arc<str> = Arc::from(visible);
+        let expanded_key = format!("user-expanded-{entry_id}");
+        let expanded = self.expanded.contains(&expanded_key);
         let image_host = self.workspace_store.read(cx).image_host();
         let images = self.image_openers(attachments, cx);
         let steer = steering.map(|steering| {
@@ -1062,6 +1064,7 @@ impl TimelineView {
                 compact: self.window_state.read(cx).compact,
                 pinned,
                 copied,
+                expanded,
                 markdown,
                 rewind,
                 rewind_failure,
@@ -1075,6 +1078,16 @@ impl TimelineView {
                     this.mark_copied(mark.clone(), cx);
                 })),
                 images,
+                toggle_expanded: Rc::new(cx.listener({
+                    let entry_id = entry_id.to_owned();
+                    move |this, _, _, cx| {
+                        if !this.expanded.remove(&expanded_key) {
+                            this.expanded.insert(expanded_key.clone());
+                        }
+                        this.remeasure_activity(turn, &entry_id, cx);
+                        cx.notify();
+                    }
+                })),
             },
             window,
             cx,

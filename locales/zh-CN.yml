@@ -127,6 +127,8 @@ chat:
     schedule: "用量上限重置后继续"
   steering: "正在追加提示…"
   steered: "已追加提示"
+  message_expand: "展开全文"
+  message_collapse: "收起消息"
   plan_title: "计划"
   plan_feedback_hint: "批准这份计划，或在下方回复让它继续规划。"
   plan_mode_entered: "进入规划模式"
