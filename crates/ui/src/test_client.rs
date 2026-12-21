@@ -39,6 +39,7 @@ pub(crate) struct TestHost {
     pub expect_host_id: Option<String>,
     pub speech: Option<Rc<dyn SpeechRecognizer>>,
     pub model_speech: Option<tcode_client::speech::ModelSpeech>,
+    pub recorder: Option<Rc<dyn tcode_client::speech::VoiceRecorder>>,
     pub outbox: Option<Arc<dyn Storage>>,
     pub drops: Option<async_channel::Receiver<DroppedFiles>>,
     pub hosts: RefCell<Vec<PairedHost>>,
@@ -80,6 +81,7 @@ impl Default for TestHost {
             expect_host_id: None,
             speech: None,
             model_speech: None,
+            recorder: None,
             outbox: None,
             drops: None,
             hosts: RefCell::new(Vec::new()),
@@ -170,6 +172,9 @@ impl ClientHost for TestHost {
     }
     fn model_speech(&self, _: &HostLink) -> Option<tcode_client::speech::ModelSpeech> {
         self.model_speech.clone()
+    }
+    fn voice_recorder(&self) -> Option<Rc<dyn tcode_client::speech::VoiceRecorder>> {
+        self.recorder.clone()
     }
     fn outbox_storage(&self, _: &str) -> Option<Arc<dyn Storage>> {
         self.outbox.clone()

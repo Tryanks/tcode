@@ -641,6 +641,7 @@ fn scope_subscriptions_and_provider_choices_have_literal_wire_contracts() {
                 display_name: "Model".into(),
                 is_default: true,
                 options: vec![],
+                hears: false,
             }],
         }],
         policy: SpacePolicy::new_space(),

@@ -554,6 +554,9 @@ fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Op
         display_name,
         is_default,
         options,
+        hears: model
+            .array_at("inputModalities")
+            .is_some_and(|modalities| modalities.iter().any(|modality| modality == "audio")),
     })
 }
 

@@ -721,6 +721,14 @@ settings:
     description_linux: "システムトレイのアイコンに、対応待ち・未読・作業中のスレッドを表示します。ウィンドウを閉じても Tcode はトレイで動作を続けます。終了はアイコンのメニューから行います。トレイのないデスクトップでは、ウィンドウを閉じると終了します。"
   voice:
     title: "音声入力"
+    hearing_section: "音声を聞けるモデル"
+    hearing:
+      title: "音声を聞けるモデルでのマイクの動作"
+      description: "選択中のモデルが音声に対応している場合に適用されます（GPT-6.3 Astra など）。それ以外のモデルには常にテキストを送ります。"
+      text: "テキストに変換"
+      text_description: "話した内容を下書きに書き起こします。確認してから送信できます。"
+      recording: "録音をそのまま送信"
+      recording_description: "停止すると、音声がそのままメッセージとして送信されます。モデルはあなたの言葉を直接聞きます。録音はモデルの提供元に送られます。"
     engine_section: "認識方法"
     engine:
       title: "音声の認識に使うもの"
@@ -1406,6 +1414,14 @@ composer:
   voice_model_offer: "音声入力は SenseVoice Small モデルを使い、このデバイス上で認識します。ダウンロードサイズは %{size} です。録音がこのデバイスの外に出ることはありません。"
   voice_model_offer_remote: "音声入力は SenseVoice Small モデルを使い、%{machine} 上で認識します。そのマシンに %{size} をダウンロードします。録音はそこへ送られて認識され、保存されません。"
   voice_model_download: "ダウンロード"
+  voice_record_start: "音声メッセージを録音"
+  voice_record_stop: "停止して録音を送信"
+  voice_record_discard: "録音を破棄"
+  voice_record_ended: "録音が自動的に終了しました（最長時間に達したか、マイクが中断されました）。録音済みの内容は下書きに添付済みで、まだ送信していません。"
+  voice_record_unheard: "選択中のモデルは音声を聞けません。録音は下書きに添付済みで、送信していません。"
+  voice_use_title: "%{model} はあなたの声を聞けます"
+  voice_use_body: "音声を聞けるモデルでのマイクの動作を選んでください。あとで「設定 → 音声入力」から変更できます。"
+  voice_use_confirm: "続ける"
   queued_from:
     after_turn: "このターンの後に配信"
     joining: "ターン開始後に追加"

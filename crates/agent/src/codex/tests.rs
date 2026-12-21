@@ -1085,6 +1085,14 @@ fn maps_model_list_entries_skips_hidden_and_marks_tier_speeds() {
         ("contextWindow", Some("272k"), "272k", "872k", 2)
     );
 
+    for (modalities, hears) in [
+        (json!(["text", "image", "audio"]), true),
+        (json!(["text", "image"]), false),
+    ] {
+        let listed = json!({"model": "gpt-x", "inputModalities": modalities});
+        assert_eq!(map_model(&listed, None).unwrap().hears, hears);
+    }
+
     let tiers = map_model(&j(r#"{"model":"gpt-x","displayName":"gpt-x","supportedReasoningEfforts":[],"serviceTiers":[{"id":"priority","name":"Fast","description":""},{"id":"flex","name":"Flex","description":""},{"id":"ultrafast","name":"Ultrafast","description":""}],"defaultServiceTier":null}"#), None).unwrap();
     assert_eq!(tiers.options.len(), 2);
     let (id, _, role, opts) = select_opt(&tiers, 0);

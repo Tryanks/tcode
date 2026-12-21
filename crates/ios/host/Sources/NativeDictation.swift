@@ -252,6 +252,11 @@ private final class NativeDictation {
     }
 }
 
+@MainActor
+func endDictation() {
+    for session in Array(Dictation.sessions.values) { session.preempt() }
+}
+
 private func speechLanguage(_ bytes: UnsafePointer<UInt8>?, _ length: Int) -> String {
     guard let bytes else { return "" }
     return String(decoding: UnsafeBufferPointer(start: bytes, count: length), as: UTF8.self)
@@ -266,7 +271,8 @@ public func tcodeSpeechAvailable(_ bytes: UnsafePointer<UInt8>?, _ length: Int) 
 public func tcodeSpeechStart(_ id: UInt64, _ bytes: UnsafePointer<UInt8>?, _ length: Int) {
     MainActor.assumeIsolated {
         // Only one session may own AVAudioSession's microphone at a time.
-        for session in Array(Dictation.sessions.values) { session.preempt() }
+        endDictation()
+        MicrophoneCaptures.endAll()
         let session = NativeDictation(id: id, language: speechLanguage(bytes, length))
         Dictation.sessions[id] = session
         session.start()

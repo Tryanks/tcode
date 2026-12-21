@@ -103,6 +103,7 @@ fn catalog(listed: &Value) -> Vec<ModelSpec> {
                 display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: false,
                 options: Vec::new(),
+                hears: false,
             })
         })
         .collect()

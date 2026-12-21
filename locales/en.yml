@@ -721,6 +721,14 @@ settings:
     description_linux: "An icon in the system tray lists the threads that need you, are unread or are working. Closing the window keeps Tcode running there; quit from the icon's menu. On a desktop without a tray, closing the window still quits."
   voice:
     title: "Voice input"
+    hearing_section: "MODELS THAT HEAR"
+    hearing:
+      title: "With a model that hears, the microphone"
+      description: "Applies when the selected model takes audio, such as GPT-6.3 Astra. Other models always get text."
+      text: "Writes text"
+      text_description: "What you say is recognized into the draft, for you to check and send."
+      recording: "Sends the recording"
+      recording_description: "When you stop, the audio goes out as your message. The model hears your own words, and the recording is sent to its provider."
     engine_section: "RECOGNITION"
     engine:
       title: "Recognize speech with"
@@ -1406,6 +1414,14 @@ composer:
   voice_model_offer: "Voice input recognizes speech on this device with SenseVoice Small, a %{size} download. Recordings never leave the device."
   voice_model_offer_remote: "Voice input recognizes speech on %{machine} with SenseVoice Small, a %{size} download to that machine. Recordings are sent there to be recognized and are not kept."
   voice_model_download: "Download"
+  voice_record_start: "Record a message"
+  voice_record_stop: "Stop and send the recording"
+  voice_record_discard: "Discard the recording"
+  voice_record_ended: "Recording ended on its own: it reached the longest length or the microphone was interrupted. What was recorded is attached to your draft and not sent yet."
+  voice_record_unheard: "The selected model cannot hear audio. The recording is attached to your draft and not sent."
+  voice_use_title: "%{model} can hear you"
+  voice_use_body: "Choose what the microphone does with models that hear. You can change it later in Settings → Voice input."
+  voice_use_confirm: "Continue"
   queued_from:
     after_turn: "Arrives after this turn"
     joining: "Joins this turn as it starts"

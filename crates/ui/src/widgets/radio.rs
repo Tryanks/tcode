@@ -1,4 +1,4 @@
-use crate::dsl::StyledUiExt as _;
+use crate::dsl::{DbgExt as _, StyledUiExt as _};
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
@@ -135,7 +135,8 @@ fn option_row(
     let on_select = option.on_select.clone();
     let title_line = cx.theme().tokens.typography.md.line_height;
     crate::kids!(
-        Radio::new(id)
+        Radio::new(id.clone())
+            .dbg(id.to_string())
             .track_focus(&focus)
             .checked(option.selected)
             .disabled(disabled)

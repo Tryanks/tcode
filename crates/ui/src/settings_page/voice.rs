@@ -13,8 +13,15 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let hearing = self.records_voice.then(|| {
+            crate::settings_rows::settings_group(
+                t!("hearing_section"),
+                vec![self.hearing_row(cx)],
+                cx,
+            )
+        });
         let Some(speech) = self.speech.clone() else {
-            return v_flex();
+            return kids!(v_flex(), ..hearing);
         };
         let uses_model = cfg!(not(target_os = "macos")) || DevicePreferences::model_dictation(cx);
         let engine = cfg!(target_os = "macos").then(|| {
@@ -31,9 +38,50 @@ impl SettingsPage {
             .map(|status| self.speech_model_group(&speech, status, window, cx));
         kids!(
             v_flex().gap(crate::material::section_gap(cx)),
+            ..hearing,
             ..engine,
             ..model
         )
+    }
+
+    fn hearing_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let send = DevicePreferences::send_recordings(cx).unwrap_or(false);
+        let option =
+            |value: bool, id: &'static str, label: String, description: String| SelectRowOption {
+                value,
+                id: id.into(),
+                label: label.into(),
+                description: Some(description.into()),
+                selected: value == send,
+            };
+        let (text, recording) = (ts!("hearing.text"), ts!("hearing.recording"));
+        crate::settings_rows::SelectRow::new(
+            "voice-hearing",
+            t!("hearing.title"),
+            if send {
+                recording.clone()
+            } else {
+                text.clone()
+            },
+            vec![
+                option(
+                    false,
+                    "voice-hearing-text",
+                    text,
+                    ts!("hearing.text_description"),
+                ),
+                option(
+                    true,
+                    "voice-hearing-recording",
+                    tr_s!("choice.recommended_option", label = recording),
+                    ts!("hearing.recording_description"),
+                ),
+            ],
+            |send, _, cx| DevicePreferences::set_send_recordings(send, cx),
+        )
+        .description(t!("hearing.description"))
+        .menu_width(320.)
+        .render_with(self.flip_row("voice-hearing", cx), cx)
     }
 
     fn voice_engine_row(&self, cx: &mut Context<Self>) -> AnyElement {

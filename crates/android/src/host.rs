@@ -19,7 +19,7 @@ use jni::{
     strings::JNIStr,
 };
 use tcode_client::host::{DeviceFailure, HostFuture, PickedFile};
-use tcode_client::speech::{Microphone, Opening, SpeechError};
+use tcode_client::speech::{Microphone, MicrophoneRecorder, Opening, SpeechError};
 use tcode_traverse::NativeClientHost;
 
 const RESULT_OK: i32 = 0;
@@ -263,6 +263,7 @@ impl JavaBridge {
     }
 }
 
+#[derive(Clone)]
 struct AndroidMicrophone {
     bridge: JavaBridge,
     requests: MicrophoneRequests,
@@ -348,13 +349,11 @@ pub(crate) fn native_host(
     let pending = callbacks.clone();
     let picks = PickRequests::default();
     let microphone_requests = MicrophoneRequests::default();
-    let speech = tcode_speech::model_speech(
-        &data_dir,
-        AndroidMicrophone {
-            bridge: bridge.clone(),
-            requests: microphone_requests.clone(),
-        },
-    );
+    let microphone = AndroidMicrophone {
+        bridge: bridge.clone(),
+        requests: microphone_requests.clone(),
+    };
+    let speech = tcode_speech::model_speech(&data_dir, microphone.clone());
     let multicast = bridge.object.clone();
     let camera = bridge.clone();
     let installer = bridge.clone();
@@ -366,6 +365,7 @@ pub(crate) fn native_host(
             .with_platform(platform)
             .with_word_segmenter(SystemWords(bridge.object.clone()))
             .with_model_speech(speech)
+            .with_voice_recorder(MicrophoneRecorder::new(microphone))
             .with_app_update(update)
             .with_multicast_lock(move |acquire| {
                 if let Err(error) = multicast.with_env(|env, activity| {

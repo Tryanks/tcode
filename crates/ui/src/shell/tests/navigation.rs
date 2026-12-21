@@ -230,6 +230,7 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
                 display_name: "Listed model".into(),
                 is_default: true,
                 options: Vec::new(),
+                hears: false,
             }],
         )
         .unwrap();

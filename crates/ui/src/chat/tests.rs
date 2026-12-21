@@ -55,6 +55,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
                     permissive: None,
                     minimum: None,
                 }],
+                hears: false,
             }],
         )
         .unwrap();
