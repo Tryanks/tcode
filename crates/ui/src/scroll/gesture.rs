@@ -12,13 +12,6 @@
 //! area does, until its last momentum packet. Remove it once gpui-base keeps
 //! a gesture with one area.
 //!
-//! Gap: gpui-fast plays a fling's momentum to the end of its curve, up to
-//! some seconds, whether or not anything still moves for it, and spends the
-//! next touch anywhere in the window on catching it: that touch is neither a
-//! tap nor a drag an element can claim. A fling ends here once it runs into
-//! the end of the area it belongs to ([`run_out`]), where UIKit and Android
-//! end theirs. Remove it once gpui-fast ends momentum nothing moves for.
-//!
 //! A mouse wheel's notches are not a gesture: each goes to the area under
 //! the pointer, as before.
 use crate::ui_prelude::*;
@@ -28,8 +21,8 @@ use crate::motion::Instant;
 use std::time::Duration;
 
 use gpui::{
-    DispatchPhase, GlobalElementId, HitboxId, IsZero as _, ScrollDelta, ScrollEvent, ScrollSource,
-    TouchPhase, WindowId, canvas, point,
+    DispatchPhase, GlobalElementId, HitboxBehavior, HitboxId, IsZero as _, Point, ScrollDelta,
+    ScrollEvent, ScrollSource, TouchPhase, WindowId, canvas, point,
 };
 use gpui_base::ScrollbarHandle;
 
@@ -143,6 +136,7 @@ pub(crate) fn take(key: AreaKey, event: &ScrollEvent, window: &Window, cx: &mut 
     }
 }
 
+// upstream: #1291
 pub(crate) fn run_out(
     area: Option<AreaKey>,
     event: &ScrollEvent,
@@ -184,4 +178,31 @@ pub(super) fn end_flings_at_page_end<H: ScrollbarHandle + 'static>(
             run_out(None, event, window, cx);
         }
     });
+}
+
+pub(crate) fn still_surface(
+    scrolled: impl Fn(&App) -> Point<Pixels> + Clone + 'static,
+) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if !(phase.capture() && hitbox.should_handle_scroll(window))
+                    || event.source != ScrollSource::Touch
+                    || event.delta.pixel_delta(window.line_height()).is_zero()
+                {
+                    return;
+                }
+                let before = scrolled(cx);
+                let (scrolled, event) = (scrolled.clone(), event.clone());
+                window.defer(cx, move |window, cx| {
+                    if scrolled(cx) == before {
+                        run_out(None, &event, window, cx);
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }

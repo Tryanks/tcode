@@ -17,6 +17,12 @@ concurrency:
   group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  # MSVC compiles ggml for Arm only with GGML_NATIVE, whose probes would run
+  # the target's code; their answers are the Armv8.0 baseline every Windows on
+  # Arm device has.
+  WINDOWS_ARM_ENGINE_CMAKE_ARGS: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=ON -DGGML_MACHINE_SUPPORTS_dotprod=OFF -DGGML_MACHINE_SUPPORTS_i8mm=OFF -DGGML_MACHINE_SUPPORTS_sve=OFF -DGGML_MACHINE_SUPPORTS_sme=OFF -DGGML_MACHINE_SUPPORTS_fma=ON
+
 # Tag-scoped caches, Cargo's or Docker's, cannot warm the next release and
 # evict the main CI caches from the shared Actions quota.
 jobs:
@@ -70,7 +76,7 @@ jobs:
 
             `xattr -dr com.apple.quarantine /Applications/Tcode.app`
 
-          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
+          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows. On x64, the speech engine that voice input downloads needs the [Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
           - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
           - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
           - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
@@ -182,6 +188,9 @@ jobs:
         shell: bash
         run: |
           start=$SECONDS
+          if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
+            export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
+          fi
           cargo build --release --locked --target "${{ matrix.target }}"
           elapsed=$((SECONDS - start))
           echo "### ${{ matrix.label }} build: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
@@ -559,7 +568,11 @@ jobs:
 
       - name: Build headless server with embedded web client
         shell: bash
-        run: cargo build -p tcode-headless --release --locked --features web --target "${{ matrix.target }}"
+        run: |
+          if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
+            export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
+          fi
+          cargo build -p tcode-headless --release --locked --features web --target "${{ matrix.target }}"
 
       - name: Package Unix server
         if: matrix.platform != 'windows'
@@ -898,6 +911,7 @@ jobs:
         run: |
           sdkmanager 'ndk;27.1.12297006'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
 
       # Signing credentials are optional. With none of the four ANDROID_* secrets the

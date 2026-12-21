@@ -838,18 +838,26 @@ impl Timeline {
         self.pending_user_input = None;
     }
 
-    pub fn running_background_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
-        self.entries.iter().filter_map(|entry| {
-            let EntryContent::Item(content) = &entry.content else {
-                return None;
-            };
-            (entry.background && content.status() == Some(ItemStatus::InProgress))
-                .then_some((&**entry, content))
-        })
+    fn running_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match &entry.content {
+                EntryContent::Item(content) if content.status() == Some(ItemStatus::InProgress) => {
+                    Some((&**entry, content))
+                }
+                _ => None,
+            })
     }
 
-    pub fn interrupted_background_items(&self) -> Vec<ThreadItem> {
-        self.running_background_items()
+    pub fn running_background_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
+        self.running_items().filter(|(entry, _)| entry.background)
+    }
+
+    pub fn interrupted_process_work(&self) -> Vec<ThreadItem> {
+        self.running_items()
+            .filter(|(entry, content)| {
+                entry.background || matches!(content, ItemContent::Subagent { .. })
+            })
             .map(|(entry, content)| {
                 let mut content = content.clone();
                 content.set_status(ItemStatus::Interrupted);

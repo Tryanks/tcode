@@ -547,17 +547,6 @@ impl AppState {
         }
     }
 
-    pub(crate) fn profile_display_name(&self, id: &str) -> String {
-        let email = self
-            .providers
-            .provider_snapshots
-            .get(id)
-            .and_then(|snapshot| snapshot.auth.as_ref())
-            .filter(|auth| auth.status == tcode_core::provider_status::AuthStatus::Authenticated)
-            .and_then(|auth| auth.email.as_deref());
-        self.settings.profile_display_name_as(id, email)
-    }
-
     pub fn provider_update_checks_enabled(&self) -> bool {
         !self.settings.provider_update_checks_disabled
     }

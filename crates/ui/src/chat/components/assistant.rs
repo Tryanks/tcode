@@ -389,6 +389,47 @@ mod tests {
         state.read_with(cx, |state, _| state.rendered_text())
     }
 
+    fn rendered_links(
+        state: &Entity<MarkdownState>,
+        cx: &mut TestAppContext,
+    ) -> Vec<(String, String)> {
+        use crate::markdown::nodes::BlockNode;
+        fn collect(block: &BlockNode, out: &mut Vec<(String, String)>) {
+            match block {
+                BlockNode::Root { children }
+                | BlockNode::Blockquote { children }
+                | BlockNode::List { children, .. }
+                | BlockNode::ListItem { children, .. } => {
+                    for child in children {
+                        collect(child, out);
+                    }
+                }
+                BlockNode::Paragraph(paragraph)
+                | BlockNode::Heading {
+                    children: paragraph,
+                    ..
+                } => {
+                    for inline in &paragraph.children {
+                        for (range, mark) in &inline.marks {
+                            if let Some(link) = &mark.link {
+                                out.push((
+                                    inline.text[range.clone()].to_owned(),
+                                    link.url.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        state.read_with(cx, |state, _| {
+            let mut links = Vec::new();
+            collect(&state.parsed_root(), &mut links);
+            links
+        })
+    }
+
     #[gpui::test]
     fn plain_text_markdown_escapes_inline_and_block_syntax(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
@@ -401,6 +442,7 @@ mod tests {
             "`not code`",
             "before\n``` not a fence\n``` still not a fence",
             "[not a link](https://example.com)",
+            "callbacks[key](key)",
             "你好，世界！（测试）",
             "&#32; literal entity",
             "<div>not html</div>",
@@ -423,7 +465,74 @@ mod tests {
             let markdown = plain_text_as_markdown(input);
             let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
             assert_eq!(rendered(&state, cx), expected, "input: {input:?}");
+            assert!(
+                rendered_links(&state, cx).is_empty(),
+                "input should not create links: {input:?}"
+            );
         }
+    }
+
+    #[gpui::test]
+    fn plain_text_markdown_renders_composer_mentions_as_hyperlinks(cx: &mut TestAppContext) {
+        use tcode_core::mention::{AgentTarget, MentionRef, link};
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+
+        let dir = link(".agents", &MentionRef::DecodedPath(".agents".into()));
+        let file = link(
+            "annotations.rs",
+            &MentionRef::DecodedPath("crates/core/src/annotations.rs".into()),
+        );
+        let special = link(
+            "*[a_b]*.md",
+            &MentionRef::DecodedPath("dir/*[a_b]*.md".into()),
+        );
+        let thread = link(
+            "Fix *panic* in [PR #1]",
+            &MentionRef::thread("ee74292a-4887-4f96-9cf4-f871786e133d"),
+        );
+        let agent = link(
+            "gpt-5.4:codex",
+            &MentionRef::Agent {
+                target: AgentTarget::Model(tcode_core::collaboration::ModelRef {
+                    provider: agent::ProviderKind::Codex,
+                    profile_id: None,
+                    model: "gpt-5.4".into(),
+                }),
+                machine: None,
+            },
+        );
+        let input = format!("{dir}\n{thread}\n{agent}\n看{file} and [prefix {special}\n!{file}");
+
+        let markdown = plain_text_as_markdown(&input);
+        let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
+        assert_eq!(
+            rendered(&state, cx),
+            "@.agents\n@Fix *panic* in [PR #1]\n@gpt-5.4:codex\n看@annotations.rs and [prefix @*[a_b]*.md\n!@annotations.rs\n"
+        );
+        assert_eq!(
+            rendered_links(&state, cx),
+            vec![
+                ("@.agents".into(), ".agents".into()),
+                (
+                    "@Fix *panic* in [PR #1]".into(),
+                    "tcode-thread://ee74292a-4887-4f96-9cf4-f871786e133d".into(),
+                ),
+                (
+                    "@gpt-5.4:codex".into(),
+                    "tcode-agent://codex/gpt-5.4".into(),
+                ),
+                (
+                    "@annotations.rs".into(),
+                    "crates/core/src/annotations.rs".into(),
+                ),
+                ("@*[a_b]*.md".into(), "dir/*%5Ba_b%5D*.md".into()),
+                (
+                    "@annotations.rs".into(),
+                    "crates/core/src/annotations.rs".into(),
+                ),
+            ]
+        );
     }
 
     #[gpui::test]

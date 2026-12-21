@@ -411,6 +411,7 @@ impl AppState {
                 child.timeline.mark_idle();
                 child.shutdown_to_idle();
             }
+            self.interrupt_native_subagent_work(thread_id, cx);
         } else {
             self.drop_background(thread_id, cx);
         }
@@ -1018,14 +1019,6 @@ impl AppState {
             cx,
         );
     }
-}
-
-pub(super) fn provider_named(name: &str) -> Option<ProviderKind> {
-    let name = name.trim();
-    ProviderKind::NATIVE
-        .into_iter()
-        .chain([ProviderKind::Acp])
-        .find(|kind| tcode_core::settings::provider_key(*kind) == name)
 }
 
 pub(super) fn resolve_child_permission(

@@ -257,11 +257,11 @@ mod options;
 mod orchestrate;
 mod plugins;
 pub(crate) use plugins::plugin_command_op;
+mod condition_watch;
 mod preview;
 mod providers;
 mod pull_request_stacks;
 mod pull_request_watch;
-mod condition_watch;
 mod pull_requests;
 mod revisioned;
 mod rewind;
@@ -274,6 +274,8 @@ mod settlement;
 mod snapshots;
 mod source_control;
 mod space_policy;
+mod speech;
+pub use speech::SpeechHost;
 mod store_write;
 mod subagents;
 mod terminals;
@@ -325,6 +327,7 @@ pub struct AppState {
     forge: Arc<dyn tcode_services::forge::Forge>,
     releases: Arc<ReleaseFeed>,
     self_update: self_update::SelfUpdate,
+    speech: speech::Speech,
     host_generation: u64,
     pull_requests: pull_requests::PullRequestRuntime,
     pull_request_watches: pull_request_watch::WatchRuntime,
@@ -601,7 +604,7 @@ impl AppState {
                 activity_in_flight activity_deferred settlement_deadlines settlement_timer
                 decision_revisions space_scopes space_policies space_policy_revisions machine_link
                 moves machine_work space_archives_revision space_archives space_archive_revisions
-                decision_authors residents terminal_workspaces terminal_registry self_update
+                decision_authors residents terminal_workspaces terminal_registry self_update speech
                 terminal_projections command_output_feeds next_command_output_feed previews
                 dev_servers rewind_requests rewind_previews native_subagent_sessions
                 native_subagent_turns native_subagent_streams next_terminal_spawn_id

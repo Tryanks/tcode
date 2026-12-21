@@ -689,12 +689,16 @@ fn condition_watch_persists_matches_and_disarms() {
         "until": { "stdout_contains": "Succeeded" },
         "request_id": "job-1"
     });
-    let created = caller.control(cx, "watch_condition", params.clone()).unwrap();
+    let created = caller
+        .control(cx, "watch_condition", params.clone())
+        .unwrap();
     assert_eq!(created["id"], "job-1");
     assert_eq!(created["interval_secs"], 5);
     let duplicate = caller.control(cx, "watch_condition", params).unwrap();
     assert_eq!(duplicate["id"], "job-1");
-    let listed = caller.control(cx, "list_condition_watches", json!({})).unwrap();
+    let listed = caller
+        .control(cx, "list_condition_watches", json!({}))
+        .unwrap();
     assert_eq!(listed["watches"].as_array().unwrap().len(), 1);
     assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
     let mut saw_attempt = false;
@@ -710,7 +714,10 @@ fn condition_watch_persists_matches_and_disarms() {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(saw_attempt, "initial poll attempt should complete before restart");
+    assert!(
+        saw_attempt,
+        "initial poll attempt should complete before restart"
+    );
     scene.end_turn(cx, &caller, "caller");
     cx.run_until_parked();
     drop(scene);
@@ -749,7 +756,9 @@ fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
     std::fs::create_dir_all(&caller_dir).unwrap();
     std::fs::create_dir_all(&sub_dir).unwrap();
     scene.state.update(cx, |app, cx| {
-        app.change_meta("sub", cx, |meta| meta.parent_session_id = Some("caller".into()));
+        app.change_meta("sub", cx, |meta| {
+            meta.parent_session_id = Some("caller".into())
+        });
     });
 
     let caller = scene.turn(cx, "caller", "Start watches");

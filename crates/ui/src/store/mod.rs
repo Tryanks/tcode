@@ -149,6 +149,7 @@ pub enum TopicKind {
     StorageMigration,
     DiskUsage,
     ProjectMoves,
+    Speech,
 }
 
 impl From<&Topic> for TopicKind {
@@ -174,6 +175,7 @@ impl From<&Topic> for TopicKind {
             Topic::StorageMigration => Self::StorageMigration,
             Topic::DiskUsage => Self::DiskUsage,
             Topic::ProjectMoves => Self::ProjectMoves,
+            Topic::SpeechModel | Topic::Dictation { .. } => Self::Speech,
         }
     }
 }
@@ -625,6 +627,10 @@ impl WorkspaceStore {
 
     pub(crate) fn can_manage_host(&self) -> bool {
         self.may_operate() && self.baseline_topics.contains(&Topic::Scope)
+    }
+
+    pub(crate) fn host_link(&self) -> HostLink {
+        self.host.clone()
     }
 
     pub fn may_operate(&self) -> bool {

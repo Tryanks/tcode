@@ -1,15 +1,14 @@
 use super::super::*;
 use crate::motion::STEP;
 use crate::overlay::Notification;
-use client::{DictationEvent as SpeechEvent, SpeechState, SpeechStatus};
+use client::{DictationEvent as SpeechEvent, Readiness, SpeechState, SpeechStatus};
 use gpui_base::input::InputEditsEvent;
-use tcode_client::speech::Revision;
+use tcode_client::speech::{Revision, SpeechModel};
 
 mod client;
 
 pub(in super::super) struct Voice {
     state: Entity<SpeechState>,
-    locale: &'static str,
     insertion: Option<Insertion>,
     pub(in super::super) pending_submit: Option<bool>,
 }
@@ -21,28 +20,14 @@ struct Insertion {
     _edits: Subscription,
 }
 
-fn speech_locale() -> &'static str {
-    let locale = rust_i18n::locale();
-    if locale.starts_with("zh") {
-        "zh-CN"
-    } else if locale.starts_with("ja") {
-        "ja-JP"
-    } else {
-        "en-US"
-    }
-}
-
-fn speech_state(cx: &mut Context<SpeechState>) -> SpeechState {
-    client::configure(SpeechState::new(cx), speech_locale(), cx)
-}
-
 impl Voice {
     pub(in super::super) fn new(
+        link: tcode_client::HostLink,
         window: &mut Window,
         cx: &mut Context<Composer>,
         subscriptions: &mut Vec<Subscription>,
     ) -> Self {
-        let state = cx.new(speech_state);
+        let state = cx.new(|_| SpeechState::new(link));
         subscriptions.push(
             cx.subscribe_in(&state, window, |this, _, event, window, cx| {
                 this.on_dictation_event(event, window, cx);
@@ -62,7 +47,6 @@ impl Voice {
         }));
         Self {
             state,
-            locale: speech_locale(),
             insertion: None,
             pending_submit: None,
         }
@@ -74,30 +58,27 @@ impl Composer {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let locale = speech_locale();
-        if locale != self.voice.locale {
-            self.abort_dictation(cx);
-            self.voice.state.update(cx, |state, cx| {
-                let previous = std::mem::replace(state, SpeechState::new(cx));
-                *state = client::configure(previous, locale, cx);
-            });
-            self.voice.locale = locale;
-        }
+        self.voice
+            .state
+            .update(cx, |state, cx| state.follow_setup(cx));
         let state = self.voice.state.read(cx);
-        if !state.has_recognizer() {
-            return None;
-        }
+        let readiness = state.readiness()?;
         let status = state.status();
         let preparing = matches!(status, SpeechStatus::Connecting | SpeechStatus::Stopping);
-        let available = state.is_available(cx);
-        let tooltip: SharedString = if !available {
-            tr!("composer.voice_unavailable")
+        let unusable = match readiness {
+            Readiness::Unusable(reason) if !status.is_active() => Some(reason),
+            _ => None,
+        };
+        let tooltip: SharedString = if let Some(reason) = unusable {
+            tr!(reason)
         } else if status == SpeechStatus::Stopping {
             tr!("composer.voice_stop_waiting")
         } else if preparing {
             tr!("composer.voice_preparing")
         } else if status.is_active() {
             tr!("composer.voice_stop")
+        } else if matches!(readiness, Readiness::Downloading) {
+            tr!("composer.voice_downloading")
         } else {
             tr!("composer.voice_start")
         }
@@ -152,14 +133,61 @@ impl Composer {
                 .with_size(px(BAR_ICON_SIZE))
                 .square()
                 .dbg("voice-mic")
-                .disabled(!available)
+                .disabled(unusable.is_some())
                 .aria_tooltip(tooltip)
                 .child(mark)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.voice.state.update(cx, |state, cx| state.toggle(cx));
-                }))
+                .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)))
                 .into_any_element(),
         )
+    }
+
+    fn press_mic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.voice.state.read(cx);
+        if !state.status().is_active() {
+            match state.readiness() {
+                Some(Readiness::Absent { model, size }) => {
+                    return self.offer_speech_model(model, size, window, cx);
+                }
+                Some(Readiness::Downloading) => {
+                    return crate::shell::open_settings_section("voice", cx);
+                }
+                _ => {}
+            }
+        }
+        self.voice.state.update(cx, |state, cx| state.toggle(cx));
+    }
+
+    fn offer_speech_model(
+        &self,
+        model: std::sync::Arc<dyn SpeechModel>,
+        size: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let size = crate::thread_export::format_size(size);
+        let description = if cfg!(target_family = "wasm") {
+            let machine = crate::machines::host_title(&self.workspace_store, cx);
+            tr!(
+                "composer.voice_model_offer_remote",
+                size = size,
+                machine = machine
+            )
+        } else {
+            tr!("composer.voice_model_offer", size = size)
+        };
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(
+                tr!("composer.voice_model_offer_title"),
+                description,
+                tr!("composer.voice_model_download"),
+                move |_, cx| {
+                    model.download();
+                    crate::shell::open_settings_section("voice", cx);
+                    true
+                },
+            ),
+        );
     }
 
     pub(in super::super) fn dictating(&self, cx: &App) -> bool {

@@ -11,5 +11,4 @@ pub(super) mod side_questions;
 pub(super) mod steer_gesture;
 mod trigger_menu;
 pub(super) mod user_input;
-#[cfg(feature = "voice")]
 pub(super) mod voice;

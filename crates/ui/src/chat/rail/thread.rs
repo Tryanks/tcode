@@ -87,98 +87,104 @@ pub(super) fn body(
     });
     let session_id = rail.session_id.clone();
     let can_change = !rail.workspace_store.read(cx).view_only();
-    let watches: Vec<_> = watched.into_iter().map(|(watched_id, (title, thread_id))| {
-        let label = tr_s!("chat.rail_watching", title = title.as_str());
-        let row_id = ss!("rail-watching-{watched_id}");
-        let stop = session_id.clone().filter(|_| can_change).map(|session_id| {
-            Button::new(ss!("rail-stop-watching-{watched_id}"))
-                .motion(&rail.motion)
-                .ghost_xs()
-                .icon(IconName::EyeOff)
-                .aria_tooltip(tr!("chat.rail_stop_watching"))
-                .on_click(cx.listener(move |rail, _, _, cx| {
-                    let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
-                    rail.workspace_store.update(cx, |store, _| {
-                        store.stop_watching_threads(session_id, vec![watched_id])
-                    });
-                }))
-        });
-        kids!(
-            h_flex().full_min().gap_1().items_center(),
-            div()
-                .grow_min()
-                .child(row(row_id, IconName::Eye, label, thread_id, cx)),
-            ..stop
-        )
-        .into_any_element()
-    }).collect();
-    let condition_rows: Vec<_> = conditions.into_iter().map(|condition| {
-        let label = if condition.paused {
-            tr_s!(
-                "chat.rail_watching_condition_paused",
-                label = condition.label.as_str()
+    let watches: Vec<_> = watched
+        .into_iter()
+        .map(|(watched_id, (title, thread_id))| {
+            let label = tr_s!("chat.rail_watching", title = title.as_str());
+            let row_id = ss!("rail-watching-{watched_id}");
+            let stop = session_id.clone().filter(|_| can_change).map(|session_id| {
+                Button::new(ss!("rail-stop-watching-{watched_id}"))
+                    .motion(&rail.motion)
+                    .ghost_xs()
+                    .icon(IconName::EyeOff)
+                    .aria_tooltip(tr!("chat.rail_stop_watching"))
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
+                        rail.workspace_store.update(cx, |store, _| {
+                            store.stop_watching_threads(session_id, vec![watched_id])
+                        });
+                    }))
+            });
+            kids!(
+                h_flex().full_min().gap_1().items_center(),
+                div()
+                    .grow_min()
+                    .child(row(row_id, IconName::Eye, label, thread_id, cx)),
+                ..stop
             )
-        } else {
-            tr_s!(
-                "chat.rail_watching_condition",
-                label = condition.label.as_str()
+            .into_any_element()
+        })
+        .collect();
+    let condition_rows: Vec<_> = conditions
+        .into_iter()
+        .map(|condition| {
+            let label = if condition.paused {
+                tr_s!(
+                    "chat.rail_watching_condition_paused",
+                    label = condition.label.as_str()
+                )
+            } else {
+                tr_s!(
+                    "chat.rail_watching_condition",
+                    label = condition.label.as_str()
+                )
+            };
+            let label = match condition.detail {
+                Some(detail) if !detail.is_empty() => format!("{label} · {detail}"),
+                _ => label,
+            };
+            let icon = if condition.paused {
+                IconName::Pause
+            } else {
+                IconName::Eye
+            };
+            let watch_id = condition.id;
+            let row_id = ss!("rail-condition-{watch_id}");
+            let toggle = session_id.clone().filter(|_| can_change).map(|session_id| {
+                let watch_id = watch_id.clone();
+                let paused = condition.paused;
+                Button::new(ss!("rail-toggle-condition-{watch_id}"))
+                    .motion(&rail.motion)
+                    .ghost_xs()
+                    .icon(if paused {
+                        IconName::Play
+                    } else {
+                        IconName::Pause
+                    })
+                    .aria_tooltip(tr!(if paused {
+                        "chat.rail_resume_condition"
+                    } else {
+                        "chat.rail_pause_condition"
+                    }))
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        let (session_id, watch_id) = (session_id.clone(), watch_id.clone());
+                        rail.workspace_store.update(cx, |store, _| {
+                            store.set_condition_watches_paused(session_id, Some(watch_id), !paused)
+                        });
+                    }))
+            });
+            let cancel = session_id.clone().filter(|_| can_change).map(|session_id| {
+                Button::new(ss!("rail-cancel-condition-{watch_id}"))
+                    .motion(&rail.motion)
+                    .ghost_xs()
+                    .icon(IconName::EyeOff)
+                    .aria_tooltip(tr!("chat.rail_stop_watching"))
+                    .on_click(cx.listener(move |rail, _, _, cx| {
+                        let (session_id, watch_id) = (session_id.clone(), watch_id.clone());
+                        rail.workspace_store.update(cx, |store, _| {
+                            store.cancel_condition_watches(session_id, vec![watch_id])
+                        });
+                    }))
+            });
+            kids!(
+                h_flex().full_min().gap_1().items_center(),
+                div().grow_min().child(row(row_id, icon, label, None, cx)),
+                ..toggle,
+                ..cancel
             )
-        };
-        let label = match condition.detail {
-            Some(detail) if !detail.is_empty() => format!("{label} · {detail}"),
-            _ => label,
-        };
-        let icon = if condition.paused {
-            IconName::Pause
-        } else {
-            IconName::Eye
-        };
-        let watch_id = condition.id;
-        let row_id = ss!("rail-condition-{watch_id}");
-        let toggle = session_id.clone().filter(|_| can_change).map(|session_id| {
-            let watch_id = watch_id.clone();
-            let paused = condition.paused;
-            Button::new(ss!("rail-toggle-condition-{watch_id}"))
-                .motion(&rail.motion)
-                .ghost_xs()
-                .icon(if paused {
-                    IconName::Play
-                } else {
-                    IconName::Pause
-                })
-                .aria_tooltip(tr!(if paused {
-                    "chat.rail_resume_condition"
-                } else {
-                    "chat.rail_pause_condition"
-                }))
-                .on_click(cx.listener(move |rail, _, _, cx| {
-                    let (session_id, watch_id) = (session_id.clone(), watch_id.clone());
-                    rail.workspace_store.update(cx, |store, _| {
-                        store.set_condition_watches_paused(session_id, Some(watch_id), !paused)
-                    });
-                }))
-        });
-        let cancel = session_id.clone().filter(|_| can_change).map(|session_id| {
-            Button::new(ss!("rail-cancel-condition-{watch_id}"))
-                .motion(&rail.motion)
-                .ghost_xs()
-                .icon(IconName::EyeOff)
-                .aria_tooltip(tr!("chat.rail_stop_watching"))
-                .on_click(cx.listener(move |rail, _, _, cx| {
-                    let (session_id, watch_id) = (session_id.clone(), watch_id.clone());
-                    rail.workspace_store.update(cx, |store, _| {
-                        store.cancel_condition_watches(session_id, vec![watch_id])
-                    });
-                }))
-        });
-        kids!(
-            h_flex().full_min().gap_1().items_center(),
-            div().grow_min().child(row(row_id, icon, label, None, cx)),
-            ..toggle,
-            ..cancel
-        )
-        .into_any_element()
-    }).collect();
+            .into_any_element()
+        })
+        .collect();
     Some(kids!(v_flex().full_min(), ..fork, ..watches, ..condition_rows).into_any_element())
 }
 

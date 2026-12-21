@@ -4,7 +4,7 @@ mod mask;
 mod reveal;
 
 pub(crate) use autoscroll::{AutoscrollTarget, MiddleAutoscroll, report_room};
-pub(crate) use gesture::recorder as gesture_recorder;
+pub(crate) use gesture::{recorder as gesture_recorder, still_surface};
 pub(crate) use mask::AreaMask;
 
 use crate::dsl::StyledUiExt as _;

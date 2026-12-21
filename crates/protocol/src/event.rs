@@ -27,6 +27,7 @@ crate::wire::wire_types! {
         Preview { client: crate::PreviewClient }, PreviewSession { session_id: String },
         DevServers { session_id: String }, ExternalImport { project_id: String },
         Hosting, StorageMigration, DiskUsage, ProjectMoves,
+        SpeechModel, Dictation { dictation_id: String },
     }
     pub struct EventEnvelope @part { ? pub request_id: u64, pub topic: Topic, pub event: ServerEvent }
     pub enum ServerEvent @tagged @part {
@@ -67,8 +68,13 @@ crate::wire::wire_types! {
         StorageMigrationReplaced(Option<StorageMigration>),
         DiskUsageReplaced(DiskUsageState),
         ProjectMovesReplaced(crate::ProjectMovesState),
+        SpeechModelReplaced(SpeechModelStatus),
+        DictationUpdated(DictationUpdate),
         Unreadable(crate::ProtocolError),
     }
+    pub struct SpeechModelStatus { pub state: SpeechModelState, pub size: u64, ? pub error: String }
+    pub enum SpeechModelState @copy @snake { Unsupported, Absent, Downloading { done: u64 }, Ready }
+    pub enum DictationUpdate @tagged { Hypothesis(String), Phrase(String), Finished, Failed(String) }
     pub enum Scope @tagged @part { Full, Space { space_id: String, space_name: String, projects: Vec<Project>, providers: Vec<ScopedProviderChoice>, policy: crate::SpacePolicy } }
     pub struct ScopedProviderChoice @part { pub provider: ProviderKind, pub profile_id: Option<String>, pub name: String, pub models: Vec<agent::ModelSpec> }
     pub struct ExternalImportStatus { pub run_id: u64, pub state: ExternalImportState }

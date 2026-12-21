@@ -281,6 +281,13 @@ fn binary_payloads_use_base64() {
         }),
         "/content/content/bytes",
     );
+    assert_binary_wire(
+        Command::DictationAudio {
+            dictation_id: "d".into(),
+            pcm: bytes.clone(),
+        },
+        "/content/pcm",
+    );
     assert_binary_wire(QueryResponse::FileBytes(bytes), "/content");
 }
 

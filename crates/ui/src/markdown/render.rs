@@ -769,12 +769,12 @@ fn render_paragraph(
         .children
         .iter()
         .any(|child| !child.text.is_empty());
-    let has_image_link = paragraph
-        .children
-        .iter()
-        .any(|child| super::image_link::for_node(child).is_some());
+    let has_inline_badge = paragraph.children.iter().any(|child| {
+        super::image_link::for_node(child).is_some()
+            || super::link_target::mention_for_node(child).is_some()
+    });
     if (has_image && has_text)
-        || has_image_link
+        || has_inline_badge
         || paragraph.children.iter().any(|child| child.math.is_some())
     {
         return InlineFlow::new(
@@ -980,6 +980,14 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                 state: child.state.clone(),
                 base: child_start,
                 path: format!("{id}-math-{ix}"),
+            });
+            continue;
+        }
+        if let Some((url, label)) = super::link_target::mention_for_node(child) {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Mention {
+                url: url.into(),
+                label: label.into(),
             });
             continue;
         }

@@ -290,18 +290,18 @@ impl TestAppContext {
     }
 
     pub(super) fn now_millis(&self) -> u64 {
-        self.clock.host_clock().unix_millis()
+        crate::clock::HostClock::manual(&self.clock).unix_millis()
     }
 
     pub(super) fn now_secs(&self) -> u64 {
-        self.clock.host_clock().unix_secs()
+        crate::clock::HostClock::manual(&self.clock).unix_secs()
     }
 
     pub(super) fn host_cx(&self) -> HostCx {
         HostCx::new(
             self.mailbox_tx.clone(),
             self.outgoing_tx.clone(),
-            self.clock.host_clock(),
+            crate::clock::HostClock::manual(&self.clock),
         )
     }
 

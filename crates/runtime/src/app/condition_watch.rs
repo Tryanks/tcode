@@ -157,11 +157,8 @@ async fn run_check(command: String, cwd: PathBuf) -> Result<CommandOutput, Strin
             None => Ok((String::new(), false)),
         }
     };
-    let ((out_res, err_res), status_res) = smol::future::zip(
-        smol::future::zip(read_out, read_err),
-        child.status(),
-    )
-    .await;
+    let ((out_res, err_res), status_res) =
+        smol::future::zip(smol::future::zip(read_out, read_err), child.status()).await;
     let status = status_res.map_err(|error| format!("failed to wait for command: {error}"))?;
     let (stdout, out_truncated) =
         out_res.map_err(|error| format!("failed to read stdout: {error}"))?;
@@ -325,14 +322,15 @@ impl AppState {
         if max_consecutive_errors == 0 {
             return Err("max_consecutive_errors must be at least 1".into());
         }
-        let until = params.until.unwrap_or_else(ConditionMatcher::default_success);
+        let until = params
+            .until
+            .unwrap_or_else(ConditionMatcher::default_success);
         until.validate()?;
         if let Some(fail_when) = &params.fail_when {
             fail_when.validate()?;
         }
         if mode == ConditionWatchMode::Exit
-            && (until.output_changed
-                || params.fail_when.as_ref().is_some_and(|m| m.output_changed))
+            && (until.output_changed || params.fail_when.as_ref().is_some_and(|m| m.output_changed))
         {
             return Err("output_changed is only supported in poll mode".into());
         }
@@ -405,7 +403,8 @@ impl AppState {
         params: CancelConditionWatchParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let (removed, unknown) = self.cancel_condition_watches_inner(&caller.thread_id, &params.ids, cx);
+        let (removed, unknown) =
+            self.cancel_condition_watches_inner(&caller.thread_id, &params.ids, cx);
         if !removed.is_empty() {
             self.audit(
                 caller,
@@ -605,7 +604,9 @@ impl AppState {
                 }
                 let key = (meta.id.clone(), watch.id.clone());
                 if !self.condition_watches.running.contains_key(&key) && watch.is_due(now_ms) {
-                    let remaining_ms = watch.deadline_ms.map(|deadline| deadline.saturating_sub(now_ms));
+                    let remaining_ms = watch
+                        .deadline_ms
+                        .map(|deadline| deadline.saturating_sub(now_ms));
                     to_launch.push((
                         meta.id.clone(),
                         watch.id.clone(),
@@ -636,8 +637,7 @@ impl AppState {
         }
 
         for (thread, watch_id, command, cwd, remaining_ms) in to_launch {
-            self.condition_watches.next_run_id =
-                self.condition_watches.next_run_id.wrapping_add(1);
+            self.condition_watches.next_run_id = self.condition_watches.next_run_id.wrapping_add(1);
             let run_id = self.condition_watches.next_run_id;
             let host = cx.clone();
             let task_thread = thread.clone();
@@ -676,9 +676,13 @@ impl AppState {
                     })
                     .await;
             });
-            self.condition_watches
-                .running
-                .insert((thread, watch_id), RunningCheck { run_id, _task: task });
+            self.condition_watches.running.insert(
+                (thread, watch_id),
+                RunningCheck {
+                    run_id,
+                    _task: task,
+                },
+            );
         }
     }
 
@@ -701,14 +705,9 @@ impl AppState {
         }
         self.condition_watches.running.remove(&key);
 
-        let Some(mut meta) = self
-            .find_meta(thread)
-            .filter(|meta| {
-                meta.archived_at.is_none()
-                    && !meta.is_settled()
-                    && !meta.condition_watches_paused
-            })
-        else {
+        let Some(mut meta) = self.find_meta(thread).filter(|meta| {
+            meta.archived_at.is_none() && !meta.is_settled() && !meta.condition_watches_paused
+        }) else {
             return;
         };
         let Some(watch) = meta
@@ -775,14 +774,9 @@ impl AppState {
     }
 
     fn fire_timeout(&mut self, thread: &str, watch_id: &str, now_ms: u64, cx: &mut HostCx) {
-        let Some(mut meta) = self
-            .find_meta(thread)
-            .filter(|meta| {
-                meta.archived_at.is_none()
-                    && !meta.is_settled()
-                    && !meta.condition_watches_paused
-            })
-        else {
+        let Some(mut meta) = self.find_meta(thread).filter(|meta| {
+            meta.archived_at.is_none() && !meta.is_settled() && !meta.condition_watches_paused
+        }) else {
             return;
         };
         let Some(watch) = meta
@@ -886,11 +880,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn discard_condition_watch_wakes(
-        &mut self,
-        thread: &str,
-        watch_id: Option<&str>,
-    ) {
+    pub(super) fn discard_condition_watch_wakes(&mut self, thread: &str, watch_id: Option<&str>) {
         if let Some(session) = self.resident_mut(thread) {
             let in_flight = session.delivery_in_flight;
             session.queue.retain(|message| {

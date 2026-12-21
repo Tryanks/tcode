@@ -3,6 +3,7 @@
 mod drop;
 mod host;
 mod keyboard;
+mod microphone;
 mod transport;
 
 use std::{borrow::Cow, cell::RefCell, rc::Rc};

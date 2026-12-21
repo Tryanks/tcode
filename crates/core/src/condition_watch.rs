@@ -204,11 +204,7 @@ impl CommandOutput {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        format!(
-            "{}:{}:{hash:016x}",
-            self.stdout.len(),
-            self.stderr.len()
-        )
+        format!("{}:{}:{hash:016x}", self.stdout.len(), self.stderr.len())
     }
 
     pub fn summary(&self) -> String {
@@ -219,7 +215,9 @@ impl CommandOutput {
             .map(str::trim)
             .find(|line| !line.is_empty());
         match (self.exit_code, line) {
-            (Some(code), Some(line)) => truncate_chars(&format!("exit {code}: {line}"), MAX_SUMMARY_CHARS),
+            (Some(code), Some(line)) => {
+                truncate_chars(&format!("exit {code}: {line}"), MAX_SUMMARY_CHARS)
+            }
             (Some(code), None) => format!("exit {code}"),
             (None, Some(line)) => truncate_chars(line, MAX_SUMMARY_CHARS),
             (None, None) => "no output".into(),
@@ -248,7 +246,9 @@ pub fn evaluate_attempt(
             watch.consecutive_errors = watch.consecutive_errors.saturating_add(1);
             watch.last_exit_code = None;
             watch.last_summary = Some(truncate_chars(&error, MAX_SUMMARY_CHARS));
-            if watch.mode == ConditionWatchMode::Exit || watch.consecutive_errors >= watch.max_consecutive_errors {
+            if watch.mode == ConditionWatchMode::Exit
+                || watch.consecutive_errors >= watch.max_consecutive_errors
+            {
                 return CheckEvaluation::Fire {
                     outcome: ConditionWatchOutcome::Failed,
                     reason: format!(
@@ -270,7 +270,10 @@ pub fn evaluate_attempt(
             {
                 return CheckEvaluation::Fire {
                     outcome: ConditionWatchOutcome::Failed,
-                    reason: format!("failure condition matched ({})", exit_label(output.exit_code)),
+                    reason: format!(
+                        "failure condition matched ({})",
+                        exit_label(output.exit_code)
+                    ),
                 };
             }
             if watch.until.matches(&output, baseline) {
@@ -299,10 +302,7 @@ pub fn evaluate_attempt(
             reason: "timeout elapsed before condition matched".into(),
         };
     }
-    if watch
-        .max_attempts
-        .is_some_and(|max| watch.attempts >= max)
-    {
+    if watch.max_attempts.is_some_and(|max| watch.attempts >= max) {
         return CheckEvaluation::Fire {
             outcome: ConditionWatchOutcome::TimedOut,
             reason: format!("reached max_attempts ({})", watch.attempts),

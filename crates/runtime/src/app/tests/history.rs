@@ -1223,7 +1223,7 @@ fn store_writer_commits_a_waiting_delta_on_its_own_and_at_shutdown() {
         (*store).clone(),
         SettingsStore::new(store.root().clone()),
         failures,
-        clock.host_clock(),
+        crate::clock::HostClock::manual(&clock),
     );
     let (writes, queue) = smol::channel::unbounded();
     let writer = std::thread::spawn(move || writer.run(queue));

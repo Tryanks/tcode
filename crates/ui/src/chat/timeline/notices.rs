@@ -405,7 +405,6 @@ impl TimelineView {
     ) -> AnyElement {
         let sender = match notice {
             HostNotice::Control(messages) => {
-                let store = self.workspace_store.read(cx);
                 let mut threads: Vec<(String, Option<String>, String)> = Vec::new();
                 for thread in messages
                     .iter()
@@ -439,18 +438,11 @@ impl TimelineView {
                                         on_open,
                                     }
                                 }
-                                None => {
-                                    let known = store.thread_meta(&thread_id).is_some()
-                                        || store
-                                            .archived_sessions()
-                                            .iter()
-                                            .any(|meta| meta.id == thread_id);
-                                    SenderThread {
-                                        title,
-                                        machine: None,
-                                        on_open: known.then(|| open_thread(thread_id)),
-                                    }
-                                }
+                                None => SenderThread {
+                                    title,
+                                    machine: None,
+                                    on_open: Some(open_thread(thread_id)),
+                                },
                             }
                         })
                         .collect(),

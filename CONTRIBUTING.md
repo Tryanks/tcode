@@ -235,6 +235,14 @@ Platform prerequisites:
   first asked for, and on a machine without them the Preview says why it is
   unavailable.
 
+The speech engine (`crates/speech`) is transcribe.cpp. On Windows x64, Linux
+and macOS Tcode does not build it: a device downloads transcribe.cpp's own build
+together with the speech model, from the PyPI package or the GitHub release
+`crates/speech/src/package.rs` pins, and the recognizer process loads it.
+Android and Windows on Arm, for which transcribe.cpp publishes no build, compile
+it in through `transcribe-cpp-sys`, which builds its C++ with CMake; on Windows
+on Arm, MSVC builds it only with `TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=ON` set.
+
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
 
@@ -258,7 +266,8 @@ and blocking work goes through `Host::unblock`. A new approved site carries an
 CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
 and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
 bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the container scripts and Compose files. Use the commands and
+binary) and checks the container scripts and Compose files. On Windows it also
+runs Clippy on the speech engine built in for Windows on Arm. Use the commands and
 tool version in [the workflow](.github/workflows/ci.yml) to reproduce those
 checks. Fix warnings
 at their source; a platform-specific lint exception needs a concrete reason at
@@ -411,6 +420,9 @@ crates/ui                the one GPUI shell every client opens via `run_shell`;
                          owns localization (crates/ui/src/i18n.rs) and presentation
 crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
 crates/headless          headless host binary
+crates/speech            on-device speech recognition: the speech model and engine
+                         a device downloads, the recognizer process and microphone
+                         capture
 crates/ios, crates/android, crates/web
                          platform bootstrap only: a ClientHost and a call into
                          `tcode_ui::run_shell`

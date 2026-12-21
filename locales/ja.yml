@@ -656,6 +656,32 @@ settings:
     description: "システムトレイのアイコンに、対応待ち・未読・作業中のスレッドを表示します。ウィンドウを閉じても Tcode はトレイで動作を続けます。終了はアイコンのメニューから行います。"
     description_macos: "メニューバーのアイコンに、対応待ち・未読・作業中のスレッドを表示します。ウィンドウを閉じても Tcode はメニューバーで動作を続け、Dock のアイコンは隠れます。終了はアイコンのメニューから行います。"
     description_linux: "システムトレイのアイコンに、対応待ち・未読・作業中のスレッドを表示します。ウィンドウを閉じても Tcode はトレイで動作を続けます。終了はアイコンのメニューから行います。トレイのないデスクトップでは、ウィンドウを閉じると終了します。"
+  voice:
+    title: "音声入力"
+    engine_section: "認識方法"
+    engine:
+      title: "音声の認識に使うもの"
+      system: "macOS の音声入力"
+      system_description: "Apple 標準の認識です。システム設定で音声入力をオンにする必要があります。"
+      model: "ローカルモデル"
+      model_description: "SenseVoice Small を一度ダウンロードし、この Mac 上で実行します。"
+    model_section: "音声モデル"
+    model:
+      name: "SenseVoice Small"
+      absent: "中国語、広東語、英語、日本語、韓国語を認識します。ダウンロードサイズは %{size} です。"
+      downloading: "ダウンロード中：%{done} / %{size}"
+      ready: "使用できます。ディスク容量を %{size} 使います。"
+      unsupported: "このプラットフォーム向けの音声認識エンジンがないため、モデルを実行できません。"
+      failed: "ダウンロードに失敗しました：%{error}"
+      download: "ダウンロード"
+      retry: "再試行"
+      cancel: "キャンセル"
+      delete: "削除"
+      attribution: "SenseVoice Small は Alibaba Tongyi Lab の FunAudioLLM チームが公開したモデルで、FunASR モデルライセンスのもとで使用しています。"
+      license: "ライセンス"
+    here: "認識はこのデバイス上で行われ、録音がこのデバイスの外に出ることはありません。"
+    on_machine: "録音は %{machine} に送られて認識され、保存されません。"
+    insecure: "このページは HTTP で開かれています。ブラウザは HTTPS のページでしか録音を許可しません。音声入力を使うには HTTPS で Tcode を開いてください。モデルのダウンロードはここからでも行えます。"
   word_wrap:
     title: "差分の折り返し"
     description: "差分パネルの折り返し切り替えのデフォルト値です。"
@@ -1290,6 +1316,9 @@ composer:
   group_builtin: "組み込み"
   group_provider: "%{provider}"
   group_files: "ファイル"
+  group_projects: "プロジェクト"
+  collaboration_members: "協力者 %{count} 名"
+  collaboration_kind: "コラボレーション"
   group_skills: "スキル"
   trigger_results: "入力候補"
   trigger_option: "%{primary} %{secondary}"
@@ -1304,6 +1333,13 @@ composer:
   voice_error: "音声入力に失敗しました：%{error}"
   voice_enable_dictation: "macOS から Siri または音声入力が無効になっていると報告されました。マイクへのアクセス許可だけでは使えません。「システム設定」→「キーボード」で「音声入力」をオンにしてから、もう一度音声入力をお試しください。"
   voice_open_dictation_settings: "音声入力の設定を開く"
+  voice_needs_https: "音声入力を使うには、このページを HTTPS で開く必要があります"
+  voice_unsupported: "このプラットフォームでは音声入力を使えません"
+  voice_downloading: "音声モデルをダウンロード中です。クリックすると進捗を表示します"
+  voice_model_offer_title: "音声モデルをダウンロードして音声入力を有効にしますか？"
+  voice_model_offer: "音声入力は SenseVoice Small モデルを使い、このデバイス上で認識します。ダウンロードサイズは %{size} です。録音がこのデバイスの外に出ることはありません。"
+  voice_model_offer_remote: "音声入力は SenseVoice Small モデルを使い、%{machine} 上で認識します。そのマシンに %{size} をダウンロードします。録音はそこへ送られて認識され、保存されません。"
+  voice_model_download: "ダウンロード"
 permission:
   recommended: "★ おすすめ"
   pending: "反映待ち"
@@ -3196,6 +3232,8 @@ control:
     deleted_thread: "削除されたスレッド"
   reference:
     group: "スレッド"
+  agent_reference:
+    group: "エージェント"
   follow_up:
     marker: "フォローアップ中"
     add: "フォローアップに追加"
@@ -3727,3 +3765,7 @@ machines:
     machine_name: "マシン名 %{name}"
   moved_in:
     from: "%{machine} から移動してきました"
+mention:
+  open: "開く"
+  new_thread: "新しいスレッド"
+  copy_link: "リンクをコピー"

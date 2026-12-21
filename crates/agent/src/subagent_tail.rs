@@ -214,15 +214,32 @@ fn launch_acknowledged(value: &Value, output: &str) -> bool {
 
 pub(crate) struct TailReader {
     tail: JsonlTailer,
+    previous: Vec<JsonlTailer>,
     mapper: TranscriptMapper,
 }
 
 impl TailReader {
-    pub(crate) fn new(path: PathBuf, parent_id: impl Into<String>) -> Self {
+    pub(crate) fn new(path: PathBuf, parent_id: impl Into<String>, user_rows: u64) -> Self {
+        let mut mapper = TranscriptMapper::new(parent_id);
+        mapper.next_user_id = user_rows;
         Self {
             tail: JsonlTailer::new(path),
-            mapper: TranscriptMapper::new(parent_id),
+            previous: Vec::new(),
+            mapper,
         }
+    }
+
+    pub(crate) fn follow(&mut self, path: PathBuf) {
+        let previous = std::mem::replace(&mut self.tail, JsonlTailer::new(path));
+        self.previous.push(previous);
+    }
+
+    pub(crate) fn retire_previous(&mut self) {
+        self.previous.clear();
+    }
+
+    pub(crate) fn user_rows(&self) -> u64 {
+        self.mapper.next_user_id
     }
 
     pub(crate) fn take_model(&mut self) -> Option<(Option<String>, Option<String>)> {
@@ -230,10 +247,18 @@ impl TailReader {
     }
 
     pub(crate) fn read_appended(&mut self) -> std::io::Result<Vec<AgentEvent>> {
+        let Self {
+            tail,
+            previous,
+            mapper,
+        } = self;
         let mut events = Vec::new();
-        self.tail.read_json::<Value>(|value| {
-            events.extend(self.mapper.map_value(&value));
-        })?;
+        for tail in previous.iter_mut().chain([tail]) {
+            match tail.read_json::<Value>(|value| events.extend(mapper.map_value(&value))) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
+        }
         Ok(events)
     }
 }
@@ -346,7 +371,7 @@ pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let model = text(value.pointer("/message/model"));
+    let model = text(value.pointer("/message/model")).filter(|model| model != "<synthetic>");
     let effort = text(value.get("effort"));
     (model.is_some() || effort.is_some()).then_some((model, effort))
 }
@@ -406,7 +431,7 @@ mod tests {
         writeln!(file, r#"{{"type":"user","message":{{"content":"do it"}}}}"#).unwrap();
         file.flush().unwrap();
 
-        let mut tail = TailReader::new(path.clone(), "spawn-1");
+        let mut tail = TailReader::new(path.clone(), "spawn-1", 0);
         let first = tail.read_appended().unwrap();
         assert_eq!(first.len(), 1);
         assert!(matches!(

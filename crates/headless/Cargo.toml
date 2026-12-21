@@ -22,5 +22,6 @@ tcode-core = { path = "../core" }
 tcode-protocol = { path = "../protocol" }
 tcode-runtime = { path = "../runtime" }
 tcode-services = { path = "../services" }
+tcode-speech = { path = "../speech" }
 tcode-traverse = { path = "../traverse", features = ["browser", "native", "ssh"] }
 url = "2"

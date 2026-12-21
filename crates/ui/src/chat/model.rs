@@ -875,20 +875,34 @@ pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     }
 }
 
+fn push_escaped_inline(markdown: &mut String, text: &str) {
+    use std::fmt::Write as _;
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            let _ = write!(markdown, "&#{};", ch as u32);
+        } else {
+            markdown.push(ch);
+        }
+    }
+}
+
 pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut markdown = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
+    let mut index = 0;
     let mut at_line_start = true;
     let mut line_is_empty = true;
+    let mentions = tcode_core::mention::mentions(text);
+    let mut next_mention = 0;
 
-    while let Some(ch) = chars.next() {
+    while let Some(ch) = text[index..].chars().next() {
         if ch == '\n' {
-            let mut newline_count = 1;
-            while chars.next_if_eq(&'\n').is_some() {
+            let mut newline_count = 0;
+            while text[index..].starts_with('\n') {
                 newline_count += 1;
+                index += 1;
             }
 
-            if newline_count == 1 && !line_is_empty && chars.peek().is_some() {
+            if newline_count == 1 && !line_is_empty && index < text.len() {
                 markdown.push_str("<br>");
             } else {
                 markdown.extend(std::iter::repeat_n('\n', newline_count));
@@ -903,21 +917,45 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
             match ch {
                 ' ' => {
                     markdown.push_str("&#32;");
+                    index += 1;
                     continue;
                 }
                 '\t' => {
                     markdown.push_str("&#9;");
+                    index += 1;
                     continue;
                 }
                 _ => at_line_start = false,
             }
         }
 
+        while mentions
+            .get(next_mention)
+            .is_some_and(|mention| mention.range.start < index)
+        {
+            next_mention += 1;
+        }
+        if let Some(mention) = mentions
+            .get(next_mention)
+            .filter(|mention| mention.range.start == index)
+        {
+            markdown.push_str("[@");
+            push_escaped_inline(&mut markdown, &mention.label);
+            markdown.push_str("](");
+            markdown.push_str(&mention.target.url());
+            markdown.push(')');
+            index = mention.range.end;
+            next_mention += 1;
+            continue;
+        }
+
         if ch.is_ascii_punctuation() {
-            markdown.push_str(&format!("&#{};", ch as u32));
+            use std::fmt::Write as _;
+            let _ = write!(markdown, "&#{};", ch as u32);
         } else {
             markdown.push(ch);
         }
+        index += ch.len_utf8();
     }
 
     markdown

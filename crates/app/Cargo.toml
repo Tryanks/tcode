@@ -16,6 +16,7 @@ icon = ["../../assets/icons/app/tcode.icns"]
 tcode-client = { path = "../client" }
 tcode-core = { path = "../core" }
 tcode-services = { path = "../services" }
+tcode-speech = { path = "../speech", features = ["microphone"] }
 tcode-protocol = { path = "../protocol" }
 tcode-traverse = { path = "../traverse", features = ["native", "ssh"] }
 tcode-runtime = { path = "../runtime" }

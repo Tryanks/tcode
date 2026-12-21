@@ -23,7 +23,8 @@ fn start_with(project_id: &str, edit: impl FnOnce(&mut StartThreadParams)) -> Co
         cwd: None,
         workspace: None,
         subagent: None,
-        provider: "codex".into(),
+        provider: Some("codex".into()),
+        collaboration: None,
         acp_agent: None,
         model: None,
         profile: None,
@@ -322,7 +323,7 @@ fn start_thread_validates_acp_agent_and_list_providers_filters_duplicates() {
     };
     let acp_sub = |req: &str, agent: Option<&str>, f: &dyn Fn(&mut StartThreadParams)| {
         sub(req, &|p| {
-            p.provider = "acp".into();
+            p.provider = Some("acp".into());
             p.acp_agent = agent.map(str::to_owned);
             f(p);
         })
@@ -407,7 +408,7 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
     let op = start_with("a", |p| {
         p.request_id = "acp-subagent".into();
         p.subagent = Some(true);
-        p.provider = "acp".into();
+        p.provider = Some("acp".into());
         p.acp_agent = Some("custom:antigravity".into());
         p.options = Some(
             [("acp:model".to_owned(), json!("gemini-4-neon"))]
@@ -1003,6 +1004,94 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
 }
 
 #[test]
+fn starting_a_collaboration_leads_it_with_the_preset_lead_and_nothing_the_caller_names() {
+    use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
+
+    let store = TestStore::new("tcode-control-start-collaboration");
+    let root = store.root().join("project");
+    stored_project(&store, "a", &root, |_| {});
+    store.thread_in("caller", ProviderKind::Codex, "a", &root, |_| {});
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = controlled_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    let model = |provider, m: &str| ModelRef {
+        provider,
+        profile_id: None,
+        model: m.into(),
+    };
+    state.patch(
+        cx,
+        SettingsPatch::SaveCollaboration(Collaboration {
+            id: "delivery".into(),
+            name: "Delivery".into(),
+            lead: model(ProviderKind::ClaudeCode, "decider"),
+            lead_mandate: String::new(),
+            members: vec![CollaborationMember {
+                id: "m".into(),
+                model: model(ProviderKind::Codex, "executor"),
+                mandate: "Implements what it is handed.".into(),
+                efforts: Vec::new(),
+            }],
+            favorite: false,
+        }),
+    );
+    state.open(cx, "caller");
+
+    let dispatch = |req: &str, edit: fn(&mut StartThreadParams)| {
+        start_with("a", |p| {
+            p.request_id = req.into();
+            p.provider = None;
+            p.collaboration = Some("delivery".into());
+            edit(p);
+        })
+    };
+    let started = state
+        .control_op(cx, "caller", dispatch("lead-it", |_| {}))
+        .unwrap();
+    let meta = cx
+        .seen()
+        .session(started["thread_id"].as_str().unwrap())
+        .unwrap()
+        .clone();
+    assert_eq!(meta.collaboration_id.as_deref(), Some("delivery"));
+    assert_eq!(meta.provider, ProviderKind::ClaudeCode);
+    assert_eq!(meta.model.as_deref(), Some("decider"));
+    assert_eq!(meta.parent_session_id, None);
+
+    for (req, edit) in [
+        (
+            "names-a-model",
+            (|p: &mut StartThreadParams| p.model = Some("decider".into()))
+                as fn(&mut StartThreadParams),
+        ),
+        ("names-a-provider", |p| p.provider = Some("claude".into())),
+        ("as-a-subagent", |p| p.subagent = Some(true)),
+        ("unknown-preset", |p| {
+            p.collaboration = Some("absent".into())
+        }),
+    ] {
+        assert!(
+            state.control_op(cx, "caller", dispatch(req, edit)).is_err(),
+            "{req}"
+        );
+    }
+
+    state.cmd_ok(
+        cx,
+        Command::SetActiveCollaboration {
+            session_id: "caller".into(),
+            collaboration_id: "delivery".into(),
+        },
+    );
+    assert!(
+        state
+            .control_op(cx, "caller", dispatch("nested", |_| {}))
+            .is_err(),
+        "a collaboration starts its collaborators, not another collaboration"
+    );
+}
+
+#[test]
 fn only_the_thread_researching_a_guide_is_given_the_tool_that_writes_it() {
     use control_mcp::SetModelGuideParams;
     use tcode_core::collaboration::ModelRef;
@@ -1048,4 +1137,68 @@ fn only_the_thread_researching_a_guide_is_given_the_tool_that_writes_it() {
     assert_eq!(guides[0].model, researched);
     assert_eq!(guides[0].text, "Brief it one change at a time.");
     assert_eq!(guides[0].thread_id.as_deref(), Some("research"));
+}
+
+#[test]
+fn start_thread_rejects_raw_agent_mention_urls_with_split_field_hints() {
+    let store = TestStore::new("tcode-control-agent-mention-hint");
+    let root = store.root().join("project");
+    stored_project(&store, "a", &root, |_| {});
+    store.thread_in("lead", ProviderKind::ClaudeCode, "a", &root, |_| {});
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = controlled_host(cx, &store);
+
+    let in_provider = state
+        .control_op(
+            cx,
+            "lead",
+            ControlOp::StartThread(StartThreadParams {
+                project_id: None,
+                cwd: None,
+                workspace: None,
+                subagent: Some(true),
+                provider: Some("tcode-agent://codex/gpt-5.4".into()),
+                collaboration: None,
+                acp_agent: None,
+                model: None,
+                profile: None,
+                options: None,
+                title: None,
+                message: "review".into(),
+                attachments: None,
+                request_id: "r1".into(),
+            }),
+        )
+        .unwrap_err();
+    assert!(in_provider.contains("provider: \"codex\""), "{in_provider}");
+    assert!(in_provider.contains("model: \"gpt-5.4\""), "{in_provider}");
+
+    let in_model = state
+        .control_op(
+            cx,
+            "lead",
+            ControlOp::StartThread(StartThreadParams {
+                project_id: None,
+                cwd: None,
+                workspace: None,
+                subagent: Some(true),
+                provider: Some("claude".into()),
+                collaboration: None,
+                acp_agent: None,
+                model: Some("tcode-agent://acp/devin?model=sonnet".into()),
+                profile: None,
+                options: None,
+                title: None,
+                message: "review".into(),
+                attachments: None,
+                request_id: "r2".into(),
+            }),
+        )
+        .unwrap_err();
+    assert!(in_model.contains("provider: \"acp\""), "{in_model}");
+    assert!(in_model.contains("acp_agent: \"devin\""), "{in_model}");
+    assert!(
+        in_model.contains("options: {\"acp:model\": \"sonnet\"}"),
+        "{in_model}"
+    );
 }

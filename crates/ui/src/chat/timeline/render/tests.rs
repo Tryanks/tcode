@@ -89,7 +89,8 @@ fn steered_notices_render_as_the_hosts_not_bubbles(cx: &mut TestAppContext) {
         "the watch's wake is not its card"
     );
     assert!(
-        cx.debug_bounds("condition-watch-update-condition").is_some(),
+        cx.debug_bounds("condition-watch-update-condition")
+            .is_some(),
         "the condition watch's wake is not its collapsed card"
     );
     assert!(

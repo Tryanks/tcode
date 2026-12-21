@@ -453,6 +453,17 @@ pub(crate) fn choose_settings_host(host: HostKey, cx: &mut App) {
     });
 }
 
+pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    let window_state = shell.read(cx).window_state.clone();
+    window_state.update(cx, |state, cx| {
+        state.pending_settings_section = Some(section.into());
+        state.open_settings(cx);
+    });
+}
+
 pub(crate) fn pane_shows(thread: &ThreadKey, cx: &App) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).pane_showing(thread, cx).is_some())
 }

@@ -77,7 +77,7 @@ keeps the machine to the LAN and addresses typed on a device.
 
 | Container path | Purpose |
 | --- | --- |
-| `/data/tcode` | Tcode settings, threads, `traverse.json`, browser password and tokens |
+| `/data/tcode` | Tcode settings, threads, `traverse.json`, browser password and tokens, and the speech model voice input downloads (`speech/`, about 250 MB) |
 | `/data/home` | The runtime user's `HOME`: all agent credential and configuration directories |
 | `/data/agents` | The global npm prefix per CPU architecture (`<arch>/npm`: npm agent CLIs and every other global npm install), links to Cursor's and Grok's current builds in `bin`, the npm cache |
 | `/data/bin` | User-supplied executables, including ACP agent commands, on `PATH` |
@@ -100,6 +100,12 @@ Tcode as `PUID:PGID` (1000:1000 by default). Agent processes and terminal panes
 inherit those IDs. Changing the IDs on an existing volume migrates its
 ownership. Do not set `user:` in Compose: it bypasses that initialization.
 Use `docker compose exec --user tcode tcode bash` for a maintenance shell.
+
+Voice input in the browser sends the page's recording to the container, which
+recognizes it on the CPU: the image has no Vulkan loader, so no GPU is used.
+The model and the speech engine are downloaded from **Settings → Voice input**
+on first use. Browsers let only HTTPS pages record, so the browser needs to
+reach the container over HTTPS through your own reverse proxy or tunnel.
 
 ## Choose agents
 

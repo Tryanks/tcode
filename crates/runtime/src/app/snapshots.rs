@@ -1131,7 +1131,7 @@ impl AppState {
                         }
                         Some(tcode_protocol::ScopedProviderChoice {
                             provider: kind,
-                            name: self.profile_display_name(&profile.id),
+                            name: self.settings.profile_display_name(&profile.id),
                             profile_id: Some(profile.id),
                             models,
                         })
@@ -1268,7 +1268,8 @@ impl AppState {
             Topic::DevServers { session_id } => {
                 ServerEvent::DevServersReplaced(self.dev_servers_snapshot(session_id)?)
             }
-            Topic::Hosting => return None,
+            Topic::Hosting | Topic::Dictation { .. } => return None,
+            Topic::SpeechModel => ServerEvent::SpeechModelReplaced(self.speech_model_status()),
             Topic::StorageMigration => {
                 ServerEvent::StorageMigrationReplaced(self.storage_migration.clone())
             }

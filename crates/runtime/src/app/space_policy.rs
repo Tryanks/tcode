@@ -85,7 +85,7 @@ impl AppState {
         let access = policy.agent(profile).ok_or_else(|| {
             policy_error(format!(
                 "this space does not allow {}",
-                self.profile_display_name(profile)
+                self.settings.profile_display_name(profile)
             ))
         })?;
         let model = model

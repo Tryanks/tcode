@@ -1,3 +1,4 @@
+use super::workflow::is_workflow_task;
 use super::*;
 
 impl Mapper {
@@ -5,6 +6,9 @@ impl Mapper {
         let Some(tool_use_id) = msg.str_at("tool_use_id") else {
             return Vec::new();
         };
+        if is_workflow_task(msg) {
+            return self.on_workflow_started(msg, tool_use_id);
+        }
         let mut parent_id = tool_use_id.to_owned();
         if let Some(task_id) = msg.str_at("task_id") {
             parent_id = self
@@ -17,7 +21,7 @@ impl Mapper {
                 self.tail_requests.push(TailRequest::Start {
                     parent_id: parent_id.clone(),
                     task_id: task_id.to_owned(),
-                    session_id: msg.str_at("session_id").unwrap_or_default().to_owned(),
+                    session_id: self.frame_session_id(msg),
                 });
             }
         }
@@ -79,9 +83,12 @@ impl Mapper {
                     name: task.str_at("description").unwrap_or(id).to_owned(),
                     kind: match task.str_at("task_type") {
                         Some("local_bash") => crate::BackgroundKind::Command,
-                        Some("local_agent" | "remote_agent" | "in_process_teammate") => {
-                            crate::BackgroundKind::Agent
-                        }
+                        Some(
+                            "local_agent"
+                            | "remote_agent"
+                            | "in_process_teammate"
+                            | "local_workflow",
+                        ) => crate::BackgroundKind::Agent,
                         _ => crate::BackgroundKind::Other,
                     },
                     item_id: self.task_tools.get(id).cloned(),
@@ -128,6 +135,9 @@ impl Mapper {
     }
 
     pub(super) fn on_task_notification(&mut self, msg: &Value) -> Vec<AgentEvent> {
+        if let Some(events) = self.finish_workflow_run(msg) {
+            return events;
+        }
         let task_id = msg.str_owned("task_id");
         let tool_use_id = task_id
             .as_ref()
@@ -229,6 +239,7 @@ impl Mapper {
             },
         ));
         if status == ItemStatus::InProgress {
+            self.pending_subagent_terminals.remove(tool_use_id);
             vec![event]
         } else {
             self.gate_subagent_terminal(tool_use_id, event)
@@ -321,8 +332,12 @@ impl Mapper {
         };
         events.extend(self.fold_child_events(notice.events));
         if notice.stopped {
-            self.tailed.remove(&notice.parent_id);
-            events.extend(self.pending_subagent_terminals.remove(&notice.parent_id));
+            let reopened = self.reopened_workflow_tail(&notice.parent_id);
+            if reopened.is_empty() {
+                self.tailed.remove(&notice.parent_id);
+                events.extend(self.pending_subagent_terminals.remove(&notice.parent_id));
+            }
+            self.tail_requests.extend(reopened);
         }
         events
     }

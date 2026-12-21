@@ -214,6 +214,33 @@ impl WorkspaceStore {
         );
     }
 
+    pub(crate) fn family_unread(&self, session_id: &str) -> bool {
+        self.family_unread.contains(session_id)
+    }
+
+    pub(crate) fn find_thread(
+        &mut self,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<bool, ProtocolError>> {
+        let host = self.host.clone();
+        cx.spawn(async move |this, cx| {
+            let result = host
+                .query(Query::ThreadFamily {
+                    session_id: session_id.clone(),
+                })
+                .await;
+            let found = match &result {
+                Ok(QueryResponse::ThreadFamily(_)) => Ok(true),
+                Err(error) if error.code == "thread_not_found" => Ok(false),
+                Err(error) => Err(error.clone()),
+                Ok(other) => Err(super::moves::unexpected(other)),
+            };
+            let _ = this.update(cx, |store, cx| store.family_read(&session_id, result, cx));
+            found
+        })
+    }
+
     fn family_read(
         &mut self,
         session_id: &str,

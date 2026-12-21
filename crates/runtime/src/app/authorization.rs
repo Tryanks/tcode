@@ -177,6 +177,8 @@ impl AppState {
                     | Topic::StorageMigration
                     | Topic::DiskUsage
                     | Topic::ProjectMoves
+                    | Topic::SpeechModel
+                    | Topic::Dictation { .. }
                     | Topic::SpaceIndex { .. }
                     | Topic::Preview { .. }
                     | Topic::PreviewSession { .. }
@@ -245,7 +247,8 @@ impl AppState {
                     RefreshCollaborationTemplates ResetSettings CycleProjectSort ReloadProvider
                     RefreshHostCredentials RefreshProviderStatus RefreshProviderUsage
                     CheckProviderVersions MeasureDiskUsage CancelProviderUpdate RefreshAcpRegistry
-                    DownloadTcodeUpdate OpenTcodeDownload
+                    DownloadTcodeUpdate OpenTcodeDownload DownloadSpeechModel
+                    CancelSpeechModelDownload DeleteSpeechModel
                 ];
                 fields_deny [
                     ApplyTcodeUpdate DeleteSession ControlRemoteChild RestoreDraft MarkSessionRead MarkSessionUnread
@@ -261,7 +264,7 @@ impl AppState {
                     AddCustomAcpAgent UpdateAcpAgent RefreshProviderPlugins InstallProviderPlugin
                     UninstallProviderPlugin SetProviderPluginEnabled UpdateProviderPlugin
                     AddProviderMarketplace RemoveProviderMarketplace ResolvePluginChallenge
-                    CancelPluginOperation StopPluginListing
+                    CancelPluginOperation StopPluginListing DictationAudio FinishDictation
                 ];
                 session [
                     Interrupt StopBackgroundTask MoveToBackground ForceTerminate RenameSession
@@ -496,8 +499,8 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
             Topic, &sub.topic, "this subscription";
             au [Index Scope Settings Providers RuntimeEvents StorageMigration ProjectMoves];
             af [SessionEvents SessionStatus SessionPlan GitStatus CommandOutput PreviewSession DevServers];
-            du [DiskUsage Hosting];
-            df [Terminal ExternalImport Preview SpaceIndex];
+            du [DiskUsage Hosting SpeechModel];
+            df [Terminal ExternalImport Preview SpaceIndex Dictation];
         },
         ClientPayload::Query(query) => viewer_match! {
             Query, query, "this query";

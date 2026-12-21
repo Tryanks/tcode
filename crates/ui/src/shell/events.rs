@@ -323,27 +323,25 @@ impl AppShell {
         let Some(store) = self.store(cx) else {
             return;
         };
-        if store.read(cx).thread_meta(&anchor.thread_id).is_none() {
-            self.find_moved_thread(
-                &store,
-                anchor.thread_id.clone(),
-                anchor.position,
-                |error, window, cx| {
-                    let text = match error {
-                        Some(error) => error.message,
-                        None => tr_s!("control.anchor_missing"),
-                    };
-                    window.push_notification(crate::overlay::Notification::warning(text), cx);
-                },
-                window,
-                cx,
-            );
+        let anchor = anchor.clone();
+        if store.read(cx).thread_meta(&anchor.thread_id).is_some() {
+            show_anchor(&store, anchor, cx);
             return;
         }
-        let anchor = anchor.clone();
-        store.update(cx, |store, cx| match anchor.position {
-            Some(position) => store.show_thread_at_position(anchor.thread_id, position, cx),
-            None => store.show_thread(anchor.thread_id, cx),
+        let found = store.update(cx, |store, cx| {
+            store.find_thread(anchor.thread_id.clone(), cx)
+        });
+        cx.spawn_in_then(window, found, move |shell, found, window, cx| match found {
+            Ok(true) => show_anchor(&store, anchor, cx),
+            Ok(false) => shell.find_moved_thread(
+                &store,
+                anchor.thread_id,
+                anchor.position,
+                moves::anchor_missing,
+                window,
+                cx,
+            ),
+            Err(error) => moves::anchor_missing(Some(error), window, cx),
         });
     }
 
@@ -366,4 +364,15 @@ impl AppShell {
         self.window_state
             .update(cx, |state, cx| state.toggle_palette(cx));
     }
+}
+
+fn show_anchor(
+    store: &Entity<WorkspaceStore>,
+    anchor: crate::markdown::OpenThreadAnchor,
+    cx: &mut App,
+) {
+    store.update(cx, |store, cx| match anchor.position {
+        Some(position) => store.show_thread_at_position(anchor.thread_id, position, cx),
+        None => store.show_thread(anchor.thread_id, cx),
+    });
 }
