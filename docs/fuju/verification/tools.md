@@ -362,6 +362,66 @@ Implementation · [StaticVisual.cs](../../../src/Host/Tools/Mcp/StaticVisual.cs)
 
 Checks · [McpTests.cs](../../../tests/Host/Tools/McpTests.cs) · [VisualCardTests.cs](../../../tests/UI/VisualCardTests.cs)
 
+### T31
+
+**Live exercise** · `tcode_computer_use` is off by default. Platform permissions cover macOS Accessibility and Screen Recording, Windows and unsupported systems. The `--cu-smoke` diagnostic enumerates and observes windows.
+
+On Debian, Recheck and the desktop diagnostic reported an unsupported platform. Enabled and revoked input separately. In [Windows x64 CI](https://github.com/Tryanks/tcode/actions/runs/49729496815/job/153193544237), the packaged desktop diagnostic observed its own process across launches. The macOS package check accepts either an observation or the explicit Accessibility denial.
+
+**Limits** · The macOS runner did not log which permission state applied. No physical Mac permission changes or relaunch after granting access.
+
+Implementation · [ComputerUsePermissions.cs](../../../src/Host/Tools/Computer/ComputerUsePermissions.cs) · [ComputerTools.cs](../../../src/Host/Tools/Computer/ComputerTools.cs) · [DesktopOptions.cs](../../../src/Tcode/DesktopOptions.cs) · [SettingsPermissions.cs](../../../src/Tcode/SettingsPermissions.cs)
+
+Checks · [ComputerTests.cs](../../../tests/Host/Tools/ComputerTests.cs) · [DesktopTests.cs](../../../tests/Published/DesktopTests.cs) · [WindowsComputerTests.cs](../../../tests/Host/Tools/WindowsComputerTests.cs)
+
+### T32
+
+**Live exercise** · Window discovery and observation use `find_roots` and `observe_ui` for ranked windows, frontmost selection, state references, folded semantic outlines, visual or fused observations and Auto, Always or Never image policy.
+
+Windows x64 CI filtered two native windows by process and title, found separate Orchard and Harbor roots and read Harbor. With images disabled the response contained one part. Auto added PNGs in visual and fused modes. Always added an image to default observation.
+
+**Limits** · Real Win32 controls in a test process. The test checked signatures and part counts. No visual comparison of the two images.
+
+Implementation · [ComputerSession.cs](../../../src/Host/Tools/Computer/ComputerSession.cs) · [WindowsDesktop.cs](../../../src/Host/Tools/Computer/WindowsDesktop.cs) · [WindowsAutomation.cs](../../../src/Host/Tools/Computer/WindowsAutomation.cs) · [MacDesktop.cs](../../../src/Host/Tools/Computer/MacDesktop.cs) · [MacAccessibility.cs](../../../src/Host/Tools/Computer/MacAccessibility.cs)
+
+Checks · [WindowsComputerTests.cs](../../../tests/Host/Tools/WindowsComputerTests.cs) · [DesktopTests.cs](../../../tests/Published/DesktopTests.cs)
+
+### T33
+
+**Live exercise** · State queries use `search_ui`, `expand_ui` and `inspect_ui` for ranked role or text hits, nearby context, frames, attributes and actions. Paged text via `read_text` follows element and continuation references.
+
+In the Windows job I verified searches, expansion and inspection against the Ticket control and a text field. Two UTF-8 pages preserved 6,000 copies of 界 and the suffix 終点. The previous Orchard value remained readable. A mismatched cursor returned wrong_state. After eviction the lookup returned state_evicted.
+
+**Limits** · The large read exercised a Windows edit control. No comparison with long macOS AX values.
+
+Implementation · [ComputerSession.cs](../../../src/Host/Tools/Computer/ComputerSession.cs) · [ObservationCache.cs](../../../src/Host/Tools/Computer/ObservationCache.cs) · [AccessibilityTree.cs](../../../src/Host/Tools/Computer/AccessibilityTree.cs) · [WindowsAutomation.cs](../../../src/Host/Tools/Computer/WindowsAutomation.cs)
+
+Checks · [WindowsComputerTests.cs](../../../tests/Host/Tools/WindowsComputerTests.cs) · [ComputerTests.cs](../../../tests/Host/Tools/ComputerTests.cs)
+
+### T34
+
+**Live exercise** · Input transactions via `act_ui` press, click, set or type text, send keys, scroll, drag and hover. Delivery, optional expectations, stale targets, first failure, successor state, observe-only mode and cursor feedback remain distinct.
+
+The Windows fixture set 海岸線, sent End, typed West and pressed a checkbox. It enabled pointer feedback and recorded real key, character, motion, button and wheel messages without activating the window. Observe-only rejected a press. Renaming Ticket stopped a stale two-action transaction at its first step. Harbor remained unchanged.
+
+**Limits** · No visual inspection of the cursor or cancellation of a live multi-step action midway.
+
+Implementation · [ComputerSession.cs](../../../src/Host/Tools/Computer/ComputerSession.cs) · [DesktopInput.cs](../../../src/Host/Tools/Computer/DesktopInput.cs) · [WindowsInput.cs](../../../src/Host/Tools/Computer/WindowsInput.cs) · [WindowsAutomation.cs](../../../src/Host/Tools/Computer/WindowsAutomation.cs) · [MacInput.cs](../../../src/Host/Tools/Computer/MacInput.cs) · [MacCursor.cs](../../../src/Host/Tools/Computer/MacCursor.cs)
+
+Checks · [WindowsComputerTests.cs](../../../tests/Host/Tools/WindowsComputerTests.cs) · [ComputerTests.cs](../../../tests/Host/Tools/ComputerTests.cs)
+
+### T35
+
+**Live exercise** · Live conditions via `wait_for` watch presence or absence of text, role, value or a referenced element, returning a successor state with timeout and cancellation support.
+
+Windows returned timeout for a zero deadline and cancellation for a pending wait. After renaming Ticket to Season ticket, the text and absence conditions both matched.
+
+**Limits** · A control changed within a dialog. A separate modal window opening and closing remains unverified.
+
+Implementation · [ComputerSession.cs](../../../src/Host/Tools/Computer/ComputerSession.cs) · [ObservationCache.cs](../../../src/Host/Tools/Computer/ObservationCache.cs) · [WindowsDesktop.cs](../../../src/Host/Tools/Computer/WindowsDesktop.cs)
+
+Checks · [WindowsComputerTests.cs](../../../tests/Host/Tools/WindowsComputerTests.cs)
+
 ### T36
 
 **Live exercise** · `tcode_preview` routes a thread's calls to one renderer, favoring an on-host client then recency. Disconnect and Show here release or transfer rendering with tab URLs and canvas.
@@ -385,6 +445,42 @@ Opened the configured timetable without opening the panel by hand. Status showed
 Implementation · [ToolsPreviewRenderer.cs](../../../src/Tcode/ToolsPreviewRenderer.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [PreviewNavigation.cs](../../../src/Tcode/PreviewNavigation.cs)
 
 Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs) · [PreviewAddressTests.cs](../../../tests/UI/PreviewAddressTests.cs)
+
+### T38
+
+**Live exercise** · Preview controls support URL entry, copy, external opening and release. History controls support back, forward, stop and reload. Bare hosts receive an HTTP scheme.
+
+In 1300 × 860 and 390 × 844 windows, entered bare addresses, followed a link, navigated history, reloaded, copied and opened URLs externally and closed Preview. Stopped a pending image. Status and snapshot now follow native loading even when the DOM stays interactive. Reload restarted the request. Checked button bounds down to 320 points and across rotation.
+
+**Limits** · Linux WebKitGTK and a recording external handler that fetched the requested URL. The compact layout ran on Linux.
+
+Implementation · [Tools.cs](../../../src/Tcode/Tools.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [ToolsPreviewLinuxScript.cs](../../../src/Tcode/ToolsPreviewLinuxScript.cs) · [ToolsDock.cs](../../../src/Tcode/ToolsDock.cs) · [CompactTools.cs](../../../src/Tcode/CompactTools.cs)
+
+Checks · [CompactNavigationTests.cs](../../../tests/UI/CompactNavigationTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs) · [PreviewAddressTests.cs](../../../tests/UI/PreviewAddressTests.cs)
+
+### T39
+
+**Live exercise** · Development server suggestions rank thread-local listeners, common ports and recency, collapse duplicate ports and omit unrelated ephemeral ports. The panel subscribes on demand.
+
+Started HTTP processes in two subdirectories, an outside directory and on a second loopback address. The chooser subscribed only when open. It ranked project listeners at 50887 and 4188 with their directory names before 3000 and 19495, collapsed a duplicate port and omitted 52174. Selecting 50887 loaded the project. Stopping it removed the entry. Selection and dismissal each released the subscription.
+
+**Limits** · Debian 13 with Python HTTP processes.
+
+Implementation · [DevelopmentServers.cs](../../../src/Host/Tools/Preview/DevelopmentServers.cs) · [Tools.cs](../../../src/Tcode/Tools.cs)
+
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
+
+### T40
+
+**Live exercise** · Remote navigation preserves logical addresses and routes host loopback through a paired connection. Native browser proxy settings differ by platform.
+
+Paired two clients over iroh. The same localhost:19495 had two different HTTP servers. Direct access returned Viewer station. Embedded and external access returned Night trains. After restarting the viewer and taking over again, /transfer redirected to /transfer/ and rendered delayed text. Copy retained the logical address. The external handler fetched Tokyo through the forwarded port.
+
+**Limits** · One Linux machine with separate per-process localhost records, profiles and loopback listeners. No physical WAN.
+
+Implementation · [RemotePreview.cs](../../../src/Remote/RemotePreview.cs) · [RemoteStreams.cs](../../../src/Host/Remote/RemoteStreams.cs) · [ConnectionPreview.cs](../../../src/Tcode/ConnectionPreview.cs) · [Tools.cs](../../../src/Tcode/Tools.cs)
+
+Checks · [RemotePreviewTests.cs](../../../tests/Host/Remote/RemotePreviewTests.cs) · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs)
 
 ### T41
 
@@ -438,10 +534,166 @@ Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [Nativ
 
 **Live exercise** · PNG capture via `preview_screenshot` accepts viewport, element or full page. Apple WebKit and Android limit capture to visible content. WebView2 and WebKitGTK support full documents.
 
-A running WebKitGTK renderer returned PNG files measuring 542 × 802 for the viewport, 121 × 42 for the selected button and 542 × 1825 for the complete page.
+At 100% the GTK viewport, button and full page measured 542 × 802, 121 × 42 and 542 × 1825. At 125% the viewport and full page measured 678 × 1003 and 678 × 2281. After correcting CSS to bitmap conversion, the button crop showed Apply at 151 × 53 instead of the neighboring field. Moving 40 CSS pixels outside the viewport produced a visible 101 × 52 crop. A second test checked a sky-blue button at both scales. Weston exercised WPE capture.
 
-**Limits** · One X11 scale. Clipped selections, mixed scale factors and the other platform capture paths still need comparison.
+**Limits** · No current device captures from WebView2, Android or WKWebView.
 
 Implementation · [PreviewDocument.cs](../../../src/Tcode/PreviewDocument.cs) · [ToolsPreviewScript.cs](../../../src/Tcode/ToolsPreviewScript.cs) · [ToolsPreviewLinuxScript.cs](../../../src/Tcode/ToolsPreviewLinuxScript.cs)
 
-Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs)
+Checks · [PreviewTests.cs](../../../tests/Host/Tools/PreviewTests.cs) · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs) · [WaylandPreviewTests.cs](../../../tests/UI/WaylandPreviewTests.cs)
+
+### T46
+
+**Live exercise** · Native page lifetime covers hidden staging, visibility and focus. Windows composition and Wayland input integrate with the surrounding workspace.
+
+Resized a 120 DPI window from 1625 × 1075 to 1360 × 900 and back. The CSS viewport changed from 542 × 802 to 487 × 662 and back. Clicked Station, typed Kyoto and composed 京. The page observed the commit and an 80-pixel wheel movement. The palette took focus from the page, which retained Kyoto京 after dismissal. At 100% I switched between two thread pages.
+
+**Limits** · GTK composition on X11. No multi-monitor scale change.
+
+Implementation · [ToolsPreviewPage.cs](../../../src/Tcode/ToolsPreviewPage.cs) · [ToolsPreviewViewport.cs](../../../src/Tcode/ToolsPreviewViewport.cs) · [ToolsPreviewX11Input.cs](../../../src/Tcode/ToolsPreviewX11Input.cs) · [DesktopFrames.cs](../../../src/Tcode/DesktopFrames.cs)
+
+Checks · [NativePreviewRendererTests.cs](../../../tests/UI/NativePreviewRendererTests.cs) · [WaylandPreviewTests.cs](../../../tests/UI/WaylandPreviewTests.cs)
+
+### T47
+
+**Live exercise** · Terminal workspaces follow a conversation, including drawer height and active shell. Opening and hiding reuse live sessions. Background startup handles late results and distinct start and restart errors.
+
+Real Linux shells covered drawer height, active IDs, restart and reconnect, isolation across threads, failed start recovery and retaining the original shell after a failed restart. Hiding and reopening the live desktop preserved a running input program.
+
+**Limits** · Failure injection used deliberately unavailable executables.
+
+Implementation · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs) · [TerminalProcess.cs](../../../src/Host/Tools/Terminals/TerminalProcess.cs) · [ToolsTerminal.cs](../../../src/Tcode/ToolsTerminal.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [TerminalWorkspaceTests.cs](../../../tests/Host/Tools/TerminalWorkspaceTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T48
+
+**Live exercise** · Tabs and split panes support new, activate, restart, close and both split directions. New shells inherit a valid foreground directory, restarts use the thread root. Pending starts count toward limits.
+
+Changed the foreground directory, created tabs, split both directions and wrote files in a mounted Fuju client. Another peer changed focus before a split. The request still addressed the original shell. Closing the last tab reset height and focus.
+
+**Limits** · Linux host with temporary workspaces.
+
+Implementation · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs) · [LiveTerminal.cs](../../../src/Host/Tools/Terminals/LiveTerminal.cs) · [ToolsTerminal.cs](../../../src/Tcode/ToolsTerminal.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [TerminalWorkspaceTests.cs](../../../tests/Host/Tools/TerminalWorkspaceTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T49
+
+**Live exercise** · Interactive PTY input and resize include final output before exit. Terminal responses and directory tracking feed the running shell. Settlement rechecks activity before stopping idle shells.
+
+GNU nano 8.4 entered its alternate screen and resized from 80 × 24 to 97 × 22. Bracketed multilingual text survived a save. The restored shell printed 22 97 and exited 3. Host checks covered busy and idle settlement, final output and refused input after exit.
+
+**Limits** · Linux PTY. No Windows or macOS editor session.
+
+Implementation · [TerminalProcess.cs](../../../src/Host/Tools/Terminals/TerminalProcess.cs) · [LiveTerminal.cs](../../../src/Host/Tools/Terminals/LiveTerminal.cs) · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [TerminalWorkspaceTests.cs](../../../tests/Host/Tools/TerminalWorkspaceTests.cs)
+
+### T50
+
+**Live exercise** · Shared grids send frames and changed rows with modes, styles, cursor, title, directory, exit state and bounded scrollback. Local scrolling follows history updates.
+
+A real shell produced a burst and a resize for a late subscriber. Reconnection preserved the grid. Checked alternate screen, cursor modes, terminal history and final output. Wrapped selection and wide cells also have controlled grid checks.
+
+**Limits** · No simultaneous physical-device scroll comparison.
+
+Implementation · [TerminalFrame.cs](../../../src/Host/Tools/Terminals/TerminalFrame.cs) · [LiveTerminal.cs](../../../src/Host/Tools/Terminals/LiveTerminal.cs) · [ToolsTerminalGrid.cs](../../../src/Tcode/ToolsTerminalGrid.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [TerminalInputTests.cs](../../../tests/UI/TerminalInputTests.cs)
+
+### T51
+
+**Live exercise** · Keyboard modes and paste include platform clipboard chords, modified keys, bracketed paste and newline handling. IME composition tracks the cursor. Dropped paths are shell quoted.
+
+A real X11 terminal delivered 東京 and Osaka separated by LF inside bracketed paste markers, then CR without markers. Ctrl+Up, Alt+Left and Ctrl+B delivered their respective sequences. Fuju composition wrote 中文 through the shell to a file.
+
+**Limits** · The composition test used a mounted client. A native two-file drag with quotes is outstanding.
+
+Implementation · [ToolsTerminalInput.cs](../../../src/Tcode/ToolsTerminalInput.cs) · [ToolsTerminalViewport.cs](../../../src/Tcode/ToolsTerminalViewport.cs) · [TerminalInputModes.cs](../../../src/Host/Tools/Terminals/TerminalInputModes.cs)
+
+Checks · [TerminalInputTests.cs](../../../tests/UI/TerminalInputTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T52
+
+**Live exercise** · The soft-keyboard row provides Escape, Tab, arrows, one-shot Control and Alt, interrupt, EOF and symbols only for a focused terminal.
+
+On a narrow Fuju layout with a keyboard inset and real PTY, used the one-shot Control modifier and returned focus to the composer.
+
+**Limits** · This was a mounted client. No physical phone keyboard or Alt and EOF sequence.
+
+Implementation · [ToolsTerminalKeyBar.cs](../../../src/Tcode/ToolsTerminalKeyBar.cs) · [ToolsTerminalViewport.cs](../../../src/Tcode/ToolsTerminalViewport.cs)
+
+Checks · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T53
+
+**Live exercise** · Mouse reports and selection include Shift override, word and line selection, modified link opening and Linux primary paste. Drag scrolling and wheel routing respect alternate-screen modes.
+
+The X11 test program received SGR mouse button and wheel reports. Shift-drag selected Choose an arrival time. Ctrl-click opened the local link. A second process initially timed out reading PRIMARY. With GTK event dispatch it read Station and retained access after the terminal was hidden. It then supplied Osaka to a middle click. Selecting arrival in Tcode reclaimed ownership.
+
+**Limits** · Debian X11. The link handler fetched a local page. Drag scrolling outside the pane was not measured.
+
+Implementation · [ToolsTerminalPointer.cs](../../../src/Tcode/ToolsTerminalPointer.cs) · [ToolsTerminalSelection.cs](../../../src/Tcode/ToolsTerminalSelection.cs) · [ToolsTerminalPlatform.cs](../../../src/Tcode/ToolsTerminalPlatform.cs)
+
+Checks · [TerminalInputTests.cs](../../../tests/UI/TerminalInputTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T54
+
+**Live exercise** · Clipboard actions include select all, copy, paste, clear and add to context. Notices mark ringing tabs, play a bell and handle clipboard updates.
+
+Two subscribers saw bell and OSC 52 activity. Clipboard reads were suppressed. Clearing scrollback preserved the running shell. Ctrl+Shift+C copied Station to a second process and middle click pasted the selected text back into the PTY.
+
+**Limits** · Audible bell output and inactive-tab appearance were not inspected.
+
+Implementation · [ToolsTerminal.cs](../../../src/Tcode/ToolsTerminal.cs) · [ToolsTerminalPlatform.cs](../../../src/Tcode/ToolsTerminalPlatform.cs) · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [TerminalWorkspaceTests.cs](../../../tests/Host/Tools/TerminalWorkspaceTests.cs) · [TerminalDockIntegrationTests.cs](../../../tests/UI/TerminalDockIntegrationTests.cs)
+
+### T55
+
+**Live exercise** · Selected lines retain text, terminal label, line range and removable ID. Message assembly consumes terminal and review context together.
+
+In a Claude Code run with a local model endpoint I retained only the second selection. The request included line 4 North and exactly one marker. A two-peer host case combined terminal and review text on only the next queued turn.
+
+**Limits** · The combined review case inspected the prepared prompt.
+
+Implementation · [TerminalWorkspaces.cs](../../../src/Host/Tools/Terminals/TerminalWorkspaces.cs) · [ControlOperate.cs](../../../src/Host/Tools/Control/ControlOperate.cs) · [ToolsTerminalSelection.cs](../../../src/Tcode/ToolsTerminalSelection.cs)
+
+Checks · [TerminalWorkspaceTests.cs](../../../tests/Host/Tools/TerminalWorkspaceTests.cs)
+
+### T56
+
+**Controlled case** · Command output feeds track a command by thread, item and column count. A new subscriber obtains a full frame, then throttled deltas or replacement frames as needed.
+
+Replayed a stored stream at different widths, verified the last delta and shutdown after unsubscribing, and inspected reflow in a mounted client.
+
+**Limits** · A live streaming provider at two simultaneous widths remains unverified.
+
+Implementation · [TerminalCommandFeed.cs](../../../src/Host/Tools/Terminals/TerminalCommandFeed.cs) · [ConversationCommandScreen.cs](../../../src/Tcode/ConversationCommandScreen.cs)
+
+Checks · [TerminalTests.cs](../../../tests/Host/Tools/TerminalTests.cs) · [CommandCardTests.cs](../../../tests/UI/CommandCardTests.cs)
+
+### T57
+
+**Controlled case** · Command cards expose copy command and output, input lines, empty output, exit and error details. Selection, command shortening and automatic opening work independently.
+
+Replayed command cards with input, empty output and exit details. Copied build example and a selected excerpt ending in Line-229 without ANSI codes. Checked shortening with wide text and grapheme clusters.
+
+**Limits** · Controlled transcript and Fuju test clipboard.
+
+Implementation · [ConversationCommand.cs](../../../src/Tcode/ConversationCommand.cs) · [ConversationCommandScreen.cs](../../../src/Tcode/ConversationCommandScreen.cs)
+
+Checks · [CommandCardTests.cs](../../../tests/UI/CommandCardTests.cs)
+
+### T58
+
+**Live exercise** · Preview fullscreen policy keeps embedded documents from taking over the desktop.
+
+Clicked a WebKitGTK button calling requestFullscreen. The document reported rejection. The Tcode frame and navigation remained usable. The GTK and WPE document checks reported fullscreen disabled.
+
+**Limits** · A gesture on WebView2, WKWebView and Android remains unverified.
+
+Implementation · [ToolsPreviewNative.cs](../../../src/Tcode/ToolsPreviewNative.cs) · [PreviewNetwork.cs](../../../src/Wpe/PreviewNetwork.cs)
+
+Checks · [NativePreviewTests.cs](../../../tests/UI/NativePreviewTests.cs) · [WaylandPreviewTests.cs](../../../tests/UI/WaylandPreviewTests.cs)

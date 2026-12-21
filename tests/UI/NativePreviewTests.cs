@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Fuju;
+using Meziantou.Framework.Imaging;
 
 namespace Tcode.Tests;
 
@@ -112,10 +113,21 @@ public sealed partial class NativePreviewTests
             {
                 byte[] png = Convert.FromBase64String(loop.Wait(view, view.Screenshot(full, region)));
                 Assert.IsTrue(png.AsSpan(1, 3).SequenceEqual("PNG"u8));
+                if (region != null)
+                {
+                    using var button = Image.Load<Rgba32>(png);
+                    var sample = button.Frames[0][10, 12];
+                    Assert.AreEqual((135, 206, 235), ((int)sample.R, (int)sample.G, (int)sample.B),
+                        "The crop must contain the sky-blue button.");
+                }
                 return (BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)), BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)));
             }
             Assert.AreEqual((640, 480), Screenshot(false, null));
-            Assert.AreEqual((120, 48), Screenshot(false, bounds));
+            double scale = (double)bounds["dpr"]!;
+            Assert.AreEqual(((int)Math.Round(120 * scale), (int)Math.Round(48 * scale)), Screenshot(false, bounds));
+            loop.Wait(view, view.Script("document.querySelector('button').style.cssText='position:fixed;left:-40px;top:90px'; return true;", false));
+            var clipped = Call("rect", new() { ["ref"] = reference });
+            Assert.AreEqual(((int)Math.Round(80 * scale), (int)Math.Round(48 * scale)), Screenshot(false, clipped));
             Assert.IsTrue(Screenshot(true, null).Height >= 1600);
             view.SetVisible(false);
             view.Pump();

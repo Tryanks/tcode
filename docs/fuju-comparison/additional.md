@@ -28,6 +28,74 @@ Turning off the browser originally left the last page on screen under the disabl
 | --- | --- | --- |
 | [![Form submitted with Japanese text](additional/preview-form.png)](additional/preview-form.png) | [![Connection refused](additional/preview-refused.png)](additional/preview-refused.png) | [![Loaded the home URL again](additional/preview-reopened.png)](additional/preview-reopened.png) |
 
+## Preview controls and capture at different scales
+
+These Linux runs used X11 and WebKitGTK. The first three comparisons show the Fuju client before and after fixes to the native preview. The narrow window uses the compact layout.
+
+**Native text field before and after focus transfer**
+
+Control of input returns to Fuju when clicking outside the native child.
+
+| Typed characters lost while the field looked active | Keyboard input in the native field |
+| --- | --- |
+| [![Typed characters lost while the field looked active](additional/preview-missing-input.png)](additional/preview-missing-input.png) | [![Keyboard input in the native field](additional/preview-typed.png)](additional/preview-typed.png) |
+
+**Command palette before and after checking view coverage**
+
+The child window used to obscure the right side of the palette.
+
+| Native child covering the palette | Command palette above the native page |
+| --- | --- |
+| [![Native child covering the palette](additional/preview-covered-old.png)](additional/preview-covered-old.png) | [![Command palette above the native page](additional/preview-covered.png)](additional/preview-covered.png) |
+
+**One row and two rows at 390 pixels**
+
+The new toolbar leaves room for the address and every action.
+
+| Preview controls clipped on the right | Preview toolbar at 390 pixels |
+| --- | --- |
+| [![Preview controls clipped on the right](additional/preview-narrow-old.png)](additional/preview-narrow-old.png) | [![Preview toolbar at 390 pixels](additional/preview-narrow.png)](additional/preview-narrow.png) |
+
+**Project listeners and chosen server**
+
+The chooser shows relative directories for project listeners. Selecting a port ends discovery and opens that page.
+
+| Listeners ranked by project and port | The selected local server |
+| --- | --- |
+| [![Listeners ranked by project and port](additional/preview-servers.png)](additional/preview-servers.png) | [![The selected local server](additional/preview-server-selection.png)](additional/preview-server-selection.png) |
+
+**A paired page and a redirect after reconnect**
+
+Both profiles resolved the same local address to different servers. The paired view showed the host's timetable. After reconnect, the redirect added the trailing slash and the forwarded external URL returned the Tokyo page.
+
+| Paired host page on the shared port | Redirect after reconnect |
+| --- | --- |
+| [![Paired host page on the shared port](additional/preview-local-route.png)](additional/preview-local-route.png) | [![Redirect after reconnect](additional/preview-redirect.png)](additional/preview-redirect.png) |
+
+**Text composition and palette at 125%**
+
+I entered Kyoto, composed 京 and scrolled. The field retained its text after I dismissed the palette.
+
+| GTK input committed at 125 percent | Palette at 125 percent |
+| --- | --- |
+| [![GTK input committed at 125 percent](additional/preview-scale-input.png)](additional/preview-scale-input.png) | [![Palette at 125 percent](additional/preview-scale-overlay.png)](additional/preview-scale-overlay.png) |
+
+**Native element captures at 125%**
+
+The first capture includes the edge of the wrong field. The second shows the Apply button.
+
+| Wrong crop at 125 percent | Button at 125 percent |
+| --- | --- |
+| [![Wrong crop at 125 percent](additional/preview-wrong-crop.png)](additional/preview-wrong-crop.png) | [![Button at 125 percent](additional/preview-crop.png)](additional/preview-crop.png) |
+
+**Button at the edge of the page and its cropped image**
+
+The left 40 CSS pixels are outside the page. The second image shows the visible part at 101 × 52 physical pixels.
+
+| Button crossing the left edge of the native viewport | Clipped button with no neighboring input |
+| --- | --- |
+| [![Button crossing the left edge of the native viewport](additional/preview-partial-page.png)](additional/preview-partial-page.png) | [![Clipped button with no neighboring input](additional/preview-partial-crop.png)](additional/preview-partial-crop.png) |
+
 ## Visualize on desktop and narrow screens
 
 I loaded a chart without a CSS font family and with generic sans-serif labels on Linux. The SVG values are visible before opening a Mermaid diagram. The second card reads a separate file from the host. Copy HTML returned the original text for both cards. No request reached the local image and script server.

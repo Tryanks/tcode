@@ -674,6 +674,30 @@ Implementation · [WorkspaceLifecycle.cs](../../../src/Tcode/WorkspaceLifecycle.
 
 Checks · [CompactComposerLayoutTests.cs](../../../tests/UI/CompactComposerLayoutTests.cs) · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs) · [SidebarIntegrationTests.cs](../../../tests/UI/SidebarIntegrationTests.cs) · [ThreadUndoTests.cs](../../../tests/UI/ThreadUndoTests.cs) · [ComposerActionTests.cs](../../../tests/UI/ComposerActionTests.cs)
 
+### U57
+
+**Live exercise** · iPhone and iPad scenes handle incoming URLs, network return and frame suspension. Native UI applies safe areas, keyboard cover, system paste and edge back. Services handle LAN browsing, QR, photos and documents.
+
+The iPhone 17 simulator on iOS 27.2 paired, restored history after backgrounding, retained a thread after an incomplete swipe and cancelled Files and Photos five times each. Pasting added a single verified 1024 × 1024 image. Cold and warm links opened pairing.
+
+**Limits** · No physical iPad or camera QR exercise.
+
+Implementation · [PairLinks.cs](../../../src/Mobile/iOS/PairLinks.cs) · [PhotoLibrary.cs](../../../src/Mobile/iOS/PhotoLibrary.cs) · [PasteImageButton.cs](../../../src/Mobile/iOS/PasteImageButton.cs)
+
+Checks · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs)
+
+### U58
+
+**Live exercise** · Android shell handles system Back, emoji fallback and scrolling screenshots. Input and lifecycle bridge IME composition, insets, refresh, thermal and power changes. Native services provide word boundaries, multicast discovery, QR and pickers.
+
+On the Android 15 emulator, exercised pairing, resume, the system photo and document pickers, an uploaded attachment and long screenshot capture. The system Back action returned to the thread.
+
+**Limits** · No physical device thermal event, camera QR or vendor IME comparison.
+
+Implementation · [MainActivity.cs](../../../src/Mobile/Android/MainActivity.cs) · [PhotoLibrary.cs](../../../src/Mobile/Android/PhotoLibrary.cs) · [ScrollCapture.cs](../../../src/Mobile/Android/ScrollCapture.cs)
+
+Checks · [MobileLifecycleTests.cs](../../../tests/UI/MobileLifecycleTests.cs)
+
 ### U59
 
 **Live exercise** · Browser device state persists preferences, host choice and outbox. File picker and downloads, drop position and touch keyboard recovery remain browser-local.

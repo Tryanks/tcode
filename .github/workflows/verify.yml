@@ -57,7 +57,7 @@ jobs:
         if: runner.os == 'Linux'
       - name: Install the native web engines' test dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 weston bubblewrap xdg-dbus-proxy dbus-daemon
+        run: sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 x11-xserver-utils weston bubblewrap xdg-dbus-proxy dbus-daemon
       - run: dotnet build Tcode.slnx -c Release -warnaserror
       - run: dotnet test --project tests/Host -c Release --no-build
       - name: Check usage after an account refresh across ten independent macOS processes
@@ -95,7 +95,12 @@ jobs:
           xvfb-run -a dotnet test --project tests/UI -c Release -- --filter 'FullyQualifiedName~PreviousReleaseTests'
       - name: Exercise the native WebKit viewport, element and full page captures
         if: runner.os == 'Linux'
-        run: xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'
+        run: |
+          xvfb-run -a dotnet test --project tests/UI -c Release -p:TcodeWebKit=true -- --filter 'FullyQualifiedName~NativePreviewTests'
+          xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' sh -ec '
+            echo "Xft.dpi: 120" | xrdb -nocpp -merge
+            dotnet test --project tests/UI -c Release -p:TcodeWebKit=true --no-build -- --filter FullyQualifiedName~NativeWebKitLoadsAndCaptures
+          '
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
       - name: Check WPE compositing, isolated proxy requests and captures under Wayland

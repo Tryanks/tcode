@@ -47,7 +47,8 @@ public sealed partial class Workspace
         [DllImport(WebKit)] private static extern void webkit_web_view_get_snapshot(nint view, int region, int options, nint cancel, Ready callback, nint state);
         [DllImport(WebKit)] private static extern nint webkit_web_view_get_snapshot_finish(nint view, nint result, out nint error);
         [DllImport(Cairo)] private static extern int cairo_surface_write_to_png_stream(nint surface, PngWriter callback, nint data);
-        [DllImport(Cairo)] private static extern void cairo_surface_get_device_scale(nint surface, out double x, out double y);
+        [DllImport(Cairo)] private static extern int cairo_image_surface_get_width(nint surface);
+        [DllImport(Cairo)] private static extern int cairo_image_surface_get_height(nint surface);
         [DllImport(Cairo)] private static extern nint cairo_surface_create_for_rectangle(nint source, double x, double y, double width, double height);
         [DllImport(Cairo)] private static extern void cairo_surface_destroy(nint image);
 
@@ -59,7 +60,7 @@ public sealed partial class Workspace
         [DllImport(Cairo)] private static extern nint cairo_image_surface_create_for_data(nint data, int format, int width, int height, int stride);
         [DllImport(Cairo)] private static extern void cairo_surface_set_device_scale(nint surface, double x, double y);
 
-        private static nint FromWpe(nint image, JsonNode? region)
+        private static nint FromWpe(nint image)
         {
             // WPE 2.54 exposes WebKitImage, not GTK 3's cairo_surface_t. The
             // premultiplied BGRA pixels belong to the image for its lifetime.
@@ -70,8 +71,6 @@ public sealed partial class Workspace
                 throw new InvalidDataException("WPE returned an invalid snapshot.");
             var surface = cairo_image_surface_create_for_data(data, 0, width, height, stride);
             if (surface == 0) throw new IOException("Cannot create the WPE snapshot surface.");
-            if ((double?)region?["viewportWidth"] is > 0 and var cssWidth)
-                cairo_surface_set_device_scale(surface, width / cssWidth, width / cssWidth);
             return surface;
         }
 
@@ -156,17 +155,19 @@ public sealed partial class Workspace
                     nint image = 0, crop = 0;
                     try
                     {
-                        image = DesignWindow.Wayland ? FromWpe(snapshot, region) : snapshot;
+                        image = DesignWindow.Wayland ? FromWpe(snapshot) : snapshot;
                         if (region != null)
                         {
                             var r = VisibleElement(region);
-                            // Cairo rounds the two edges of a fractional subsurface
-                            // inward. Align its origin and size to device pixels first.
-                            cairo_surface_get_device_scale(image, out double sx, out double sy);
-                            crop = cairo_surface_create_for_rectangle(image,
-                                Math.Round(r.X * sx) / sx, Math.Round(r.Y * sy) / sy,
-                                Math.Max(1, Math.Round(r.Width * sx)) / sx,
-                                Math.Max(1, Math.Round(r.Height * sy)) / sy);
+                            // WebKit can apply fractional zoom while Cairo still
+                            // reports a scale of one. Map CSS edges to bitmap pixels.
+                            double sx = cairo_image_surface_get_width(image) / (double)region["viewportWidth"]!;
+                            double sy = cairo_image_surface_get_height(image) / (double)region["viewportHeight"]!;
+                            double left = Math.Round(r.X * sx), top = Math.Round(r.Y * sy);
+                            cairo_surface_set_device_scale(image, 1, 1);
+                            crop = cairo_surface_create_for_rectangle(image, left, top,
+                                Math.Max(1, Math.Round((r.X + r.Width) * sx) - left),
+                                Math.Max(1, Math.Round((r.Y + r.Height) * sy) - top));
                         }
                         using var stream = new MemoryStream();
                         var handle = GCHandle.Alloc(stream);

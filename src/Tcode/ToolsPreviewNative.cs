@@ -217,7 +217,7 @@ public sealed partial class Workspace
         public void Back() => Send(view, "goBack");
         public void Forward() => Send(view, "goForward");
         public void Reload() => Send(view, "reload");
-        public bool Loading => Send(view, "isLoading") != 0;
+        public bool Loading => (Send(view, "isLoading") & 0xff) != 0;
         public void Stop() => Send(view, "stopLoading");
         public void Dispose()
         {
