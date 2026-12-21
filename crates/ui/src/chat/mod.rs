@@ -19,6 +19,7 @@ mod header;
 pub(crate) mod model;
 mod rail;
 mod side;
+mod side_question;
 pub(crate) use model::{format_elapsed, format_elapsed_seconds};
 pub(crate) use side::{CloseSide, SIDE_CONTEXT};
 mod timeline;
@@ -63,7 +64,15 @@ crate::actions!(tcode_chat =>
     pub(crate) struct ForkThroughTurn { pub(crate) turn: usize }
 );
 
-gpui::actions!(tcode_chat, [OpenMoveThreadDialog, RevokeSelfSettle]);
+gpui::actions!(
+    tcode_chat,
+    [
+        OpenMoveThreadDialog,
+        RevokeSelfSettle,
+        QuoteSelection,
+        AskAboutSelection
+    ]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ForkOf {
@@ -165,6 +174,7 @@ pub struct ChatView {
     body: rail::BodyLayout,
     side: side::Side,
     side_of: Option<side::SideOf>,
+    side_questions: side_question::SideQuestions,
     pane_width: gpui::Pixels,
     overhang: gpui::Pixels,
     drawer_agent: Option<String>,
@@ -293,43 +303,32 @@ impl ChatView {
             drawer
         });
         composer.update(cx, |composer, _| composer.share_scene(&scene));
-        subscriptions.push(cx.subscribe(&composer, |this, composer, event, cx| {
-            match event {
-                crate::composer::ComposerEvent::Sent => this
-                    .timeline
-                    .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
-                crate::composer::ComposerEvent::AnnotationsChanged => {
-                    let annotations = composer.read(cx).pending_annotations().to_vec();
-                    this.timeline.update(cx, |timeline, cx| {
-                        timeline.sync_pending_annotations(annotations, cx)
-                    });
-                }
-                crate::composer::ComposerEvent::LocateAnnotation(annotation) => {
-                    let annotation = annotation.clone();
-                    this.timeline.update(cx, |timeline, cx| {
-                        timeline.locate_annotation(&annotation, cx)
-                    });
-                }
-            }
-        }));
-        subscriptions.push(cx.subscribe(&timeline, |this, _, event, cx| match event {
-            timeline::TimelineAnnotationEvent::Add(annotation) => {
-                let annotation = annotation.clone();
-                this.composer
-                    .update(cx, |composer, cx| composer.add_annotation(annotation, cx));
-            }
-            timeline::TimelineAnnotationEvent::Update { index, comment } => {
-                let index = *index;
-                let comment = comment.clone();
-                this.composer.update(cx, |composer, cx| {
-                    composer.update_annotation_comment(index, comment, cx)
-                });
-            }
-            timeline::TimelineAnnotationEvent::Remove(index) => {
-                let index = *index;
-                this.composer
-                    .update(cx, |composer, cx| composer.remove_annotation(index, cx));
-            }
+        subscriptions.push(
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    crate::composer::ComposerEvent::Sent => this
+                        .timeline
+                        .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
+                    crate::composer::ComposerEvent::SideQuestionAsked(id) => {
+                        this.show_asked_side_question(*id, window, cx)
+                    }
+                    crate::composer::ComposerEvent::LatestSideQuestion => {
+                        this.show_latest_side_question(window, cx)
+                    }
+                    crate::composer::ComposerEvent::QuoteOpened(opened) => {
+                        this.locate_quote(opened, cx)
+                    }
+                    crate::composer::ComposerEvent::QuoteKept => this
+                        .timeline
+                        .update(cx, |timeline, cx| timeline.clear_selection(cx)),
+                },
+            ),
+        );
+        let selection = timeline.read(cx).selection.clone();
+        subscriptions.push(cx.observe_in(&selection, window, |this, _, window, cx| {
+            this.offer_selected_quote(window, cx)
         }));
         subscriptions.push(cx.on_focus_in(
             &gpui::Focusable::focus_handle(terminal_drawer.read(cx), cx),
@@ -421,6 +420,7 @@ impl ChatView {
             body: Default::default(),
             side: side::Side::new(cx),
             side_of: None,
+            side_questions: Default::default(),
             pane_width: gpui::Pixels::ZERO,
             overhang: gpui::Pixels::ZERO,
             drawer_agent: None,
@@ -557,6 +557,7 @@ impl ChatView {
         self.rail
             .update(cx, |rail, cx| rail.set_session(session_id.clone(), cx));
         self.session_id = session_id;
+        self.forget_side_questions();
         self.background_open = false;
         self.background_highlight = None;
         self.background_unmark = None;
@@ -590,6 +591,7 @@ impl Render for ChatView {
         self.motion.sweep();
         self.side_origins.begin_frame();
         self.request_side_sync(window, cx);
+        self.sync_side_question_views(cx);
         self.sync_rail(cx);
         let now = cx.background_executor().now();
         let active = self
@@ -645,8 +647,7 @@ impl Render for ChatView {
                     })
                 }),
             cx => Self::on_link_dialog, Self::on_move_thread_dialog,
-            Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel,
-            Self::on_open_annotation_anchor, Self::on_edit_pending_annotation
+            Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel
         );
 
         if self.held {
@@ -853,7 +854,11 @@ impl ChatView {
                 .update(cx, |timeline, _| timeline.set_layout(timeline_layout));
         }
 
-        let composer = self.composer.clone().into_any_element();
+        let composer = self.side_origins.mark(
+            side_question::COMPOSER_ORIGIN,
+            crate::material::radius_card(cx),
+            self.composer.clone(),
+        );
         let deliveries = self
             .workspace_store
             .read(cx)
@@ -976,6 +981,12 @@ impl ChatView {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_fork_through_turn(action, window, cx)
                     })
+                }))
+                .on_action(cx.listener(|this, _: &QuoteSelection, window, cx| {
+                    this.quote_selection(window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &AskAboutSelection, window, cx| {
+                    this.ask_about_selection(window, cx)
                 }))
                 .on_action(cx.listener(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {

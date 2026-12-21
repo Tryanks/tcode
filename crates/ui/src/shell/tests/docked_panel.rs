@@ -128,7 +128,7 @@ fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
         assert_eq!(panel_of(&store, "thread-1", cx), None, "{width}");
         assert_eq!(cx.debug_bounds("right-panel"), None, "{width}");
         assert!(cx.debug_bounds("chat-side-header").is_some(), "{width}");
-        store.update(cx, |store, cx| store.set_side_thread("thread-1", None, cx));
+        store.update(cx, |store, cx| store.set_side_target("thread-1", None, cx));
         crate::test_frames::draw_settled(cx);
         if expanded {
             store.update(cx, |store, cx| {

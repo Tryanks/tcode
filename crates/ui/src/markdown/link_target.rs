@@ -8,7 +8,6 @@ pub(super) enum LinkTarget {
     Local(PathBuf),
     Thread(OpenThreadAnchor),
     MachineThread(OpenMachineThreadAnchor),
-    Annotation(OpenAnnotationAnchor),
     Agent {
         target: AgentTarget,
         machine: Option<String>,
@@ -17,45 +16,13 @@ pub(super) enum LinkTarget {
         id: String,
         machine: Option<String>,
     },
+    Quote(String),
 }
 
 crate::actions!(tcode_markdown @debug =>
     pub struct OpenThreadAnchor { pub thread_id: String, pub position: Option<u64> }
     pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
-    pub struct OpenAnnotationAnchor { pub user_entry_id: String, pub index: usize }
-    pub struct EditPendingAnnotation {
-        pub index: usize,
-        pub anchor_x_bits: u32,
-        pub anchor_y_bits: u32,
-        pub anchor_w_bits: u32,
-        pub anchor_h_bits: u32,
-    }
 );
-
-impl EditPendingAnnotation {
-    pub fn new(index: usize, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
-        Self {
-            index,
-            anchor_x_bits: f32::from(bounds.origin.x).to_bits(),
-            anchor_y_bits: f32::from(bounds.origin.y).to_bits(),
-            anchor_w_bits: f32::from(bounds.size.width).to_bits(),
-            anchor_h_bits: f32::from(bounds.size.height).to_bits(),
-        }
-    }
-
-    pub fn anchor_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
-        gpui::Bounds::new(
-            gpui::point(
-                gpui::px(f32::from_bits(self.anchor_x_bits)),
-                gpui::px(f32::from_bits(self.anchor_y_bits)),
-            ),
-            gpui::size(
-                gpui::px(f32::from_bits(self.anchor_w_bits)),
-                gpui::px(f32::from_bits(self.anchor_h_bits)),
-            ),
-        )
-    }
-}
 
 pub(super) fn mention_for_node(node: &super::nodes::InlineNode) -> Option<(String, String)> {
     let whole = 0..node.text.len();
@@ -69,6 +36,22 @@ pub(super) fn mention_for_node(node: &super::nodes::InlineNode) -> Option<(Strin
         .filter(|label| !label.is_empty())?;
     MentionRef::parse(&link.url)?;
     Some((link.url.to_string(), label.to_owned()))
+}
+
+pub(super) struct QuoteLink {
+    pub(super) source: tcode_core::quote::QuoteSource,
+    pub(super) text: String,
+}
+
+pub(super) fn quote_for_node(node: &super::nodes::InlineNode) -> Option<QuoteLink> {
+    let whole = 0..node.text.len();
+    let link = node
+        .marks
+        .iter()
+        .find_map(|(range, mark)| (*range == whole).then_some(mark.link.as_ref()).flatten())?;
+    let source = tcode_core::quote::QuoteSource::parse(&link.url)?;
+    let text = link.title.as_ref().unwrap_or(&node.text).to_string();
+    (!text.trim().is_empty()).then_some(QuoteLink { source, text })
 }
 
 impl OpenThreadAnchor {
@@ -106,9 +89,6 @@ impl LinkTarget {
                 Some(position) => format!("{}@{}#{position}", anchor.thread_id, anchor.machine),
                 None => format!("{}@{}", anchor.thread_id, anchor.machine),
             },
-            Self::Annotation(anchor) => {
-                crate::tr_s!("annotations.show_annotated_text", index = anchor.index)
-            }
             Self::Agent { target, machine } => MentionRef::Agent {
                 target: target.clone(),
                 machine: machine.clone(),
@@ -119,6 +99,7 @@ impl LinkTarget {
                 machine: machine.clone(),
             }
             .url(),
+            Self::Quote(url) => url.clone(),
         }
     }
 
@@ -133,18 +114,14 @@ impl LinkTarget {
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
             Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Annotation(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Agent { .. } | Self::Project { .. } => {}
+            Self::Agent { .. } | Self::Project { .. } | Self::Quote(_) => {}
         }
     }
 }
 
 pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) -> LinkTarget {
-    if let Some((user_entry_id, index)) = tcode_core::annotations::parse_annotation_uri(url) {
-        return LinkTarget::Annotation(OpenAnnotationAnchor {
-            user_entry_id,
-            index,
-        });
+    if url.starts_with(tcode_core::quote::QUOTE_SCHEME) {
+        return LinkTarget::Quote(url.to_string());
     }
     if let Some(path) = file_url_path(url, elsewhere) {
         return LinkTarget::Local(path);

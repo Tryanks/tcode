@@ -184,6 +184,13 @@ impl ChatView {
             .active_pull_requests(cx)
             .filter(|links| shows(RailCard::PullRequests) && !links.is_empty());
         let fork = shows(RailCard::Thread) && self.fork_source(cx).is_some();
+        let questions = Some(
+            self.workspace_store
+                .read(cx)
+                .side_questions_for(self.session_id.as_deref())
+                .len(),
+        )
+        .filter(|count| *count > 0 && (compact || self.is_side() || !self.body.rail()));
         let subagent = self
             .workspace_store
             .read(cx)
@@ -200,6 +207,7 @@ impl ChatView {
             (background.is_some()
                 || agents.is_some()
                 || !started.is_empty()
+                || questions.is_some()
                 || links.is_some()
                 || fork)
                 .then_some(()),
@@ -302,6 +310,14 @@ impl ChatView {
             )
             .render(h_flex().flex_none().items_center().ml(-gap))
         });
+        let questions = self
+            .motion
+            .shown("phone-side-questions-pill-fold", questions, window, cx)
+            .and_then(|pill| {
+                let chip = floating_backing(radius, cx)
+                    .child(self.render_side_questions_pill(pill.value, compact, cx)?);
+                Some(finish_fold(pill, chip, whole, Some(gap)))
+            });
         let pull_requests = self
             .motion
             .shown("phone-pr-pill-fold", links, window, cx)
@@ -335,7 +351,7 @@ impl ChatView {
                         .items_center()
                         .gap(gap)
                         .children(
-                            [background, agents, started, pull_requests, fork]
+                            [background, agents, started, questions, pull_requests, fork]
                                 .into_iter()
                                 .flatten()
                                 .map(|pill| div().flex_none().child(pill)),
@@ -366,7 +382,7 @@ impl ChatView {
         ))
     }
 
-    fn header_pill(&self, id: &'static str) -> Button {
+    pub(super) fn header_pill(&self, id: &'static str) -> Button {
         Button::new(id)
             .motion(&self.motion)
             .dbg(id)
@@ -687,30 +703,6 @@ impl ChatView {
             self.workspace_store
                 .update(cx, |store, _| store.revoke_self_settle(id));
         }
-    }
-
-    pub(super) fn on_open_annotation_anchor(
-        &mut self,
-        anchor: &crate::markdown::OpenAnnotationAnchor,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.timeline.update(cx, |timeline, cx| {
-            timeline.open_annotation_link(&anchor.user_entry_id, anchor.index, cx);
-        });
-    }
-
-    pub(super) fn on_edit_pending_annotation(
-        &mut self,
-        action: &crate::markdown::EditPendingAnnotation,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let index = action.index;
-        let anchor = action.anchor_bounds();
-        self.timeline.update(cx, |timeline, cx| {
-            timeline.edit_pending_annotation(index, anchor, window, cx);
-        });
     }
 
     pub(super) fn on_show_agent_tools(

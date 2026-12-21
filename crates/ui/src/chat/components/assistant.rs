@@ -12,14 +12,15 @@ use crate::markdown::parse::ParsedDocument;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
 use tcode_core::session::TimelineEntry;
 
-use super::super::ForkThroughTurn;
 use super::super::model::{MdSync, md_sync};
+use super::super::{AskAboutSelection, ForkThroughTurn, QuoteSelection, TimelineView};
 
 pub(crate) struct MdState {
     pub(crate) state: Entity<MarkdownState>,
     pub(crate) synced: Arc<str>,
     synced_from: Weak<TimelineEntry>,
     streaming: Cell<bool>,
+    pub(crate) quotes: Option<gpui::Subscription>,
 }
 
 impl MdState {
@@ -29,6 +30,7 @@ impl MdState {
             synced: Arc::from(text),
             synced_from: Weak::new(),
             streaming: Cell::new(false),
+            quotes: None,
         }
     }
 
@@ -38,6 +40,7 @@ impl MdState {
             synced: Arc::from(text),
             synced_from: Weak::new(),
             streaming: Cell::new(false),
+            quotes: None,
         }
     }
 
@@ -96,9 +99,16 @@ pub(crate) struct AssistantData<'a> {
     pub(crate) compact: bool,
     pub(crate) actions: MessageActions,
     pub(crate) fork: Option<TurnFork>,
+    pub(crate) quote: Option<QuoteMenu>,
     pub(crate) copied: bool,
     pub(crate) hover: crate::motion::ListHover,
     pub(crate) motion: crate::motion::owned::Owned,
+}
+
+#[derive(Clone)]
+pub(crate) struct QuoteMenu {
+    pub(crate) timeline: gpui::WeakEntity<TimelineView>,
+    pub(crate) ask: bool,
 }
 
 #[derive(Clone)]
@@ -242,9 +252,34 @@ pub(crate) fn copy_message_items(text: Arc<str>) -> MenuExtension {
     })
 }
 
-fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
+fn answer_menu_items(
+    id: &str,
+    text: Arc<str>,
+    fork: Option<TurnFork>,
+    quote: Option<QuoteMenu>,
+) -> MenuExtension {
     let copy = copy_message_items(text);
+    let id = id.to_owned();
     Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
+        let quoted = quote.as_ref().filter(|quote| {
+            quote
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.read(cx).selected_quote(cx))
+                .is_some_and(|(source, _)| source.entry_id == id)
+        });
+        let menu = match quoted {
+            Some(quote) => {
+                let menu = menu.menu(tr_s!("quote.action"), QuoteSelection);
+                let menu = if quote.ask {
+                    menu.menu(tr_s!("side_question.action"), AskAboutSelection)
+                } else {
+                    menu
+                };
+                menu.separator()
+            }
+            None => menu,
+        };
         let menu = copy(menu, window, cx);
         match &fork {
             Some(fork) => menu.separator().menu_with_enable(
@@ -277,11 +312,12 @@ pub(crate) fn assistant(
         compact,
         actions,
         fork,
+        quote,
         copied,
         hover,
         motion,
     } = data;
-    let menu_items = answer_menu_items(copy_text, fork.clone());
+    let menu_items = answer_menu_items(id, copy_text, fork.clone(), quote);
     let content = markdown.map_or_else(
         || div().child(text.to_string()).into_any_element(),
         |markdown| {

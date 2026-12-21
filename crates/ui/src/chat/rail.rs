@@ -6,6 +6,7 @@ mod goal;
 mod plan;
 mod pull_requests;
 pub(super) mod screen;
+mod side_questions;
 mod stack;
 mod thread;
 
@@ -100,6 +101,14 @@ impl BodyLayout {
 
     pub(super) fn side_width(&self) -> Pixels {
         self.side_width
+    }
+
+    pub(super) fn fits_side(&self) -> bool {
+        fits(
+            f32::from(self.body),
+            PANEL_CONTENT_MIN_WIDTH + CHAT_SIDE_GRIP,
+            CHAT_CONTENT_MAX_WIDTH,
+        )
     }
 
     pub(super) fn side_presence(&self) -> f32 {
@@ -253,6 +262,7 @@ pub(super) enum RailCard {
     Goal,
     Plan,
     Agents,
+    SideQuestions,
     Commands,
     Screen,
     Changes,
@@ -261,10 +271,11 @@ pub(super) enum RailCard {
 }
 
 impl RailCard {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Goal,
         Self::Plan,
         Self::Agents,
+        Self::SideQuestions,
         Self::Commands,
         Self::Screen,
         Self::Changes,
@@ -277,6 +288,7 @@ impl RailCard {
             Self::Goal => "goal",
             Self::Plan => "plan",
             Self::Agents => "agents",
+            Self::SideQuestions => "side-questions",
             Self::Commands => "commands",
             Self::Screen => "screen",
             Self::Changes => "changes",
@@ -290,6 +302,7 @@ impl RailCard {
             Self::Goal => tr!("chat.rail_goal"),
             Self::Plan => tr!("chat.rail_plan"),
             Self::Agents => tr!("chat.rail_agents"),
+            Self::SideQuestions => tr!("side_question.title"),
             Self::Commands => tr!("chat.rail_commands"),
             Self::Screen => tr!("chat.rail_screen"),
             Self::Changes => tr!("chat.rail_changes"),
@@ -311,6 +324,7 @@ impl RailCard {
             Self::Goal => IconName::CircleDot,
             Self::Plan => IconName::Map,
             Self::Agents => IconName::Bot,
+            Self::SideQuestions => IconName::MessageCircleQuestionMark,
             Self::Commands => IconName::SquareTerminal,
             Self::Screen => IconName::Monitor,
             Self::Changes => IconName::Files,
@@ -321,7 +335,7 @@ impl RailCard {
 
     fn tab(self) -> Option<RightTab> {
         match self {
-            Self::Goal | Self::Commands | Self::Screen | Self::Thread => None,
+            Self::Goal | Self::SideQuestions | Self::Commands | Self::Screen | Self::Thread => None,
             Self::Plan => Some(RightTab::Plan),
             Self::Agents => Some(RightTab::Agents),
             Self::Changes => Some(RightTab::Diff),
@@ -334,6 +348,7 @@ impl RailCard {
             Self::Goal => goal::present(rail, cx),
             Self::Plan => plan::present(rail, cx),
             Self::Agents => agents::present(rail, cx),
+            Self::SideQuestions => side_questions::present(rail, cx),
             Self::Commands => commands::present(rail, cx),
             Self::Screen => screen::present(rail, cx),
             Self::Changes => changes::present(rail, cx),
@@ -347,6 +362,7 @@ impl RailCard {
             Self::Goal => goal::summary(rail, cx),
             Self::Plan => plan::summary(rail, cx),
             Self::Agents => agents::summary(rail, cx),
+            Self::SideQuestions => side_questions::summary(rail, cx),
             Self::Commands => commands::summary(rail, cx),
             Self::Changes => changes::summary(rail, cx),
             Self::Screen | Self::PullRequests | Self::Thread => None,
@@ -367,6 +383,7 @@ impl RailCard {
             Self::Goal
             | Self::Plan
             | Self::Agents
+            | Self::SideQuestions
             | Self::Screen
             | Self::Changes
             | Self::PullRequests
@@ -384,6 +401,7 @@ impl RailCard {
             Self::Goal => goal::body(rail, window, cx),
             Self::Plan => plan::body(rail, window, cx),
             Self::Agents => agents::body(rail, window, cx),
+            Self::SideQuestions => side_questions::body(rail, window, cx),
             Self::Commands => commands::body(rail, window, cx),
             Self::Screen => screen::body(rail, window, cx),
             Self::Changes => changes::body(rail, window, cx),
@@ -401,6 +419,7 @@ pub(super) struct RailView {
     lead: Option<WeakEntity<ChatView>>,
     timeline: Entity<TimelineView>,
     motion: crate::motion::owned::Owned,
+    side_question_hover: crate::motion::ListHover,
     pub(super) origins: crate::motion::expand::Origins,
     layout: RailLayout,
     below_card: Rc<Cell<Pixels>>,
@@ -434,6 +453,8 @@ impl RailView {
             lead: None,
             timeline,
             motion: crate::motion::owned::Owned::in_scene(scene),
+            side_question_hover: crate::motion::ListHover::new(crate::material::HOVER)
+                .in_scene(scene),
             origins: crate::motion::expand::Origins::in_scene(scene),
             layout: RailLayout::default(),
             below_card,

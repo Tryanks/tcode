@@ -906,6 +906,17 @@ pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     }
 }
 
+fn push_escaped_title(markdown: &mut String, text: &str) {
+    use std::fmt::Write as _;
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() || ch.is_whitespace() || ch.is_control() {
+            let _ = write!(markdown, "&#{};", ch as u32);
+        } else {
+            markdown.push(ch);
+        }
+    }
+}
+
 fn push_escaped_inline(markdown: &mut String, text: &str) {
     use std::fmt::Write as _;
     for ch in text.chars() {
@@ -924,8 +935,22 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut line_is_empty = true;
     let mentions = tcode_core::mention::mentions(text);
     let mut next_mention = 0;
+    let mut quotes = tcode_core::quote::quotes(text).into_iter().peekable();
 
     while let Some(ch) = text[index..].chars().next() {
+        if let Some(quote) = quotes.next_if(|quote| quote.range.start == index) {
+            markdown.push('[');
+            push_escaped_inline(&mut markdown, &tcode_core::quote::excerpt(&quote.text));
+            markdown.push_str("](");
+            markdown.push_str(&quote.source.url());
+            markdown.push_str(" \"");
+            push_escaped_title(&mut markdown, &quote.text);
+            markdown.push_str("\")");
+            index = quote.range.end;
+            at_line_start = false;
+            line_is_empty = false;
+            continue;
+        }
         if ch == '\n' {
             let mut newline_count = 0;
             while text[index..].starts_with('\n') {

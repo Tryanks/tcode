@@ -155,14 +155,20 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     });
     settle(cx);
     store.read_with(cx, |s, _| {
-        assert_eq!(s.side_thread_for("thread-1").as_deref(), Some("agent-2"))
+        assert_eq!(
+            s.side_target_for("thread-1"),
+            Some(crate::conversation_ui::SideTarget::Thread("agent-2".into()))
+        )
     });
     assert!(bound("side-close", cx));
 
     click_settle("side-back", cx);
     serve_and_load(&shell, &host, "agent-1", cx);
     store.read_with(cx, |s, _| {
-        assert_eq!(s.side_thread_for("thread-1").as_deref(), Some("agent-1"));
+        assert_eq!(
+            s.side_target_for("thread-1"),
+            Some(crate::conversation_ui::SideTarget::Thread("agent-1".into()))
+        );
         assert!(!s.is_thread_open("agent-2"));
     });
     assert!(!bound("side-back", cx));
@@ -175,7 +181,7 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     store.read_with(cx, |s, _| {
         assert!(s.is_thread_open("thread-1"));
         assert!(!s.is_thread_open("agent-1"));
-        assert_eq!(s.side_thread_for("thread-1"), None);
+        assert_eq!(s.side_target_for("thread-1"), None);
     });
 }
 

@@ -45,7 +45,6 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) markdown: Option<Entity<MarkdownState>>,
     pub(crate) rewind: Option<(RewindMenu, AnyElement)>,
     pub(crate) rewind_failure: Option<AnyElement>,
-    pub(crate) annotations_pill: Option<AnyElement>,
     pub(crate) tags: Option<AnyElement>,
     pub(crate) hover: crate::motion::ListHover,
     pub(crate) motion: crate::motion::owned::Owned,
@@ -308,9 +307,10 @@ pub(crate) fn bubble_width_of(
     window: &Window,
 ) -> Pixels {
     let text_style = window.text_style();
-    let mut chips = written
-        .lines()
-        .map(|line| tcode_core::mention::mentions(line).len());
+    let written = tcode_core::quote::fold(written, &mut Default::default());
+    let mut chips = written.lines().map(|line| {
+        tcode_core::mention::mentions(line).len() + tcode_core::quote::quotes(line).len()
+    });
     text.lines().fold(px(0.), |width, line| {
         let run = text_style.to_run(line.len());
         let beside = px(crate::mention_chip::BESIDE_THE_LABEL * chips.next().unwrap_or(0) as f32);
@@ -345,7 +345,6 @@ pub(crate) fn user_bubble(
         markdown,
         rewind,
         rewind_failure,
-        annotations_pill,
         tags,
         hover,
         motion,
@@ -510,7 +509,7 @@ pub(crate) fn user_bubble(
                     )
                 }),
         )
-    }), ..thumbnails, ..files, ..annotations_pill, if !visible.trim().is_empty() => {
+    }), ..thumbnails, ..files, if !visible.trim().is_empty() => {
             let pending = match (steering, taken) {
                 (Some(SteeringStatus::Pending), _) => Some(1.),
                 (Some(SteeringStatus::Accepted), Some(taken)) if taken < 1. => Some(1. - taken),

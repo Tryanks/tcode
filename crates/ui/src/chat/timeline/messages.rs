@@ -214,9 +214,14 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::markdown::MarkdownState> {
+        let mut created = false;
         let state = window.use_keyed_state(SharedString::from(key), cx, |_, cx| {
+            created = true;
             crate::markdown::MarkdownState::new(text, cx)
         });
+        if created {
+            self.watch_quotes(&state, cx).detach();
+        }
         state.update(cx, |state, cx| state.set_text(text, cx));
         state
     }

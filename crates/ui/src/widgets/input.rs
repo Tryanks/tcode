@@ -86,9 +86,12 @@ macro_rules! dispatch_state {
 
 type TokenRender =
     std::rc::Rc<dyn Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> AnyElement>;
+type TokenClick =
+    std::rc::Rc<dyn Fn(&gpui_base::input::InlineTokenClickEvent, &mut Window, &mut App)>;
 #[derive(Clone, Default)]
 struct TokenPresentation {
     render: Option<TokenRender>,
+    click: Option<TokenClick>,
 }
 
 trait EditorElement {
@@ -106,6 +109,9 @@ impl EditorElement for Entity<TextareaState> {
         let mut area = gpui_base::input::Textarea::new(self);
         if let Some(render) = presentation.render {
             area = area.token(move |token, window, cx| render(token, window, cx));
+        }
+        if let Some(click) = presentation.click {
+            area = area.on_token_click(move |event, window, cx| click(event, window, cx));
         }
         area.into_any_element()
     }
@@ -509,6 +515,14 @@ impl Textarea {
         self.input.tokens.render = Some(std::rc::Rc::new(move |token, window, cx| {
             render(token, window, cx).into_any_element()
         }));
+        self
+    }
+
+    pub fn on_token_click(
+        mut self,
+        listener: impl Fn(&gpui_base::input::InlineTokenClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.input.tokens.click = Some(std::rc::Rc::new(listener));
         self
     }
 }

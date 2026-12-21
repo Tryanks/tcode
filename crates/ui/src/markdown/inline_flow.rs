@@ -79,6 +79,10 @@ pub(super) enum InlineFlowItem {
         url: SharedString,
         label: SharedString,
     },
+    Quote {
+        source: tcode_core::quote::QuoteSource,
+        text: SharedString,
+    },
 }
 
 #[derive(Default)]
@@ -253,6 +257,10 @@ impl Element for InlineFlow {
                 }
                 InlineFlowItem::Mention { url, label } => {
                     let mut chip = mention_chip(ix, &self.view, url, label, window, cx);
+                    Some(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
+                }
+                InlineFlowItem::Quote { source, text } => {
+                    let mut chip = quote_chip(ix, &self.view, source, text, cx);
                     Some(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
                 InlineFlowItem::Math {
@@ -443,6 +451,9 @@ impl Element for InlineFlow {
                         InlineFlowItem::Mention { url, label } => {
                             mention_chip(item_ix, &self.view, url, label, window, cx)
                         }
+                        InlineFlowItem::Quote { source, text } => {
+                            quote_chip(item_ix, &self.view, source, text, cx)
+                        }
                         InlineFlowItem::Math {
                             math,
                             state,
@@ -506,7 +517,9 @@ impl From<&InlineFlowItem> for MeasureItem {
                 },
             },
             InlineFlowItem::Math { .. } | InlineFlowItem::Image { .. } => Self::Image,
-            InlineFlowItem::ImageLink { .. } | InlineFlowItem::Mention { .. } => Self::Inline,
+            InlineFlowItem::ImageLink { .. }
+            | InlineFlowItem::Mention { .. }
+            | InlineFlowItem::Quote { .. } => Self::Inline,
         }
     }
 }
@@ -813,6 +826,27 @@ fn slice_ranges<T, U>(
                 .then(|| map((clipped_start - start)..(clipped_end - start), value))
         })
         .collect()
+}
+
+fn quote_chip(
+    ix: usize,
+    view: &Entity<MarkdownState>,
+    source: &tcode_core::quote::QuoteSource,
+    text: &SharedString,
+    cx: &App,
+) -> AnyElement {
+    let opened = super::state::QuoteOpened {
+        source: source.clone(),
+        text: text.to_string(),
+    };
+    let view = view.clone();
+    crate::quote_chip::chip(("markdown-quote", ix), text, false, cx)
+        .dbg("quote-chip")
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            view.update(cx, |_, cx| cx.emit(opened.clone()));
+        })
+        .into_any_element()
 }
 
 fn mention_chip(

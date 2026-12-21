@@ -208,6 +208,10 @@ impl TimelineView {
                             pinned,
                             actions,
                             fork,
+                            quote: self.quotable(cx).then(|| components::assistant::QuoteMenu {
+                                timeline: cx.weak_entity(),
+                                ask: self.asks_side_questions(cx),
+                            }),
                             copied,
                             hover: self.hover.clone(),
                             motion: self.motion.clone(),
@@ -1029,15 +1033,6 @@ impl TimelineView {
         let tags = self.message_tags_of(turn, entry_id, cx);
         let tags =
             (!tags.is_empty()).then(|| components::notices::message_tags(entry_id, &tags, cx));
-        let sent_annotations = tcode_core::annotations::parse_annotations(visible);
-        let stripped_visible = if sent_annotations.is_empty() {
-            None
-        } else {
-            Some(tcode_core::annotations::strip_annotations(visible))
-        };
-        let visible = stripped_visible.as_deref().unwrap_or(visible);
-        let annotations_pill = (!sent_annotations.is_empty())
-            .then(|| self.render_sent_annotations_pill(entry_id, &sent_annotations, cx));
         let markdown = self.md_states.get(entry_id).map(|md| md.state.clone());
         let copy_key = format!("user:{entry_id}");
         let copied = self.copied.is(&copy_key);
@@ -1077,7 +1072,6 @@ impl TimelineView {
                 markdown,
                 rewind,
                 rewind_failure,
-                annotations_pill,
                 tags,
                 hover: self.hover.clone(),
                 motion: self.motion.clone(),
