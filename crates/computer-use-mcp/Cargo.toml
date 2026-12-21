@@ -32,7 +32,7 @@ core-graphics = { version = "0.25", features = ["elcapitan", "highsierra"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 # uiautomation 0.25 does not build without "input" (core.rs imports
 # inputs::MouseButton unconditionally); clippy.toml refuses its input calls.
-uiautomation = { version = "0.25", default-features = false, features = [
+uiautomation = { version = "0.26", default-features = false, features = [
     "control",
     "input",
     "pattern",

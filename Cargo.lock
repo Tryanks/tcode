@@ -12916,14 +12916,14 @@ dependencies = [
 
 [[package]]
 name = "uiautomation"
-version = "0.25.3"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4915ae07066ba748456eea8551a89b1f8b9bae7abf7de4a4ce26e80e9604aacb"
+checksum = "d00c32636e32e0a0b30f663c60958defd68b5df1622ed3640b4fe2e1aa2734dc"
 dependencies = [
  "png",
  "uiautomation_derive",
- "windows 0.62.2",
- "windows-core 0.62.2",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
