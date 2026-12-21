@@ -123,7 +123,7 @@ public sealed partial class Workspace
         };
         if (verb.Length == 0) return null;
         var argument = Subject(input, "url", "ref", "selector", "text", "key", "mode", "direction");
-        return new(verb, verb == "screenshot" ? "image" : "globe", argument, Family: "computer");
+        return new(verb, verb == "screenshot" ? "image" : "globe", argument, Family: "preview");
     }
 
     private static ToolHeading? DescribeThread(string tool, JsonObject? input)

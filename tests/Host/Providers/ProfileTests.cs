@@ -16,6 +16,24 @@ public sealed class ProfileTests
     }
 
     [TestMethod]
+    public async Task ModelSwitchesPreserveOtherEditsAndAcceptLegacyLists()
+    {
+        await using var host = new HostRuntime(root);
+        host.Settings.Ensure("profiles")["work"] = new JsonObject { ["kind"] = "codex" };
+        host.Settings.Ensure("acp_agents")["demo"] = new JsonObject { ["name"] = "Demo" };
+        host.Register(new ProviderModule());
+        await host.StartAsync();
+        Task Edit(string json) => host.InvokeAsync(HostPeer.Local, "command", "update_profile_settings", JsonNode.Parse(json)!.AsObject());
+        await Edit("""{"profile_id":"work","patch":{"kind":"set_hidden_models","value":["old","other"]}}""");
+        await Edit("""{"profile_id":"work","patch":{"kind":"set_model_shown","value":{"model":"opus","shown":false}}}""");
+        await Edit("""{"profile_id":"work","patch":{"kind":"set_model_shown","value":{"model":"old","shown":true}}}""");
+        await host.InvokeAsync(HostPeer.Local, "command", "update_acp_agent",
+            JsonNode.Parse("""{"id":"demo","patch":{"kind":"set_model_shown","model":"pro","shown":false}}""")!.AsObject());
+        Assert.AreEqual("""["other","opus"]""", host.Settings["profiles"]!["work"]!["hidden_models"]!.ToJsonString());
+        Assert.AreEqual("""["pro"]""", host.Settings["acp_agents"]!["demo"]!["hidden_models"]!.ToJsonString());
+    }
+
+    [TestMethod]
     public async Task CreatingAProfileWithSharedEndpointSettingsKeepsTheProfileAndSkipsAccountLogin()
     {
         await using var host = new HostRuntime(root);

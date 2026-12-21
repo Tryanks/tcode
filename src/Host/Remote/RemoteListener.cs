@@ -335,9 +335,11 @@ internal sealed partial class RemoteListener
     private async Task ServeAsync(Attachment active, IrohLink link, IrohStream stream, BufferedStream input,
         JsonObject request, CancellationToken cancel)
     {
-        if ((int?)request["protocol_version"] != Wire.Version)
+        if (!ProtocolVersion.Accept(request, out var responseVersion))
         {
-            await FinishAsync(stream, RemoteRegistry.Rejected("protocol", "hello_rejected"), cancel);
+            var rejection = RemoteRegistry.Rejected("protocol", "hello_rejected");
+            rejection["version"] = ProtocolVersion.Description();
+            await FinishAsync(stream, rejection, cancel);
             return;
         }
         var claim = RemoteRegistry.DeviceClaim(request);
@@ -348,10 +350,8 @@ internal sealed partial class RemoteListener
             await owner.EditAsync(this, next => { next.RefreshDevice(link.RemoteId, claim); return true; }, cancel);
             active.Peer = owner.Registry.Admit(link.RemoteId, active.Id);
             if (active.Peer == null) return RemoteRegistry.Rejected("closed", "hello_rejected");
-            var hello = new JsonObject
-            {
-                ["type"] = "hello_ok", ["protocol_version"] = Wire.Version, ["host_name"] = owner.Registry.Name
-            };
+            var hello = ProtocolVersion.Header("hello_ok", responseVersion);
+            hello["host_name"] = owner.Registry.Name;
             if (active.Peer.SpaceId == null && owner.Registry.RosterFor(link.RemoteId) is { } roster)
                 hello["group"] = roster;
             owner.Notify(this);

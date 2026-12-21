@@ -102,12 +102,19 @@ internal sealed partial class RemoteListener
         try
         {
             var link = await AwaitLinkAsync(slot.Value, request, stop).ConfigureAwait(false);
-            using var stream = await link.OpenAsync(stop).ConfigureAwait(false);
-            await WriteAsync(stream, new JsonObject { ["type"] = "machine", ["protocol_version"] = Wire.Version }, stop)
-                .ConfigureAwait(false);
-            await WriteAsync(stream, request, stop, MaxMessage).ConfigureAwait(false);
-            await stream.FinishAsync(stop).ConfigureAwait(false);
-            var reply = await ReadMessageAsync(stream, stop, MaxMessage, 120).ConfigureAwait(false);
+            JsonObject reply;
+            int offered = ProtocolVersion.Current;
+            while (true)
+            {
+                using var stream = await link.OpenAsync(stop).ConfigureAwait(false);
+                await WriteAsync(stream, ProtocolVersion.Header("machine", offered), stop).ConfigureAwait(false);
+                await WriteAsync(stream, request, stop, MaxMessage).ConfigureAwait(false);
+                await stream.FinishAsync(stop).ConfigureAwait(false);
+                reply = await ReadMessageAsync(stream, stop, MaxMessage, 120).ConfigureAwait(false);
+                // Never replay a machine operation on a timeout or an application error.
+                offered = ProtocolVersion.LegacyMachineVersion(reply, offered);
+                if (offered == 0) break;
+            }
             if ((string?)reply["type"] is "hello_rejected" or "refused")
                 throw new ProtocolException("not_member", "The remote machine has not admitted this machine.");
             if ((string?)reply["type"] != "machine_reply" || reply["result"] is not JsonObject result)
@@ -134,7 +141,7 @@ internal sealed partial class RemoteListener
             try
             {
                 var request = await ReadMessageAsync(input, cancel, MaxMessage, 30);
-                if ((int?)header["protocol_version"] != Wire.Version)
+                if (!ProtocolVersion.Accept(header, out _))
                     throw new ProtocolException("protocol_mismatch", $"This machine speaks protocol {Wire.Version}.");
                 var response = await host.OnHostAsync(async () =>
                 {
@@ -160,7 +167,7 @@ internal sealed partial class RemoteListener
             catch (ProtocolException e) { result["Err"] = e.ToJson(); }
             catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException or FormatException)
             { result["Err"] = new ProtocolException("decode_error", e.Message).ToJson(); }
-            await FinishAsync(stream, new JsonObject { ["type"] = "machine_reply", ["result"] = result }, cancel, MaxMessage);
+            await FinishAsync(stream, new JsonObject { ["type"] = "machine_reply", ["result"] = result, ["version"] = ProtocolVersion.Description() }, cancel, MaxMessage);
         }
         finally { machineSlots.Release(); }
     }

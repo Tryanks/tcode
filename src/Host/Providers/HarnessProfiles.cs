@@ -222,6 +222,18 @@ internal sealed class HarnessProfiles(HostRuntime host)
         target["env"] = entries;
     }
 
+    private static void SetModelShown(JsonObject settings, JsonObject patch)
+    {
+        if (patch.Trimmed("model") is not { } model || patch["shown"] is not JsonValue flag ||
+            !flag.TryGetValue<bool>(out var shown))
+            throw new ProtocolException("invalid_patch", "Expected a model name and a visibility flag.");
+        var hidden = (settings["hidden_models"] as JsonArray ?? []).Select(n => (string?)n)
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (shown) hidden.Remove(model);
+        else if (!hidden.Contains(model)) hidden.Add(model);
+        settings["hidden_models"] = StringArray(hidden);
+    }
+
     private JsonObject Patch(HostCall call)
     {
         var profile = Resolve(call.Args.Required("profile_id"));
@@ -245,6 +257,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
             case "set_toggle" when profile.Builtin && profile.Kind == "pi" && value.Text("id") == "trust_project_extensions":
                 target["pi_trust_project_extensions"] = value.Flag("enabled");
                 break;
+            case "set_model_shown" when value is JsonObject change: SetModelShown(target, change); break;
             case "set_custom_models" or "set_hidden_models" when value is JsonArray models:
                 target[field[4..]] = StringArray(models.Select(m => m?.GetValue<string>()?.Trim()).OfType<string>().Where(m => m.Length > 0).Distinct());
                 break;
@@ -404,6 +417,7 @@ internal sealed class HarnessProfiles(HostRuntime host)
         var row = Agents[agent.Id]!.AsObject();
         switch (patch.Required("kind"))
         {
+            case "set_model_shown": SetModelShown(row, patch); break;
             case "set_enabled": row["enabled"] = patch.Flag("enabled"); break;
             case "set_env": row["env"] = EnvironmentRows(patch["env"]); break;
             case "set_launch_args": row["launch_args"] = patch.Trimmed("launch_args"); break;

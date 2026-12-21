@@ -37,14 +37,14 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
         return Command with { Arguments = args };
     }
 
-    internal static JsonObject? AppendMeta(JsonObject capabilities, string? instructions)
+    internal static JsonObject? AppendMeta(JsonObject capabilities, string? instructions, IEnumerable<string>? servers = null)
     {
-        if (string.IsNullOrWhiteSpace(instructions) || !capabilities.Object("_meta").Object("antigravity").Object("systemPrompt").Flag("append"))
-            return null;
-        return new JsonObject
-        {
-            ["antigravity"] = new JsonObject { ["systemPrompt"] = new JsonObject { ["append"] = instructions } }
-        };
+        var settings = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(instructions) && capabilities.Object("_meta").Object("antigravity").Object("systemPrompt").Flag("append"))
+            settings["systemPrompt"] = new JsonObject { ["append"] = instructions };
+        var eager = StringArray(servers ?? []);
+        if (eager.Count > 0) settings["eagerMcpServers"] = eager;
+        return settings.Count == 0 ? null : new JsonObject { ["antigravity"] = settings };
     }
 
     protected override JsonObject SessionParameters(string? session)
@@ -116,8 +116,8 @@ internal sealed partial class AntigravitySession(SessionBinding binding) : AcpSe
             knownServers.UnionWith(servers.Select(server => server.Text("name")).OfType<string>());
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { Warn(e.Message); }
-        append = AppendMeta(Capabilities, Launch.Instructions);
-        if (append is null && !string.IsNullOrWhiteSpace(Launch.Instructions))
+        append = AppendMeta(Capabilities, Launch.Instructions, Servers.Select(server => server.Name));
+        if (append?["antigravity"]?["systemPrompt"] is null && !string.IsNullOrWhiteSpace(Launch.Instructions))
             Warn("Antigravity did not advertise appended session instructions. Tcode could not attach them.");
         if (Resume("session_id") is { } session)
         {

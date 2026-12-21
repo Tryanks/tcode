@@ -45,6 +45,13 @@ public sealed partial class Workspace
         var custom = Entries(profile?["custom_models"]).Select(m => m.ToString()).ToArray();
         var hidden = Entries(profile?["hidden_models"]).Select(m => m.ToString()).ToArray();
         var modelIds = catalog.Keys.Concat(custom).Distinct().ToArray();
+        void SetShown(string model, bool shown)
+        {
+            if (IsLocalHost)
+                ProfilePatch(id, "set_model_shown", new JsonObject { ["model"] = model, ["shown"] = shown });
+            else
+                ProfilePatch(id, "set_hidden_models", ToStringArray(shown ? hidden.Where(m => m != model) : hidden.Append(model)));
+        }
         Node Model(string model)
         {
             var info = catalog.GetValueOrDefault(model);
@@ -64,14 +71,13 @@ public sealed partial class Workspace
             if (isCustom) row.Add(Design.IconButton("x", L("providers.models.remove"), () =>
             {
                 ProfilePatch(id, "set_custom_models", ToStringArray(custom.Where(m => m != model)));
-                if (hidden.Contains(model)) ProfilePatch(id, "set_hidden_models", ToStringArray(hidden.Where(m => m != model)));
+                if (hidden.Contains(model)) SetShown(model, true);
             }, 12, 20));
             bool favorite = Entries(Settings?["favorite_models"]).Any(f => f is JsonObject && Field(f, "model") == model &&
                 Field(f, "provider") == kind && (Field(f, "profile_id") == id || id == BuiltinProfile(kind) && Field(f, "profile_id").Length == 0));
             row.Add(Design.IconButton(favorite ? "star-fill" : "star", L(favorite ? "providers.models.unfavorite" : "providers.models.favorite"),
                 () => Command("toggle_favorite_model", new() { ["provider"] = kind, ["profile_id"] = id, ["model"] = model }), 12, 20));
-            row.Add(SettingToggle("providers.harness.show_in_picker", () => !hidden.Contains(model), shown =>
-                ProfilePatch(id, "set_hidden_models", ToStringArray(shown ? hidden.Where(m => m != model) : hidden.Append(model)))));
+            row.Add(SettingToggle("providers.harness.show_in_picker", () => !hidden.Contains(model), shown => SetShown(model, shown)));
             return row;
         }
         return Dynamic(() =>

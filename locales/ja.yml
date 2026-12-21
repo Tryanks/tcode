@@ -16,9 +16,6 @@ chat:
   from_orchestrator: "委任元スレッド"
   report_reminder: "報告するよう促しました"
   orchestrate_callback_empty: "（出力なし）"
-    completed: "完了"
-    asked_approval: "承認を求めました"
-    asked_question: "質問しました"
   remote_thread_native: "別のマシンにあるスレッドを表示するには、このリンクをデスクトップまたはモバイルアプリで開いてください。"
   sending: "送信中…"
   waiting_connection: "接続を待っています…"
@@ -154,6 +151,9 @@ chat:
   brief: "指示"
   brief_footer: "Tcode が追加した報告の指示"
   callback_card:
+    completed: "完了"
+    asked_approval: "承認を求めました"
+    asked_question: "質問しました"
     show_request: "リクエストを表示"
     reported: "報告済み"
     updated: "報告を更新"
@@ -599,14 +599,14 @@ tray:
   new_quick_thread: "新しいクイックスレッド"
   restart_to_update: "再起動して %{version} に更新"
 quit:
+  stopping: "%{count} 件のスレッドを停止しています…"
+  quit_now: "今すぐ終了"
   menu_item: "Tcode を終了"
   title: "Tcode を終了しますか？"
   description_one: "%{count} 件のスレッドがまだ作業中です。終了すると、そのスレッドは停止します。"
   description: "%{count} 件のスレッドがまだ作業中です。終了するとそれらは停止します。"
   description_background_one: "%{count} 件のスレッドにバックグラウンド作業が残っています。終了すると停止します。"
   description_background: "%{count} 件のスレッドにバックグラウンド作業が残っています。終了すると停止します。"
-  stopping: "%{count} 件のスレッドを停止しています…"
-  quit_now: "今すぐ終了"
   confirm: "終了"
   update_title: "再起動して Tcode を更新しますか？"
   update_description: "%{count} 件のスレッドがまだ作業中です。再起動するとそれらは停止しますが、その後ワンクリックで再開できます。"
@@ -1077,6 +1077,7 @@ providers:
     name_placeholder: "マイハーネス"
   # Native provider plugins (claude plugin …), managed on the host.
   plugins:
+    harness_summary: "%{accounts} アカウント · %{plugins} プラグイン"
     no_providers: "Tcode でプラグインを管理できる有効なハーネスがありません。"
     refresh: "%{name} のプラグイン一覧を再取得"
     listing: "プラグイン一覧を取得中…"
@@ -1989,7 +1990,6 @@ toast:
   copy_error: "エラーをコピー"
   on_host: "%{host}：%{message}"
 remote:
-    protocol_mismatch: "プロトコルが一致しません · アプリを更新してください"
   failed: "リモートアクセスを更新できませんでした：%{error}"
   hosting_off: "このマシンではリモートアクセスがオフです。先に「リモート」でオンにしてください。"
   browser_only: "このホストはブラウザー専用モードで動作しています。アプリを使う端末をペアリングするには、ホストで --browser-only を付けずに Tcode serve を起動してください。"
@@ -2067,6 +2067,7 @@ remote:
   version:
     protocol: "プロトコル %{version}"
   failure:
+    protocol_mismatch: "プロトコルが一致しません · アプリを更新してください"
     unreachable: "ホストに接続できません"
     unreachable_cause: "ホストに接続できません：%{reason}"
     timeout: "接続がタイムアウトしました"
@@ -3573,8 +3574,6 @@ panes:
   spread_agents_left_out: "ほかの %{count} 件は収まりませんでした。サブエージェントパネルから開けます。"
   spread_agents_left_out_one: "ほかの 1 件は収まりませんでした。サブエージェントパネルから開けます。"
 tools:
-    starting: "起動中"
-    started: "開始済み"
   verb:
     call:
       running: "呼び出し中"
@@ -3817,6 +3816,8 @@ tools:
       done: "画像を生成済み"
       asked: "画像を生成"
   status:
+    starting: "起動中"
+    started: "開始済み"
     interrupted: "中断"
     declined: "拒否"
     background: "バックグラウンドで実行中"

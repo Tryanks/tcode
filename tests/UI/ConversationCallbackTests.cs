@@ -123,7 +123,7 @@ public sealed class ConversationCallbackTests
         ]));
         var app = fixture.App;
         app.RunUntil(() => app.FindAll<TextNode>().Any(node =>
-            node.Content == "No longer waiting: answered elsewhere, or it expired"));
+            node.Content == "No longer waiting"));
         app.ExpectText("Answer it in its thread on studio").IsVisible();
     }
 

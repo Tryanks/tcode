@@ -10,7 +10,7 @@ public sealed class CommandTests
     {
         await using var app = new Package();
         await app.Start(native: true);
-        Assert.AreEqual("Tcode host ready (protocol 38)", await app.Command("server", "status"));
+        Assert.AreEqual("Tcode host ready (protocol 41)", await app.Command("server", "status"));
         var invite = (await app.Command("server", "pair")).Split('\n')[^1];
         Assert.IsTrue(invite.StartsWith("tcode://", StringComparison.Ordinal));
         var host = await app.Command("device", "--pair", invite, "--address", "127.0.0.1");
@@ -68,7 +68,7 @@ public sealed class CommandTests
     public async Task StdioRepliesBeforeEofAndPasswordIsReadOffTheCommandLine()
     {
         await using var app = new Package();
-        StringAssert.Contains(await app.Command("server", "--version"), "protocol 38");
+        StringAssert.Contains(await app.Command("server", "--version"), "protocol 41");
         var password = Guid.NewGuid().ToString("N");
         var (code, output, error) = await app.Run("server", password, "set-password", "--password-stdin");
         Assert.AreEqual(0, code, error);

@@ -149,7 +149,7 @@ public sealed partial class Workspace
         foreach (var (id, acp) in Fields(Settings?["acp_agents"]))
         {
             if ((bool?)acp?["enabled"] == false || ProviderNames.NativeDuplicate(id)) continue;
-            yield return Source("acp", null, id, OptionalValue(Field(acp, "name")) ?? id, Providers?["acp_models"]?[id], null);
+            yield return Source("acp", null, id, OptionalValue(Field(acp, "name")) ?? id, Providers?["acp_models"]?[id], acp);
         }
     }
 

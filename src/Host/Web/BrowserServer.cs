@@ -243,7 +243,8 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
         var hello = await stream.HelloAsync(timeout.Token);
         if (device == null && hello["token"] is JsonValue token && token.TryGetValue<string>(out var secret))
             device = accounts.Authenticate(secret);
-        string? reason = (string?)hello["type"] != "hello" || (int?)hello["protocol_version"] != Wire.Version ? "protocol" :
+        var compatible = Tcode.Remote.ProtocolVersion.Accept(hello, out var responseVersion);
+        string? reason = (string?)hello["type"] != "hello" || !compatible ? "protocol" :
             device == null || (string?)hello["device_id"] is { } id && id != device.Id ? "token" : null;
         var peer = reason == null ? await AttachAsync(device!, exit) : null;
         if (peer == null)
@@ -256,6 +257,7 @@ internal sealed class BrowserServer(HostRuntime host, BrowserAccounts accounts, 
         {
             var response = State(device);
             response["type"] = "hello_ok";
+            response["protocol_version"] = responseVersion;
             response["path"] = BrowserPath(context.Connection.RemoteIpAddress, context.Request.Host.Host);
             await stream.SendAsync(response, timeout.Token);
             await host.ServeAsync(peer, stream, stream, exit.Token);

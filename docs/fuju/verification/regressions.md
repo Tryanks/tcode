@@ -302,3 +302,11 @@ The driver now waits for Files content, requests PNGs from its running WebDriver
 ### Codex context compaction
 
 The recording test supplied instructions and sent started, updated and completed notifications. Before the fix, completion accessed the absent outgoing pipe at CodexEvents.cs line 64 to inject a second developer message. After removing that request the recording received exactly two progress events, first active then complete. Turn startup continues to supply the application instructions through additionalContext.tcode. The Linux host suite passed 434 tests with one Windows-only skip. This check used recorded notifications and did not invoke a paid model.
+
+### Machine approval, translation merge and conversation controls
+
+Windows run 50781207657 timed out waiting for an approval before the outage in AReportAndWatchReturnToTheLeadAfterAnOutageEvenWhenNewWorkIsOff. A child can send its first approval before the lead has registered the start reply. A scope rejection then incorrectly suppressed retries. Only a receipt now suppresses delivery. The original test passed alone on Linux and all three machine delivery cases passed after the change. The Windows timing was not reproduced locally.
+
+Merging translations initially placed nested callback keys under the wrong parent. All 184 UI failures on the first pass had the same YAML parser exception. Restoring keys by full path fixed parsing. The next run passed 334 of 336. ExpiredAndRemoteRequestsHaveDifferentStates now expects the upstream shorter expiry label and still checks the separate remote answer label. ConversationOffersRewindOnItsCheckpointAndForkOnTheAnswer caught an invisible extra button on short messages. The fade is now attached only for overflowing content. The button count assertion remains intact.
+
+ToolCardTests now checks that a computer run and a preview run remain separate, with intervening reasoning attached only between actions of the same kind. The published CLI checks now expect the current protocol number. Legacy device greetings are independently exercised in ProtocolVersionTests.

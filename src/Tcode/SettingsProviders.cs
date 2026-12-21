@@ -398,15 +398,18 @@ public sealed partial class Workspace
             : L("usage.window." + (string?)item["kind"]);
         if ((string?)item["scope"] is { Length: > 0 } scope) category = L("usage.window.scoped").Replace("%{window}", category).Replace("%{scope}", scope);
         var labels = Column(Text(category).FontSize(12).LineHeight(16).FontWeight(500).Color(Design.Muted)).Gap(2).Grow();
+        double? target = null;
         string? resets = null;
         if ((long?)item["resets_at"] is { } reset)
         {
             long seconds = Math.Max(0, HereSeconds(reset) - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            target = UsageTarget(item["kind"], seconds);
             long minutes = (seconds + 59) / 60, hours = (seconds + 3599) / 3600;
             string span = minutes >= 1440 ? L("time.span_days").Replace("%{days}", (hours / 24).ToString()).Replace("%{hours}", (hours % 24).ToString())
                 : minutes >= 60 ? L("time.span_hours").Replace("%{hours}", (minutes / 60).ToString()).Replace("%{minutes}", (minutes % 60).ToString())
                 : L("time.span_minutes").Replace("%{minutes}", minutes.ToString());
             resets = seconds == 0 ? L("usage.resets_now") : L("usage.resets_in").Replace("%{duration}", span);
+            if (PaceLabel(value, target) is string pace) resets += " · " + L("usage.pace." + pace);
             if (!context) labels.Add(SettingsDetailText(resets));
         }
         var fill = value >= 90 ? Design.DangerFill : value >= 75 ? Design.WarningFill : Design.Blue;
@@ -414,7 +417,7 @@ public sealed partial class Workspace
         {
             Node Label(string text) => Text(text).FontSize(Design.Compact ? 14 : 12).LineHeight(Design.Compact ? 20 : 16).Color(Design.Muted);
             var row = Column(Row(Label(category).Grow(), Label($"{Math.Round(value, MidpointRounding.AwayFromZero)}%").Font(Design.Mono)),
-                ContextUsageBar(value, 4, fill)).Gap(2).AlignItems(Align.Stretch);
+                WithPace(ContextUsageBar(value, 4, fill), target)).Gap(2).AlignItems(Align.Stretch);
             if (resets != null) row.Add(Label(resets));
             return row;
         }
@@ -424,6 +427,6 @@ public sealed partial class Workspace
         if (value > 0) bar.Add(Spacer().Grow((float)(value / 100)).Background(fill));
         if (value < 100) bar.Add(Spacer().Grow((float)(1 - value / 100)).Background(Color.Transparent));
         return Column(Row(labels, SettingsDetailText($"{Math.Round(value, MidpointRounding.AwayFromZero)}%").Font(Design.Mono))
-                .AlignItems(Align.Start).Gap(12), bar).AlignItems(Align.Stretch).Padding(12, 10).Gap(8);
+                .AlignItems(Align.Start).Gap(12), WithPace(bar, target)).AlignItems(Align.Stretch).Padding(12, 10).Gap(8);
     }
 }

@@ -14,6 +14,8 @@ public sealed class MainApp : App
         DesignWindow.SetFallbackColors();
 #if TCODE_BROWSER
         var machines = new BrowserRoot();
+#elif TCODE_DESKTOP
+        var machines = new Machines { UseTray = TrayIcon.IsSupported };
 #else
         var machines = new Machines();
 #endif
@@ -34,7 +36,9 @@ public sealed class MainApp : App
 #if TCODE_DESKTOP
             PlacementKey = DevicePreferences.WindowPlacementKey,
 #endif
-            HidesOnClose = OperatingSystem.IsMacOS(),
+#if TCODE_DESKTOP
+            HidesOnClose = OperatingSystem.IsMacOS() || machines.UseTray,
+#endif
             CanCloseAsync = machines.ConfirmQuit
         };
     }

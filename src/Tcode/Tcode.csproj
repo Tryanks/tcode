@@ -8,6 +8,8 @@
     <FujuInfoPlist>$(MSBuildThisFileDirectory)ConversationPrivacy.plist</FujuInfoPlist>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../assets/icons/app/tray-48.png" LogicalName="Tcode.Tray.Color" />
+    <EmbeddedResource Include="../../assets/icons/app/tray-template.png" LogicalName="Tcode.Tray.Template" />
     <ProjectReference Include="../Host/Tcode.Host.csproj" />
     <InternalsVisibleTo Include="Tcode.Tests" />
   </ItemGroup>

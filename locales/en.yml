@@ -16,9 +16,6 @@ chat:
   from_orchestrator: "Parent thread"
   report_reminder: "Reminded to report"
   orchestrate_callback_empty: "(no output)"
-    completed: "Completed"
-    asked_approval: "Asked for approval"
-    asked_question: "Asked a question"
   remote_thread_native: "Open this link in the desktop or mobile app to view the thread on its machine."
   sending: "Sending…"
   waiting_connection: "Waiting for connection…"
@@ -154,6 +151,9 @@ chat:
   brief: "Brief"
   brief_footer: "Reporting instructions Tcode added"
   callback_card:
+    completed: "Completed"
+    asked_approval: "Asked for approval"
+    asked_question: "Asked a question"
     show_request: "Show request"
     reported: "Reported"
     updated: "Updated its report"
@@ -599,14 +599,14 @@ tray:
   new_quick_thread: "New quick thread"
   restart_to_update: "Restart to update to %{version}"
 quit:
+  stopping: "Stopping %{count} thread(s)…"
+  quit_now: "Quit now"
   menu_item: "Quit Tcode"
   title: "Quit Tcode?"
   description_one: "%{count} thread is still working. Quitting will stop it."
   description: "%{count} threads are still working. Quitting will stop them."
   description_background_one: "%{count} thread still has background work. Quitting will stop it."
   description_background: "%{count} threads still have background work. Quitting will stop it."
-  stopping: "Stopping %{count} thread(s)…"
-  quit_now: "Quit now"
   confirm: "Quit"
   update_title: "Restart to update Tcode?"
   update_description: "%{count} thread(s) are still working. Restarting stops them; you can restore them with one click afterwards."
@@ -1077,6 +1077,7 @@ providers:
     name_placeholder: "My Harness"
   # Native provider plugins (claude plugin …), managed on the host.
   plugins:
+    harness_summary: "%{accounts} accounts · %{plugins} plugins"
     no_providers: "No enabled Harness has plugins Tcode can manage."
     refresh: "List %{name} plugins again"
     listing: "Listing plugins…"
@@ -1989,7 +1990,6 @@ toast:
   copy_error: "Copy error"
   on_host: "%{host}: %{message}"
 remote:
-    protocol_mismatch: "Protocol mismatch · Update the app"
   failed: "Could not update remote access: %{error}"
   hosting_off: "Remote access is off on this machine. Turn it on in Remote first."
   browser_only: "This host is running in browser-only mode. To pair native devices, start Tcode serve without --browser-only on the host."
@@ -2067,6 +2067,7 @@ remote:
   version:
     protocol: "protocol %{version}"
   failure:
+    protocol_mismatch: "Protocol mismatch · Update the app"
     unreachable: "Machine unreachable"
     unreachable_cause: "Machine unreachable: %{reason}"
     timeout: "Connection timed out"
@@ -3573,8 +3574,6 @@ panes:
   spread_agents_left_out: "%{count} more subagents did not fit. Open them in the Subagents panel."
   spread_agents_left_out_one: "1 more subagent did not fit. Open it in the Subagents panel."
 tools:
-    starting: "Starting"
-    started: "Started"
   verb:
     call:
       running: "Calling"
@@ -3817,6 +3816,8 @@ tools:
       done: "Generated an image"
       asked: "Generate an image"
   status:
+    starting: "Starting"
+    started: "Started"
     interrupted: "Interrupted"
     declined: "Declined"
     background: "Running in background"

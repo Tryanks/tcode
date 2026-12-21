@@ -183,7 +183,13 @@ public sealed partial class RemoteModule
         {
             if ((string?)question is not string message) continue;
             var key = new Dispatch("question", machine, child.Id, lead, id);
-            Send(key, Callback(child, lead, message), _ => queued.Add(key));
+            // The first approval can outrun the start_thread reply. Until the lead
+            // records its child it rejects callbacks as out of scope. Only a receipt
+            // suppresses the next delivery of a still-pending question.
+            Send(key, Callback(child, lead, message), accepted =>
+            {
+                if (accepted) queued.Add(key);
+            });
         }
     }
 

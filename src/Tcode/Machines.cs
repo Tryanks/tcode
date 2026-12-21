@@ -95,6 +95,9 @@ public sealed partial class Machines : Component
             MachineLanguageRevision++;
         }
         UpdatePreferences();
+#if TCODE_DESKTOP
+        StartTray();
+#endif
         void PreferencesChanged() => window.Post(() =>
         {
             if (!Unmounted.IsCancellationRequested) UpdatePreferences();

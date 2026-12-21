@@ -33,6 +33,21 @@ public sealed partial class Workspace
                     { ["kind"] = "set_launch_args", ["launch_args"] = OptionalValue(args) } }))));
         rows.Add(EnvironmentEditor(id, "acp", true, false).Padding(12, 10));
         sections.Add(HarnessGroup(L("providers.harness.run"), rows));
+        sections.Add(HarnessLive(() => [ModelCatalog("acp", acp: id), Settings?["acp_agents"]?[id]?["hidden_models"]], () =>
+        {
+            var models = new List<Node>();
+            foreach (var item in Entries(ModelCatalog("acp", acp: id)))
+            {
+                string model = Field(item, "id");
+                if (model.Length == 0) continue;
+                models.Add(HarnessRow(OptionalValue(Field(item, "display_name")) ?? model, null,
+                    SettingToggle("providers.harness.show_in_picker",
+                        () => !Entries(Settings?["acp_agents"]?[id]?["hidden_models"]).Any(m => m.ToString() == model),
+                        shown => Command("update_acp_agent", new() { ["id"] = id, ["patch"] = new JsonObject
+                            { ["kind"] = "set_model_shown", ["model"] = model, ["shown"] = shown } }))));
+            }
+            return models.Count == 0 ? Column() : HarnessGroup(L("providers.models.title"), models);
+        }));
         if ((bool?)harness["mcp_servers"] != true)
             sections.Add(HarnessGroup(L("providers.harness.integrations"), [Column(SettingsBodyText(L("providers.harness.mcp")),
                 SettingsDetailText(L("providers.mcp_unavailable"))).AlignItems(Align.Stretch).Gap(2).Padding(12, 10)]));

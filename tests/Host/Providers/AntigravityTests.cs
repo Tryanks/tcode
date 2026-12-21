@@ -53,6 +53,9 @@ public sealed class AntigravityTests
             AntigravitySession.LaunchArgs(true, true, ["--dangerously-skip-permissions"]).ToArray());
         CollectionAssert.AreEqual(new[] { "acp" }, AntigravitySession.LaunchArgs(false, false, []).ToArray());
         Assert.IsNull(AntigravitySession.AppendMeta(new(), "hidden"));
+        var eager = AntigravitySession.AppendMeta(new(), "hidden", ["tcode_control", "tcode_visualize"]);
+        Assert.IsTrue(JsonNode.DeepEquals(eager, JsonNode.Parse(
+            """{"antigravity":{"eagerMcpServers":["tcode_control","tcode_visualize"]}}""")));
         var capabilities = JsonNode.Parse("""{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}""")!.AsObject();
         Assert.AreEqual("visible", AntigravitySession.AppendMeta(capabilities, "visible")
             .Object("antigravity").Object("systemPrompt").Text("append"));

@@ -55,8 +55,8 @@ public sealed class ToolCardTests
         var screenshot = Tool("""{"name":"tcode_preview/preview_screenshot"}""");
         var reason = Tool("{}", "reasoning");
         var read = Tool("""{"family":{"type":"read","path":"a"}}""");
-        var runs = Workspace.ActivityWindows([script, reason, screenshot, reason, read, script, screenshot]).ToArray();
-        CollectionAssert.AreEqual(new[] { (0, 3, true), (3, 4, false), (4, 5, false), (5, 7, true) }, runs);
+        var runs = Workspace.ActivityWindows([script, reason, script, reason, read, script, screenshot, reason, screenshot]).ToArray();
+        CollectionAssert.AreEqual(new[] { (0, 3, true), (3, 4, false), (4, 5, false), (5, 6, true), (6, 9, true) }, runs);
     }
 
     [TestMethod]
@@ -93,7 +93,7 @@ public sealed class ToolCardTests
     }
 
     [TestMethod]
-    public void ConsecutiveComputerCallsExposeTheLatestImageAndAllSteps()
+    public void ConsecutivePreviewCallsExposeTheLatestImageAndAllSteps()
     {
         static string Screenshot(string id) => $$$"""
             {"type":"item_completed","id":"{{{id}}}","content":{"kind":"tool_call","name":"tcode_preview/preview_screenshot",
@@ -104,10 +104,10 @@ public sealed class ToolCardTests
         var app = fixture.App;
         app.Click("activity-group-work/0/a");
         bool Has(string id) => app.TryFind(n => n.TestIdentifier == id) != null;
-        Assert.IsTrue(Has("computer-latest-b"));
-        Assert.IsFalse(Has("computer-latest-a"));
+        Assert.IsTrue(Has("preview-latest-b"));
+        Assert.IsFalse(Has("preview-latest-a"));
         Assert.IsFalse(Has("activity-toggle-0/a"));
-        app.Click("activity-computer/0/a");
+        app.Click("activity-preview/0/a");
         Assert.IsTrue(Has("activity-toggle-0/a"));
         Assert.IsTrue(Has("activity-toggle-1/b"));
     }

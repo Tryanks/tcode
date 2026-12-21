@@ -74,7 +74,7 @@ public sealed partial class Workspace
                 float px = Design.Compact ? 14 : 16, py = Design.Compact ? 9 : 10;
                 var bubble = Column().Gap(4).Padding(px, py, px, py).CornerRadius(18).Background(BubbleFill);
                 if (entry.Author.Length > 0) bubble.Add(Text(entry.Author).FontWeight(600).FontSize(12));
-                bubble.Add(LinkedMarkdown(entry.Text));
+                bubble.Add(UserMessageBody(entry));
                 var user = Column().Gap(2).AlignItems(Align.Stretch);
                 foreach (var path in Elements(value["attachments"]))
                     user.Add(AttachmentPreview(path.ToString()).AlignSelf(Align.End));

@@ -216,14 +216,22 @@ public sealed class RemoteClient(string dataDirectory, string? name = null, stri
             var target = new DialTarget(hostId.ToLowerInvariant(), (string?)host["relay"], Strings(host["addrs"]));
             link = await entry.DialAsync(target, IrohEndpoint.Main, stop.Token, BrowseAsync).ConfigureAwait(false);
             using var timeout = Timeout(stop.Token);
-            stream = await link.OpenAsync(timeout.Token).ConfigureAwait(false);
-            var input = new BufferedStream(stream);
-            await WriteAsync(stream, new JsonObject
+            BufferedStream input;
+            JsonObject reply;
+            int offered = ProtocolVersion.Current;
+            while (true)
             {
-                ["type"] = "hello", ["device"] = entry.Claim.DeepClone(), ["protocol_version"] = RemoteProtocol.Version
-            }, timeout.Token).ConfigureAwait(false);
-            var reply = await ReadAsync(input, timeout.Token, RosterLimit).ConfigureAwait(false);
-            if ((string?)reply["type"] != "hello_ok" || (int?)reply["protocol_version"] != RemoteProtocol.Version)
+                stream = await link.OpenAsync(timeout.Token).ConfigureAwait(false);
+                input = new BufferedStream(stream);
+                var hello = ProtocolVersion.Header("hello", offered);
+                hello["device"] = entry.Claim.DeepClone();
+                await WriteAsync(stream, hello, timeout.Token).ConfigureAwait(false);
+                reply = await ReadAsync(input, timeout.Token, RosterLimit).ConfigureAwait(false);
+                if (!ProtocolVersion.LegacyRejection(reply) || ProtocolVersion.Previous(offered) == 0) break;
+                input.Dispose();
+                offered = ProtocolVersion.Previous(offered);
+            }
+            if (!ProtocolVersion.AcceptedReply(reply, offered))
                 throw new IOException((string?)reply["reason"] switch
                 {
                     "closed" => "AccessClosed", "unpaired" => "AuthenticationRejected", _ => "ProtocolMismatch"

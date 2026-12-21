@@ -16,9 +16,6 @@ chat:
   from_orchestrator: "委派它的线程"
   report_reminder: "已提醒汇报"
   orchestrate_callback_empty: "（无输出）"
-    completed: "已完成"
-    asked_approval: "请求过审批"
-    asked_question: "提过问题"
   remote_thread_native: "请在桌面或移动应用中打开此链接，查看另一台机器上的会话。"
   sending: "正在发送…"
   waiting_connection: "等待连接…"
@@ -154,6 +151,9 @@ chat:
   brief: "任务说明"
   brief_footer: "Tcode 附加的汇报说明"
   callback_card:
+    completed: "已完成"
+    asked_approval: "请求过审批"
+    asked_question: "提过问题"
     show_request: "查看请求"
     reported: "已汇报"
     updated: "更新了汇报"
@@ -599,14 +599,14 @@ tray:
   new_quick_thread: "新建快速线程"
   restart_to_update: "重启以更新到 %{version}"
 quit:
+  stopping: "正在停止 %{count} 个线程…"
+  quit_now: "立即退出"
   menu_item: "退出 Tcode"
   title: "退出 Tcode？"
   description_one: "仍有 %{count} 个线程正在工作。退出将停止该线程。"
   description: "仍有 %{count} 个线程正在工作。退出将停止它们。"
   description_background_one: "仍有 %{count} 个线程有后台工作，退出会停止它。"
   description_background: "仍有 %{count} 个线程有后台工作，退出会停止它们。"
-  stopping: "正在停止 %{count} 个线程…"
-  quit_now: "立即退出"
   confirm: "退出"
   update_title: "重启以更新 Tcode？"
   update_description: "仍有 %{count} 个线程正在工作。重启会停止它们，之后可以一键恢复。"
@@ -1070,6 +1070,7 @@ providers:
     add: "添加 Harness"
     name_placeholder: "我的 Harness"
   plugins:
+    harness_summary: "%{accounts} 个账号 · %{plugins} 个插件"
     no_providers: "没有已启用且可由 Tcode 管理插件的 Harness。"
     refresh: "重新列出 %{name} 插件"
     listing: "正在列出插件…"
@@ -1982,7 +1983,6 @@ toast:
   copy_error: "复制错误"
   on_host: "%{host}：%{message}"
 remote:
-    protocol_mismatch: "协议版本不匹配 · 更新应用"
   failed: "无法更新远程连接：%{error}"
   hosting_off: "本机未开启远程连接。请先在远程连接中开启。"
   browser_only: "此主机仅提供网页访问。如需配对客户端，请在主机上运行 Tcode serve，不加 --browser-only 参数。"
@@ -2060,6 +2060,7 @@ remote:
   version:
     protocol: "协议 %{version}"
   failure:
+    protocol_mismatch: "协议版本不匹配 · 更新应用"
     unreachable: "无法连接主机"
     unreachable_cause: "无法连接主机：%{reason}"
     timeout: "连接超时"
@@ -3566,8 +3567,6 @@ panes:
   spread_agents_left_out: "还有 %{count} 个委派线程放不下，可从“委派线程”面板打开。"
   spread_agents_left_out_one: "还有 1 个委派线程放不下，可从“委派线程”面板打开。"
 tools:
-    starting: "启动中"
-    started: "已开启"
   verb:
     call:
       running: "调用中"
@@ -3810,6 +3809,8 @@ tools:
       done: "已生成图片"
       asked: "生成图片"
   status:
+    starting: "启动中"
+    started: "已开启"
     interrupted: "已中断"
     declined: "已拒绝"
     background: "后台运行中"

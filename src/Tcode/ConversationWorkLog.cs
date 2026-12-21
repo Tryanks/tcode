@@ -115,20 +115,21 @@ public sealed partial class Workspace
         _ => entry.Kind
     };
 
-    internal static IEnumerable<(int Start, int End, bool Computer)> ActivityWindows(IReadOnlyList<ConversationEntry> items)
+    internal static IEnumerable<(int Start, int End, bool Actions)> ActivityWindows(IReadOnlyList<ConversationEntry> items)
     {
         int start = 0;
         while (start < items.Count)
         {
             int end = start + 1;
-            bool computer = WorkLogFamily(items[start]) == "computer";
-            if (computer)
+            string family = WorkLogFamily(items[start]);
+            bool actions = family is "computer" or "preview";
+            if (actions)
             {
                 for (int next = end; next < items.Count; ++next)
-                    if (WorkLogFamily(items[next]) == "computer") end = next + 1;
+                    if (WorkLogFamily(items[next]) == family) end = next + 1;
                     else if (items[next].Kind != "reasoning") break;
             }
-            yield return (start, end, computer);
+            yield return (start, end, actions);
             start = end;
         }
     }
@@ -136,26 +137,27 @@ public sealed partial class Workspace
     private Node WorkLogRows(IReadOnlyList<ConversationEntry> items)
     {
         var rows = Column().Gap(4).Padding(22, 0, 0, 0).AlignItems(Align.Stretch);
-        foreach (var (start, end, computer) in ActivityWindows(items))
-            rows.Add(computer ? ComputerRun(items.Skip(start).Take(end - start).ToArray()) :
+        foreach (var (start, end, actions) in ActivityWindows(items))
+            rows.Add(actions ? ActionRun(items.Skip(start).Take(end - start).ToArray()) :
                 RenderConversationEntry(items[start], null));
         return rows;
     }
 
-    private Node ComputerRun(ConversationEntry[] run)
+    private Node ActionRun(ConversationEntry[] run)
     {
         var calls = run.Where(item => item.Kind == "tool_call").ToArray();
         var last = calls[^1];
         int failures = calls.Count(call => Field(call.Data, "status") == "failed");
         int declined = calls.Count(call => Field(call.Data, "status") == "declined");
         string form = calls.Any(call => Field(call.Data, "status") == "in_progress") ? "running" : ToolForm(last);
-        string verb = L("tools.verb.use_computer." + form);
+        string family = WorkLogFamily(last);
+        string verb = L($"tools.verb.use_{family}.{form}");
         string count = L(calls.Length == 1 ? "tools.actions_one" : "tools.actions").Replace("%{count}", calls.Length.ToString());
         var detail = DescribeTool(last);
         string subject = L($"tools.verb.{detail.Verb}.{ToolForm(last)}") + " " + detail.Argument;
-        string key = "computer/" + run[0].Key;
+        string key = family + "/" + run[0].Key;
         var open = Expansion(key);
-        var heading = Row(Design.Icon("monitor", 14), Text(verb).FontSize(14).FontWeight(500),
+        var heading = Row(Design.Icon(family == "preview" ? "globe" : "monitor", 14), Text(verb).FontSize(14).FontWeight(500),
             Text(count).FontSize(12).Color(Design.Muted), Text(subject.Trim()).FontSize(12).Color(Design.Muted)
                 .MaxLines(1).MinWidth(0).Grow()).AlignItems(Align.Center).Gap(6).Padding(4, 0);
         if (failures != 0)
@@ -175,7 +177,7 @@ public sealed partial class Workspace
             var title = L($"tools.verb.{DescribeTool(shot).Verb}.{ToolForm(shot)}");
             body.Add(ImageTile(title, OriginalItem(SessionId, shot.ItemId, images.Count - 1),
                 144, 96, Field(images[^1], "data_base64")).AlignSelf(Align.Start)
-                .TestId("computer-latest-" + shot.ItemId));
+                .TestId(family + "-latest-" + shot.ItemId));
         }
         return body;
     }
@@ -197,6 +199,7 @@ public sealed partial class Workspace
         }
         var families = items.ToLookup(WorkLogFamily);
         Count(families["tool"].Count(), "tool_one", "tools");
+        Count(families["preview"].Count(), "preview_one", "preview");
         Count(families["computer"].Count(), "computer_one", "computer");
         Count(families["file_change"].Where(e => Field(e.Data, "status") is not ("failed" or "declined"))
             .SelectMany(e => Elements(e.Data["changes"]))

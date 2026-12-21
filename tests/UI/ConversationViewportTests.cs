@@ -9,6 +9,22 @@ namespace Tcode.Tests;
 public sealed class ConversationViewportTests
 {
     [TestMethod]
+    public void LongUserMessageCanExpandAndFoldWithoutChangingItsText()
+    {
+        var body = string.Join("\n\n", Enumerable.Repeat("Check the arrival time.", 18));
+        var message = new JsonObject
+        {
+            ["type"] = "item_completed", ["id"] = "one",
+            ["content"] = new JsonObject { ["kind"] = "user_message", ["text"] = body }
+        };
+        using var fixture = new TimelineFixture(("thread", [message.ToJsonString()]));
+        var app = fixture.App;
+        app.Click("expand-user-0/one");
+        app.Click("collapse-user-0/one");
+        Assert.IsNotNull(app.TryFind(n => n.TestIdentifier == "expand-user-0/one"));
+    }
+
+    [TestMethod]
     public void ScrollingScreenshotReturnsToTheSameLineAndStopsOnAnotherThread()
     {
         var messages = Enumerable.Range(0, 72).Select(i => new JsonObject
