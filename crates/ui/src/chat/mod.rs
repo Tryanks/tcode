@@ -327,9 +327,7 @@ impl ChatView {
             ),
         );
         let selection = timeline.read(cx).selection.clone();
-        subscriptions.push(cx.observe_in(&selection, window, |this, _, window, cx| {
-            this.offer_selected_quote(window, cx)
-        }));
+        subscriptions.push(cx.observe(&selection, |this, _, cx| this.offer_selected_quote(cx)));
         subscriptions.push(cx.on_focus_in(
             &gpui::Focusable::focus_handle(terminal_drawer.read(cx), cx),
             window,

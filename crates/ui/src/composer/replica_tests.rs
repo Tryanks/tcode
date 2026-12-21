@@ -474,17 +474,15 @@ fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
 }
 
 #[gpui::test]
-fn a_passage_offered_from_a_selection_follows_it_and_is_sent_only_once_the_field_is_clicked(
+fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked(
     cx: &mut TestAppContext,
 ) {
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
     let offer = |passage: &str, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.offer_quote(Some((&source, passage)), window, cx)
-            })
+        composer.update(cx, |composer, cx| {
+            composer.offer_quote(Some((&source, passage)), cx)
         });
         draw_settled(cx);
     };
@@ -496,6 +494,8 @@ fn a_passage_offered_from_a_selection_follows_it_and_is_sent_only_once_the_field
     draw_settled(cx);
     assert_eq!(sent_texts(&host), ["why?"]);
 
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("left");
     offer(&passage[..9], cx);
     offer(passage, cx);
     let card = cx.debug_bounds("composer-card").unwrap();
@@ -505,10 +505,8 @@ fn a_passage_offered_from_a_selection_follows_it_and_is_sent_only_once_the_field
     );
     cx.simulate_keystrokes("enter");
     draw_settled(cx);
-    assert_eq!(
-        sent_texts(&host).last(),
-        Some(&tcode_core::quote::link(passage, &source))
-    );
+    let quote = tcode_core::quote::link(passage, &source);
+    assert_eq!(sent_texts(&host).last(), Some(&format!("a {quote} b")));
 }
 
 #[gpui::test]

@@ -656,7 +656,7 @@ mod tests {
         cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("composer-quote").is_some(),
+            cx.debug_bounds("offered-quote").is_some(),
             "the passage being selected was not offered in the field"
         );
         assert!(

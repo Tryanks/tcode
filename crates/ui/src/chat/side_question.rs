@@ -166,7 +166,7 @@ impl ChatView {
         Some(quote)
     }
 
-    pub(super) fn offer_selected_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn offer_selected_quote(&mut self, cx: &mut Context<Self>) {
         let timeline = self.timeline.read(cx);
         let quote = timeline
             .quotable(cx)
@@ -174,7 +174,7 @@ impl ChatView {
             .flatten();
         self.composer.update(cx, |composer, cx| {
             let quote = quote.as_ref().map(|(source, text)| (source, text.as_str()));
-            composer.offer_quote(quote, window, cx)
+            composer.offer_quote(quote, cx)
         });
     }
 
