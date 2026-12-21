@@ -469,6 +469,7 @@ impl AppState {
             .filter(|title| !title.is_empty())
         {
             meta.title = title;
+            meta.title_origin = Some(TitleOrigin::Given);
         }
         meta.option_selections = options
             .into_iter()

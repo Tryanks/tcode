@@ -865,6 +865,15 @@ impl WorkspaceStore {
         matches!(self.attachment, WorkspaceAttachment::Remote { .. })
     }
 
+    pub(crate) fn host_takes(&self, takes: fn(&tcode_protocol::BuildVersion) -> bool) -> bool {
+        !self.is_remote()
+            || self
+                .current_host
+                .as_ref()
+                .and_then(|live| live.snapshot().version)
+                .is_some_and(|version| takes(&version))
+    }
+
     pub fn host_key(&self) -> HostKey {
         match &self.attachment {
             WorkspaceAttachment::Local => HostKey::Local,

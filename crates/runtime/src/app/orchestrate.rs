@@ -231,10 +231,13 @@ impl AppState {
                 self.mcp.visualize.registrations.contains_key(id),
             ),
         ];
-        let control_instructions = self.mcp.control.registrations.contains_key(id).then(|| {
-            let access = self.control_access(meta);
-            control_mcp::instructions(access.subagent, access.machines)
-        });
+        let control_instructions = self
+            .mcp
+            .control
+            .registrations
+            .contains_key(id)
+            .then(|| self.control_offering(meta).instructions)
+            .filter(|text| !text.is_empty());
         servers
             .into_iter()
             .filter(|(_, _, registered)| *registered)
@@ -260,7 +263,7 @@ impl AppState {
         let preview = self.preview_offered(meta);
         let computer_use =
             computer_use_attaches(provider, &self.settings) && self.mcp.computer_use.url.is_some();
-        let control = self.control_offered(meta);
+        let control = self.control_server_offered(meta);
         let visualize = self.visualize_offered(meta);
         if !(pull_requests || preview || computer_use || control || visualize) {
             return None;
@@ -323,11 +326,7 @@ impl AppState {
         if control {
             offer(
                 agent::McpRegistration::SERVER_NAME_CONTROL,
-                self.mcp
-                    .control_source
-                    .as_ref()
-                    .and_then(|source| source.offered(id))
-                    .unwrap_or_else(|| control_mcp::tool_descriptions(&self.control_access(meta))),
+                self.control_offering(meta).tools,
             );
         }
         if let Some(list) = visualize.then(visualize_mcp::tool_descriptions) {
