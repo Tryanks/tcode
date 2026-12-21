@@ -23,7 +23,7 @@ use gpui_base::input::SelectAll;
 pub(crate) use fade::{FadeOut, within as fading};
 pub use link_target::{OpenMachineThreadAnchor, OpenThreadAnchor};
 pub use selection::{SelectionArea, SelectionDocument, SelectionGesture};
-pub use state::{ImageResolver, MarkdownState};
+pub use state::{ImageResolver, MarkdownState, QuoteOpened};
 pub use view::{MarkdownView, MenuExtension};
 
 pub(super) const CONTEXT: &str = "MarkdownView";

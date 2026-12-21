@@ -15,6 +15,7 @@ pub mod provider_models;
 pub mod provider_status;
 pub mod pull_request;
 pub mod pull_request_watch;
+pub mod quote;
 pub mod relay;
 pub mod serde_helpers;
 pub(crate) use serde_helpers::serde_types;

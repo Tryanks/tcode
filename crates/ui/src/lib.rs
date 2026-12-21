@@ -57,6 +57,7 @@ mod provider_login_dialog;
 mod provider_model_picker;
 pub(crate) mod provider_models;
 pub(crate) mod provider_status;
+mod quote_chip;
 mod recent_cache;
 pub mod remote;
 mod run;

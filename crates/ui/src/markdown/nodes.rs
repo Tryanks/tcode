@@ -215,11 +215,16 @@ impl BlockNode {
     }
 
     pub(crate) fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String {
-        struct Piece {
-            text: String,
-            row: Option<Vec<u32>>,
-        }
-        let mut pieces: Vec<Piece> = Vec::new();
+        self.visible_between(start, end).text
+    }
+
+    pub(crate) fn visible_text(&self) -> VisibleText {
+        self.visible_between(&TextPosition::start(), &TextPosition::end())
+    }
+
+    fn visible_between(&self, start: &TextPosition, end: &TextPosition) -> VisibleText {
+        let mut visible = VisibleText::default();
+        let mut last_row: Option<Option<Vec<u32>>> = None;
         self.for_each_segment(&mut |path, line, text, kind| {
             let first = TextPosition {
                 path: path.to_vec(),
@@ -245,20 +250,77 @@ impl BlockNode {
             if piece.is_empty() && kind == SegmentKind::Prose {
                 return;
             }
-            pieces.push(Piece {
-                text: piece.to_string(),
-                row: (kind == SegmentKind::Cell).then(|| path[..path.len() - 1].to_vec()),
-            });
-        });
-        let mut text = String::new();
-        for (ix, piece) in pieces.iter().enumerate() {
-            if ix > 0 {
-                let same_row = piece.row.is_some() && piece.row == pieces[ix - 1].row;
-                text.push(if same_row { '\t' } else { '\n' });
+            let row = (kind == SegmentKind::Cell).then(|| path[..path.len() - 1].to_vec());
+            if let Some(previous) = &last_row {
+                let same_row = row.is_some() && row == *previous;
+                visible.text.push(if same_row { '\t' } else { '\n' });
             }
-            text.push_str(&piece.text);
+            let at = visible.text.len();
+            visible.text.push_str(piece);
+            visible.pieces.push(VisiblePiece {
+                range: at..visible.text.len(),
+                start: TextPosition {
+                    offset: from,
+                    ..first
+                },
+            });
+            last_row = Some(row);
+        });
+        visible
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct VisibleText {
+    pub(crate) text: String,
+    pieces: Vec<VisiblePiece>,
+}
+
+struct VisiblePiece {
+    range: Range<usize>,
+    start: TextPosition,
+}
+
+impl VisiblePiece {
+    fn position(&self, offset: usize) -> TextPosition {
+        TextPosition {
+            offset: self.start.offset + offset.clamp(self.range.start, self.range.end)
+                - self.range.start,
+            ..self.start.clone()
         }
-        text
+    }
+}
+
+impl VisibleText {
+    pub(crate) fn offset_of(&self, position: &TextPosition) -> usize {
+        for piece in &self.pieces {
+            if *position <= piece.start {
+                return piece.range.start;
+            }
+            if *position <= piece.position(piece.range.end) {
+                let within = position.offset - piece.start.offset;
+                return piece.range.start
+                    + floor_char_boundary(&self.text[piece.range.clone()], within);
+            }
+        }
+        self.text.len()
+    }
+
+    pub(crate) fn span_positions(
+        &self,
+        span: &Range<usize>,
+    ) -> Option<(TextPosition, TextPosition)> {
+        let first = self
+            .pieces
+            .iter()
+            .find(|piece| piece.range.end > span.start)?;
+        let last = self
+            .pieces
+            .iter()
+            .rev()
+            .find(|piece| piece.range.start < span.end)?;
+        let (start, end) = (first.position(span.start), last.position(span.end));
+        (start < end).then_some((start, end))
     }
 }
 
@@ -520,4 +582,36 @@ fn rendered_code_text(code: &str) -> String {
         text.pop();
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::markdown::parse::parse_document;
+
+    #[test]
+    fn a_span_of_the_visible_text_names_the_passage_a_selection_there_copies() {
+        let root = parse_document(
+            "Intro *with* `code` and é.\n\n- one\n- two\n  - nested\n\n| a | b |\n|---|---|\n| c | d |\n\n```rust\nfn main() {\n\n    body();\n}\n```\n\n> quoted\n\nEnd.",
+        )
+        .root;
+        let visible = root.visible_text();
+        let text = visible.text.clone();
+        let boundaries: Vec<usize> = (0..=text.len())
+            .filter(|at| text.is_char_boundary(*at))
+            .collect();
+        let mut checked = 0;
+        for &start in &boundaries {
+            for &end in boundaries.iter().filter(|end| **end > start) {
+                let passage = &text[start..end];
+                if passage != passage.trim() {
+                    continue;
+                }
+                let (from, to) = visible.span_positions(&(start..end)).unwrap();
+                assert_eq!(root.text_between(&from, &to), passage);
+                assert_eq!(visible.offset_of(&from)..visible.offset_of(&to), start..end);
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
 }

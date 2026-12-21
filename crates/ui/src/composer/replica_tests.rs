@@ -405,6 +405,110 @@ fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut Test
     assert_eq!(sent_texts(&host), ["the restored prompt\n\nand also this"]);
 }
 
+fn quoted() -> (tcode_core::quote::QuoteSource, &'static str) {
+    (
+        tcode_core::quote::QuoteSource {
+            entry_id: "item-1".into(),
+            turn: 3,
+            span: 10..80,
+        },
+        "the first line of a reply that runs on\n    its second [line]",
+    )
+}
+
+#[gpui::test]
+fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    cx.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.insert_quote(&source, passage, window, cx)
+        })
+    });
+    cx.simulate_input("why?");
+    draw_settled(cx);
+    assert!(!field_text(&composer, cx).contains('\n'));
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(
+        sent_texts(&host),
+        [format!(
+            "{} why?",
+            tcode_core::quote::link(passage, &source)
+        )]
+    );
+}
+
+#[gpui::test]
+fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let session_id = status.session_id.clone();
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    let restored = format!("{} why?", tcode_core::quote::link(passage, &source));
+    let own = host
+        .store
+        .read_with(cx, |store, _| store.client_id().to_owned());
+    host.push(
+        Topic::SessionStatus {
+            session_id: session_id.clone(),
+        },
+        ServerEvent::RewindPrefill {
+            session_id,
+            client_id: own,
+            text: restored.clone(),
+            attachments: Vec::new(),
+        },
+    );
+    cx.run_until_parked();
+    draw_settled(cx);
+    assert!(!field_text(&composer, cx).contains('\n'));
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(sent_texts(&host), [restored]);
+}
+
+#[gpui::test]
+fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    let offer = |passage: &str, cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| {
+            composer.offer_quote(Some((&source, passage)), cx)
+        });
+        draw_settled(cx);
+    };
+
+    offer(passage, cx);
+    focus_composer(&composer, cx);
+    cx.simulate_input("why?");
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(sent_texts(&host), ["why?"]);
+
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("left");
+    offer(&passage[..9], cx);
+    offer(passage, cx);
+    let card = cx.debug_bounds("composer-card").unwrap();
+    cx.simulate_click(
+        gpui::point(card.left() + px(80.), card.top() + px(24.)),
+        Modifiers::default(),
+    );
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    let quote = tcode_core::quote::link(passage, &source);
+    assert_eq!(sent_texts(&host).last(), Some(&format!("a {quote} b")));
+}
+
 #[gpui::test]
 fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAppContext) {
     for is_draft in [false, true] {

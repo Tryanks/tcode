@@ -305,17 +305,17 @@ impl WorkspaceStore {
         self.dispatch(Command::MarkSessionUnread { session_id });
         self.local_settings_changed(cx);
     }
-    pub(crate) fn side_thread_for(&self, lead: &str) -> Option<String> {
+    pub(crate) fn side_target_for(&self, lead: &str) -> Option<crate::conversation_ui::SideTarget> {
         self.conversation_ui
             .get(&self.side_destination(lead))?
-            .side_thread
+            .side
             .clone()
     }
 
-    pub(crate) fn set_side_thread(
+    pub(crate) fn set_side_target(
         &mut self,
         lead: &str,
-        side: Option<String>,
+        side: Option<crate::conversation_ui::SideTarget>,
         cx: &mut Context<Self>,
     ) {
         let destination = self.side_destination(lead);
@@ -324,8 +324,8 @@ impl WorkspaceStore {
             .conversation_ui
             .entry(destination)
             .or_insert_with(|| crate::conversation_ui::ConversationUiState::new(wrap, false, 240.));
-        if ui.side_thread != side {
-            ui.side_thread = side;
+        if ui.side != side {
+            ui.side = side;
             cx.notify();
         }
     }

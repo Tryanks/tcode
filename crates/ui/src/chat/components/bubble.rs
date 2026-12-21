@@ -307,9 +307,10 @@ pub(crate) fn bubble_width_of(
     window: &Window,
 ) -> Pixels {
     let text_style = window.text_style();
-    let mut chips = written
-        .lines()
-        .map(|line| tcode_core::mention::mentions(line).len());
+    let written = tcode_core::quote::fold(written, &mut Default::default());
+    let mut chips = written.lines().map(|line| {
+        tcode_core::mention::mentions(line).len() + tcode_core::quote::quotes(line).len()
+    });
     text.lines().fold(px(0.), |width, line| {
         let run = text_style.to_run(line.len());
         let beside = px(crate::mention_chip::BESIDE_THE_LABEL * chips.next().unwrap_or(0) as f32);

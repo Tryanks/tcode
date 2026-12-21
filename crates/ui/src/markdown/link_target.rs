@@ -16,6 +16,7 @@ pub(super) enum LinkTarget {
         id: String,
         machine: Option<String>,
     },
+    Quote(String),
 }
 
 crate::actions!(tcode_markdown @debug =>
@@ -35,6 +36,22 @@ pub(super) fn mention_for_node(node: &super::nodes::InlineNode) -> Option<(Strin
         .filter(|label| !label.is_empty())?;
     MentionRef::parse(&link.url)?;
     Some((link.url.to_string(), label.to_owned()))
+}
+
+pub(super) struct QuoteLink {
+    pub(super) source: tcode_core::quote::QuoteSource,
+    pub(super) text: String,
+}
+
+pub(super) fn quote_for_node(node: &super::nodes::InlineNode) -> Option<QuoteLink> {
+    let whole = 0..node.text.len();
+    let link = node
+        .marks
+        .iter()
+        .find_map(|(range, mark)| (*range == whole).then_some(mark.link.as_ref()).flatten())?;
+    let source = tcode_core::quote::QuoteSource::parse(&link.url)?;
+    let text = link.title.as_ref().unwrap_or(&node.text).to_string();
+    (!text.trim().is_empty()).then_some(QuoteLink { source, text })
 }
 
 impl OpenThreadAnchor {
@@ -82,6 +99,7 @@ impl LinkTarget {
                 machine: machine.clone(),
             }
             .url(),
+            Self::Quote(url) => url.clone(),
         }
     }
 
@@ -96,12 +114,15 @@ impl LinkTarget {
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
             Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Agent { .. } | Self::Project { .. } => {}
+            Self::Agent { .. } | Self::Project { .. } | Self::Quote(_) => {}
         }
     }
 }
 
 pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) -> LinkTarget {
+    if url.starts_with(tcode_core::quote::QUOTE_SCHEME) {
+        return LinkTarget::Quote(url.to_string());
+    }
     if let Some(path) = file_url_path(url, elsewhere) {
         return LinkTarget::Local(path);
     }

@@ -82,6 +82,9 @@ const FILE_MENU_ROW_CAP: usize = 50;
 const THREAD_MENU_ROW_CAP: usize = 5;
 const PROJECT_MENU_ROW_CAP: usize = 3;
 const SEND_SIZE: f32 = 32.;
+const OFFERED_QUOTE_OPACITY: f32 = 0.5;
+const FIELD_TEXT_SIZE: f32 = 15.;
+const OFFERED_QUOTE_MIN_WIDTH: f32 = 72.;
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
 const CONTROL_ROW_COMPACT_BELOW: f32 = 520.;
@@ -96,6 +99,16 @@ enum PickerRail {
 
 pub enum ComposerEvent {
     Sent,
+    SideQuestionAsked(u64),
+    LatestSideQuestion,
+    QuoteOpened(crate::markdown::QuoteOpened),
+    QuoteKept,
+}
+
+#[derive(PartialEq)]
+struct OfferedQuote {
+    source: tcode_core::quote::QuoteSource,
+    text: String,
 }
 
 fn auto_grow_rows(compact: bool) -> (usize, usize) {
@@ -169,9 +182,8 @@ pub struct Composer {
     image_load_generation: u64,
     pending_image_loads: usize,
     next_image_order: u64,
-    side_questions:
-        std::collections::HashMap<String, Vec<components::side_questions::SideQuestion>>,
-    next_side_question: u64,
+    quotes: std::collections::HashMap<String, String>,
+    offered_quote: Option<OfferedQuote>,
     queued_refill: Option<(String, u64, String)>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
     stop_wait: Option<(Instant, gpui::Task<()>)>,
@@ -338,10 +350,13 @@ impl Composer {
         let input_observation = cx.observe(&input, Self::on_input_notified);
         let input_focus = input.read(cx).focus_handle(cx);
         let draft_has_text = draft_has_text(&input, cx);
+        let composer = cx.weak_entity();
         let field = cx.new(|_| ComposerField {
+            composer,
             input: input.clone(),
             glide: Default::default(),
             placeholder: Default::default(),
+            offered: false,
             disabled: false,
             base_dir: None,
         });
@@ -415,8 +430,8 @@ impl Composer {
             image_load_generation: 0,
             pending_image_loads: 0,
             next_image_order: 0,
-            side_questions: Default::default(),
-            next_side_question: 0,
+            quotes: Default::default(),
+            offered_quote: None,
             queued_refill: None,
             queue_drag: None,
             stop_wait: None,
@@ -490,7 +505,7 @@ impl Composer {
         if self.view_only(cx) {
             return;
         }
-        let text = self.input.read(cx).value().to_string();
+        let text = self.draft_text(cx);
         let normalized = normalize_draft_text(&text).to_owned();
         let entry = self.draft_sync.entry(session_id.clone()).or_default();
         entry.in_flight += 1;
@@ -559,7 +574,7 @@ impl Composer {
                     return;
                 }
                 let matches_draft = {
-                    let value = self.input.read(cx).value();
+                    let value = self.draft_text(cx);
                     !value.is_empty() && normalize_draft_text(&value) == previous_held
                 };
                 if matches_draft {
@@ -583,9 +598,10 @@ impl Composer {
     }
 
     fn apply_host_draft_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if normalize_draft_text(&self.input.read(cx).value()) == normalize_draft_text(&text) {
+        if normalize_draft_text(&self.draft_text(cx)) == normalize_draft_text(&text) {
             return;
         }
+        let text = self.fold_quotes(&text);
         let end = text.len();
         self.input.update(cx, |input, cx| {
             input.set_value(text, window, cx);
@@ -595,6 +611,156 @@ impl Composer {
         self.active_trigger = None;
         self.menu_last_key = None;
         self.menu_dismissed = false;
+    }
+
+    fn draft_text(&self, cx: &App) -> String {
+        tcode_core::quote::unfold(&self.input.read(cx).value(), &self.quotes)
+    }
+
+    pub(crate) fn offer_quote(
+        &mut self,
+        quote: Option<(&tcode_core::quote::QuoteSource, &str)>,
+        cx: &mut Context<Self>,
+    ) {
+        let value = self.input.read(cx).value();
+        let offered = quote
+            .filter(|(source, _)| {
+                !tcode_core::quote::quotes(&value)
+                    .iter()
+                    .any(|quote| quote.source == **source)
+            })
+            .map(|(source, text)| OfferedQuote {
+                source: source.clone(),
+                text: text.to_owned(),
+            });
+        if self.offered_quote != offered {
+            self.offered_quote = offered;
+            cx.notify();
+        }
+    }
+
+    fn keep_offered_quote(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(offered) = self.offered_quote.take() else {
+            return;
+        };
+        self.write_quote(at, &offered.source, &offered.text, window, cx);
+        cx.emit(ComposerEvent::QuoteKept);
+        cx.notify();
+    }
+
+    fn render_offered_quote(&self) -> Option<impl IntoElement + use<>> {
+        let text = self.offered_quote.as_ref()?.text.clone();
+        let input = self.input.clone();
+        let chip = gpui::canvas(
+            move |_, window, cx: &mut App| {
+                let caret = input.read(cx).prepaint_caret_geometry()?;
+                let (cursor, field) = (caret.cursor_bounds(), caret.input_bounds());
+                if !field.contains(&cursor.center()) {
+                    return None;
+                }
+                let room = field.right() - cursor.left();
+                let label = (room >= px(OFFERED_QUOTE_MIN_WIDTH)).then_some(text.as_str());
+                let chip = crate::quote_chip::offered(label, cx)
+                    .h(caret.line_height())
+                    .max_w(room)
+                    .text_size(px(FIELD_TEXT_SIZE))
+                    .opacity(OFFERED_QUOTE_OPACITY);
+                let mut chip = div()
+                    .dbg("offered-quote")
+                    .bg(cx.theme().popover)
+                    .rounded(crate::material::radius_chip(cx))
+                    .child(chip)
+                    .into_any_element();
+                let space = gpui::size(
+                    gpui::AvailableSpace::MaxContent,
+                    gpui::AvailableSpace::Definite(caret.line_height()),
+                );
+                let width = chip.layout_as_root(space, window, cx).width;
+                let top = cursor.center().y - caret.line_height() / 2.;
+                chip.prepaint_at(
+                    gpui::point(cursor.left().min(field.right() - width), top),
+                    window,
+                    cx,
+                );
+                Some(chip)
+            },
+            |_, chip, window, cx| {
+                if let Some(mut chip) = chip {
+                    chip.paint(window, cx);
+                }
+            },
+        );
+        Some(chip.absolute().size_0())
+    }
+
+    fn write_quote(
+        &mut self,
+        at: usize,
+        source: &tcode_core::quote::QuoteSource,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.fold_quotes(&tcode_core::quote::link(text, source));
+        self.input.update(cx, |state, cx| {
+            use gpui::EntityInputHandler as _;
+            let value = state.value();
+            let lead = match value[..at].chars().next_back() {
+                Some(before) if !before.is_whitespace() => " ",
+                _ => "",
+            };
+            let written = format!("{lead}{handle} ");
+            let selection = state.selected_range();
+            let utf16 = value[..at].encode_utf16().count();
+            state.replace_text_in_range(Some(utf16..utf16), &written, window, cx);
+            let moved = |end: usize| match end {
+                end if end >= at => end + written.len(),
+                end => end,
+            };
+            state.set_selected_range(moved(selection.start)..moved(selection.end), cx);
+        });
+    }
+
+    fn fold_quotes(&mut self, text: &str) -> String {
+        tcode_core::quote::fold(text, &mut self.quotes)
+    }
+
+    pub(crate) fn insert_quote(
+        &mut self,
+        source: &tcode_core::quote::QuoteSource,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.offered_quote = None;
+        let at = self.input.read(cx).cursor();
+        self.write_quote(at, source, text, window, cx);
+        self.input.update(cx, |state, cx| state.focus(window, cx));
+        self.recompute_trigger(cx);
+    }
+
+    fn quoted(&self, url: &str, written: &str) -> Option<String> {
+        self.quotes.get(url).cloned().or_else(|| {
+            tcode_core::quote::quotes(written)
+                .into_iter()
+                .next()
+                .map(|quote| quote.text)
+        })
+    }
+
+    fn open_quote(&mut self, url: &str, written: &str, after: usize, cx: &mut Context<Self>) {
+        let Some(source) = tcode_core::quote::QuoteSource::parse(url) else {
+            return;
+        };
+        let Some(text) = self.quoted(url, written) else {
+            return;
+        };
+        self.input
+            .update(cx, |state, cx| state.set_selected_range(after..after, cx));
+        cx.emit(ComposerEvent::QuoteOpened(crate::markdown::QuoteOpened {
+            source,
+            text,
+        }));
     }
 
     fn on_input_notified(&mut self, input: Entity<TextareaState>, cx: &mut Context<Self>) {
@@ -704,6 +870,7 @@ impl Composer {
     }
 
     fn set_input_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.fold_quotes(&text);
         let cursor = text.len();
         self.input.update(cx, |state, cx| {
             state.replace_all(text, window, cx);
@@ -797,6 +964,7 @@ impl Composer {
             return;
         }
         let (_, _, text) = self.queued_refill.take().unwrap();
+        let text = self.fold_quotes(&text);
         let selection = 0..text.len();
         self.input.update(cx, |state, cx| {
             state.replace_all(text, window, cx);
@@ -844,7 +1012,7 @@ impl Composer {
             self.submit_custom_user_input(input, window, cx);
             return;
         }
-        let text = input.read(cx).value().trim().to_string();
+        let text = tcode_core::quote::unfold(input.read(cx).value().trim(), &self.quotes);
         let composer_state = self.composer_state(cx);
         let compact_offered = compact_offered(&composer_state);
         let goal_offered = goal_offered(&composer_state);
@@ -914,8 +1082,14 @@ impl Composer {
                 return;
             }
             if let SlashIntent::SideQuestion(None) = command {
-                window.notify_info(t!("btw_usage"), cx);
-                return;
+                let asked = self
+                    .workspace_store
+                    .read(cx)
+                    .side_questions_for(self.session_id.as_deref());
+                if asked.is_empty() {
+                    window.notify_info(t!("btw_usage"), cx);
+                    return;
+                }
             }
             input.update(cx, |state, cx| state.replace_all("", window, cx));
             match command {
@@ -927,9 +1101,13 @@ impl Composer {
                         store.compact_context_for(self.session_id.clone().unwrap_or_default())
                     });
                 }
-                SlashIntent::SideQuestion(question) => {
-                    if let Some(question) = question {
-                        self.ask_side_question(question, cx);
+                SlashIntent::SideQuestion(None) => cx.emit(ComposerEvent::LatestSideQuestion),
+                SlashIntent::SideQuestion(Some(question)) => {
+                    if let Some(session_id) = self.session_id.clone() {
+                        let id = self.workspace_store.update(cx, |store, cx| {
+                            store.ask_side_question(session_id, question, cx)
+                        });
+                        cx.emit(ComposerEvent::SideQuestionAsked(id));
                     }
                 }
                 SlashIntent::Goal(intent) => {
@@ -1231,6 +1409,7 @@ impl Composer {
             .filter(|text| !text.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        let text = self.fold_quotes(&text);
         self.input.update(cx, |state, cx| {
             state.replace_all(text, window, cx);
             if !crate::window_seam::is_mobile(cx) {
@@ -1915,10 +2094,12 @@ impl Composer {
         let input = self.input.clone();
         let draft_glide = self.motion.glide_state(self.motion_key("draft-glide"));
         let base_dir = self.workspace.as_ref().map(|(root, _)| root.clone());
+        let offered = self.offered_quote.is_some();
         self.field.update(cx, |field, _| {
             field.input = input;
             field.glide = draft_glide;
             field.placeholder = desired_placeholder.into();
+            field.offered = offered;
             field.disabled = subagent || view_only;
             field.base_dir = base_dir;
         });
@@ -1948,7 +2129,16 @@ impl Composer {
                 shown.fold(kids!(
                     v_flex().w_full().pb_1p5(),
                     chip_rows,
-                    self.field.clone(),
+                    div()
+                        .w_full()
+                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                            let at = this.input.read(cx).cursor();
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.keep_offered_quote(at, window, cx);
+                            });
+                        }))
+                        .child(self.field.clone())
+                        .children(self.render_offered_quote()),
                     self.render_image_strip(window, cx)
                 ))
             });
@@ -2098,7 +2288,6 @@ impl Composer {
             let panel = self.render_goal_strip(&shown.value, window, cx);
             panels.push(column_fold(&shown, panel));
         }
-        panels.extend(self.render_side_questions(window, cx));
         panels.extend(self.render_force_terminate(window, cx));
         panels.extend(self.render_cut_off(window, cx));
         panels.extend(self.render_queue_strip(window, cx));
@@ -2186,6 +2375,20 @@ fn sync_mention_tokens(input: &Entity<TextareaState>, cx: &mut App) {
         let text = state.value();
         let selection = state.selected_range();
         let mut content = gpui_base::input::InputContent::new(text.clone());
+        for quote in tcode_core::quote::quotes(&text) {
+            let inside = |at: usize| quote.range.start < at && at < quote.range.end;
+            if inside(selection.start) || inside(selection.end) {
+                continue;
+            }
+            let token = gpui_base::input::InlineToken::new(
+                quote.source.url(),
+                text[quote.range.clone()].to_string(),
+            )
+            .with_label(tcode_core::quote::excerpt(&quote.text));
+            if let Ok(next) = content.clone().with_token(quote.range.clone(), token) {
+                content = next;
+            }
+        }
         for mention in tcode_core::mention::mentions(&text) {
             let inside = |at: usize| mention.range.start < at && at < mention.range.end;
             if inside(selection.start) || inside(selection.end) {
@@ -2206,9 +2409,11 @@ fn sync_mention_tokens(input: &Entity<TextareaState>, cx: &mut App) {
 }
 
 struct ComposerField {
+    composer: gpui::WeakEntity<Composer>,
     input: Entity<TextareaState>,
     glide: crate::motion::GlideState,
     placeholder: gpui::SharedString,
+    offered: bool,
     disabled: bool,
     base_dir: Option<PathBuf>,
 }
@@ -2216,17 +2421,47 @@ struct ComposerField {
 impl Render for ComposerField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draft_key = crate::hash_key(&self.input.read(cx).value());
+        let placeholder = match self.offered {
+            true => Default::default(),
+            false => self.placeholder.clone(),
+        };
         crate::motion::SizeGlide::new(
             &self.glide,
             Textarea::new(&self.input)
-                .placeholder(self.placeholder.clone())
+                .placeholder(placeholder)
+                .aria_label(self.placeholder.clone())
                 .disabled(self.disabled)
                 .appearance(false)
-                .text_size(px(15.))
+                .text_size(px(FIELD_TEXT_SIZE))
                 .line_height(px(22.))
+                .on_token_click({
+                    let composer = self.composer.clone();
+                    move |click, _, cx| {
+                        let (token, after) = (click.token(), click.range().end);
+                        let _ = composer.update(cx, |composer, cx| {
+                            composer.open_quote(token.id(), token.text(), after, cx)
+                        });
+                    }
+                })
                 .token({
                     let base_dir = self.base_dir.clone();
+                    let composer = self.composer.clone();
                     move |token, _, cx| {
+                        let id = token.token().id().as_ref();
+                        if id.starts_with(tcode_core::quote::QUOTE_SCHEME) {
+                            let quoted = composer.upgrade().and_then(|composer| {
+                                composer.read(cx).quoted(id, token.token().text())
+                            });
+                            return crate::quote_chip::chip(
+                                ("composer-quote", token.range().start),
+                                quoted.as_deref().unwrap_or(token.token().label()),
+                                token.is_selected(),
+                                cx,
+                            )
+                            .dbg("composer-quote")
+                            .h(token.line_height())
+                            .into_any_element();
+                        }
                         let target = MentionRef::parse(token.token().id()).unwrap_or_else(|| {
                             MentionRef::DecodedPath(token.token().id().to_string())
                         });
@@ -2246,6 +2481,7 @@ impl Render for ComposerField {
                                 base_dir.clone(),
                             ),
                         )
+                        .into_any_element()
                     }
                 }),
         )

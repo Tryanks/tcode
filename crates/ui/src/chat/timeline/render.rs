@@ -208,6 +208,10 @@ impl TimelineView {
                             pinned,
                             actions,
                             fork,
+                            quote: self.quotable(cx).then(|| components::assistant::QuoteMenu {
+                                timeline: cx.weak_entity(),
+                                ask: self.asks_side_questions(cx),
+                            }),
                             copied,
                             hover: self.hover.clone(),
                             motion: self.motion.clone(),

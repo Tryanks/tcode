@@ -472,7 +472,14 @@ mod tests {
     }
 
     fn open(cx: &mut TestAppContext) -> (TwoThreads, Entity<Panes>, &mut VisualTestContext) {
-        let threads = seed_two_threads(cx, turns(), single_assistant_timeline("other", "Other"));
+        open_on(turns(), cx)
+    }
+
+    fn open_on(
+        timeline: Timeline,
+        cx: &mut TestAppContext,
+    ) -> (TwoThreads, Entity<Panes>, &mut VisualTestContext) {
+        let threads = seed_two_threads(cx, timeline, single_assistant_timeline("other", "Other"));
         cx.update(|cx| cx.set_reduce_motion(true));
         let store = threads.store.clone();
         let window_state = cx.new(|_| WindowState::default());
@@ -592,6 +599,86 @@ mod tests {
         });
         assert!(!selected.is_empty(), "the drag selected nothing");
         assert_eq!(marked(&panes, cx), None);
+        threads.shutdown(cx);
+    }
+
+    #[gpui::test]
+    fn a_quote_in_a_sent_message_marks_the_passage_it_quotes(cx: &mut TestAppContext) {
+        let reply = "Tea is made by steeping the leaves in hot water.";
+        let passage = "steeping the leaves";
+        let start = reply.find(passage).expect("the passage is in the reply");
+        let source = tcode_core::quote::QuoteSource {
+            entry_id: "assistant-0".into(),
+            turn: 0,
+            span: start..start + passage.len(),
+        };
+        let asked = format!(
+            "{} for how long?",
+            tcode_core::quote::link(passage, &source)
+        );
+        let mut timeline = Timeline::default();
+        timeline.turns = vec![TurnMeta::default(); 2];
+        timeline.entries.extend([
+            entry("user-0", user_item("How is tea made?")),
+            entry("assistant-0", assistant(reply)),
+            at_turn(entry("user-1", user_item(&asked)), 1),
+            at_turn(entry("assistant-1", assistant("A few minutes.")), 1),
+        ]);
+        let (threads, panes, cx) = open_on(timeline, cx);
+        let marked_passage = |cx: &mut VisualTestContext| {
+            panes.read_with(cx, |panes, cx| {
+                let timeline = panes.chat.read(cx).timeline.read(cx);
+                let reply = &timeline.md_states["assistant-0"].state;
+                reply.read(cx).highlight_top().is_some()
+            })
+        };
+        assert!(!marked_passage(cx));
+
+        let chip = cx.debug_bounds("quote-chip").expect("the quote");
+        click(chip.center(), cx);
+
+        assert!(marked_passage(cx), "the quoted passage was not marked");
+        threads.shutdown(cx);
+    }
+
+    #[gpui::test]
+    fn a_passage_selected_in_a_reply_is_offered_to_the_field_and_kept_from_the_bar_over_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (threads, panes, cx) = open(cx);
+        let reply = cx.debug_bounds("markdown-block-0").expect("a reply");
+        let (start, end) = (
+            point(reply.left() + px(80.), reply.center().y),
+            point(reply.left() + px(160.), reply.center().y),
+        );
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("offered-quote").is_some(),
+            "the passage being selected was not offered in the field"
+        );
+        assert!(
+            cx.debug_bounds("edit-menu-quote").is_none(),
+            "the bar came up before the selection was let go"
+        );
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+
+        let quote = cx
+            .debug_bounds("edit-menu-quote")
+            .expect("the bar over the selection");
+        click(quote.center(), cx);
+        let selected = panes.read_with(cx, |panes, cx| {
+            let timeline = panes.chat.read(cx).timeline.read(cx);
+            timeline.selection.read(cx).has_selection()
+        });
+        assert!(!selected, "quoting left the passage selected");
+        assert!(
+            cx.debug_bounds("composer-quote").is_some(),
+            "the quote left the field with the selection"
+        );
         threads.shutdown(cx);
     }
 

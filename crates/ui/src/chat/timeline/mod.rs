@@ -10,6 +10,7 @@ mod messages;
 mod notices;
 mod outbound;
 mod pull_request;
+mod quote;
 mod render;
 mod residency;
 mod rewind;
@@ -104,6 +105,9 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) highlighted_turn: Option<usize>,
     pub(in crate::chat) located: Option<String>,
     located_unmark: Option<gpui::Task<()>>,
+    quote_highlight: Option<quote::QuoteHighlight>,
+    pending_quote: Option<(tcode_core::quote::QuoteSource, String)>,
+    missing_quote: Option<SharedString>,
     pub(in crate::chat) copied: CopiedMark,
     pub(in crate::chat) capture: Option<CaptureSession>,
     machines: crate::machines::Followed,
@@ -216,6 +220,9 @@ impl TimelineView {
             copy_when_loaded: None,
             located: None,
             located_unmark: None,
+            quote_highlight: None,
+            pending_quote: None,
+            missing_quote: None,
             hover: crate::motion::ListHover::new(crate::material::HOVER).in_scene(scene),
             list_scroll,
             sent_message: None,
@@ -299,7 +306,8 @@ impl TimelineView {
     }
 
     pub(in crate::chat) fn dismiss_highlight(&mut self, cx: &mut Context<Self>) {
-        if self.highlighted_turn.take().is_some() {
+        let quote = self.dismiss_quote_highlight(cx);
+        if self.highlighted_turn.take().is_some() || quote {
             cx.notify();
         }
     }
@@ -347,6 +355,7 @@ impl Render for TimelineView {
         self.sync_callback_requests(cx);
         self.follow_machines(cx);
         self.land_sent_message(cx);
+        self.land_quote(window, cx);
         self.inline_diffs.sweep();
         self.tool_texts.sweep(&cx.theme().highlight_theme);
         for key in self.rows_motion.settle(window, cx) {
@@ -487,6 +496,7 @@ impl TimelineView {
                     .render(
                         "timeline-bounce",
                         SelectionArea::new(&self.selection, timeline)
+                            .items(self.quote_items(cx))
                             .flex()
                             .flex_col()
                             .grow_min_h(),
@@ -883,6 +893,8 @@ impl TimelineView {
             self.highlighted_turn = None;
             self.located = None;
             self.located_unmark = None;
+            self.quote_highlight = None;
+            self.pending_quote = None;
             self.session_key = session_key;
             self.painted_tail_start = None;
             self.markdown_visible_rows = tail_row_window(self.rows.len());
@@ -992,6 +1004,7 @@ impl TimelineView {
                     store.take_pending_chat_turn(session_id, turn);
                 });
             }
+            self.land_pending_quote(cx);
         }
 
         self.sync_markdown_residency(requested_row, cx);
@@ -1125,7 +1138,7 @@ impl TimelineView {
         cx.notify();
     }
 
-    pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut Context<Self>) {
+    fn reveal(&mut self, item_id: &str, cx: &mut Context<Self>) -> bool {
         let turn = self
             .workspace_store
             .read(cx)
@@ -1142,7 +1155,7 @@ impl TimelineView {
             )
             .flatten();
         let Some(turn) = turn else {
-            return;
+            return false;
         };
         let segment = self.row_of_activity(turn, item_id, cx).and_then(|row| {
             let row = self.rows.get(row)?;
@@ -1172,6 +1185,13 @@ impl TimelineView {
             }
         }
         self.scroll_to_activity(turn, item_id, cx);
+        true
+    }
+
+    pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut Context<Self>) {
+        if !self.reveal(item_id, cx) {
+            return;
+        }
         let item_id = item_id.to_owned();
         self.located = Some(item_id.clone());
         self.located_unmark = Some(cx.spawn(async move |this, cx| {

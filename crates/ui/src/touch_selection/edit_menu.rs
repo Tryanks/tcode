@@ -14,6 +14,7 @@ type ItemHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) struct EditMenuItem {
     label: SharedString,
     selector: &'static str,
+    icon: Option<crate::icon::IconName>,
     on_click: ItemHandler,
     #[cfg(target_os = "ios")]
     native_paste: bool,
@@ -28,11 +29,18 @@ impl EditMenuItem {
         Self {
             label: label.into(),
             selector,
+            icon: None,
             on_click: Rc::new(on_click),
             #[cfg(target_os = "ios")]
             native_paste: false,
         }
     }
+
+    pub(crate) fn icon(mut self, icon: crate::icon::IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
     pub(crate) fn native_paste(self) -> Self {
         #[cfg(target_os = "ios")]
         {
@@ -54,6 +62,7 @@ pub(crate) struct EditMenu {
     anchor: Bounds<Pixels>,
     items: Vec<EditMenuItem>,
     open: bool,
+    touch: bool,
 }
 
 impl EditMenu {
@@ -63,7 +72,13 @@ impl EditMenu {
             anchor,
             items: Vec::new(),
             open: true,
+            touch: true,
         }
+    }
+
+    pub(crate) fn pointer(mut self) -> Self {
+        self.touch = false;
+        self
     }
 
     pub(crate) fn open(mut self, open: bool) -> Self {
@@ -92,6 +107,7 @@ impl RenderOnce for EditMenu {
         let hairline = cx.theme().border;
         #[cfg(target_os = "ios")]
         let (foreground, background) = (cx.theme().foreground, cx.theme().popover);
+        let touch = self.touch;
         let last = self.items.len().saturating_sub(1);
         let items = self
             .items
@@ -119,11 +135,16 @@ impl RenderOnce for EditMenu {
                     bottom_right: corner(ix == last),
                 };
                 let selector = item.selector;
-                let button = Button::new(selector)
-                    .ghost()
-                    .with_size(px(material::TOUCH_TARGET))
-                    .touch(true)
-                    .text_size(px(17.))
+                let button = Button::new(selector).ghost();
+                let button = match (touch, item.icon) {
+                    (true, _) => button
+                        .with_size(px(material::TOUCH_TARGET))
+                        .touch(true)
+                        .text_size(px(17.)),
+                    (false, Some(icon)) => button.small().icon(icon),
+                    (false, None) => button.small(),
+                };
+                let button = button
                     .rounded_corners(corners)
                     .tab_stop(false)
                     .focusable(false)

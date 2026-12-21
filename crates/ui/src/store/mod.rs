@@ -117,8 +117,10 @@ mod intents;
 mod preview;
 mod right_panel;
 mod settled;
+mod side_questions;
 pub(crate) use preview::{PreviewPlace, PreviewReleased};
 pub use settled::SettledHeld;
+pub(crate) use side_questions::{SideQuestion, SideQuestionState};
 mod thread;
 pub(crate) use images::{
     ImageHost, MAX_PREVIEW_PIXELS, MediaState, image_preview, item_image_preview,
@@ -341,6 +343,8 @@ pub struct WorkspaceStore {
     native_rewind_prefills: HashMap<String, RewindPrefill>,
     left_parents: HashMap<String, String>,
     composer_appends: HashMap<String, String>,
+    side_questions: HashMap<String, Vec<SideQuestion>>,
+    next_side_question: u64,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
     open_pull_requests: HashMap<String, tcode_core::pull_request::PullRequestKey>,
     draft_fallback_pending: bool,
@@ -513,6 +517,8 @@ impl WorkspaceStore {
             anchor_turn_task: None,
             native_rewind_prefills: HashMap::new(),
             composer_appends: HashMap::new(),
+            side_questions: HashMap::new(),
+            next_side_question: 0,
             conversation_ui: HashMap::new(),
             open_pull_requests: HashMap::new(),
             draft_fallback_pending: false,

@@ -19,6 +19,7 @@ mod header;
 pub(crate) mod model;
 mod rail;
 mod side;
+mod side_question;
 pub(crate) use model::{format_elapsed, format_elapsed_seconds};
 pub(crate) use side::{CloseSide, SIDE_CONTEXT};
 mod timeline;
@@ -63,7 +64,15 @@ crate::actions!(tcode_chat =>
     pub(crate) struct ForkThroughTurn { pub(crate) turn: usize }
 );
 
-gpui::actions!(tcode_chat, [OpenMoveThreadDialog, RevokeSelfSettle]);
+gpui::actions!(
+    tcode_chat,
+    [
+        OpenMoveThreadDialog,
+        RevokeSelfSettle,
+        QuoteSelection,
+        AskAboutSelection
+    ]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ForkOf {
@@ -165,6 +174,7 @@ pub struct ChatView {
     body: rail::BodyLayout,
     side: side::Side,
     side_of: Option<side::SideOf>,
+    side_questions: side_question::SideQuestions,
     pane_width: gpui::Pixels,
     overhang: gpui::Pixels,
     drawer_agent: Option<String>,
@@ -293,13 +303,31 @@ impl ChatView {
             drawer
         });
         composer.update(cx, |composer, _| composer.share_scene(&scene));
-        subscriptions.push(cx.subscribe(&composer, |this, _, event, cx| {
-            match event {
-                crate::composer::ComposerEvent::Sent => this
-                    .timeline
-                    .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
-            }
-        }));
+        subscriptions.push(
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    crate::composer::ComposerEvent::Sent => this
+                        .timeline
+                        .update(cx, |timeline, cx| timeline.await_sent_message(cx)),
+                    crate::composer::ComposerEvent::SideQuestionAsked(id) => {
+                        this.show_asked_side_question(*id, window, cx)
+                    }
+                    crate::composer::ComposerEvent::LatestSideQuestion => {
+                        this.show_latest_side_question(window, cx)
+                    }
+                    crate::composer::ComposerEvent::QuoteOpened(opened) => {
+                        this.locate_quote(opened, cx)
+                    }
+                    crate::composer::ComposerEvent::QuoteKept => this
+                        .timeline
+                        .update(cx, |timeline, cx| timeline.clear_selection(cx)),
+                },
+            ),
+        );
+        let selection = timeline.read(cx).selection.clone();
+        subscriptions.push(cx.observe(&selection, |this, _, cx| this.offer_selected_quote(cx)));
         subscriptions.push(cx.on_focus_in(
             &gpui::Focusable::focus_handle(terminal_drawer.read(cx), cx),
             window,
@@ -390,6 +418,7 @@ impl ChatView {
             body: Default::default(),
             side: side::Side::new(cx),
             side_of: None,
+            side_questions: Default::default(),
             pane_width: gpui::Pixels::ZERO,
             overhang: gpui::Pixels::ZERO,
             drawer_agent: None,
@@ -526,6 +555,7 @@ impl ChatView {
         self.rail
             .update(cx, |rail, cx| rail.set_session(session_id.clone(), cx));
         self.session_id = session_id;
+        self.forget_side_questions();
         self.background_open = false;
         self.background_highlight = None;
         self.background_unmark = None;
@@ -559,6 +589,7 @@ impl Render for ChatView {
         self.motion.sweep();
         self.side_origins.begin_frame();
         self.request_side_sync(window, cx);
+        self.sync_side_question_views(cx);
         self.sync_rail(cx);
         let now = cx.background_executor().now();
         let active = self
@@ -821,7 +852,11 @@ impl ChatView {
                 .update(cx, |timeline, _| timeline.set_layout(timeline_layout));
         }
 
-        let composer = self.composer.clone().into_any_element();
+        let composer = self.side_origins.mark(
+            side_question::COMPOSER_ORIGIN,
+            crate::material::radius_card(cx),
+            self.composer.clone(),
+        );
         let deliveries = self
             .workspace_store
             .read(cx)
@@ -944,6 +979,12 @@ impl ChatView {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_fork_through_turn(action, window, cx)
                     })
+                }))
+                .on_action(cx.listener(|this, _: &QuoteSelection, window, cx| {
+                    this.quote_selection(window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &AskAboutSelection, window, cx| {
+                    this.ask_about_selection(window, cx)
                 }))
                 .on_action(cx.listener(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
