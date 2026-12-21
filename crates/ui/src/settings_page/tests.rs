@@ -643,3 +643,48 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     assert_eq!(type_and_leave("", cx), (None, in_effect));
     assert_eq!(type_and_leave("12", cx), (Some(12), "12".to_owned()));
 }
+
+#[gpui::test]
+fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on(
+    cx: &mut TestAppContext,
+) {
+    struct LoginItems(std::cell::Cell<bool>);
+    impl tcode_client::host::LaunchAtLogin for LoginItems {
+        fn enabled(&self) -> bool {
+            self.0.get()
+        }
+        fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+            self.0.set(enabled);
+            Ok(())
+        }
+    }
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::local(cx);
+    cx.update(|cx| {
+        crate::test_client::attach(
+            Rc::new(crate::test_client::TestHost {
+                launch_at_login: Some(Rc::new(LoginItems(Default::default()))),
+                ..Default::default()
+            }),
+            true,
+            cx,
+        );
+    });
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.select_section(Section::General, cx));
+    draw_settled(cx);
+    let switch = |row: &'static str, cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds(row).expect("the switch is drawn");
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        draw_settled(cx);
+    };
+    let offered = |cx: &mut VisualTestContext| cx.debug_bounds("start-in-tray").is_some();
+
+    assert!(!offered(cx));
+    switch("launch-at-login", cx);
+    assert!(!offered(cx), "the tray is still off");
+    switch("tray", cx);
+    assert!(offered(cx));
+    switch("launch-at-login", cx);
+    assert!(!offered(cx), "Tcode no longer opens at login");
+}

@@ -25,6 +25,7 @@ use tcode_ui::{assets, settings};
 
 mod editor;
 mod local_threads;
+mod login;
 mod migration;
 mod tray;
 #[cfg(target_os = "linux")]
@@ -842,7 +843,8 @@ fn main() {
             ))
             .with_voice_recorder(tcode_client::speech::MicrophoneRecorder::new(
                 tcode_speech::DeviceMicrophone,
-            )),
+            ))
+            .with_launch_at_login(login::Registration::new()),
     );
 
     if let Some(index) = args.iter().position(|arg| arg == "--pair") {
@@ -899,6 +901,7 @@ fn main() {
     let application = gpui_platform::application();
     application.on_reopen(MainWindow::show);
     application.with_assets(assets::Assets).run(move |cx| {
+        let at_login = login::launched();
         cx.set_app_identity("com.tryanks.tcode", "Tcode");
         let updating = native_client.clone();
         cx.spawn(async move |cx| {
@@ -1001,6 +1004,14 @@ fn main() {
                 !local_settings.inactive_frame_throttle_disabled,
                 cx,
             );
+            if at_login
+                && kernel.is_some()
+                && tcode_ui::starts_in_tray(native_client.clone(), cx)
+                && tray::start(cx)
+            {
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+                return;
+            }
             let shell = main_window.open(
                 ShellSetup {
                     local_failure: failure,

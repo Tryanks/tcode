@@ -264,6 +264,14 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.tray = enabled);
     }
 
+    pub(crate) fn start_in_tray(cx: &App) -> bool {
+        Self::saved(cx).is_some_and(|saved| saved.start_in_tray)
+    }
+
+    pub(crate) fn set_start_in_tray(enabled: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.start_in_tray = enabled);
+    }
+
     pub(crate) fn model_dictation(cx: &App) -> bool {
         Self::saved(cx).is_some_and(|saved| saved.model_dictation)
     }
