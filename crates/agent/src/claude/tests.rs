@@ -511,7 +511,7 @@ fn only_restoring_a_cut_off_turn_asks_claude_to_continue_it_with_its_own_prompt(
 }
 
 #[test]
-fn claude_continuing_a_cut_off_turn_shows_what_it_sent_at_the_start_of_that_turn() {
+fn claude_continuing_a_cut_off_turn_shows_what_it_sent_before_that_turn() {
     let mut m = Mapper::new();
     m.awaiting_continuation = true;
     feed_all(
@@ -526,12 +526,12 @@ fn claude_continuing_a_cut_off_turn_shows_what_it_sent_at_the_start_of_that_turn
         &mut m,
         r#"{"type":"assistant","message":{"id":"msg-rescue","content":[{"type":"text","text":"Carrying on."}]},"parent_tool_use_id":null,"session_id":"native","resume_reason":"interrupted_turn"}"#,
     );
-    assert_ev!(&events[0], AgentEvent::TurnStarted { .. });
     assert_ev!(
-        &events[1],
+        &events[0],
         AgentEvent::ItemCompleted(ThreadItem { parent_item_id: None, content: ItemContent::UserMessage { text, .. }, .. })
             if text == "Pick the interrupted work back up."
     );
+    assert_ev!(&events[1], AgentEvent::TurnStarted { .. });
     let idle = r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#;
     assert!(
         !feed(&mut m, idle)

@@ -6,7 +6,18 @@ use turso::Connection;
 
 use super::db::{Db, blob, text};
 use super::rows::Storage;
-use super::{SessionStore, invalid_data};
+use super::{SessionStore, State, invalid_data, lock_recover};
+
+pub(super) fn has_table(db: &Db, connection: &Connection) -> io::Result<bool> {
+    Ok(db
+        .query_one(
+            connection,
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'queued_messages'",
+            (),
+            |_| Ok(()),
+        )?
+        .is_some())
+}
 
 pub(super) fn create_table(db: &Db, connection: &Connection) -> io::Result<()> {
     db.execute(
@@ -50,6 +61,10 @@ pub(super) fn forget(st: &Storage, connection: &Connection, thread_id: &str) -> 
 }
 
 impl SessionStore {
+    pub fn last_run_kept_queues(&self) -> bool {
+        matches!(&*lock_recover(&self.shared.state), State::Open(live) if live.kept_queues)
+    }
+
     pub fn load_queued_messages(&self) -> io::Result<HashMap<String, Vec<StoredQueuedMessage>>> {
         self.read("read queued messages", |st, connection| {
             let mut queues: HashMap<String, Vec<StoredQueuedMessage>> = HashMap::new();

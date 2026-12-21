@@ -2139,18 +2139,19 @@ impl Mapper {
             }
             Some("assistant" | "stream_event" | "result") if msg.get("resume_reason").is_some() => {
                 self.awaiting_continuation = false;
-                let mut events = self.synthesized_turn_started();
+                let started = self.synthesized_turn_started();
                 let text = self
                     .continuation_prompt
                     .take()
                     .unwrap_or_else(|| CONTINUATION_PROMPT.to_owned());
-                events.push(AgentEvent::ItemCompleted(ThreadItem::new(
+                let mut events = vec![AgentEvent::ItemCompleted(ThreadItem::new(
                     format!(
                         "claude-continuation-{}",
                         self.current_turn_id.as_deref().unwrap_or_default()
                     ),
                     ItemContent::user(text, Vec::new()),
-                )));
+                ))];
+                events.extend(started);
                 events
             }
             Some("system")

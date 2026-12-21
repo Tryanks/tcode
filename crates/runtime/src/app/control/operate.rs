@@ -846,9 +846,12 @@ impl AppState {
         self.reactivate_session(target, cx);
         let default_window = self.default_context_window(target);
         let space = cx.space.clone();
-        self.queue_automatic_turn(
+        self.queue_turn(
             target,
             |session| {
+                if session.meta.cut_off.is_some() {
+                    session.queue_held = false;
+                }
                 session.push_queued(text, attachments);
                 session.stamp_origin(default_window, MessageOrigin::Agent, space);
                 session.seal_last(envelope);

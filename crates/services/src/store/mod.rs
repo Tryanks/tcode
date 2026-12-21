@@ -205,6 +205,7 @@ struct Live {
     db: Arc<Storage>,
     ownership: File,
     in_flight: usize,
+    kept_queues: bool,
 }
 
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Shared>>>> = LazyLock::new(Default::default);
@@ -1006,7 +1007,9 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
             ));
         }
     }
+    let mut kept_queues = false;
     db.write(|db, connection| {
+        kept_queues = queue::has_table(db, connection)?;
         turn_index::create_tables(db, connection)?;
         search::create_tables(db, connection)?;
         activity::create_table(db, connection)?;
@@ -1022,6 +1025,7 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
         db: Arc::new(Storage::new(db, root, codec, source)),
         ownership,
         in_flight: 0,
+        kept_queues,
     })
 }
 

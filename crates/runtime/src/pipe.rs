@@ -255,6 +255,8 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
             state.attach_speech(services.speech.take(), &mut cx);
+            state.sweep_cut_off_threads(&mut cx);
+            state.resume_scheduled_queues(&mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
@@ -363,6 +365,7 @@ async fn host_loop(
 pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx: &mut HostCx) {
     state.sync_terminal_handles();
     state.reap_terminal_projections();
+    state.store_changed_queues(cx);
     domain_diff.emit_changes(state, cx);
 }
 
@@ -455,17 +458,7 @@ pub(crate) fn handle_client_message(
                 CommandOutcome::StoreBarrier(barrier) => {
                     let response_cx = cx.clone();
                     cx.spawn_detached(async move {
-                        let result = match barrier.recv().await {
-                            Ok(Ok(())) => Ok(CommandResponse::Unit),
-                            Ok(Err(message)) => Err(ProtocolError {
-                                code: "store_flush_failed".into(),
-                                message,
-                            }),
-                            Err(error) => Err(ProtocolError::new(
-                                "store_barrier_closed",
-                                error.to_string(),
-                            )),
-                        };
+                        let result = store_flushed(barrier).await;
                         response_cx.send_message(HostMessage::Ack { id, result });
                     });
                 }
@@ -497,6 +490,22 @@ pub(crate) fn handle_client_message(
     cx.author = None;
     cx.space = None;
     cx.origin = None;
+}
+
+async fn store_flushed(
+    barrier: smol::channel::Receiver<Result<(), String>>,
+) -> Result<CommandResponse, ProtocolError> {
+    match barrier.recv().await {
+        Ok(Ok(())) => Ok(CommandResponse::Unit),
+        Ok(Err(message)) => Err(ProtocolError {
+            code: "store_flush_failed".into(),
+            message,
+        }),
+        Err(error) => Err(ProtocolError::new(
+            "store_barrier_closed",
+            error.to_string(),
+        )),
+    }
 }
 
 fn complete_command(
@@ -588,6 +597,9 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         resp ApplyPendingRelaunch => { let (section, session_id) = app.apply_pending_relaunch(); CommandResponse::PendingRelaunchSection { section, session_id } };
         resp OpenLatestSession => CommandResponse::SessionId(app.sessions.first().map(|m| m.id.clone()));
         unit ShutdownAllAndFlush => { app.shutdown_all(cx); return CommandOutcome::StoreBarrier(app.store_write_barrier(cx)); };
+        pend SuspendThreads { cause } => { let stopped = app.suspend_threads(cause, cx); let host_cx = cx.clone(); cx.spawn_background(async move { let _ = stopped.recv().await; let flushed = host_cx.enqueue_and_wait(|app, cx| app.store_write_barrier(cx)).await.map_err(|()| ProtocolError::new("host_stopped", "The host stopped before the threads were saved."))?; store_flushed(flushed).await }) };
+        unit RestoreCutOff { session_ids } => app.restore_cut_off(&session_ids, cx);
+        unit DismissCutOff { session_ids } => app.dismiss_cut_off(&session_ids, cx);
         unit ReloadProvider => app.reload_provider(cx);
         pend LinkPullRequest { session_id reference } => app.link_pull_request(&session_id, reference, tcode_core::pull_request::PullRequestSource::Manual, cx);
         imm_unit RefreshPullRequest { session_id key } => app.refresh_pull_request(&session_id, key, cx);
@@ -727,12 +739,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         resp OpenRewoundBranch { session_id turn checkpoint_id } => CommandResponse::SessionId(app.open_rewound_branch(&session_id, turn, &checkpoint_id, cx));
         ;
         Command::StopStackRebase { key, stack, .. } => app.stop_stack_rebase(&key, stack),
-        Command::SuspendThreads { .. } | Command::RestoreCutOff { .. } | Command::DismissCutOff { .. } => {
-            return CommandOutcome::Immediate(Err(ProtocolError::new(
-                ProtocolError::UNSUPPORTED,
-                "this host does not handle that command yet",
-            )));
-        }
         cmd @ (Command::InstallProviderPlugin { .. }
         | Command::UninstallProviderPlugin { .. }
         | Command::SetProviderPluginEnabled { .. }

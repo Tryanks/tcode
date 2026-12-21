@@ -138,6 +138,8 @@ pub struct ActiveSession {
     pub(super) runtime: Runtime,
     pub(super) provider_processes: agent::SessionProcesses,
     pub(super) queue_held: bool,
+    pub(super) queue_mark: super::cut_off::QueueMark,
+    pub(super) continuing: bool,
     pub(super) live_model: Option<String>,
     pub(super) live_cwd: PathBuf,
     pub(super) live_profile_id: Option<String>,
@@ -176,7 +178,7 @@ fn is_control_callback(text: &str) -> bool {
     text.starts_with(tcode_core::notice::CONTROL_CALLBACK_PREFIX)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct PendingSteer {
     pub(super) request_id: String,
     pub(super) text: String,
@@ -239,7 +241,7 @@ impl ActiveSession {
             ]
             [
                 timeline git_branch branches draft_device_id provider_processes
-                queue_held live_model live_option_selections collaboration_brief
+                queue_held queue_mark continuing live_model live_option_selections collaboration_brief
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
@@ -348,7 +350,13 @@ impl ActiveSession {
     pub(super) fn fully_idle(&self) -> bool {
         !self.turn_in_flight
             && self.delivery_in_flight.is_none()
-            && (self.queue.is_empty() || self.queue_held)
+            && !self.continuing
+            && (self.queue.is_empty()
+                || (self.queue_held
+                    && self
+                        .queue
+                        .iter()
+                        .all(|message| message.not_before.is_none())))
             && self.background_task_count == 0
     }
 
@@ -437,6 +445,7 @@ impl ActiveSession {
 
     fn next_dispatchable(&self, now: SystemTime) -> Option<&QueuedMessage> {
         if self.queue_held
+            || self.continuing
             || self.turn_in_flight
             || self.delivery_in_flight.is_some()
             || self.settings_apply_in_flight.is_some()
@@ -501,7 +510,14 @@ impl ActiveSession {
         self.provider_processes.stop();
     }
 
+    pub(super) fn stop_continuing(&mut self) {
+        if std::mem::take(&mut self.continuing) {
+            self.queue_held = !self.queue.is_empty();
+        }
+    }
+
     pub(super) fn mark_dead(&mut self) {
+        self.stop_continuing();
         self.runtime = Runtime::Idle;
         self.delivery_in_flight = None;
         self.settings_apply_in_flight = None;
@@ -676,6 +692,7 @@ impl ActiveSession {
 
     pub(super) fn has_in_flight_work(&self) -> bool {
         self.preparing_worktree
+            || self.continuing
             || matches!(self.runtime, Runtime::Starting { .. })
             || self.turn_in_flight
             || self.delivery_in_flight.is_some()
@@ -688,6 +705,7 @@ impl ActiveSession {
     pub(super) fn park_pending_relay(&mut self, source: PendingRelay) -> bool {
         if has_meaningful_history(&self.timeline) {
             self.meta.pending_relay = Some(source);
+            self.meta.cut_off = None;
             false
         } else {
             self.resume_cursor_for_fresh_provider();
@@ -870,6 +888,7 @@ impl ActiveSession {
 
     pub(super) fn turn_began(&mut self) {
         self.turn_in_flight = true;
+        self.continuing = false;
         self.idle_since = None;
         let delivering = self.delivery_in_flight;
         for message in &mut self.queue {

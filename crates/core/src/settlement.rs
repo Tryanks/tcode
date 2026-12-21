@@ -236,6 +236,7 @@ pub fn automatic_settlement_due(
         || meta.parent_session_id.is_some()
         || meta.follow_up.is_some()
         || meta.parked_at.is_some()
+        || meta.cut_off.is_some()
         || blockers.any()
     {
         return None;

@@ -179,6 +179,7 @@ crate::serde_types! {
         cause: CutOffCause,
         ? waiting: Option<CutOffWaiting>,
         ? background_only: bool,
+        ? unsent: bool,
         ? continues_natively: bool,
     }
 
@@ -714,6 +715,7 @@ mod tests {
             cause: CutOffCause::Unclean,
             waiting: Some(CutOffWaiting::Approval),
             background_only: false,
+            unsent: false,
             continues_natively: true,
         });
         let json = serde_json::to_value(&meta).unwrap();

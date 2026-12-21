@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::HashSet,
     io,
     ops::Range,
     sync::{Arc, Mutex},
@@ -7,6 +8,7 @@ use std::{
 
 use agent::AgentEvent;
 use serde::Deserialize;
+use tcode_core::project::CutOffWaiting;
 use tcode_core::session::StoredEvent;
 use turso::Connection;
 
@@ -27,8 +29,10 @@ struct EventAddress {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreadTail {
+    pub open: bool,
     pub last_turn_id: Option<String>,
     pub last_ts: Option<u64>,
+    pub waiting: Option<CutOffWaiting>,
 }
 
 pub struct LogRead {
@@ -50,15 +54,35 @@ impl SessionStore {
             let end = rows::end(st, connection, &thread)?;
             let codec = st.codec();
             let mut decoder = codec.decoder();
+            let mut answered = HashSet::new();
             rows::visit(st, connection, &thread, 0..end, true, |_, row| {
                 let bytes = st.decode(&mut decoder, &row, Mode::Bare)?.bytes;
                 let Some(record) = read_row(&bytes) else {
                     return Ok(true);
                 };
                 tail.last_ts = tail.last_ts.or(record.ts);
-                if let AgentEvent::TurnStarted { turn_id } = record.event {
-                    tail.last_turn_id = Some(turn_id);
-                    return Ok(false);
+                match record.event {
+                    AgentEvent::TurnStarted { turn_id } => {
+                        tail.open = true;
+                        tail.last_turn_id = Some(turn_id);
+                        return Ok(false);
+                    }
+                    AgentEvent::TurnCompleted { .. } | AgentEvent::ProviderStartFailed { .. } => {
+                        return Ok(false);
+                    }
+                    AgentEvent::ApprovalResolved { request_id, .. }
+                    | AgentEvent::UserInputResolved { request_id, .. } => {
+                        answered.insert(request_id);
+                    }
+                    AgentEvent::ApprovalRequested(request) if !answered.contains(&request.id) => {
+                        tail.waiting = tail.waiting.or(Some(CutOffWaiting::Approval));
+                    }
+                    AgentEvent::UserInputRequested { request_id, .. }
+                        if !answered.contains(&request_id) =>
+                    {
+                        tail.waiting = tail.waiting.or(Some(CutOffWaiting::Question));
+                    }
+                    _ => {}
                 }
                 Ok(true)
             })?;

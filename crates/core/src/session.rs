@@ -9,7 +9,7 @@ use agent::{
 use serde::{Deserialize, Serialize};
 
 use crate::git::merge_file_changes_by_path;
-use crate::project::CutOffCause;
+use crate::project::{CutOff, CutOffCause};
 use crate::relay::{one_line, truncate_chars};
 
 mod boundaries;
@@ -18,7 +18,7 @@ mod streams;
 mod superseded;
 
 pub use boundaries::{RewindCut, TurnBoundaries, TurnBoundaryChange, TurnStarts};
-pub use queue::{QueuedMessageKind, QueuedReport, RemoteReport, StoredQueuedMessage};
+pub use queue::{QueuedMessageKind, StoredQueuedMessage};
 pub use streams::{ItemStreams, SupersededStream};
 pub use superseded::{TurnSnapshots, drop_turn_diffs};
 
@@ -46,26 +46,20 @@ fn synthetic_entry_id(
 
 pub const RESUME_PROMPT: &str = "Continue from where you left off.";
 
-pub const CUT_OFF_PROMPT: &str = "Tcode was closed while you were working, which stopped your last \
-    turn before it finished. Continue the task from where you left off. Any command or tool call \
-    that was running may have partly run or not run at all: check the current state before \
-    repeating it.";
-
-pub const UNCLEAN_CUT_OFF_PROMPT: &str = "Tcode stopped unexpectedly while you were working, which \
-    stopped your last turn before it finished. Continue the task from where you left off. Any \
-    command or tool call that was running may have partly run or not run at all: check the \
-    current state before repeating it.";
-
-pub fn cut_off_prompt(cause: CutOffCause, running: &[String]) -> String {
-    let prompt = match cause {
-        CutOffCause::Quit | CutOffCause::Restart => CUT_OFF_PROMPT,
-        CutOffCause::Unclean => UNCLEAN_CUT_OFF_PROMPT,
+pub fn cut_off_prompt(cut_off: &CutOff) -> String {
+    let opening = match cut_off.cause {
+        CutOffCause::Quit | CutOffCause::Restart => "Tcode was closed while you were working",
+        CutOffCause::Unclean => "Tcode stopped unexpectedly while you were working",
     };
-    if running.is_empty() {
-        return prompt.to_owned();
-    }
-    let calls: String = running.iter().map(|call| format!("\n- {call}")).collect();
-    format!("{prompt}\n\nCut off while running:{calls}")
+    let rest = if cut_off.background_only {
+        "which stopped the work you had running in the background. Your last turn had already \
+         finished. Check what that work completed, and run again only what you still need."
+    } else {
+        "which stopped your last turn before it finished. Continue the task from where you left \
+         off. Any command or tool call that was running may have partly run or not run at all: \
+         check the current state before repeating it."
+    };
+    format!("{opening}, {rest}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

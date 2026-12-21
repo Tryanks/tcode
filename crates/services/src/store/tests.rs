@@ -1809,7 +1809,11 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         attachments: Vec::new(),
         not_before,
         effort: None,
-        reports: Vec::new(),
+        sender: None,
+        sent_at: None,
+        message_id: None,
+        due: None,
+        steer_when_running: false,
         kind: tcode_core::session::QueuedMessageKind::User,
         unconfirmed: false,
     };

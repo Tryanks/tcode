@@ -995,6 +995,7 @@ impl AgentsPanel {
                         ));
                     }
                 }
+                RemoteChildState::Interrupted => {}
                 RemoteChildState::Reported | RemoteChildState::Failed => {
                     if remote.settles() {
                         actions.push((
