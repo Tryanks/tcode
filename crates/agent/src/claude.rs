@@ -1224,6 +1224,7 @@ impl SessionActor for ClaudeActor {
     }
 
     async fn suspend(&mut self) -> smol::Task<()> {
+        self.mapper.stopping = true;
         self.child.terminate();
         self.child.exited()
     }
@@ -1997,6 +1998,7 @@ pub(crate) struct Mapper {
     usage_message_ids: HashSet<String>,
     result_ids: HashSet<String>,
     pending_steers: VecDeque<String>,
+    stopping: bool,
     saw_requesting: bool,
     background_tasks: Vec<crate::BackgroundTask>,
     background_drain_withheld: bool,
@@ -2383,6 +2385,9 @@ impl Mapper {
     }
 
     fn accept_pending_steers(&mut self) -> Vec<AgentEvent> {
+        if self.stopping {
+            return Vec::new();
+        }
         self.pending_steers
             .drain(..)
             .map(|request_id| AgentEvent::SteerAccepted { request_id })

@@ -3167,6 +3167,20 @@ fn accepted_request_ids(events: &[AgentEvent]) -> Vec<&str> {
 }
 
 #[test]
+fn a_stopping_claude_has_read_only_the_steers_it_echoes() {
+    let mut mapper = Mapper::new();
+    mapper.stopping = true;
+    mapper
+        .pending_steers
+        .extend(["unread".into(), "read".into()]);
+    mapper.steer_uuids.insert("echo".into(), "read".into());
+    let requesting = r#"{"type":"system","subtype":"status","status":"requesting","uuid":"checkpoint","session_id":"session"}"#;
+    assert!(accepted_request_ids(&feed(&mut mapper, requesting)).is_empty());
+    let echo = r#"{"type":"user","uuid":"echo","message":{"role":"user","content":[{"type":"text","text":"redirect"}]},"session_id":"session"}"#;
+    assert_eq!(accepted_request_ids(&feed(&mut mapper, echo)), ["read"]);
+}
+
+#[test]
 fn steer_acceptance_uses_request_boundaries_with_a_legacy_assistant_fallback() {
     let requesting = r#"{"type":"system","subtype":"status","status":"requesting","uuid":"checkpoint","session_id":"session"}"#;
     let assistant = r#"{"type":"assistant","message":{"model":"claude-opus-4-8","id":"msg","content":[{"type":"text","text":"response"}]},"session_id":"session"}"#;
