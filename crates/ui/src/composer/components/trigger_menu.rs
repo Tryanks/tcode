@@ -17,7 +17,7 @@ impl Composer {
             let state = self.input.read(cx);
             (state.value().to_string(), state.cursor())
         };
-        let trigger = detect_composer_trigger(&text, cursor);
+        let trigger = detect_composer_trigger(&text, cursor, &tcode_core::mention::mentions(&text));
         let key = trigger
             .as_ref()
             .map(|t| format!("{:?}\u{1}{}", t.kind, t.query));
@@ -74,22 +74,27 @@ impl Composer {
                 };
                 let threads = self.thread_rows(&trigger.query, cx);
                 let agents = self.agent_rows(&trigger.query, cx);
-                let file_group =
-                    (!threads.is_empty() || !agents.is_empty()).then_some("composer.group_files");
+                let projects = self.project_rows(&trigger.query, cx);
+                let named = !threads.is_empty() || !agents.is_empty() || !projects.is_empty();
+                let file_group = named.then_some("composer.group_files");
                 let files = filter_entries(entries, &trigger.query, FILE_MENU_ROW_CAP)
                     .into_iter()
                     .map(|e| MenuRow {
                         primary: e.basename.clone(),
                         secondary: e.parent.clone(),
-                        icon: if e.is_dir {
-                            MenuIcon::Folder
-                        } else {
-                            MenuIcon::File
+                        icon: MenuIcon::Mention(path_mention(&e.rel_path, e.is_dir)),
+                        accept: MenuAccept::InsertMention {
+                            target: path_mention(&e.rel_path, e.is_dir),
+                            label: e.basename.clone(),
                         },
-                        accept: MenuAccept::InsertPath(e.rel_path.clone()),
                         group: file_group,
                     });
-                let rows = threads.into_iter().chain(agents).chain(files).collect();
+                let rows = threads
+                    .into_iter()
+                    .chain(agents)
+                    .chain(projects)
+                    .chain(files)
+                    .collect();
                 let loading = self.workspace_loading && self.workspace.is_none();
                 (rows, empty, loading)
             }
@@ -213,34 +218,36 @@ impl Composer {
                     .and_then(|id| store.project(id))
                     .map(|project| project.name.clone())
                     .unwrap_or_default(),
+                icon: MenuIcon::Mention(MentionRef::thread(meta.id.clone())),
+                accept: MenuAccept::InsertMention {
+                    target: MentionRef::thread(meta.id),
+                    label: meta.title.clone(),
+                },
                 primary: meta.title,
-                icon: MenuIcon::Thread,
-                accept: MenuAccept::InsertThread(meta.id),
                 group: Some("control.reference.group"),
             })
             .collect()
     }
 
     fn agent_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
-        use tcode_core::agent_mention::{
-            AgentMentionCandidate, AgentMentionRef, rank_agent_mentions,
-        };
-        use tcode_core::control::{AgentAccess, ModelGrant};
+        use tcode_core::mention::{AgentCandidate, rank_agents};
         use tcode_core::settings::{Settings, provider_key};
 
         if !self.reads_threads(cx) || query.is_empty() {
             return Vec::new();
         }
         let store = self.workspace_store.read(cx);
+        if !store.scope().is_full() {
+            return Vec::new();
+        }
         let settings = store.settings_ref();
         let control_agents = &settings.control.agents;
 
-        struct AgentRowCandidate {
+        struct Candidate {
             primary: String,
             secondary: String,
-            link_label: String,
-            target: AgentMentionRef,
-            profile_id: Option<String>,
+            label: String,
+            target: AgentTarget,
             provider_name: String,
             profile_name: Option<String>,
             acp_agent_name: Option<String>,
@@ -248,13 +255,48 @@ impl Composer {
             is_default: bool,
         }
 
-        let mut candidates: Vec<AgentRowCandidate> = Vec::new();
+        let mut candidates: Vec<Candidate> = Vec::new();
         let collaboration = self
             .composer_state(cx)
             .active_model
             .as_ref()
             .and_then(|model| model.collaboration_id.as_deref())
             .and_then(|id| settings.collaboration(id));
+
+        let model_candidate = |profile_id: &str,
+                               model_id: String,
+                               model_name: String,
+                               favorite: bool,
+                               is_default: bool| {
+            let is_builtin = Settings::is_builtin_profile_id(profile_id);
+            let custom = (!is_builtin).then(|| profile_id.to_owned());
+            let display = store.provider_profile_display_name(profile_id);
+            let short = store.provider_profile_short_name(profile_id);
+            let label = if is_builtin {
+                model_name.clone()
+            } else {
+                format!("{model_name} · {short}")
+            };
+            let provider = settings
+                .resolved_profile(profile_id)
+                .map(|profile| profile.kind)
+                .unwrap_or(ProviderKind::ClaudeCode);
+            Candidate {
+                primary: model_name,
+                secondary: display.clone(),
+                label,
+                target: AgentTarget::Model(tcode_core::collaboration::ModelRef {
+                    provider,
+                    profile_id: custom,
+                    model: model_id,
+                }),
+                provider_name: provider_label(provider).to_owned(),
+                profile_name: Some(display),
+                acp_agent_name: None,
+                favorite,
+                is_default,
+            }
+        };
 
         if let Some(collaboration) = collaboration {
             let enabled = store.enabled_profiles();
@@ -269,191 +311,206 @@ impl Composer {
                 if !access.allows_model(Some(&member.model.model)) {
                     continue;
                 }
-                let is_builtin = Settings::is_builtin_profile_id(profile_key);
-                let custom_profile = (!is_builtin).then(|| profile_key.to_owned());
-                let profile_display = store.provider_profile_display_name(profile_key);
-                let profile_short = store.provider_profile_short_name(profile_key);
                 let resolved = store
                     .picker_models_for_profile(profile_key)
                     .into_iter()
                     .find(|m| m.id == member.model.model);
-                let model_name = resolved
+                let name = resolved
                     .as_ref()
                     .map_or_else(|| member.model.model.clone(), |m| m.name.clone());
-                let link_label = if custom_profile.is_some() {
-                    format!("{model_name} ({profile_short})")
-                } else {
-                    model_name.clone()
-                };
-                candidates.push(AgentRowCandidate {
-                    primary: model_name,
-                    secondary: profile_display.clone(),
-                    link_label,
-                    target: AgentMentionRef {
-                        provider: member.model.provider,
-                        profile_id: custom_profile.clone(),
-                        acp_agent_id: None,
-                        model: Some(member.model.model.clone()),
-                    },
-                    profile_id: custom_profile,
-                    provider_name: provider_label(member.model.provider).to_owned(),
-                    profile_name: Some(profile_display),
-                    acp_agent_name: None,
-                    favorite: resolved.is_some_and(|m| m.favorite),
-                    is_default: false,
-                });
+                candidates.push(model_candidate(
+                    profile_key,
+                    member.model.model.clone(),
+                    name,
+                    resolved.is_some_and(|m| m.favorite),
+                    false,
+                ));
             }
-        } else {
-            let enabled = store.enabled_profiles();
-            for kind in ProviderKind::NATIVE {
-                for profile in enabled.iter().filter(|p| p.kind == kind) {
-                    let Some(access) = control_agents.agent(&profile.id) else {
-                        continue;
-                    };
-                    let is_builtin = Settings::is_builtin_profile_id(&profile.id);
-                    let custom_profile = (!is_builtin).then(|| profile.id.clone());
-                    let profile_display = store.provider_profile_display_name(&profile.id);
-                    let profile_short = store.provider_profile_short_name(&profile.id);
-                    let models = store.picker_models_for_profile(&profile.id);
-                    let catalog = store.profile_catalog(&profile.id);
-                    if !models.is_empty() {
-                        for model in models {
-                            if !access.allows_model(Some(&model.id)) {
-                                continue;
-                            }
-                            let is_default = catalog
-                                .iter()
-                                .any(|spec| spec.id == model.id && spec.is_default);
-                            let link_label = if custom_profile.is_some() {
-                                format!("{} ({profile_short})", model.name)
-                            } else {
-                                model.name.clone()
-                            };
-                            candidates.push(AgentRowCandidate {
-                                primary: model.name,
-                                secondary: profile_display.clone(),
-                                link_label,
-                                target: AgentMentionRef {
-                                    provider: kind,
-                                    profile_id: custom_profile.clone(),
-                                    acp_agent_id: None,
-                                    model: Some(model.id),
-                                },
-                                profile_id: custom_profile.clone(),
-                                provider_name: provider_label(kind).to_owned(),
-                                profile_name: Some(profile_display.clone()),
-                                acp_agent_name: None,
-                                favorite: model.favorite,
-                                is_default,
-                            });
-                        }
-                    } else if matches!(access, AgentAccess::Every)
-                        || matches!(access, AgentAccess::Granted(grant) if grant.models == ModelGrant::Every)
-                    {
-                        candidates.push(AgentRowCandidate {
-                            primary: profile_display.clone(),
+            return ranked_rows(candidates, query);
+        }
+
+        let enabled = store.enabled_profiles();
+        for kind in ProviderKind::NATIVE {
+            for profile in enabled.iter().filter(|p| p.kind == kind) {
+                let Some(access) = control_agents.agent(&profile.id) else {
+                    continue;
+                };
+                let models = store.picker_models_for_profile(&profile.id);
+                let catalog = store.profile_catalog(&profile.id);
+                if models.is_empty() {
+                    if access.allows_model(None) {
+                        let display = store.provider_profile_display_name(&profile.id);
+                        let is_builtin = Settings::is_builtin_profile_id(&profile.id);
+                        candidates.push(Candidate {
+                            primary: display.clone(),
                             secondary: provider_label(kind).to_owned(),
-                            link_label: profile_display.clone(),
-                            target: AgentMentionRef {
+                            label: display.clone(),
+                            target: AgentTarget::HarnessDefault {
                                 provider: kind,
-                                profile_id: custom_profile.clone(),
-                                acp_agent_id: None,
-                                model: None,
+                                profile_id: (!is_builtin).then(|| profile.id.clone()),
                             },
-                            profile_id: custom_profile,
                             provider_name: provider_label(kind).to_owned(),
-                            profile_name: Some(profile_display),
+                            profile_name: Some(display),
                             acp_agent_name: None,
                             favorite: false,
                             is_default: false,
                         });
                     }
+                    continue;
                 }
-            }
-
-            let acp_access = control_agents.agent(Settings::builtin_profile_id(ProviderKind::Acp));
-            for agent in store
-                .settings_installed_acp_agents()
-                .into_iter()
-                .filter(|agent| {
-                    agent.enabled
-                        && agent.offered_for_new_sessions()
-                        && acp_access.is_some_and(|a| a.allows_acp_agent(Some(&agent.id)))
-                })
-            {
-                let acp_models = store.picker_models_for_acp(&agent.id);
-                if acp_models.is_empty() {
-                    candidates.push(AgentRowCandidate {
-                        primary: agent.name.clone(),
-                        secondary: "ACP".to_owned(),
-                        link_label: agent.name.clone(),
-                        target: AgentMentionRef {
-                            provider: ProviderKind::Acp,
-                            profile_id: None,
-                            acp_agent_id: Some(agent.id),
-                            model: None,
-                        },
-                        profile_id: None,
-                        provider_name: "ACP".to_owned(),
-                        profile_name: None,
-                        acp_agent_name: Some(agent.name),
-                        favorite: false,
-                        is_default: false,
-                    });
-                } else {
-                    for model in acp_models {
-                        let link_label = format!("{} · {}", agent.name, model.name);
-                        candidates.push(AgentRowCandidate {
-                            primary: model.name,
-                            secondary: agent.name.clone(),
-                            link_label,
-                            target: AgentMentionRef {
-                                provider: ProviderKind::Acp,
-                                profile_id: None,
-                                acp_agent_id: Some(agent.id.clone()),
-                                model: Some(model.id),
-                            },
-                            profile_id: None,
-                            provider_name: "ACP".to_owned(),
-                            profile_name: None,
-                            acp_agent_name: Some(agent.name.clone()),
-                            favorite: model.favorite,
-                            is_default: false,
-                        });
+                for model in models {
+                    if !access.allows_model(Some(&model.id)) {
+                        continue;
                     }
+                    let is_default = catalog
+                        .iter()
+                        .any(|spec| spec.id == model.id && spec.is_default);
+                    candidates.push(model_candidate(
+                        &profile.id,
+                        model.id,
+                        model.name,
+                        model.favorite,
+                        is_default,
+                    ));
                 }
             }
         }
 
-        rank_agent_mentions(&candidates, query, |c| AgentMentionCandidate {
-            model_name: c.primary.clone(),
-            model_id: c.target.model.clone(),
-            provider_key: provider_key(c.target.provider),
-            provider_name: c.provider_name.clone(),
-            profile_name: c.profile_name.clone(),
-            acp_agent_name: c.acp_agent_name.clone(),
-            acp_agent_id: c.target.acp_agent_id.clone(),
-            favorite: c.favorite,
-            is_default: c.is_default,
-        })
-        .into_iter()
-        .map(|index| {
-            let candidate = &candidates[index];
-            MenuRow {
-                primary: candidate.primary.clone(),
-                secondary: candidate.secondary.clone(),
-                icon: MenuIcon::Agent {
-                    provider: candidate.target.provider,
-                    profile_id: candidate.profile_id.clone(),
-                },
-                accept: MenuAccept::InsertAgent {
-                    target: candidate.target.clone(),
-                    label: candidate.link_label.clone(),
-                },
-                group: Some("control.agent_reference.group"),
+        let acp_access = control_agents.agent(Settings::builtin_profile_id(ProviderKind::Acp));
+        for agent in store
+            .settings_installed_acp_agents()
+            .into_iter()
+            .filter(|agent| {
+                agent.enabled
+                    && agent.offered_for_new_sessions()
+                    && acp_access.is_some_and(|a| a.allows_acp_agent(Some(&agent.id)))
+            })
+        {
+            let acp_models = store.picker_models_for_acp(&agent.id);
+            if acp_models.is_empty() {
+                candidates.push(Candidate {
+                    primary: agent.name.clone(),
+                    secondary: provider_label(ProviderKind::Acp).to_owned(),
+                    label: agent.name.clone(),
+                    target: AgentTarget::Acp {
+                        agent_id: agent.id,
+                        model: None,
+                    },
+                    provider_name: provider_label(ProviderKind::Acp).to_owned(),
+                    profile_name: None,
+                    acp_agent_name: Some(agent.name),
+                    favorite: false,
+                    is_default: false,
+                });
+                continue;
             }
-        })
-        .collect()
+            for model in acp_models {
+                candidates.push(Candidate {
+                    primary: model.name.clone(),
+                    secondary: agent.name.clone(),
+                    label: format!("{} · {}", agent.name, model.name),
+                    target: AgentTarget::Acp {
+                        agent_id: agent.id.clone(),
+                        model: Some(model.id),
+                    },
+                    provider_name: provider_label(ProviderKind::Acp).to_owned(),
+                    profile_name: None,
+                    acp_agent_name: Some(agent.name.clone()),
+                    favorite: model.favorite,
+                    is_default: false,
+                });
+            }
+        }
+
+        for collaboration in &settings.collaborations {
+            let lead = collaboration.lead.profile();
+            if control_agents.agent(lead).is_none() {
+                continue;
+            }
+            candidates.push(Candidate {
+                primary: collaboration.name.clone(),
+                secondary: ts!("collaboration_members", count = collaboration.members.len()),
+                label: collaboration.name.clone(),
+                target: AgentTarget::Collaboration(collaboration.id.clone()),
+                provider_name: ts!("collaboration_kind"),
+                profile_name: None,
+                acp_agent_name: Some(collaboration.name.clone()),
+                favorite: collaboration.favorite,
+                is_default: false,
+            });
+        }
+
+        return ranked_rows(candidates, query);
+
+        fn ranked_rows(candidates: Vec<Candidate>, query: &str) -> Vec<MenuRow> {
+            rank_agents(&candidates, query, |c| AgentCandidate {
+                model_name: c.primary.clone(),
+                model_id: c.target.model().map(str::to_owned),
+                provider_key: provider_key(c.target.provider()),
+                provider_name: c.provider_name.clone(),
+                profile_name: c.profile_name.clone(),
+                acp_agent_name: c.acp_agent_name.clone(),
+                acp_agent_id: match &c.target {
+                    AgentTarget::Acp { agent_id, .. } => Some(agent_id.clone()),
+                    AgentTarget::Collaboration(id) => Some(id.clone()),
+                    _ => None,
+                },
+                favorite: c.favorite,
+                is_default: c.is_default,
+            })
+            .into_iter()
+            .map(|index| {
+                let candidate = &candidates[index];
+                let target = MentionRef::Agent {
+                    target: candidate.target.clone(),
+                    machine: None,
+                };
+                MenuRow {
+                    primary: candidate.primary.clone(),
+                    secondary: candidate.secondary.clone(),
+                    icon: MenuIcon::Mention(target.clone()),
+                    accept: MenuAccept::InsertMention {
+                        target,
+                        label: candidate.label.clone(),
+                    },
+                    group: Some("control.agent_reference.group"),
+                }
+            })
+            .collect()
+        }
+    }
+
+    fn project_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
+        if !self.reads_threads(cx) || query.is_empty() {
+            return Vec::new();
+        }
+        let store = self.workspace_store.read(cx);
+        let mut scored: Vec<_> = store
+            .projects()
+            .into_iter()
+            .filter_map(|project| Some((fuzzy_score(query, &project.name)?, project)))
+            .collect();
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored
+            .into_iter()
+            .take(PROJECT_MENU_ROW_CAP)
+            .map(|(_, project)| {
+                let target = MentionRef::Project {
+                    id: project.id.clone(),
+                    machine: None,
+                };
+                MenuRow {
+                    secondary: project.root.to_string_lossy().into_owned(),
+                    icon: MenuIcon::Mention(target.clone()),
+                    accept: MenuAccept::InsertMention {
+                        target,
+                        label: project.name.clone(),
+                    },
+                    primary: project.name,
+                    group: Some("composer.group_projects"),
+                }
+            })
+            .collect()
     }
 
     pub(in super::super) fn replace_trigger(
@@ -483,16 +540,8 @@ impl Composer {
             return;
         };
         match &row.accept {
-            MenuAccept::InsertPath(path) => {
-                let link = format!("{} ", serialize_composer_file_link(path));
-                self.replace_trigger(&link, window, cx);
-            }
-            MenuAccept::InsertThread(id) => {
-                let link = format!("{} ", serialize_composer_thread_link(id, &row.primary));
-                self.replace_trigger(&link, window, cx);
-            }
-            MenuAccept::InsertAgent { target, label } => {
-                let link = format!("{} ", serialize_composer_agent_link(target, label));
+            MenuAccept::InsertMention { target, label } => {
+                let link = format!("{} ", tcode_core::mention::link(label, target));
                 self.replace_trigger(&link, window, cx);
             }
             MenuAccept::InsertSkill(name) => self.replace_trigger(&format!("${name} "), window, cx),
@@ -604,9 +653,8 @@ impl Composer {
                 let composer = cx.entity();
                 move |key: u64, _: &mut Window, cx: &mut App| {
                     let row = seen.borrow().get(&key).cloned()?;
-                    Some(composer.update(cx, |this, cx| {
-                        render_menu_row(&row, usize::MAX, false, compact, &this.workspace_store, cx)
-                            .into_any_element()
+                    Some(composer.update(cx, |_, cx| {
+                        render_menu_row(&row, usize::MAX, false, compact, cx).into_any_element()
                     }))
                 }
             };
@@ -614,7 +662,7 @@ impl Composer {
             crate::scroll::VirtualList::measured(
                 "composer-trigger-rows",
                 count,
-                cx.processor(move |this, index: usize, _, cx| {
+                cx.processor(move |_, index: usize, _, cx| {
                     div().when(index + 1 < count, |row| row.pb_0p5()).child(
                         v_flex()
                             .gap_0p5()
@@ -633,7 +681,6 @@ impl Composer {
                                 index,
                                 index == highlight,
                                 compact,
-                                &this.workspace_store,
                                 cx,
                             )),
                     )
@@ -663,7 +710,7 @@ impl Composer {
 
 fn menu_row_key(row: &MenuRow) -> u64 {
     let target = match &row.accept {
-        MenuAccept::InsertAgent { target, .. } => Some(target.to_url()),
+        MenuAccept::InsertMention { target, .. } => Some(target.url()),
         _ => None,
     };
     crate::hash_key(&(&row.primary, &row.secondary, row.group, target))
@@ -674,22 +721,13 @@ fn render_menu_row(
     index: usize,
     is_active: bool,
     compact: bool,
-    workspace_store: &Entity<WorkspaceStore>,
     cx: &mut Context<Composer>,
 ) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
     let icon = match &row.icon {
-        MenuIcon::File => Icon::empty().path("icons/file.svg").text_color(muted),
-        MenuIcon::Folder => Icon::empty()
-            .path("icons/folder-closed.svg")
-            .text_color(muted),
         MenuIcon::Command => Icon::empty().path("icons/box.svg").text_color(muted),
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg").text_color(muted),
-        MenuIcon::Thread => Icon::new(IconName::MessageSquare).text_color(muted),
-        MenuIcon::Agent {
-            provider,
-            profile_id,
-        } => profile_glyph(workspace_store.read(cx), *provider, profile_id.as_deref()),
+        MenuIcon::Mention(target) => crate::mention_chip::icon(target, cx),
     };
     let accessible_label = ts!(
         "trigger_option",
@@ -733,6 +771,14 @@ pub(in super::super) struct TriggerMenu {
     loading: bool,
     highlight: usize,
     note: Option<String>,
+}
+
+fn path_mention(rel_path: &str, is_dir: bool) -> MentionRef {
+    let mut path = rel_path.to_owned();
+    if is_dir && !path.ends_with('/') {
+        path.push('/');
+    }
+    MentionRef::DecodedPath(path)
 }
 
 #[cfg(test)]

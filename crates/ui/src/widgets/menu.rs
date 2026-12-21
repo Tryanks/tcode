@@ -833,9 +833,7 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
     }
 }
 
-pub trait DropdownMenu:
-    gpui::StatefulInteractiveElement + gpui_base::Selectable + IntoElement + 'static
-{
+pub trait DropdownMenu: gpui::StatefulInteractiveElement + IntoElement + 'static {
     fn dropdown_menu(
         mut self,
         builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -852,10 +850,7 @@ pub trait DropdownMenu:
         }
     }
 }
-impl<T: gpui::StatefulInteractiveElement + gpui_base::Selectable + IntoElement + 'static>
-    DropdownMenu for T
-{
-}
+impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> DropdownMenu for T {}
 
 #[derive(IntoElement)]
 pub struct DropdownMenuPopover<T: gpui::StatefulInteractiveElement + IntoElement + 'static> {

@@ -11,8 +11,8 @@ use control_mcp::{
     SetModelGuideParams, StartThreadParams, StartThreadResponse, TerminalOp, TerminalParams,
     Workspace,
 };
-use tcode_core::agent_mention::AgentMentionRef;
 use tcode_core::control::{StartedBy, action};
+use tcode_core::mention::{AgentTarget, MentionRef};
 use tcode_core::project::ChildExpectation;
 use tcode_core::pull_request::{PullRequestKey, PullRequestSource};
 use tcode_core::settings::{provider_from_key, provider_key};
@@ -261,7 +261,7 @@ impl AppState {
     fn prepare_start_thread(
         &mut self,
         caller: &Caller,
-        params: StartThreadParams,
+        mut params: StartThreadParams,
         cx: &mut HostCx,
     ) -> Result<StartPlan, String> {
         if params.request_id.trim().is_empty() {
@@ -306,18 +306,59 @@ impl AppState {
             Some(workspace) => workspace == Workspace::Worktree,
             None => subagent && self.settings.subagents.child_worktrees,
         };
-        let provider = provider_from_key(&params.provider).ok_or_else(|| {
-            if let Some(mention) = AgentMentionRef::parse_url(params.provider.trim()) {
-                format!(
+        let collaboration = params
+            .collaboration
+            .take()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        if let Some(id) = &collaboration {
+            if subagent {
+                return Err(
+                    "refused: a collaboration is led by an ordinary thread, which then starts its \
+                     collaborators as subagents; pass subagent: false"
+                        .into(),
+                );
+            }
+            if let Some(name) = self
+                .current_meta(&caller.thread_id)
+                .and_then(|meta| meta.collaboration_id.as_deref())
+                .map(|under| self.collaboration_name(under))
+            {
+                return Err(format!(
+                    "refused: this thread already runs under the collaboration \"{name}\", which \
+                     starts as subagents only its collaborators"
+                ));
+            }
+            let Some(collaboration) = self.settings.collaboration(id) else {
+                return Err(format!(
+                    "unknown collaboration: {id}; get_settings lists them under collaborations"
+                ));
+            };
+            let lead = collaboration.lead.clone();
+            if params.provider.is_some() || params.model.is_some() || params.profile.is_some() {
+                return Err(format!(
+                    "refused: the collaboration \"{}\" leads with {}; omit provider, model and \
+                     profile with collaboration",
+                    collaboration.name,
+                    start_thread_hint(&AgentTarget::Model(lead))
+                ));
+            }
+            params.provider = Some(provider_key(lead.provider).to_owned());
+            params.profile = lead.profile_id;
+            params.model = Some(lead.model);
+        }
+        let provider_given = params.provider.unwrap_or_default();
+        let provider = provider_from_key(&provider_given).ok_or_else(|| {
+            match mentioned_agent(&provider_given) {
+                Some(target) => format!(
                     "unknown provider: {}; split the tcode-agent:// link into {}",
-                    params.provider.trim(),
-                    mention.start_thread_hint()
-                )
-            } else {
-                format!(
+                    provider_given.trim(),
+                    start_thread_hint(&target)
+                ),
+                None => format!(
                     "unknown provider: {}; start_thread starts any provider list_providers lists",
-                    params.provider.trim()
-                )
+                    provider_given.trim()
+                ),
             }
         })?;
         let acp_agent_id = params
@@ -390,10 +431,10 @@ impl AppState {
             .model
             .map(|model| model.trim().to_owned())
             .filter(|model| !model.is_empty());
-        if let Some(mention) = model.as_deref().and_then(AgentMentionRef::parse_url) {
+        if let Some(target) = model.as_deref().and_then(mentioned_agent) {
             return Err(format!(
                 "invalid model: pass split fields instead of a tcode-agent:// link ({})",
-                mention.start_thread_hint()
+                start_thread_hint(&target)
             ));
         }
         if provider == ProviderKind::Acp && model.is_some() {
@@ -418,6 +459,7 @@ impl AppState {
             )?;
         }
         let mut meta = SessionMeta::new(provider, cwd, model);
+        meta.collaboration_id = collaboration;
         meta.project_id = Some(project.id.clone());
         meta.profile_id = profile_id;
         meta.acp_agent_id = acp_agent_id;
@@ -569,11 +611,15 @@ impl AppState {
             return Err("this thread was archived before its subagent could start".into());
         }
         let response = start_thread_response(&meta, true);
+        let leads_collaboration = meta.collaboration_id.is_some();
         let id = if meta.has_lead() {
             self.install_subagent(meta, message, attachments, cx)
         } else {
             self.install_background_thread(meta, message, attachments, cx)
         };
+        if leads_collaboration {
+            self.refresh_collaboration_briefs();
+        }
         self.audit(caller, &id, action::START_THREAD, None, cx);
         to_json(&response)
     }
@@ -1627,3 +1673,34 @@ fn start_thread_response(meta: &SessionMeta, created: bool) -> StartThreadRespon
 #[cfg(test)]
 #[path = "operate_tests.rs"]
 mod tests;
+
+fn mentioned_agent(field: &str) -> Option<AgentTarget> {
+    match MentionRef::parse(field.trim())? {
+        MentionRef::Agent { target, .. } => Some(target),
+        _ => None,
+    }
+}
+
+fn start_thread_hint(target: &AgentTarget) -> String {
+    if let AgentTarget::Collaboration(id) = target {
+        return format!("collaboration: \"{id}\"");
+    }
+    let mut parts = vec![format!("provider: \"{}\"", provider_key(target.provider()))];
+    match target {
+        AgentTarget::Acp { agent_id, model } => {
+            parts.push(format!("acp_agent: \"{agent_id}\""));
+            if let Some(model) = model {
+                parts.push(format!("options: {{\"acp:model\": \"{model}\"}}"));
+            }
+        }
+        _ => {
+            if let Some(profile) = target.profile_id() {
+                parts.push(format!("profile: \"{profile}\""));
+            }
+            if let Some(model) = target.model() {
+                parts.push(format!("model: \"{model}\""));
+            }
+        }
+    }
+    parts.join(", ")
+}

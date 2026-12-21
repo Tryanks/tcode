@@ -38,6 +38,7 @@ mod machines;
 mod macos_backdrop;
 pub mod markdown;
 pub mod material;
+mod mention_chip;
 mod motion;
 mod move_project_dialog;
 mod move_thread_dialog;

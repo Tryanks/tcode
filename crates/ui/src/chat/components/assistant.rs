@@ -474,28 +474,33 @@ mod tests {
 
     #[gpui::test]
     fn plain_text_markdown_renders_composer_mentions_as_hyperlinks(cx: &mut TestAppContext) {
-        use crate::composer_trigger::{
-            serialize_composer_agent_link, serialize_composer_file_link,
-            serialize_composer_thread_link,
-        };
+        use tcode_core::mention::{AgentTarget, MentionRef, link};
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
 
-        let dir = serialize_composer_file_link(".agents");
-        let file = serialize_composer_file_link("crates/core/src/annotations.rs");
-        let special = serialize_composer_file_link("dir/*[a_b]*.md");
-        let thread = serialize_composer_thread_link(
-            "ee74292a-4887-4f96-9cf4-f871786e133d",
-            "Fix *panic* in [PR #1]",
+        let dir = link(".agents", &MentionRef::DecodedPath(".agents".into()));
+        let file = link(
+            "annotations.rs",
+            &MentionRef::DecodedPath("crates/core/src/annotations.rs".into()),
         );
-        let agent = serialize_composer_agent_link(
-            &tcode_core::agent_mention::AgentMentionRef {
-                provider: agent::ProviderKind::Codex,
-                profile_id: None,
-                acp_agent_id: None,
-                model: Some("gpt-5.4".into()),
-            },
+        let special = link(
+            "*[a_b]*.md",
+            &MentionRef::DecodedPath("dir/*[a_b]*.md".into()),
+        );
+        let thread = link(
+            "Fix *panic* in [PR #1]",
+            &MentionRef::thread("ee74292a-4887-4f96-9cf4-f871786e133d"),
+        );
+        let agent = link(
             "gpt-5.4:codex",
+            &MentionRef::Agent {
+                target: AgentTarget::Model(tcode_core::collaboration::ModelRef {
+                    provider: agent::ProviderKind::Codex,
+                    profile_id: None,
+                    model: "gpt-5.4".into(),
+                }),
+                machine: None,
+            },
         );
         let input = format!("{dir}\n{thread}\n{agent}\n看{file} and [prefix {special}\n!{file}");
 
@@ -503,12 +508,12 @@ mod tests {
         let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
         assert_eq!(
             rendered(&state, cx),
-            ".agents\n@Fix *panic* in [PR #1]\n@gpt-5.4:codex\n看annotations.rs and [prefix *[a_b]*.md\n!annotations.rs\n"
+            "@.agents\n@Fix *panic* in [PR #1]\n@gpt-5.4:codex\n看@annotations.rs and [prefix @*[a_b]*.md\n!@annotations.rs\n"
         );
         assert_eq!(
             rendered_links(&state, cx),
             vec![
-                (".agents".into(), ".agents".into()),
+                ("@.agents".into(), ".agents".into()),
                 (
                     "@Fix *panic* in [PR #1]".into(),
                     "tcode-thread://ee74292a-4887-4f96-9cf4-f871786e133d".into(),
@@ -518,12 +523,12 @@ mod tests {
                     "tcode-agent://codex/gpt-5.4".into(),
                 ),
                 (
-                    "annotations.rs".into(),
+                    "@annotations.rs".into(),
                     "crates/core/src/annotations.rs".into(),
                 ),
-                ("*[a_b]*.md".into(), "dir/*%5Ba_b%5D*.md".into()),
+                ("@*[a_b]*.md".into(), "dir/*%5Ba_b%5D*.md".into()),
                 (
-                    "annotations.rs".into(),
+                    "@annotations.rs".into(),
                     "crates/core/src/annotations.rs".into(),
                 ),
             ]

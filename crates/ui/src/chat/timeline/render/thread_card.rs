@@ -190,7 +190,9 @@ impl TimelineView {
                     .thread_id
                     .as_deref()
                     .and_then(|id| store.thread_meta(id));
-                let requested = start.provider.and_then(tcode_core::settings::provider_from_key);
+                let requested = start
+                    .provider
+                    .and_then(tcode_core::settings::provider_from_key);
                 let mark = match (meta, requested) {
                     (Some(meta), _) => Mark::Profile(meta.provider, meta.profile_id.clone()),
                     (None, Some(provider)) => Mark::Provider(provider),
@@ -279,7 +281,9 @@ impl TimelineView {
         let machine = crate::machines::machine(start.machine?, cx);
         let there = machine.store.as_ref().map(|store| store.read(cx));
         let meta = there.and_then(|store| store.thread_meta(start.thread_id.as_deref()?));
-        let requested = start.provider.and_then(tcode_core::settings::provider_from_key);
+        let requested = start
+            .provider
+            .and_then(tcode_core::settings::provider_from_key);
         let mark = match (meta, requested) {
             (Some(meta), _) => Mark::Profile(meta.provider, meta.profile_id.clone()),
             (None, Some(provider)) => Mark::Provider(provider),

@@ -210,7 +210,7 @@ impl Element for MarkdownView {
                                     ts!("link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 ),
-                            LinkTarget::Agent(_) => menu
+                            LinkTarget::Agent { .. } | LinkTarget::Project { .. } => menu
                                 .separator()
                                 .menu(
                                     ts!("link_copy_address"),
@@ -260,7 +260,8 @@ impl Element for MarkdownView {
                                     .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                                 LinkTarget::Thread(_)
                                 | LinkTarget::MachineThread(_)
-                                | LinkTarget::Agent(_) => menu,
+                                | LinkTarget::Agent { .. }
+                                | LinkTarget::Project { .. } => menu,
                             }
                         }
                     };

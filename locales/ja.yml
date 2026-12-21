@@ -1305,6 +1305,9 @@ composer:
   group_builtin: "組み込み"
   group_provider: "%{provider}"
   group_files: "ファイル"
+  group_projects: "プロジェクト"
+  collaboration_members: "協力者 %{count} 名"
+  collaboration_kind: "コラボレーション"
   group_skills: "スキル"
   trigger_results: "入力候補"
   trigger_option: "%{primary} %{secondary}"
@@ -3749,3 +3752,7 @@ machines:
     machine_name: "マシン名 %{name}"
   moved_in:
     from: "%{machine} から移動してきました"
+mention:
+  open: "開く"
+  new_thread: "新しいスレッド"
+  copy_link: "リンクをコピー"

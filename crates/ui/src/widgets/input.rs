@@ -84,6 +84,33 @@ macro_rules! dispatch_state {
     };
 }
 
+type TokenRender =
+    std::rc::Rc<dyn Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> AnyElement>;
+#[derive(Clone, Default)]
+struct TokenPresentation {
+    render: Option<TokenRender>,
+}
+
+trait EditorElement {
+    fn editor_element(&self, presentation: TokenPresentation) -> AnyElement;
+}
+
+impl EditorElement for Entity<InputState> {
+    fn editor_element(&self, _: TokenPresentation) -> AnyElement {
+        self.clone().into_any_element()
+    }
+}
+
+impl EditorElement for Entity<TextareaState> {
+    fn editor_element(&self, presentation: TokenPresentation) -> AnyElement {
+        let mut area = gpui_base::input::Textarea::new(self);
+        if let Some(render) = presentation.render {
+            area = area.token(move |token, window, cx| render(token, window, cx));
+        }
+        area.into_any_element()
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Input {
     state: State,
@@ -93,6 +120,7 @@ pub struct Input {
     disabled: bool,
     aria_label: Option<SharedString>,
     placeholder: Option<SharedString>,
+    tokens: TokenPresentation,
 }
 
 impl Input {
@@ -111,6 +139,7 @@ impl Input {
             disabled: false,
             aria_label: None,
             placeholder: None,
+            tokens: TokenPresentation::default(),
         }
     }
     crate::builders!(val => pub appearance(bool), pub disabled(bool));
@@ -313,10 +342,15 @@ impl RenderOnce for Input {
                     .flex_col()
                     .size_full()
                     .min_w_0()
-                    .child(div().relative().grow_min().child(base.clone()))
+                    .child(
+                        div()
+                            .relative()
+                            .grow_min()
+                            .child(base.editor_element(self.tokens.clone())),
+                    )
                     .into_any_element()
             } else {
-                base.clone().into_any_element()
+                base.editor_element(self.tokens.clone())
             };
             let input_entity = base.clone();
             let focus = base.read(cx).focus_handle(cx);
@@ -465,6 +499,16 @@ impl Textarea {
         pub aria_label(label: impl Into<SharedString>), pub placeholder(placeholder: impl Into<SharedString>));
     pub fn h(mut self, value: impl Into<DefiniteLength>) -> Self {
         self.input.height = Some(value.into());
+        self
+    }
+
+    pub fn token<R: IntoElement>(
+        mut self,
+        render: impl Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> R + 'static,
+    ) -> Self {
+        self.input.tokens.render = Some(std::rc::Rc::new(move |token, window, cx| {
+            render(token, window, cx).into_any_element()
+        }));
         self
     }
 }

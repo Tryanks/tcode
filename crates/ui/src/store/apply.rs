@@ -693,7 +693,7 @@ pub(super) fn title_draft(meta: &mut SessionMeta) {
     const SHOWN: usize = 120;
     if let Some(text) = &meta.draft_text {
         meta.title = match text.lines().map(str::trim).find(|line| !line.is_empty()) {
-            Some(line) => tcode_core::agent_mention::strip_mention_links(line)
+            Some(line) => tcode_core::mention::strip_mentions(line)
                 .chars()
                 .take(SHOWN)
                 .collect(),

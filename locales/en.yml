@@ -1305,6 +1305,9 @@ composer:
   group_builtin: "Built-in"
   group_provider: "%{provider}"
   group_files: "Files"
+  group_projects: "Projects"
+  collaboration_members: "%{count} collaborators"
+  collaboration_kind: "Collaboration"
   group_skills: "Skills"
   trigger_results: "Composer suggestions"
   trigger_option: "%{primary} %{secondary}"
@@ -3749,3 +3752,7 @@ machines:
     machine_name: "Machine name %{name}"
   moved_in:
     from: "Moved in from %{machine}"
+mention:
+  open: "Open"
+  new_thread: "New thread"
+  copy_link: "Copy link"

@@ -1037,42 +1037,25 @@ impl Settings {
     }
 
     pub fn profile_display_name(&self, id: &str) -> String {
-        self.profile_display_name_as(id, None)
-    }
-
-    pub fn profile_display_name_as(&self, id: &str, signed_in_as: Option<&str>) -> String {
         let Some(profile) = self.resolved_profile(id) else {
             return id.to_string();
         };
         let product = provider_label(profile.kind);
-        match self.profile_qualifier_as(id, signed_in_as) {
+        match self.profile_qualifier(id) {
             Some(name) => format!("{product} ({name})"),
             None => product.to_string(),
         }
     }
 
-    pub fn profile_qualifier_as(&self, id: &str, signed_in_as: Option<&str>) -> Option<String> {
+    pub fn profile_qualifier(&self, id: &str) -> Option<String> {
         let profile = self.resolved_profile(id)?;
-        let builtin = Self::is_builtin_profile_id(id);
-        let account = signed_in_as
-            .filter(|_| {
-                builtin
-                    && self
-                        .profiles
-                        .values()
-                        .any(|other| other.kind == profile.kind)
-            })
-            .and_then(|email| email.split('@').next())
-            .map(str::trim)
-            .filter(|local| !local.is_empty());
         profile
             .settings
             .display_name
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .or(account)
-            .or_else(|| (!builtin).then_some(id))
+            .or_else(|| (!Self::is_builtin_profile_id(id)).then_some(id))
             .map(str::to_owned)
     }
 
@@ -1758,13 +1741,9 @@ mod harness_settings_tests {
     }
 
     #[test]
-    fn the_default_account_is_named_for_its_email_beside_another() {
+    fn only_the_account_that_needs_telling_apart_is_named() {
         let mut settings = Settings::default();
-        let email = Some("user@example.com");
-        assert_eq!(
-            settings.profile_display_name_as("claude", email),
-            "Claude Code"
-        );
+        assert_eq!(settings.profile_display_name("claude"), "Claude Code");
         settings.profiles.insert(
             "kimi".into(),
             ProviderProfile {
@@ -1772,19 +1751,24 @@ mod harness_settings_tests {
                 settings: ProviderSettings::default(),
             },
         );
-        assert_eq!(
-            settings.profile_display_name_as("claude", email),
-            "Claude Code (user)"
-        );
-        assert_eq!(
-            settings.profile_display_name_as("claude", None),
-            "Claude Code"
-        );
-        assert_eq!(settings.profile_display_name_as("codex", email), "Codex");
+        assert_eq!(settings.profile_display_name("claude"), "Claude Code");
+        assert_eq!(settings.profile_display_name("kimi"), "Claude Code (kimi)");
+        assert_eq!(settings.profile_display_name("codex"), "Codex");
+
+        settings
+            .profiles
+            .get_mut("kimi")
+            .unwrap()
+            .settings
+            .display_name = Some("Work".into());
+        assert_eq!(settings.profile_display_name("kimi"), "Claude Code (Work)");
+        assert_eq!(settings.profile_display_name("claude"), "Claude Code");
+
         settings.provider_mut(ProviderKind::ClaudeCode).display_name = Some("Mine".into());
         assert_eq!(
-            settings.profile_display_name_as("claude", email),
+            settings.profile_display_name("claude"),
             "Claude Code (Mine)"
         );
+        assert_eq!(settings.profile_display_name("kimi"), "Claude Code (Work)");
     }
 }

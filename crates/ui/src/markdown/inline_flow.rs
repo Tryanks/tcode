@@ -75,6 +75,10 @@ pub(super) enum InlineFlowItem {
         url: SharedString,
         label: SharedString,
     },
+    Mention {
+        url: SharedString,
+        label: SharedString,
+    },
 }
 
 #[derive(Default)]
@@ -107,7 +111,7 @@ enum PositionedFragment {
 enum MeasureItem {
     Text { run: TextRun, breaks: Vec<usize> },
     Image,
-    ImageLink,
+    Inline,
 }
 
 struct LineFragmentLayout {
@@ -247,6 +251,10 @@ impl Element for InlineFlow {
                     .into_any_element();
                     Some(badge.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
+                InlineFlowItem::Mention { url, label } => {
+                    let mut chip = mention_chip(ix, &self.view, url, label, window, cx);
+                    Some(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
+                }
                 InlineFlowItem::Math {
                     math,
                     state,
@@ -279,7 +287,7 @@ impl Element for InlineFlow {
                     .enumerate()
                     .map(|(ix, measured)| {
                         let mut measured = *measured;
-                        if matches!(measure_items[ix], MeasureItem::ImageLink)
+                        if matches!(measure_items[ix], MeasureItem::Inline)
                             && let (Some(size), Some(width)) = (&mut measured, wrap_width)
                         {
                             size.width = size.width.min(width);
@@ -432,6 +440,9 @@ impl Element for InlineFlow {
                         .w(fragment_size.width)
                         .h(fragment_size.height)
                         .into_any_element(),
+                        InlineFlowItem::Mention { url, label } => {
+                            mention_chip(item_ix, &self.view, url, label, window, cx)
+                        }
                         InlineFlowItem::Math {
                             math,
                             state,
@@ -495,7 +506,7 @@ impl From<&InlineFlowItem> for MeasureItem {
                 },
             },
             InlineFlowItem::Math { .. } | InlineFlowItem::Image { .. } => Self::Image,
-            InlineFlowItem::ImageLink { .. } => Self::ImageLink,
+            InlineFlowItem::ImageLink { .. } | InlineFlowItem::Mention { .. } => Self::Inline,
         }
     }
 }
@@ -504,7 +515,7 @@ impl MeasureItem {
     fn len(&self) -> usize {
         match self {
             Self::Text { run, .. } => run.text.len(),
-            Self::Image | Self::ImageLink => ELEMENT_LEN,
+            Self::Image | Self::Inline => ELEMENT_LEN,
         }
     }
 }
@@ -620,7 +631,7 @@ fn layout_flow(
                         });
                     }
                 }
-                MeasureItem::Image | MeasureItem::ImageLink => {
+                MeasureItem::Image | MeasureItem::Inline => {
                     if line_range.start <= item_start && item_end <= line_range.end {
                         let image_size =
                             element_sizes[item_ix].unwrap_or(size(line_height, line_height));
@@ -731,7 +742,7 @@ fn line_ranges(
                         let end = text.ceil_char_boundary((to - item_start).min(text.len()));
                         WrapLineFragment::text(&text[start..end])
                     }
-                    MeasureItem::Image | MeasureItem::ImageLink => WrapLineFragment::element(
+                    MeasureItem::Image | MeasureItem::Inline => WrapLineFragment::element(
                         element_sizes[ix].unwrap_or_default().width,
                         ELEMENT_LEN,
                     ),
@@ -802,4 +813,38 @@ fn slice_ranges<T, U>(
                 .then(|| map((clipped_start - start)..(clipped_end - start), value))
         })
         .collect()
+}
+
+fn mention_chip(
+    ix: usize,
+    view: &Entity<MarkdownState>,
+    url: &SharedString,
+    label: &SharedString,
+    _window: &Window,
+    cx: &App,
+) -> AnyElement {
+    use tcode_core::mention::MentionRef;
+    let target = MentionRef::parse(url).unwrap_or_else(|| MentionRef::DecodedPath(url.to_string()));
+    let base_dir = view.read(cx).base_dir().map(std::path::Path::to_path_buf);
+    let chip =
+        crate::mention_chip::chip(("markdown-mention", ix), label.clone(), &target, false, cx)
+            .cursor_pointer();
+    let menu = crate::mention_chip::menu(target.clone(), label.clone(), base_dir);
+    match target {
+        MentionRef::Agent { .. } | MentionRef::Project { .. } => {
+            crate::widgets::menu::DropdownMenu::dropdown_menu(chip, menu).into_any_element()
+        }
+        MentionRef::Thread { .. } | MentionRef::DecodedPath(_) => {
+            let view = view.clone();
+            let url = url.clone();
+            crate::widgets::menu::ContextMenuExt::context_menu(
+                chip.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    MarkdownState::open_link(&view, &url, window, cx);
+                }),
+                menu,
+            )
+            .into_any_element()
+        }
+    }
 }

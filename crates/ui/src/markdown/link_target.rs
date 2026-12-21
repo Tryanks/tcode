@@ -1,12 +1,21 @@
 use std::path::{Path, PathBuf};
 
+use tcode_core::mention::{AgentTarget, MentionRef};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LinkTarget {
     Web(String),
     Local(PathBuf),
     Thread(OpenThreadAnchor),
     MachineThread(OpenMachineThreadAnchor),
-    Agent(tcode_core::agent_mention::AgentMentionRef),
+    Agent {
+        target: AgentTarget,
+        machine: Option<String>,
+    },
+    Project {
+        id: String,
+        machine: Option<String>,
+    },
 }
 
 crate::actions!(tcode_markdown @debug =>
@@ -14,15 +23,39 @@ crate::actions!(tcode_markdown @debug =>
     pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
 );
 
-pub(crate) const THREAD_SCHEME: &str = "tcode-thread://";
-pub(crate) const AGENT_SCHEME: &str = tcode_core::agent_mention::AGENT_SCHEME;
+pub(super) fn mention_for_node(node: &super::nodes::InlineNode) -> Option<(String, String)> {
+    let whole = 0..node.text.len();
+    let link = node
+        .marks
+        .iter()
+        .find_map(|(range, mark)| (*range == whole).then_some(mark.link.as_ref()).flatten())?;
+    let label = node
+        .text
+        .strip_prefix('@')
+        .filter(|label| !label.is_empty())?;
+    MentionRef::parse(&link.url)?;
+    Some((link.url.to_string(), label.to_owned()))
+}
 
 impl OpenThreadAnchor {
     pub fn url(&self) -> String {
-        match self.position {
-            Some(position) => format!("{THREAD_SCHEME}{}#{position}", self.thread_id),
-            None => format!("{THREAD_SCHEME}{}", self.thread_id),
+        MentionRef::Thread {
+            id: self.thread_id.clone(),
+            machine: None,
+            position: self.position,
         }
+        .url()
+    }
+}
+
+impl OpenMachineThreadAnchor {
+    pub fn url(&self) -> String {
+        MentionRef::Thread {
+            id: self.thread_id.clone(),
+            machine: Some(self.machine.clone()),
+            position: self.position,
+        }
+        .url()
     }
 }
 
@@ -39,7 +72,16 @@ impl LinkTarget {
                 Some(position) => format!("{}@{}#{position}", anchor.thread_id, anchor.machine),
                 None => format!("{}@{}", anchor.thread_id, anchor.machine),
             },
-            Self::Agent(agent) => agent.display_summary(),
+            Self::Agent { target, machine } => MentionRef::Agent {
+                target: target.clone(),
+                machine: machine.clone(),
+            }
+            .url(),
+            Self::Project { id, machine } => MentionRef::Project {
+                id: id.clone(),
+                machine: machine.clone(),
+            }
+            .url(),
         }
     }
 
@@ -54,40 +96,52 @@ impl LinkTarget {
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
             Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Agent(_) => {}
+            Self::Agent { .. } | Self::Project { .. } => {}
         }
     }
 }
 
 pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) -> LinkTarget {
-    if let Some(anchor) = url.strip_prefix(THREAD_SCHEME) {
-        let (thread_id, position) = match anchor.split_once('#') {
-            Some((id, position)) => (id, position.parse().ok()),
-            None => (anchor, None),
-        };
-        if let Some((thread_id, machine)) = thread_id.split_once('@') {
-            return LinkTarget::MachineThread(OpenMachineThreadAnchor {
-                machine: machine.to_owned(),
-                thread_id: thread_id.to_owned(),
-                position,
-            });
-        }
-        return LinkTarget::Thread(OpenThreadAnchor {
-            thread_id: thread_id.to_owned(),
-            position,
-        });
-    }
-    if let Some(agent) = tcode_core::agent_mention::AgentMentionRef::parse_url(url) {
-        return LinkTarget::Agent(agent);
-    }
     if let Some(path) = file_url_path(url, elsewhere) {
         return LinkTarget::Local(path);
     }
+    let decoded_path = match MentionRef::parse(url) {
+        Some(MentionRef::Thread {
+            id,
+            machine: Some(machine),
+            position,
+        }) => {
+            return LinkTarget::MachineThread(OpenMachineThreadAnchor {
+                machine,
+                thread_id: id,
+                position,
+            });
+        }
+        Some(MentionRef::Thread {
+            id,
+            machine: None,
+            position,
+        }) => {
+            return LinkTarget::Thread(OpenThreadAnchor {
+                thread_id: id,
+                position,
+            });
+        }
+        Some(MentionRef::Agent { target, machine }) => {
+            return LinkTarget::Agent { target, machine };
+        }
+        Some(MentionRef::Project { id, machine }) => return LinkTarget::Project { id, machine },
+        Some(MentionRef::DecodedPath(path)) => Some(path),
+        None => None,
+    };
     if url.contains("://") || url.starts_with("mailto:") {
         return LinkTarget::Web(url.to_string());
     }
 
     let mut candidates = vec![url.to_string()];
+    if let Some(decoded) = decoded_path.filter(|decoded| decoded != url) {
+        candidates.push(decoded);
+    }
     let mut index = 0;
     while index < candidates.len() {
         let candidate = &candidates[index];
@@ -100,17 +154,6 @@ pub(super) fn resolve_link(url: &str, base_dir: Option<&Path>, elsewhere: bool) 
             }
         }
         index += 1;
-    }
-    let raw_count = candidates.len();
-    for index in 0..raw_count {
-        if let Ok(decoded) = percent_encoding::percent_decode_str(&candidates[index]).decode_utf8()
-            && decoded.as_ref() != candidates[index]
-        {
-            let decoded = decoded.into_owned();
-            if !candidates.contains(&decoded) {
-                candidates.push(decoded);
-            }
-        }
     }
 
     if elsewhere {
@@ -311,12 +354,21 @@ mod tests {
         }
         assert_eq!(
             resolve_link("tcode-agent://codex/gpt-5.4", None, false),
-            LinkTarget::Agent(tcode_core::agent_mention::AgentMentionRef {
-                provider: agent::ProviderKind::Codex,
-                profile_id: None,
-                acp_agent_id: None,
-                model: Some("gpt-5.4".into()),
-            })
+            LinkTarget::Agent {
+                target: AgentTarget::Model(tcode_core::collaboration::ModelRef {
+                    provider: agent::ProviderKind::Codex,
+                    profile_id: None,
+                    model: "gpt-5.4".into(),
+                }),
+                machine: None,
+            }
+        );
+        assert_eq!(
+            resolve_link("tcode-project://p1@mac", None, false),
+            LinkTarget::Project {
+                id: "p1".into(),
+                machine: Some("mac".into()),
+            }
         );
         let _ = std::fs::remove_dir_all(root);
     }

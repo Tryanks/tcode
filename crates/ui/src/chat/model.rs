@@ -891,7 +891,8 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut index = 0;
     let mut at_line_start = true;
     let mut line_is_empty = true;
-    let mut prev_char: Option<char> = None;
+    let mentions = tcode_core::mention::mentions(text);
+    let mut next_mention = 0;
 
     while let Some(ch) = text[index..].chars().next() {
         if ch == '\n' {
@@ -908,7 +909,6 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
             }
             at_line_start = true;
             line_is_empty = true;
-            prev_char = Some('\n');
             continue;
         }
 
@@ -918,30 +918,34 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
                 ' ' => {
                     markdown.push_str("&#32;");
                     index += 1;
-                    prev_char = Some(' ');
                     continue;
                 }
                 '\t' => {
                     markdown.push_str("&#9;");
                     index += 1;
-                    prev_char = Some('\t');
                     continue;
                 }
                 _ => at_line_start = false,
             }
         }
 
-        if ch == '['
-            && !prev_char.is_some_and(|prev| prev.is_ascii_alphanumeric() || prev == '_')
-            && let Some(link) = crate::composer_trigger::parse_mention_link(&text[index..])
+        while mentions
+            .get(next_mention)
+            .is_some_and(|mention| mention.range.start < index)
         {
-            markdown.push('[');
-            push_escaped_inline(&mut markdown, &link.label);
+            next_mention += 1;
+        }
+        if let Some(mention) = mentions
+            .get(next_mention)
+            .filter(|mention| mention.range.start == index)
+        {
+            markdown.push_str("[@");
+            push_escaped_inline(&mut markdown, &mention.label);
             markdown.push_str("](");
-            markdown.push_str(link.destination);
+            markdown.push_str(&mention.target.url());
             markdown.push(')');
-            index += link.len;
-            prev_char = Some(')');
+            index = mention.range.end;
+            next_mention += 1;
             continue;
         }
 
@@ -952,7 +956,6 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
             markdown.push(ch);
         }
         index += ch.len_utf8();
-        prev_char = Some(ch);
     }
 
     markdown

@@ -264,26 +264,15 @@ impl WorkspaceStore {
         if let Some(choice) = self.scoped_choice(profile_id) {
             return choice.name.clone();
         }
-        let email = self
-            .provider_profile_snapshot(profile_id)
-            .as_ref()
-            .and_then(crate::provider_status::signed_in_account)
-            .and_then(|auth| auth.email.clone());
-        self.settings_replica
-            .profile_display_name_as(profile_id, email.as_deref())
+        self.settings_replica.profile_display_name(profile_id)
     }
 
     pub fn provider_profile_short_name(&self, profile_id: &str) -> String {
         if self.scoped_choice(profile_id).is_some() {
             return self.provider_profile_display_name(profile_id);
         }
-        let email = self
-            .provider_profile_snapshot(profile_id)
-            .as_ref()
-            .and_then(crate::provider_status::signed_in_account)
-            .and_then(|auth| auth.email.clone());
         self.settings_replica
-            .profile_qualifier_as(profile_id, email.as_deref())
+            .profile_qualifier(profile_id)
             .unwrap_or_else(|| self.provider_profile_display_name(profile_id))
     }
 

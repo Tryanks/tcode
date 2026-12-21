@@ -271,7 +271,7 @@ impl Composer {
             let text = message.text.clone();
             let label: SharedString = crate::chat::model::one_line(
                 &tcode_core::notice::host_notice(&message.text).map_or_else(
-                    || message.text.clone(),
+                    || tcode_core::mention::strip_mentions(&message.text),
                     |notice| crate::chat::components::disclosure::notice_label(&notice),
                 ),
             )
