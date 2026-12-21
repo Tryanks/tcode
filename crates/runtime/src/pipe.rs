@@ -1615,13 +1615,11 @@ pub(crate) mod tests {
         );
         assert_eq!(
             Timeline::fold_events(records),
-            Timeline::fold_events(logged.into_iter().map(|(ts, event)| StoredEvent {
-                origin: None,
-                author: None,
-                ts,
-                event,
-                elided: None,
-            }))
+            Timeline::fold_events(
+                logged
+                    .into_iter()
+                    .map(|(ts, event)| StoredEvent { ts, ..event.into() })
+            )
         );
         host.shutdown_blocking().unwrap();
         println!(

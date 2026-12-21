@@ -279,6 +279,23 @@ impl TimelineView {
         cx.notify();
     }
 
+    pub(in crate::chat) fn note_overflow(
+        &mut self,
+        turn: usize,
+        key: &str,
+        over: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = if over {
+            self.overflowing.insert(key.to_owned())
+        } else {
+            self.overflowing.remove(key)
+        };
+        if changed {
+            self.remeasure_expanded(turn, cx);
+        }
+    }
+
     fn remeasure_expanded(&mut self, turn: usize, cx: &mut Context<Self>) {
         self.timeline_stale = true;
         self.remeasure_turn(turn);

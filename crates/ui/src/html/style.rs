@@ -658,7 +658,7 @@ pub(crate) struct Palette {
     muted: Hsla,
     border: Hsla,
     link: Hsla,
-    warning: Hsla,
+    warning_subtle: Hsla,
     font_sans: SharedString,
     font_mono: SharedString,
     radius: Pixels,
@@ -676,7 +676,7 @@ impl Palette {
             muted: theme.muted,
             border: theme.border,
             link: theme.link,
-            warning: theme.warning,
+            warning_subtle: theme.warning_subtle,
             font_sans: theme.font_family.clone(),
             font_mono: theme.mono_font_family.clone(),
             radius: theme.tokens.radius.md,
@@ -931,7 +931,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.overflow_x = Some(Overflow::Scroll);
             style.margin[BOTTOM] = Some(px(8.0).into());
         }
-        "mark" => set_bg(style, theme.warning.opacity(0.25)),
+        "mark" => set_bg(style, theme.warning_subtle),
         "blockquote" => {
             style.border_w[LEFT] = Some(px(3.0).into());
             style.border_color = Some(theme.border);

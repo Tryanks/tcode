@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::material::event_card::{self, CardTone};
+use crate::material::event_card;
 use gpui_base::StyledExt as _;
 
 crate::tr_scope!("approval.");
@@ -246,7 +246,7 @@ impl Composer {
                 }),
         );
 
-        kids!(event_card::raised_event_card(CardTone::Waiting, cx)
+        kids!(event_card::raised_event_card(cx)
             .dbg("approval-card")
             .child(
                 kids!(crate::material::accessible_clickable(

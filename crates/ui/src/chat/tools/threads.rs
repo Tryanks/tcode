@@ -62,12 +62,10 @@ struct Threads {
 
 pub(in crate::chat) struct Start<'a> {
     pub(in crate::chat) provider: Option<&'a str>,
-    pub(in crate::chat) model: Option<&'a str>,
     pub(in crate::chat) title: Option<String>,
     pub(in crate::chat) message: Option<&'a str>,
     pub(in crate::chat) subagent: bool,
     pub(in crate::chat) thread_id: Option<String>,
-    pub(in crate::chat) branch: Option<String>,
     pub(in crate::chat) running: bool,
     pub(in crate::chat) output: Option<&'a str>,
     pub(in crate::chat) machine: Option<&'a str>,
@@ -97,16 +95,227 @@ pub(in crate::chat) fn start(entry: &TimelineEntry) -> Option<Start<'_>> {
     };
     Some(Start {
         provider: string(input, "provider"),
-        model: string(input, "model"),
         title: answered("title").or_else(|| string(input, "title").map(one_line)),
         message: string(input, "message"),
         subagent,
         thread_id: answered("thread_id"),
-        branch: answered("worktree_branch"),
         running: call.status == ItemStatus::InProgress,
         output: call.output,
         machine: string(input, "machine"),
         link: answered("link"),
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::chat) enum OutboundKind {
+    Send,
+    Watch,
+    Interrupt,
+    Cancel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::chat) enum SentHow {
+    Steering,
+    Starting,
+    Joining,
+    Queued,
+    QueuedUnsupported,
+    Scheduled,
+    LegacySteered,
+    LegacyQueued,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(in crate::chat) enum Outcome {
+    Applied(Option<String>),
+    NotApplied(String),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(in crate::chat) struct Target {
+    pub(in crate::chat) thread_id: String,
+    pub(in crate::chat) outcome: Option<Outcome>,
+    pub(in crate::chat) how: Option<SentHow>,
+    pub(in crate::chat) title: Option<String>,
+    pub(in crate::chat) message_id: Option<String>,
+    pub(in crate::chat) due: Option<u64>,
+}
+
+pub(in crate::chat) struct Outbound<'a> {
+    pub(in crate::chat) kind: OutboundKind,
+    pub(in crate::chat) targets: Vec<Target>,
+    pub(in crate::chat) text: Option<&'a str>,
+    pub(in crate::chat) attachments: Vec<String>,
+    pub(in crate::chat) events: Vec<tcode_core::control::WatchEvent>,
+    pub(in crate::chat) machine: Option<&'a str>,
+    pub(in crate::chat) failure: Option<String>,
+    pub(in crate::chat) input: &'a Value,
+    pub(in crate::chat) output: Option<&'a str>,
+}
+
+fn sent_how(result: &Value, legacy_due: Option<u64>) -> Option<SentHow> {
+    let delivery = string(result, "delivery").map(|delivery| match delivery {
+        "steering" => Some(SentHow::Steering),
+        "starting" => Some(SentHow::Starting),
+        "joining" => Some(SentHow::Joining),
+        "queued" => Some(SentHow::Queued),
+        "queued_unsupported" => Some(SentHow::QueuedUnsupported),
+        "scheduled" => Some(SentHow::Scheduled),
+        _ => None,
+    });
+    match delivery {
+        Some(how) => how,
+        None => match string(result, "reason")? {
+            "steered" => Some(SentHow::LegacySteered),
+            "queued" => Some(SentHow::LegacyQueued),
+            "started" => Some(SentHow::Starting),
+            "scheduled" => legacy_due.map(|_| SentHow::Scheduled),
+            _ => None,
+        },
+    }
+}
+
+fn outcome(result: &Value) -> Option<Outcome> {
+    let reason = string(result, "reason").map(str::to_owned);
+    Some(match string(result, "outcome")? {
+        "applied" | "would_apply" => Outcome::Applied(reason),
+        _ => Outcome::NotApplied(reason.unwrap_or_default()),
+    })
+}
+
+fn control_op(input: &Value) -> Option<OutboundKind> {
+    let changes = input.get("changes")?.as_array()?;
+    let mut kinds = changes.iter().map(|change| match variant(change, "op") {
+        Some("interrupt") => Some(OutboundKind::Interrupt),
+        Some("cancel") => Some(OutboundKind::Cancel),
+        _ => None,
+    });
+    let first = kinds.next()??;
+    kinds.all(|kind| kind == Some(first)).then_some(first)
+}
+
+pub(in crate::chat) fn outbound(entry: &TimelineEntry) -> Option<Outbound<'_>> {
+    let call = Call::of(entry)?;
+    let kind = match call.served_name(CONTROL)? {
+        "send_message" => OutboundKind::Send,
+        "notify_when" => OutboundKind::Watch,
+        "control_thread" => control_op(call.input)?,
+        _ => return None,
+    };
+    let input = call.input;
+    if !input.is_object() {
+        return None;
+    }
+    let answer = call
+        .output
+        .and_then(|output| serde_json::from_str::<Value>(output.trim()).ok())
+        .filter(Value::is_object);
+    let failure = match (&answer, call.status) {
+        (None, ItemStatus::Failed) => Some(
+            call.output
+                .map(one_line)
+                .filter(|output| !output.is_empty())
+                .unwrap_or_else(|| tr_s!("tools.error")),
+        ),
+        _ => None,
+    };
+    let legacy_due = match input.get("mode") {
+        Some(Value::Object(mode)) => mode
+            .get("schedule")
+            .and_then(|schedule| schedule.get("at"))
+            .and_then(Value::as_u64),
+        _ => None,
+    };
+    let results: Vec<&Value> = answer
+        .as_ref()
+        .and_then(|answer| answer.get("results"))
+        .and_then(Value::as_array)
+        .map(|results| results.iter().collect())
+        .unwrap_or_default();
+    let skipped: Vec<&Value> = answer
+        .as_ref()
+        .and_then(|answer| answer.get("skipped"))
+        .and_then(Value::as_array)
+        .map(|skipped| skipped.iter().collect())
+        .unwrap_or_default();
+    let ids: Vec<&str> = match kind {
+        OutboundKind::Send | OutboundKind::Watch => strings(input, "thread_ids"),
+        OutboundKind::Interrupt | OutboundKind::Cancel => input
+            .get("changes")
+            .and_then(Value::as_array)
+            .map(|changes| {
+                changes
+                    .iter()
+                    .filter_map(|change| string(change, "thread_id"))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let watched = answer
+        .as_ref()
+        .map(|answer| strings(answer, "thread_ids"))
+        .unwrap_or_default();
+    let targets = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let result = results
+                .iter()
+                .find(|result| string(result, "target") == Some(*id))
+                .or_else(|| results.get(index))
+                .copied()
+                .or_else(|| {
+                    skipped
+                        .iter()
+                        .find(|result| string(result, "target") == Some(*id))
+                        .copied()
+                });
+            let outcome = match (kind, result) {
+                (_, Some(result)) => outcome(result),
+                (OutboundKind::Watch, None) if watched.contains(id) => Some(Outcome::Applied(None)),
+                _ => None,
+            };
+            Target {
+                thread_id: (*id).to_owned(),
+                outcome,
+                how: result.and_then(|result| sent_how(result, legacy_due)),
+                title: result
+                    .and_then(|result| string(result, "title"))
+                    .map(one_line),
+                message_id: result
+                    .and_then(|result| string(result, "message_id"))
+                    .map(str::to_owned),
+                due: result
+                    .and_then(|result| result.get("due"))
+                    .and_then(Value::as_u64)
+                    .or(legacy_due),
+            }
+        })
+        .collect();
+    let events = input
+        .get("events")
+        .and_then(Value::as_array)
+        .map(|events| {
+            events
+                .iter()
+                .filter_map(|event| serde_json::from_value(event.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Outbound {
+        kind,
+        targets,
+        text: carried(input),
+        attachments: strings(input, "attachments")
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        events,
+        machine: string(input, "machine"),
+        failure,
+        input,
+        output: call.output,
     })
 }
 
@@ -187,6 +396,7 @@ fn titles(value: &Value, found: &mut HashMap<String, String>) {
             let id = map
                 .get("thread_id")
                 .or_else(|| map.get("id"))
+                .or_else(|| map.get("target"))
                 .and_then(Value::as_str);
             let title = map.get("title").and_then(Value::as_str);
             if let (Some(id), Some(title)) = (id, title)

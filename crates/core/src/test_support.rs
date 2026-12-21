@@ -69,6 +69,8 @@ pub fn stored(ts: u64, event: AgentEvent) -> StoredEvent {
     StoredEvent {
         origin: None,
         author: None,
+        sender: None,
+        delivery: None,
         ts: Some(ts),
         event,
         elided: None,

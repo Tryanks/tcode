@@ -34,9 +34,9 @@ impl PluginsSettingsPanel {
                 continue;
             }
             let tone = if failed {
-                cx.theme().danger
+                material::StatusTone::Danger
             } else {
-                cx.theme().warning
+                material::StatusTone::Warning
             };
             let id = format!("plugins-failure-{}", account.id);
             notices.push(
@@ -335,7 +335,7 @@ impl PluginsSettingsPanel {
             ..entry.errors.iter().map(|error| {
                 div()
                     .text_secondary(self.touch, cx)
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .child(verbatim(error.clone(), cx))
             })
         )
@@ -597,7 +597,7 @@ impl PluginsSettingsPanel {
             (None, Some(_)) if differ => Some(
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().warning)
+                    .text_color(cx.theme().warning_foreground)
                     .child(fade_text(tr!("providers.plugins.versions_differ")))
                     .into_any_element(),
             ),

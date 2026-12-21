@@ -347,6 +347,8 @@ fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
             | EntryContent::RewindFailed { .. }
             | EntryContent::Unreadable { .. }
             | EntryContent::Withheld { .. } => {}
+            EntryContent::ControlAction(action)
+                if crate::control::action::is_receipt(&action.action) => {}
             EntryContent::ControlAction(action) => activity(
                 &mut body,
                 "control",

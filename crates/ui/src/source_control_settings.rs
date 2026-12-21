@@ -176,11 +176,13 @@ impl Standing {
         let theme = cx.theme();
         match self {
             Self::Paused => None,
-            Self::Connected { .. } => Some((theme.success, true)),
+            Self::Connected { .. } => Some((crate::material::StatusTone::Success.mark(cx), true)),
             Self::Rejected { .. } | Self::CredentialsUnreadable { .. } | Self::CliFailed { .. } => {
-                Some((theme.danger, true))
+                Some((crate::material::StatusTone::Danger.mark(cx), true))
             }
-            Self::Unverified | Self::NotSignedIn { .. } => Some((theme.warning, true)),
+            Self::Unverified | Self::NotSignedIn { .. } => {
+                Some((crate::material::StatusTone::Warning.mark(cx), true))
+            }
             Self::NotConnected => Some((theme.muted_foreground, false)),
         }
     }
@@ -189,9 +191,9 @@ impl Standing {
         let theme = cx.theme();
         match self {
             Self::Rejected { .. } | Self::CredentialsUnreadable { .. } | Self::CliFailed { .. } => {
-                theme.danger
+                theme.danger_foreground
             }
-            Self::Unverified | Self::NotSignedIn { .. } => theme.warning,
+            Self::Unverified | Self::NotSignedIn { .. } => theme.warning_foreground,
             _ => theme.muted_foreground,
         }
     }

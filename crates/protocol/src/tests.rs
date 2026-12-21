@@ -205,6 +205,8 @@ fn event_envelopes_keep_stored_record_shape_and_optional_request_id() {
         event: ServerEvent::SessionEvent(tcode_core::session::StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts: Some(123),
             event: AgentEvent::TurnStarted {
                 turn_id: "turn-1".into(),
@@ -699,6 +701,8 @@ fn a_record_from_a_later_version_reads_as_unreadable_beside_the_records_this_one
             tcode_core::session::StoredEvent {
                 origin: None,
                 author: None,
+                sender: None,
+                delivery: None,
                 ts: Some(5),
                 event: AgentEvent::UnreadableRecord {
                     line: later.to_string()
@@ -708,6 +712,8 @@ fn a_record_from_a_later_version_reads_as_unreadable_beside_the_records_this_one
             tcode_core::session::StoredEvent {
                 origin: None,
                 author: None,
+                sender: None,
+                delivery: None,
                 ts: Some(6),
                 event: AgentEvent::TurnStarted {
                     turn_id: "turn-1".into()

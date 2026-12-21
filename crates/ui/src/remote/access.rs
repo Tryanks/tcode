@@ -200,7 +200,7 @@ impl AccessSection {
                 let status_color = crate::motion::step(
                     (ss!("device-status-{}", device.id), "color"),
                     match &device.path {
-                        Some(_) => cx.theme().success,
+                        Some(_) => cx.theme().success_foreground,
                         None => cx.theme().muted_foreground,
                     },
                     window,

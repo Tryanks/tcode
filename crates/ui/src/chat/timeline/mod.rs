@@ -6,7 +6,9 @@ use gpui::WeakEntity;
 mod expansion;
 mod glide;
 mod list;
+mod messages;
 mod notices;
+mod outbound;
 mod pull_request;
 mod render;
 mod residency;
@@ -18,8 +20,6 @@ use crate::motion::list_rows::{Arrival, Glide, RowGlide};
 pub(super) use expansion::{
     AutoActivityExpansions, AutoActivityRecency, auto_activity_snapshot_keys,
 };
-#[cfg(test)]
-pub(in crate::chat) use render::thread_card;
 pub(super) use render::{ActivityRow, FullOutput, WithheldLoad};
 pub(super) use residency::{
     PendingMarkdownBuild, tail_row_window, transcript_selection, viewport_row_window,
@@ -87,6 +87,8 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) painted_rows: Rc<Cell<Option<(usize, usize)>>>,
     pub(in crate::chat) painted_tail_start: Option<usize>,
     pub(in crate::chat) expanded: HashSet<String>,
+    /// Cards whose clamped body was drawn taller than the clamp.
+    pub(in crate::chat) overflowing: HashSet<String>,
     pub(in crate::chat) rewind_panel: Option<rewind::RewindPanelState>,
     pub(in crate::chat) auto_activity_expansions: AutoActivityExpansions,
     pub(in crate::chat) command_panels: RefCell<CommandPanelCache>,
@@ -203,6 +205,7 @@ impl TimelineView {
             painted_rows: Rc::default(),
             painted_tail_start: None,
             expanded: HashSet::new(),
+            overflowing: HashSet::new(),
             rewind_panel: None,
             auto_activity_expansions: AutoActivityExpansions::default(),
             command_panels: RefCell::new(CommandPanelCache::new()),
@@ -781,6 +784,7 @@ impl TimelineView {
         let session_changed = session_key != self.session_key;
         if session_changed {
             self.expanded.clear();
+            self.overflowing.clear();
             self.auto_activity_expansions
                 .activate_session(session_key.as_deref());
         }

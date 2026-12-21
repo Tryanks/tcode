@@ -1,12 +1,10 @@
 use control_mcp::params::RunOp;
 use control_mcp::{
-    BatchResponse, ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams,
-    Outcome, RunChange, RunResult, StartThreadOnMachineParams, StartThreadResponse,
+    ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams, Outcome, RunChange,
+    RunResult, SendResponse, StartThreadOnMachineParams, StartThreadResponse,
 };
 use tcode_client::machines::{MACHINE_UNREACHABLE, MachineInfo, MachineLink, NO_GROUP};
-use tcode_core::control::{
-    ControlWatch, RemoteChild, RemoteChildOp, RemoteChildState, WatchEvent, action,
-};
+use tcode_core::control::{ControlWatch, RemoteChild, RemoteChildOp, RemoteChildState, WatchEvent};
 use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
 
 use super::MachinePeer;
@@ -43,20 +41,6 @@ fn naming_machine(answer: serde_json::Value, info: &MachineInfo) -> serde_json::
             serde_json::Value::Object(fields)
         }
         other => serde_json::json!({ "machine": machine, "answer": other }),
-    }
-}
-
-fn run_action(op: &RunOp) -> &'static str {
-    match op {
-        RunOp::Interrupt => action::INTERRUPT,
-        RunOp::Cancel => action::CANCEL,
-        RunOp::SteerQueued { .. } => action::STEER_QUEUED,
-        RunOp::DropQueued { .. } => action::DROP_QUEUED,
-        RunOp::Retry { .. } => action::RETRY,
-        RunOp::Compact => action::COMPACT,
-        RunOp::SetModel { .. } => action::SET_MODEL,
-        RunOp::SetOption { .. } => action::SET_OPTION,
-        RunOp::Fork | RunOp::ForkAt { .. } => action::FORK,
     }
 }
 
@@ -155,19 +139,18 @@ impl AppState {
             | ControlOp::Outline(_)
             | ControlOp::Read(_)
             | ControlOp::SearchInItem(_)
-            | ControlOp::ListProviders(_)) => {
+            | ControlOp::ListProviders(_)
+            | ControlOp::RespondInput(_)
+            | ControlOp::RespondApproval(_)) => {
                 self.forward(caller, machine, op, None, cx, |_, info, answer, _| {
                     answer.map_err(|error| from_machine(info, error))
                 })
             }
-            ControlOp::SendMessage(params) => {
+            ControlOp::SendMessage(mut params) => {
                 let request_id = params.request_id.clone();
-                let queues = !matches!(params.mode, control_mcp::SendMode::Schedule { .. });
-                let key = match params.mode {
-                    control_mcp::SendMode::Queue => action::SEND_QUEUED,
-                    control_mcp::SendMode::Steer => action::SEND_STEERED,
-                    control_mcp::SendMode::Schedule { .. } => action::SEND_SCHEDULED,
-                };
+                let mode = params.mode.take().unwrap_or(control_mcp::SendMode::Steer);
+                let opens = !matches!(mode, control_mcp::SendMode::Schedule { .. });
+                params.mode = Some(mode);
                 self.forward(
                     caller,
                     machine,
@@ -175,17 +158,24 @@ impl AppState {
                     request_id,
                     cx,
                     move |state, info, answer, cx| {
-                        let value = answer.map_err(|error| from_machine(info, error))?;
-                        if let Ok(batch) = serde_json::from_value::<BatchResponse>(value.clone()) {
-                            for result in batch
-                                .results
-                                .iter()
-                                .filter(|r| r.outcome == Outcome::Applied)
-                            {
-                                state.audit_elsewhere(&thread, info, &result.target, key, None, cx);
-                                if queues {
-                                    state.remote_child_heard(&thread, &info.id, &result.target, cx);
-                                }
+                        let mut value = answer.map_err(|error| from_machine(info, error))?;
+                        let Ok(response) = serde_json::from_value::<SendResponse>(value.clone())
+                        else {
+                            return Ok(value);
+                        };
+                        for result in &response.results {
+                            if opens && result.result.outcome == Outcome::Applied {
+                                state.remote_child_heard(
+                                    &thread,
+                                    &info.id,
+                                    &result.result.target,
+                                    cx,
+                                );
+                            }
+                        }
+                        if let Some(results) = value["results"].as_array_mut() {
+                            for result in results.iter_mut().filter_map(|r| r.as_object_mut()) {
+                                result.insert("machine".into(), info.id.clone().into());
                             }
                         }
                         Ok(value)
@@ -232,43 +222,10 @@ impl AppState {
                                     || !removed.contains(&watch.id)
                             });
                         });
-                        let detail = removed.join(", ");
-                        state.audit_elsewhere(
-                            &thread,
-                            info,
-                            "",
-                            action::CANCEL_NOTIFY,
-                            Some(detail),
-                            cx,
-                        );
                     }
                     Ok(value)
                 },
             ),
-            op @ (ControlOp::RespondInput(_) | ControlOp::RespondApproval(_)) => {
-                let (target, key, field) = match &op {
-                    ControlOp::RespondInput(p) => {
-                        (p.thread_id.clone(), action::RESPOND_INPUT, "request_id")
-                    }
-                    ControlOp::RespondApproval(p) => {
-                        (p.thread_id.clone(), action::RESPOND_APPROVAL, "approval_id")
-                    }
-                    _ => unreachable!(),
-                };
-                self.forward(
-                    caller,
-                    machine,
-                    op,
-                    None,
-                    cx,
-                    move |state, info, answer, cx| {
-                        let value = answer.map_err(|error| from_machine(info, error))?;
-                        let detail = value[field].as_str().map(str::to_owned);
-                        state.audit_elsewhere(&thread, info, &target, key, detail, cx);
-                        Ok(value)
-                    },
-                )
-            }
             other => Answer::Now(Err(format!(
                 "`{}` runs on this machine only: omit machine",
                 other.tool_name()
@@ -301,14 +258,6 @@ impl AppState {
                             if result.result.outcome != Outcome::Applied {
                                 continue;
                             }
-                            state.audit_elsewhere(
-                                &thread,
-                                info,
-                                &change.thread_id,
-                                run_action(&change.op),
-                                None,
-                                cx,
-                            );
                             if change.op == RunOp::Cancel {
                                 state.remote_child_done(
                                     &thread,
@@ -455,16 +404,6 @@ impl AppState {
                 if subagent {
                     state.remember_remote_child(&thread, info, &started, &request_id, cx);
                 }
-                if started.created {
-                    state.audit_elsewhere(
-                        &thread,
-                        info,
-                        &started.thread_id,
-                        action::START_THREAD,
-                        Some(started.title.clone()),
-                        cx,
-                    );
-                }
                 Ok(serde_json::json!({
                     "thread_id": started.thread_id,
                     "link": format!("tcode-thread://{}", tcode_core::notice::thread_ref(&started.thread_id, Some(&info.id))),
@@ -507,42 +446,6 @@ impl AppState {
                 report_taken_unsent: false,
             });
         });
-    }
-
-    fn audit_elsewhere(
-        &mut self,
-        lead: &str,
-        info: &MachineInfo,
-        target: &str,
-        key: &str,
-        detail: Option<String>,
-        cx: &mut HostCx,
-    ) {
-        let Some(meta) = self.find_meta(lead) else {
-            return;
-        };
-        let target_title = meta
-            .remote_children
-            .iter()
-            .find(|child| child.machine == info.id && child.thread_id == target)
-            .map(|child| child.title.clone())
-            .unwrap_or_else(|| target.to_owned());
-        let on = if target.is_empty() {
-            info.title().to_owned()
-        } else {
-            format!("{target_title} — {}", info.title())
-        };
-        let action = tcode_core::control::ControlAction {
-            actor_thread_id: lead.to_owned(),
-            actor_title: meta.title,
-            actor_machine: None,
-            action: key.to_owned(),
-            detail: Some(match detail {
-                Some(detail) => format!("{on} — {detail}"),
-                None => on,
-            }),
-        };
-        self.record_event(lead, &AgentEvent::ControlAction(action), cx);
     }
 
     fn mutate_remote_child(
@@ -823,18 +726,16 @@ impl AppState {
         else {
             return;
         };
-        let thread_ids: Vec<String> = threads
-            .iter()
-            .filter_map(|id| id.as_str().map(str::to_owned))
-            .collect();
         let watch = ControlWatch {
             id: id.to_owned(),
-            thread_ids: thread_ids.clone(),
+            thread_ids: threads
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect(),
             events: events.into_iter().collect(),
             space: None,
             machine: Some(info.id.clone()),
         };
-        let mut added = false;
         self.change_meta(lead, cx, |meta| {
             if !meta
                 .control_watches
@@ -842,21 +743,8 @@ impl AppState {
                 .any(|held| held.id == watch.id && held.machine == watch.machine)
             {
                 meta.control_watches.push(watch);
-                added = true;
             }
         });
-        if added {
-            for target in &thread_ids {
-                self.audit_elsewhere(
-                    lead,
-                    info,
-                    target,
-                    action::NOTIFY_WHEN,
-                    Some(id.to_owned()),
-                    cx,
-                );
-            }
-        }
     }
 
     pub(in crate::app) fn unwatch_on_machine(

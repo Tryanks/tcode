@@ -165,7 +165,7 @@ impl SettingsPage {
         }
         if let Some(error) = self.store.read(cx).login_shell_unread() {
             section = section.child(
-                crate::material::notice(cx.theme().warning, cx)
+                crate::material::notice(crate::material::StatusTone::Warning, cx)
                     .dbg("providers-login-shell-unread")
                     .child(
                         div()
@@ -177,7 +177,7 @@ impl SettingsPage {
         }
         if let Some(error) = self.store.read(cx).tcode_update_status().check_error {
             section = section.child(
-                crate::material::notice(cx.theme().warning, cx)
+                crate::material::notice(crate::material::StatusTone::Warning, cx)
                     .dbg("providers-tcode-update-unchecked")
                     .child(
                         div()

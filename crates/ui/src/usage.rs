@@ -1,5 +1,5 @@
+use crate::material::StatusTone;
 use crate::ui_prelude::*;
-use gpui::Hsla;
 use tcode_core::usage::{UsagePace, UsageWindow, UsageWindowKind};
 
 crate::tr_scope!("usage.");
@@ -55,7 +55,9 @@ pub(crate) fn window_bar(
     let target = window.target_percent(now, spent_before_reset(window, cx));
     let bar = crate::widgets::progress::Progress::new(id.clone())
         .small()
-        .color(bar_color(window.used_percent, cx))
+        .when_some(bar_tone(window.used_percent), |bar, tone| {
+            bar.color(tone.solid(cx)).track(tone.subtle(cx))
+        })
         .value(window.used_percent)
         .mark(target);
     let Some(target) = target else {
@@ -97,14 +99,13 @@ pub(crate) fn percent_label(pct: f32) -> String {
     format!("{}%", pct.clamp(0.0, 100.0).round() as u32)
 }
 
-fn bar_color(pct: f32, cx: &App) -> Hsla {
-    let theme = cx.theme();
+fn bar_tone(pct: f32) -> Option<StatusTone> {
     if pct >= 90.0 {
-        theme.danger
+        Some(StatusTone::Danger)
     } else if pct >= 75.0 {
-        theme.warning
+        Some(StatusTone::Warning)
     } else {
-        theme.primary
+        None
     }
 }
 

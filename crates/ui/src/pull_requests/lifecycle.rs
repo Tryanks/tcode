@@ -1239,7 +1239,7 @@ pub(super) fn load_failed_block(
     kids!(v_flex()
         .gap_1()
         .text_secondary(compact, cx)
-        .text_color(cx.theme().danger), t!("merge.load_failed", number = number), if !reason.is_empty() => reason.to_owned(), Button::new(retry_id)
+        .text_color(cx.theme().danger_foreground), t!("merge.load_failed", number = number), if !reason.is_empty() => reason.to_owned(), Button::new(retry_id)
                 .outline_xs()
                 .label(t!("detail.retry"))
                 .on_click(on_retry))
@@ -1392,7 +1392,7 @@ impl Render for MergeDialog {
                 notes.push((
                     "queue",
                     IconName::ListOrdered,
-                    cx.theme().info,
+                    cx.theme().info_foreground,
                     ts!("merge.queue_note", number = number.clone()),
                 ));
             } else if self.auto
@@ -1401,7 +1401,7 @@ impl Render for MergeDialog {
                 notes.push((
                     "auto",
                     IconName::GitMerge,
-                    cx.theme().info,
+                    cx.theme().info_foreground,
                     ts!(
                         "merge.auto_note",
                         number = number.clone(),
@@ -1415,7 +1415,7 @@ impl Render for MergeDialog {
                 notes.push((
                     "failing",
                     IconName::CircleX,
-                    cx.theme().danger,
+                    cx.theme().danger_foreground,
                     if failing == 1 {
                         ts!("merge.checks_failing_one")
                     } else {
@@ -1427,7 +1427,7 @@ impl Render for MergeDialog {
                 notes.push((
                     "running",
                     IconName::CircleDashed,
-                    cx.theme().warning,
+                    cx.theme().warning_foreground,
                     if state.pending_checks == 1 {
                         ts!("merge.checks_running_one")
                     } else {
@@ -1439,7 +1439,7 @@ impl Render for MergeDialog {
                 notes.push((
                     "blocked",
                     IconName::MessageSquareWarning,
-                    cx.theme().danger,
+                    cx.theme().danger_foreground,
                     ts!("actions.blocked"),
                 ));
             }
@@ -1551,28 +1551,24 @@ pub(super) fn primary_element(
     let number = target.number();
     let key = target.offer.key.clone();
     let url = target.offer.url.clone();
-    let chip = |icon: IconName, color, label: String, tooltip: Option<String>| {
-        let id = ss!("pr-primary-chip-{}", key.number);
-        let chip = kids!(
-            h_flex()
-                .id(id)
-                .flex_none()
-                .gap_1()
-                .items_center()
-                .px(cx.theme().tokens.spacing.sm)
-                .py(cx.theme().tokens.spacing.xxs)
-                .rounded(material::radius_chip(cx))
-                .bg(gpui::Hsla::opacity(&color, 0.1))
-                .text_secondary(compact, cx)
-                .text_color(color),
-            Icon::new(icon),
-            fade_text(label)
-        );
-        match tooltip {
-            Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
-            None => chip.into_any_element(),
-        }
-    };
+    let chip =
+        |icon: IconName, tone: material::StatusTone, label: String, tooltip: Option<String>| {
+            let id = ss!("pr-primary-chip-{}", key.number);
+            let chip = kids!(
+                material::status_chip_surface(cx)
+                    .id(id)
+                    .py(cx.theme().tokens.spacing.xxs)
+                    .when(compact, |chip| {
+                        chip.text_token(&cx.theme().tokens.typography.sm)
+                    }),
+                Icon::new(icon).text_color(tone.foreground(cx)),
+                fade_text(label)
+            );
+            match tooltip {
+                Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
+                None => chip.into_any_element(),
+            }
+        };
     let run = |kind: Lifecycle| {
         let target = target.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1656,7 +1652,7 @@ pub(super) fn primary_element(
             .into_any_element(),
         Primary::AutoMergeOn(method) => chip(
             IconName::GitMerge,
-            cx.theme().info,
+            material::StatusTone::Info,
             ts!("actions.auto_merge_on", method = method_label(method)),
             Some(ts!(
                 "actions.auto_merge_tooltip",
@@ -1665,7 +1661,7 @@ pub(super) fn primary_element(
         ),
         Primary::Queued(position) => chip(
             IconName::ListOrdered,
-            cx.theme().info,
+            material::StatusTone::Info,
             match position {
                 Some(position) => {
                     ts!("actions.queued_position", position = position)

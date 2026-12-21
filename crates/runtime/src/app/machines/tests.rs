@@ -539,3 +539,31 @@ fn a_client_reaches_a_subagent_on_another_machine_through_its_lead_s_host() {
             .is_some_and(|k| k.state == RemoteChildState::Cancelled && k.pending.is_none())
     });
 }
+
+#[test]
+fn a_message_to_another_machine_is_delivered_now_unless_asked_and_names_the_machine() {
+    let pair = pair("send-now");
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    let answer = pair
+        .tools
+        .call(
+            "send_message",
+            json!({ "machine": pair.laptop_id, "thread_ids": [child], "text": "Status?" }),
+        )
+        .unwrap();
+    let result = &answer["results"][0];
+    assert_eq!(
+        (&result["delivery"], &result["machine"]),
+        (&json!("steering"), &json!(pair.laptop_id))
+    );
+    loop {
+        if let SessionCommand::Steer { text, .. } = next_command(&pair.laptop.harness) {
+            assert_eq!(text, "Status?");
+            break;
+        }
+    }
+}

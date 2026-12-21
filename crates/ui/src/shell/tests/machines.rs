@@ -25,7 +25,8 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
 fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     cx: &mut TestAppContext,
 ) {
-    use crate::agents_panel::{AgentState, Agents};
+    use crate::agents_panel::Agents;
+    use crate::store::SubThreadState;
     use tcode_core::control::{RemoteChild, RemoteChildState};
     use tcode_core::settlement::AgentExecution;
     reduce_motion(cx);
@@ -97,10 +98,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     };
     assert_eq!(
         standing(cx),
-        [(
-            "agent@host-b".to_owned(),
-            Some(AgentState::Execution(AgentExecution::Finished))
-        )]
+        [("agent@host-b".to_owned(), SubThreadState::Stalled)]
     );
     assert!(bound(format!("thread-card-{START}").leak(), cx));
     assert!(!bound(format!("thread-card-notes-{START}").leak(), cx));
@@ -112,10 +110,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     settle(cx);
     assert_eq!(
         standing(cx),
-        [(
-            "agent@host-b".to_owned(),
-            Some(AgentState::Execution(AgentExecution::Interrupted))
-        )]
+        [("agent@host-b".to_owned(), SubThreadState::Interrupted)]
     );
 
     hosts[&key_b]
@@ -130,7 +125,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     settle(cx);
     assert_eq!(
         standing(cx),
-        [("agent@host-b".to_owned(), Some(AgentState::Unreachable))]
+        [("agent@host-b".to_owned(), SubThreadState::Unreachable)]
     );
     assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
 }

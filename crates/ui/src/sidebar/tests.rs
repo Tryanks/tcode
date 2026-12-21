@@ -315,7 +315,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
             assert_eq!(
                 RowStatus::of(&row.state, row.working),
                 Some(RowStatus {
-                    kind: StatusKind::Answer,
+                    kind: StatusKind::Agent(crate::store::SubThreadState::Asking),
                     name: Some(agent.to_owned().into()),
                 }),
                 "{lead}'s row names its agent"

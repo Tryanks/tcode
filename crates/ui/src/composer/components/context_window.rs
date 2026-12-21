@@ -178,7 +178,7 @@ impl Render for ContextWindowDialog {
                         div()
                             .pt_1()
                             .text_secondary(compact, cx)
-                            .text_color(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
                             .child({
                                 let (min, max) =
                                     custom_range(&self.store, self.session_id.as_deref(), cx);

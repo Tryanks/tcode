@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::material;
+use crate::material::{self, StatusTone};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
 use crate::workspace_walk::relativize_to_workspace;
 use agent::FileChangeKind;
@@ -1052,13 +1052,17 @@ fn row_key(name: impl std::hash::Hash) -> u64 {
     crate::hash_key(&name)
 }
 
-pub(crate) fn kind_rail(kind: FileChangeKind, cx: &App) -> Option<Hsla> {
+pub(crate) fn kind_tone(kind: FileChangeKind) -> Option<StatusTone> {
     match kind {
-        FileChangeKind::Create => Some(cx.theme().success),
-        FileChangeKind::Delete => Some(cx.theme().danger),
-        FileChangeKind::Rename => Some(cx.theme().info),
+        FileChangeKind::Create => Some(StatusTone::Success),
+        FileChangeKind::Delete => Some(StatusTone::Danger),
+        FileChangeKind::Rename => Some(StatusTone::Info),
         FileChangeKind::Modify | FileChangeKind::Changed => None,
     }
+}
+
+pub(crate) fn kind_rail(kind: FileChangeKind, cx: &App) -> Option<Hsla> {
+    kind_tone(kind).map(|tone| tone.mark(cx))
 }
 
 fn render_file_header<H: DiffListHost>(
@@ -1212,7 +1216,7 @@ fn render_gap<H: DiffListHost>(
 
 pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
     kids!(
-        material::notice(cx.theme().warning, cx)
+        material::notice(StatusTone::Warning, cx)
             .items_start()
             .text_xs_tok(cx)
             .text_color(cx.theme().warning_foreground)
@@ -1271,14 +1275,8 @@ fn render_code_row<H: DiffListHost>(
 ) -> AnyElement {
     let row = &file.all_rows[row_index];
     let (bg, accent) = match kind {
-        RowKind::Added => (
-            Some(cx.theme().success.opacity(0.13)),
-            Some(cx.theme().success),
-        ),
-        RowKind::Removed => (
-            Some(cx.theme().danger.opacity(0.12)),
-            Some(cx.theme().danger),
-        ),
+        RowKind::Added => (Some(cx.theme().success_subtle), Some(cx.theme().success)),
+        RowKind::Removed => (Some(cx.theme().danger_subtle), Some(cx.theme().danger)),
         RowKind::Context => (None, None),
     };
     let split = split_side.is_some();

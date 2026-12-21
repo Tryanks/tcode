@@ -276,15 +276,7 @@ mod tests {
             store.upsert_meta(&meta).unwrap();
             for (index, record) in records.iter().enumerate() {
                 store
-                    .apply(&[Mutation::append_authored_event(
-                        &meta.id,
-                        record.ts.unwrap(),
-                        &record.event,
-                        None,
-                        record.origin,
-                        |_| None,
-                    )
-                    .unwrap()])
+                    .apply(&[Mutation::append_record(&meta.id, record, |_| None).unwrap()])
                     .unwrap();
                 assert_eq!(
                     store.load_thread_activity().unwrap()[&meta.id],

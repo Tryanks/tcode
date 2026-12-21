@@ -277,12 +277,12 @@ fn line_counts(insertions: Option<u64>, deletions: Option<u64>, cx: &App) -> Opt
             h_flex().gap_1().flex_none().text_xs_tok(cx),
             ..insertions.map(|count| {
                 div()
-                    .text_color(cx.theme().success)
+                    .text_color(cx.theme().success_foreground)
                     .child(format!("+{count}"))
             }),
             ..deletions.map(|count| {
                 div()
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .child(format!("−{count}"))
             })
         )
@@ -339,7 +339,7 @@ fn preview_block(
         .into_any_element(),
         PreviewState::Refused(failure) => div()
             .text_token(xs)
-            .text_color(cx.theme().warning)
+            .text_color(cx.theme().warning_foreground)
             .child(t!(
                 "preview.unavailable",
                 reason = super::dividers::rewind_reason(failure, harness)
@@ -347,7 +347,7 @@ fn preview_block(
             .into_any_element(),
         PreviewState::Failed(error) => div()
             .text_token(xs)
-            .text_color(cx.theme().warning)
+            .text_color(cx.theme().warning_foreground)
             .child(t!("preview.unavailable", reason = error))
             .into_any_element(),
         PreviewState::Ready(preview) => {
@@ -408,7 +408,7 @@ fn preview_block(
                     v_flex().w_full().gap_0p5().dbg("rewind-preview-conflicts"),
                     div()
                         .text_token(xs)
-                        .text_color(cx.theme().warning)
+                        .text_color(cx.theme().warning_foreground)
                         .child(fade_text(counted(
                             "rewind.preview.conflicts_one",
                             "rewind.preview.conflicts",
@@ -479,7 +479,7 @@ pub(crate) fn rewound_divider(
     let key = entry.id.clone();
     let label = super::dividers::rewound_label(rewound, &harness);
     let tint = if rewound.incomplete.is_some() {
-        cx.theme().warning
+        cx.theme().warning_foreground
     } else {
         cx.theme().muted_foreground
     };

@@ -115,7 +115,6 @@ fn settled_state(
     cx: &App,
 ) -> AnyElement {
     let primary = cx.theme().primary;
-    let danger = cx.theme().danger;
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let running_selector = running_selector.clone();
@@ -158,10 +157,9 @@ fn settled_state(
                 .gap_1p5()
                 .items_center()
                 .when_some(failure, |row, failure| {
-                    row.child(crate::material::semantic_chip(
+                    row.child(crate::material::status_chip(
+                        crate::material::StatusTone::Danger,
                         failure,
-                        danger.opacity(0.12),
-                        danger,
                         cx,
                     ))
                 })

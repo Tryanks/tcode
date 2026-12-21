@@ -162,11 +162,11 @@ impl CommitDialog {
                     })), div().grow_clip().text_code(cx).child(fade_text(path)), if file.insertions > 0 => div()
                         .flex_none()
                         .text_secondary(false, cx)
-                        .text_color(cx.theme().success)
+                        .text_color(cx.theme().success_foreground)
                         .child(format!("+{}", file.insertions)), if file.deletions > 0 => div()
                         .flex_none()
                         .text_secondary(false, cx)
-                        .text_color(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
                         .child(format!("-{}", file.deletions)))
     }
 }
@@ -195,14 +195,15 @@ impl Render for CommitDialog {
 
         if self.on_default_branch {
             let create = self.create_feature_branch;
-            body = body.child(crate::material::notice(cx.theme().warning, cx).child(kids!(
+            body = body.child(
+                crate::material::notice(crate::material::StatusTone::Warning, cx).child(kids!(
                     v_flex().grow_min().gap_sm(cx),
                     kids!(
                         h_flex()
                             .gap_1p5()
                             .items_center()
                             .text_title(cx)
-                            .text_color(cx.theme().warning),
+                            .text_color(cx.theme().warning_foreground),
                         Icon::new(IconName::TriangleAlert),
                         fade_text(tr!("git.commit.default_warning_title"))
                     ),
@@ -217,7 +218,8 @@ impl Render for CommitDialog {
                             dialog.create_feature_branch = *checked;
                             cx.notify();
                         }))
-                )));
+                )),
+            );
         }
 
         let files_header =

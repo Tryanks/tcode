@@ -6,6 +6,7 @@ use gpui::{ClickEvent, Div, HighlightStyle, Role};
 use gpui_base::StyledExt as _;
 
 use crate::icon::IconNamed;
+use crate::material::StatusTone;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
@@ -332,7 +333,7 @@ fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
         .pl(px(30.))
         .overflow_hidden()
         .text_secondary(false, cx)
-        .text_color(cx.theme().danger)
+        .text_color(cx.theme().danger_foreground)
         .mono(cx)
         .dbg(format!("tool-error-{key}"))
         .child(fade_text(error))
@@ -511,21 +512,23 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
                 .gap_2()
                 .text_token(&theme.tokens.typography.xs)
                 .font_family(mono),
-            div().text_color(theme.success).child(format!("+{added}")),
-            div().text_color(theme.danger).child(format!("-{deleted}"))
+            div()
+                .text_color(theme.success_foreground)
+                .child(format!("+{added}")),
+            div()
+                .text_color(theme.danger_foreground)
+                .child(format!("-{deleted}"))
         )
         .into_any_element(),
-        Chip::Exit(code) => crate::material::semantic_chip(
+        Chip::Exit(code) => crate::material::status_chip(
+            StatusTone::Danger,
             tr!("tools.exit_code", code = code),
-            theme.danger.opacity(0.12),
-            theme.danger,
             cx,
         )
         .font_family(mono)
         .into_any_element(),
         Chip::Warning(text) => {
-            crate::material::semantic_chip(text, theme.warning.opacity(0.12), theme.warning, cx)
-                .into_any_element()
+            crate::material::status_chip(StatusTone::Warning, text, cx).into_any_element()
         }
     };
     div()
@@ -536,15 +539,19 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
 }
 
 pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> Option<AnyElement> {
-    let theme = cx.theme();
-    let (label, color) = match status {
-        ItemStatus::Interrupted => (tr!("tools.status.interrupted"), theme.warning),
-        ItemStatus::Declined => (tr!("tools.status.declined"), theme.muted_foreground),
+    let chip = match status {
+        ItemStatus::Interrupted => crate::material::status_chip(
+            StatusTone::Warning,
+            tr!("tools.status.interrupted").into_owned(),
+            cx,
+        ),
+        ItemStatus::Declined => {
+            crate::material::quiet_status_chip(tr!("tools.status.declined").into_owned(), cx)
+        }
         ItemStatus::InProgress | ItemStatus::Completed | ItemStatus::Failed => return None,
     };
     Some(
-        crate::material::semantic_chip(label.into_owned(), color.opacity(0.12), color, cx)
-            .dbg(format!("tool-status-chip-{key}"))
+        chip.dbg(format!("tool-status-chip-{key}"))
             .into_any_element(),
     )
 }
@@ -576,7 +583,7 @@ fn status_glyph(
     let primary = cx.theme().primary;
     let muted = cx.theme().muted_foreground;
     let background = cx.theme().background;
-    let danger = cx.theme().danger;
+    let danger = cx.theme().danger_foreground;
     crate::motion::Sampled::new(move |window, cx| {
         motion.cross_fade_part(id, glyph, window, cx, move |glyph, _, _| match glyph {
             Glyph::Running => Spinner::new().color(primary).into_any_element(),

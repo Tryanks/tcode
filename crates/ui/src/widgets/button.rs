@@ -321,16 +321,16 @@ impl RenderOnce for Button {
             ),
             ButtonVariant::Secondary => (theme.secondary, theme.foreground, None, theme.border),
             ButtonVariant::Danger => (
-                theme.danger.opacity(0.2),
-                theme.danger,
-                Some(theme.danger.opacity(0.3)),
-                theme.danger,
+                theme.danger_subtle,
+                theme.danger_foreground,
+                None,
+                theme.danger_border,
             ),
             ButtonVariant::Success => (
-                theme.success.opacity(0.2),
-                theme.success,
-                Some(theme.success.opacity(0.3)),
-                theme.success,
+                theme.success_subtle,
+                theme.success_foreground,
+                None,
+                theme.success_border,
             ),
             ButtonVariant::Ghost => (transparent, theme.foreground, None, theme.border),
             ButtonVariant::Text => (
@@ -343,8 +343,8 @@ impl RenderOnce for Button {
         let (bg, fg) = if self.outline {
             let outline_fg = match self.variant {
                 ButtonVariant::Primary => theme.primary,
-                ButtonVariant::Danger => theme.danger,
-                ButtonVariant::Success => theme.success,
+                ButtonVariant::Danger => theme.danger_foreground,
+                ButtonVariant::Success => theme.success_foreground,
                 _ => fg,
             };
             (bg.opacity(0.1), outline_fg)

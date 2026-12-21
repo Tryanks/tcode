@@ -368,11 +368,11 @@ fn action(row: &CompactThreadRow) -> Option<DragAction> {
 #[derive(Clone, PartialEq)]
 enum Uncovered {
     Action(DragAction),
-    Busy(SharedString, gpui::Hsla),
+    Busy(SharedString, row::StatusKind),
 }
 
 impl Uncovered {
-    fn of(row: &CompactThreadRow, cx: &App) -> Self {
+    fn of(row: &CompactThreadRow) -> Self {
         action(row).map_or_else(
             || {
                 let state = &row.state;
@@ -386,7 +386,7 @@ impl Uncovered {
                 } else {
                     row::RowStatus::busy(state)
                 };
-                Self::Busy(status.verb().into(), status.color(cx))
+                Self::Busy(status.verb().into(), status.kind)
             },
             Self::Action,
         )
@@ -408,12 +408,14 @@ impl Uncovered {
 
     fn colors(&self, cx: &App) -> (gpui::Hsla, gpui::Hsla) {
         match self {
-            Self::Action(DragAction::Settle) => (
-                cx.theme().success.opacity(0.12),
-                cx.theme().success_foreground,
-            ),
+            Self::Action(DragAction::Settle) => {
+                (cx.theme().success_subtle, cx.theme().success_foreground)
+            }
             Self::Action(_) => (cx.theme().primary.opacity(0.12), cx.theme().primary),
-            Self::Busy(_, color) => (color.opacity(0.12), *color),
+            Self::Busy(_, kind) => match kind.tone() {
+                Some(tone) => (tone.subtle(cx), tone.foreground(cx)),
+                None => (kind.color(cx).opacity(0.12), kind.color(cx)),
+            },
         }
     }
 }
@@ -486,7 +488,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let thread = row.state.thread.clone();
-        let uncovered = Uncovered::of(row, cx);
+        let uncovered = Uncovered::of(row);
         let action = action(row);
         let renaming = self.renaming.as_ref().map(|rename| &rename.thread);
         let view_only = self
@@ -577,7 +579,7 @@ impl SessionsSidebar {
                 swiped_surface(
                     div().relative().w_full().overflow_hidden(),
                     &thread.state.name,
-                    Uncovered::of(thread, cx),
+                    Uncovered::of(thread),
                     offset,
                     flight.width,
                     content,

@@ -45,12 +45,12 @@ fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &Ap
     let line = div().flex_none().text_secondary(compact, cx);
     match guide {
         Some(guide) if !guide.text.trim().is_empty() => match guide.researched_at {
-            Some(at) => line.text_color(cx.theme().success).child(t!(
+            Some(at) => line.text_color(cx.theme().success_foreground).child(t!(
                 "guide.researched",
                 ago = humanize_ago(now_secs.saturating_sub(at))
             )),
             None => line
-                .text_color(cx.theme().success)
+                .text_color(cx.theme().success_foreground)
                 .child(t!("guide.written")),
         },
         _ => line.child(t!("guide.none")),
@@ -405,8 +405,10 @@ impl CollaborationsPanel {
 impl Render for CollaborationsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let needs_control = (!self.store.read(cx).settings_ref().control.enabled)
-            .then(|| crate::material::notice(cx.theme().warning, cx).child(t!("needs_control")));
+        let needs_control = (!self.store.read(cx).settings_ref().control.enabled).then(|| {
+            crate::material::notice(crate::material::StatusTone::Warning, cx)
+                .child(t!("needs_control"))
+        });
         kids!(
             v_flex().w_full().gap(crate::material::section_gap(cx)),
             ..needs_control,

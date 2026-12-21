@@ -1,4 +1,4 @@
-use crate::material::event_card::{self, CardTone};
+use crate::material::{StatusTone, event_card};
 use crate::ui_prelude::*;
 use crate::widgets::clock::Clock;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
@@ -125,13 +125,13 @@ pub(crate) fn error_card(
     let theme = cx.theme();
     let header = kids!(
         event_card::header(true, cx),
-        event_card::tinted_tile(IconName::TriangleAlert, theme.danger_foreground, cx,),
+        event_card::tinted_tile(IconName::TriangleAlert, StatusTone::Danger, cx),
         event_card::header_text(tr_s!("chat.error_label"), None, cx),
         copy
     );
     let id_selector = id.to_owned();
     kids!(
-        event_card::event_card(CardTone::Danger, cx).dbg(format!("error-card-{id_selector}")),
+        event_card::event_card(cx).dbg(format!("error-card-{id_selector}")),
         header,
         event_card::section(cx).child(
             div()

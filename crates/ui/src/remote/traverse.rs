@@ -9,7 +9,7 @@ use super::hosting::{
     RemoteController, apply_hosting_settings, custom_traverse_url, field_labels,
     reflowing_field_row,
 };
-use crate::material::group_caption;
+use crate::material::{StatusTone, group_caption};
 use crate::settings_rows::{ToggleRow, footnote};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
@@ -444,13 +444,13 @@ fn manifest_word(state: TraverseManifestState) -> SharedString {
     .into()
 }
 
-fn chip_style(state: Option<TraverseManifestState>, cx: &App) -> (SharedString, gpui::Hsla) {
+fn chip_style(state: Option<TraverseManifestState>) -> (SharedString, Option<StatusTone>) {
     let (label, tone) = match state {
-        Some(TraverseManifestState::Live) => (t!("chip.live"), cx.theme().success),
-        Some(TraverseManifestState::Cached) => (t!("chip.cached"), cx.theme().warning),
-        Some(TraverseManifestState::Bundled) => (t!("chip.bundled"), cx.theme().warning),
-        Some(TraverseManifestState::Failed) => (t!("chip.failed"), cx.theme().danger),
-        None => (t!("chip.unchecked"), cx.theme().muted_foreground),
+        Some(TraverseManifestState::Live) => (t!("chip.live"), Some(StatusTone::Success)),
+        Some(TraverseManifestState::Cached) => (t!("chip.cached"), Some(StatusTone::Warning)),
+        Some(TraverseManifestState::Bundled) => (t!("chip.bundled"), Some(StatusTone::Warning)),
+        Some(TraverseManifestState::Failed) => (t!("chip.failed"), Some(StatusTone::Danger)),
+        None => (t!("chip.unchecked"), None),
     };
     (label.into_owned().into(), tone)
 }
@@ -463,16 +463,22 @@ fn status_chip(
     window: &mut Window,
     cx: &mut Context<TraversePanel>,
 ) -> AnyElement {
-    let (label, tone) = chip_style(status.map(|status| status.manifest.state), cx);
+    let (label, tone) = chip_style(status.map(|status| status.manifest.state));
     let chip = crate::motion::cross_fade(
         ss!("remote-traverse-state-{key}"),
         (label.clone(), tone),
         window,
         cx,
         |(label, tone), _, cx| {
-            crate::material::semantic_chip(label.clone(), tone.opacity(0.15), *tone, cx)
-                .flex_none()
-                .into_any_element()
+            match tone {
+                Some(tone) => crate::material::status_chip(*tone, label.clone(), cx),
+                None => {
+                    let muted = cx.theme().muted_foreground;
+                    crate::material::semantic_chip(label.clone(), muted.opacity(0.15), muted, cx)
+                }
+            }
+            .flex_none()
+            .into_any_element()
         },
     );
     let disclosure = status.is_some();
@@ -544,7 +550,7 @@ fn status_detail(
     cx: &mut App,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let danger = cx.theme().danger;
+    let danger = cx.theme().danger_foreground;
     let id = move |part: &str, key: &str| ss!("remote-traverse-{source}-{part}-{key}");
     let heading = |text: SharedString, cx: &App| {
         div()
@@ -628,10 +634,9 @@ fn status_detail(
             };
             let home = crate::motion::shown_if(id("home", &relay.url), relay.home, window, cx).map(
                 |shown| {
-                    shown.fade(crate::material::semantic_chip(
+                    shown.fade(crate::material::status_chip(
+                        StatusTone::Success,
                         t!("status.home"),
-                        cx.theme().success.opacity(0.15),
-                        cx.theme().success,
                         cx,
                     ))
                 },

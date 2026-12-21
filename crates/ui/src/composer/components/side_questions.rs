@@ -191,7 +191,7 @@ impl Composer {
                         touch,
                         cx,
                     )
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .into_any_element(),
                     None,
                     None,

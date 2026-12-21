@@ -91,7 +91,7 @@ impl Composer {
             let color = crate::motion::step(
                 "voice-mic-color",
                 if recording {
-                    theme.danger
+                    theme.danger_foreground
                 } else {
                     theme.muted_foreground
                 },

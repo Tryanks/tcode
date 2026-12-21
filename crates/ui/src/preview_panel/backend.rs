@@ -619,7 +619,7 @@ impl PreviewPanel {
                 .px(cx.theme().tokens.spacing.sm)
                 .py(cx.theme().tokens.spacing.xs)
                 .text_xs_tok(cx)
-                .text_color(cx.theme().danger)
+                .text_color(cx.theme().danger_foreground)
                 .child(t!(
                     "load_error",
                     url = error.url,

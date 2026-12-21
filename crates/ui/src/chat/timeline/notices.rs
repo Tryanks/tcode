@@ -1,13 +1,14 @@
 use super::*;
 use crate::chat::components::notices::{
-    self, Capsule, Expandable, MessageTag, Sender, SenderThread,
+    self, ACTOR, Activity, Actor, Capsule, Expandable, MessageTag,
 };
-use crate::chat::model::{message_tags, one_line, standing_rewind_failure};
+use crate::chat::model::{format_local_time, message_tags, standing_rewind_failure};
+use crate::material::StatusTone;
 use crate::provider_card::{profile_glyph, provider_glyph};
+use crate::store::Arrival;
 use agent::ProviderKind;
 use gpui::ClickEvent;
-use std::path::Path;
-use tcode_core::notice::{HostNotice, control_thread};
+use tcode_core::control::action;
 
 const UNREADABLE_KEY: &str = "unreadable-records";
 
@@ -31,16 +32,66 @@ fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<P
         })
 }
 
-fn open_thread(thread_id: String) -> components::changed_files::ClickHandler {
-    Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-        crate::shell::open_thread(thread_id.clone(), window, cx);
-    })
+fn did(key: &str, actor: &str, label: &str) -> String {
+    match key {
+        action::INTERRUPT => tr_s!("control.did.interrupt", actor = actor),
+        action::CANCEL => tr_s!("control.did.cancel", actor = actor),
+        action::REWIND => tr_s!("control.did.rewind", actor = actor),
+        action::RETRY => tr_s!("control.did.retry", actor = actor),
+        action::COMPACT => tr_s!("control.did.compact", actor = actor),
+        action::SET_MODEL => tr_s!("control.did.set_model", actor = actor),
+        action::SET_OPTION => tr_s!("control.did.set_option", actor = actor),
+        action::FORK => tr_s!("control.did.fork", actor = actor),
+        action::RESPOND_APPROVAL => tr_s!("control.did.respond_approval", actor = actor),
+        action::RESPOND_INPUT => tr_s!("control.did.respond_input", actor = actor),
+        action::STEER_QUEUED => tr_s!("control.did.steer_queued", actor = actor),
+        action::DROP_QUEUED => tr_s!("control.did.drop_queued", actor = actor),
+        _ => tr_s!("control.did.generic", actor = actor, label = label),
+    }
 }
 
-fn open_elsewhere(machine: String, thread_id: String) -> components::changed_files::ClickHandler {
-    Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        crate::machines::open_thread(&machine, &thread_id, None, cx);
-    })
+fn icon_of(key: &str) -> (IconName, Option<StatusTone>) {
+    match key {
+        action::INTERRUPT => (IconName::Square, Some(StatusTone::Warning)),
+        action::CANCEL => (IconName::Ban, Some(StatusTone::Warning)),
+        action::REWIND => (IconName::RotateCcw, Some(StatusTone::Warning)),
+        action::RETRY => (IconName::RefreshCw, None),
+        action::FORK => (IconName::GitBranch, None),
+        action::SET_MODEL | action::SET_OPTION => (IconName::Settings2, None),
+        action::RESPOND_APPROVAL | action::RESPOND_INPUT => (IconName::MessageSquare, None),
+        action::STEER_QUEUED | action::DROP_QUEUED => (IconName::Inbox, None),
+        _ => (IconName::Bot, None),
+    }
+}
+
+fn detail_shown(key: &str) -> bool {
+    !matches!(
+        key,
+        action::RESPOND_INPUT
+            | action::RESPOND_APPROVAL
+            | action::STEER_QUEUED
+            | action::DROP_QUEUED
+            | action::RETRY
+            | action::REWIND
+            | action::TERMINAL_INPUT
+            | action::TERMINAL_CLOSE
+            | action::START_THREAD
+    )
+}
+
+fn delivers(key: &str) -> bool {
+    matches!(
+        key,
+        action::SEND_QUEUED | action::SEND_STEERED | action::SEND_SCHEDULED | action::START_THREAD
+    )
+}
+
+pub(in crate::chat) fn told_by_a_call(key: &str) -> bool {
+    delivers(key)
+        || matches!(
+            key,
+            action::INTERRUPT | action::CANCEL | action::NOTIFY_WHEN
+        )
 }
 
 impl TimelineView {
@@ -105,58 +156,194 @@ impl TimelineView {
             .flatten()
     }
 
-    pub(super) fn compose_control_actions(
-        &self,
-        run: &[&TimelineEntry],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let actions: Vec<&agent::ControlAction> = run
-            .iter()
-            .filter_map(|entry| match &entry.content {
-                EntryContent::ControlAction(action) => Some(action),
-                _ => None,
-            })
-            .collect();
-        let latest = actions.last().expect("a run holds an action");
-        let mut counted: Vec<(String, usize)> = Vec::new();
-        let mut details = Vec::new();
-        for action in &actions {
-            let label = crate::control::action_label(&action.action);
-            if let Some(detail) = action.detail.as_deref().filter(|detail| !detail.is_empty()) {
-                details.push(format!("{label}: {detail}"));
-            }
-            match counted.iter_mut().find(|(known, _)| *known == label) {
-                Some((_, count)) => *count += 1,
-                None => counted.push((label, 1)),
-            }
+    fn actor_of(&self, control: &agent::ControlAction, cx: &App) -> Actor {
+        let named = self.named_thread(
+            &control.actor_thread_id,
+            control.actor_machine.as_deref(),
+            Some(&control.actor_title),
+            cx,
+        );
+        Actor {
+            title: named.title,
+            machine: named.machine,
+            on_open: named.on_open.map(|on_open| {
+                Box::new(
+                    move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_open(event, window, cx)
+                    },
+                ) as components::changed_files::ClickHandler
+            }),
         }
-        let said = crate::i18n::join_list(counted.into_iter().map(|(label, count)| {
-            if count > 1 {
-                tr_s!("chat.control_action_times", action = label, count = count)
-            } else {
-                label
-            }
-        }));
-        let (machine, on_open) = match latest.actor_machine.as_deref() {
-            Some(machine) => {
-                let machine = crate::machines::machine(machine, cx);
-                let on_open = machine
-                    .store
-                    .is_some()
-                    .then(|| open_elsewhere(machine.id.clone(), latest.actor_thread_id.clone()));
-                (Some(machine.name), on_open)
-            }
-            None => (None, Some(open_thread(latest.actor_thread_id.clone()))),
-        };
-        notices::control_actions_line(
-            &run[0].id,
-            &latest.actor_title,
-            machine.as_deref(),
-            on_open,
-            said,
-            details,
+    }
+
+    fn told_in_turn(&self, turn: usize, cx: &App) -> bool {
+        self.turn_entries(
+            turn,
+            |entries| {
+                entries.iter().any(|entry| {
+                    crate::chat::tools::threads::outbound(entry).is_some()
+                        || crate::chat::tools::threads::start(entry).is_some()
+                })
+            },
             cx,
         )
+        .unwrap_or(false)
+    }
+
+    pub(super) fn compose_control_actions(
+        &self,
+        turn: usize,
+        run: &[&TimelineEntry],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let own = self.session_id.as_deref();
+        let mut lines = Vec::new();
+        let mut shown: Vec<(&TimelineEntry, &agent::ControlAction)> = Vec::new();
+        let mut told = None;
+        for entry in run {
+            let EntryContent::ControlAction(control) = &entry.content else {
+                continue;
+            };
+            let itself =
+                control.actor_machine.is_none() && own == Some(control.actor_thread_id.as_str());
+            if itself && told_by_a_call(&control.action) {
+                if *told.get_or_insert_with(|| self.told_in_turn(turn, cx)) {
+                    continue;
+                }
+                shown.push((entry, control));
+                continue;
+            }
+            if !itself && delivers(&control.action) {
+                let lost = control.message_id.as_deref().is_some_and(|message_id| {
+                    self.workspace_store
+                        .read(cx)
+                        .message_arrival_for(own, message_id, cx)
+                        == Some(Arrival::Lost)
+                });
+                if lost {
+                    lines.push(self.lost_line(entry, control, cx));
+                }
+                continue;
+            }
+            shown.push((entry, control));
+        }
+        if let Some(line) = self.actions_line(&shown, cx) {
+            lines.push(line);
+        }
+        match lines.len() {
+            0 => None,
+            1 => lines.pop(),
+            _ => Some(v_flex().w_full().gap_2().children(lines).into_any_element()),
+        }
+    }
+
+    fn lost_line(
+        &self,
+        entry: &TimelineEntry,
+        control: &agent::ControlAction,
+        cx: &App,
+    ) -> AnyElement {
+        let store = self.workspace_store.read(cx);
+        let sentence = match control.due {
+            Some(due) => tr_s!(
+                "chat.undelivered_lost_scheduled",
+                actor = ACTOR,
+                time = crate::time::format_moment(
+                    store.host_moment_here_secs(due),
+                    crate::time::now_local(cx)
+                )
+            ),
+            None => tr_s!(
+                "chat.undelivered_lost",
+                actor = ACTOR,
+                time = entry.ts.map(format_local_time).unwrap_or_default()
+            ),
+        };
+        notices::activity_line(
+            Activity {
+                key: format!("lost-{}", entry.id),
+                icon: IconName::TriangleAlert,
+                tone: Some(StatusTone::Warning),
+                actor: Some(self.actor_of(control, cx)),
+                sentence,
+                detail: None,
+                at: None,
+                open: None,
+                received: None,
+            },
+            &self.motion,
+        )
+    }
+
+    fn actions_line(
+        &self,
+        shown: &[(&TimelineEntry, &agent::ControlAction)],
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (first, _) = shown.first()?;
+        let (last, latest) = shown.last()?;
+        let own = self.session_id.as_deref();
+        let itself = latest.actor_machine.is_none() && own == Some(latest.actor_thread_id.as_str());
+        let mut counted: Vec<(&str, String, usize)> = Vec::new();
+        let mut details = Vec::new();
+        for (_, control) in shown {
+            let label = crate::control::action_label(&control.action);
+            if let Some(detail) = control
+                .detail
+                .as_deref()
+                .filter(|detail| !detail.trim().is_empty())
+                .filter(|_| detail_shown(&control.action))
+            {
+                let detail = match control.action.as_str() {
+                    action::SET_MODEL => self.model_name(detail, cx),
+                    _ => detail.to_owned(),
+                };
+                details.push(detail);
+            }
+            match counted
+                .iter_mut()
+                .find(|(key, _, _)| *key == control.action)
+            {
+                Some((_, _, count)) => *count += 1,
+                None => counted.push((&control.action, label, 1)),
+            }
+        }
+        let (icon, tone) = icon_of(&latest.action);
+        let sentence = match (itself, counted.as_slice()) {
+            (true, _) => crate::i18n::join_list(counted.iter().map(|(_, label, count)| {
+                if *count > 1 {
+                    tr_s!("chat.control_action_times", action = label, count = count)
+                } else {
+                    label.clone()
+                }
+            })),
+            (false, [(key, label, 1)]) => did(key, ACTOR, label),
+            (false, _) => tr_s!(
+                "control.did.several",
+                actor = ACTOR,
+                actions = crate::i18n::join_list(counted.iter().map(|(_, label, count)| {
+                    if *count > 1 {
+                        tr_s!("chat.control_action_times", action = label, count = count)
+                    } else {
+                        label.clone()
+                    }
+                }))
+            ),
+        };
+        Some(notices::activity_line(
+            Activity {
+                key: first.id.clone(),
+                icon,
+                tone,
+                actor: (!itself).then(|| self.actor_of(latest, cx)),
+                sentence,
+                detail: Some(crate::i18n::join_list(details)).filter(|detail| !detail.is_empty()),
+                at: last.ts.map(|at| format_local_time(at).into()),
+                open: None,
+                received: None,
+            },
+            &self.motion,
+        ))
     }
 
     pub(super) fn compose_unreadable_banner(
@@ -351,91 +538,18 @@ impl TimelineView {
             None => None,
         };
         let key = format!("relay-handoff-{}", entry.id);
-        let toggle_key = key.clone();
+        let received = prompt
+            .as_deref()
+            .map(|prompt| self.received(turn, &key, tr_s!("chat.relay_content"), prompt, cx));
         notices::relay_handoff(
             &entry.id,
-            &key,
             notices::Relay {
                 from: capsule(from),
                 to: capsule(to),
                 note: note.map(|note| note.into_owned()),
-                relayed: prompt.clone(),
-                expanded: self.expanded.contains(&key),
+                received,
             },
-            cx.listener(move |this, _, _, cx| {
-                this.toggle_expanded(turn, &toggle_key, cx);
-            }),
             &self.motion,
-        )
-    }
-
-    pub(super) fn compose_host_message(
-        &self,
-        (entry, text, cwd, steering): (&TimelineEntry, &str, &Path, Option<SteeringStatus>),
-        notice: &HostNotice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let sender = match notice {
-            HostNotice::Control(messages) => {
-                let mut threads: Vec<(String, Option<String>, String)> = Vec::new();
-                for thread in messages
-                    .iter()
-                    .filter_map(|message| control_thread(message))
-                {
-                    if !threads.iter().any(|(id, machine, _)| {
-                        id == thread.thread_id && machine.as_deref() == thread.machine
-                    }) {
-                        threads.push((
-                            thread.thread_id.to_owned(),
-                            thread.machine.map(str::to_owned),
-                            thread.title,
-                        ));
-                    }
-                }
-                Sender::Threads(
-                    threads
-                        .into_iter()
-                        .map(|(thread_id, machine, title)| {
-                            let title = one_line(&title).into();
-                            match machine {
-                                Some(machine) => {
-                                    let machine = crate::machines::machine(&machine, cx);
-                                    let on_open = machine
-                                        .store
-                                        .is_some()
-                                        .then(|| open_elsewhere(machine.id.clone(), thread_id));
-                                    SenderThread {
-                                        title,
-                                        machine: Some(machine.name),
-                                        on_open,
-                                    }
-                                }
-                                None => SenderThread {
-                                    title,
-                                    machine: None,
-                                    on_open: Some(open_thread(thread_id)),
-                                },
-                            }
-                        })
-                        .collect(),
-                )
-            }
-            _ => Sender::Tcode,
-        };
-        notices::incoming(
-            notices::Incoming {
-                id: &entry.id,
-                sender,
-                text,
-                markdown: self.md_states.get(&entry.id).map(|md| md.state.clone()),
-                image_host: self.workspace_store.read(cx).image_host(),
-                cwd,
-                steering,
-                compact: self.window_state.read(cx).compact,
-            },
-            window,
-            cx,
         )
     }
 }

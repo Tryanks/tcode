@@ -91,18 +91,14 @@ impl ToolThread {
         item.header.verb_text(item.status).map(|v| v.to_string())
     }
 
-    fn standing(
-        &self,
-        id: &str,
-        cx: &mut VisualTestContext,
-    ) -> crate::chat::timeline::thread_card::Standing {
+    fn standing(&self, id: &str, cx: &mut VisualTestContext) -> crate::store::SubThreadState {
         let entry = self.entry(id, cx);
         self.chat.read_with(cx, |chat, cx| {
             chat.timeline
                 .read(cx)
                 .thread_card(&entry, cx)
                 .unwrap_or_else(|| panic!("{id} stands as no card"))
-                .standing
+                .state
         })
     }
 
@@ -230,7 +226,7 @@ fn turn_events(prompt: &str, body: impl IntoIterator<Item = agent::AgentEvent>) 
 
 #[gpui::test]
 fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut TestAppContext) {
-    use crate::chat::timeline::thread_card::Standing;
+    use crate::store::SubThreadState;
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale("en");
     let (waited, ag, command, ended) = (
@@ -275,9 +271,9 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
     ];
     let (mut thread, cx) = ToolThread::open(cx, &turn_events("Earlier.", []));
     thread.provider("Start them.", live, "said", cx);
-    assert_eq!(thread.standing(waited, cx), Standing::Working);
-    assert_eq!(thread.standing(ag, cx), Standing::Background);
-    assert_eq!(thread.standing(ended, cx), Standing::Finished);
+    assert_eq!(thread.standing(waited, cx), SubThreadState::Working);
+    assert_eq!(thread.standing(ag, cx), SubThreadState::Background);
+    assert_eq!(thread.standing(ended, cx), SubThreadState::Completed);
     assert_eq!(
         thread.verb(command, cx).as_deref(),
         Some("Running in background")

@@ -147,19 +147,6 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
     }
 }
 
-pub(crate) fn on_machine_parts(machine: &str) -> (String, String) {
-    const ACTOR: &str = "\u{2}";
-    let template = tr_s!(
-        "machines.dispatch.on_machine",
-        actor = ACTOR,
-        machine = machine
-    );
-    match template.split_once(ACTOR) {
-        Some((before, after)) => (before.to_owned(), after.to_owned()),
-        None => (String::new(), template),
-    }
-}
-
 pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> String {
     match machine {
         Some(machine) => {

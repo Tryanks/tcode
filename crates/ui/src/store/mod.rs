@@ -104,9 +104,12 @@ impl TopicHold {
 
 mod apply;
 mod chat_queries;
+pub(crate) use chat_queries::Arrival;
+pub(crate) use chat_queries::{Attention, MessageSource, SubThreadState};
 mod command_output;
 mod deletion;
 mod history;
+pub(crate) use history::Receipt;
 mod providers;
 pub(crate) use providers::AgentChoice;
 pub(crate) mod images;

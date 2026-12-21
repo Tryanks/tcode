@@ -254,7 +254,12 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
                     })
                 )
                 .then_some(sender);
-                Mutation::append_authored_event(id, *ts, e, None, origin, |_| None).unwrap()
+                let record = StoredEvent {
+                    ts: Some(*ts),
+                    origin,
+                    ..e.clone().into()
+                };
+                Mutation::append_record(id, &record, |_| None).unwrap()
             })
             .collect();
         store.apply(&ms).unwrap();
@@ -757,7 +762,7 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         control_mcp::ControlOp::SendMessage(control_mcp::SendMessageParams {
             thread_ids: vec!["worker".into()],
             text: "One more check".into(),
-            mode: control_mcp::SendMode::Queue,
+            mode: Some(control_mcp::SendMode::Queue),
             attachments: None,
             request_id: None,
         }),

@@ -246,7 +246,7 @@ impl Render for ProviderLoginDialog {
                     body.child(
                         div()
                             .text_secondary(false, cx)
-                            .text_color(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
                             .child(t!("failed", message = message)),
                     )
                 })

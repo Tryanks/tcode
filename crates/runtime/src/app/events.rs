@@ -16,6 +16,7 @@ pub(super) struct TitleGeneration {
 impl AppState {
     pub(super) fn on_event(&mut self, session_id: &str, event: AgentEvent, cx: &mut HostCx) {
         let mut handed_over = Vec::new();
+        let mut accepted_envelope = None;
         if matches!(
             &event,
             AgentEvent::TurnCompleted { .. }
@@ -279,8 +280,7 @@ impl AppState {
 
             AgentEvent::TurnStarted { .. } => {
                 if let Some(resident) = self.resident_mut(session_id) {
-                    resident.turn_in_flight = true;
-                    resident.idle_since = None;
+                    resident.turn_began();
                 }
             }
             AgentEvent::SessionStarted { resume, model, .. } => {
@@ -372,16 +372,16 @@ impl AppState {
                 }
             }
             AgentEvent::SteerAccepted { request_id } => {
-                handed_over = self
-                    .resident_mut(session_id)
-                    .and_then(|resident| {
-                        let position = resident
-                            .pending_steers
-                            .iter()
-                            .position(|steer| steer.request_id == *request_id)?;
-                        Some(resident.pending_steers.remove(position).reports)
-                    })
-                    .unwrap_or_default();
+                if let Some(steer) = self.resident_mut(session_id).and_then(|resident| {
+                    let position = resident
+                        .pending_steers
+                        .iter()
+                        .position(|steer| steer.request_id == *request_id)?;
+                    Some(resident.pending_steers.remove(position))
+                }) {
+                    handed_over = steer.reports;
+                    accepted_envelope = Some(steer.envelope);
+                }
             }
             AgentEvent::SteerRejected { request_id } => {
                 self.record_event(session_id, &event, cx);
@@ -486,6 +486,18 @@ impl AppState {
         }
         self.record_approval_event(session_id, &event);
         self.record_handover(session_id, &event, &handed_over, cx);
+        if let Some(envelope) = accepted_envelope {
+            self.write_receipt(
+                session_id,
+                &envelope,
+                tcode_core::control::action::MESSAGE_DELIVERED,
+                Some(DeliveryHow::Steered),
+                cx,
+            );
+        }
+        if matches!(event, AgentEvent::TurnStarted { .. }) {
+            self.promote_queued_steers(session_id, cx);
+        }
         if let AgentEvent::ItemStarted(item) = &event {
             self.background_command_under_steer(session_id, item);
         }
@@ -631,31 +643,27 @@ impl AppState {
             }
             _ => None,
         };
-        let origin = match event {
+        let message = matches!(
+            event,
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::UserMessage { .. },
                 ..
-            })
-            | AgentEvent::SteerRequested { .. } => cx.origin,
-            _ => None,
-        };
+            }) | AgentEvent::SteerRequested { .. }
+        );
         let record = StoredEvent {
-            origin,
-            author: author.clone(),
+            origin: cx.origin.filter(|_| message),
+            author,
+            sender: cx.sender.clone().filter(|_| message),
+            delivery: cx.delivery.clone().filter(|_| message),
             ts: Some(ts),
             event: event.clone(),
             elided: None,
         };
+        let origin = record.origin;
+        let written = record.clone();
         if tcode_core::settlement::ThreadActivity::moves_clock(event)
             && let Some(activity) = self.thread_activity.get_mut(session_id)
         {
-            let message = matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem {
-                    content: ItemContent::UserMessage { .. },
-                    ..
-                }) | AgentEvent::SteerRequested { .. }
-            );
             let has_parent = message
                 && origin.is_none()
                 && self
@@ -699,10 +707,7 @@ impl AppState {
         self.enqueue_store_write(
             StoreWrite::AppendEvent {
                 id: session_id.to_string(),
-                ts,
-                author,
-                origin,
-                event: Box::new(event.clone()),
+                record: Box::new(written),
                 streams,
                 metas,
             },

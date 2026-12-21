@@ -485,12 +485,11 @@ impl SettingsPage {
                     _ => {
                         if state == UpdateProgress::FAILED {
                             body = body.child(
-                                crate::material::notice(cx.theme().warning, cx).child(
-                                    div()
-                                        .grow_min()
-                                        .text_secondary(false, cx)
-                                        .child(tr!("providers.tcode_update_failed", error = error)),
-                                ),
+                                crate::material::notice(crate::material::StatusTone::Warning, cx)
+                                    .child(div().grow_min().text_secondary(false, cx).child(tr!(
+                                        "providers.tcode_update_failed",
+                                        error = error
+                                    ))),
                             );
                         }
                         let download = match mode {

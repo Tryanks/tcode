@@ -47,9 +47,11 @@ pub(super) fn review_verdict_icon(
     cx: &App,
 ) -> (IconName, Hsla) {
     match verdict {
-        Some(PullRequestReviewState::Approved) => (IconName::BadgeCheck, cx.theme().success),
+        Some(PullRequestReviewState::Approved) => {
+            (IconName::BadgeCheck, cx.theme().success_foreground)
+        }
         Some(PullRequestReviewState::ChangesRequested) => {
-            (IconName::MessageSquareWarning, cx.theme().danger)
+            (IconName::MessageSquareWarning, cx.theme().danger_foreground)
         }
         Some(_) => (IconName::MessageSquare, muted),
         None => (IconName::CircleDot, muted),
@@ -60,7 +62,7 @@ pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, H
     match state {
         PullRequestBadgeState::Open => (
             IconName::GitPullRequest,
-            cx.theme().success,
+            cx.theme().success_foreground,
             "pull_requests.state_open",
         ),
         PullRequestBadgeState::Draft => (
@@ -80,9 +82,19 @@ pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, H
         ),
         PullRequestBadgeState::Closed => (
             IconName::GitPullRequestClosed,
-            cx.theme().danger,
+            cx.theme().danger_foreground,
             "pull_requests.state_closed",
         ),
+    }
+}
+pub(super) fn state_mark(state: PullRequestBadgeState, cx: &App) -> Hsla {
+    match state {
+        PullRequestBadgeState::Open => crate::material::StatusTone::Success.mark(cx),
+        PullRequestBadgeState::Closed => crate::material::StatusTone::Danger.mark(cx),
+        PullRequestBadgeState::Merged => cx.theme().merged,
+        PullRequestBadgeState::Draft | PullRequestBadgeState::Unknown => {
+            cx.theme().muted_foreground.opacity(0.5)
+        }
     }
 }
 fn row_state(
@@ -100,17 +112,17 @@ pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsl
     match checks {
         ChecksState::Passing => (
             IconName::CircleCheck,
-            cx.theme().success,
+            cx.theme().success_foreground,
             "pull_requests.checks_passing",
         ),
         ChecksState::Failing => (
             IconName::CircleX,
-            cx.theme().danger,
+            cx.theme().danger_foreground,
             "pull_requests.checks_failing",
         ),
         ChecksState::Pending => (
             IconName::CircleDashed,
-            cx.theme().warning,
+            cx.theme().warning_foreground,
             "pull_requests.checks_pending",
         ),
     }
@@ -122,12 +134,12 @@ pub(crate) fn review_appearance(
     match review {
         ReviewDecision::Approved => (
             IconName::BadgeCheck,
-            cx.theme().success,
+            cx.theme().success_foreground,
             "pull_requests.review_approved",
         ),
         ReviewDecision::ChangesRequested => (
             IconName::MessageSquareWarning,
-            cx.theme().danger,
+            cx.theme().danger_foreground,
             "pull_requests.review_changes_requested",
         ),
         ReviewDecision::Required => (
@@ -1084,7 +1096,7 @@ impl PullRequestsPanel {
                 .map_or(&[][..], |meta| meta.pull_request_operations.as_slice());
             let running = pull_request::stack_operation(operations, links, &key)
                 .filter(|operation| operation.covers(key.number))
-                .map(|operation| stack::chip_words(operation, store.host_now_secs(cx), cx));
+                .map(|operation| stack::chip_words(operation, store.host_now_secs(cx)));
             (stack::row_blocker(links, &key), running)
         };
         if let Some(kept) = crate::motion::shown((row_key.clone(), "blocker"), blocker, window, cx)
@@ -1112,7 +1124,9 @@ impl PullRequestsPanel {
             cx,
         );
         let trailing = (!compact).then(|| match running {
-            Some((icon, color, _, tooltip)) => (Some((icon.path(), color, tooltip)), None),
+            Some((icon, tone, _, tooltip)) => {
+                (Some((icon.path(), tone.foreground(cx), tooltip)), None)
+            }
             None => (
                 None,
                 snapshot
@@ -1366,13 +1380,13 @@ fn synced_line(
                     .flex_none()
                     .ml_1()
                     .font_family(mono.clone())
-                    .text_color(cx.theme().success)
+                    .text_color(cx.theme().success_foreground)
                     .child(additions),
                 div()
                     .flex_none()
                     .ml_1()
                     .font_family(mono)
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .child(fade_text(deletions))
             )
         })
@@ -1448,7 +1462,10 @@ fn snapshot_signals(
                 div().pl_1().child(
                     div()
                         .id("pr-conflict")
-                        .child(Icon::new(IconName::GitMergeConflict).text_color(cx.theme().warning))
+                        .child(
+                            Icon::new(IconName::GitMergeConflict)
+                                .text_color(cx.theme().warning_foreground),
+                        )
                         .with_text_tooltip(t!("conflict", base = base.clone())),
                 ),
             ),
@@ -2137,7 +2154,7 @@ impl Render for LinkDialog {
             div()
                 .min_h(cx.theme().tokens.typography.xs.line_height)
                 .text_xs_tok(cx)
-                .text_color(cx.theme().danger)
+                .text_color(cx.theme().danger_foreground)
                 .when_some(error, |slot, error| {
                     slot.child(error.fade(error.value.clone()))
                 }),

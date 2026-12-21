@@ -305,6 +305,7 @@ impl AppState {
                                 let _ = commands.try_send(question);
                             }
                         }
+                        state.promote_queued_steers(&session_id, cx);
                         if commands.configuration_changed() && !state.rewind_requests.contains_key(&session_id) {
                             state.resume_provider_queue(&session_id, cx);
                             return;

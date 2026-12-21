@@ -499,16 +499,16 @@ pub fn card_header_row(cx: &App) -> Div {
         .items_center()
 }
 
-pub fn notice(tone: Hsla, cx: &App) -> Div {
+pub fn notice(tone: StatusTone, cx: &App) -> Div {
     h_flex()
         .w_full()
         .rounded(radius_card(cx))
         .px(px(CARD_INSET))
         .py(px(10.))
         .gap(cx.theme().tokens.spacing.sm)
-        .bg(tone.opacity(0.12))
+        .bg(tone.subtle(cx))
         .border_1()
-        .border_color(tone.opacity(0.22))
+        .border_color(tone.border(cx))
 }
 
 pub fn empty_row(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -1019,6 +1019,94 @@ pub fn chip(label: impl Into<SharedString>, cx: &App) -> Div {
     semantic_chip(label, cx.theme().secondary, cx.theme().foreground, cx)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusTone {
+    Danger,
+    Warning,
+    Success,
+    Info,
+}
+
+impl StatusTone {
+    pub fn solid(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Self::Danger => theme.danger,
+            Self::Warning => theme.warning,
+            Self::Success => theme.success,
+            Self::Info => theme.info,
+        }
+    }
+
+    pub fn foreground(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Self::Danger => theme.danger_foreground,
+            Self::Warning => theme.warning_foreground,
+            Self::Success => theme.success_foreground,
+            Self::Info => theme.info_foreground,
+        }
+    }
+
+    pub fn subtle(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Self::Danger => theme.danger_subtle,
+            Self::Warning => theme.warning_subtle,
+            Self::Success => theme.success_subtle,
+            Self::Info => theme.info_subtle,
+        }
+    }
+
+    /// Small marks (dots, thin strokes) take the text step in light mode,
+    /// where the solid step is too faint at that size, and the solid step
+    /// in dark mode.
+    pub fn mark(self, cx: &App) -> Hsla {
+        cx.theme().by_mode(self.foreground(cx), self.solid(cx))
+    }
+
+    pub fn border(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Self::Danger => theme.danger_border,
+            Self::Warning => theme.warning_border,
+            Self::Success => theme.success_border,
+            Self::Info => theme.info_border,
+        }
+    }
+}
+
+/// A state reads as a coloured mark before quiet text, as the sidebar's
+/// status dots do, never as a filled pill.
+pub fn status_chip_surface(cx: &App) -> Div {
+    let theme = cx.theme();
+    gpui_base::h_flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .text_token(&theme.tokens.typography.xs)
+        .font_medium()
+        .text_color(theme.muted_foreground)
+}
+
+pub fn status_chip_dot(color: Hsla) -> Div {
+    status_dot(color).size(px(6.))
+}
+
+pub fn status_chip(tone: StatusTone, label: impl Into<SharedString>, cx: &App) -> Div {
+    marked_status_chip(tone.mark(cx), label, cx)
+}
+
+pub fn quiet_status_chip(label: impl Into<SharedString>, cx: &App) -> Div {
+    marked_status_chip(cx.theme().muted_foreground.opacity(0.5), label, cx)
+}
+
+pub fn marked_status_chip(mark: Hsla, label: impl Into<SharedString>, cx: &App) -> Div {
+    status_chip_surface(cx)
+        .child(status_chip_dot(mark))
+        .child(crate::widgets::fade_text(label.into()))
+}
+
 pub(crate) fn tracked_uppercase(text: &str) -> Div {
     gpui_base::h_flex().gap(px(0.84)).children(
         text.to_uppercase()
@@ -1322,7 +1410,7 @@ pub(crate) fn shown_error(
     crate::motion::fold_opt(id, error, window, cx, |error, _, cx| {
         div()
             .text_secondary(false, cx)
-            .text_color(cx.theme().danger)
+            .text_color(cx.theme().danger_foreground)
             .child(error.clone())
     })
 }

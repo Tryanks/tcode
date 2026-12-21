@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::QueuedPending;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedMessage {
@@ -17,6 +18,44 @@ pub struct QueuedMessage {
     pub(super) kept_settings: bool,
     pub(super) reports: Vec<ReportHandover>,
     pub(super) kind: QueuedMessageKind,
+    pub(super) envelope: Envelope,
+    pub(super) behind_turn: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Envelope {
+    pub(super) sender: Option<ThreadRef>,
+    pub(super) sent_at: Option<u64>,
+    pub(super) message_id: Option<String>,
+    pub(super) due: Option<u64>,
+    pub(super) steer_when_running: bool,
+}
+
+impl Envelope {
+    pub(super) fn delivery(&self, how: DeliveryHow) -> MessageDelivery {
+        MessageDelivery {
+            how,
+            sent_at: self.sent_at,
+            due: self.due,
+            message_id: self.message_id.clone(),
+        }
+    }
+
+    pub(super) fn from_host(cx: &HostCx) -> Self {
+        Self {
+            sent_at: Some(cx.clock().unix_millis()),
+            steer_when_running: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn local_sender(&self) -> Option<(&str, &str)> {
+        let sender = self
+            .sender
+            .as_ref()
+            .filter(|sender| sender.machine.is_none())?;
+        Some((&sender.thread_id, self.message_id.as_deref()?))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +107,12 @@ pub(super) fn native_skill_invocation(
         return text;
     }
     format!("/{rest}")
+}
+
+pub(super) fn unix_secs(time: SystemTime) -> Option<u64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs())
 }
 
 pub(super) fn attachment_paths(attachments: &[Attachment]) -> Vec<String> {
@@ -148,6 +193,26 @@ pub(super) struct PendingSteer {
     pub(super) space: Option<String>,
     pub(super) origin: Option<MessageOrigin>,
     pub(super) reports: Vec<ReportHandover>,
+    pub(super) kind: QueuedMessageKind,
+    pub(super) delivery_key: Option<String>,
+    pub(super) envelope: Envelope,
+}
+
+impl PendingSteer {
+    pub(super) fn of(request_id: String, message: QueuedMessage) -> Self {
+        Self {
+            request_id,
+            text: message.text,
+            attachments: message.attachments,
+            author: message.author,
+            space: message.space,
+            origin: Some(message.origin),
+            reports: message.reports,
+            kind: message.kind,
+            delivery_key: message.delivery_key,
+            envelope: message.envelope,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -486,6 +551,43 @@ impl ActiveSession {
         }
     }
 
+    pub(super) fn steers_now(&self) -> bool {
+        self.route(true) == SendRouting::Steer
+            && matches!(&self.runtime, Runtime::Live(commands) if commands.input_allowed().is_ok())
+    }
+
+    pub(super) fn promotable(&self, message: &QueuedMessage) -> bool {
+        message.envelope.steer_when_running
+            && self.delivery_in_flight.is_none()
+            && message.not_before.is_none()
+    }
+
+    pub(super) fn pending_of(&self, message: &QueuedMessage) -> Option<QueuedPending> {
+        if message.not_before.is_some() || self.delivery_in_flight == Some(message.id) {
+            return None;
+        }
+        let behind = self.turn_in_flight
+            || self
+                .queue
+                .iter()
+                .take_while(|other| other.id != message.id)
+                .any(|other| other.not_before.is_none());
+        let flagged = message.envelope.steer_when_running;
+        let preparing = self.preparing_turn();
+        if !behind {
+            None
+        } else if flagged
+            && (preparing || self.turn_in_flight)
+            && !self.meta.provider.caps().supports_steering
+        {
+            Some(QueuedPending::Unsupported)
+        } else if flagged && preparing {
+            Some(QueuedPending::Joining)
+        } else {
+            Some(QueuedPending::AfterTurn)
+        }
+    }
+
     pub(super) fn take_unsent(&mut self) -> Vec<QueuedMessage> {
         let (unsent, kept) = std::mem::take(&mut self.queue)
             .into_iter()
@@ -552,13 +654,18 @@ impl ActiveSession {
     }
 
     pub(super) fn requeue_steer(&mut self, steer: PendingSteer) {
-        self.push_queued(steer.text, steer.attachments);
-        if let Some(message) = self.queue.last_mut() {
-            message.author = steer.author;
-            message.space = steer.space;
-            message.origin = steer.origin.unwrap_or(MessageOrigin::Human);
-            message.reports = steer.reports;
-        }
+        let mut message = self.new_message(
+            steer.origin.unwrap_or(MessageOrigin::Human),
+            steer.text,
+            steer.attachments,
+            steer.kind,
+        );
+        message.author = steer.author;
+        message.space = steer.space;
+        message.reports = steer.reports;
+        message.delivery_key = steer.delivery_key;
+        message.envelope = steer.envelope;
+        self.enqueue(message);
     }
 
     pub(super) fn push_scheduled(
@@ -593,18 +700,85 @@ impl ActiveSession {
         }
     }
 
-    fn stamp_last(&mut self, default_window: Option<u64>) -> Option<&mut QueuedMessage> {
+    fn window_change(&self, default_window: Option<u64>) -> Option<u64> {
         let win =
             |s: &[OptionSelection]| agent::context_window::selected(&[], s).or(default_window);
-        let selected = matches!(self.runtime, Runtime::Live(_))
+        matches!(self.runtime, Runtime::Live(_))
             .then(|| win(&self.meta.option_selections))
             .filter(|s| *s != win(&self.live_option_selections))
-            .flatten();
+            .flatten()
+    }
+
+    fn stamp_last(&mut self, default_window: Option<u64>) -> Option<&mut QueuedMessage> {
+        let selected = self.window_change(default_window);
         let m = self.queue.last_mut()?;
         if selected.is_some() {
             m.context_window_changed = selected;
         }
         Some(m)
+    }
+
+    pub(super) fn came_due(
+        &mut self,
+        message: QueuedMessage,
+        default_window: Option<u64>,
+    ) -> QueuedMessage {
+        let due = message.not_before.and_then(unix_secs);
+        QueuedMessage {
+            not_before: None,
+            options: self.turn_options(),
+            context_window_changed: self.window_change(default_window),
+            kept_settings: false,
+            relay_transcript: None,
+            behind_turn: self.turn_in_flight,
+            envelope: Envelope {
+                due,
+                ..message.envelope
+            },
+            ..message
+        }
+    }
+
+    pub(super) fn seal_last(&mut self, envelope: Envelope) {
+        if let Some(message) = self.queue.last_mut() {
+            message.envelope = envelope;
+        }
+    }
+
+    pub(super) fn host_message(
+        &mut self,
+        origin: MessageOrigin,
+        text: String,
+        kind: QueuedMessageKind,
+        cx: &HostCx,
+    ) -> QueuedMessage {
+        let mut message = self.new_message(origin, text, Vec::new(), kind);
+        message.author = cx.author.clone();
+        message.space = cx.space.clone();
+        message.delivery_key = cx.delivery_key.clone();
+        message.envelope = Envelope::from_host(cx);
+        message
+    }
+
+    pub(super) fn enqueue(&mut self, message: QueuedMessage) {
+        self.idle_since = None;
+        self.queue.push(message);
+    }
+
+    pub(super) fn stamped(
+        &mut self,
+        text: String,
+        attachments: Vec<Attachment>,
+        default_window: Option<u64>,
+        cx: &HostCx,
+    ) -> QueuedMessage {
+        let origin = cx.origin.unwrap_or(MessageOrigin::Human);
+        let mut message = self.new_message(origin, text, attachments, QueuedMessageKind::User);
+        message.context_window_changed = self.window_change(default_window);
+        message.delivery_key = cx.delivery_key.clone();
+        message.author = cx.author.clone();
+        message.space = cx.space.clone();
+        message
     }
 
     pub(super) fn stamp_queued(&mut self, default_window: Option<u64>, cx: &HostCx) {
@@ -662,11 +836,23 @@ impl ActiveSession {
         attachments: Vec<Attachment>,
         kind: QueuedMessageKind,
     ) -> u64 {
+        let message = self.new_message(origin, text, attachments, kind);
+        let id = message.id;
+        self.queue.push(message);
+        id
+    }
+
+    pub(super) fn new_message(
+        &mut self,
+        origin: MessageOrigin,
+        text: String,
+        attachments: Vec<Attachment>,
+        kind: QueuedMessageKind,
+    ) -> QueuedMessage {
         self.idle_since = None;
         let id = self.next_queue_id;
         self.next_queue_id += 1;
-        let options = self.turn_options();
-        self.queue.push(QueuedMessage {
+        QueuedMessage {
             delivery_key: None,
             author: None,
             space: None,
@@ -677,13 +863,25 @@ impl ActiveSession {
             relay_transcript: None,
             attachments,
             not_before: None,
-            options,
+            options: self.turn_options(),
             context_window_changed: None,
             kept_settings: false,
             reports: Vec::new(),
             kind,
-        });
-        id
+            envelope: Envelope::default(),
+            behind_turn: self.turn_in_flight,
+        }
+    }
+
+    pub(super) fn turn_began(&mut self) {
+        self.turn_in_flight = true;
+        self.idle_since = None;
+        let delivering = self.delivery_in_flight;
+        for message in &mut self.queue {
+            if Some(message.id) != delivering {
+                message.behind_turn = true;
+            }
+        }
     }
 
     pub(super) fn dispatch_next_pending(&mut self, now: SystemTime) -> Result<bool, ()> {
@@ -743,9 +941,8 @@ impl ActiveSession {
             .iter()
             .position(|message| message.id == delivery_id)?;
         self.delivery_in_flight = None;
-        self.turn_in_flight = true;
-        self.idle_since = None;
         let message = self.queue.remove(position);
+        self.turn_began();
         self.turn_woken_by_control = message.kind == QueuedMessageKind::OrchestrateCallback
             && is_control_callback(&message.text);
         Some(message)

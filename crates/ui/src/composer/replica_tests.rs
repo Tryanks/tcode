@@ -89,6 +89,10 @@ fn queued(
         text: text.into(),
         fire_at_unix_secs,
         space_held: false,
+        origin: None,
+        sender: None,
+        message_id: None,
+        pending: None,
     }
 }
 

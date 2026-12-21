@@ -634,7 +634,7 @@ impl WorkspaceStore {
             Some(held) if continuation == Some(from) && held.end == from => {
                 held.extend(records, end);
             }
-            _ => *held = Some(history::HeldHistory::new(from, end, records)),
+            _ => *held = Some(history::HeldHistory::new(session_id, from, end, records)),
         }
         thread.catching_up = false;
         self.host.remember_after(topic, end);
