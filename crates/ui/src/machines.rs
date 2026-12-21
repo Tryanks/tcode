@@ -206,6 +206,7 @@ pub(crate) fn standing(child: &RemoteChild, machine: &Machine, cx: &App) -> Stan
         }
         RemoteChildState::Failed => Standing::Execution(AgentExecution::Failed),
         RemoteChildState::Cancelled => Standing::Execution(AgentExecution::Cancelled),
+        RemoteChildState::Interrupted => Standing::Execution(AgentExecution::Interrupted),
         RemoteChildState::MachineLeft => Standing::MachineLeft,
     }
 }

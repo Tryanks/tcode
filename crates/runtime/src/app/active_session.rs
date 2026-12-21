@@ -65,15 +65,7 @@ pub(super) struct ReportHandover {
     pub(super) remote: Option<(String, String)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum QueuedMessageKind {
-    User,
-    OrchestrateCallback,
-    PullRequestWake {
-        key: tcode_core::pull_request::PullRequestKey,
-        id: String,
-    },
-}
+pub(super) use tcode_core::session::QueuedMessageKind;
 
 impl QueuedMessage {
     pub(super) fn wire_text(&self, provider_commands: &[ProviderCommand]) -> String {

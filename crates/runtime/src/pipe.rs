@@ -727,6 +727,12 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         resp OpenRewoundBranch { session_id turn checkpoint_id } => CommandResponse::SessionId(app.open_rewound_branch(&session_id, turn, &checkpoint_id, cx));
         ;
         Command::StopStackRebase { key, stack, .. } => app.stop_stack_rebase(&key, stack),
+        Command::SuspendThreads { .. } | Command::RestoreCutOff { .. } | Command::DismissCutOff { .. } => {
+            return CommandOutcome::Immediate(Err(ProtocolError::new(
+                ProtocolError::UNSUPPORTED,
+                "this host does not handle that command yet",
+            )));
+        }
         cmd @ (Command::InstallProviderPlugin { .. }
         | Command::UninstallProviderPlugin { .. }
         | Command::SetProviderPluginEnabled { .. }

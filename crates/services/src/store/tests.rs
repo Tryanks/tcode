@@ -1787,3 +1787,43 @@ fn an_interrupted_switch_starts_over_and_an_older_build_never_opens_a_partial_st
         b"someone else's"
     );
 }
+
+#[test]
+fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
+    let dir = DataDir::new();
+    let store = dir.store();
+    store.upsert_meta(&meta_at("thread", dir.path())).unwrap();
+    store.close().unwrap();
+    let db = db::Db::open(&dir.path().join(DB_FILE), None).unwrap();
+    db.write(|db, c| db.execute(c, "DROP TABLE queued_messages", ()).map(drop))
+        .unwrap();
+    db.checkpoint().unwrap();
+    drop(db);
+
+    let message = |text: &str, not_before| tcode_core::session::StoredQueuedMessage {
+        origin: tcode_core::session::MessageOrigin::Human,
+        author: None,
+        space: None,
+        text: text.into(),
+        relay_transcript: None,
+        attachments: Vec::new(),
+        not_before,
+        effort: None,
+        reports: Vec::new(),
+        kind: tcode_core::session::QueuedMessageKind::User,
+        unconfirmed: false,
+    };
+    let queue = vec![
+        message("queued", None),
+        message("scheduled", Some(1_700_000_000_000)),
+    ];
+    let store = dir.store();
+    store
+        .apply(&[Mutation::replace_queue("thread", queue.clone())])
+        .unwrap();
+    store.close().unwrap();
+    assert_eq!(
+        dir.store().load_queued_messages().unwrap(),
+        HashMap::from([("thread".to_owned(), queue)])
+    );
+}

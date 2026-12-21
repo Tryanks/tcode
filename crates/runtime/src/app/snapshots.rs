@@ -707,6 +707,9 @@ impl<'a> ActivityProjection<'a> {
             latest_activity: resident
                 .filter(|_| working)
                 .and_then(|session| session.timeline.latest_activity()),
+            held_messages: resident
+                .filter(|session| session.queue_held)
+                .map_or(0, |session| session.queue.len() as u32),
         }
     }
 }

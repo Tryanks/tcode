@@ -112,6 +112,10 @@ impl BuildVersion {
     pub fn takes_agent_titles(&self) -> bool {
         self.protocol_version >= 41
     }
+
+    pub fn takes_cut_off_children(&self) -> bool {
+        self.protocol_version >= 41
+    }
 }
 
 impl UpdateMode {

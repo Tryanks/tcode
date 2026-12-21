@@ -126,6 +126,38 @@ fn model_switches_have_a_literal_wire_and_a_v40_clients_whole_list_still_reads()
 }
 
 #[test]
+fn cut_off_commands_have_a_literal_wire() {
+    let wire = |kind: &str, content: serde_json::Value| json!({"id": 1, "payload": {"type": "command", "content": {"type": kind, "content": content}}});
+    let ids = || vec!["child".to_owned(), "lead".to_owned()];
+    for (command, wire) in [
+        (
+            Command::SuspendThreads {
+                cause: tcode_core::project::CutOffCause::Restart,
+            },
+            wire("suspend_threads", json!({"cause": "restart"})),
+        ),
+        (
+            Command::RestoreCutOff { session_ids: ids() },
+            wire("restore_cut_off", json!({"session_ids": ["child", "lead"]})),
+        ),
+        (
+            Command::DismissCutOff { session_ids: ids() },
+            wire("dismiss_cut_off", json!({"session_ids": ["child", "lead"]})),
+        ),
+    ] {
+        let message = ClientMessage {
+            principal: None,
+            key: None,
+            id: 1,
+            payload: ClientPayload::Command(command),
+        };
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{

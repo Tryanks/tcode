@@ -211,6 +211,7 @@ crate::serde_types! {
         Reported,
         Failed,
         Cancelled,
+        Interrupted,
         /// Its lead settled it.
         Settled,
         /// The machine left the group.

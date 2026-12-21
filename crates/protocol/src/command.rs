@@ -27,6 +27,9 @@ crate::wire::wire_types! {
         ReportPreviewTabs { session_id: String, client_id: String, tabs: Vec<crate::PreviewTab> },
         ReportPreviewInput { session_id: String, client_id: String },
         ApplyPendingRelaunch, OpenLatestSession, ShutdownAllAndFlush, ReloadProvider,
+        SuspendThreads { cause: tcode_core::project::CutOffCause },
+        RestoreCutOff { session_ids: Vec<String> },
+        DismissCutOff { session_ids: Vec<String> },
         SetHostToken { host: String, token: Option<String>, ? email: String },
         VerifyHostToken { host: String, token: String, ? email: String },
         RefreshHostCredentials,
@@ -238,6 +241,7 @@ impl Command {
                 | Self::ReportPreviewTabs { .. }
                 | Self::ReportPreviewInput { .. }
                 | Self::ShutdownAllAndFlush
+                | Self::SuspendThreads { .. }
                 | Self::OpenLatestSession
                 | Self::RefreshHostCredentials
                 | Self::RunPullRequestAction { .. }

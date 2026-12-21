@@ -573,7 +573,7 @@ fn remote_row(
         _ => None,
     };
     let delivery = match child.state {
-        RemoteChildState::Running => AgentDelivery::Running,
+        RemoteChildState::Running | RemoteChildState::Interrupted => AgentDelivery::Running,
         RemoteChildState::Reported | RemoteChildState::Failed
             if child.pending == Some(RemoteChildOp::Settle) =>
         {
