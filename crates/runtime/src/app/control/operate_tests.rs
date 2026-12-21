@@ -1048,11 +1048,9 @@ fn starting_a_collaboration_leads_it_with_the_preset_lead_and_nothing_the_caller
     let started = state
         .control_op(cx, "caller", dispatch("lead-it", |_| {}))
         .unwrap();
-    let meta = cx
-        .seen()
-        .session(started["thread_id"].as_str().unwrap())
-        .unwrap()
-        .clone();
+    let thread_id = started["thread_id"].as_str().unwrap();
+    cx.run_until_seen(|view| view.session(thread_id).is_some());
+    let meta = cx.seen().session(thread_id).unwrap();
     assert_eq!(meta.collaboration_id.as_deref(), Some("delivery"));
     assert_eq!(meta.provider, ProviderKind::ClaudeCode);
     assert_eq!(meta.model.as_deref(), Some("decider"));
