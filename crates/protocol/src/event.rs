@@ -154,6 +154,7 @@ crate::wire::wire_types! {
         pub waiting_for_approval: bool, pub waiting_for_input: bool, * pub asking: SubagentAsking,
         pub settle_blocked: bool, pub failed: bool, pub unread: bool, ? pub last_activity_at: u64,
         pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
+        ~ pub held_messages: u32,
     }
     pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
     pub enum AskingKind @copy @snake { Approval, Question }
@@ -370,6 +371,10 @@ impl HarnessDescription {
 }
 
 impl SessionActivity {
+    pub fn at_work(&self) -> bool {
+        self.working || self.background.tasks > 0
+    }
+
     pub fn attention(activity: Option<&Self>, unread: bool) -> tcode_core::thread_sort::Attention {
         use tcode_core::thread_sort::Attention;
         match activity {

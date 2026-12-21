@@ -11,7 +11,7 @@ use smol::channel::{Receiver, Sender};
 
 use crate::actor::{self, EventSenderExt as _, SessionActor, TransportOutcome};
 use crate::process::{
-    ChildOutput, LaunchFile, ProcessTree, send_json as write_json, spawn_line_reader,
+    ChildInput, ChildOutput, LaunchFile, ProcessTree, send_json as write_json, spawn_line_reader,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
@@ -282,7 +282,7 @@ async fn build_actor(
         "pi",
         Some(&opts.processes),
     )?;
-    let stdin = BufWriter::new(stdin);
+    let stdin = ChildInput::new(BufWriter::new(stdin));
     let (line_rx, _) = spawn_line_reader(stdout, "pi-rpc-stdout", None, true);
     let stderr_tail = crate::process::StderrTail::default();
     let _ = stderr_tail.spawn(stderr, "pi-rpc-stderr", "pi");
@@ -320,7 +320,7 @@ async fn build_actor(
 struct PiActor {
     clock: crate::Clock,
     child: ProcessTree<Child>,
-    stdin: BufWriter<ChildStdin>,
+    stdin: ChildInput<BufWriter<ChildStdin>>,
     lines: Receiver<ChildOutput>,
     events: Sender<AgentEvent>,
     mapper: PiMapper,
@@ -568,6 +568,7 @@ impl SessionActor for PiActor {
             | SessionCommand::ClearGoal
             | SessionCommand::ReadAccountUsage { .. }
             | SessionCommand::AskSideQuestion { .. }
+            | SessionCommand::Suspend
             | SessionCommand::Shutdown => Ok(()),
         }
     }
@@ -586,6 +587,18 @@ impl SessionActor for PiActor {
                 TransportOutcome::Closed("pi RPC process closed stdout".into())
             }
         }
+    }
+
+    async fn suspend(&mut self) -> smol::Task<()> {
+        self.mapper.interrupt_pending = true;
+        if let Err(error) = self.cancel_pending_ui().await {
+            log::warn!("pi: could not dismiss its open prompts: {error}");
+        }
+        if let Err(error) = self.send(&json!({"type":"abort"})) {
+            log::warn!("pi: could not abort the running turn: {error}");
+        }
+        self.stdin.close();
+        self.child.exited()
     }
 
     async fn teardown(mut self, reason: Option<String>) -> Option<String> {

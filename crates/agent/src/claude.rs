@@ -29,6 +29,7 @@ use crate::{
 const WORKTREE_CREATE_CALLBACK: &str = "tcode-worktree-create";
 const WORKTREE_REMOVE_CALLBACK: &str = "tcode-worktree-remove";
 const SUBAGENT_WORKTREE_PREFIX: &str = "agent-";
+const CONTINUATION_PROMPT: &str = "Continue from where you left off.";
 
 fn effective_permission_mode(internal: &str, extra_args: &[String]) -> String {
     let mut effective = internal.to_owned();
@@ -306,7 +307,7 @@ impl ClaudeActor {
             effective_permission_mode(launch_permission_mode, &opts.extra_args);
 
         let mut cmd = crate::process::async_harness_command(&binary);
-        cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
+        cmd.envs(launch_env(opts.continue_cut_off));
         let instructions_file = opts
             .instructions
             .as_deref()
@@ -334,8 +335,7 @@ impl ClaudeActor {
 
         cmd.current_dir(&opts.cwd)
             .env_remove("CLAUDECODE")
-            .env_remove("CLAUDE_CODE_ENTRYPOINT")
-            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+            .env_remove("CLAUDE_CODE_ENTRYPOINT");
         let crate::process::PipedChild {
             child,
             stdin,
@@ -403,6 +403,7 @@ impl ClaudeActor {
 
         let mut mapper = Mapper::new_configured(applied_permission_mode);
         mapper.applied_settings = launch;
+        mapper.continuation = opts.continue_cut_off.then_some(Continuation::Asked);
         mapper.launch_cwd = Some(opts.cwd.clone());
         mapper.cwd = Some(opts.cwd);
         mapper.worktrees = opts.worktrees;
@@ -425,6 +426,26 @@ impl ClaudeActor {
             stderr_task,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Continuation {
+    Asked,
+    Running,
+}
+
+fn launch_env(continue_cut_off: bool) -> Vec<(&'static str, &'static str)> {
+    let mut env = vec![
+        ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
+        ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1"),
+    ];
+    if continue_cut_off {
+        env.extend([
+            ("CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "1"),
+            ("CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS", "1"),
+        ]);
+    }
+    env
 }
 
 fn launch_args(
@@ -1070,6 +1091,7 @@ impl SessionActor for ClaudeActor {
             }
             SessionCommand::RetryTurn { .. }
             | SessionCommand::MoveTo { .. }
+            | SessionCommand::Suspend
             | SessionCommand::Shutdown => {}
             SessionCommand::RespondWorktree { request_id, answer } => {
                 match self.mapper.worktree_response(&request_id, &answer) {
@@ -1188,7 +1210,7 @@ impl SessionActor for ClaudeActor {
             }
             Ok(ClaudeTransport::Eof) | Err(_) => {
                 self.provider_exited = true;
-                TransportOutcome::Closed(match self.child.try_status().ok().flatten() {
+                TransportOutcome::Closed(match self.child.exit_status() {
                     Some(status) => format!("claude exited with {status}"),
                     None => "claude closed stdout".into(),
                 })
@@ -1199,6 +1221,12 @@ impl SessionActor for ClaudeActor {
     async fn settle_shutdown(&mut self) {
         let _ = self.stdin.close().await;
         let _ = self.child.kill();
+    }
+
+    async fn suspend(&mut self) -> smol::Task<()> {
+        self.mapper.stopping = true;
+        self.child.terminate();
+        self.child.exited()
     }
 
     async fn teardown(mut self, reason: Option<String>) -> Option<String> {
@@ -1970,6 +1998,7 @@ pub(crate) struct Mapper {
     usage_message_ids: HashSet<String>,
     result_ids: HashSet<String>,
     pending_steers: VecDeque<String>,
+    stopping: bool,
     saw_requesting: bool,
     background_tasks: Vec<crate::BackgroundTask>,
     background_drain_withheld: bool,
@@ -1988,6 +2017,8 @@ pub(crate) struct Mapper {
     limit_resets_at: Option<u64>,
     warned_stop_reason: Option<String>,
     pending_edit_diff: Option<String>,
+    continuation: Option<Continuation>,
+    continuation_prompt: Option<String>,
 }
 
 impl Mapper {
@@ -2070,7 +2101,8 @@ impl Mapper {
             events.extend(self.fold_child_events(child));
             return events;
         }
-        match msg.str_at("type") {
+        let mut events = self.on_continuation(&msg);
+        events.extend(match msg.str_at("type") {
             Some("system") => self.on_system(&msg),
             Some("stream_event") => {
                 let mut events = self.synthesized_turn_started();
@@ -2098,6 +2130,52 @@ impl Mapper {
                 log::debug!("claude: ignoring message type {other:?}");
                 Vec::new()
             }
+        });
+        events
+    }
+
+    fn on_continuation(&mut self, msg: &Value) -> Vec<AgentEvent> {
+        if self.continuation.is_none() {
+            return Vec::new();
+        }
+        match msg.str_at("type") {
+            Some("user") => {
+                if let Some(text) = prompt_text(msg) {
+                    self.continuation_prompt = Some(text);
+                }
+                Vec::new()
+            }
+            Some("assistant" | "stream_event" | "result") if msg.get("resume_reason").is_some() => {
+                self.continuation = None;
+                let started = self.synthesized_turn_started();
+                let text = self
+                    .continuation_prompt
+                    .take()
+                    .unwrap_or_else(|| CONTINUATION_PROMPT.to_owned());
+                let mut events = vec![AgentEvent::ItemCompleted(ThreadItem::new(
+                    format!(
+                        "claude-continuation-{}",
+                        self.current_turn_id.as_deref().unwrap_or_default()
+                    ),
+                    ItemContent::user(text, Vec::new()),
+                ))];
+                events.extend(started);
+                events
+            }
+            Some("system") if msg.str_at("subtype") == Some("session_state_changed") => {
+                match msg.str_at("state") {
+                    Some("running") => {
+                        self.continuation = Some(Continuation::Running);
+                        Vec::new()
+                    }
+                    Some("idle") => {
+                        self.continuation = None;
+                        vec![AgentEvent::ContinuationDeclined]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -2307,6 +2385,9 @@ impl Mapper {
     }
 
     fn accept_pending_steers(&mut self) -> Vec<AgentEvent> {
+        if self.stopping {
+            return Vec::new();
+        }
         self.pending_steers
             .drain(..)
             .map(|request_id| AgentEvent::SteerAccepted { request_id })
@@ -2420,6 +2501,25 @@ impl Mapper {
         self.outgoing.push(read);
         events
     }
+}
+
+fn prompt_text(msg: &Value) -> Option<String> {
+    let text = match msg.pointer("/message/content")? {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks)
+            if blocks
+                .iter()
+                .all(|block| block.str_at("type") == Some("text")) =>
+        {
+            blocks
+                .iter()
+                .filter_map(|block| block.str_at("text"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn notice(text: Option<&Value>) -> Vec<AgentEvent> {

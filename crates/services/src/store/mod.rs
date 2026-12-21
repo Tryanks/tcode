@@ -8,6 +8,7 @@ mod migrate;
 mod moves;
 mod moving;
 mod projection;
+mod queue;
 mod relocate;
 mod rows;
 mod search;
@@ -17,7 +18,7 @@ mod tests;
 mod turn_index;
 
 pub use compact::{Compaction, CompactionPlan};
-pub use log_read::LogRead;
+pub use log_read::{LogRead, ThreadTail};
 pub use migrate::{Migration, MigrationPhase, MigrationProgress};
 pub use moving::{ChunkWait, MovePlan, StepOutcome, StorageStep, StorageWork};
 pub use projection::ProjectionPublication;
@@ -39,7 +40,9 @@ use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
 use rows::{Storage, Stored};
 use serde::{Deserialize, Serialize};
 use tcode_core::project::{IndexFile, Project, SessionMeta};
-use tcode_core::session::{Author, MessageDelivery, StoredEvent, SupersededStream, ThreadRef};
+use tcode_core::session::{
+    Author, MessageDelivery, StoredEvent, StoredQueuedMessage, SupersededStream, ThreadRef,
+};
 
 const DATA_DIR_ENV: &str = "TCODE_DATA_DIR";
 const DB_FILE: &str = "tcode.db";
@@ -202,6 +205,7 @@ struct Live {
     db: Arc<Storage>,
     ownership: File,
     in_flight: usize,
+    kept_queues: bool,
 }
 
 static STORES: LazyLock<Mutex<HashMap<PathBuf, Weak<Shared>>>> = LazyLock::new(Default::default);
@@ -235,6 +239,10 @@ enum Op {
     ImportEventLog {
         session_id: String,
         path: PathBuf,
+    },
+    ReplaceQueue {
+        session_id: String,
+        messages: Vec<StoredQueuedMessage>,
     },
     Move(MoveOp),
 }
@@ -341,6 +349,13 @@ impl Mutation {
         })
     }
 
+    pub fn replace_queue(session_id: &str, messages: Vec<StoredQueuedMessage>) -> Self {
+        Self(Op::ReplaceQueue {
+            session_id: session_id.to_owned(),
+            messages,
+        })
+    }
+
     pub fn put_move_record(id: &str, body: Vec<u8>) -> Self {
         Self(Op::Move(MoveOp::PutRecord {
             id: id.to_owned(),
@@ -391,6 +406,7 @@ impl Mutation {
             | Op::UpsertProject(_)
             | Op::RemoveProject(_)
             | Op::KeepWorktree(_)
+            | Op::ReplaceQueue { .. }
             | Op::Move(_) => None,
         }
     }
@@ -991,11 +1007,14 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
             ));
         }
     }
+    let mut kept_queues = false;
     db.write(|db, connection| {
+        kept_queues = queue::has_table(db, connection)?;
         turn_index::create_tables(db, connection)?;
         search::create_tables(db, connection)?;
         activity::create_table(db, connection)?;
         moves::create_tables(db, connection)?;
+        queue::create_table(db, connection)?;
         projection::create_cache(db, connection)
     })?;
     let codec = moving::load_codec(&db)?;
@@ -1006,6 +1025,7 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
         db: Arc::new(Storage::new(db, root, codec, source)),
         ownership,
         in_flight: 0,
+        kept_queues,
     })
 }
 
@@ -1268,6 +1288,7 @@ fn apply_op(
                 "DELETE FROM sessions WHERE id = ?1",
                 (id.as_str(),),
             )?;
+            queue::forget(st, connection, id)?;
         }
         Op::RemoveProject(id) => {
             if let Some(previous) = stored_project(st, connection, id)? {
@@ -1289,6 +1310,10 @@ fn apply_op(
         Op::ImportEventLog { session_id, path } => {
             moves::import_event_log(st, connection, encoder, session_id, path)?;
         }
+        Op::ReplaceQueue {
+            session_id,
+            messages,
+        } => queue::replace(st, connection, session_id, messages)?,
         Op::Move(op) => moves::apply(st, connection, op)?,
     }
     Ok(())

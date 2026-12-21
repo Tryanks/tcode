@@ -29,14 +29,19 @@ pub(crate) struct MachineWork {
     in_flight: HashMap<String, bool>,
     queued_there: HashSet<String>,
     reports_sent: HashMap<String, String>,
+    interrupted_there: HashSet<String>,
     check: Option<HostTask<()>>,
     watching: bool,
 }
 
 pub(crate) fn running_remote_children(lead: &SessionMeta) -> impl Iterator<Item = &RemoteChild> {
-    lead.remote_children
-        .iter()
-        .filter(|child| child.subagent && child.state == RemoteChildState::Running)
+    lead.remote_children.iter().filter(|child| {
+        child.subagent
+            && matches!(
+                child.state,
+                RemoteChildState::Running | RemoteChildState::Interrupted
+            )
+    })
 }
 
 impl AppState {
@@ -181,6 +186,7 @@ impl AppState {
         }
         self.send_remote_child_work(machine, cx);
         self.send_reports_to_leads(machine, cx);
+        self.send_interruptions_to_leads(machine, cx);
         self.send_watch_firings_to(machine, cx);
     }
 

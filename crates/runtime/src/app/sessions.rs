@@ -1269,6 +1269,7 @@ impl AppState {
         }
         meta.settled_override = Some(SettledOverride::Settled);
         meta.unsettled_at = None;
+        meta.cut_off = None;
         self.end_pull_request_watches(&mut meta);
         meta.pinned_at = None;
         meta.pin_order = None;
@@ -1501,6 +1502,7 @@ impl AppState {
             .map(|meta| {
                 let mut meta = meta.clone();
                 meta.archived_at = Some(archived_at);
+                meta.cut_off = None;
                 if meta.is_dispatched() && !meta.is_settled() && meta.cancelled_at.is_none() {
                     meta.cancelled_at = Some(archived_at);
                 }
@@ -1594,6 +1596,7 @@ impl AppState {
                 .remove(&ConversationDestination::Thread(id.clone()));
             self.close_orchestrator_children(id, cx);
             self.settings.last_visited.remove(id);
+            self.stored_queues.remove(id);
         }
         if metas
             .iter()
@@ -2583,6 +2586,7 @@ impl AppState {
         let session_id = meta.id.clone();
         let provider_commands = self.cached_provider_commands_for(&meta);
         let mut active = ActiveSession::new(meta, false, provider_commands);
+        self.adopt_stored_queue(&mut active, cx);
         self.restore_terminal_workspace(&mut active);
         self.residents.live.insert(session_id.clone(), active);
         self.schedule_timeline_load(

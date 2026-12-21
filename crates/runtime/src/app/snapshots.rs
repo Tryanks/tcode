@@ -707,6 +707,7 @@ impl<'a> ActivityProjection<'a> {
             latest_activity: resident
                 .filter(|_| working)
                 .and_then(|session| session.timeline.latest_activity()),
+            held_messages: self.state.held_messages(&meta.id, resident),
         }
     }
 }
@@ -1301,7 +1302,7 @@ impl AppState {
         })
     }
 
-    fn open_requests<'a>(
+    pub(super) fn open_requests<'a>(
         &'a self,
         session_id: &str,
         session: &'a ActiveSession,

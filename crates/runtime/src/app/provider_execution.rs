@@ -322,6 +322,7 @@ pub(super) fn command_uses_model(command: &SessionCommand) -> bool {
         | SessionCommand::UndoRewind { .. }
         | SessionCommand::ClearGoal
         | SessionCommand::ReadAccountUsage { .. }
+        | SessionCommand::Suspend
         | SessionCommand::Shutdown => false,
     }
 }

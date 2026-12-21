@@ -55,6 +55,10 @@ impl AppState {
                 self.on_turn_accepted(session_id, *delivery_id, cx);
                 return;
             }
+            AgentEvent::ContinuationDeclined => {
+                self.continuation_declined(session_id, cx);
+                return;
+            }
             AgentEvent::WorktreeRequested {
                 request_id,
                 request,
@@ -103,6 +107,9 @@ impl AppState {
                     }
                     self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
                 }
+                return;
+            }
+            AgentEvent::SessionClosed { .. } if self.suspended_thread_closed(session_id, cx) => {
                 return;
             }
             AgentEvent::SessionClosed { reason } => {
@@ -281,6 +288,9 @@ impl AppState {
             AgentEvent::TurnStarted { .. } => {
                 if let Some(resident) = self.resident_mut(session_id) {
                     resident.turn_began();
+                    if resident.meta.cut_off.is_some() {
+                        self.cut_off_turn_continues(session_id, cx);
+                    }
                 }
             }
             AgentEvent::SessionStarted { resume, model, .. } => {
@@ -485,7 +495,15 @@ impl AppState {
             _ => {}
         }
         self.record_approval_event(session_id, &event);
+        let origin = cx.origin;
+        if self
+            .resident(session_id)
+            .is_some_and(|resident| resident.continuing)
+        {
+            cx.origin = Some(MessageOrigin::Server);
+        }
         self.record_handover(session_id, &event, &handed_over, cx);
+        cx.origin = origin;
         if let Some(envelope) = accepted_envelope {
             self.write_receipt(
                 session_id,
@@ -549,8 +567,10 @@ impl AppState {
                 .filter(|active| active.meta.id == session_id)
             {
                 active.turn_in_flight = false;
-                let restartable =
-                    active.background_task_count == 0 && !native_subagents_running && !rewinding;
+                let restartable = active.background_task_count == 0
+                    && !native_subagents_running
+                    && !rewinding
+                    && self.suspension.is_none();
                 restart = restartable
                     && !active.queue.is_empty()
                     && !active.queue_held
@@ -1087,6 +1107,7 @@ impl AppState {
 pub(super) fn title_turn_options() -> TurnOptions {
     TurnOptions {
         effort: Some(AI_TITLE_REASONING_EFFORT.into()),
+        continues_cut_off: false,
     }
 }
 

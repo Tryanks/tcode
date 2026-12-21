@@ -111,6 +111,15 @@ impl AppState {
             })
             .collect();
         for (session_id, id) in due {
+            if let Some(held) = self
+                .resident_mut(&session_id)
+                .filter(|session| session.queue_held)
+            {
+                for message in held.queue.iter_mut().filter(|message| message.id == id) {
+                    message.envelope.due = message.not_before.take().and_then(unix_secs);
+                }
+                continue;
+            }
             let default_window = self.default_context_window(&session_id);
             let Some(message) = self.resident_mut(&session_id).and_then(|session| {
                 let message = session.take_queued(id)?;
@@ -132,7 +141,11 @@ impl AppState {
                     }
                 }
             }
-            if !had_due {
+            if !had_due
+                || self
+                    .resident(&session_id)
+                    .is_some_and(|parked| parked.queue_held)
+            {
                 continue;
             }
 
@@ -287,6 +300,35 @@ impl AppState {
         push: impl FnOnce(&mut ActiveSession),
         cx: &mut HostCx,
     ) {
+        let waits_for_restore = self
+            .find_meta(id)
+            .filter(|meta| meta.cut_off.is_some())
+            .filter(|_| {
+                self.resident(id).is_none_or(|session| {
+                    matches!(session.runtime, Runtime::Idle)
+                        && !session.continuing
+                        && (session.queue.is_empty() || session.queue_held)
+                })
+            });
+        let Some(meta) = waits_for_restore else {
+            self.queue_turn(id, push, cx);
+            return;
+        };
+        if self.resident(id).is_none() {
+            self.load_background_session(meta, cx);
+        }
+        if let Some(session) = self.resident_mut(id) {
+            push(session);
+            session.queue_held = !session.queue.is_empty();
+        }
+    }
+
+    pub(super) fn queue_turn(
+        &mut self,
+        id: &str,
+        push: impl FnOnce(&mut ActiveSession),
+        cx: &mut HostCx,
+    ) {
         if self.residents.live.contains_key(id) {
             let session = self.resident_mut(id).unwrap();
             push(session);
@@ -432,6 +474,7 @@ impl AppState {
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
+        active.queue_held = false;
         active.push_queued(text, attachments);
         active.stamp_queued(default_window, cx);
         if let Some(mut message) = active.queue.pop() {
@@ -574,7 +617,7 @@ impl AppState {
         let Some(active) = self.resident(id) else {
             return;
         };
-        if active.queue.is_empty() && active.requested_command.is_none() {
+        if (active.queue.is_empty() || active.queue_held) && active.requested_command.is_none() {
             return;
         }
         if provider_execution::resolve_selection(
@@ -611,6 +654,9 @@ impl AppState {
         target_id: &str,
         cx: &mut HostCx,
     ) -> Result<bool, ()> {
+        if self.suspending() {
+            return Ok(false);
+        }
         self.refresh_policy_holds(target_id);
         if let Some(active) = self.resident_mut(target_id).filter(|active| {
             active.interrupt_requested
@@ -714,6 +760,9 @@ impl AppState {
             return;
         };
         parked.turn_in_flight = false;
+        if self.suspension.is_some() {
+            return;
+        }
         let waiting = !parked.queue.is_empty() && !parked.queue_held;
         if waiting
             && parked.restart_required()
@@ -1119,6 +1168,13 @@ impl AppState {
     ) -> Result<Vec<tcode_protocol::UnsentMessage>, tcode_protocol::ProtocolError> {
         self.pause_pull_request_watches(target_id, cx);
         let now = cx.clock().unix_millis();
+        if let Some(active) = self
+            .resident_mut(target_id)
+            .filter(|active| active.continuing)
+        {
+            active.shutdown_to_idle();
+            return Ok(Vec::new());
+        }
         if let Some(active) = self
             .resident_mut(target_id)
             .filter(|active| active.preparing_turn() && active.delivery_in_flight.is_none())

@@ -492,6 +492,86 @@ fn a_fork_from_a_message_ends_where_its_transcript_says_it_was_sent() {
 }
 
 #[test]
+fn only_restoring_a_cut_off_turn_asks_claude_to_continue_it_with_its_own_prompt() {
+    let resume = [
+        "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+        "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS",
+    ];
+    let continuing = launch_env(true);
+    let plain = launch_env(false);
+    for key in resume {
+        assert!(continuing.contains(&(key, "1")), "{key} missing");
+        assert!(plain.iter().all(|(set, _)| *set != key), "{key} set");
+    }
+    assert!(
+        continuing
+            .iter()
+            .all(|(key, _)| *key != "CLAUDE_CODE_RESUME_PROMPT")
+    );
+}
+
+#[test]
+fn claude_continuing_a_cut_off_turn_shows_what_it_sent_before_that_turn() {
+    let mut m = Mapper::new();
+    m.continuation = Some(Continuation::Asked);
+    feed_all(
+        &mut m,
+        [
+            r#"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"native"}"#,
+            r#"{"type":"system","subtype":"init","session_id":"native","permissionMode":"default"}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Pick the interrupted work back up."}]},"parent_tool_use_id":null,"session_id":"native","uuid":"00000000-0000-4000-8000-000000000001"}"#,
+        ],
+    );
+    let events = feed(
+        &mut m,
+        r#"{"type":"assistant","message":{"id":"msg-rescue","content":[{"type":"text","text":"Carrying on."}]},"parent_tool_use_id":null,"session_id":"native","resume_reason":"interrupted_turn"}"#,
+    );
+    assert_ev!(
+        &events[0],
+        AgentEvent::ItemCompleted(ThreadItem { parent_item_id: None, content: ItemContent::UserMessage { text, .. }, .. })
+            if text == "Pick the interrupted work back up."
+    );
+    assert_ev!(&events[1], AgentEvent::TurnStarted { .. });
+    let idle = r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#;
+    assert!(
+        !feed(&mut m, idle)
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ContinuationDeclined))
+    );
+}
+
+#[test]
+fn claude_with_nothing_to_continue_declines_once_it_has_answered_the_launch() {
+    let answer_settings = |m: &mut Mapper| {
+        let request = m.settings_read_request();
+        let answer = json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":{}}});
+        let events = feed(m, &answer.to_string());
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ContinuationDeclined))
+    };
+    let mut silent = Mapper::new();
+    silent.continuation = Some(Continuation::Asked);
+    assert!(answer_settings(&mut silent));
+
+    let mut going_on = Mapper::new();
+    going_on.continuation = Some(Continuation::Asked);
+    feed(
+        &mut going_on,
+        r#"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"native"}"#,
+    );
+    assert!(!answer_settings(&mut going_on));
+    assert_ev!(
+        feed(
+            &mut going_on,
+            r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#
+        )
+        .as_slice(),
+        [AgentEvent::ContinuationDeclined]
+    );
+}
+
+#[test]
 fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
     let os = |args: &[&str]| -> Vec<std::ffi::OsString> { args.iter().map(Into::into).collect() };
     let launch = ClaudeLaunchOptions {
@@ -3084,6 +3164,20 @@ fn accepted_request_ids(events: &[AgentEvent]) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn a_stopping_claude_has_read_only_the_steers_it_echoes() {
+    let mut mapper = Mapper::new();
+    mapper.stopping = true;
+    mapper
+        .pending_steers
+        .extend(["unread".into(), "read".into()]);
+    mapper.steer_uuids.insert("echo".into(), "read".into());
+    let requesting = r#"{"type":"system","subtype":"status","status":"requesting","uuid":"checkpoint","session_id":"session"}"#;
+    assert!(accepted_request_ids(&feed(&mut mapper, requesting)).is_empty());
+    let echo = r#"{"type":"user","uuid":"echo","message":{"role":"user","content":[{"type":"text","text":"redirect"}]},"session_id":"session"}"#;
+    assert_eq!(accepted_request_ids(&feed(&mut mapper, echo)), ["read"]);
 }
 
 #[test]

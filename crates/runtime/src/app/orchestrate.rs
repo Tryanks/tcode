@@ -414,11 +414,13 @@ impl AppState {
             self.interrupt_native_subagent_work(thread_id, cx);
         } else {
             self.drop_background(thread_id, cx);
+            self.forget_stored_queue(thread_id, cx);
         }
         let Some(mut meta) = self.find_meta(thread_id) else {
             return;
         };
         meta.cancelled_at = Some(cx.clock().unix_secs());
+        meta.cut_off = None;
         meta.expectation = None;
         meta.updated_at = cx.clock().unix_secs();
         if let Some(child) = self.resident_mut(thread_id) {
@@ -496,6 +498,7 @@ impl AppState {
         );
         child.meta = meta;
         child.draft = false;
+        self.adopt_stored_queue(&mut child, cx);
         self.residents.parked.insert(thread_id.clone(), child);
         self.schedule_timeline_load(thread_id, TimelineLoadTarget::Background, cx);
     }

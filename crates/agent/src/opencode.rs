@@ -20,7 +20,7 @@ use crate::{
     Compaction, DeltaKind, FileChange, FileChangeKind, ItemContent, ItemStatus, LaunchEnv,
     ModelSpec, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderCommandKind,
     ProviderKind, ResumeCursor, RewindMode, SearchHit, SearchScope, SelectOption, SessionCommand,
-    SessionHandle, SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput,
+    SessionHandle, SessionOptions, ThreadItem, TokenUsage, ToolFamily, ToolOutput, TurnOptions,
     UserInputDelivery, UserInputQuestion, WebLink,
 };
 
@@ -589,8 +589,8 @@ impl SessionActor for OpenCodeActor {
                 options,
                 attachments,
             } => {
-                let effort = options.and_then(|options| options.effort);
-                self.send_turn(text, effort, attachments)
+                let options = options.unwrap_or_default();
+                self.send_turn(text, options, attachments)
                     .map_err(|err| err.to_string())?;
                 self.events
                     .emit(AgentEvent::TurnAccepted { delivery_id })
@@ -715,6 +715,7 @@ impl SessionActor for OpenCodeActor {
             | SessionCommand::SetGoal { .. }
             | SessionCommand::ClearGoal
             | SessionCommand::ReadAccountUsage { .. }
+            | SessionCommand::Suspend
             | SessionCommand::Shutdown => {}
         }
         Ok(())
@@ -751,6 +752,14 @@ impl SessionActor for OpenCodeActor {
                 TransportOutcome::Closed("OpenCode event stream closed".into())
             }
         }
+    }
+
+    async fn suspend(&mut self) -> smol::Task<()> {
+        if let Err(error) = self.http.post(&self.session_path("interrupt"), &json!({})) {
+            log::warn!("OpenCode: could not interrupt the session: {error}");
+        }
+        self.server.stdin = None;
+        self.server.child.exited()
     }
 
     async fn teardown(mut self, reason: Option<String>) -> Option<String> {
@@ -794,10 +803,10 @@ impl OpenCodeActor {
     fn send_turn(
         &mut self,
         text: String,
-        effort: Option<String>,
+        options: TurnOptions,
         attachments: Vec<Attachment>,
     ) -> Result<(), AgentError> {
-        if let Some(variant) = effort.or_else(|| self.variant.clone())
+        if let Some(variant) = options.effort.or_else(|| self.variant.clone())
             && let Some(model) = &self.model
             && model.variant.as_deref() != Some(variant.as_str())
         {
@@ -810,6 +819,17 @@ impl OpenCodeActor {
                 &json!({ "model": model.wire() }),
             )?;
             self.model = Some(model);
+        }
+        if options.continues_cut_off && attachments.is_empty() {
+            let inbox = self.http.post(
+                &self.session_path("synthetic"),
+                &json!({ "text": text, "delivery": "queue" }),
+            )?;
+            if let Some(inbox_id) = inbox.str_ptr("/data/id") {
+                self.mapper.own_synthetic.insert(inbox_id.to_owned());
+                self.prompts.insert(inbox_id.to_owned());
+            }
+            return Ok(());
         }
         if let Some((name, arguments)) = self.command_invocation(&text) {
             let mut body = prompt_body(arguments, &attachments, "queue");
@@ -1734,6 +1754,7 @@ struct Mapper {
     active_turn: Option<String>,
     undelivered: HashMap<String, bool>,
     synthetic: HashMap<String, ThreadItem>,
+    own_synthetic: HashSet<String>,
     held_turn: Option<String>,
     last_turn: Option<String>,
     turn_usage: Option<TokenUsage>,
@@ -1826,7 +1847,7 @@ impl Mapper {
                     self.undelivered
                         .insert(inbox_id.to_owned(), item["type"] == "move");
                 }
-                if item["type"] == "synthetic" {
+                if item["type"] == "synthetic" && !self.own_synthetic.remove(inbox_id) {
                     let payload = &item["payload"];
                     self.synthetic.insert(
                         inbox_id.to_owned(),
@@ -2808,7 +2829,7 @@ fn error_message(error: &Value) -> String {
 
 struct Server {
     child: crate::process::ProcessTree<Child>,
-    _stdin: ChildStdin,
+    stdin: Option<ChildStdin>,
     http: Http,
     tail: crate::process::StderrTail,
 }
@@ -2860,7 +2881,7 @@ impl Server {
             });
         let mut server = Self {
             child,
-            _stdin: stdin,
+            stdin: Some(stdin),
             http: Http::new(String::new(), &password, cwd),
             tail,
         };

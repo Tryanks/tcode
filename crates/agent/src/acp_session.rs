@@ -686,6 +686,7 @@ impl Session {
         let Some((turn_id, generation, capabilities)) = self.with_state(|state| {
             let turn_id = state.turn.clone()?;
             state.prompt_generation += 1;
+            state.prompts_in_flight += 1;
             Some((
                 turn_id,
                 state.prompt_generation,
@@ -700,7 +701,8 @@ impl Session {
         );
         let pending = self.connection.send_request(request);
         let turn_tx = self.turn_tx.clone();
-        self.connection
+        let sent = self
+            .connection
             .spawn(async move {
                 let result = pending.block_task().await;
                 let _ = turn_tx
@@ -712,7 +714,11 @@ impl Session {
                     .await;
                 Ok(())
             })
-            .is_ok()
+            .is_ok();
+        if !sent {
+            self.with_state(|state| state.prompts_in_flight -= 1);
+        }
+        sent
     }
 
     pub(crate) async fn interrupt(&self, session_id: &acp::SessionId) {
@@ -1224,6 +1230,9 @@ async fn run_actor<D: Dialect>(
         })
         .await;
 
+    if let Ok(Exit::Suspended) = connection_result {
+        child.exited().await;
+    }
     let _ = child.kill();
     let _ = child.status().await;
 
@@ -1233,6 +1242,7 @@ async fn run_actor<D: Dialect>(
             return;
         }
         Ok(Exit::Closed(reason)) => Ok(reason),
+        Ok(Exit::Suspended) => Ok(None),
         Err(err) => Err(err),
     };
     if !session_started.load(Ordering::Acquire) {
@@ -1259,6 +1269,7 @@ async fn run_actor<D: Dialect>(
 enum Exit {
     StartFailed(AgentError),
     Closed(Option<String>),
+    Suspended,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1384,6 +1395,8 @@ async fn connected_actor<D: Dialect>(
 
     let session = client.session(connection.clone());
     let mut turn_seq: u64 = 0;
+    let mut suspending = false;
+    let prompts_settled = || state.lock_recover().prompts_in_flight == 0;
 
     let close_reason = loop {
         enum Input {
@@ -1409,6 +1422,18 @@ async fn connected_actor<D: Dialect>(
 
         match input {
             Input::Command(Ok(SessionCommand::Shutdown)) | Input::Command(Err(_)) => break None,
+            Input::Command(Ok(SessionCommand::Suspend)) => {
+                if !suspending {
+                    suspending = true;
+                    session.interrupt(&session_id).await;
+                    let interrupted = dialect.on_interrupt(&mut state.lock_recover());
+                    events.emit_all(interrupted).await;
+                }
+                if prompts_settled() {
+                    break None;
+                }
+            }
+            Input::Command(Ok(_)) if suspending => {}
             Input::Command(Ok(command)) => {
                 handle_command(
                     command,
@@ -1422,7 +1447,17 @@ async fn connected_actor<D: Dialect>(
                 )
                 .await;
             }
-            Input::Turn(outcome) => finish_turn(dialect, state, events, outcome).await,
+            Input::Turn(outcome) => {
+                {
+                    let mut state = state.lock_recover();
+                    state.prompts_in_flight = state.prompts_in_flight.saturating_sub(1);
+                }
+                finish_turn(dialect, state, events, outcome).await;
+                if suspending && prompts_settled() {
+                    break None;
+                }
+            }
+            Input::Io(_) if suspending => break None,
             Input::Io(reason) => break Some(reason),
         }
     };
@@ -1438,7 +1473,10 @@ async fn connected_actor<D: Dialect>(
         }
     }
 
-    Ok(Exit::Closed(close_reason))
+    Ok(match close_reason {
+        None if suspending => Exit::Suspended,
+        reason => Exit::Closed(reason),
+    })
 }
 
 struct TurnOutcome {
@@ -1534,6 +1572,7 @@ async fn handle_command<D: Dialect>(
                 let mut state = state.lock_recover();
                 state.turn = Some(id.clone());
                 state.prompt_generation += 1;
+                state.prompts_in_flight += 1;
                 let checkpoint = state
                     .options
                     .provider
@@ -1767,7 +1806,9 @@ async fn handle_command<D: Dialect>(
         | SessionCommand::SetGoal { .. }
         | SessionCommand::ClearGoal
         | SessionCommand::ReadAccountUsage { .. } => {}
-        SessionCommand::Shutdown => unreachable!("handled by the caller"),
+        SessionCommand::Suspend | SessionCommand::Shutdown => {
+            unreachable!("handled by the caller")
+        }
     }
 }
 
@@ -2527,6 +2568,7 @@ pub(crate) struct State {
     cwd: PathBuf,
     turn: Option<String>,
     prompt_generation: u64,
+    prompts_in_flight: usize,
     loading: bool,
     tools: HashMap<String, ToolState>,
     text: Option<TextStream>,

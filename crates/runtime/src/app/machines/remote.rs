@@ -553,7 +553,12 @@ impl AppState {
         );
         let fits = match op {
             RemoteChildOp::Interrupt => child.state == RemoteChildState::Running,
-            RemoteChildOp::Cancel => child.state == RemoteChildState::Running || open,
+            RemoteChildOp::Cancel => {
+                matches!(
+                    child.state,
+                    RemoteChildState::Running | RemoteChildState::Interrupted
+                ) || open
+            }
             RemoteChildOp::Settle => child.subagent && open,
         };
         match child.pending {

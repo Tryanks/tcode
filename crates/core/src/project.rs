@@ -150,6 +150,7 @@ crate::serde_types! {
         ? parent_session_id: Option<String>,
         ? native_subagent: Option<String>,
         ? cancelled_at: Option<u64>,
+        ? cut_off: Option<CutOff>,
         ? expectation: Option<ChildExpectation>,
         ? follow_up: Option<crate::control::FollowUp>,
         ? parked_at: Option<u64>,
@@ -171,6 +172,26 @@ crate::serde_types! {
         ? reminded: bool,
         ? undelivered: Option<String>,
         ? undelivered_id: Option<String>,
+    }
+
+    pub struct CutOff @eq {
+        at: u64,
+        cause: CutOffCause,
+        ? waiting: Option<CutOffWaiting>,
+        ? background_only: bool,
+        ? unsent: bool,
+        ? continues_natively: bool,
+    }
+
+    pub enum CutOffCause @copy @eq @snake {
+        Quit,
+        Restart,
+        Unclean,
+    }
+
+    pub enum CutOffWaiting @copy @eq @snake {
+        Approval,
+        Question,
     }
 }
 
@@ -335,7 +356,7 @@ impl SessionMeta {
                 draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id guide_for parent_session_id native_subagent
-                cancelled_at expectation follow_up parked_at settle_suggestion_dismissed_at
+                cancelled_at cut_off expectation follow_up parked_at settle_suggestion_dismissed_at
                 self_settle started_by control_watches remote_parent remote_children remote_watches
             ]
         }
@@ -643,6 +664,7 @@ mod tests {
         assert_eq!(meta.native_subagent, None);
         assert_eq!(meta.archived_at, None);
         assert_eq!(meta.worktree, None);
+        assert_eq!(meta.cut_off, None);
         let json = serde_json::to_value(&meta).unwrap();
         for omitted in [
             "forked_from",
@@ -655,6 +677,7 @@ mod tests {
             "worktree",
             "remote_parent",
             "remote_children",
+            "cut_off",
         ] {
             assert!(json.get(omitted).is_none(), "unexpected field: {omitted}");
         }
@@ -687,8 +710,23 @@ mod tests {
             base: "main".into(),
             branch: "tcode/abc".into(),
         });
+        meta.cut_off = Some(CutOff {
+            at: 1_700_000_000_000,
+            cause: CutOffCause::Unclean,
+            waiting: Some(CutOffWaiting::Approval),
+            background_only: false,
+            unsent: false,
+            continues_natively: true,
+        });
         let json = serde_json::to_value(&meta).unwrap();
         assert!(json.get("forked_from").is_none());
         assert!(json.get("checkpoints").is_none());
+        assert_eq!(
+            json["cut_off"],
+            serde_json::json!({
+                "at": 1_700_000_000_000_u64, "cause": "unclean", "waiting": "approval",
+                "continues_natively": true,
+            })
+        );
     }
 }

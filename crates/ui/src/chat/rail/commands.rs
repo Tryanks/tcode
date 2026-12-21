@@ -103,6 +103,10 @@ impl Commands {
                     .entries
                     .partition_point(|entry| entry.turn < latest)
             });
+        let turn_ended = timeline
+            .turns
+            .last()
+            .is_some_and(|turn| turn.status.is_some());
         for entry in &timeline.entries[start..] {
             let Some(ran) = shell::ran(entry) else {
                 continue;
@@ -115,7 +119,10 @@ impl Commands {
                 call: Some((entry.turn, entry.id.clone())),
                 command: one_line_with_break_markers(&ran.command).0,
                 mono: true,
-                mark: Mark::of(ran.status, ran.exit_code),
+                mark: match Mark::of(ran.status, ran.exit_code) {
+                    Mark::Running if turn_ended => Mark::Interrupted,
+                    mark => mark,
+                },
                 started_ms: entry.ts,
                 background: None,
             };
@@ -493,6 +500,12 @@ mod tests {
             },
             command("done", Some(1), ItemStatus::Completed),
             command("failed", Some(2), ItemStatus::Failed),
+            command("cut off", None, ItemStatus::InProgress),
+            AgentEvent::TurnCompleted {
+                turn_id: "turn".into(),
+                status: agent::TurnStatus::Interrupted,
+                usage: None,
+            },
         ]);
         let mut commands = Commands::default();
         commands.sync(&timeline, &[]);
@@ -509,7 +522,8 @@ mod tests {
             marks.contains(&("failed", Mark::Failed(Some(2)))),
             "{marks:?}"
         );
-        assert_eq!(commands.failed, 1);
+        assert!(marks.contains(&("cut off", Mark::Interrupted)), "{marks:?}");
+        assert_eq!((commands.failed, commands.running), (1, 0));
     }
 
     #[test]

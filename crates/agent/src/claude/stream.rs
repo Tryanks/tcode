@@ -279,6 +279,12 @@ impl Mapper {
         if let Some(uuid) = msg.str_at("uuid")
             && let Some(request_id) = self.steer_uuids.remove(uuid)
         {
+            if let Some(unread) = self.pending_steers.iter().position(|id| *id == request_id) {
+                self.pending_steers.remove(unread);
+                out.push(AgentEvent::SteerAccepted {
+                    request_id: request_id.clone(),
+                });
+            }
             out.push(AgentEvent::SteerCheckpoint {
                 request_id,
                 checkpoint_id: uuid.to_owned(),

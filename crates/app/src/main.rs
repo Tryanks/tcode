@@ -67,8 +67,16 @@ fn request_quit(cx: &mut App) {
     if migration::quit(cx) {
         return;
     }
+    if MainWindow::is_stopping(cx) {
+        cx.quit();
+        return;
+    }
     if let Some(shell) = MainWindow::shell(cx) {
-        handle_quit(&shell, cx);
+        let threads = shell
+            .read(cx)
+            .local_store()
+            .map_or(0, |store| store.read(cx).threads_at_work());
+        cx.defer(move |cx| stop(Stop::Quit, threads, cx));
         return;
     }
     let Some(mux) = MainWindow::local_mux(cx) else {
@@ -76,11 +84,11 @@ fn request_quit(cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx| {
-        let threads = local_threads::current(&mux).await.unwrap_or_default();
-        let (working, background) = (threads.working(), threads.in_background());
-        cx.update(|cx| {
-            stop(Stop::Quit, working, background, cx);
-        });
+        let threads = local_threads::current(&mux)
+            .await
+            .unwrap_or_default()
+            .at_work();
+        cx.update(|cx| stop(Stop::Quit, threads, cx));
     })
     .detach();
 }
@@ -92,73 +100,62 @@ enum Stop {
 }
 
 impl Stop {
-    fn proceed(self, cx: &mut App) {
+    fn proceed(self, threads: usize, cx: &mut App) {
         match self {
-            Self::Quit => cx.quit(),
+            Self::Quit => stop_threads(threads, cx),
             Self::Update => tray::restart_to_update(cx),
         }
     }
 }
 
-fn stop(stop: Stop, working: usize, background: usize, cx: &mut App) {
-    if working == 0 && background == 0 {
-        stop.proceed(cx);
+fn stop(stop: Stop, threads: usize, cx: &mut App) {
+    if threads == 0 {
+        stop.proceed(threads, cx);
         return;
     }
     MainWindow::show(cx);
     match MainWindow::shell(cx) {
-        Some(shell) => confirm_stop(stop, working, background, &shell, cx),
-        None => stop.proceed(cx),
+        Some(shell) => confirm_stop(stop, threads, &shell, cx),
+        None => stop.proceed(threads, cx),
     }
 }
 
-fn handle_quit(shell: &Entity<AppShell>, cx: &mut App) {
-    let (working, background) = shell
-        .read(cx)
-        .local_store()
-        .map(|store| {
-            let store = store.read(cx);
-            (
-                store.working_sessions_count(),
-                store.background_sessions_count(),
-            )
-        })
-        .unwrap_or((0, 0));
-    if working == 0 && background == 0 {
-        cx.quit();
-        return;
-    }
-    confirm_stop(Stop::Quit, working, background, shell, cx);
+fn stop_threads(threads: usize, cx: &mut App) {
+    let link = match MainWindow::local_link(cx) {
+        Some(link) if threads > 0 => link,
+        _ => {
+            cx.quit();
+            return;
+        }
+    };
+    let stopped = link.command(Command::SuspendThreads {
+        cause: tcode_core::project::CutOffCause::Quit,
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = stopped.await {
+            log::error!(
+                "the threads could not be stopped before quitting: {}",
+                error.message
+            );
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+    MainWindow::show_stopping(threads, cx);
 }
 
-fn confirm_stop(
-    stop: Stop,
-    working: usize,
-    background: usize,
-    shell: &Entity<AppShell>,
-    cx: &mut App,
-) {
+fn confirm_stop(stop: Stop, threads: usize, shell: &Entity<AppShell>, cx: &mut App) {
     use tcode_ui::tr;
-    let (title, confirm, description) = match (stop, working) {
-        (Stop::Quit, 0) => (
+    let (title, confirm, description) = match stop {
+        Stop::Quit => (
             tr!("quit.title"),
             tr!("quit.confirm"),
-            tr!("quit.description_background", count = background),
+            tr!("quit.description", count = threads),
         ),
-        (Stop::Quit, _) => (
-            tr!("quit.title"),
-            tr!("quit.confirm"),
-            tr!("quit.description", count = working),
-        ),
-        (Stop::Update, 0) => (
+        Stop::Update => (
             tr!("quit.update_title"),
             tr!("quit.update_confirm"),
-            tr!("quit.update_description_background", count = background),
-        ),
-        (Stop::Update, _) => (
-            tr!("quit.update_title"),
-            tr!("quit.update_confirm"),
-            tr!("quit.update_description", count = working),
+            tr!("quit.update_description", count = threads),
         ),
     };
 
@@ -166,7 +163,7 @@ fn confirm_stop(
         .active_window()
         .or_else(|| cx.windows().into_iter().next())
     else {
-        stop.proceed(cx);
+        stop.proceed(threads, cx);
         return;
     };
 
@@ -197,7 +194,7 @@ fn confirm_stop(
                                     .on_click(move |_, window, cx| {
                                         finish_quit_prompt(&quit_state, cx);
                                         window.close_dialog(cx);
-                                        stop.proceed(cx);
+                                        cx.defer(move |cx| stop.proceed(threads, cx));
                                     }),
                             )
                             .child(
@@ -223,7 +220,7 @@ fn confirm_stop(
         .is_err()
     {
         finish_quit_prompt(&window_state, cx);
-        stop.proceed(cx);
+        stop.proceed(threads, cx);
     }
 }
 
@@ -546,6 +543,7 @@ struct MainWindowState {
     throttle_inactive: bool,
     shown: RefCell<Shown>,
     closed_bounds: std::cell::Cell<Option<WindowBounds>>,
+    stopping: std::cell::Cell<bool>,
 }
 
 enum Shown {
@@ -573,6 +571,7 @@ impl MainWindow {
             throttle_inactive,
             shown: RefCell::new(Shown::Closed(None)),
             closed_bounds: Default::default(),
+            stopping: Default::default(),
         }));
         cx.on_window_closed({
             let this = this.clone();
@@ -655,6 +654,43 @@ impl MainWindow {
             Shown::Open { window, .. } => Some(*window),
             Shown::Closed(_) => None,
         }
+    }
+
+    fn is_stopping(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|this| this.0.stopping.get())
+    }
+
+    fn show_stopping(threads: usize, cx: &mut App) {
+        let Some(this) = cx.try_global::<Self>().cloned() else {
+            return;
+        };
+        this.0.stopping.set(true);
+        let Some(window) = this.window() else {
+            return;
+        };
+        let _ = window.update(cx, |_, window, cx| {
+            window.open_alert_dialog(cx, move |alert, _, cx| {
+                alert
+                    .bg(cx.theme().popover)
+                    .keyboard(false)
+                    .title(tcode_ui::tr!("quit.stopping", count = threads))
+                    .footer(
+                        DialogActions::new().child(
+                            Button::new("quit-now")
+                                .label(tcode_ui::tr!("quit.quit_now"))
+                                .danger()
+                                .on_click(|_, _, cx| cx.quit()),
+                        ),
+                    )
+                    .on_ok(|_, _, _| false)
+            });
+        });
+    }
+
+    fn local_link(cx: &App) -> Option<HostLink> {
+        let kernel = cx.try_global::<Self>()?.0.kernel.borrow();
+        Some(kernel.as_ref()?.control_link.clone())
     }
 
     fn local_mux(cx: &App) -> Option<HostMux> {

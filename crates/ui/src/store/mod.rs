@@ -1462,19 +1462,11 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn working_sessions_count(&self) -> usize {
+    pub fn threads_at_work(&self) -> usize {
         self.index_summary
             .activity
             .values()
-            .filter(|activity| activity.working)
-            .count()
-    }
-
-    pub fn background_sessions_count(&self) -> usize {
-        self.index_summary
-            .activity
-            .values()
-            .filter(|activity| !activity.working && activity.background.tasks > 0)
+            .filter(|activity| activity.at_work())
             .count()
     }
 

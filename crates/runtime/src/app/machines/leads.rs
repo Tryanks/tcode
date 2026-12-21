@@ -99,6 +99,93 @@ impl AppState {
         }
     }
 
+    pub(in crate::app) fn send_interruptions_to_leads(
+        &mut self,
+        machine: Option<&str>,
+        cx: &mut HostCx,
+    ) {
+        let due: Vec<(SessionMeta, RemoteParent)> = self
+            .sessions
+            .iter()
+            .filter(|meta| {
+                meta.archived_at.is_none()
+                    && meta
+                        .expectation
+                        .as_ref()
+                        .is_some_and(|expectation| expectation.state.pending())
+                    && meta.cut_off.is_some()
+                        != self.machine_work.interrupted_there.contains(&meta.id)
+            })
+            .filter_map(|meta| Some((meta.clone(), meta.remote_parent.clone()?)))
+            .filter(|(_, parent)| machine.is_none_or(|machine| parent.machine == machine))
+            .collect();
+        let (false, Ok(link)) = (due.is_empty(), self.machine_link()) else {
+            return;
+        };
+        let machines = link.machines(false);
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let Ok(machines) = machines.await else {
+                return;
+            };
+            let reads: HashSet<String> = machines
+                .into_iter()
+                .filter(|info| {
+                    info.version
+                        .as_ref()
+                        .is_some_and(tcode_protocol::BuildVersion::takes_cut_off_children)
+                })
+                .map(|info| info.id)
+                .collect();
+            host_cx.enqueue(move |state, cx| {
+                for (child, parent) in due {
+                    if reads.contains(&parent.machine) {
+                        state.send_interruption_to_lead(child, parent, cx);
+                    }
+                }
+            });
+        });
+    }
+
+    fn send_interruption_to_lead(
+        &mut self,
+        child: SessionMeta,
+        parent: RemoteParent,
+        cx: &mut HostCx,
+    ) {
+        let interrupted = child.cut_off.is_some();
+        let request = MachineRequest::Callback {
+            thread_id: parent.thread_id,
+            from_thread_id: child.id.clone(),
+            from_title: child.title,
+            text: String::new(),
+            report: None,
+            state: Some(if interrupted {
+                RemoteChildState::Interrupted
+            } else {
+                RemoteChildState::Running
+            }),
+            watch: None,
+        };
+        self.call_machine(
+            &parent.machine,
+            Some(format!("interrupted:{}", child.id)),
+            request,
+            false,
+            cx,
+            move |state, answer, _| {
+                if answer.is_err() {
+                    return;
+                }
+                if interrupted {
+                    state.machine_work.interrupted_there.insert(child.id);
+                } else {
+                    state.machine_work.interrupted_there.remove(&child.id);
+                }
+            },
+        );
+    }
+
     pub(in crate::app) fn send_callback_to_lead(
         &mut self,
         child: &SessionMeta,

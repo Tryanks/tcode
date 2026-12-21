@@ -1035,6 +1035,7 @@ impl AppShell {
             stamped: false,
             connected: false,
             attention: Default::default(),
+            cut_off: Default::default(),
             #[cfg(preview_backend)]
             _tasks: vec![preview_pump],
             #[cfg(not(preview_backend))]
@@ -1430,6 +1431,7 @@ impl AppShell {
         {
             crate::attention::request(window);
         }
+        self.present_cut_off(store, window, cx);
         let connected = store.read(cx).connection_state().is_connected();
         if let Some(link) = self.link_of_mut(&host)
             && std::mem::replace(&mut link.connected, connected) != connected

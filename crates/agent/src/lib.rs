@@ -269,6 +269,7 @@ pub struct Caps {
     pub session_move: bool,
     pub relayed_history: bool,
     pub side_questions: bool,
+    pub continues_cut_off_turn: bool,
 }
 
 impl Caps {
@@ -299,6 +300,7 @@ impl Caps {
         session_move: false,
         relayed_history: false,
         side_questions: false,
+        continues_cut_off_turn: false,
     };
 }
 
@@ -454,6 +456,7 @@ impl ProviderKind {
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
                 session_transfer: true,
+                continues_cut_off_turn: true,
                 ..Caps::BASE
             },
             ProviderKind::Codex => Caps {
@@ -926,6 +929,7 @@ pub struct SessionOptions {
     pub model: Option<String>,
     pub resume: Option<ResumeCursor>,
     pub fork: Option<ForkPoint>,
+    pub continue_cut_off: bool,
     pub binary_path: Option<PathBuf>,
     pub option_selections: Vec<OptionSelection>,
     pub mcp_servers: Vec<McpRegistration>,
@@ -954,6 +958,7 @@ impl SessionOptions {
             model: None,
             resume: None,
             fork: None,
+            continue_cut_off: false,
             binary_path,
             option_selections: Vec::new(),
             mcp_servers: Vec::new(),
@@ -1721,6 +1726,7 @@ crate::wire::wire_types! {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnOptions {
     pub effort: Option<String>,
+    pub continues_cut_off: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1895,6 +1901,7 @@ pub enum SessionCommand {
     ReadAccountUsage {
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
     },
+    Suspend,
     Shutdown,
 }
 
@@ -2128,6 +2135,7 @@ crate::wire::wire_types! {
         ProviderStartFailed { error: String },
         Error { message: String, fatal: bool },
         UsageLimitReached { resets_at: u64 },
+        ContinuationDeclined,
         SessionClosed { reason: Option<String> },
     }
     pub struct PlanStep @eq { step: String, status: PlanStepStatus }

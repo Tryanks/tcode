@@ -108,7 +108,7 @@ fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
             .spawn()
     })
     .unwrap();
-    let stdin = BufWriter::new(child.stdin.take().unwrap());
+    let stdin = crate::process::ChildInput::new(BufWriter::new(child.stdin.take().unwrap()));
     let stdout = child.stdout.take().unwrap();
     let (line_tx, line_rx) = smol::channel::unbounded();
     std::thread::spawn(move || {

@@ -241,6 +241,7 @@ mod collaborations;
 mod command_output;
 mod command_validation;
 mod control;
+mod cut_off;
 mod dev_servers;
 mod disk_usage;
 mod events;
@@ -413,6 +414,8 @@ pub struct AppState {
     external_imports: HashMap<String, ExternalImportStatus>,
     next_import_run_id: u64,
     session_search: Arc<SessionSearch>,
+    suspension: Option<cut_off::Suspension>,
+    stored_queues: HashMap<String, Vec<tcode_core::session::StoredQueuedMessage>>,
 }
 
 pub(super) struct UnreadableFile {
@@ -543,6 +546,7 @@ impl AppState {
             store.root().display()
         );
         let thread_activity = store.load_thread_activity()?;
+        let stored_queues = store.load_queued_messages()?;
         let missing_turn_indices: HashSet<_> =
             store.threads_without_turn_index()?.into_iter().collect();
         let activity_pending: VecDeque<_> = sessions
@@ -595,6 +599,7 @@ impl AppState {
                 pending_relaunch: pending_relaunch;
                 next_import_run_id: 1;
                 session_search: session_search;
+                stored_queues: stored_queues;
             ]
             [
                 host_generation store_writer store_failed archived_revision activity_priority
@@ -611,7 +616,7 @@ impl AppState {
                 callback_user_input_requests approvals git_status git_busy git_status_generation
                 timeline_load_generations timeline_loads subscriptions event_records log_hydrations
                 storage_pass storage_migration disk_usage deleted_drafts review_comment_drafts
-                external_imports
+                external_imports suspension
             ]
         };
         for meta in drafts {

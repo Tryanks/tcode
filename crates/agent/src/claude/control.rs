@@ -32,7 +32,12 @@ impl Mapper {
         }
         if self.pending_settings_read.as_deref() == Some(request_id) {
             self.pending_settings_read = None;
-            return self.on_settings_read(response);
+            let mut events = self.on_settings_read(response);
+            if self.continuation == Some(super::Continuation::Asked) {
+                self.continuation = None;
+                events.push(AgentEvent::ContinuationDeclined);
+            }
+            return events;
         }
         if self.pending_edit_diff.as_deref() == Some(request_id) {
             self.pending_edit_diff = None;

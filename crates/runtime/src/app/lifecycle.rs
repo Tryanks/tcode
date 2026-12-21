@@ -27,7 +27,7 @@ impl AppState {
     }
 
     pub(super) fn ensure_session_started(&mut self, session_id: &str, cx: &mut HostCx) {
-        if self.thread_moving(session_id) {
+        if self.thread_moving(session_id) || self.suspending() {
             return;
         }
         let idle = self
@@ -92,6 +92,7 @@ impl AppState {
         active.confirmed_option_selections.clear();
         active.confirmed_model = None;
         active.settings_refused = None;
+        let continue_cut_off = active.continuing;
 
         let meta = active.meta.clone();
         let settings = self.settings.clone();
@@ -215,6 +216,7 @@ impl AppState {
                 opts.processes = processes.clone();
                 opts.clock = clock.clone();
                 opts.write_journal = write_journal;
+                opts.continue_cut_off = continue_cut_off;
                 if transfer_failed.is_some() {
                     opts.resume = None;
                     opts.fork = None;
@@ -325,6 +327,7 @@ impl AppState {
                         if (matches_active || matches_parked) && execution.allowed().is_err() {
                             if let Some(session) = state.resident_mut(&session_id) {
                                 session.runtime = Runtime::Idle;
+                                session.stop_continuing();
                                 session.side_questions.clear();
                             }
                             state.resume_provider_queue(&session_id, cx);
@@ -333,6 +336,7 @@ impl AppState {
                         if matches_active || matches_parked {
                             if let Some(resident) = state.resident_mut(&session_id) {
                                 resident.runtime = Runtime::Idle;
+                                resident.stop_continuing();
                                 resident.delivery_in_flight = None;
                                 resident.turn_in_flight = false;
                                 resident.background_task_count = 0;
@@ -505,6 +509,9 @@ impl AppState {
     }
 
     pub fn shutdown_all(&mut self, cx: &mut HostCx) {
+        if !self.store_failed {
+            self.cut_off_working_threads(cx);
+        }
         self.stop_storage_pass();
         self.stop_pull_request_workers();
         for id in self
@@ -526,6 +533,7 @@ impl AppState {
         self.terminal_workspaces.clear();
         self.rewind_requests.clear();
         self.rewind_previews.clear();
+        self.threads_stopped();
     }
 
     pub(super) fn park_active(&mut self, target_id: &str, cx: &mut HostCx) {
@@ -685,6 +693,9 @@ impl AppState {
     }
 
     pub(super) fn close_orchestrator_children(&mut self, parent_id: &str, cx: &mut HostCx) {
+        if self.suspending() {
+            return;
+        }
         let descendants = descendant_session_ids(&self.sessions, parent_id);
         let child_ids: Vec<_> = self
             .sessions

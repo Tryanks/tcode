@@ -296,6 +296,7 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         if !self.settings.control.enabled
+            || self.suspending()
             || (event == WatchEvent::Idle && self.turn_running_for(target_id))
         {
             return;

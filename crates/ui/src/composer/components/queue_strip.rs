@@ -226,13 +226,22 @@ impl Composer {
         )
         .render(v_flex().w_full());
         let held = held.then(|| {
+            let cut_off = this
+                .workspace_store
+                .read(cx)
+                .cut_off_for(this.session_id.as_deref())
+                .is_some();
             div()
                 .w_full()
                 .px_2()
                 .pb_1()
                 .text_xs_tok(cx)
                 .muted_fg(cx)
-                .child(tr!("rewind.queue_held"))
+                .child(if cut_off {
+                    tr!("cut_off.queue_held")
+                } else {
+                    tr!("rewind.queue_held")
+                })
         });
         let strip = kids!(v_flex().w_full(), ..held, strip);
         Some(super::super::column_fold(

@@ -181,7 +181,7 @@ fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
 }
 
 #[gpui::test]
-fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
+fn a_phone_row_says_whether_its_thread_was_cut_off_works_runs_background_work_or_waits(
     cx: &mut TestAppContext,
 ) {
     #[derive(Clone, Copy, PartialEq)]
@@ -220,7 +220,23 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
     let project = Project::from_root(PathBuf::from("/project"));
     let mut meta = session("background", None);
     meta.project_id = Some(project.id.clone());
-    let host = scripted_sidebar(cx, vec![meta], vec![project], summary(Doing::Background));
+    let cut_off = SessionMeta {
+        cut_off: Some(tcode_core::project::CutOff {
+            at: 1,
+            cause: tcode_core::project::CutOffCause::Quit,
+            waiting: None,
+            background_only: false,
+            unsent: false,
+            continues_natively: false,
+        }),
+        ..meta.clone()
+    };
+    let host = scripted_sidebar(
+        cx,
+        vec![meta.clone()],
+        vec![project],
+        summary(Doing::Background),
+    );
     let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("background".into(), cx));
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
@@ -228,11 +244,17 @@ fn a_phone_row_says_whether_its_thread_works_runs_background_work_or_waits(
         SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx)
     });
     resize_phone(cx);
-    for (doing, expected) in [
-        (Doing::Background, StatusKind::Background),
-        (Doing::Turn, StatusKind::Working),
-        (Doing::Watch, StatusKind::Waiting),
+    for (meta, doing, expected) in [
+        (&meta, Doing::Background, StatusKind::Background),
+        (&meta, Doing::Turn, StatusKind::Working),
+        (&meta, Doing::Watch, StatusKind::Waiting),
+        (&cut_off, Doing::Watch, StatusKind::Interrupted),
+        (&cut_off, Doing::Turn, StatusKind::Working),
     ] {
+        host.push(
+            Topic::Index,
+            ServerEvent::IndexUpsertSession(Box::new(meta.clone())),
+        );
         host.push(
             Topic::Index,
             ServerEvent::IndexSummaryReplaced(summary(doing)),

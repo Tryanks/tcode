@@ -302,6 +302,11 @@ pub trait OverlayExt {
     fn remove_notification<T: Sized + 'static>(&mut self, cx: &mut App);
     fn remove_notification1<T: Sized + 'static>(&mut self, key: impl Into<ElementId>, cx: &mut App);
     fn has_notification<T: Sized + 'static>(&mut self, cx: &mut App) -> bool;
+    fn has_notification1<T: Sized + 'static>(
+        &mut self,
+        key: impl Into<ElementId>,
+        cx: &mut App,
+    ) -> bool;
 }
 
 impl OverlayExt for Window {
@@ -492,6 +497,17 @@ impl OverlayExt for Window {
             host.notifications
                 .read(cx)
                 .contains_type(std::any::TypeId::of::<T>())
+        })
+    }
+
+    fn has_notification1<T: Sized + 'static>(
+        &mut self,
+        key: impl Into<ElementId>,
+        cx: &mut App,
+    ) -> bool {
+        let id = (std::any::TypeId::of::<T>(), key.into()).into();
+        Overlays::update(self, cx, |host, _, cx| {
+            host.notifications.read(cx).contains(&id)
         })
     }
 }

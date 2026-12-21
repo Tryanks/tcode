@@ -143,6 +143,30 @@ impl AppShell {
         }
     }
 
+    pub(super) fn present_cut_off(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = store.read(cx).host_key();
+        let Some(mut prompt) = self
+            .link_of_mut(&host)
+            .map(|link| std::mem::take(&mut link.cut_off))
+        else {
+            return;
+        };
+        prompt.update(
+            store,
+            |title, cx| self.said_by(store, title, cx),
+            window,
+            cx,
+        );
+        if let Some(link) = self.link_of_mut(&host) {
+            link.cut_off = prompt;
+        }
+    }
+
     pub(super) fn present_pull_request_watch(
         &mut self,
         store: &Entity<WorkspaceStore>,

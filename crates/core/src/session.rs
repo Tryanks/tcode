@@ -9,13 +9,16 @@ use agent::{
 use serde::{Deserialize, Serialize};
 
 use crate::git::merge_file_changes_by_path;
+use crate::project::{CutOff, CutOffCause};
 use crate::relay::{one_line, truncate_chars};
 
 mod boundaries;
+mod queue;
 mod streams;
 mod superseded;
 
 pub use boundaries::{RewindCut, TurnBoundaries, TurnBoundaryChange, TurnStarts};
+pub use queue::{QueuedMessageKind, StoredQueuedMessage};
 pub use streams::{ItemStreams, SupersededStream};
 pub use superseded::{TurnSnapshots, drop_turn_diffs};
 
@@ -42,6 +45,22 @@ fn synthetic_entry_id(
 }
 
 pub const RESUME_PROMPT: &str = "Continue from where you left off.";
+
+pub fn cut_off_prompt(cut_off: &CutOff) -> String {
+    let opening = match cut_off.cause {
+        CutOffCause::Quit | CutOffCause::Restart => "Tcode was closed while you were working",
+        CutOffCause::Unclean => "Tcode stopped unexpectedly while you were working",
+    };
+    let rest = if cut_off.background_only {
+        "which stopped the work you had running in the background. Your last turn had already \
+         finished. Check what that work completed, and run again only what you still need."
+    } else {
+        "which stopped your last turn before it finished. Continue the task from where you left \
+         off. Any command or tool call that was running may have partly run or not run at all: \
+         check the current state before repeating it."
+    };
+    format!("{opening}, {rest}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewComment {
@@ -1136,6 +1155,7 @@ impl Timeline {
                 self.last_turn_status = None;
             }
             AgentEvent::TurnAccepted { .. }
+            | AgentEvent::ContinuationDeclined
             | AgentEvent::WorktreeRequested { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }
