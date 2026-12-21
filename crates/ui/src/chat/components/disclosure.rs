@@ -99,11 +99,10 @@ pub(crate) fn fold_card(
 }
 
 pub(crate) fn condition_watch_card(
-    key: &str,
+    (key, expanded): (&str, bool),
     title: SharedString,
     notice: &ConditionWatchNotice,
     message: &str,
-    expanded: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     motion: &crate::motion::owned::Owned,
     cx: &App,

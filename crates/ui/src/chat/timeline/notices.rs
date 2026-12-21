@@ -383,11 +383,10 @@ impl TimelineView {
         let expanded = self.expanded.contains(&key);
         let toggle_key = key.clone();
         components::disclosure::condition_watch_card(
-            &key,
+            (&key, expanded),
             title.into(),
             notice,
             message,
-            expanded,
             cx.listener(move |this, _, _, cx| {
                 this.toggle_expanded(turn, &toggle_key, cx);
             }),

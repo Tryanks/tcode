@@ -57,7 +57,11 @@ impl AppShell {
                 outcome,
             }) => {
                 self.present_condition_watch(
-                    store, session_id, watch_id, label, *outcome, window, cx,
+                    store,
+                    session_id,
+                    (watch_id, label, *outcome),
+                    window,
+                    cx,
                 );
                 return;
             }
@@ -210,9 +214,11 @@ impl AppShell {
         &mut self,
         store: &Entity<WorkspaceStore>,
         session_id: &str,
-        watch_id: &str,
-        label: &str,
-        outcome: tcode_core::condition_watch::ConditionWatchOutcome,
+        (watch_id, label, outcome): (
+            &str,
+            &str,
+            tcode_core::condition_watch::ConditionWatchOutcome,
+        ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
