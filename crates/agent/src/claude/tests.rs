@@ -513,7 +513,7 @@ fn only_restoring_a_cut_off_turn_asks_claude_to_continue_it_with_its_own_prompt(
 #[test]
 fn claude_continuing_a_cut_off_turn_shows_what_it_sent_before_that_turn() {
     let mut m = Mapper::new();
-    m.awaiting_continuation = true;
+    m.continuation = Some(Continuation::Asked);
     feed_all(
         &mut m,
         [
@@ -541,15 +541,34 @@ fn claude_continuing_a_cut_off_turn_shows_what_it_sent_before_that_turn() {
 }
 
 #[test]
-fn claude_going_idle_before_continuing_a_cut_off_turn_declines_it() {
-    let mut m = Mapper::new();
-    m.awaiting_continuation = true;
-    let idle = r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#;
+fn claude_with_nothing_to_continue_declines_once_it_has_answered_the_launch() {
+    let answer_settings = |m: &mut Mapper| {
+        let request = m.settings_read_request();
+        let answer = json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":{}}});
+        let events = feed(m, &answer.to_string());
+        events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ContinuationDeclined))
+    };
+    let mut silent = Mapper::new();
+    silent.continuation = Some(Continuation::Asked);
+    assert!(answer_settings(&mut silent));
+
+    let mut going_on = Mapper::new();
+    going_on.continuation = Some(Continuation::Asked);
+    feed(
+        &mut going_on,
+        r#"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"native"}"#,
+    );
+    assert!(!answer_settings(&mut going_on));
     assert_ev!(
-        feed(&mut m, idle).as_slice(),
+        feed(
+            &mut going_on,
+            r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#
+        )
+        .as_slice(),
         [AgentEvent::ContinuationDeclined]
     );
-    assert!(feed(&mut m, idle).is_empty());
 }
 
 #[test]

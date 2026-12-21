@@ -403,7 +403,7 @@ impl ClaudeActor {
 
         let mut mapper = Mapper::new_configured(applied_permission_mode);
         mapper.applied_settings = launch;
-        mapper.awaiting_continuation = opts.continue_cut_off;
+        mapper.continuation = opts.continue_cut_off.then_some(Continuation::Asked);
         mapper.launch_cwd = Some(opts.cwd.clone());
         mapper.cwd = Some(opts.cwd);
         mapper.worktrees = opts.worktrees;
@@ -426,6 +426,12 @@ impl ClaudeActor {
             stderr_task,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Continuation {
+    Asked,
+    Running,
 }
 
 fn launch_env(continue_cut_off: bool) -> Vec<(&'static str, &'static str)> {
@@ -2009,7 +2015,7 @@ pub(crate) struct Mapper {
     limit_resets_at: Option<u64>,
     warned_stop_reason: Option<String>,
     pending_edit_diff: Option<String>,
-    awaiting_continuation: bool,
+    continuation: Option<Continuation>,
     continuation_prompt: Option<String>,
 }
 
@@ -2127,7 +2133,7 @@ impl Mapper {
     }
 
     fn on_continuation(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        if !self.awaiting_continuation {
+        if self.continuation.is_none() {
             return Vec::new();
         }
         match msg.str_at("type") {
@@ -2138,7 +2144,7 @@ impl Mapper {
                 Vec::new()
             }
             Some("assistant" | "stream_event" | "result") if msg.get("resume_reason").is_some() => {
-                self.awaiting_continuation = false;
+                self.continuation = None;
                 let started = self.synthesized_turn_started();
                 let text = self
                     .continuation_prompt
@@ -2154,12 +2160,18 @@ impl Mapper {
                 events.extend(started);
                 events
             }
-            Some("system")
-                if msg.str_at("subtype") == Some("session_state_changed")
-                    && msg.str_at("state") == Some("idle") =>
-            {
-                self.awaiting_continuation = false;
-                vec![AgentEvent::ContinuationDeclined]
+            Some("system") if msg.str_at("subtype") == Some("session_state_changed") => {
+                match msg.str_at("state") {
+                    Some("running") => {
+                        self.continuation = Some(Continuation::Running);
+                        Vec::new()
+                    }
+                    Some("idle") => {
+                        self.continuation = None;
+                        vec![AgentEvent::ContinuationDeclined]
+                    }
+                    _ => Vec::new(),
+                }
             }
             _ => Vec::new(),
         }
