@@ -66,7 +66,9 @@ is derived from it. **Process** is how to build, check and submit work.
    machines of its group, whether it takes the threads they start on it, and
    whether it takes the projects they move to it; the last is off until
    switched on. What a machine itself sent out comes back to it whatever those
-   switches say.
+   switches say. A fourth switch, on until switched off, decides whether the
+   machines of its group may ask it to update itself; a device paired with
+   full access may always ask.
    An official service, **Traverse**,
    provides lookup and relay fallback: no accounts, on by default,
    self-hostable, sees only ciphertext, and never required — on a LAN, direct
@@ -138,16 +140,30 @@ is derived from it. **Process** is how to build, check and submit work.
    maintainer explicitly asks for it, with the maintainer taking part
    throughout.
 
-9. **The protocol version follows releases, not changes.** `ProtocolVersion.Current`
-   (`src/Remote/ProtocolVersion.cs`) is bumped once per release whose wire
-   differs from the previous release's, when that release is cut, never in
-   the pull request that changes the wire. Between releases, `main` may
-   change the wire freely under the same number: every client and host are
-   built from one tree, and compatibility is promised between releases, not
-   between commits. A pull request that changes the wire says so in its
-   description; cutting a release whose wire differs from the previous one
-   bumps the number once and lists those changes, read from the merged pull
-   requests since that release, in the release notes for that version.
+9. **A newer Tcode reads every older one.** Machines and devices are
+   upgraded one at a time, so any two versions may meet. Each build states
+   two numbers (`src/Remote/ProtocolVersion.cs`): `PROTOCOL_VERSION`, the
+   wire it speaks, and `MIN_PROTOCOL_VERSION`, the oldest wire it still
+   talks to. Two builds connect when each one's version is no lower than the
+   other's minimum. The duty of compatibility is the newer side's: a build
+   connects to, and shows in full, every release back to its minimum, and
+   decides by the other side's number what it may send it. An older build
+   reads a newer one as far as it can: what it cannot read it shows as
+   unreadable or refuses as unsupported under the request that asked, and it
+   neither drops it silently nor stops reading what follows. The wire
+   therefore only grows: nothing sent is removed, renamed or given another
+   meaning, and a field that is absent means none, or the least privilege.
+   The lines the two sides exchange before either knows the other's version
+   — pairing, the hello and its answers, the request to update, and the
+   version a group's roster carries — keep their shape for good and gain
+   only optional fields, so that a build of any age can tell the user which
+   side to update and can ask the other to update itself.
+   The first pull request after a release that changes the wire adds one to
+   `PROTOCOL_VERSION` and says so in its description; later ones before the
+   next release share that number, and cutting a release does not touch it.
+   `MIN_PROTOCOL_VERSION` rises only when the maintainer decides a rewrite
+   of most of the protocol is worth cutting older versions off; it is 40,
+   the wire of 0.6.0, the first release under this principle.
 
 10. **An intermittently failing test is historical debt.** A test that both
     passes and fails on the same code is deleted as soon as it is met,
@@ -241,6 +257,9 @@ Fix warnings at their source. A platform-specific exception needs a reason
 at the declaration. Review new and unused dependencies, including transitive
 assets shipped in a publish. Explain generated and implicit uses that a
 source search cannot find.
+
+Keep literal pre-negotiation messages readable. Exercise released hosts with
+the interoperability checks in `tests/UI/PreviousReleaseTests.cs`.
 
 New user-facing strings must be added to **every** locale file — `locales/en.yml`,
 `locales/zh-CN.yml` and `locales/ja.yml` — a parity test enforces it.
