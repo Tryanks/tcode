@@ -327,7 +327,7 @@ impl Composer {
                             .gap_1p5()
                             .p_2()
                             .rounded(crate::material::radius_card(cx))
-                            .bg(theme.muted.alpha(0.45))
+                            .bg(theme.muted)
                             .child(
                                 div()
                                     .flex_none()
@@ -350,7 +350,7 @@ impl Composer {
             .items_center()
             .gap_0p5()
             .rounded(crate::material::radius_card(cx))
-            .bg(cx.theme().muted.alpha(0.55))
+            .bg(cx.theme().muted)
             .child(popover)
             .child(clear)
             .into_any_element()

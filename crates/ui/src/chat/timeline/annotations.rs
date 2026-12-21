@@ -522,7 +522,7 @@ impl TimelineView {
                     .gap_1p5()
                     .p_2()
                     .rounded(crate::material::radius_card(cx))
-                    .bg(theme.muted.alpha(0.45))
+                    .bg(theme.muted)
                     .child(
                         div()
                             .flex_none()
