@@ -533,3 +533,46 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
         "the grown field is still in view in its panels: {grown:?} in {panels:?}"
     );
 }
+
+#[gpui::test]
+fn the_first_tap_after_a_flick_over_the_composer_sends(cx: &mut TestAppContext) {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let _g = locale();
+    cx.update(crate::test_client::init);
+    as_mobile(cx);
+    let (shell, host, _, cx) =
+        mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
+    restore_index(&shell, &host, true, cx);
+    restore_status(&shell, &host, cx);
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    click("composer-card", cx);
+    cx.simulate_input("ship it");
+    settle(cx);
+    let _ = sent(&host);
+    let card = bounds("composer-card", cx);
+    let (x, y) = (card.center().x.as_f32(), card.top().as_f32() + 24.);
+    touch_drag(
+        cx,
+        1,
+        &[
+            (Started, x, y, 0),
+            (Moved, x, y + 20., 16),
+            (Moved, x, y + 40., 16),
+            (Moved, x, y + 60., 16),
+            (Ended, x, y + 60., 0),
+        ],
+    );
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    let send = bounds("send-message", cx).center();
+    crate::test_frames::tap(cx, 2, send);
+    assert_eq!(
+        turns_sent(&host),
+        [("thread-a".to_owned(), "ship it".to_owned())]
+    );
+}
