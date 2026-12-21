@@ -1352,7 +1352,20 @@ pub(crate) fn paint_annotation_badge(
         .shape_line(label, font_size, &[run], None);
     let badge_h = px(16.);
     let badge_w = (shaped.width + px(8.)).max(badge_h);
-    let origin = point(end_pos.x - badge_w * 0.35, end_pos.y - badge_h * 0.65);
+    let visible = window.content_mask().bounds;
+    if visible.size.width < badge_w
+        || visible.size.height < badge_h
+        || end_pos.y < visible.top()
+        || end_pos.y >= visible.bottom()
+        || end_pos.x < visible.left()
+        || end_pos.x > visible.right()
+    {
+        return;
+    }
+    let origin = point(
+        (end_pos.x - badge_w * 0.35).clamp(visible.left(), visible.right() - badge_w),
+        (end_pos.y - badge_h * 0.65).clamp(visible.top(), visible.bottom() - badge_h),
+    );
     window.paint_quad(quad(
         Bounds::new(origin, gpui::size(badge_w, badge_h)),
         badge_h * 0.5,

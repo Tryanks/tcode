@@ -334,7 +334,7 @@ impl Element for Inline {
                 .paint(global_id, None, bounds, &mut (), hitbox, window, cx);
         }
 
-        for (range, number, kind, is_end) in &self.annotation_ranges {
+        for (range, _, kind, _) in &self.annotation_ranges {
             let color = match kind {
                 AnnotationHighlight::Pending | AnnotationHighlight::Draft => {
                     cx.theme().primary.alpha(0.22)
@@ -342,6 +342,13 @@ impl Element for Inline {
                 AnnotationHighlight::Flash => cx.theme().primary.alpha(0.45),
             };
             paint_highlight_range(range, color, &text_layout, bounds, window);
+        }
+
+        if let Some(selected) = &self.selected {
+            super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
+        }
+
+        for (range, number, kind, is_end) in &self.annotation_ranges {
             if *is_end && *number > 0 {
                 paint_annotation_badge(
                     *number,
@@ -352,10 +359,6 @@ impl Element for Inline {
                     cx,
                 );
             }
-        }
-
-        if let Some(selected) = &self.selected {
-            super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
         }
 
         let owner = window.use_keyed_state("tcode-tooltip-trigger", cx, |_, _| {
