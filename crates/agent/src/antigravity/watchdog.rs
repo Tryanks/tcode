@@ -46,7 +46,7 @@ pub(super) struct Record {
 
 enum Reading {
     AtWork,
-    Answered(record::ProactiveEnd),
+    Answered(record::ProactiveEnd, Option<String>),
     Nothing,
 }
 
@@ -55,7 +55,12 @@ fn read(record: &Record, prompted: bool, seen: Option<i64>, usage: Option<TokenU
         return Reading::AtWork;
     }
     match prompted.then(|| answered(record, seen, usage)).flatten() {
-        Some(end) => Reading::Answered(end),
+        Some(end) => {
+            let said = (end.status == TurnStatus::Failed)
+                .then(|| record::error_text(&record.transcript, seen))
+                .flatten();
+            Reading::Answered(end, said)
+        }
         None => Reading::Nothing,
     }
 }
@@ -112,7 +117,7 @@ pub(super) async fn run(
                 watchdog.hear(clock.now());
                 continue;
             }
-            Reading::Answered(end) => Some(end),
+            Reading::Answered(end, said) => Some((end, said)),
             Reading::Nothing => None,
         };
         let ended = {
@@ -122,7 +127,7 @@ pub(super) async fn run(
             }
             let (quiet_for, _, seen_now) = quiet(&state);
             match answered {
-                Some(end) if quiet_for >= CHECK && seen_now == seen => {
+                Some((end, said)) if quiet_for >= CHECK && seen_now == seen => {
                     proactive.lock_recover().seen = Some(end.step_index);
                     let mut ended = vec![AgentEvent::Warning {
                         message: "Antigravity's own record shows this turn finished, but it never answered the request that started it, so Tcode closed the turn from that record and ended Antigravity; the next message starts it again.".to_owned(),
@@ -131,7 +136,7 @@ pub(super) async fn run(
                         &turn,
                         TurnEnd {
                             status: end.status,
-                            message: None,
+                            message: said,
                             usage: end.usage,
                         },
                     ));
@@ -244,7 +249,7 @@ mod tests {
 
         record::write_steps_db(
             &record.steps,
-            &[(0, 15, 3), (1, 14, 3), (2, 15, 3), (3, 21, 6), (4, 15, 3)],
+            &[(0, 15, 3), (1, 14, 3), (2, 15, 3), (3, 21, 2), (4, 15, 3)],
         );
         write(&[asked, working, replied]);
         assert_eq!(answered(&record, Some(0), None), None);

@@ -542,6 +542,7 @@ impl ChildTailer {
     }
 
     fn reset_for_new_turn(&mut self) {
+        self.cancelled = false;
         self.planner_yielded = false;
         self.last_reported = None;
         self.last_assistant = None;
@@ -649,6 +650,7 @@ impl ChildTailer {
             "GENERIC" => {
                 self.saw_activity = true;
                 if let Some(tool) = self.pending_tools.pop_front() {
+                    self.cancelled = step.status == "CANCELED";
                     let output = step
                         .content
                         .filter(|c| !c.trim().is_empty())
@@ -1694,8 +1696,9 @@ mod tests {
         assert!(!watcher.has_active_subagents());
     }
 
-    /// Shape: `transcript.jsonl` steps as the tests above; agy 1.5.22+ also writes the steps
-    /// a Stop cancelled, with status `CANCELED` (its changelog, and `CORTEX_STEP_STATUS_CANCELED`).
+    /// Shape: what agy 1.6.1 left when the parent was stopped while a subagent ran a command
+    /// (reported on #1298): the subagent stays `SUBAGENT_STATE_ALIVE`, its transcript ends on
+    /// the command's `GENERIC` step with status `CANCELED`, and that step reads 6 in `steps`.
     #[test]
     fn a_subagent_stopped_with_its_parent_ends_interrupted_with_its_open_tool() {
         let scratch = Scratch::new();
@@ -1715,10 +1718,14 @@ mod tests {
         let running = watcher.poll();
         assert_any_ev!(running, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { model: Some(model), effort: Some(effort), .. }, .. }) if id == "call_c" && model == "gemini-3.5-pro" && effort == "high");
 
-        scratch.append_raw("child-c", &[
-            r#"{"step_index":2,"type":"GENERIC","status":"CANCELED"}"#,
-            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"CANCELED","model":"gemini-3.5-pro-high"}"#,
-        ]);
+        scratch.append_raw(
+            "child-c",
+            &[r#"{"step_index":2,"type":"GENERIC","status":"CANCELED","content":"Step was canceled"}"#],
+        );
+        record::write_steps_db(
+            &record::path(scratch.root(), "child-c"),
+            &[(1, 15, 3), (2, 21, 6)],
+        );
         let stopped = watcher.poll();
         assert_any_ev!(stopped, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::CommandExecution { status: ItemStatus::Interrupted, .. }, .. }) if parent == "call_c");
         assert_ev!(stopped.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Interrupted, .. }, .. })) if id == "call_c");
@@ -1752,8 +1759,8 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             2,
         );
-        steps("worker-a", 6);
-        steps("worker-b", 3);
+        steps("worker-a", 2);
+        steps("worker-b", 6);
         assert!(!descendant_at_work(root, "root-1"));
 
         scratch.write_subagent(
@@ -1764,7 +1771,7 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        steps("helper-c", 6);
+        steps("helper-c", 2);
         assert!(descendant_at_work(root, "root-1"));
     }
 
