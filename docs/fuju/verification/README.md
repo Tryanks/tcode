@@ -9,9 +9,9 @@ Area | Live exercise | Controlled case | Build or source | Open | Total
 [Threads and data](lifecycle.md) | 55 | 0 | 0 | 0 | 55
 [Remote access](access.md) | 53 | 0 | 0 | 0 | 53
 [MCP, terminals and preview](tools.md) | 56 | 2 | 0 | 0 | 58
-[Files, Git and reviews](../services-map.md) | 0 | 0 | 0 | 55 | 55
+[Files, Git and reviews](services.md) | 22 | 30 | 3 | 0 | 55
 [Clients and settings](screens.md) | 58 | 1 | 0 | 0 | 59
-**Total** | 292 | 7 | 1 | 55 | 355
+**Total** | 314 | 37 | 4 | 0 | 355
 
 ## How to read this record
 

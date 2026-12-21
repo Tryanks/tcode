@@ -8,6 +8,28 @@ namespace Tcode.Host.Tests.Providers;
 public sealed class CodexItemTests
 {
     [TestMethod]
+    public async Task CompactionReportsProgressWithoutSendingAnotherDeveloperMessage()
+    {
+        var events = new List<AgentEvent>();
+        var binding = ProviderRecording.Bind("codex", events);
+        // A recording has no outgoing pipe. Compaction must only publish local events.
+        await using var session = new CodexSession(binding with
+        {
+            Launch = binding.Launch with { Instructions = "Use the project conventions." }
+        });
+        foreach (var phase in new[] { "started", "updated", "completed" })
+            await session.ReceiveAsync(new JsonObject
+            {
+                ["method"] = "item/" + phase,
+                ["params"] = new JsonObject { ["item"] = new JsonObject { ["type"] = "contextCompaction" } }
+            });
+        Assert.AreEqual(2, events.Count);
+        Assert.IsTrue(events.All(e => e.Kind == AgentKind.ContextCompacted));
+        Assert.IsTrue(events[0].Fields["in_progress"]!.GetValue<bool>());
+        Assert.IsFalse(events[1].Fields["in_progress"]!.GetValue<bool>());
+    }
+
+    [TestMethod]
     public async Task BackgroundShellRetainsItsOutputUntilTheNativeCompletionArrives()
     {
         var events = new List<AgentEvent>();

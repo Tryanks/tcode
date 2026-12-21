@@ -60,8 +60,6 @@ internal sealed partial class CodexSession
             {
                 if (parent is not null || method == "item/updated") return;
                 bool done = method == "item/completed";
-                if (done && Launch.Instructions is { Length: > 0 } text)
-                    Observe(Pipe.RequestAsync("thread/inject_items", RestoredInstructions(text), Stopping));
                 Emit(AgentKind.ContextCompacted, new JsonObject { ["in_progress"] = !done });
                 return;
             }
@@ -164,16 +162,6 @@ internal sealed partial class CodexSession
             case "skills/changed": Observe(LoadSkillsAsync()); break;
         }
     }
-
-    private JsonObject RestoredInstructions(string text) => new()
-    {
-        ["threadId"] = SessionId,
-        ["items"] = new JsonArray(new JsonObject
-        {
-            ["type"] = "message", ["role"] = "developer",
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "input_text", ["text"] = $"<tcode>{text}</tcode>" })
-        })
-    };
 
     private void Goal(JsonObject? state)
     {

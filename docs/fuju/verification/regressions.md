@@ -298,3 +298,7 @@ The driver now waits for Files content, requests PNGs from its running WebDriver
 
 * The WebKitGTK capture test passed at 96 DPI but sampled white beside the blue target at 120 DPI. Mapping CSS coordinates to the actual snapshot dimensions fixed both runs. The [desktop captures](../../fuju-comparison/additional.md#preview-controls-and-capture-at-different-scales) include a partially offscreen target. The X11 suite passed 17 checks and the Wayland WPE check passed separately.
 * With Preview closed, a second X11 client timed out after three seconds requesting the terminal selection. After servicing GTK requests during ownership, it read “Station” and still read “Choose an arrival time” with the dock hidden. The other client then owned “Osaka”, middle click pasted it into the shell, and selecting “arrival” handed ownership back. This was a manual desktop check, outside CI.
+
+### Codex context compaction
+
+The recording test supplied instructions and sent started, updated and completed notifications. Before the fix, completion accessed the absent outgoing pipe at CodexEvents.cs line 64 to inject a second developer message. After removing that request the recording received exactly two progress events, first active then complete. Turn startup continues to supply the application instructions through additionalContext.tcode. The Linux host suite passed 434 tests with one Windows-only skip. This check used recorded notifications and did not invoke a paid model.

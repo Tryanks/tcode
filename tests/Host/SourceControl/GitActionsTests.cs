@@ -64,6 +64,8 @@ public sealed class GitActionsTests
     {
         await using var repo = new TemporaryCheckout();
         await repo.InitializeAsync();
+        await repo.Git("config", "diff.external", "tcode-test-unavailable-driver");
+        await repo.Git("config", "diff.noprefix", "true");
         await repo.Git("checkout", "-b", "feature");
         await repo.Git("mv", "file.txt", "源 file.txt");
         await File.WriteAllBytesAsync(repo.FilePath("binary.dat"), [0, 1, 2, 3]);
