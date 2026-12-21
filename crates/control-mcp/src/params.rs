@@ -339,6 +339,7 @@ param_types! {
         mode: RewindScope => "files, conversation or files_and_conversation: what the provider restores.",
     }
     struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
+    struct SetTitleParams @schema { title: String => "At most 40 characters." }
     struct SetModelGuideParams @schema { guide: String => "The guide, in English: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
 }
 

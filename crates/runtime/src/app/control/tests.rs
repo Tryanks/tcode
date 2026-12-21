@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::next_command;
 use crate::app::test_support::*;
-use agent::test_support::ev;
+use agent::test_support::{ev, item};
 use control_mcp::{
     DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, TerminalOp,
     TerminalParams, ThreadChange, ThreadOp, UpdateThreadsParams,
@@ -38,6 +38,7 @@ fn every_tool() -> Vec<String> {
         subagent: false,
         model_guide: false,
         machines: false,
+        title: false,
     };
     control_mcp::tool_descriptions(&access)
         .into_iter()
@@ -89,6 +90,112 @@ fn control_tools_are_all_offered_and_follow_the_setting() {
             .tools_offered
     );
     assert!(control(&first_turn(&state, cx, &providers, "later", 1)).is_none());
+}
+
+#[test]
+fn a_threads_own_agent_names_it_until_the_user_does() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-agent-titles");
+    let mut settings = Settings::default();
+    settings.control.enabled = false;
+    settings.agent_titles = true;
+    store.save_settings(&settings);
+    let cwd = PathBuf::from("/tmp/synthetic-checkout");
+    let mut meta = thread_in("t", &cwd, "p");
+    meta.title = SessionMeta::new(ProviderKind::ClaudeCode, cwd, None).title;
+    store.upsert_meta(&meta).unwrap();
+    let (state, providers) = controlled_host(cx, &store);
+    state.update(cx, |state, _| state.ai_title_generation_enabled = true);
+    state.subscribe(cx, Topic::Index);
+    let title = |cx: &TestAppContext| cx.seen().session("t").unwrap().title.clone();
+
+    let thread = first_turn(&state, cx, &providers, "t", 0);
+    let control =
+        McpClient::connect_server(&thread.options, agent::McpRegistration::SERVER_NAME_CONTROL);
+    assert_eq!(control.listed(), ["set_title"]);
+    thread.fence(cx, "t");
+    assert_eq!(title(cx), "Go");
+    assert!(!cx.seen().title_generating("t"));
+    let disclosed = cx.seen().status("t").injected_tools.clone().unwrap();
+    assert!(
+        control
+            .listed()
+            .iter()
+            .all(|name| disclosed.tools.iter().any(|(shown, _)| shown == name))
+    );
+    let told = control.instructions();
+    assert!(disclosed.instructions.iter().any(|entry| {
+        entry.channel
+            == tcode_protocol::InjectedChannel::McpServer(
+                agent::McpRegistration::SERVER_NAME_CONTROL.into(),
+            )
+            && Some(&entry.text) == told.as_ref()
+    }));
+
+    let subagent = |status| item::subagent("task", None, "general", "Inspect routing", status);
+    thread.play([ev::started(subagent(ItemStatus::InProgress))]);
+    cx.run_until_seen(|view| view.mirror("task").is_some());
+    assert!(
+        thread
+            .control(cx, "set_title", json!({"title": "Inspect routing"}))
+            .is_err()
+    );
+    thread.play([ev::completed(subagent(ItemStatus::Completed))]);
+    thread.fence(cx, "t");
+    assert_eq!(
+        thread.control(cx, "set_title", json!({"title": "New login redirect flow"})),
+        Ok(json!({"title": "New login redirect flow"}))
+    );
+    thread.play([turn_completed()]);
+    state.send(cx, "t", "Also handle expired links");
+    thread.start_turn(cx, "turn-2");
+    thread.fence(cx, "t");
+    assert_eq!(title(cx), "New login redirect flow");
+
+    state.dispatch_command(
+        cx,
+        1,
+        Command::RenameSession {
+            session_id: "t".into(),
+            title: "Mine".into(),
+        },
+    );
+    cx.run_until_seen(|view| view.session("t").is_some_and(|meta| meta.title == "Mine"));
+    assert!(
+        thread
+            .control(cx, "set_title", json!({"title": "Login redirect"}))
+            .is_err()
+    );
+    assert_eq!(title(cx), "Mine");
+
+    state.dispatch_command(
+        cx,
+        2,
+        Command::RegenerateSessionTitle {
+            session_id: "t".into(),
+        },
+    );
+    let titler = providers.started(cx, 1);
+    let SessionCommand::SendTurn { .. } = cx.run_until_recv(&titler.commands) else {
+        panic!("expected title request");
+    };
+    for event in [
+        ev::assistant("title", "Login redirect fix"),
+        AgentEvent::TurnCompleted {
+            turn_id: "title-turn".into(),
+            status: TurnStatus::Completed,
+            usage: None,
+        },
+        AgentEvent::SessionClosed { reason: None },
+    ] {
+        titler.events.try_send(event).unwrap();
+    }
+    cx.run_until_seen(|view| !view.title_generating("t"));
+    assert_eq!(title(cx), "Login redirect fix");
+    assert_eq!(
+        thread.control(cx, "set_title", json!({"title": "Login redirect loop"})),
+        Ok(json!({"title": "Login redirect loop"}))
+    );
 }
 
 #[test]

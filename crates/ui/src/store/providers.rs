@@ -220,15 +220,6 @@ impl WorkspaceStore {
         )
     }
 
-    pub(crate) fn host_takes_model_switches(&self) -> bool {
-        !self.is_remote()
-            || self
-                .current_host
-                .as_ref()
-                .and_then(|live| live.snapshot().version)
-                .is_some_and(|version| version.takes_model_switches())
-    }
-
     pub fn acp_dialog_models(&self, agent_id: &str) -> Vec<ResolvedModel> {
         let Some(agent) = self.settings_replica.acp_agent(agent_id) else {
             return Vec::new();

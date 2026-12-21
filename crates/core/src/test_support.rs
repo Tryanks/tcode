@@ -19,6 +19,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         pull_request_operations: Vec::new(),
         id: id.into(),
         title: id.into(),
+        title_origin: None,
         provider,
         profile_id: None,
         cwd: PathBuf::from("/tmp"),

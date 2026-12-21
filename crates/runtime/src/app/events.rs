@@ -745,8 +745,14 @@ impl AppState {
         }
 
         let Some(fallback_meta) = self.resident_mut(target_id).and_then(|active| {
-            active.meta.title.starts_with("New ").then(|| {
+            (active.meta.title.starts_with("New ")
+                && matches!(
+                    active.meta.title_origin,
+                    None | Some(TitleOrigin::Placeholder)
+                ))
+            .then(|| {
                 active.meta.title = fallback.clone();
+                active.meta.title_origin = Some(TitleOrigin::Automatic);
                 active.meta.updated_at = cx.clock().unix_secs();
                 active.meta.clone()
             })
@@ -754,6 +760,9 @@ impl AppState {
             return;
         };
         self.persist_meta(&fallback_meta, cx);
+        if self.names_itself(&fallback_meta) {
+            return;
+        }
 
         self.spawn_title_generation(
             fallback_meta,
@@ -1006,6 +1015,7 @@ impl AppState {
         self.mutate_meta(session_id, false, false, cx, |meta| {
             if meta.title == fallback {
                 meta.title = generated.to_string();
+                meta.title_origin = Some(TitleOrigin::Automatic);
                 true
             } else {
                 false

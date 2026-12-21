@@ -147,6 +147,7 @@ impl AppState {
             | ControlOp::ReadTerminal(_)
             | ControlOp::ReviewCandidates(_)
             | ControlOp::SettleSelf(_)
+            | ControlOp::SetTitle(_)
             | ControlOp::PullRequest(_)
             | ControlOp::Git(_)
             | ControlOp::CreateProject(_)

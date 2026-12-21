@@ -1,8 +1,8 @@
 use super::*;
 use crate::app::sessions::SettleEffects;
 use control_mcp::{
-    BatchResult, DeleteThreadsParams, Expect, Outcome, SettleSelfParams, ThreadChange, ThreadOp,
-    UpdateThreadsParams,
+    BatchResult, DeleteThreadsParams, Expect, Outcome, SetTitleParams, SettleSelfParams,
+    ThreadChange, ThreadOp, UpdateThreadsParams,
 };
 use tcode_core::control::{FollowUp, SelfSettleGrant, SelfSettleWhen, action};
 use tcode_core::project::SettledOverride;
@@ -395,6 +395,46 @@ impl AppState {
             "note": "The host settles this thread only after its current turn has ended. A new \
                      message from the user withdraws the grant, and the user can revoke it.",
         }))
+    }
+
+    pub(super) fn op_set_title(
+        &mut self,
+        caller: &Caller,
+        params: SetTitleParams,
+        cx: &mut HostCx,
+    ) -> Result<serde_json::Value, String> {
+        let meta = self
+            .current_meta(&caller.thread_id)
+            .ok_or("unknown thread")?;
+        if !matches!(
+            meta.title_origin,
+            Some(TitleOrigin::Placeholder | TitleOrigin::Automatic)
+        ) {
+            return Err("refused: this thread's title was chosen for it; keep it".into());
+        }
+        if self.runs_native_subagents_itself(&caller.thread_id) {
+            return Err(
+                "refused: a subagent of this thread is running; only its main agent titles it"
+                    .into(),
+            );
+        }
+        let title = crate::app::events::truncate_title(&params.title);
+        if title.is_empty() {
+            return Err("a title cannot be empty".into());
+        }
+        if title != meta.title {
+            self.validate_command_target(&Command::RenameSession {
+                session_id: caller.thread_id.clone(),
+                title: title.clone(),
+            })
+            .map_err(|error| error.message)?;
+            self.mutate_meta(&caller.thread_id, false, false, cx, |meta| {
+                meta.title = title.clone();
+                meta.title_origin = Some(TitleOrigin::Automatic);
+                true
+            });
+        }
+        Ok(serde_json::json!({ "title": title }))
     }
 
     pub(in crate::app) fn settle_self_if_due(

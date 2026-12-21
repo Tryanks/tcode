@@ -898,7 +898,7 @@ impl WorkspaceStore {
     pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
         match patch {
             ProfileSettingsPatch::SetModelShown { model, shown }
-                if !self.host_takes_model_switches() =>
+                if !self.host_takes(tcode_protocol::BuildVersion::takes_model_switches) =>
             {
                 let mut hidden_models = self
                     .profile_settings_with_edits_under_way(&profile_id)

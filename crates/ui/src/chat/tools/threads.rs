@@ -27,6 +27,7 @@ enum Kind {
     Update,
     NotifyWhen,
     SettleSelf,
+    SetTitle,
     Approve,
     Report,
 }
@@ -45,6 +46,7 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
         "update_threads" | "control_thread" => Kind::Update,
         "notify_when" => Kind::NotifyWhen,
         "settle_self" => Kind::SettleSelf,
+        "set_title" => Kind::SetTitle,
         "respond_approval" => Kind::Approve,
         "report_result" => Kind::Report,
         _ => return None,
@@ -308,6 +310,7 @@ impl Threads {
             Kind::Update => "update_threads",
             Kind::NotifyWhen => "notify_when",
             Kind::SettleSelf => "settle_self",
+            Kind::SetTitle => "set_title",
             Kind::Approve => "approve",
             Kind::Report => "report",
         })
@@ -407,6 +410,13 @@ impl Threads {
             }
             Kind::NotifyWhen => Argument::plain(threads()),
             Kind::SettleSelf => Argument::plain(variant(input, "when").unwrap_or_default()),
+            Kind::SetTitle => Argument::plain(
+                call.output
+                    .and_then(|output| serde_json::from_str::<Value>(output.trim()).ok())
+                    .and_then(|answer| string(&answer, "title").map(one_line))
+                    .or_else(|| string(input, "title").map(one_line))
+                    .unwrap_or_default(),
+            ),
             Kind::Approve => Argument::plain(
                 string(input, "option")
                     .or_else(|| {
@@ -453,9 +463,13 @@ impl ToolView for Threads {
             Kind::NotifyWhen => IconName::Bell,
             _ => IconName::MessageSquare,
         };
-        Header::new(icon, self.verb())
+        let header = Header::new(icon, self.verb())
             .argument(self.argument(call, &named))
-            .chip(self.count(call))
+            .chip(self.count(call));
+        match self.kind {
+            Kind::SetTitle => header.undone_when_failed(),
+            _ => header,
+        }
     }
 
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {

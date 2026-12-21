@@ -1104,7 +1104,8 @@ impl AppState {
             self.providers.invalidate_profile_reads(&id);
         }
         let hosts_changed = self.settings.source_control.hosts != settings.source_control.hosts;
-        let control_changed = self.settings.control != settings.control;
+        let control_changed = self.settings.control != settings.control
+            || self.settings.agent_titles != settings.agent_titles;
         self.settings = settings;
         self.executions.settings_changed(&self.settings);
         self.relist_changed_models(cx);
@@ -1530,9 +1531,11 @@ impl AppState {
         }
         if let Some(session) = self.resident_mut(session_id) {
             session.meta.title = title.to_string();
+            session.meta.title_origin = Some(TitleOrigin::Given);
         }
         if let Some(mut meta) = self.sessions.iter().find(|m| m.id == session_id).cloned() {
             meta.title = title.to_string();
+            meta.title_origin = Some(TitleOrigin::Given);
             self.persist_meta(&meta, cx);
         }
     }

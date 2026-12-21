@@ -2,8 +2,9 @@ use super::*;
 use crate::app::control::tests::{indexed_host, said, turn_completed};
 use crate::app::next_command;
 use crate::app::test_support::*;
-use agent::test_support::ev;
-use control_mcp::{ControlOp, GetThreadParams, MoveThreadParams, Workspace};
+use agent::ItemStatus;
+use agent::test_support::{ev, item};
+use control_mcp::{ControlOp, GetThreadParams, MoveThreadParams, SetTitleParams, Workspace};
 use serde_json::json;
 use tcode_protocol::{TurnDue, test_support::cmd};
 
@@ -62,6 +63,58 @@ fn host_with_caller(
     store.thread_in("caller", ProviderKind::ClaudeCode, "a", &root, |_| {});
     let (state, providers) = indexed_host(cx, store);
     (root, state, providers)
+}
+
+#[test]
+fn a_started_thread_keeps_a_given_title_and_leaves_its_starter_free_to_rename_itself() {
+    let store = TestStore::new("tcode-control-started-title");
+    let cx = &mut TestAppContext::default();
+    let (_, state, providers) = host_with_caller(&store, cx);
+    state.patch(cx, SettingsPatch::AgentTitles(true));
+    let titled = state
+        .control_op(cx, "caller", start_with("a", |_| {}))
+        .unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let untitled = state
+        .control_op(
+            cx,
+            "caller",
+            start_with("a", |p| {
+                p.title = None;
+                p.subagent = Some(true);
+                p.request_id = "start-2".into();
+            }),
+        )
+        .unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let set_title = || {
+        ControlOp::SetTitle(SetTitleParams {
+            title: "Flaky login test".into(),
+        })
+    };
+
+    assert!(state.control_op(cx, &titled, set_title()).is_err());
+    assert_eq!(
+        state.control_op(cx, &untitled, set_title()),
+        Ok(json!({"title": "Flaky login test"}))
+    );
+
+    providers.started(cx, 1).play([ev::started(item::subagent(
+        "task",
+        None,
+        "general",
+        "Inspect routing",
+        ItemStatus::InProgress,
+    ))]);
+    cx.run_until_seen(|view| view.mirror("task").is_some());
+    assert_eq!(
+        state.control_op(cx, "caller", set_title()),
+        Ok(json!({"title": "Flaky login test"}))
+    );
 }
 
 #[test]

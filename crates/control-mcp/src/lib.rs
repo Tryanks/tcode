@@ -47,6 +47,7 @@ macro_rules! with_control_tools {
             (local, delete_threads, DeleteThreads, "delete_threads", DeleteThreadsParams, ids, "Permanently delete threads and their descendants (log, attachments, metadata; no undo) only when the user explicitly asked. remove_worktree deletes unshared worktrees; dry_run previews. One result per thread."),
             (local, rewind, Rewind, "rewind", RewindParams, single, "Rewind a thread to an earlier turn via its provider, only when the user asked. files restores tracked files; conversation truncates provider history (log stays appended). Only provider-offered scopes; answers completed, partial or failed."),
             (local, patch_settings, PatchSettings, "patch_settings", PatchSettingsParams, none, "Apply one display-preference settings patch (language, theme, diff word wrap, live command panel, sidebar provider marks, inactive frame throttle, scroll on send, shorten commands). All security, provider, hosting and lifecycle settings are refused."),
+            (local, set_title, SetTitle, SET_TITLE, SetTitleParams, none, "Set this thread's title in Tcode's thread list: the subject and outcome of the whole thread in 3-8 words, in the language of the user's request. Call it first in a new conversation, even for a quick question, once you understand the request; later, only if the user changes the goal."),
             (local, set_model_guide, SetModelGuide, SET_MODEL_GUIDE, SetModelGuideParams, none, "Save the collaboration guide for the model this thread was opened to research, replacing its entry in Settings → Collaboration for decision models."),
             (local, list_machines, ListMachines, LIST_MACHINES, ListMachinesParams, none, "List machines in this machine's group (live check): id (for machine param), name, host_name, reachable, accepts_threads, accepts_projects, same_version, this_machine. Reads only."),
             (local, start_thread_on_machine, StartThreadOnMachine, START_THREAD_ON_MACHINE, StartThreadOnMachineParams, none, "Start a thread with a first message on another machine in the group (never blocks you; only when the user asked). Runs on that machine's code, harnesses, models and Settings → Control; no files or attachments transfer. Discover targets with list_machines, list_projects and list_providers passing machine; parameters match start_thread. With subagent: true, its report_result, approvals and questions route back here (control via respond_approval/respond_input/control_thread passing machine; disallowed under a collaboration). Returns thread id, machine, and link. request_id deduplicates retries."),
@@ -125,6 +126,7 @@ pub struct ThreadAccess {
     pub subagent: bool,
     pub model_guide: bool,
     pub machines: bool,
+    pub title: bool,
 }
 
 impl ThreadAccess {
@@ -134,10 +136,14 @@ impl ThreadAccess {
             subagent: false,
             model_guide: false,
             machines: false,
+            title: false,
         }
     }
 
     pub fn offers(&self, tool: &str) -> bool {
+        if tool == SET_TITLE {
+            return self.title;
+        }
         self.enabled
             && match tool {
                 REPORT_RESULT => self.subagent,
@@ -148,6 +154,7 @@ impl ThreadAccess {
     }
 }
 
+pub const SET_TITLE: &str = "set_title";
 const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";
@@ -168,10 +175,16 @@ pub type AccessResolver = Arc<dyn Fn(&str) -> Option<ThreadAccess> + Send + Sync
 
 pub type ListedTools = Vec<(String, String)>;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    pub tools: ListedTools,
+    pub instructions: String,
+}
+
 #[derive(Clone, Default)]
 pub struct AccessSource {
     resolver: Arc<Mutex<Option<AccessResolver>>>,
-    offered: Arc<Mutex<HashMap<String, ListedTools>>>,
+    offered: Arc<Mutex<HashMap<String, Offered>>>,
 }
 
 impl AccessSource {
@@ -186,7 +199,7 @@ impl AccessSource {
             .unwrap_or_else(ThreadAccess::none)
     }
 
-    pub fn offered(&self, thread_id: &str) -> Option<ListedTools> {
+    pub fn offered(&self, thread_id: &str) -> Option<Offered> {
         self.offered.lock().unwrap().get(thread_id).cloned()
     }
 
@@ -194,11 +207,11 @@ impl AccessSource {
         self.offered.lock().unwrap().remove(thread_id);
     }
 
-    fn record_offered(&self, thread_id: &str, tools: ListedTools) {
+    fn record_offered(&self, thread_id: &str, offered: Offered) {
         self.offered
             .lock()
             .unwrap()
-            .insert(thread_id.to_owned(), tools);
+            .insert(thread_id.to_owned(), offered);
     }
 }
 

@@ -260,6 +260,14 @@ impl AppState {
             .is_some_and(|owner| !matches!(owner.runtime, Runtime::Idle))
     }
 
+    pub(super) fn runs_native_subagents_itself(&self, session_id: &str) -> bool {
+        self.sessions.iter().any(|meta| {
+            meta.native_subagent.is_some()
+                && self.native_subagent_turns.get(&meta.id) == Some(&true)
+                && self.native_subagent_owner_id(&meta.id).as_deref() == Some(session_id)
+        })
+    }
+
     pub(super) fn has_running_native_subagents(&self, session_id: &str) -> bool {
         if self.native_subagent_turns.values().all(|running| !*running) {
             return false;
