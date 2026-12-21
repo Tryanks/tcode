@@ -639,22 +639,23 @@ impl AppState {
         for (thread, watch_id, command, cwd, remaining_ms) in to_launch {
             self.condition_watches.next_run_id = self.condition_watches.next_run_id.wrapping_add(1);
             let run_id = self.condition_watches.next_run_id;
+            let timeout = remaining_ms.map(|ms| cx.clock().timer(Duration::from_millis(ms)));
             let host = cx.clone();
             let task_thread = thread.clone();
             let task_watch_id = watch_id.clone();
             let task = cx.spawn_background(async move {
-                let outcome = match remaining_ms {
-                    Some(ms) => {
+                let outcome = match timeout {
+                    Some(timeout) => {
                         smol::future::or(
+                            async {
+                                timeout.await;
+                                CommandOutcome::TimedOut
+                            },
                             async {
                                 match run_check(command, cwd).await {
                                     Ok(output) => CommandOutcome::Output(output),
                                     Err(error) => CommandOutcome::Error(error),
                                 }
-                            },
-                            async {
-                                host.clock().timer(Duration::from_millis(ms)).await;
-                                CommandOutcome::TimedOut
                             },
                         )
                         .await
