@@ -54,6 +54,33 @@ struct TranscriptStep {
     output_tokens: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct ErrorStep {
+    step_index: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+}
+
+pub(super) fn error_text(transcript: &Path, after_step: Option<i64>) -> Option<String> {
+    let text = std::fs::read_to_string(transcript).ok()?;
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<ErrorStep>(line).ok())
+        .filter(|step| {
+            step.kind == "ERROR_MESSAGE" && after_step.is_none_or(|seen| step.step_index > seen)
+        })
+        .max_by_key(|step| step.step_index)
+        .and_then(|step| {
+            [step.error, step.content]
+                .into_iter()
+                .flatten()
+                .find(|text| !text.trim().is_empty())
+        })
+}
+
 pub(super) fn path(state_dir: &Path, session_id: &str) -> PathBuf {
     state_dir
         .join("conversations")
@@ -236,16 +263,22 @@ fn read_record_state(record: &Path) -> Result<Option<RecordState>, String> {
     })
 }
 
-pub(super) fn normalize_served_model(raw: &str) -> String {
+pub(super) fn split_served_model(raw: &str) -> (&str, Option<&'static str>) {
     let trimmed = raw.trim();
-    for suffix in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"] {
-        if let Some(base) = trimmed.strip_suffix(suffix)
+    for effort in ["minimal", "low", "medium", "high", "xhigh", "max"] {
+        if let Some(base) = trimmed
+            .strip_suffix(effort)
+            .and_then(|base| base.strip_suffix('-'))
             && !base.is_empty()
         {
-            return base.to_owned();
+            return (base, Some(effort));
         }
     }
-    trimmed.to_owned()
+    (trimmed, None)
+}
+
+pub(super) fn normalize_served_model(raw: &str) -> String {
+    split_served_model(raw).0.to_owned()
 }
 
 #[derive(Deserialize)]

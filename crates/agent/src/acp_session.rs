@@ -250,6 +250,10 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         true
     }
 
+    fn form_elicitation(&self) -> bool {
+        false
+    }
+
     fn accepts_http_mcp(&self, init: &acp::InitializeResponse) -> bool {
         init.agent_capabilities.mcp_capabilities.http || accepts_undeclared_http_mcp(init)
     }
@@ -949,7 +953,9 @@ where
                     .name(format!("tcode-acp-query-{name}"))
                     .connect_with(sdk::ByteStreams::new(stdin, stdout), async |connection| {
                         Ok(
-                            match initialize(&connection, &name, &launch, client_services).await {
+                            match initialize(&connection, &name, &launch, client_services, false)
+                                .await
+                            {
                                 Ok(init) => query(&connection, &init).await,
                                 Err(err) => Err(err),
                             },
@@ -1456,7 +1462,14 @@ async fn handshake<D: Dialect>(
     events: &Sender<AgentEvent>,
 ) -> Result<(Established, bool), AgentError> {
     let name = dialect.name();
-    let init = initialize(connection, name, launch, dialect.client_services()).await?;
+    let init = initialize(
+        connection,
+        name,
+        launch,
+        dialect.client_services(),
+        dialect.form_elicitation(),
+    )
+    .await?;
     state.lock_recover().prompt_capabilities = init.agent_capabilities.prompt_capabilities.clone();
     let setup = Setup {
         connection,
@@ -1477,12 +1490,17 @@ async fn initialize(
     name: &str,
     launch: &Launch,
     client_services: bool,
+    form_elicitation: bool,
 ) -> Result<acp::InitializeResponse, AgentError> {
     let mut client_capabilities = acp::ClientCapabilities::new()
         .fs(acp::FileSystemCapabilities::new()
             .read_text_file(client_services)
             .write_text_file(client_services))
         .terminal(client_services);
+    if form_elicitation {
+        client_capabilities.elicitation =
+            Some(acp::ElicitationCapabilities::new().form(acp::ElicitationFormCapabilities::new()));
+    }
     client_capabilities.meta = launch.client_meta.clone();
     connection
         .call(

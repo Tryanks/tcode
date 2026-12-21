@@ -87,7 +87,7 @@ impl ProactiveTracker {
             // `ask_question` stays `in_progress` across `end_turn` while
             // Antigravity waits for the user's next turn to answer it; it is
             // not a running background task.
-            if state.tool_title(&item_id) == Some("Run ask_question") {
+            if state.tool_title(&item_id).and_then(super::titled_tool) == Some("ask_question") {
                 continue;
             }
             if self.backgrounded_tools.insert(item_id.clone()) {
@@ -121,7 +121,7 @@ pub(super) struct ActiveProactive {
 }
 
 pub(super) fn parse_spawn(call: &acp::ToolCall) -> Option<SpawnedSubagent> {
-    if call.title != "Run invoke_subagent" {
+    if super::titled_tool(&call.title) != Some("invoke_subagent") {
         return None;
     }
     parse_spawn_input(&call.tool_call_id.0, call.raw_input.as_ref()?)
@@ -233,7 +233,7 @@ fn first_workspace_dir(uris: &[String]) -> Option<PathBuf> {
 }
 
 pub(super) fn parse_send_message(call: &acp::ToolCall) -> Option<(String, Option<String>)> {
-    if call.title != "Run send_message" {
+    if super::titled_tool(&call.title) != Some("send_message") {
         return None;
     }
     parse_send_message_input(call.raw_input.as_ref()?)
@@ -253,7 +253,15 @@ pub(super) fn parse_send_message_input(raw_input: &Value) -> Option<(String, Opt
 }
 
 pub(super) fn is_manage_subagents(call: &acp::ToolCall) -> bool {
-    call.title == "Run manage_subagents"
+    super::titled_tool(&call.title) == Some("manage_subagents")
+}
+
+pub(super) fn forwarded_from_child(tool_call_id: &str, session_id: &str) -> bool {
+    tool_call_id.split_once(':').is_some_and(|(owner, call)| {
+        !call.is_empty()
+            && !owner.eq_ignore_ascii_case(session_id)
+            && uuid::Uuid::try_parse(owner).is_ok()
+    })
 }
 
 pub(super) fn spawn_events(spawn: &SpawnedSubagent) -> Vec<AgentEvent> {
@@ -497,6 +505,8 @@ pub(super) struct ChildTailer {
     pending_parent_messages: VecDeque<String>,
     discovered_nested_spawns: Vec<NestedSpawnBinding>,
     model: Option<String>,
+    effort: Option<String>,
+    cancelled: bool,
     last_reported: Option<String>,
     last_assistant: Option<String>,
     last_error: Option<String>,
@@ -563,8 +573,11 @@ impl ChildTailer {
                 self.saw_activity = true;
                 self.last_error = None;
                 self.last_error_transient = false;
-                if let Some(model) = step.model.filter(|m| !m.trim().is_empty()) {
-                    self.model = Some(model);
+                self.cancelled = step.status == "CANCELED";
+                if let Some(served) = step.model.as_deref().filter(|m| !m.trim().is_empty()) {
+                    let (model, effort) = record::split_served_model(served);
+                    self.model = Some(model.to_owned());
+                    self.effort = effort.map(str::to_owned);
                 }
                 if let Some(thinking) = step.thinking.filter(|t| !t.trim().is_empty()) {
                     events.push(AgentEvent::ItemCompleted(self.child_item(
@@ -598,11 +611,14 @@ impl ChildTailer {
                         {
                             self.last_reported = Some(msg.to_owned());
                         }
-                        let name = {
+                        let proxied = (call.name == "call_mcp_tool")
+                            .then(|| super::proxied_mcp_tool(&input))
+                            .flatten();
+                        let name = proxied.unwrap_or_else(|| {
                             let servers = self.mcp_servers.lock_recover();
                             super::normalize_mcp_tool_name(&call.name, &servers)
                                 .unwrap_or(call.name)
-                        };
+                        });
                         let tool = PendingChildTool {
                             id: id.clone(),
                             kind: PendingChildToolKind::Tool { name, input },
@@ -647,12 +663,8 @@ impl ChildTailer {
                                 ack,
                             });
                         } else {
-                            let status = if step.status == "ERROR" {
-                                ItemStatus::Failed
-                            } else {
-                                ItemStatus::Completed
-                            };
-                            let content = tool.content(status, output, Vec::new());
+                            let content =
+                                tool.content(settled_status(&step.status), output, Vec::new());
                             events
                                 .push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
                         }
@@ -678,12 +690,8 @@ impl ChildTailer {
                             },
                         );
                     } else {
-                        let status = if step.status == "ERROR" {
-                            ItemStatus::Failed
-                        } else {
-                            ItemStatus::Completed
-                        };
-                        let content = tool.content(status, output, image_reads);
+                        let content =
+                            tool.content(settled_status(&step.status), output, image_reads);
                         events.push(AgentEvent::ItemCompleted(self.child_item(tool.id, content)));
                     }
                 }
@@ -825,6 +833,14 @@ impl ChildTailer {
     }
 }
 
+fn settled_status(step_status: &str) -> ItemStatus {
+    match step_status {
+        "ERROR" => ItemStatus::Failed,
+        "CANCELED" => ItemStatus::Interrupted,
+        _ => ItemStatus::Completed,
+    }
+}
+
 fn decode_transcript_args(raw: &Value) -> Value {
     match raw {
         Value::Object(map) => Value::Object(
@@ -934,7 +950,7 @@ impl TrackedSubagent {
                 status,
                 summary,
                 model: self.tailer.model.clone().or_else(|| self.model.clone()),
-                effort: None,
+                effort: self.tailer.effort.clone(),
             },
         )
     }
@@ -1191,11 +1207,12 @@ impl WatcherState {
                 child.alive_on_disk = file_state != "SUBAGENT_STATE_KILLED";
             }
 
-            let model_before = child.tailer.model.clone();
+            let model_before = (child.tailer.model.clone(), child.tailer.effort.clone());
             let mut child_events = child.tailer.poll();
             let db_state = record::record_state(&child.tailer.db_path);
             child_events.extend(child.tailer.reconcile_background_tasks(db_state.as_ref()));
-            let model_changed = child.tailer.model != model_before;
+            let model_changed = (child.tailer.model.as_ref(), child.tailer.effort.as_ref())
+                != (model_before.0.as_ref(), model_before.1.as_ref());
 
             let owner_item_id = Some(child.tool_call_id.clone());
             let owner_cwd = child.cwd.clone();
@@ -1277,7 +1294,8 @@ impl WatcherState {
                 || db_state.is_some_and(record::RecordState::has_active_step)
                 || has_active_nested;
 
-            if killed {
+            let cancelled = std::mem::take(&mut child.tailer.cancelled);
+            if killed || cancelled {
                 events.extend(child.tailer.finish_open_tools_interrupted());
                 let summary = child.tailer.summary();
                 events.push(child.finish(ItemStatus::Interrupted, summary));
@@ -1333,6 +1351,25 @@ fn read_subagent_files(state_dir: &Path, parent_session_id: &str) -> Vec<Subagen
             .then_with(|| a.conversation_id.cmp(&b.conversation_id))
     });
     files
+}
+
+pub(super) fn descendant_at_work(state_dir: &Path, session_id: &str) -> bool {
+    let mut seen = HashSet::from([session_id.to_owned()]);
+    let mut parents = vec![session_id.to_owned()];
+    while let Some(parent) = parents.pop() {
+        for file in read_subagent_files(state_dir, &parent) {
+            if file.state == "SUBAGENT_STATE_KILLED" || !seen.insert(file.conversation_id.clone()) {
+                continue;
+            }
+            if record::record_state(&record::path(state_dir, &file.conversation_id))
+                .is_some_and(|state| state.has_active_step())
+            {
+                return true;
+            }
+            parents.push(file.conversation_id);
+        }
+    }
+    false
 }
 
 pub(super) struct WatcherContext {
@@ -1655,6 +1692,80 @@ mod tests {
         let closing = watcher.finish_all_interrupted();
         assert_ev!(closing.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Interrupted, description, .. } })] if id == "call_a" && description == "Reader A");
         assert!(!watcher.has_active_subagents());
+    }
+
+    /// Shape: `transcript.jsonl` steps as the tests above; agy 1.5.22+ also writes the steps
+    /// a Stop cancelled, with status `CANCELED` (its changelog, and `CORTEX_STEP_STATUS_CANCELED`).
+    #[test]
+    fn a_subagent_stopped_with_its_parent_ends_interrupted_with_its_open_tool() {
+        let scratch = Scratch::new();
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-9".into());
+        watcher.on_spawn(spawn_arg("call_c", "research", "Reader C"));
+        scratch.write_subagent(
+            "parent-9",
+            "child-c",
+            "research",
+            "Reader C",
+            "SUBAGENT_STATE_ALIVE",
+            2,
+        );
+        scratch.append_raw("child-c", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-pro-high","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"sleep 600\""}}]}"#,
+        ]);
+        let running = watcher.poll();
+        assert_any_ev!(running, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { model: Some(model), effort: Some(effort), .. }, .. }) if id == "call_c" && model == "gemini-3.5-pro" && effort == "high");
+
+        scratch.append_raw("child-c", &[
+            r#"{"step_index":2,"type":"GENERIC","status":"CANCELED"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"CANCELED","model":"gemini-3.5-pro-high"}"#,
+        ]);
+        let stopped = watcher.poll();
+        assert_any_ev!(stopped, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::CommandExecution { status: ItemStatus::Interrupted, .. }, .. }) if parent == "call_c");
+        assert_ev!(stopped.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Interrupted, .. }, .. })) if id == "call_c");
+        assert!(!watcher.has_active_subagents());
+        assert!(watcher.poll().is_empty());
+    }
+
+    #[test]
+    fn a_session_has_work_while_any_living_descendant_has_a_running_step() {
+        let scratch = Scratch::new();
+        let root = scratch.root();
+        let steps = |conversation: &str, status: i64| {
+            record::write_steps_db(
+                &record::path(root, conversation),
+                &[(0, 14, 3), (1, 21, status)],
+            );
+        };
+        scratch.write_subagent(
+            "root-1",
+            "worker-a",
+            "swarm",
+            "A",
+            "SUBAGENT_STATE_KILLED",
+            1,
+        );
+        scratch.write_subagent(
+            "root-1",
+            "worker-b",
+            "swarm",
+            "B",
+            "SUBAGENT_STATE_ALIVE",
+            2,
+        );
+        steps("worker-a", 6);
+        steps("worker-b", 3);
+        assert!(!descendant_at_work(root, "root-1"));
+
+        scratch.write_subagent(
+            "worker-b",
+            "helper-c",
+            "research",
+            "C",
+            "SUBAGENT_STATE_ALIVE",
+            1,
+        );
+        steps("helper-c", 6);
+        assert!(descendant_at_work(root, "root-1"));
     }
 
     #[test]

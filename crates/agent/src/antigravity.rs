@@ -1,4 +1,5 @@
 pub(crate) mod plugins;
+mod questions;
 mod record;
 mod subagents;
 mod watchdog;
@@ -242,6 +243,8 @@ fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescr
         .collect()
 }
 
+const USAGE_ARGS: [&str; 2] = ["usage", "--json"];
+
 pub async fn read_usage(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
@@ -254,17 +257,10 @@ pub async fn read_usage(
             "Antigravity reports usage only for a Google sign-in, not for GEMINI_API_KEY.".into(),
         ));
     }
-    if !signed_in(binary_path.clone(), launch_env.clone()).await? {
-        return Err(signed_out());
-    }
     let binary = crate::resolve_binary(binary_path.as_deref(), "agy")?;
     let binary_display = binary.to_string_lossy().into_owned();
     let mut cmd = crate::process::command(&binary);
-    cmd.arg("--print")
-        .arg("/usage")
-        .arg("--output-format")
-        .arg("json")
-        .current_dir(std::env::temp_dir());
+    cmd.args(USAGE_ARGS).current_dir(std::env::temp_dir());
     for (key, value) in launch_env.pairs(ProviderKind::Antigravity) {
         cmd.env(key, value);
     }
@@ -324,33 +320,57 @@ pub(crate) fn launch_args(
     args
 }
 
-pub(crate) fn session_meta(
-    init: &acp::InitializeResponse,
-    instructions: Option<&str>,
-) -> Option<acp::Meta> {
-    let instructions = instructions.filter(|text| !text.trim().is_empty())?;
-    let supports_append = init
-        .agent_capabilities
+pub(crate) fn appends_instructions(init: &acp::InitializeResponse) -> bool {
+    init.agent_capabilities
         .meta
         .as_ref()
         .and_then(|meta| meta.get("antigravity"))
         .and_then(|ag| ag.get("systemPrompt"))
         .and_then(|sp| sp.get("append"))
         .and_then(Value::as_bool)
-        == Some(true);
-    if !supports_append {
+        == Some(true)
+}
+
+pub(crate) fn session_meta(
+    init: &acp::InitializeResponse,
+    instructions: Option<&str>,
+    eager_mcp_servers: &[String],
+) -> Option<acp::Meta> {
+    let mut antigravity = Map::new();
+    if let Some(instructions) = instructions.filter(|text| !text.trim().is_empty())
+        && appends_instructions(init)
+    {
+        antigravity.insert(
+            "systemPrompt".to_string(),
+            json!({ "append": instructions }),
+        );
+    }
+    if !eager_mcp_servers.is_empty() {
+        antigravity.insert("eagerMcpServers".to_string(), json!(eager_mcp_servers));
+    }
+    if antigravity.is_empty() {
         return None;
     }
     let mut meta = Map::new();
-    meta.insert(
-        "antigravity".to_string(),
-        json!({ "systemPrompt": { "append": instructions } }),
-    );
+    meta.insert("antigravity".to_string(), Value::Object(antigravity));
     Some(meta)
 }
 
+pub(super) fn titled_tool(title: &str) -> Option<&str> {
+    let name = title.strip_prefix("Run ")?;
+    Some(name.strip_suffix('?').unwrap_or(name))
+}
+
+pub(super) fn proxied_mcp_tool(input: &Value) -> Option<String> {
+    Some(format!(
+        "{}/{}",
+        input.str_at("ServerName").filter(|name| !name.is_empty())?,
+        input.str_at("ToolName").filter(|name| !name.is_empty())?
+    ))
+}
+
 pub(super) fn normalize_mcp_tool_name(raw: &str, mcp_servers: &[String]) -> Option<String> {
-    let stripped = raw.strip_prefix("Run ").unwrap_or(raw);
+    let stripped = titled_tool(raw).unwrap_or(raw);
     let rest = stripped.strip_prefix("mcp_")?;
     mcp_servers
         .iter()
@@ -392,6 +412,7 @@ struct Antigravity {
 #[derive(Clone)]
 struct SessionRecord {
     path: PathBuf,
+    transcript: PathBuf,
 }
 
 #[derive(Clone)]
@@ -402,12 +423,12 @@ enum PlanModeCall {
 
 impl PlanModeCall {
     fn from_tool_call(call: &acp::ToolCall) -> Option<Self> {
-        match call.title.as_str() {
-            "Run exit_plan_mode" => {
+        match titled_tool(&call.title)? {
+            "exit_plan_mode" => {
                 let plan = plan_input(call.raw_input.as_ref())?;
                 Some(Self::Exit { plan })
             }
-            "Run enter_plan_mode" => Some(Self::Enter {
+            "enter_plan_mode" => Some(Self::Enter {
                 reason: reason_input(call.raw_input.as_ref()),
             }),
             _ => None,
@@ -648,8 +669,13 @@ impl Dialect for Antigravity {
             }
         }
         *self.mcp_servers.lock_recover() = known_servers;
-        let meta = session_meta(setup.init, opts.instructions.as_deref());
-        if meta.is_none()
+        let eager_mcp_servers: Vec<String> = opts
+            .mcp_servers
+            .iter()
+            .map(|server| server.name.clone())
+            .collect();
+        let meta = session_meta(setup.init, opts.instructions.as_deref(), &eager_mcp_servers);
+        if !appends_instructions(setup.init)
             && opts
                 .instructions
                 .as_deref()
@@ -717,9 +743,16 @@ impl Dialect for Antigravity {
             )
             .await;
 
+        let mut watched_record = None;
         if let Some(state_dir) = state_dirs(&opts.launch_env).into_iter().next() {
             let path = record::path(&state_dir, &session_id.0);
             let transcript = record::transcript_path(&state_dir, &session_id.0);
+            watched_record = Some(watchdog::Record {
+                state_dir: state_dir.clone(),
+                session_id: session_id.0.to_string(),
+                steps: path.clone(),
+                transcript: transcript.clone(),
+            });
             let initial_model = opts.model.clone().or_else(|| {
                 crate::acp_session::model_config_option(&config_options).and_then(|option| {
                     match &option.kind {
@@ -744,7 +777,10 @@ impl Dialect for Antigravity {
                 })
                 .await
             };
-            *self.record.lock_recover() = Some(SessionRecord { path });
+            *self.record.lock_recover() = Some(SessionRecord {
+                path,
+                transcript: record::transcript_path(&state_dir, &session_id.0),
+            });
             *self.model_tailer.lock_recover() = Some(model_tailer);
             self.proactive.lock_recover().seen = seen;
 
@@ -780,6 +816,7 @@ impl Dialect for Antigravity {
             setup.events.clone(),
             opts.processes.clone(),
             opts.clock.clone(),
+            watched_record,
         );
         if let Err(err) = setup.connection.spawn(async move {
             watchdog.await;
@@ -810,6 +847,13 @@ impl Dialect for Antigravity {
         }
         if let Some(clock) = self.clock.lock_recover().as_ref() {
             self.watchdog.hear(clock.now());
+        }
+        if let acp::SessionUpdate::ToolCall(acp::ToolCall { tool_call_id, .. })
+        | acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate { tool_call_id, .. }) =
+            &notification.update
+            && subagents::forwarded_from_child(&tool_call_id.0, &notification.session_id.0)
+        {
+            return Vec::new();
         }
 
         let mut events = Vec::new();
@@ -956,7 +1000,7 @@ impl Dialect for Antigravity {
                     events.push(event);
                     return events;
                 }
-                if state.tool_title(id) == Some("Run manage_subagents") {
+                if state.tool_title(id).and_then(titled_tool) == Some("manage_subagents") {
                     self.send_watcher(subagents::WatcherCommand::Wake);
                 }
             }
@@ -1032,8 +1076,11 @@ impl Dialect for Antigravity {
         &self,
         title: &str,
         _meta: Option<&acp::Meta>,
-        _raw_input: Option<&Value>,
+        raw_input: Option<&Value>,
     ) -> Option<String> {
+        if title.starts_with("MCP Tool ") {
+            return raw_input.and_then(proxied_mcp_tool);
+        }
         let servers = self.mcp_servers.lock_recover();
         normalize_mcp_tool_name(title, &servers)
     }
@@ -1043,18 +1090,23 @@ impl Dialect for Antigravity {
         state: &mut State,
         result: Result<acp::PromptResponse, agent_client_protocol::Error>,
     ) -> TurnEnd {
-        let (mut status, message) = prompt_status(&result);
+        let (mut status, mut message) = prompt_status(&result);
         let rec = self.session_record();
         let last = rec.as_ref().and_then(|rec| record::last_step(&rec.path));
         {
             let mut tracker = self.proactive.lock_recover();
             tracker.active = None;
             if let Some(last) = last {
-                if status == crate::TurnStatus::Completed
-                    && last.error
-                    && tracker.seen.is_some_and(|seen| last.index > seen)
+                if last.error
+                    && status != crate::TurnStatus::Interrupted
+                    && let Some(seen) = tracker.seen
+                    && last.index > seen
                 {
                     status = crate::TurnStatus::Failed;
+                    let said = rec
+                        .as_ref()
+                        .and_then(|rec| record::error_text(&rec.transcript, Some(seen)));
+                    message = said.or(message);
                 }
                 tracker.seen = Some(last.index);
             }
@@ -1123,6 +1175,37 @@ impl Dialect for Antigravity {
 
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[acp_session::MODEL_OPTION_ID]
+    }
+
+    fn form_elicitation(&self) -> bool {
+        true
+    }
+
+    fn handles_request(&self, method: &str) -> bool {
+        method == questions::METHOD
+    }
+
+    async fn request(
+        &self,
+        session: Session,
+        _method: String,
+        params: Value,
+    ) -> Result<Value, agent_client_protocol::Error> {
+        let form = questions::Form::parse(&params)
+            .ok_or_else(agent_client_protocol::Error::invalid_params)?;
+        let answers = session.ask_user(form.questions.clone()).await;
+        let (reply, unsent) = form.reply(answers);
+        if !unsent.is_empty() {
+            session
+                .emit(AgentEvent::Warning {
+                    message: format!(
+                        "Antigravity's form takes no such answer; what was typed for {} was not sent.",
+                        unsent.join(", ")
+                    ),
+                })
+                .await;
+        }
+        Ok(reply)
     }
 
     fn on_close(&self) {
@@ -1197,31 +1280,45 @@ mod tests {
     }
 
     #[test]
-    fn session_meta_carries_system_prompt_append_only_when_advertised() {
+    fn session_meta_appends_instructions_when_advertised_and_names_tcode_servers_eager() {
         let advertised: acp::InitializeResponse = serde_json::from_str(
             r#"{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}}}"#,
         )
         .unwrap();
         let unadvertised: acp::InitializeResponse =
             serde_json::from_str(r#"{"protocolVersion":1,"agentCapabilities":{}}"#).unwrap();
+        let servers = ["tcode_control".to_owned(), "tcode_visualize".to_owned()];
         assert_eq!(
-            session_meta(&advertised, Some("Use project conventions."))
+            session_meta(&advertised, Some("Use project conventions."), &servers)
                 .unwrap()
                 .get("antigravity"),
-            Some(&json!({"systemPrompt": {"append": "Use project conventions."}}))
+            Some(&json!({
+                "systemPrompt": {"append": "Use project conventions."},
+                "eagerMcpServers": ["tcode_control", "tcode_visualize"]
+            }))
         );
-        assert!(session_meta(&advertised, Some("   ")).is_none());
-        assert!(session_meta(&unadvertised, Some("Use project conventions.")).is_none());
+        assert_eq!(
+            session_meta(&unadvertised, Some("Use project conventions."), &servers)
+                .unwrap()
+                .get("antigravity"),
+            Some(&json!({"eagerMcpServers": ["tcode_control", "tcode_visualize"]}))
+        );
+        assert!(session_meta(&advertised, Some("   "), &[]).is_none());
+        assert!(session_meta(&unadvertised, Some("Use project conventions."), &[]).is_none());
     }
 
     #[test]
-    fn turn_end_reports_per_turn_processed_tokens_and_advances_seen() {
+    fn turn_end_reports_usage_advances_seen_and_says_what_an_error_step_said() {
         let dir = TempDir::new("agy-turn-end");
         let db = dir.path().join("session.db");
         record::write_steps_db(&db, &[(0, 14, 3), (1, 15, 3)]);
 
         let dialect = Antigravity::default();
-        *dialect.record.lock().unwrap() = Some(SessionRecord { path: db.clone() });
+        let transcript = dir.path().join("transcript.jsonl");
+        *dialect.record.lock().unwrap() = Some(SessionRecord {
+            path: db.clone(),
+            transcript: transcript.clone(),
+        });
         let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
         let response: acp::PromptResponse = serde_json::from_str(
             r#"{"stopReason":"end_turn","usage":{"inputTokens":2236,"cachedReadTokens":12568,"outputTokens":32,"totalTokens":14836}}"#,
@@ -1243,6 +1340,24 @@ mod tests {
             crate::TurnStatus::Interrupted
         );
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(2));
+
+        record::write_steps_db(
+            &db,
+            &[(0, 14, 3), (1, 15, 3), (2, 15, 3), (3, 14, 3), (4, 17, 3)],
+        );
+        std::fs::write(
+            &transcript,
+            r#"{"step_index":4,"type":"ERROR_MESSAGE","status":"DONE","error":"RESOURCE_EXHAUSTED (code 429): the weekly limit is used up"}"#,
+        )
+        .unwrap();
+        let refused: acp::PromptResponse =
+            serde_json::from_str(r#"{"stopReason":"refusal"}"#).unwrap();
+        let end = dialect.turn_end(&mut state, Ok(refused));
+        assert_eq!(end.status, crate::TurnStatus::Failed);
+        assert_eq!(
+            end.message.as_deref(),
+            Some("RESOURCE_EXHAUSTED (code 429): the weekly limit is used up")
+        );
     }
 
     #[test]
@@ -1503,6 +1618,55 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    /// Shape: agy 1.5.26+ runs a lazily loaded MCP tool through `call_mcp_tool`, titled
+    /// `MCP Tool <tool>` with `rawInput` `{ServerName, ToolName, Arguments}`, and titles a
+    /// call it asks permission for `Run <tool>?` (pingdotgg/t3code `AntigravityAcpSupport.ts`).
+    #[test]
+    fn a_proxied_or_permission_titled_mcp_call_is_named_by_its_server_and_tool() {
+        let (dialect, mut state) = started_state();
+        *dialect.mcp_servers.lock().unwrap() = vec!["tcode_control".to_owned()];
+        let proxied = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_docs","title":"MCP Tool search_pages","kind":"other","status":"in_progress","rawInput":{"ServerName":"my-docs","ToolName":"search_pages","Arguments":{"query":"release notes"}}}"#,
+        );
+        assert_ev!(
+            proxied.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })] if name == "my-docs/search_pages"
+        );
+        let asked = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_outline","title":"Run mcp_tcode_control_outline?","kind":"other","status":"pending","rawInput":{"thread_id":"self"}}"#,
+        );
+        assert_ev!(
+            asked.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })] if name == "tcode_control/outline"
+        );
+    }
+
+    /// Shape: `agy acp` relays a subagent's tool calls on the parent session with
+    /// `toolCallId` `<child conversation id>:<call id>` (pingdotgg/t3code
+    /// `AntigravityProtocol.ts`, `antigravityChildToolSessionId`).
+    #[test]
+    fn a_subagents_relayed_tool_call_is_left_to_the_subagents_own_record() {
+        let dialect = Antigravity::default();
+        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
+        for relayed in [
+            r#"{"sessionUpdate":"tool_call","toolCallId":"7d2f0c1e-5a44-4c1b-9a3e-2f6b8d1c0a11:call_1","title":"Run read_file","kind":"read","status":"in_progress"}"#,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"7d2f0c1e-5a44-4c1b-9a3e-2f6b8d1c0a11:call_1","status":"completed"}"#,
+        ] {
+            assert!(update(&dialect, &mut state, relayed).is_empty());
+        }
+        assert!(state.turn().is_none());
+        let own = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_2","title":"Run read_file","kind":"read","status":"in_progress"}"#,
+        );
+        assert_any_ev!(own, AgentEvent::ItemStarted(ThreadItem { id, .. }) if id == "call_2");
     }
 
     #[test]

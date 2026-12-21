@@ -205,7 +205,7 @@ impl ProviderKind {
                 login_code_prompt: Some("paste the authorization code"),
                 endpoint: Some(ANTIGRAVITY_ENDPOINT),
                 native_mcp: Some(NativeMcpConfig::McpServersJson),
-                min_version: Some((1, 5, 0)),
+                min_version: Some((1, 5, 26)),
                 ..none
             },
             ProviderKind::Acp => none,
