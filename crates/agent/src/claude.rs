@@ -416,6 +416,7 @@ impl ClaudeActor {
             claude_dir: config_dir(&opts.launch_env),
             resumed: opts.resume.is_some(),
             tailers: HashMap::new(),
+            tail_user_rows: HashMap::new(),
             tail_tx,
             goal: None,
             goal_poll: None,
@@ -805,6 +806,7 @@ struct ClaudeActor {
     claude_dir: Option<PathBuf>,
     resumed: bool,
     tailers: HashMap<String, Sender<TailControl>>,
+    tail_user_rows: HashMap<String, u64>,
     tail_tx: Sender<SubagentTailNotice>,
     goal: Option<GoalTranscript>,
     goal_poll: Option<(std::time::Instant, std::time::Instant)>,
@@ -1120,10 +1122,21 @@ impl SessionActor for ClaudeActor {
             Ok(ClaudeTransport::Tail(notice)) => {
                 if notice.stopped {
                     self.tailers.remove(&notice.parent_id);
+                    self.tail_user_rows
+                        .insert(notice.parent_id.clone(), notice.user_rows);
                 }
                 for ev in self.mapper.on_tail_notice(notice) {
                     self.events.emit(ev).await;
                 }
+                process_tail_requests(
+                    self.mapper.take_tail_requests(),
+                    &mut self.tailers,
+                    &self.tail_user_rows,
+                    self.claude_dir.as_deref(),
+                    &self.clock,
+                    &self.tail_tx,
+                )
+                .await;
                 TransportOutcome::Continue
             }
             Ok(ClaudeTransport::Line(line)) => {
@@ -1165,6 +1178,7 @@ impl SessionActor for ClaudeActor {
                 process_tail_requests(
                     self.mapper.take_tail_requests(),
                     &mut self.tailers,
+                    &self.tail_user_rows,
                     self.claude_dir.as_deref(),
                     &self.clock,
                     &self.tail_tx,
@@ -1215,6 +1229,7 @@ pub(crate) struct SubagentTailNotice {
     pub(crate) parent_id: String,
     pub(crate) events: Vec<AgentEvent>,
     pub(crate) model: Option<(Option<String>, Option<String>)>,
+    pub(crate) user_rows: u64,
     pub(crate) stopped: bool,
 }
 
@@ -1228,6 +1243,7 @@ pub(crate) enum TailControl {
 async fn process_tail_requests(
     requests: Vec<TailRequest>,
     tailers: &mut HashMap<String, smol::channel::Sender<TailControl>>,
+    user_rows: &HashMap<String, u64>,
     claude_dir: Option<&Path>,
     clock: &crate::Clock,
     tail_tx: &smol::channel::Sender<SubagentTailNotice>,
@@ -1260,10 +1276,14 @@ async fn process_tail_requests(
                 tailers.insert(parent_id.clone(), control_tx);
                 let claude_dir = claude_dir.map(Path::to_path_buf);
                 let notices = tail_tx.clone();
+                let user_rows = user_rows.get(&parent_id).copied().unwrap_or_default();
                 smol::spawn(run_subagent_tail(
-                    parent_id,
-                    task_id,
-                    session_id,
+                    TailSubject {
+                        parent_id,
+                        task_id,
+                        session_id,
+                        user_rows,
+                    },
                     claude_dir,
                     clock.clone(),
                     control_rx,
@@ -1290,15 +1310,26 @@ async fn process_tail_requests(
     }
 }
 
+pub(crate) struct TailSubject {
+    pub(crate) parent_id: String,
+    pub(crate) task_id: String,
+    pub(crate) session_id: String,
+    pub(crate) user_rows: u64,
+}
+
 pub(crate) async fn run_subagent_tail(
-    parent_id: String,
-    mut task_id: String,
-    session_id: String,
+    subject: TailSubject,
     claude_dir: Option<PathBuf>,
     clock: crate::Clock,
     controls: smol::channel::Receiver<TailControl>,
     notices: smol::channel::Sender<SubagentTailNotice>,
 ) {
+    let TailSubject {
+        parent_id,
+        mut task_id,
+        session_id,
+        user_rows,
+    } = subject;
     let mut reader: Option<crate::subagent_tail::TailReader> = None;
     let mut following = false;
     let mut draining_until = None;
@@ -1318,7 +1349,7 @@ pub(crate) async fn run_subagent_tail(
                     draining_until = None;
                 }
                 TailControl::PreferPath(preferred) if reader.is_none() || following => {
-                    if follow(&mut reader, preferred, &parent_id) {
+                    if follow(&mut reader, preferred, &parent_id, user_rows) {
                         previous_until = Some(clock.now() + SUBAGENT_TAIL_POLL);
                     }
                     following = false;
@@ -1337,7 +1368,7 @@ pub(crate) async fn run_subagent_tail(
             && let Some(found) =
                 crate::subagent_tail::find_transcript(root, &session_id, &task_id, &parent_id)
         {
-            if follow(&mut reader, found, &parent_id) {
+            if follow(&mut reader, found, &parent_id, user_rows) {
                 previous_until = Some(now + SUBAGENT_TAIL_POLL);
             }
             following = false;
@@ -1346,6 +1377,7 @@ pub(crate) async fn run_subagent_tail(
             parent_id: parent_id.clone(),
             events: Vec::new(),
             model: None,
+            user_rows,
             stopped: stopping,
         };
         if let Some(reader) = &mut reader {
@@ -1360,6 +1392,7 @@ pub(crate) async fn run_subagent_tail(
                 reader.retire_previous();
                 previous_until = None;
             }
+            notice.user_rows = reader.user_rows();
         }
         if (stopping || !notice.events.is_empty() || notice.model.is_some())
             && notices.send(notice).await.is_err()
@@ -1385,6 +1418,7 @@ fn follow(
     reader: &mut Option<crate::subagent_tail::TailReader>,
     path: PathBuf,
     parent_id: &str,
+    user_rows: u64,
 ) -> bool {
     match reader {
         Some(reader) => {
@@ -1392,7 +1426,9 @@ fn follow(
             true
         }
         None => {
-            *reader = Some(crate::subagent_tail::TailReader::new(path, parent_id));
+            *reader = Some(crate::subagent_tail::TailReader::new(
+                path, parent_id, user_rows,
+            ));
             false
         }
     }

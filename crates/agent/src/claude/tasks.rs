@@ -239,6 +239,7 @@ impl Mapper {
             },
         ));
         if status == ItemStatus::InProgress {
+            self.pending_subagent_terminals.remove(tool_use_id);
             vec![event]
         } else {
             self.gate_subagent_terminal(tool_use_id, event)
@@ -331,8 +332,12 @@ impl Mapper {
         };
         events.extend(self.fold_child_events(notice.events));
         if notice.stopped {
-            self.tailed.remove(&notice.parent_id);
-            events.extend(self.pending_subagent_terminals.remove(&notice.parent_id));
+            let reopened = self.reopened_workflow_tail(&notice.parent_id);
+            if reopened.is_empty() {
+                self.tailed.remove(&notice.parent_id);
+                events.extend(self.pending_subagent_terminals.remove(&notice.parent_id));
+            }
+            self.tail_requests.extend(reopened);
         }
         events
     }

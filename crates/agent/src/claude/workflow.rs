@@ -26,7 +26,6 @@ pub(super) fn is_workflow_task(msg: &Value) -> bool {
 pub(super) fn launched_workflow(msg: &Value) -> bool {
     msg.str_ptr("/tool_use_result/status") == Some("async_launched")
         && msg.str_ptr("/tool_use_result/taskType") == Some(WORKFLOW_TASK)
-        && msg.pointer("/tool_use_result/error").is_none()
 }
 
 fn agent_item_id(run_id: &str, index: u64) -> String {
@@ -203,6 +202,32 @@ impl Mapper {
         let summary = msg.non_empty_str("summary").map(str::to_owned);
         events.extend(self.update_subagent(&run_id, status, summary));
         Some(events)
+    }
+
+    pub(super) fn reopened_workflow_tail(&self, item_id: &str) -> Vec<TailRequest> {
+        for (run_id, run) in &self.workflow_runs {
+            for (index, agent) in &run.agents {
+                if agent.closed || agent_item_id(run_id, *index) != item_id {
+                    continue;
+                }
+                let Some(agent_id) = &agent.transcript else {
+                    return Vec::new();
+                };
+                let mut requests = vec![TailRequest::Start {
+                    parent_id: item_id.to_owned(),
+                    task_id: agent_id.clone(),
+                    session_id: self.session_id.clone().unwrap_or_default(),
+                }];
+                if let Some(dir) = &run.transcript_dir {
+                    requests.push(TailRequest::PreferPath {
+                        parent_id: item_id.to_owned(),
+                        path: dir.join(format!("agent-{agent_id}.jsonl")),
+                    });
+                }
+                return requests;
+            }
+        }
+        Vec::new()
     }
 
     fn fold_workflow_progress(

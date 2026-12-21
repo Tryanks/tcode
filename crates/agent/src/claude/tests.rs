@@ -2485,6 +2485,7 @@ fn background_subagent_terminal_waits_for_tail_flush_and_notified_output() {
         parent_id: SPAWN.into(),
         events: tail_events,
         model: None,
+        user_rows: 0,
         stopped: true,
     });
     assert!(
@@ -2526,7 +2527,15 @@ fn background_subagent_terminal_waits_for_tail_flush_and_notified_output() {
                 && requests
                     .iter()
                     .any(|r| matches!(r, TailRequest::Stop { .. }));
-            process_tail_requests(requests, &mut tailers, None, &clock, &tail_tx).await;
+            process_tail_requests(
+                requests,
+                &mut tailers,
+                &HashMap::new(),
+                None,
+                &clock,
+                &tail_tx,
+            )
+            .await;
             if !stops {
                 continue;
             }
@@ -2612,6 +2621,7 @@ fn a_subagents_background_agent_stays_with_that_subagent() {
                 parent_id: "toolu_child".into(),
                 events: transcript,
                 model: None,
+                user_rows: 0,
                 stopped: false,
             }));
             events.extend(mapper.on_wire_message(j(r#"{"type":"system","subtype":"task_notification","session_id":"session","task_id":"a-nested","tool_use_id":"toolu_nested","status":"completed","output_file":"","summary":"Screenshots taken"}"#), metadata).await);
@@ -2619,6 +2629,7 @@ fn a_subagents_background_agent_stays_with_that_subagent() {
                 parent_id: "toolu_nested".into(),
                 events: Vec::new(),
                 model: None,
+                user_rows: 0,
                 stopped: true,
             }));
 
@@ -2676,6 +2687,7 @@ fn replay_subagent_trace<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<AgentE
                 parent_id,
                 events: Vec::new(),
                 model: None,
+                user_rows: 0,
                 stopped: true,
             }));
         }
@@ -2756,6 +2768,7 @@ fn subagent_handbacks_preserve_lifecycle_children_summaries_and_warnings() {
         parent_id: FG.into(),
         events: Vec::new(),
         model: None,
+        user_rows: 0,
         stopped: true,
     });
     assert_ev!(subagent_snapshots(&flushed, FG).last(), Some(ThreadItem { parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, model: Some(m), .. }, .. }) if m == "claude-sonnet-5-5");
@@ -2830,9 +2843,12 @@ fn subagent_tail_prefer_path_does_not_replay_a_discovered_transcript() {
         let (control, control_rx) = smol::channel::unbounded();
         let (notice_tx, notices) = smol::channel::unbounded();
         smol::spawn(run_subagent_tail(
-            "toolu_tail".into(),
-            "task-tail".into(),
-            "session-tail".into(),
+            TailSubject {
+                parent_id: "toolu_tail".into(),
+                task_id: "task-tail".into(),
+                session_id: "session-tail".into(),
+                user_rows: 0,
+            },
             Some(temp.path().to_path_buf()),
             crate::ManualClock::starting_at(std::time::UNIX_EPOCH).clock(),
             control_rx,
@@ -2910,9 +2926,12 @@ fn a_subagent_tail_reads_rows_written_after_its_agent_ended_or_moved_to_a_retry(
             .await
             .unwrap();
         smol::spawn(run_subagent_tail(
-            "spawn".into(),
-            "a".into(),
-            "session".into(),
+            TailSubject {
+                parent_id: "spawn".into(),
+                task_id: "a".into(),
+                session_id: "session".into(),
+                user_rows: 0,
+            },
             None,
             clock.clock(),
             control_rx,
@@ -2924,7 +2943,7 @@ fn a_subagent_tail_reads_rows_written_after_its_agent_ended_or_moved_to_a_retry(
             clock.advance_to_next_timer().await;
             smol::future::or(received(), async {
                 clock.next_timer().await;
-                None
+                notices.try_recv().ok().map(|notice| texts(&notice))
             })
             .await
         };
@@ -3110,6 +3129,7 @@ struct WorkflowReplay {
     mapper: Mapper,
     clock: std::sync::Arc<crate::ManualClock>,
     tailers: HashMap<String, smol::channel::Sender<TailControl>>,
+    tail_user_rows: HashMap<String, u64>,
     tail_tx: smol::channel::Sender<SubagentTailNotice>,
     tail_rx: smol::channel::Receiver<SubagentTailNotice>,
     events: Vec<AgentEvent>,
@@ -3168,6 +3188,7 @@ impl WorkflowReplay {
             mapper: Mapper::new(),
             clock: crate::ManualClock::starting_at(std::time::UNIX_EPOCH),
             tailers: HashMap::new(),
+            tail_user_rows: HashMap::new(),
             tail_tx,
             tail_rx,
             events: Vec::new(),
@@ -3191,39 +3212,63 @@ impl WorkflowReplay {
         while self.fed < end {
             let line = j(&self.trace[self.fed]);
             self.fed += 1;
-            if let Some(stamp) = line.str_at("written_at") {
-                self.write_rows_before(Some(stamp));
-            }
-            let claude_dir = self.claude_dir.clone();
-            self.events
-                .extend(self.mapper.on_wire_message(line, Some(&claude_dir)).await);
-            let requests = self.mapper.take_tail_requests();
-            let clock = self.clock.clock();
-            process_tail_requests(
-                requests,
-                &mut self.tailers,
-                Some(&claude_dir),
-                &clock,
-                &self.tail_tx,
-            )
-            .await;
+            self.feed(line).await;
         }
     }
 
-    fn take(&mut self, notice: SubagentTailNotice) -> bool {
+    async fn feed(&mut self, line: Value) {
+        if let Some(stamp) = line.str_at("written_at") {
+            self.write_rows_before(Some(stamp));
+        }
+        let claude_dir = self.claude_dir.clone();
+        self.events
+            .extend(self.mapper.on_wire_message(line, Some(&claude_dir)).await);
+        self.process_tail_requests().await;
+    }
+
+    async fn process_tail_requests(&mut self) {
+        process_tail_requests(
+            self.mapper.take_tail_requests(),
+            &mut self.tailers,
+            &self.tail_user_rows,
+            Some(&self.claude_dir),
+            &self.clock.clock(),
+            &self.tail_tx,
+        )
+        .await;
+    }
+
+    async fn take(&mut self, notice: SubagentTailNotice) -> bool {
         let stopped = notice.stopped;
         if stopped {
             self.tailers.remove(&notice.parent_id);
+            self.tail_user_rows
+                .insert(notice.parent_id.clone(), notice.user_rows);
         }
         self.events.extend(self.mapper.on_tail_notice(notice));
+        self.process_tail_requests().await;
         stopped
+    }
+
+    async fn next_notice(&self) -> SubagentTailNotice {
+        loop {
+            let (notices, clock) = (&self.tail_rx, &self.clock);
+            let notice = smol::future::or(async { notices.recv().await.ok() }, async {
+                clock.advance_to_next_timer().await;
+                None
+            })
+            .await;
+            if let Some(notice) = notice {
+                return notice;
+            }
+        }
     }
 
     async fn read_until(&mut self, read: impl Fn(&AgentEvent) -> bool) -> bool {
         loop {
             let notice = self.tail_rx.recv().await.unwrap();
             let found = notice.events.iter().any(&read);
-            let stopped = self.take(notice);
+            let stopped = self.take(notice).await;
             if found {
                 return stopped;
             }
@@ -3241,7 +3286,7 @@ impl WorkflowReplay {
             })
             .await;
             if let Some(notice) = notice {
-                self.take(notice);
+                self.take(notice).await;
             }
         }
         self.events
@@ -3401,4 +3446,74 @@ fn a_stopped_workflow_run_ends_each_agent_as_the_harness_reported_it() {
     );
     assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::CommandExecution { command, output, status: ItemStatus::Failed, .. }, .. })
         if *parent == format!("{RUN}:3") && command == "sleep 90" && output.starts_with("The user doesn't want to proceed with this tool use."));
+}
+
+#[test]
+fn a_retried_workflow_agent_is_read_from_its_new_transcript_after_its_tail_stopped() {
+    const RUN: &str = "toolu_010000000000000000000003";
+    const RETRY: &str = "a0000000000000007";
+    let bad_model = format!("{RUN}:1");
+    let events = smol::block_on(async {
+        let mut replay = WorkflowReplay::new("workflow_stopped");
+        replay.feed_through(8).await;
+        let drained = loop {
+            let notice = replay.next_notice().await;
+            if notice.parent_id == bad_model && notice.stopped {
+                break notice;
+            }
+            replay.take(notice).await;
+        };
+        let transcript_dir = replay
+            .trace
+            .iter()
+            .find_map(|line| {
+                j(line)
+                    .str_ptr("/tool_use_result/transcriptDir")
+                    .map(PathBuf::from)
+            })
+            .unwrap();
+        std::fs::write(
+            transcript_dir.join(format!("agent-{RETRY}.jsonl")),
+            [
+                json!({"type":"user","uuid":"00000000-0000-4000-8000-000000000091","parentUuid":null,"isSidechain":true,"agentId":RETRY,"message":{"role":"user","content":"Reply with exactly ok. Use no tools."},"timestamp":"2026-12-21T01:36:19.400Z"}),
+                json!({"type":"assistant","uuid":"00000000-0000-4000-8000-000000000092","parentUuid":"00000000-0000-4000-8000-000000000091","isSidechain":true,"agentId":RETRY,"message":{"id":"msg_0000000000000000000000091","role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"text","text":"ok on retry"}],"stop_reason":"end_turn"},"timestamp":"2026-12-21T01:36:20.100Z"}),
+            ]
+            .map(|row| format!("{row}\n"))
+            .concat(),
+        )
+        .unwrap();
+        let mut retry = j(&replay.trace[7]);
+        for entry in retry["workflow_progress"].as_array_mut().unwrap() {
+            if entry["index"] == 1 {
+                entry["agentId"] = json!(RETRY);
+                entry["state"] = json!("start");
+                entry["attempt"] = json!(2);
+                entry.as_object_mut().unwrap().remove("error");
+            }
+        }
+        replay.feed(retry).await;
+        replay.take(drained).await;
+        for line in &mut replay.trace[8..] {
+            *line = line.replace("a0000000000000006", RETRY);
+        }
+        replay.finish().await
+    });
+
+    let mut prompts = Vec::new();
+    for event in &events {
+        if let AgentEvent::ItemCompleted(ThreadItem {
+            id,
+            parent_item_id: Some(parent),
+            content: ItemContent::UserMessage { .. },
+            ..
+        }) = event
+            && *parent == bad_model
+            && !prompts.contains(id)
+        {
+            prompts.push(id.clone());
+        }
+    }
+    assert_eq!(prompts.len(), 2, "both attempts' prompts are shown");
+    assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. })
+        if *parent == bad_model && text == "ok on retry");
 }
