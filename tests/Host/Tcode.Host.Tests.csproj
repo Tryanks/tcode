@@ -1,0 +1,30 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="Import/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../src/Host/Tcode.Host.csproj" />
+    <ProjectReference Include="../Harness/Tcode.HarnessFixture.csproj" />
+  </ItemGroup>
+  <Target Name="StageUpdateFixture" AfterTargets="Build">
+    <PropertyGroup>
+      <FixtureExtension Condition="'$(OS)' == 'Windows_NT'">.exe</FixtureExtension>
+      <FixtureLibrary Condition="'$(OS)' != 'Windows_NT'">lib/</FixtureLibrary>
+      <FixtureTools>$(TargetDir)update-fixture/tools/</FixtureTools>
+      <FixturePackageDir>$(TargetDir)update-fixture/$(FixtureLibrary)node_modules/@openai/codex/</FixturePackageDir>
+      <FixtureRunner>$(TargetDir)Tcode.HarnessFixture</FixtureRunner>
+    </PropertyGroup>
+    <ItemGroup>
+      <FixtureSupportFiles Include="$(FixtureRunner).dll;$(FixtureRunner).runtimeconfig.json;$(FixtureRunner).deps.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FixtureSupportFiles)" DestinationFolder="$(FixtureTools)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(FixtureSupportFiles)" DestinationFolder="$(FixturePackageDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(FixtureRunner)$(FixtureExtension)" DestinationFiles="$(FixtureTools)npm$(FixtureExtension)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(FixtureRunner)$(FixtureExtension)" DestinationFiles="$(FixturePackageDir)codex$(FixtureExtension)" SkipUnchangedFiles="true" />
+    <WriteLinesToFile File="$(FixturePackageDir)package.json" Lines='{"name":"@openai/codex","bin":"codex$(FixtureExtension)"}'
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

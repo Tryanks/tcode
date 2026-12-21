@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.DevTunnels.Ssh" Version="3.12.42" />
+    <PackageReference Include="JustSFTP.Server" Version="5.1.1" />
+    <ProjectReference Include="../Remote/Tcode.Remote.csproj" />
+  </ItemGroup>
+</Project>

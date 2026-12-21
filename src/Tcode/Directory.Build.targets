@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <_TcodeRid>$(RuntimeIdentifier)</_TcodeRid>
+    <_TcodeRid Condition="'$(_TcodeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_TcodeRid>
+    <FujuGenerateEntryPoint>false</FujuGenerateEntryPoint>
+    <DefineConstants>$(DefineConstants);TCODE_DESKTOP</DefineConstants>
+    <DefineConstants Condition="$(_TcodeRid.StartsWith('win-'))">$(DefineConstants);TCODE_WINDOWS</DefineConstants>
+    <DefineConstants Condition="$(_TcodeRid.StartsWith('osx-'))">$(DefineConstants);TCODE_MACOS</DefineConstants>
+  </PropertyGroup>
+</Project>

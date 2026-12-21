@@ -35,8 +35,9 @@ is derived from it. **Process** is how to build, check and submit work.
    browser tab — is a screen for one or more hosts and speaks the same protocol
    to each, whether it runs on the same machine or across a network; it shows
    their state side by side and never merges it. Layers depend strictly
-   downward: `app → ui/runtime/services`, `ui → runtime/core`,
-   `runtime → services/core` and lower adapters, `services → core`.
+   downward. The desktop composes the host and the UI. The UI depends on
+   the client protocol. The host depends on provider and platform services.
+   Both use shared contracts. Neither the UI nor a provider owns host state.
 
 3. **Seven native providers, then ACP.** Claude Code, Codex, pi, OpenCode,
    Cursor, Grok and Antigravity are maintained natively, permanently, over each
@@ -46,18 +47,21 @@ is derived from it. **Process** is how to build, check and submit work.
 
 4. **One canonical event stream.** Every provider normalizes into one
    `AgentEvent` stream and accepts one `SessionCommand` set
-   (`crates/agent/src/lib.rs`). The stream is the union of what all providers
+   (`src/Host/Agents.cs`). The stream is the union of what all providers
    can emit: an event only one provider produces still enters the union and is
    handled uniformly, so a provider that never emits it simply appears not to
    have it. The UI never branches on the provider kind.
 
-5. **Remote access.** iroh, end to end encrypted, is the only transport for
-   native clients; the browser client is a direct-access HTTP entry on the
-   machine and does not use iroh. There is no automatic discovery: a device's
-   first contact with a machine, or with a group of machines, is always an
-   invitation, scanned or pasted; a machine admits only devices it paired or
-   that a machine in its group admitted. The machines of a group reach each
-   other over the same transport, each under its own key. A machine's user
+5. **Remote access.** Remote native clients and hosts use only iroh,
+   with end-to-end encryption. A browser connects to the same host through
+   Tcode's own HTTPS and secure WebSocket endpoint. Require authenticated
+   access and a verified certificate, with a revocable grant for each browser.
+   Never put credentials in an address. There is no automatic discovery of
+   unpaired machines. A native device's first contact with a machine,
+   or with a group of machines, is always an invitation, scanned or pasted.
+   A machine admits only devices it paired or that a machine in its
+   group admitted. The machines of a group reach each other over the same
+   transport, each under its own key. A machine's user
    decides, by a switch for each, whether its threads may start threads on the
    machines of its group, whether it takes the threads they start on it, and
    whether it takes the projects they move to it; the last is off until
@@ -76,25 +80,25 @@ is derived from it. **Process** is how to build, check and submit work.
    sees it; and no SLA is promised. Current status
    and plan: [#376](https://github.com/Tryanks/tcode/issues/376).
 
-6. **Upstream for behaviour; the look is Tcode's own.** gpui-base and
-   gpui-kit are the infrastructure for behaviour. Everything they provide on
-   top of GPUI — selection, scrolling, positioning, dismissal, focus, motion,
-   virtual lists, form controls — is used as it is before anything of the
-   kind is written in Tcode, and Tcode never re-derives a primitive's rules
-   locally. Where gpui-base demonstrably cannot meet the need, Tcode builds
+6. **Upstream for behaviour; the look is Tcode's own.** Fuju and Fuju.Fluent
+   are the infrastructure for behaviour. Use the capabilities they provide
+   — selection, scrolling, positioning, dismissal, focus, motion,
+   virtual lists, form controls — before writing anything of the kind in
+   Tcode. Never re-derive a primitive's rules locally. Where Fuju
+   demonstrably cannot meet the need, Tcode builds
    what is missing — a primitive reimplemented, a behaviour default
-   overridden, or an element gpui-base does not have — and the site carries
+   overridden, or an element Fuju does not have — and the site carries
    an upstream marker naming that gap: a one-line `// upstream: #<issue>`
    comment pointing at an issue in this repository that describes it. A site
    without one gets one when it is next touched. The site and its marker are
-   removed once gpui-base closes the gap. How the interface looks
-   is Tcode's to design and develop, not gpui-base's defaults: its type
+   removed once Fuju closes the gap. How the interface looks
+   is Tcode's to design and develop. This covers its type
    scale, spacing, radii, elevation, colours and motion timing, the
    components it composes from those primitives, and which form each kind of
-   information takes. Tcode gives gpui-base's theme tokens its own values so
-   upstream components follow them, rather than restyling each use. What the
+   information takes. Tcode gives Fuju's theme tokens its own values so
+   upstream components follow them without per-use restyling. What the
    interface does and how it looks is the maintainer's call, and a primitive
-   gpui-base lacks is never a reason to leave an effect out, make it instant,
+   Fuju lacks is never a reason to leave an effect out, make it instant,
    or settle for less.
 
 7. **Code and tests are the only source of truth.** This section is the only
@@ -138,7 +142,7 @@ is derived from it. **Process** is how to build, check and submit work.
 
 9. **A newer Tcode reads every older one.** Machines and devices are
    upgraded one at a time, so any two versions may meet. Each build states
-   two numbers (`crates/protocol/src/version.rs`): `PROTOCOL_VERSION`, the
+   two numbers (`src/Remote/ProtocolVersion.cs`): `PROTOCOL_VERSION`, the
    wire it speaks, and `MIN_PROTOCOL_VERSION`, the oldest wire it still
    talks to. Two builds connect when each one's version is no lower than the
    other's minimum. The duty of compatibility is the newer side's: a build
@@ -192,95 +196,70 @@ way.
 
 ### Building
 
-You need a recent Rust toolchain (edition 2024). The first build compiles GPUI
-from source and takes 10–20 minutes; later builds are fast.
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
+and an agent CLI. The first build restores Fuju and the host's native
+dependencies. Start the desktop and its local host from the repository root.
 
 ```sh
-git clone https://github.com/Tryanks/tcode
-cd tcode
-cargo run
+dotnet run --project src/Tcode -- . --open-latest
 ```
 
-If `mbx` is installed, run cargo through it (`mbx build`, `mbx nextest run`, ...) so compiled work
-is shared across worktrees; the [`mbx` skill](.agents/skills/mbx/SKILL.md)
-has the detection and sandbox details.
+For browser access install the `wasm-tools` workload and follow the
+[HTTPS setup](README.md). The same executable runs the host without a
+window with `Tcode serve`. A browser is a client of that host.
 
-Platform prerequisites:
+Platform prerequisites
 
-- **macOS** — Xcode command-line tools.
-- **Windows** — MSVC toolchain.
-- **Linux** — a Vulkan driver plus the usual GPUI build deps and WebKitGTK 4.1
-  with GTK 3 for the embedded preview. The Debian list is the one CI installs:
-
-  ```sh
-  # Debian / Ubuntu
-  sudo apt install build-essential clang cmake pkg-config libssl-dev libzstd-dev \
-    libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
-    libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev libvulkan-dev \
-    libwebkit2gtk-4.1-dev libgtk-3-dev
-  # Arch Linux (headers ship with the libraries)
-  sudo pacman -S --needed base-devel clang cmake pkgconf openssl zstd alsa-lib \
-    fontconfig wayland libxkbcommon libxkbcommon-x11 libx11 libxcb mesa \
-    vulkan-icd-loader vulkan-headers webkit2gtk-4.1 gtk3
-  ```
-
-  On a Wayland session the preview runs GTK on a nested compositor of its
-  own (experimental); `WAYLAND_DISPLAY= cargo run` embeds it into an X11
-  window through XWayland instead. That compositor's tests
-  (`crates/platform/wayland-nest`) start a headless `sway` to be hosted in,
-  so they need `sway` installed.
-
-  The build needs the GTK and WebKitGTK development files, but the binary does
-  not link them: `crates/platform/gtk-dlopen` loads them when the preview is
-  first asked for, and on a machine without them the Preview says why it is
-  unavailable.
-
-The speech engine (`crates/speech`) is transcribe.cpp. On Windows x64, Linux
-and macOS Tcode does not build it: a device downloads transcribe.cpp's own build
-together with the speech model, from the PyPI package or the GitHub release
-`crates/speech/src/package.rs` pins, and the recognizer process loads it.
-Android and Windows on Arm, for which transcribe.cpp publishes no build, compile
-it in through `transcribe-cpp-sys`, which builds its C++ with CMake; on Windows
-on Arm, MSVC builds it only with `TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=ON` set.
+- **macOS** — Apple silicon, macOS 27 or later and the Xcode command-line
+  tools. Use Xcode 27 with the iOS workload to build the phone client.
+- **Windows** — Windows 11 and the MSVC toolchain. For ARM64 also install
+  the ARM64 build tools, Git for Windows and Rustup. Run
+  `dotnet run --project tools/Package -- windows-arm64` to prepare the
+  pinned upstream native libraries and relay.
+- **Linux** — a Vulkan driver, a C toolchain and the X11 or Wayland libraries
+  listed in [Run from source](README.md#run-from-source). Preview uses
+  WebKitGTK 4.1 on X11. On Wayland it uses the bundled WPE WebKit runtime
+  with glibc 2.38 or later, `bubblewrap` and `xdg-dbus-proxy`.
 
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
 
 ### Before you open a pull request
 
-CI checks formatting, Clippy and the workspace tests on macOS, Windows and
-Linux, on every push, with no change-scoped shortcuts. Run the same checks
-locally:
+CI builds with warnings as errors and runs the host, Traverse and UI tests
+on macOS, Windows and Linux on every push. Run the solution checks locally.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
+dotnet build Tcode.slnx -c Release -warnaserror
+dotnet test --solution Tcode.slnx -c Release --no-build
 ```
 
-Clippy also enforces the process boundaries in [`clippy.toml`](clippy.toml):
-child processes go through the `process` helpers in `services` and `agent`,
-and blocking work goes through `Host::unblock`. A new approved site carries an
-`allow(clippy::disallowed_methods)` with its reason.
+Review process and threading boundaries as well. Use the host's process
+helpers. Keep blocking work off the host loop and the UI thread. Marshal
+state changes back to the owner before reading or updating state.
 
-CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
-and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
-bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the container scripts and Compose files. On Windows it also
-runs Clippy on the speech engine built in for Windows on Arm. Use the commands and
-tool version in [the workflow](.github/workflows/ci.yml) to reproduce those
-checks. Fix warnings
-at their source; a platform-specific lint exception needs a concrete reason at
-the declaration. For a dependency imported under a different crate name, use
-Cargo's `package` alias or machete's `renamed` metadata so unused imports remain
-detectable. An `ignored` entry requires an explanation of the generated or
-implicit use it cannot detect.
+CI checks iOS, Android and the Web client separately. Follow the tool
+versions and exact commands in [the workflow](.github/workflows/verify.yml)
+to reproduce each platform job. For the browser bundle run the following commands.
 
-A change to the lines exchanged before the versions are known keeps their
-literal-message tests in `crates/traverse/src/wire.rs` passing unchanged.
-`crates/traverse/tests/released.rs` meets the released v0.5.9 host itself; CI
-downloads it, and locally it runs with `TCODE_RELEASED_0_5_9` set to that
-binary's path.
+```sh
+dotnet workload install wasm-tools
+dotnet publish src/Web -c Release -warnaserror
+```
+
+Run `dotnet test --project tests/Published` with `TCODE_PUBLISHED` set to
+the published desktop directory. To test sign-in and reconnection in Chrome
+set `TCODE_CHROMIUM` to the browser executable and pass `-p:TestBrowser=true`.
+Linux also exercises the native preview backends, the previous release,
+the container image, Compose and a separate Traverse instance.
+
+Fix warnings at their source. A platform-specific exception needs a reason
+at the declaration. Review new and unused dependencies, including transitive
+assets shipped in a publish. Explain generated and implicit uses that a
+source search cannot find.
+
+Keep literal pre-negotiation messages readable. Exercise released hosts with
+the interoperability checks in `tests/UI/PreviousReleaseTests.cs`.
 
 New user-facing strings must be added to **every** locale file — `locales/en.yml`,
 `locales/zh-CN.yml` and `locales/ja.yml` — a parity test enforces it.
@@ -290,30 +269,35 @@ unit checks alone do not establish visual correctness. Launch one instance and
 look at the surface you changed. Check another state only where the change can
 look different there: a colour or theme-token change in the other theme
 (toggle it in the running app), a layout, wrapping or overflow change at a
-narrow width (resize the window). `cargo run -p tcode-ui --example phone` opens
-the shared shell at phone geometry without a device, for a change to what only
-the phone shell shows. Reuse the running instance instead of relaunching, and
+narrow width (resize the window). Use the phone geometry command below
+for a change to what only the phone shell shows. Reuse the running
+instance instead of relaunching, and
 stop once the changed surface has been seen in the states it affects.
 
 ### Verifying real behaviour
 
-**Provider-layer probes** (no GUI — print the raw canonical event trace).
-Use an existing working directory and image path in these examples.
+**Provider-layer probes** print the canonical event stream as JSON lines.
+Use an existing disposable workspace and a signed-in CLI on your path.
+These calls use the real agent, may consume quota and can change files.
+The probe never approves tools or answers questions. It stops if the CLI
+asks for input. Inspect traces before sharing them, as events can contain
+project data. Use a real image for the last example.
 
 ```sh
-cargo run -p agent --example probe -- claude "Reply with exactly: PONG" /tmp/smoke
-cargo run -p agent --example probe -- claude "Run sleep 30, then reply DONE" /tmp/smoke --interrupt-after 5
-cargo run -p agent --example probe -- codex "Run sleep 30, then reply DONE" /tmp/smoke --steer "Stop and reply PONG"
-cargo run -p agent --example probe -- claude \
+dotnet run --project tools/Probe -- claude "Reply with exactly PONG" /tmp/smoke
+dotnet run --project tools/Probe -- claude "Count slowly up to fifty" /tmp/smoke --interrupt-after 2
+dotnet run --project tools/Probe -- codex "List twenty cities" /tmp/smoke --steer "Stop and reply PONG"
+dotnet run --project tools/Probe -- claude \
     "What color is this image? Reply with just the color." /tmp/smoke --image /tmp/blue.png
 ```
 
 `TCODE_DATA_DIR` points Tcode at a throwaway profile (its own sessions, settings
 and installed ACP agents) — useful for demos, screenshots and trying a change
 without touching your real threads. The data directory is otherwise `~/.tcode`.
-`LEGACY_TCODE_DATA_DIR` names an older data directory that a start moves into
-the data directory (by default an earlier version's platform app-data
-directory, and only when `TCODE_DATA_DIR` is unset); set both to try the move
+`LEGACY_TCODE_DATA_DIR` points to an older profile. With the default
+location Tcode also checks the earlier platform app-data directory. On the
+first start it copies the old files to the empty destination, preserving
+the originals. Close the older host and set both variables to try an upgrade
 on a copy of real data.
 
 **Launch flags**: `--open-latest` reopens the most recent thread,
@@ -321,10 +305,10 @@ on a copy of real data.
 pairs from the command line with the `tcode://pair?…` link a machine shows, and `--cu-smoke` runs the
 computer-use smoke phase against the live desktop.
 
-**Phone geometry without pairing**:
-`TCODE_DATA_DIR=$(mktemp -d) cargo run -p tcode-ui --example phone -- --local`
-attaches the phone shell to an in-process host on that profile instead of a
-paired machine, for screenshots from synthetic data
+**Phone geometry without pairing.** Run
+`TCODE_DATA_DIR=$(mktemp -d) dotnet run --project src/Tcode -p:TcodeVisualPhone=true`
+and narrow the window to phone width. This attaches the compact shell to
+a local host with an isolated profile, for screenshots from synthetic data
 ([#649](https://github.com/Tryanks/tcode/issues/649)).
 
 Native platform behaviour — macOS permission grants, input delivery, camera
@@ -373,8 +357,9 @@ sake.
    every time but depends on the suite's timing, on the wall clock, or on a
    frame the platform would have drawn differently is the test driver's
    fault, however the assertion reads: make the driver behave like the running
-   app (frames, clocks, input) and stop there if that settles it. The gpui-fast
-   switch (#555) was this case for every one of its ten failures.
+   app (frames, clocks, input) and stop there if that settles it. The test
+   driver change in [#555](https://github.com/Tryanks/tcode/pull/555)
+   was this case for every one of its ten failures.
 2. **Judge the assertion, not the diff.** Name the contract the test states
    and where it comes from: a behaviour a user path reaches, a recorded
    fixture, or a known regression; name the credible regression that would
@@ -401,56 +386,45 @@ sake.
 ### Code layout
 
 ```
-crates/core              pure domain types and folds (the event → timeline fold
-                         is shared by live streams and replay)
-crates/protocol          serializable client ↔ host contract, the protocol version
-crates/client            transport-agnostic client endpoint; ClientHost is the
-                         platform-capability contract
-crates/services          persistence, filesystem, process, git, import, probes
-crates/runtime           session and provider lifecycle, queues, orchestration,
-                         terminals, semantic events; AppState is reached only
-                         through serialized protocol messages
-crates/traverse          tcode-traverse owns remote access: the iroh endpoint,
-                         machine and device identities, invitations and the
-                         allow list, the multi-client mux, Preview tunnels, the
-                         Traverse manifest, and the browser listener
-crates/traverse-server   tcode-traverse, the self-hostable Traverse instance
-                         (relay, pkarr store, manifest)
-crates/ui                the one GPUI shell every client opens via `run_shell`;
-                         owns localization (crates/ui/src/i18n.rs) and presentation
-crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
-crates/headless          headless host binary
-crates/speech            on-device speech recognition: the speech model and engine
-                         a device downloads, the recognizer process and microphone
-                         capture
-crates/ios, crates/android, crates/web
-                         platform bootstrap only: a ClientHost and a call into
-                         `tcode_ui::run_shell`
-crates/platform/*        GPUI platform backends for iOS and Android
-crates/agent             provider clients (no GPUI) — claude.rs, codex.rs, pi.rs,
-                         opencode.rs, cursor.rs, grok.rs, antigravity.rs, acp.rs;
-                         the ACP session they share is acp_session.rs
-crates/term              terminal implementation (PTY, host-side emulator)
-crates/mcp-host          shared authenticated loopback host for in-process MCP servers
-crates/preview-mcp       MCP server exposing the preview browser to the agent
-crates/control-mcp       MCP server through which a thread observes and operates Tcode,
-                         subagents included
-crates/computer-use-mcp  MCP server for desktop automation (macOS, Windows)
+src/Common              contracts shared by the host and clients
+src/Remote              protocol version, iroh, invitations, clients and tunnels
+src/Host                host loop, state, AgentEvent, SessionCommand and protocol
+  Transport             local endpoint, framing, subscriptions and delivery
+  Sessions              lifecycle, queues, collaboration, recovery and rewind
+  Providers             seven native adapters, ACP, discovery and accounts
+  History               paging, search and export
+  Import                external conversation discovery and import
+  Preferences           host configuration and settings
+  Storage               profile upgrade, snapshots, journals and attachments
+  SourceControl         repositories, worktrees, diffs and pull requests
+  Remote                native hosting, trust, admission, spaces and groups
+  Web                   HTTPS, browser grants, client assets and WebSockets
+  Tools/Terminals       PTY and host-side terminal state
+  Tools/Mcp             authenticated computer-use, control, preview,
+                        visualize and pull-request servers
+src/Traverse            self-hosted Traverse lookup, manifest and relay
+src/Tcode               desktop composition and shared Fuju UI, including
+                        connection state, live and replay folds and Locale.cs
+src/Mobile              Android and iOS clients, lifecycle and platform services
+src/Web                 Tryanks.Fuju.Web bootstrap for the shared shell
+src/BrowserPlatform     browser services for the shared shell
+src/Wpe                 Wayland preview integration
 ```
 
-Runtime emits semantic events; UI owns their localization and presentation.
+The host emits semantic events. The UI owns their localization and
+presentation.
 
-**Adding a provider** means writing one client in `crates/agent` that translates
-its wire protocol into `AgentEvent`, and nothing else. If you find yourself
-special-casing a provider inside `crates/ui/src`, the contract is missing
-something — say so in the PR. Changing `crates/agent/src/lib.rs` requires the
-full-workspace build, because every client consumes it.
+**Adding a provider** means writing one client in `src/Host/Providers` that
+translates its wire protocol into `AgentEvent`. If you find yourself
+special-casing a provider inside `src/Tcode`, the contract is missing
+something — say so in the PR. Changing `src/Host/Agents.cs` requires the
+full solution build, because every client consumes it.
 
-Never spawn a child process with `std::process::Command::new` directly: use the
-process helpers in `crates/services/src/process.rs` and
-`crates/agent/src/process.rs`, which suppress the console window on Windows and
-resolve binaries against `PATH`/`PATHEXT`. A guard rejects direct
-`Command::new` usage.
+Use `HarnessProcess` and `WindowsLaunch` for provider processes. Preserve
+`PATH` and `PATHEXT` resolution and console suppression on Windows. Pass
+arguments separately through `ProcessStartInfo.ArgumentList`. Follow the
+process owner for other services, including its cancellation and shutdown
+rules. Do not build shell commands by interpolating user input.
 
 ### Review
 
@@ -500,5 +474,7 @@ unsigned builds when none are, and fails naming the missing ones when the set is
 partial. The credentials must come from the maintainer's Apple Developer
 account; the secret names, how to obtain each value and how to verify a signed
 build are documented in the workflow next to the signing step. Windows builds
-ship unsigned. The Android APK is a release build signed with Gradle's debug
-keystore until a release key exists.
+ship unsigned. The Android APK uses a release key when `ANDROID_KEYSTORE`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`
+are all present. A partial set fails the build. With none configured it
+uses the debug keystore. The release job verifies the APK with `apksigner`.

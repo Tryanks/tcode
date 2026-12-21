@@ -1,0 +1,10 @@
+{
+  "claude_code": { "fork": true, "rewind": true, "rewindFirst": true },
+  "codex": { "fork": true, "rewind": true, "rewindFirst": true },
+  "pi": { "fork": true, "rewind": true, "rewindFirst": true },
+  "open_code": { "fork": true, "rewind": true, "rewindFirst": true },
+  "cursor": {},
+  "grok": { "fork": true, "rewind": true, "rewindFirst": true },
+  "antigravity": { "fork": true, "rewind": true, "rewindFirst": true, "relayed": true },
+  "acp": {}
+}

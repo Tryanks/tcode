@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="MiniPty" Version="1.7.1" />
+    <PackageReference Include="Terminal.Emulation" Version="0.4.7" />
+  </ItemGroup>
+</Project>

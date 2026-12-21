@@ -1,0 +1,116 @@
+name: Verify iOS
+description: Exercise pairing, v38 history and lifecycle on the iPhone simulator with a separate host.
+runs:
+  using: composite
+  steps:
+    - name: Prepare the iOS workload
+      shell: bash
+      run: |
+        sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+        dotnet workload install ios --skip-manifest-update
+    - name: Build for the iOS simulator
+      shell: bash
+      run: dotnet build src/Mobile -c Debug -f net11.0-ios -r iossimulator-arm64
+    - name: Build the host for a local iroh connection
+      shell: bash
+      run: dotnet build src/Tcode -c Debug
+    - name: Install and open a pairing link on iPhone
+      shell: bash
+      run: |
+        device=$(xcrun simctl create "Tcode" com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+        trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+        xcrun simctl bootstatus "$device" -b
+        mkdir -p artifacts
+        xcrun simctl install "$device" "$(find src/Mobile/bin/Debug -name 'Tcode.app' -type d -print -quit)"
+        container=$(xcrun simctl get_app_container "$device" com.tryanks.tcode data)
+        profile="$container/Library/Application Support/tcode"
+        mkdir -p "$profile"
+        touch "$profile/diagnostics.enabled"
+        trace="$profile/connection.log"
+        wait_for() {
+          for attempt in {1..90}; do
+            if test -s "$trace" && grep -qx "$1" "$trace"; then return; fi
+            if test -s "$trace" && grep -q '^pairing-failed' "$trace"; then break; fi
+            sleep 1
+          done
+          # Only stage names and exception types. No invitations, credentials or identity files.
+          if test -s "$trace"; then cat "$trace"; fi
+          xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode || true
+          exit 1
+        }
+        xcrun simctl launch "$device" com.tryanks.tcode
+        wait_for mounted
+        sleep 5
+        xcrun simctl io "$device" screenshot artifacts/ios-start.png
+        xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+        : > "$trace"
+        xcrun simctl launch --terminate-running-process "$device" com.tryanks.tcode 'tcode://pair?v=1'
+        wait_for mounted
+        sleep 4
+        xcrun simctl io "$device" screenshot artifacts/ios-pair.png
+        xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+        export TCODE_DATA_DIR="$RUNNER_TEMP/phone-host"
+        dotnet run --project tests/Harness -- --previous-profile "$TCODE_DATA_DIR"
+        host=src/Tcode/bin/Debug/net11.0/Tcode.dll
+        dotnet "$host" serve --no-web --no-advertise --traverse off --name "Studio" 2>"$RUNNER_TEMP/phone-host.log" &
+        host_pid=$!
+        trap 'kill "$host_pid" || true; xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device" || true' EXIT
+        for attempt in {1..60}; do
+          if grep -q 'Remote access is running' "$RUNNER_TEMP/phone-host.log"; then break; fi
+          sleep 1
+        done
+        invitation=$(dotnet "$host" pair | tail -1)
+        test -n "$invitation"
+        echo "::add-mask::$invitation"
+        : > "$trace"
+        xcrun simctl launch --terminate-running-process "$device" com.tryanks.tcode --pair "$invitation" --address 127.0.0.1
+        wait_for paired
+        wait_for paired-endpoint
+        grep -q 'host_id' "$profile/hosts.json"
+        wait_for connected
+        wait_for threads
+        sleep 4
+        xcrun simctl io "$device" screenshot artifacts/ios-connected.png
+        xcrun simctl spawn "$device" launchctl list | grep com.tryanks.tcode
+        xcrun simctl terminate "$device" com.tryanks.tcode
+        dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --restore-location "$profile/mobile.json"
+        : > "$trace"
+        xcrun simctl launch "$device" com.tryanks.tcode
+        wait_for connected
+        wait_for history
+        sleep 3
+        xcrun simctl io "$device" screenshot artifacts/ios-history.png
+        : > "$trace"
+        xcrun simctl launch "$device" com.apple.Preferences
+        wait_for parked
+        xcrun simctl launch "$device" com.tryanks.tcode
+        wait_for restored-scope
+        cat "$trace"
+        for stage in parked resuming connected restored-scope; do test "$(grep -cx "$stage" "$trace")" = 1; done
+        sleep 2
+        xcrun simctl io "$device" screenshot artifacts/ios-foreground.png
+        test_root="$RUNNER_TEMP/ios-driver"
+        mkdir -p "$test_root"
+        curl -fLsS --retry 3 https://github.com/appium/WebDriverAgent/releases/download/v16.15.3/WebDriverAgentRunner-Build-Sim-arm64.zip -o "$test_root/agent.zip"
+        echo "02f22b68338bd9c63b30626bb0c639f9e7d6fb260d3b9e30e72c3eb2dd710e1e  $test_root/agent.zip" | shasum -a 256 -c -
+        ditto -x -k "$test_root/agent.zip" "$test_root"
+        runner=com.facebook.WebDriverAgentRunner.xctrunner
+        xcrun simctl install "$device" "$test_root/WebDriverAgentRunner-Runner.app"
+        xcrun simctl addmedia "$device" assets/icons/app/tcode.png
+        flags=()
+        if xcrun simctl help launch 2>&1 | grep -q -- --activate-suspended; then flags+=(--activate-suspended); fi
+        SIMCTL_CHILD_WDA_PRODUCT_BUNDLE_IDENTIFIER="$runner" SIMCTL_CHILD_USE_IP=127.0.0.1 SIMCTL_CHILD_USE_PORT=8123 SIMCTL_CHILD_MJPEG_SERVER_PORT=0 \
+          xcrun simctl launch "${flags[@]}" "$device" "$runner"
+        for attempt in {1..60}; do
+          if curl -fs --max-time 3 http://127.0.0.1:8123/status >/dev/null; then break; fi
+          sleep 1
+        done
+        curl -fsS --max-time 4 http://127.0.0.1:8123/status >/dev/null
+        dotnet tests/Harness/bin/Debug/net11.0/Tcode.HarnessFixture.dll --ios-screen "$device" "$trace"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: iOS-simulator
+        path: artifacts/ios-*.png
+        if-no-files-found: error
+        retention-days: 7
