@@ -767,6 +767,18 @@ settings:
     description: "在系统托盘显示图标，列出等你处理、未读和工作中的线程。关闭窗口后 Tcode 继续在托盘中运行，可从图标菜单退出。"
     description_macos: "在菜单栏显示图标，列出等你处理、未读和工作中的线程。关闭窗口后 Tcode 继续在菜单栏中运行并隐藏程序坞图标，可从图标菜单退出。"
     description_linux: "在系统托盘显示图标，列出等你处理、未读和工作中的线程。关闭窗口后 Tcode 继续在托盘中运行，可从图标菜单退出。桌面环境没有托盘时，关闭窗口仍会退出。"
+  launch_at_login:
+    title: "开机启动"
+    description_macos: "登录这台 Mac 时自动打开 Tcode。它会列在「系统设置 → 通用 → 登录项」中。"
+    description_windows: "登录 Windows 时自动启动 Tcode。它会列在任务管理器的「启动应用」中。"
+    description_linux: "登录桌面时自动启动 Tcode，由 ~/.config/autostart 中的一个条目完成。"
+    failed: "系统没有接受这项更改：%{error}"
+  start_in_tray:
+    title: "开机启动时收起到托盘"
+    title_macos: "开机启动时收起到菜单栏"
+    description: "开机启动的 Tcode 不打开窗口，只留在系统托盘中。"
+    description_macos: "开机启动的 Tcode 不打开窗口，也不显示程序坞图标，只留在菜单栏中。"
+    description_linux: "开机启动的 Tcode 不打开窗口，只留在系统托盘中。桌面环境没有托盘时，再次打开 Tcode 即可显示窗口。"
   voice:
     title: "语音输入"
     hearing_section: "能听懂声音的模型"

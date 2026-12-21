@@ -420,6 +420,7 @@ pub struct SettingsPage {
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
     app_update_watch: Option<gpui::Task<()>>,
+    launch_at_login: Option<general::LaunchAtLogin>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
     records_voice: bool,
@@ -562,6 +563,14 @@ impl SettingsPage {
                 cx.notify();
             }),
             cx.observe(&window_state, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active()
+                    && let Some(launch) = &mut this.launch_at_login
+                    && launch.reread()
+                {
+                    cx.notify();
+                }
+            }),
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.hydrate_inputs(window, cx);
             }),
@@ -685,6 +694,7 @@ impl SettingsPage {
                 dirty: false,
             },
             app_update_watch: None,
+            launch_at_login: general::LaunchAtLogin::of(cx),
             speech,
             _speech_changes: speech_changes,
             records_voice,
@@ -1136,7 +1146,7 @@ impl SettingsPage {
                 .update(cx, |panel, _| panel.hide());
         }
         let column = match self.section {
-            Section::General => self.render_general(cx),
+            Section::General => self.render_general(window, cx),
             Section::Threads => self.render_threads(window, cx),
             Section::ProjectThreadRules => v_flex().children(self.project_rules_editor.clone()),
             Section::SourceControl => self.render_source_control(cx),

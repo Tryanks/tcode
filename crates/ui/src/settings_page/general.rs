@@ -3,8 +3,52 @@ use crate::widgets::progress::Progress;
 use tcode_protocol::{SettingsPatch, UpdateMode, UpdateProgress};
 
 crate::tr_scope!("settings.");
+
+pub(super) struct LaunchAtLogin {
+    system: Rc<dyn tcode_client::host::LaunchAtLogin>,
+    enabled: bool,
+    failure: Option<SharedString>,
+}
+
+impl LaunchAtLogin {
+    pub(super) fn of(cx: &App) -> Option<Self> {
+        let system = cx
+            .try_global::<crate::attachment::ClientAttachment>()?
+            .host()
+            .launch_at_login()?;
+        Some(Self {
+            enabled: system.enabled(),
+            system,
+            failure: None,
+        })
+    }
+
+    pub(super) fn reread(&mut self) -> bool {
+        let enabled = self.system.enabled();
+        let changed = enabled != self.enabled;
+        if changed {
+            self.enabled = enabled;
+            self.failure = None;
+        }
+        changed
+    }
+
+    fn set(&mut self, enabled: bool) {
+        self.failure = self
+            .system
+            .set_enabled(enabled)
+            .err()
+            .map(|error| t!("launch_at_login.failed", error = error).into());
+        self.enabled = self.system.enabled();
+    }
+}
+
 impl SettingsPage {
-    pub(super) fn render_general(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_general(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let language = DevicePreferences::language(cx);
         let theme = DevicePreferences::theme(cx);
         let device_name_overridden = DevicePreferences::device_name_overridden(cx);
@@ -25,6 +69,13 @@ impl SettingsPage {
         ))) {
             device.push(self.system_notifications_row(cx));
             device.push(self.tray_row(cx));
+        }
+        if let Some(launch) = &self.launch_at_login {
+            let in_tray = launch.enabled && DevicePreferences::tray(cx);
+            device.push(self.launch_at_login_row(launch, cx));
+            if let Some(shown) = crate::motion::shown_if("start-in-tray", in_tray, window, cx) {
+                device.push(shown.fold(self.start_in_tray_row(cx)));
+            }
         }
         if let Some(update) = cx
             .try_global::<crate::attachment::ClientAttachment>()
@@ -309,6 +360,65 @@ impl SettingsPage {
             "reset-tray",
             enabled,
             |_, _, cx| DevicePreferences::set_tray(false, cx),
+        ))
+        .into_any_element()
+    }
+
+    fn launch_at_login_row(&self, launch: &LaunchAtLogin, cx: &mut Context<Self>) -> AnyElement {
+        ToggleRow::new(
+            "launch-at-login",
+            t!("launch_at_login.title"),
+            launch.enabled,
+            self.window_state.read(cx).compact,
+            cx.listener(|this, enabled: &bool, _, cx| this.set_launch_at_login(*enabled, cx)),
+        )
+        .description(if cfg!(target_os = "macos") {
+            t!("launch_at_login.description_macos")
+        } else if cfg!(target_os = "windows") {
+            t!("launch_at_login.description_windows")
+        } else {
+            t!("launch_at_login.description_linux")
+        })
+        .error(launch.failure.clone())
+        .reset(crate::settings_rows::reset_action(
+            "reset-launch-at-login",
+            launch.enabled,
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_launch_at_login(false, cx)),
+        ))
+        .into_any_element()
+    }
+
+    fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Some(launch) = &mut self.launch_at_login {
+            launch.set(enabled);
+            cx.notify();
+        }
+    }
+
+    fn start_in_tray_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = DevicePreferences::start_in_tray(cx);
+        ToggleRow::new(
+            "start-in-tray",
+            if cfg!(target_os = "macos") {
+                t!("start_in_tray.title_macos")
+            } else {
+                t!("start_in_tray.title")
+            },
+            enabled,
+            self.window_state.read(cx).compact,
+            |enabled: &bool, _, cx| DevicePreferences::set_start_in_tray(*enabled, cx),
+        )
+        .description(if cfg!(target_os = "macos") {
+            t!("start_in_tray.description_macos")
+        } else if cfg!(target_os = "linux") {
+            t!("start_in_tray.description_linux")
+        } else {
+            t!("start_in_tray.description")
+        })
+        .reset(crate::settings_rows::reset_action(
+            "reset-start-in-tray",
+            enabled,
+            |_, _, cx| DevicePreferences::set_start_in_tray(false, cx),
         ))
         .into_any_element()
     }

@@ -63,6 +63,7 @@ pub struct NativeClientHost {
     device: OnceLock<Result<DeviceIdentity, FileFailure>>,
     update: std::sync::Mutex<Option<tcode_protocol::UpdateWay>>,
     app_update: Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>>,
+    launch_at_login: Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>>,
 }
 
 impl NativeClientHost {
@@ -85,6 +86,7 @@ impl NativeClientHost {
             device: OnceLock::new(),
             update: std::sync::Mutex::new(None),
             app_update: None,
+            launch_at_login: None,
         }
     }
 
@@ -144,6 +146,7 @@ impl NativeClientHost {
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
         with_machine_editor(editor: impl tcode_client::host::MachineEditor + 'static) => machine_editor = std::rc::Rc::new(editor);
         with_app_update(update: impl tcode_client::host::AppUpdate + 'static) => app_update = std::rc::Rc::new(update);
+        with_launch_at_login(launch: impl tcode_client::host::LaunchAtLogin + 'static) => launch_at_login = std::rc::Rc::new(launch);
     }
 
     fn prefs_path(&self) -> PathBuf {
@@ -240,6 +243,7 @@ impl ClientHost for NativeClientHost {
             prefs["weekly_usage_spent_before_reset_hours"] =
                 serde_json::json!(preferences.weekly_usage_spent_before_reset_hours);
             prefs["tray"] = serde_json::json!(preferences.tray);
+            prefs["start_in_tray"] = serde_json::json!(preferences.start_in_tray);
             prefs["model_dictation"] = serde_json::json!(preferences.model_dictation);
             prefs["send_recordings"] = serde_json::json!(preferences.send_recordings);
             prefs["workspace"] = serde_json::json!(preferences.workspace);
@@ -397,6 +401,10 @@ impl ClientHost for NativeClientHost {
 
     fn app_update(&self) -> Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>> {
         self.app_update.clone()
+    }
+
+    fn launch_at_login(&self) -> Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>> {
+        self.launch_at_login.clone()
     }
 
     option_caps! {
@@ -858,6 +866,7 @@ mod tests {
             five_hour_usage_spent_before_reset_hours: Some(2),
             weekly_usage_spent_before_reset_hours: Some(12),
             tray: true,
+            start_in_tray: true,
             model_dictation: true,
             send_recordings: Some(true),
             workspace: Some(tcode_client::host::WorkspacePreference {
@@ -911,6 +920,7 @@ mod tests {
         assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
         assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
         assert!(host.load_preferences().unwrap().tray);
+        assert!(host.load_preferences().unwrap().start_in_tray);
         assert!(host.load_preferences().unwrap().model_dictation);
         assert_eq!(host.load_preferences().unwrap().send_recordings, Some(true));
         assert_eq!(saved["sidebar_collapsed"], true);

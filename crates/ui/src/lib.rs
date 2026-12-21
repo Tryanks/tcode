@@ -125,6 +125,14 @@ pub fn tray_enabled(cx: &gpui::App) -> bool {
     device::DevicePreferences::tray(cx)
 }
 
+pub fn starts_in_tray(
+    client: std::rc::Rc<dyn tcode_client::host::ClientHost>,
+    cx: &mut gpui::App,
+) -> bool {
+    device::DevicePreferences::install(client, cx);
+    device::DevicePreferences::tray(cx) && device::DevicePreferences::start_in_tray(cx)
+}
+
 pub fn observe_device_preferences(
     cx: &mut gpui::App,
     mut changed: impl FnMut(&mut gpui::App) + 'static,

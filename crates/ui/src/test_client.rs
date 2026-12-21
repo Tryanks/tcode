@@ -52,6 +52,7 @@ pub(crate) struct TestHost {
     pub pair_error: Option<&'static str>,
     pub watchers: RefCell<Vec<async_channel::Sender<()>>>,
     pub latest_tcode: Option<&'static str>,
+    pub launch_at_login: Option<Rc<dyn tcode_client::host::LaunchAtLogin>>,
     pub update_requests: RefCell<Vec<(String, tcode_protocol::UpdateRequest)>>,
     pub update_reply: tcode_protocol::UpdateReply,
 }
@@ -94,6 +95,7 @@ impl Default for TestHost {
             pair_error: None,
             watchers: RefCell::new(Vec::new()),
             latest_tcode: None,
+            launch_at_login: None,
             update_requests: RefCell::new(Vec::new()),
             update_reply: Default::default(),
         }
@@ -151,6 +153,9 @@ impl TestHost {
 }
 
 impl ClientHost for TestHost {
+    fn launch_at_login(&self) -> Option<Rc<dyn tcode_client::host::LaunchAtLogin>> {
+        self.launch_at_login.clone()
+    }
     fn app_update(&self) -> Option<Rc<dyn tcode_client::host::AppUpdate>> {
         let latest = self.latest_tcode?;
         Some(Rc::new(KnownRelease(latest)))
