@@ -2,7 +2,7 @@
 
 Tcode is a native GUI for terminal coding agents. A host owns the projects, agents, transcripts, settings, terminals and access policy. Windows and signed-in browsers are views of that host. The desktop starts its host in a separate process using the same Tcode executable.
 
-**This branch is under active review in [#1250](https://github.com/Tryanks/tcode/pull/1250).** The [audit](docs/fuju/audit.md), [feature inventory](docs/fuju/feature-map.md) and [verification record](docs/fuju/verification/README.md) track the migration from v0.5.8. The [screenshot gallery](docs/fuju-comparison/README.md) contains 409 before-and-after pairs and 336 additional Fuju captures. Back up your profile before testing a development build.
+**This branch is under active review in [#1250](https://github.com/Tryanks/tcode/pull/1250).** The [PR summary](docs/fuju/pr-description.md), [audit](docs/fuju/audit.md), [feature inventory](docs/fuju/feature-map.md) and [verification record](docs/fuju/verification/README.md) track the migration from v0.5.8. [Later upstream changes](docs/fuju/upstream.md) have separate verification status. The [screenshot gallery](docs/fuju-comparison/README.md) contains 409 before-and-after pairs and 336 additional Fuju captures. Back up your profile before testing a development build.
 
 ## Run from source
 
