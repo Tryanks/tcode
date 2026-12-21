@@ -76,28 +76,15 @@ impl Render for HostPermissions {
                             ("permissions.accessibility.name", status.accessibility),
                             ("permissions.screen_recording.name", status.screen_recording),
                         ] {
-                            let (label, bg, fg) = if granted {
-                                (
-                                    "permissions.granted",
-                                    cx.theme().success,
-                                    cx.theme().success_foreground,
-                                )
+                            let (label, tone) = if granted {
+                                ("permissions.granted", crate::material::StatusTone::Success)
                             } else {
-                                (
-                                    "permissions.missing",
-                                    cx.theme().warning,
-                                    cx.theme().warning_foreground,
-                                )
+                                ("permissions.missing", crate::material::StatusTone::Warning)
                             };
                             body = body.child(kids!(
                                 h_flex().w_full().gap_3().items_center(),
                                 div().grow_min().child(fade_text(tr!(name))),
-                                crate::material::semantic_chip(
-                                    tr!(label),
-                                    bg.opacity(0.12),
-                                    fg,
-                                    cx,
-                                )
+                                crate::material::status_chip(tone, tr!(label), cx)
                             ));
                         }
                         if let Some(host) = self.store.read(cx).remote_host_name() {

@@ -47,8 +47,8 @@ fn serve_agent(host: &MountedShell, id: &str) {
     );
 }
 
-fn agent_bubble(id: &str) -> &'static str {
-    format!("user-bubble-{id}-ask").leak()
+fn agent_brief(id: &str) -> &'static str {
+    format!("callback-card-message-{id}-ask").leak()
 }
 
 fn swipe_edge(cx: &mut VisualTestContext) {
@@ -149,10 +149,10 @@ fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut Test
     let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(cx.debug_bounds(agent_bubble("agent-1")).is_some());
+    assert!(cx.debug_bounds(agent_brief("agent-1")).is_some());
     swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
-    assert!(cx.debug_bounds(agent_bubble("agent-1")).is_none());
+    assert!(cx.debug_bounds(agent_brief("agent-1")).is_none());
     reading.assert_kept(cx);
     store_of(&shell, cx).read_with(cx, |s, _| {
         assert!(!s.is_thread_open("agent-1"));
@@ -189,7 +189,7 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
     shell.update(cx, |s, cx| s.go(Destination::Panel, cx));
     settle(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(bound(agent_bubble("agent-1"), cx));
+    assert!(bound(agent_brief("agent-1"), cx));
     swipe_edge(cx);
     assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
     reading.assert_kept(cx);

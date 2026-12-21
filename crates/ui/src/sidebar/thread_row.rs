@@ -417,7 +417,7 @@ impl SessionsSidebar {
                     return open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
-                                .text_color(cx.theme().danger)
+                                .text_color(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
                     });
@@ -541,7 +541,7 @@ impl SessionsSidebar {
                     .when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
-                                .text_color(cx.theme().danger)
+                                .text_color(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
                     })
@@ -599,7 +599,7 @@ impl SessionsSidebar {
                 state.renaming.is_some(),
                 status
                     .as_ref()
-                    .map(|status| (status.color(cx), status.breathes())),
+                    .map(|status| (status.dot(cx), status.breathes())),
                 window,
                 cx,
             ));

@@ -1001,14 +1001,12 @@ mod section {
             let status = if space.link_dead {
                 Some((
                     t!("status.dead"),
-                    cx.theme().danger.opacity(0.14),
-                    cx.theme().danger_foreground,
+                    crate::material::StatusTone::Danger.mark(cx),
                 ))
             } else if !space.link_enabled {
                 Some((
                     t!("status.paused"),
-                    cx.theme().muted,
-                    cx.theme().muted_foreground,
+                    cx.theme().muted_foreground.opacity(0.5),
                 ))
             } else {
                 None
@@ -1017,22 +1015,19 @@ mod section {
                 ss!("space-status-{id}"),
                 status
                     .as_ref()
-                    .map(|(label, _, _)| SharedString::from(label.to_string())),
+                    .map(|(label, _)| SharedString::from(label.to_string())),
                 window,
                 cx,
             )
             .map(|shown| {
-                let (bg, fg) = status
-                    .map(|(_, bg, fg)| (bg, fg))
-                    .unwrap_or((cx.theme().muted, cx.theme().muted_foreground));
-                let glide = |channel: &'static str, color, window: &mut Window, cx: &mut App| {
-                    crate::motion::step((ss!("space-status-{id}"), channel), color, window, cx)
-                };
-                let (bg, fg) = (glide("bg", bg, window, cx), glide("fg", fg, window, cx));
-                shown.fade(crate::material::semantic_chip(
+                let mark = status
+                    .map(|(_, mark)| mark)
+                    .unwrap_or(cx.theme().muted_foreground.opacity(0.5));
+                let mark =
+                    crate::motion::step((ss!("space-status-{id}"), "mark"), mark, window, cx);
+                shown.fade(crate::material::marked_status_chip(
+                    mark,
                     shown.value.clone(),
-                    bg,
-                    fg,
                     cx,
                 ))
             });
@@ -1683,7 +1678,7 @@ mod section {
                     let status_color = crate::motion::step(
                         (ss!("member-status-{}", member.id), "color"),
                         match &member.path {
-                            Some(_) => cx.theme().success,
+                            Some(_) => cx.theme().success_foreground,
                             None => cx.theme().muted_foreground,
                         },
                         window,

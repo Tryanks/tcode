@@ -211,6 +211,9 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
             actor_machine: None,
             action: action.into(),
             detail: None,
+            message_id: None,
+            due: None,
+            delivery: None,
         },
     };
     let log = vec![

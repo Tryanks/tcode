@@ -513,6 +513,39 @@ impl AppState {
         Answer::Now(now)
     }
 
+    pub(in crate::app) fn caller_ref(&self, caller: &Caller) -> ThreadRef {
+        ThreadRef {
+            thread_id: caller.thread_id.clone(),
+            title: match &caller.machine {
+                Some(remote) => remote.title.clone(),
+                None => self
+                    .find_meta(&caller.thread_id)
+                    .map(|meta| meta.title)
+                    .unwrap_or_default(),
+            },
+            machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
+        }
+    }
+
+    pub(in crate::app) fn control_action(
+        &self,
+        caller: &Caller,
+        action: &str,
+        detail: Option<String>,
+    ) -> ControlAction {
+        let actor = self.caller_ref(caller);
+        ControlAction {
+            actor_thread_id: actor.thread_id,
+            actor_title: actor.title,
+            actor_machine: actor.machine,
+            action: action.to_owned(),
+            detail,
+            message_id: None,
+            due: None,
+            delivery: None,
+        }
+    }
+
     pub(in crate::app) fn audit(
         &mut self,
         caller: &Caller,
@@ -521,36 +554,22 @@ impl AppState {
         detail: Option<String>,
         cx: &mut HostCx,
     ) {
-        let actor_title = match &caller.machine {
-            Some(remote) => remote.title.clone(),
-            None => self
-                .find_meta(&caller.thread_id)
-                .map(|meta| meta.title)
-                .unwrap_or_default(),
-        };
+        let action = self.control_action(caller, action, detail);
+        self.audit_action(target, action, cx);
+    }
+
+    pub(in crate::app) fn audit_action(
+        &mut self,
+        target: &str,
+        action: ControlAction,
+        cx: &mut HostCx,
+    ) {
         let target_title = self
             .find_meta(target)
             .map(|meta| meta.title)
             .unwrap_or_default();
-        let action = ControlAction {
-            actor_thread_id: caller.thread_id.clone(),
-            actor_title,
-            actor_machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
-            action: action.to_owned(),
-            detail,
-        };
         let at = cx.clock().unix_millis();
         self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
-        if caller.machine.is_none() && target != caller.thread_id {
-            let in_caller = ControlAction {
-                detail: Some(match &action.detail {
-                    Some(detail) => format!("{target_title} — {detail}"),
-                    None => target_title.clone(),
-                }),
-                ..action.clone()
-            };
-            self.record_event(&caller.thread_id, &AgentEvent::ControlAction(in_caller), cx);
-        }
         self.control.activity.push_front(ControlActivityEntry {
             target_thread_id: target.to_owned(),
             target_title,

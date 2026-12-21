@@ -148,20 +148,18 @@ impl LocalPermissions {
             window,
             cx,
             |&granted, _, cx| {
-                let (bg, fg, chip) = if granted {
+                let (tone, chip) = if granted {
                     (
-                        cx.theme().success.opacity(0.12),
-                        cx.theme().success_foreground,
+                        crate::material::StatusTone::Success,
                         tr!("permissions.granted"),
                     )
                 } else {
                     (
-                        cx.theme().warning.opacity(0.12),
-                        cx.theme().warning_foreground,
+                        crate::material::StatusTone::Warning,
                         tr!("permissions.missing"),
                     )
                 };
-                crate::material::semantic_chip(chip, bg, fg, cx).into_any_element()
+                crate::material::status_chip(tone, chip, cx).into_any_element()
             },
         );
         let asking = crate::motion::shown(
@@ -199,7 +197,7 @@ impl LocalPermissions {
 
     fn restart_banner(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         kids!(
-            crate::material::notice(cx.theme().warning, cx)
+            crate::material::notice(crate::material::StatusTone::Warning, cx)
                 .items_center()
                 .text_body(compact, cx),
             Icon::new(IconName::Info).text_color(cx.theme().warning_foreground),

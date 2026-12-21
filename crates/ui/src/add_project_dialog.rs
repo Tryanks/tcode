@@ -805,7 +805,7 @@ impl Render for AddProjectDialog {
                     .px_2()
                     .py_1()
                     .text_secondary(false, cx)
-                    .when(danger, |note| note.text_color(cx.theme().danger))
+                    .when(danger, |note| note.text_color(cx.theme().danger_foreground))
                     .child(text)
                     .into_any_element(),
             );

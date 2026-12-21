@@ -5,18 +5,19 @@ use std::rc::Rc;
 
 use agent::{ItemContent, ItemStatus, ProviderKind};
 use gpui::{Action, Hsla, Subscription, WeakEntity};
-use tcode_core::control::RemoteChildOp;
-use tcode_core::notice::HostNotice;
+use tcode_core::control::{RemoteChildOp, RemoteChildState};
+use tcode_core::notice::{CallbackEvent, HostNotice};
 use tcode_core::session::{EntryContent, LatestActivity};
-use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
+use tcode_core::settlement::{AgentDelivery, AgentExecution};
 
 use crate::chat::ChatView;
-use crate::material;
+use crate::material::{self, StatusTone};
 use crate::overlay::ConfirmSpec;
-use crate::store::WorkspaceStore;
+use crate::store::{Attention, SubThreadState, WorkspaceStore};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
 use gpui_base::PopoverState;
+use gpui_base::StyledExt as _;
 
 crate::tr_scope!("agents.");
 crate::actions!(tcode_agents =>
@@ -33,6 +34,30 @@ struct RemoteAgent {
     machine: String,
     thread_id: String,
     pending: Option<RemoteChildOp>,
+    state: RemoteChildState,
+}
+
+impl RemoteAgent {
+    fn offers(&self, wanted: RemoteChildOp) -> bool {
+        match self.pending {
+            Some(RemoteChildOp::Cancel) => false,
+            Some(pending) => pending != wanted,
+            None => true,
+        }
+    }
+
+    fn settles(&self) -> bool {
+        matches!(
+            self.state,
+            RemoteChildState::Reported | RemoteChildState::Failed
+        ) && self.offers(RemoteChildOp::Settle)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Settle {
+    Here(String),
+    Elsewhere { machine: String, thread_id: String },
 }
 
 #[derive(Clone)]
@@ -44,10 +69,8 @@ struct AgentRow {
     model: Option<String>,
     effort: Option<String>,
     execution: Option<AgentExecution>,
-    attention: Option<Attention>,
+    state: SubThreadState,
     branch: Option<String>,
-    delivery: Option<AgentDelivery>,
-    report: AgentReport,
     archived: bool,
     activity: Option<LatestActivity>,
     preview: Option<String>,
@@ -59,7 +82,6 @@ struct AgentRow {
     started_at: Option<u64>,
     ended_at: Option<u64>,
     machine: Option<String>,
-    standing: Option<AgentState>,
     note: Option<String>,
     elsewhere: Option<(String, String)>,
     closed: Option<SharedString>,
@@ -86,11 +108,17 @@ impl AgentRow {
         self.preview.clone().filter(|_| self.activity.is_none())
     }
 
-    fn state(&self) -> Option<AgentState> {
-        match self.attention {
-            Some(attention) => Some(AgentState::Attention(attention)),
-            None => self.standing.or(self.execution.map(AgentState::Execution)),
+    fn settle(&self) -> Option<Settle> {
+        if let Some(remote) = &self.remote {
+            return remote.settles().then(|| Settle::Elsewhere {
+                machine: remote.machine.clone(),
+                thread_id: remote.thread_id.clone(),
+            });
         }
+        self.agent
+            .clone()
+            .filter(|_| !self.archived && self.state.settles())
+            .map(Settle::Here)
     }
 
     fn elapsed(&self) -> Option<String> {
@@ -202,6 +230,7 @@ impl Agents {
             } else {
                 &mut native
             };
+            let asking = attention(mirror.map(|meta| meta.id.as_str()));
             group.push(AgentRow {
                 key: sub.item_id.to_owned(),
                 title: Some(compact(sub.description))
@@ -212,10 +241,8 @@ impl Agents {
                 model: sub.model.map(str::to_owned),
                 effort: sub.effort.map(str::to_owned),
                 execution: Some(execution),
-                attention: attention(mirror.map(|meta| meta.id.as_str())),
+                state: SubThreadState::of_item(sub.status, sub.background, asking),
                 branch: None,
-                delivery: None,
-                report: AgentReport::None,
                 archived: false,
                 activity: running_activity(mirror.map(|meta| meta.id.as_str()), execution),
                 preview: sub.preview.map(compact).filter(|s| !s.is_empty()),
@@ -230,7 +257,6 @@ impl Agents {
                 started_at: sub.started_at.filter(|_| execution.running()),
                 ended_at: None,
                 machine: None,
-                standing: None,
                 note: None,
                 elsewhere: None,
                 closed: None,
@@ -305,6 +331,9 @@ impl Agents {
                 Some(status) => (Some(status.execution), status.delivery),
                 None => (None, AgentDelivery::of(meta, AgentExecution::Working)),
             };
+            let asking = (!archived)
+                .then(|| attention(Some(meta.id.as_str())))
+                .flatten();
             let row = AgentRow {
                 key: meta.id.clone(),
                 title: meta.title.clone(),
@@ -313,16 +342,12 @@ impl Agents {
                 model: meta.model.clone(),
                 effort: None,
                 execution,
-                attention: (!archived)
-                    .then(|| attention(Some(meta.id.as_str())))
-                    .flatten(),
+                state: SubThreadState::of(status.as_ref(), Some(meta), asking, false, true),
                 branch: meta
                     .worktree
                     .as_ref()
                     .map(|worktree| worktree.branch.clone())
                     .filter(|branch| lead_branch.as_ref() != Some(branch)),
-                delivery: Some(delivery),
-                report: status.map_or_else(|| meta.report(), |status| status.report),
                 archived,
                 activity: status
                     .and_then(|status| running_activity(Some(meta.id.as_str()), status.execution)),
@@ -335,7 +360,6 @@ impl Agents {
                 started_at: status.and_then(|status| status.run_started_at),
                 ended_at: status.and_then(|status| status.run_completed_at),
                 machine: None,
-                standing: None,
                 note: None,
                 elsewhere: None,
                 closed: None,
@@ -370,7 +394,8 @@ impl Agents {
         parent_id: &str,
         cx: &App,
     ) -> Self {
-        let mut results = std::collections::HashMap::new();
+        let mut ended = std::collections::HashMap::new();
+        let mut asked = std::collections::HashMap::new();
         store.with_entries_for(
             Some(parent_id),
             |timeline| {
@@ -380,11 +405,20 @@ impl Agents {
                     else {
                         continue;
                     };
-                    for callback in callbacks {
-                        let report = compact(callback.report().unwrap_or_default());
-                        if !report.is_empty() && callback.machine.is_none() {
-                            results.insert(callback.child_id, report);
-                        }
+                    for callback in callbacks.into_iter().filter(|c| c.machine.is_none()) {
+                        let said = match callback.event {
+                            CallbackEvent::Ended(_) => callback.report().map(str::to_owned),
+                            CallbackEvent::Approval | CallbackEvent::Question => {
+                                callback.request_summary()
+                            }
+                        };
+                        let Some(said) = said.filter(|said| !said.trim().is_empty()) else {
+                            continue;
+                        };
+                        match callback.event {
+                            CallbackEvent::Ended(_) => ended.insert(callback.child_id, said),
+                            _ => asked.insert(callback.child_id, said),
+                        };
                     }
                 }
             },
@@ -393,20 +427,35 @@ impl Agents {
         for row in self
             .needs_settle
             .iter_mut()
+            .chain(&mut self.running)
             .chain(&mut self.done)
             .chain(&mut self.settled)
+            .filter(|row| row.agent.is_some())
         {
-            row.preview = results.remove(&row.key);
+            row.preview = match row.state {
+                SubThreadState::NeedsApproval | SubThreadState::Asking => {
+                    asked.get(&row.key).map(|said| compact(said))
+                }
+                state if state.running() => None,
+                _ => ended
+                    .get(&row.key)
+                    .and_then(|said| said.lines().map(str::trim).find(|line| !line.is_empty()))
+                    .map(str::to_owned),
+            };
         }
         self
     }
 
+    fn listed(&self) -> impl Iterator<Item = &AgentRow> {
+        self.needs_settle
+            .iter()
+            .chain(&self.running)
+            .chain(&self.done)
+            .chain(&self.native)
+    }
+
     fn any_running(&self) -> bool {
-        !self.running.is_empty()
-            || self
-                .native
-                .iter()
-                .any(|row| row.execution.is_some_and(AgentExecution::running))
+        self.listed().any(|row| row.state.running())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -417,38 +466,41 @@ impl Agents {
         self.needs_settle.len() + self.running.len() + self.native.len() + self.done.len()
     }
 
+    pub(crate) fn native_only(&self) -> bool {
+        !self.native.is_empty()
+            && self.needs_settle.is_empty()
+            && self.running.is_empty()
+            && self.done.is_empty()
+    }
+
     pub(crate) fn cue(&self, cx: &App) -> Option<Hsla> {
-        if self.any_running() {
-            Some(cx.theme().primary)
-        } else if !self.needs_settle.is_empty() {
-            Some(cx.theme().warning)
-        } else {
-            None
+        let needs_you = self.listed().any(|row| {
+            matches!(
+                row.state,
+                SubThreadState::NeedsApproval | SubThreadState::Asking
+            )
+        });
+        if needs_you {
+            return Some(StatusTone::Warning.mark(cx));
         }
+        if self.any_running() {
+            return Some(StatusTone::Info.mark(cx));
+        }
+        let tones: Vec<StatusTone> = self.listed().filter_map(|row| row.state.tone()).collect();
+        [StatusTone::Danger, StatusTone::Warning]
+            .into_iter()
+            .find(|tone| tones.contains(tone))
+            .map(|tone| tone.mark(cx))
     }
 
     pub(crate) fn lines(&self) -> Vec<AgentLine> {
-        self.needs_settle
-            .iter()
-            .chain(&self.running)
-            .chain(&self.done)
-            .chain(&self.native)
+        self.listed()
             .map(|row| {
                 let running = row.execution.is_some_and(AgentExecution::running);
-                let state = match row.state() {
-                    Some(AgentState::Execution(execution))
-                        if !execution.running()
-                            && row.delivery == Some(AgentDelivery::AwaitingSettle) =>
-                    {
-                        Some(AgentState::AwaitingSettle)
-                    }
-                    state => state,
-                };
                 AgentLine {
                     key: row.key.clone(),
                     title: row.title.clone(),
-                    execution: row.execution,
-                    state,
+                    state: row.state,
                     model: row.model.clone(),
                     effort: row.effort.clone(),
                     branch: row.branch.clone(),
@@ -460,48 +512,26 @@ impl Agents {
                     elapsed: row.elapsed(),
                     open: row.open.clone(),
                     elsewhere: row.elsewhere.clone(),
+                    settle: row.settle(),
                 }
             })
             .collect()
     }
 
     pub(crate) fn summary(&self) -> Option<String> {
-        let mut parts = Vec::new();
-        let waiting = |attention| {
-            self.needs_settle
-                .iter()
-                .chain(&self.running)
-                .chain(&self.native)
-                .chain(&self.done)
-                .filter(|row| row.attention == Some(attention))
-                .count()
-        };
-        match waiting(Attention::Approval) {
-            0 => {}
-            1 => parts.push(ts!("summary_approval_one")),
-            count => parts.push(ts!("summary_approval", count = count)),
-        }
-        match waiting(Attention::Answer) {
-            0 => {}
-            1 => parts.push(ts!("summary_answer_one")),
-            count => parts.push(ts!("summary_answer", count = count)),
-        }
-        let running = self.running.len()
-            + self
-                .native
-                .iter()
-                .filter(|row| row.execution.is_some_and(AgentExecution::running))
-                .count();
-        match running {
-            0 => {}
-            1 => parts.push(ts!("summary_running_one")),
-            count => parts.push(ts!("summary_running", count = count)),
-        }
-        match self.needs_settle.len() {
-            0 => {}
-            1 => parts.push(ts!("summary_unsettled_one")),
-            count => parts.push(ts!("summary_unsettled", count = count)),
-        }
+        let parts: Vec<String> = SubThreadState::SUMMARY_ORDER
+            .into_iter()
+            .filter_map(|state| {
+                let count = self.listed().filter(|row| row.state == state).count();
+                (count > 0).then(|| {
+                    ts!(
+                        "summary_state",
+                        count = count,
+                        state = state.label().as_ref()
+                    )
+                })
+            })
+            .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
@@ -514,17 +544,13 @@ impl Agents {
     }
 
     pub(crate) fn heading(&self, open: &str) -> Option<AgentHeading> {
-        self.needs_settle
-            .iter()
-            .chain(&self.running)
-            .chain(&self.native)
-            .chain(&self.done)
+        self.listed()
             .chain(&self.settled)
             .find(|row| row.open.as_deref() == Some(open))
             .map(|row| AgentHeading {
                 key: row.key.clone(),
                 title: row.title.clone(),
-                execution: row.execution,
+                state: row.state,
             })
     }
 }
@@ -534,7 +560,6 @@ fn remote_row(
     operate: bool,
     cx: &App,
 ) -> (AgentDelivery, AgentRow) {
-    use tcode_core::control::RemoteChildState;
     let machine = crate::machines::machine(&child.machine, cx);
     let standing = crate::machines::standing(child, &machine, cx);
     let there = machine
@@ -567,6 +592,7 @@ fn remote_row(
             None
         }
     });
+    let status = there.and_then(|store| store.agent_status(&child.thread_id));
     let notes = crate::machines::notes(child, standing, &machine, cx);
     let open = machine.store.is_some();
     let row = AgentRow {
@@ -580,18 +606,10 @@ fn remote_row(
         model: meta.and_then(|meta| meta.model.clone()),
         effort: None,
         execution,
-        attention,
+        state: SubThreadState::of_remote(child, standing, status.as_ref(), meta, attention),
         branch: meta
             .and_then(|meta| meta.worktree.as_ref())
             .map(|worktree| worktree.branch.clone()),
-        delivery: Some(delivery),
-        report: if child.report_taken.is_some() {
-            AgentReport::Reported
-        } else if child.state == RemoteChildState::Failed {
-            AgentReport::Failed
-        } else {
-            AgentReport::None
-        },
         archived: false,
         activity: there
             .filter(|_| execution.is_some_and(AgentExecution::running) && notes.is_empty())
@@ -605,11 +623,6 @@ fn remote_row(
         started_at: None,
         ended_at: None,
         machine: Some(machine.name.clone()),
-        standing: match standing {
-            crate::machines::Standing::Unreachable => Some(AgentState::Unreachable),
-            crate::machines::Standing::MachineLeft => Some(AgentState::MachineLeft),
-            crate::machines::Standing::Execution(_) => None,
-        },
         note: (!notes.is_empty()).then(|| notes.join(" · ")),
         elsewhere: open.then(|| (child.machine.clone(), child.thread_id.clone())),
         closed: (!open).then(|| crate::machines::not_open(&machine.name)),
@@ -617,6 +630,7 @@ fn remote_row(
             machine: child.machine.clone(),
             thread_id: child.thread_id.clone(),
             pending: child.pending,
+            state: child.state,
         }),
     };
     (delivery, row)
@@ -625,7 +639,7 @@ fn remote_row(
 pub(crate) struct AgentHeading {
     pub(crate) key: String,
     pub(crate) title: String,
-    pub(crate) execution: Option<AgentExecution>,
+    pub(crate) state: SubThreadState,
 }
 
 pub(crate) fn activity_line(
@@ -663,7 +677,7 @@ pub(crate) fn activity_line(
     })
 }
 
-fn activity_label(activity: &LatestActivity) -> String {
+pub(crate) fn activity_label(activity: &LatestActivity) -> String {
     let label = match activity {
         LatestActivity::Thinking => t!("activity_thinking"),
         LatestActivity::Writing => t!("activity_writing"),
@@ -701,49 +715,11 @@ fn activity_label(activity: &LatestActivity) -> String {
     label.trim_end().to_owned()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Attention {
-    Approval,
-    Answer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentState {
-    Attention(Attention),
-    AwaitingSettle,
-    Execution(AgentExecution),
-    Unreachable,
-    MachineLeft,
-}
-
-impl AgentState {
-    pub(crate) fn label(self) -> SharedString {
-        match self {
-            Self::Attention(Attention::Approval) => tr!("mobile.approval").into(),
-            Self::Attention(Attention::Answer) => tr!("mobile.answer").into(),
-            Self::AwaitingSettle => t!("delivery_awaiting").into(),
-            Self::Execution(execution) => execution_label(execution),
-            Self::Unreachable => tr_s!("machines.dispatch.unreachable").into(),
-            Self::MachineLeft => tr_s!("machines.dispatch.machine_left").into(),
-        }
-    }
-
-    pub(crate) fn color(self, cx: &App) -> Hsla {
-        match self {
-            Self::Attention(Attention::Approval) | Self::AwaitingSettle => cx.theme().warning,
-            Self::Attention(Attention::Answer) => cx.theme().primary,
-            Self::Execution(execution) => execution_color(execution, cx),
-            Self::Unreachable | Self::MachineLeft => cx.theme().muted_foreground,
-        }
-    }
-}
-
 #[derive(Clone, PartialEq)]
 pub(crate) struct AgentLine {
     pub(crate) key: String,
     pub(crate) title: String,
-    pub(crate) execution: Option<AgentExecution>,
-    pub(crate) state: Option<AgentState>,
+    pub(crate) state: SubThreadState,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
     pub(crate) branch: Option<String>,
@@ -753,6 +729,7 @@ pub(crate) struct AgentLine {
     pub(crate) elapsed: Option<String>,
     pub(crate) open: Option<String>,
     pub(crate) elsewhere: Option<(String, String)>,
+    pub(crate) settle: Option<Settle>,
 }
 
 fn panel_origin(id: String) -> SharedString {
@@ -821,54 +798,21 @@ fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) +
     );
 }
 
-#[derive(Clone, Copy)]
-enum BadgeStyle {
-    Plain,
-    Outline,
-    Warning,
-    Danger,
-}
-
-pub(crate) fn execution_color(execution: AgentExecution, cx: &App) -> Hsla {
-    match execution {
-        AgentExecution::Working | AgentExecution::Background => cx.theme().primary,
-        AgentExecution::Waiting => cx.theme().warning,
-        AgentExecution::Finished => cx.theme().success,
-        AgentExecution::Failed => cx.theme().danger,
-        AgentExecution::Cancelled | AgentExecution::Interrupted => cx.theme().muted_foreground,
-    }
-}
-
-pub(crate) fn execution_label(execution: AgentExecution) -> SharedString {
-    tr_s!(match execution {
-        AgentExecution::Working => "agents.state_working",
-        AgentExecution::Waiting => "agents.state_waiting",
-        AgentExecution::Background => "agents.state_background",
-        AgentExecution::Finished => "agents.state_finished",
-        AgentExecution::Failed => "agents.state_failed",
-        AgentExecution::Cancelled => "agents.state_cancelled",
-        AgentExecution::Interrupted => "agents.state_interrupted",
-    })
-    .into()
-}
-
 pub(crate) fn status_mark(
     key: &str,
-    execution: Option<AgentExecution>,
+    state: Option<SubThreadState>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let working = matches!(
-        execution,
-        Some(AgentExecution::Working | AgentExecution::Background)
+        state,
+        Some(SubThreadState::Starting | SubThreadState::Working | SubThreadState::Background)
     );
     let color = crate::motion::step(
         ss!("agent-status-color-{key}"),
-        execution
+        state
             .filter(|_| !working)
-            .map_or(cx.theme().muted_foreground, |execution| {
-                execution_color(execution, cx)
-            }),
+            .map_or(cx.theme().muted_foreground, |state| state.dot(cx)),
         window,
         cx,
     );
@@ -879,7 +823,9 @@ pub(crate) fn status_mark(
         cx,
         move |working, _, cx| {
             if *working {
-                Spinner::new().color(cx.theme().primary).into_any_element()
+                Spinner::new()
+                    .color(StatusTone::Info.foreground(cx))
+                    .into_any_element()
             } else {
                 crate::material::status_dot(color).into_any_element()
             }
@@ -1039,14 +985,9 @@ impl AgentsPanel {
                     op,
                 })
             };
-            let offered = |wanted: RemoteChildOp| match remote.pending {
-                Some(RemoteChildOp::Cancel) => false,
-                Some(pending) => pending != wanted,
-                None => true,
-            };
-            match row.delivery {
-                Some(AgentDelivery::Running) => {
-                    if offered(RemoteChildOp::Interrupt) {
+            match remote.state {
+                RemoteChildState::Running => {
+                    if remote.offers(RemoteChildOp::Interrupt) {
                         actions.push((
                             IconName::Square,
                             t!("stop").into(),
@@ -1054,8 +995,8 @@ impl AgentsPanel {
                         ));
                     }
                 }
-                Some(AgentDelivery::AwaitingSettle) => {
-                    if offered(RemoteChildOp::Settle) {
+                RemoteChildState::Reported | RemoteChildState::Failed => {
+                    if remote.settles() {
                         actions.push((
                             IconName::CircleCheck,
                             t!("settle").into(),
@@ -1063,9 +1004,11 @@ impl AgentsPanel {
                         ));
                     }
                 }
-                _ => return actions,
+                RemoteChildState::Cancelled
+                | RemoteChildState::Settled
+                | RemoteChildState::MachineLeft => return actions,
             }
-            if offered(RemoteChildOp::Cancel) {
+            if remote.offers(RemoteChildOp::Cancel) {
                 actions.push((
                     IconName::CircleX,
                     t!("cancel").into(),
@@ -1084,83 +1027,40 @@ impl AgentsPanel {
         let Some(agent) = row.agent.clone().filter(|_| !row.archived) else {
             return actions;
         };
-        match row.delivery {
-            Some(AgentDelivery::Running) => {
-                actions.push((
-                    IconName::Square,
-                    t!("stop").into(),
-                    Box::new(AgentStop(agent.clone())),
-                ));
-                actions.push((
-                    IconName::CircleX,
-                    t!("cancel").into(),
-                    Box::new(AgentCancel(agent)),
-                ));
-            }
-            Some(AgentDelivery::AwaitingSettle) => {
-                actions.push((
-                    IconName::CircleCheck,
-                    t!("settle").into(),
-                    Box::new(AgentSettle(agent.clone())),
-                ));
-                actions.push((
-                    IconName::CircleX,
-                    t!("cancel").into(),
-                    Box::new(AgentCancel(agent)),
-                ));
-            }
-            _ => {}
+        if row.state.running() {
+            actions.push((
+                IconName::Square,
+                t!("stop").into(),
+                Box::new(AgentStop(agent.clone())),
+            ));
+        } else if row.state.settles() {
+            actions.push((
+                IconName::CircleCheck,
+                t!("settle").into(),
+                Box::new(AgentSettle(agent.clone())),
+            ));
+        } else {
+            return actions;
         }
+        actions.push((
+            IconName::CircleX,
+            t!("cancel").into(),
+            Box::new(AgentCancel(agent)),
+        ));
         actions
     }
 
-    fn badge(label: SharedString, style: BadgeStyle, cx: &App) -> gpui::Div {
+    fn archived_badge(cx: &App) -> gpui::Div {
         let theme = cx.theme();
-        let none = gpui::transparent_black();
-        let (bg, fg) = match style {
-            BadgeStyle::Plain | BadgeStyle::Outline => (none, theme.muted_foreground),
-            BadgeStyle::Warning => (theme.warning.opacity(0.12), theme.warning),
-            BadgeStyle::Danger => (theme.danger.opacity(0.12), theme.danger),
-        };
-        material::semantic_chip(label, bg, fg, cx)
-            .flex()
-            .gap_1()
-            .items_center()
-            .when(matches!(style, BadgeStyle::Outline), |badge| {
-                badge.border_1().border_color(theme.border)
-            })
-    }
-
-    fn delivery_badges(row: &AgentRow) -> Vec<(SharedString, (BadgeStyle, bool))> {
-        let mut badges = Vec::new();
-        match row.delivery {
-            Some(AgentDelivery::AwaitingSettle) => badges.push((
-                "agents.delivery_awaiting".into(),
-                (BadgeStyle::Warning, false),
-            )),
-            Some(AgentDelivery::NotDelivered) => badges.push((
-                "agents.delivery_not_delivered".into(),
-                (BadgeStyle::Plain, false),
-            )),
-            Some(AgentDelivery::Running | AgentDelivery::Settled) | None => {}
-        }
-        match row.report {
-            AgentReport::Reported => {
-                badges.push(("agents.report_reported".into(), (BadgeStyle::Plain, true)))
-            }
-            AgentReport::Unreported => badges.push((
-                "agents.report_unreported".into(),
-                (BadgeStyle::Warning, false),
-            )),
-            AgentReport::Failed => {
-                badges.push(("agents.report_failed".into(), (BadgeStyle::Danger, false)))
-            }
-            AgentReport::None | AgentReport::Expected => {}
-        }
-        if row.archived {
-            badges.push(("agents.archived".into(), (BadgeStyle::Outline, false)));
-        }
-        badges
+        material::semantic_chip(
+            t!("archived"),
+            gpui::transparent_black(),
+            theme.muted_foreground,
+            cx,
+        )
+        .rounded_full()
+        .border_1()
+        .border_color(theme.border)
     }
 
     fn render_empty(cx: &App) -> AnyElement {
@@ -1387,31 +1287,20 @@ impl Entries {
                         ))
                 })
         });
-        let badges = crate::motion::keyed_across(
-            ss!("agent-badges-{}", row.key),
-            AgentsPanel::delivery_badges(row),
-            window,
-            cx,
-            |key, (style, checked), _, cx| {
-                div()
-                    .pl_2()
-                    .child(
-                        AgentsPanel::badge(SharedString::from(tr_s!(key.as_ref())), *style, cx)
-                            .child_if(*checked, || Icon::new(IconName::Check)),
-                    )
-                    .into_any_element()
-            },
-        )
-        .render(h_flex().flex_none().items_center());
         let line_one = kids!(
             h_flex().full_min().items_center().text_body(compact, cx),
-            status_mark(&row.key, row.execution, window, cx),
+            status_mark(&row.key, Some(row.state), window, cx),
             div()
                 .grow_min()
                 .pl_2()
                 .overflow_hidden()
+                .text_color(cx.theme().foreground)
+                .font_medium()
                 .child(fade_text(title.clone())),
-            badges,
+            ..row.archived.then(|| div()
+                .flex_none()
+                .pl_2()
+                .child(AgentsPanel::archived_badge(cx))),
             ..trailing.map(|trailing| div().pl_2().child(trailing))
         );
         let line_two = h_flex()
@@ -1430,16 +1319,13 @@ impl Entries {
                 )
             })
             .child(fade_box(row.detail()))
-            .when_some(row.state(), |line, state| {
-                kids!(
-                    line,
-                    div().flex_none().child("·"),
-                    div()
-                        .flex_none()
-                        .text_color(state.color(cx))
-                        .child(fade_text(state.label()))
-                )
-            });
+            .child(crate::motion::cross_fade_part(
+                ss!("agent-state-{}", row.key),
+                row.state,
+                window,
+                cx,
+                |state, _, cx| div().flex_none().child(state.chip(cx)).into_any_element(),
+            ));
         let activity = activity_line("agent", &row.key, row.activity.clone(), window, cx);
         let note = row.note.clone().map(|note| {
             let key = row.key.clone();
@@ -1451,7 +1337,7 @@ impl Entries {
                 .text_color(muted)
                 .child(fade_text(note))
         });
-        let failed = row.execution == Some(AgentExecution::Failed);
+        let failed = row.state == SubThreadState::Failed;
         let preview =
             crate::motion::shown(ss!("agent-preview-{}", row.key), row.result(), window, cx).map(
                 |shown| {
@@ -1462,7 +1348,11 @@ impl Entries {
                                 .text_secondary(false, cx)
                                 .line_clamp(2)
                                 .overflow_hidden()
-                                .text_color(if failed { cx.theme().danger } else { muted })
+                                .text_color(if failed {
+                                    cx.theme().danger_foreground
+                                } else {
+                                    muted
+                                })
                                 .child(fade_text(shown.value.clone())),
                         ),
                     )

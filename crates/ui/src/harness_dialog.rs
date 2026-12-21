@@ -1094,10 +1094,9 @@ pub(crate) fn set_harness_enabled(
 }
 
 fn endpoint_chip(cx: &App) -> impl IntoElement {
-    crate::material::semantic_chip(
+    crate::material::status_chip(
+        crate::material::StatusTone::Info,
         t!("endpoint_profile"),
-        cx.theme().info.opacity(0.12),
-        cx.theme().info_foreground,
         cx,
     )
 }

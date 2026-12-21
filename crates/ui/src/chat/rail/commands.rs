@@ -295,7 +295,11 @@ fn row(
     cx: &mut Context<RailView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let (muted, danger, warning) = (theme.muted_foreground, theme.danger, theme.warning);
+    let (muted, danger, warning) = (
+        theme.muted_foreground,
+        theme.danger_foreground,
+        theme.warning_foreground,
+    );
     let standing = line.background.as_ref().map(|row| {
         let waited = background.and_then(|(background, _)| background.waited(row, cx));
         Standing::of(row, waited)
@@ -452,9 +456,9 @@ fn mark(
             Glyph::Settled => {}
         }
         let (icon, color) = match mark {
-            Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success),
-            Mark::Failed(_) => (IconName::CircleX, theme.danger),
-            Mark::Interrupted => (IconName::CircleAlert, theme.warning),
+            Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success_foreground),
+            Mark::Failed(_) => (IconName::CircleX, theme.danger_foreground),
+            Mark::Interrupted => (IconName::CircleAlert, theme.warning_foreground),
             Mark::Declined => (IconName::Ban, theme.muted_foreground),
             Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
         };

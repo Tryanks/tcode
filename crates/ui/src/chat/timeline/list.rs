@@ -217,6 +217,9 @@ impl TimelineView {
                     );
                     edge = before + (edge - before) * progress;
                 }
+                if rendered.hollow {
+                    edge = (edge - px(SEGMENT_GAP)).max(px(0.));
+                }
                 if let Some((_, until)) = revealing {
                     this.rows_motion.hold(row.identity, until);
                 }

@@ -569,7 +569,7 @@ impl SessionsSidebar {
                     menu.menu_element(ProjectDelete(id.clone()), move |_window, cx| {
                         div()
                             .flex_1()
-                            .text_color(cx.theme().danger)
+                            .text_color(cx.theme().danger_foreground)
                             .child(fade_text(delete_label.clone()))
                     })
                 })

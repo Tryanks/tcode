@@ -655,7 +655,7 @@ fn render_progress(
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     let max = number("max").filter(|n| *n > 0.0).unwrap_or(1.0);
     let ratio = number("value").unwrap_or(0.0) / max;
-    render_bar(node_id, ratio, style, ctx.theme.primary, ctx)
+    render_bar(node_id, ratio, style, (ctx.theme.primary, None), ctx)
 }
 
 fn render_meter(
@@ -668,27 +668,34 @@ fn render_meter(
     let min = number("min").unwrap_or(0.0);
     let max = number("max").filter(|n| *n > min).unwrap_or(min + 1.0);
     let value = number("value").unwrap_or(min);
-    let fill = if number("low").is_some_and(|low| value < low) {
-        ctx.theme.warning
+    let theme = ctx.theme;
+    let (fill, track) = if number("low").is_some_and(|low| value < low) {
+        (theme.warning, theme.warning_subtle)
     } else if number("high").is_some_and(|high| value > high) {
-        ctx.theme.danger
+        (theme.danger, theme.danger_subtle)
     } else {
-        ctx.theme.success
+        (theme.success, theme.success_subtle)
     };
-    render_bar(node_id, (value - min) / (max - min), style, fill, ctx)
+    render_bar(
+        node_id,
+        (value - min) / (max - min),
+        style,
+        (fill, Some(track)),
+        ctx,
+    )
 }
 
 fn render_bar(
     node_id: NodeId,
     ratio: f32,
     style: &ComputedStyle,
-    default_fill: Hsla,
+    (default_fill, default_track): (Hsla, Option<Hsla>),
     ctx: &RenderCtx<'_>,
 ) -> AnyElement {
-    let fill = if style.color == ctx.theme.foreground {
-        default_fill
+    let (fill, track) = if style.color == ctx.theme.foreground {
+        (default_fill, default_track)
     } else {
-        style.color
+        (style.color, None)
     };
     let mut frame = div().w(px(120.0));
     style.apply_to(frame.style(), ctx.viewport_width);
@@ -696,7 +703,8 @@ fn render_bar(
         .child(
             Progress::new(("html-progress", node_id))
                 .value(ratio.clamp(0.0, 1.0) * 100.0)
-                .color(fill),
+                .color(fill)
+                .when_some(track, Progress::track),
         )
         .into_any_element()
 }

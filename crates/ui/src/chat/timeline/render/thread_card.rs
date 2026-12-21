@@ -1,105 +1,17 @@
 use crate::ui_prelude::*;
 use agent::{ItemStatus, ProviderKind};
 use gpui::Role;
+use gpui_base::StyledExt as _;
+use std::rc::Rc;
 use tcode_core::session::TimelineEntry;
-use tcode_core::settlement::AgentExecution;
 
 use super::super::TimelineView;
+use crate::chat::components::callback_card::{Fold, appended_footer};
 use crate::chat::model::one_line;
 use crate::chat::tools::{self, subagent::Started};
-use crate::material::event_card::{self, CardTone};
+use crate::material::event_card;
+use crate::store::SubThreadState;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use crate::widgets::{BreathingDot, Spinner};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat) enum Standing {
-    Starting,
-    Working,
-    Waiting,
-    Background,
-    Finished,
-    Failed,
-    Interrupted,
-    Cancelled,
-    Declined,
-    Started,
-    Unreachable,
-    MachineLeft,
-}
-
-impl Standing {
-    fn of_item(status: ItemStatus) -> Self {
-        match status {
-            ItemStatus::InProgress => Self::Working,
-            ItemStatus::Completed => Self::Finished,
-            ItemStatus::Failed => Self::Failed,
-            ItemStatus::Interrupted => Self::Interrupted,
-            ItemStatus::Declined => Self::Declined,
-        }
-    }
-
-    fn of_execution(execution: AgentExecution) -> Self {
-        match execution {
-            AgentExecution::Working => Self::Working,
-            AgentExecution::Waiting => Self::Waiting,
-            AgentExecution::Background => Self::Background,
-            AgentExecution::Finished => Self::Finished,
-            AgentExecution::Failed => Self::Failed,
-            AgentExecution::Cancelled => Self::Cancelled,
-            AgentExecution::Interrupted => Self::Interrupted,
-        }
-    }
-
-    fn of_machine(standing: crate::machines::Standing) -> Self {
-        match standing {
-            crate::machines::Standing::Execution(execution) => Self::of_execution(execution),
-            crate::machines::Standing::Unreachable => Self::Unreachable,
-            crate::machines::Standing::MachineLeft => Self::MachineLeft,
-        }
-    }
-
-    fn label(self) -> SharedString {
-        let key = match self {
-            Self::Starting => "tools.status.starting",
-            Self::Working => "agents.state_working",
-            Self::Waiting => "agents.state_waiting",
-            Self::Background => "agents.state_background",
-            Self::Finished => "agents.state_finished",
-            Self::Failed => "agents.state_failed",
-            Self::Interrupted => "agents.state_interrupted",
-            Self::Cancelled => "agents.state_cancelled",
-            Self::Declined => "tools.status.declined",
-            Self::Started => "tools.status.started",
-            Self::Unreachable => "machines.dispatch.unreachable",
-            Self::MachineLeft => "machines.dispatch.machine_left",
-        };
-        tr!(key).into()
-    }
-
-    fn status(self, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let icon = |name: IconName| Some(Icon::new(name).size(px(13.)).into_any_element());
-        let (glyph, color) = match self {
-            Self::Starting | Self::Working => (
-                Some(Spinner::new().color(theme.primary).into_any_element()),
-                theme.primary,
-            ),
-            Self::Background => (
-                Some(BreathingDot::new(theme.primary).into_any_element()),
-                theme.primary,
-            ),
-            Self::Waiting => (icon(IconName::CircleDot), theme.warning),
-            Self::Finished => (icon(IconName::CircleCheck), theme.success),
-            Self::Failed => (icon(IconName::CircleX), theme.danger),
-            Self::Interrupted => (icon(IconName::CircleAlert), theme.warning),
-            Self::Cancelled | Self::Declined => (icon(IconName::Ban), theme.muted_foreground),
-            Self::Started => (None, theme.muted_foreground),
-            Self::Unreachable => (icon(IconName::Unlink), theme.muted_foreground),
-            Self::MachineLeft => (icon(IconName::CircleDashed), theme.muted_foreground),
-        };
-        event_card::status(glyph, self.label(), color, cx).into_any_element()
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::chat) enum Opens {
@@ -116,28 +28,43 @@ pub(in crate::chat) enum Mark {
 }
 
 #[derive(Debug, PartialEq)]
+pub(in crate::chat) struct Brief {
+    pub(in crate::chat) text: String,
+    pub(in crate::chat) footer: Option<&'static str>,
+}
+
+#[derive(Debug, PartialEq)]
 pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) mark: Mark,
-    pub(in crate::chat) badge: bool,
     pub(in crate::chat) title: String,
-    pub(in crate::chat) subtitle: String,
-    pub(in crate::chat) standing: Standing,
+    pub(in crate::chat) provider: Option<String>,
+    pub(in crate::chat) machine: Option<String>,
+    pub(in crate::chat) state: SubThreadState,
     pub(in crate::chat) failure: Option<String>,
-    pub(in crate::chat) message: Option<String>,
+    pub(in crate::chat) brief: Option<Brief>,
     pub(in crate::chat) notes: Vec<String>,
     pub(in crate::chat) opens: Option<Opens>,
     pub(in crate::chat) closed: Option<SharedString>,
     copy: Vec<(String, String)>,
 }
 
-fn joined<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> String {
-    parts
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
+fn brief(start: &tools::threads::Start<'_>, provider: Option<ProviderKind>) -> Option<Brief> {
+    let text = start.message.filter(|text| !text.trim().is_empty())?;
+    let appended = start.subagent && provider.is_some_and(|provider| provider.caps().mcp_servers);
+    Some(Brief {
+        text: text.to_owned(),
+        footer: appended.then_some(tcode_core::notice::CHILD_REPORT_FOOTER),
+    })
+}
+
+fn attention(store: &crate::store::WorkspaceStore, id: &str) -> Option<crate::store::Attention> {
+    if store.pending_approval_for(id) {
+        Some(crate::store::Attention::Approval)
+    } else if store.pending_user_input_for(id) {
+        Some(crate::store::Attention::Answer)
+    } else {
+        None
+    }
 }
 
 impl TimelineView {
@@ -153,8 +80,6 @@ impl TimelineView {
                 description,
                 status,
                 summary,
-                model,
-                effort,
             } => {
                 tools::copy(&mut copy, "tools.copy_task", description);
                 if let Some(summary) = summary {
@@ -165,18 +90,19 @@ impl TimelineView {
                     .unwrap_or_else(|| agent_type.to_owned());
                 ThreadCard {
                     mark: Mark::Bot,
-                    badge: false,
+                    provider: Some(agent_type.trim().to_owned())
+                        .filter(|kind| !kind.is_empty() && *kind != title),
+                    machine: None,
                     title,
-                    subtitle: joined([Some(agent_type), model, effort]),
-                    standing: if self.runs_in_background(entry, status, cx) {
-                        Standing::Background
-                    } else {
-                        Standing::of_item(status)
-                    },
+                    state: SubThreadState::of_item(
+                        status,
+                        self.runs_in_background(entry, status, cx),
+                        None,
+                    ),
                     failure: summary
                         .filter(|_| status == ItemStatus::Failed)
                         .and_then(tools::window::first_line),
-                    message: None,
+                    brief: None,
                     notes: Vec::new(),
                     opens: tools::subagent::child_thread(self, entry, cx).map(Opens::Agent),
                     closed: None,
@@ -202,13 +128,15 @@ impl TimelineView {
                     (Some(meta), _) => Some(store.harness_name_of(meta)),
                     (None, provider) => provider.map(|provider| provider.display_name().into()),
                 };
-                let model = match meta.and_then(|meta| Some((meta, meta.model.as_deref()?))) {
-                    Some((meta, model)) => Some(
-                        store
-                            .thread_model_name(&meta.id, model)
-                            .unwrap_or_else(|| model.to_owned()),
+                let state = match &start.thread_id {
+                    Some(id) if !start.running => SubThreadState::of(
+                        store.agent_status(id).as_ref(),
+                        meta,
+                        attention(store, id),
+                        false,
+                        start.subagent,
                     ),
-                    None => start.model.map(str::to_owned),
+                    _ => SubThreadState::Starting,
                 };
                 let title = meta
                     .map(|meta| one_line(&meta.title))
@@ -216,26 +144,6 @@ impl TimelineView {
                     .or(start.title.clone())
                     .or_else(|| start.message.map(one_line))
                     .unwrap_or_default();
-                let standing = match (&start.thread_id, start.subagent) {
-                    _ if start.running => Standing::Starting,
-                    (_, false) => Standing::Started,
-                    (Some(id), true) => match store.agent_status(id) {
-                        Some(status) => Standing::of_execution(status.execution),
-                        None => match meta {
-                            Some(meta)
-                                if meta.report() == tcode_core::settlement::AgentReport::Failed =>
-                            {
-                                Standing::Failed
-                            }
-                            Some(meta) if meta.cancelled_at.is_some() => Standing::Cancelled,
-                            Some(meta) if !meta.is_settled() && meta.archived_at.is_none() => {
-                                Standing::Working
-                            }
-                            _ => Standing::Finished,
-                        },
-                    },
-                    (None, true) => Standing::Finished,
-                };
                 if let Some(message) = start.message {
                     tools::copy(&mut copy, "chat.copy_text", message);
                 }
@@ -252,17 +160,13 @@ impl TimelineView {
                     tools::copy(&mut copy, "tools.copy_link", &link.url());
                 }
                 ThreadCard {
-                    badge: start.subagent && mark != Mark::Bot,
+                    brief: brief(&start, meta.map(|meta| meta.provider).or(requested)),
                     mark,
                     title,
-                    subtitle: joined([
-                        harness.as_deref(),
-                        model.as_deref(),
-                        start.branch.as_deref(),
-                    ]),
-                    standing,
+                    provider: harness,
+                    machine: None,
+                    state,
                     failure: None,
-                    message: start.message.filter(|_| !start.subagent).map(one_line),
                     notes: Vec::new(),
                     opens: start.thread_id.clone().map(if start.subagent {
                         Opens::Agent
@@ -293,14 +197,6 @@ impl TimelineView {
             (Some((store, meta)), _) => Some(store.harness_name_of(meta)),
             (None, provider) => provider.map(|provider| provider.display_name().into()),
         };
-        let model = match there.zip(meta.and_then(|meta| Some((meta, meta.model.as_deref()?)))) {
-            Some((store, (meta, model))) => Some(
-                store
-                    .thread_model_name(&meta.id, model)
-                    .unwrap_or_else(|| model.to_owned()),
-            ),
-            None => start.model.map(str::to_owned),
-        };
         let title = meta
             .map(|meta| one_line(&meta.title))
             .filter(|title| !title.is_empty())
@@ -317,20 +213,27 @@ impl TimelineView {
                 .find(|child| child.machine == machine.id && child.thread_id == thread)
                 .cloned()
         });
-        let (standing, notes) = match (&start.thread_id, start.subagent) {
-            _ if start.running => (Standing::Starting, Vec::new()),
-            (_, false) => (Standing::Started, Vec::new()),
-            (Some(_), true) => match &record {
-                Some(child) => {
-                    let standing = crate::machines::standing(child, &machine, cx);
-                    (
-                        Standing::of_machine(standing),
-                        crate::machines::notes(child, standing, &machine, cx),
-                    )
-                }
-                None => (Standing::Working, Vec::new()),
-            },
-            (None, true) => (Standing::Finished, Vec::new()),
+        let (state, notes) = match (&start.thread_id, &record) {
+            (Some(_), Some(child)) if !start.running => {
+                let standing = crate::machines::standing(child, &machine, cx);
+                let live = there.filter(|_| machine.connected);
+                (
+                    SubThreadState::of_remote(
+                        child,
+                        standing,
+                        live.and_then(|store| store.agent_status(&child.thread_id))
+                            .as_ref(),
+                        live.and_then(|store| store.thread_meta(&child.thread_id)),
+                        live.and_then(|store| attention(store, &child.thread_id)),
+                    ),
+                    crate::machines::notes(child, standing, &machine, cx),
+                )
+            }
+            (Some(_), None) if !start.running => (
+                SubThreadState::of(None, None, None, false, start.subagent),
+                Vec::new(),
+            ),
+            _ => (SubThreadState::Starting, Vec::new()),
         };
         if let Some(message) = start.message {
             tools::copy(&mut copy, "chat.copy_text", message);
@@ -345,18 +248,13 @@ impl TimelineView {
         }
         let open = machine.store.is_some();
         Some(ThreadCard {
-            badge: start.subagent && mark != Mark::Bot,
             mark,
             title,
-            subtitle: joined([
-                Some(machine.name.as_str()),
-                harness.as_deref(),
-                model.as_deref(),
-                start.branch.as_deref(),
-            ]),
-            standing,
+            provider: harness,
+            machine: Some(machine.name.clone()),
+            state,
             failure: None,
-            message: start.message.filter(|_| !start.subagent).map(one_line),
+            brief: brief(&start, meta.map(|meta| meta.provider).or(requested)),
             notes,
             opens: start
                 .thread_id
@@ -374,6 +272,7 @@ impl TimelineView {
 
     pub(super) fn compose_thread_card(
         &mut self,
+        turn: usize,
         entry: &TimelineEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -392,85 +291,91 @@ impl TimelineView {
             ),
             Mark::Provider(provider) => crate::provider_card::provider_glyph(*provider),
         };
-        let badge = card.badge.then(|| Icon::new(IconName::Bot));
-        let tile = match card.mark {
-            Mark::Bot => event_card::tile(icon, badge, cx),
-            Mark::Profile(..) | Mark::Provider(_) => event_card::glyph_tile(icon, badge, cx),
-        };
         let native = matches!(
             &entry.content,
             tcode_core::session::EntryContent::Item(agent::ItemContent::Subagent { .. })
         );
-        let action = match card.standing {
-            Standing::Background if native => Some(self.background_link(&id, cx)),
-            Standing::Working if native && self.moves_to_background(cx) => {
+        let action = match card.state {
+            SubThreadState::Background if native => Some(self.background_link(&id, cx)),
+            SubThreadState::Working if native && self.moves_to_background(cx) => {
                 Some(self.move_to_background(&id))
             }
             _ => None,
         };
         let status = self.motion.cross_fade_part(
             format!("thread-card-status-{id}"),
-            card.standing,
+            card.state,
             window,
             cx,
-            |standing, _, cx| standing.status(cx),
+            |state, _, cx| state.chip(cx),
         );
-        let label = format!("{}, {}", card.title, card.standing.label());
+        let label = format!("{}, {}", card.title, card.state.label());
+        let theme = cx.theme();
         let header = kids!(
-            event_card::header(false, cx),
-            tile,
-            event_card::header_text(
-                card.title,
-                Some(SharedString::from(card.subtitle)).filter(|subtitle| !subtitle.is_empty()),
-                cx,
+            event_card::comment_header(cx),
+            event_card::avatar(icon, cx),
+            kids!(
+                h_flex().grow_min().gap_1p5().items_center(),
+                div()
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .text_token(&theme.tokens.typography.sm)
+                    .font_medium()
+                    .child(fade_text(card.title)),
+                ..card
+                    .machine
+                    .map(|machine| crate::material::chip(machine, cx).flex_none()),
+                ..card.provider.map(|provider| {
+                    div()
+                        .min_w_0()
+                        .flex_shrink_1()
+                        .text_color(theme.muted_foreground)
+                        .child(fade_text(provider))
+                })
             ),
-            ..action,
             div()
                 .flex_none()
                 .dbg(format!("thread-card-status-{id}"))
-                .child(status)
+                .child(status),
+            ..action
         );
-        let theme = cx.theme();
         let failure = card.failure.map(|line| {
-            let id = id.clone();
-            event_card::section(cx).child(
+            event_card::under_header(event_card::Beat::Body).child(
                 div()
                     .clip_min()
+                    .text_token(&theme.tokens.typography.sm)
                     .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.danger)
+                    .text_color(theme.danger_foreground)
                     .dbg(format!("thread-card-failure-{id}"))
                     .child(fade_text(line)),
             )
         });
-        let message = card.message.map(|message| {
-            let id = id.clone();
-            event_card::section(cx).child(
-                div()
-                    .min_w_0()
-                    .line_clamp(2)
-                    .text_color(theme.muted_foreground)
-                    .dbg(format!("thread-card-message-{id}"))
-                    .child(message),
-            )
-        });
         let notes = (!card.notes.is_empty()).then(|| {
-            let id = id.clone();
-            event_card::section(cx).child(
+            event_card::under_header(event_card::Beat::Body).child(
                 div()
                     .min_w_0()
+                    .text_token(&theme.tokens.typography.sm)
                     .text_color(theme.muted_foreground)
                     .dbg(format!("thread-card-notes-{id}"))
                     .children(card.notes.iter().map(|note| div().child(note.clone()))),
             )
         });
-        let tone = if card.standing == Standing::Failed {
-            CardTone::Danger
-        } else {
-            CardTone::Neutral
-        };
-        let surface = kids!(event_card::event_card(tone, cx)
-            .relative(), if card.opens.is_some() => self.hover
-                        .layer(format!("thread-card-{id}"), theme.accent, radius), header, ..failure, ..message, ..notes);
+        let layer = card.opens.is_some().then(|| {
+            self.hover
+                .layer(format!("thread-card-{id}"), theme.accent, radius)
+        });
+        let brief = card.brief.map(|brief| {
+            event_card::under_header(event_card::Beat::Body)
+                .child(self.thread_brief(turn, &id, brief, window, cx))
+        });
+        let surface = kids!(
+            event_card::comment_card(cx).relative(),
+            ..layer,
+            header,
+            ..failure,
+            ..brief,
+            ..notes
+        );
         let origin = ss!("thread-card-{id}");
         let surface = match card.opens.clone() {
             Some(opens) => {
@@ -531,5 +436,109 @@ impl TimelineView {
                 .into_any_element(),
             _ => surface,
         }
+    }
+
+    fn thread_brief(
+        &self,
+        turn: usize,
+        id: &str,
+        brief: Brief,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = format!("thread-brief-{id}");
+        let footer_key = format!("thread-brief-footer-{id}");
+        let expanded = self.expanded.contains(&key);
+        let footer_expanded = self.expanded.contains(&footer_key);
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let label: SharedString = tr!("chat.brief").into();
+        let timeline = cx.weak_entity();
+        let toggle = move |key: String| -> event_card::Toggle {
+            let timeline = timeline.clone();
+            Rc::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                let _ = timeline.update(cx, |this, cx| this.toggle_expanded(turn, &key, cx));
+            })
+        };
+        let preview = (!expanded).then(|| {
+            div()
+                .min_w_0()
+                .flex_shrink_1()
+                .text_body(false, cx)
+                .text_color(theme.foreground)
+                .child(fade_text(one_line(&brief.text)))
+        });
+        let on_toggle = toggle(key.clone());
+        let row = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                ss!("{key}-toggle"),
+                Role::Button,
+                label.clone(),
+                cx,
+            )
+            .aria_expanded(expanded)
+            .dbg(key.clone())
+            .full_min()
+            .gap_1p5()
+            .items_center()
+            .cursor_pointer()
+            .on_click(move |event, window, cx| on_toggle(event, window, cx)),
+            div()
+                .flex_none()
+                .text_xs_tok(cx)
+                .text_color(muted)
+                .child(label),
+            ..preview,
+            crate::widgets::Chevron::owned_icon(
+                &self.motion,
+                ss!("{key}-chevron"),
+                expanded,
+                window,
+                cx,
+            )
+            .flex_none()
+            .size(px(13.))
+            .text_color(muted)
+        );
+        let footer = brief.footer.map(|footer| Fold {
+            key: footer_key.clone(),
+            label: tr!("chat.brief_footer").into(),
+            text: footer.into(),
+            expanded: footer_expanded,
+            on_toggle: toggle(footer_key),
+        });
+        let (text, motion) = (brief.text, self.motion.clone());
+        let body = self
+            .motion
+            .fold_if(key.clone(), expanded, window, cx, move |window, cx| {
+                let state = window.use_keyed_state(ss!("{key}-markdown"), cx, |_, cx| {
+                    crate::markdown::MarkdownState::new(&text, cx)
+                });
+                state.update(cx, |state, cx| state.set_text(&text, cx));
+                kids!(
+                    v_flex()
+                        .w_full()
+                        .pt(event_card::Beat::Fold.space())
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    div()
+                        .w_full()
+                        .text_body(false, cx)
+                        .text_color(cx.theme().foreground)
+                        .child(
+                            crate::markdown::MarkdownView::new(&state)
+                                .selectable(true)
+                                .compact_headings(true)
+                        ),
+                    ..footer.map(|footer| {
+                        div()
+                            .w_full()
+                            .pt(event_card::Beat::Meta.space())
+                            .child(appended_footer(footer, &motion, window, cx))
+                    })
+                )
+            });
+        kids!(v_flex().w_full(), row, ..body).into_any_element()
     }
 }

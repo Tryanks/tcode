@@ -39,7 +39,7 @@ use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
 use rows::{Storage, Stored};
 use serde::{Deserialize, Serialize};
 use tcode_core::project::{IndexFile, Project, SessionMeta};
-use tcode_core::session::{Author, StoredEvent, SupersededStream};
+use tcode_core::session::{Author, MessageDelivery, StoredEvent, SupersededStream, ThreadRef};
 
 const DATA_DIR_ENV: &str = "TCODE_DATA_DIR";
 const DB_FILE: &str = "tcode.db";
@@ -52,6 +52,10 @@ struct EventEnvelope {
     origin: Option<tcode_core::session::MessageOrigin>,
     #[serde(default)]
     author: Option<Author>,
+    #[serde(default)]
+    sender: Option<ThreadRef>,
+    #[serde(default)]
+    delivery: Option<MessageDelivery>,
     ts: u64,
     event: AgentEvent,
 }
@@ -64,6 +68,10 @@ struct EventEnvelopeRef<'a> {
     origin: Option<tcode_core::session::MessageOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     author: Option<&'a Author>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<&'a ThreadRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<&'a MessageDelivery>,
     ts: u64,
     event: &'a AgentEvent,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,12 +81,8 @@ struct EventEnvelopeRef<'a> {
 }
 
 impl<'a> EventEnvelopeRef<'a> {
-    fn new(
-        ts: u64,
-        event: &'a AgentEvent,
-        author: Option<&'a Author>,
-        origin: Option<tcode_core::session::MessageOrigin>,
-    ) -> Self {
+    fn new(ts: u64, record: &'a StoredEvent) -> Self {
+        let event = &record.event;
         let (file_change, item) = match event {
             AgentEvent::ItemStarted(item)
             | AgentEvent::ItemUpdated(item)
@@ -93,8 +97,10 @@ impl<'a> EventEnvelopeRef<'a> {
             _ => (false, false),
         };
         Self {
-            origin,
-            author,
+            origin: record.origin,
+            author: record.author.as_ref(),
+            sender: record.sender.as_ref(),
+            delivery: record.delivery.as_ref(),
             ts,
             event,
             file_diff_version: file_change.then_some(1),
@@ -244,19 +250,26 @@ enum MoveOp {
 
 impl Mutation {
     pub fn append_event(session_id: &str, ts: u64, event: &AgentEvent) -> io::Result<Self> {
-        Self::append_authored_event(session_id, ts, event, None, None, |_| None)
+        Self::append_record(
+            session_id,
+            &StoredEvent {
+                ts: Some(ts),
+                ..StoredEvent::from(event.clone())
+            },
+            |_| None,
+        )
     }
 
-    pub fn append_authored_event(
+    pub fn append_record(
         session_id: &str,
-        ts: u64,
-        event: &AgentEvent,
-        author: Option<&Author>,
-        origin: Option<tcode_core::session::MessageOrigin>,
+        record: &StoredEvent,
         project: impl FnOnce(usize) -> Option<(String, Vec<u8>)>,
     ) -> io::Result<Self> {
-        let mut line = serde_json::to_vec(&EventEnvelopeRef::new(ts, event, author, origin))
-            .map_err(invalid_data)?;
+        let ts = record
+            .ts
+            .ok_or_else(|| invalid_data("an appended record has no time"))?;
+        let mut line =
+            serde_json::to_vec(&EventEnvelopeRef::new(ts, record)).map_err(invalid_data)?;
         line.push(b'\n');
         let projection = project(line.len());
         Ok(Self(Op::AppendEvent {
@@ -264,11 +277,8 @@ impl Mutation {
             line,
             projection,
             record: Box::new(StoredEvent {
-                ts: Some(ts),
-                event: event.clone(),
-                author: author.cloned(),
-                origin,
                 elided: None,
+                ..record.clone()
             }),
             streams: None,
         }))
@@ -1329,17 +1339,13 @@ pub(crate) fn parse_stored_line(line: &str) -> Result<StoredEvent, serde_json::E
         Ok(envelope) => StoredEvent {
             origin: envelope.origin,
             author: envelope.author,
+            sender: envelope.sender,
+            delivery: envelope.delivery,
             ts: Some(envelope.ts),
             event: envelope.event,
             elided: None,
         },
-        Err(_) => StoredEvent {
-            origin: None,
-            author: None,
-            ts: None,
-            event: serde_json::from_str::<AgentEvent>(line)?,
-            elided: None,
-        },
+        Err(_) => StoredEvent::from(serde_json::from_str::<AgentEvent>(line)?),
     })
 }
 

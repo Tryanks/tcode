@@ -362,7 +362,7 @@ impl HostEditor {
                 .small()
                 .touch(compact)
                 .label(label)
-                .text_color(cx.theme().danger)
+                .text_color(cx.theme().danger_foreground)
         };
         if token_set {
             let disconnect = editor.clone();
@@ -398,7 +398,7 @@ impl HostEditor {
             Answer::Checked(TokenCheck::Accepted { .. }) => return None,
             Answer::Checked(TokenCheck::Rejected { status }) => (
                 t!("check_rejected", host = host, status = status),
-                theme.danger,
+                theme.danger_foreground,
                 false,
                 "rejected",
             ),
@@ -408,13 +408,13 @@ impl HostEditor {
                     host = host,
                     scopes = scopes.join(", ")
                 ),
-                theme.danger,
+                theme.danger_foreground,
                 false,
                 "missing-scopes",
             ),
             Answer::Checked(TokenCheck::Unreachable { status: None }) => (
                 t!("check_unreachable", host = host),
-                theme.warning,
+                theme.warning_foreground,
                 true,
                 "unreachable",
             ),
@@ -422,7 +422,7 @@ impl HostEditor {
                 status: Some(status),
             }) => (
                 t!("check_unexpected", host = host, status = status),
-                theme.warning,
+                theme.warning_foreground,
                 true,
                 "unreachable",
             ),
@@ -433,19 +433,19 @@ impl HostEditor {
                     status = status,
                     error = error
                 ),
-                theme.warning,
+                theme.warning_foreground,
                 true,
                 "unreadable",
             ),
             Answer::Checked(TokenCheck::Unconfirmed) => (
                 t!("check_unconfirmed", host = host),
-                theme.warning,
+                theme.warning_foreground,
                 true,
                 "unconfirmed",
             ),
             Answer::Failed(reason) => (
                 t!("check_failed", reason = reason),
-                theme.danger,
+                theme.danger_foreground,
                 false,
                 "failed",
             ),
@@ -483,10 +483,10 @@ impl HostEditor {
         kids!(
             v_flex().w_full().gap_3(),
             kids!(
-                crate::material::notice(theme.success, cx)
+                crate::material::notice(crate::material::StatusTone::Success, cx)
                     .dbg("source-control-connected")
                     .text_body(compact, cx)
-                    .text_color(theme.success),
+                    .text_color(theme.success_foreground),
                 Icon::new(IconName::Check).flex_none(),
                 match account {
                     Some(account) => {
@@ -523,7 +523,7 @@ impl HostEditor {
                     .items_start(), if warning => Icon::new(IconName::TriangleAlert)
                                 .flex_none()
                                 .mt(px(2.))
-                                .text_color(theme.warning), div().grow_min().child(lead)),
+                                .text_color(theme.warning_foreground), div().grow_min().child(lead)),
             kids!(
                 h_flex().w_full().gap_2().items_center(),
                 h_flex()
@@ -714,18 +714,18 @@ impl HostEditor {
                 );
                 Some(
                     kids!(
-                        crate::material::notice(theme.danger, cx)
+                        crate::material::notice(crate::material::StatusTone::Danger, cx)
                             .dbg("source-control-problem-rejected")
                             .items_start()
                             .text_secondary(compact, cx),
                         Icon::new(IconName::TriangleAlert)
                             .flex_none()
                             .mt(px(2.))
-                            .text_color(theme.danger),
+                            .text_color(theme.danger_foreground),
                         kids!(
                             v_flex().grow_min(),
                             div()
-                                .text_color(theme.danger)
+                                .text_color(theme.danger_foreground)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .child(fade_text(t!("rejected"))),
                             div().text_color(theme.foreground).child(t!(

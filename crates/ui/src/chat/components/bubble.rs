@@ -81,6 +81,89 @@ pub(crate) fn is_image_path(path: &str) -> bool {
     ))
 }
 
+pub(crate) fn attachment_strip(
+    entry_id: &str,
+    attachments: &[String],
+    images: Vec<ClickHandler>,
+    image_host: crate::store::ImageHost,
+    end: bool,
+    motion: &crate::motion::owned::Owned,
+    cx: &App,
+) -> (Option<gpui::Div>, Option<gpui::Div>) {
+    let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
+        attachments.iter().partition(|path| is_image_path(path));
+    let files = (!file_paths.is_empty()).then(|| {
+        h_flex()
+            .gap_2()
+            .when(end, |strip| strip.justify_end())
+            .flex_wrap()
+            .children(
+                file_paths
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, path)| file_chip(entry_id, index, path, cx)),
+            )
+    });
+    let thumbnails = (!image_paths.is_empty()).then(|| {
+        h_flex()
+            .gap_2()
+            .when(end, |strip| strip.justify_end())
+            .flex_wrap()
+            .children(
+                image_paths
+                    .into_iter()
+                    .zip(images)
+                    .enumerate()
+                    .map(|(image_index, (path, on_click))| {
+                        let menu_path = path.clone();
+                        let path = PathBuf::from(path);
+                        crate::material::accessible_clickable(
+                            div(),
+                            ss!("user-image-{entry_id}-{image_index}"),
+                            Role::Button,
+                            tr_s!("markdown.open_image"),
+                            cx,
+                        )
+                        .size(px(120.))
+                        .rounded(crate::material::radius_card(cx))
+                        .overflow_hidden()
+                        .bg(cx.theme().muted)
+                        .cursor_pointer()
+                        .child(crate::motion::Sampled::new({
+                            let source = crate::store::image_preview(image_host, path, 120., true);
+                            let id = ss!("user-image-{entry_id}-{image_index}");
+                            let motion = motion.clone();
+                            move |window, cx| {
+                                let arrived = crate::motion::image_arrival(
+                                    crate::motion::Clock::from(&motion),
+                                    id,
+                                    &source,
+                                    STEP,
+                                    window,
+                                    cx,
+                                );
+                                img(source)
+                                    .id("attachment-image")
+                                    .size(px(120.))
+                                    .rounded(crate::material::radius_card(cx))
+                                    .object_fit(ObjectFit::Cover)
+                                    .opacity(arrived)
+                                    .with_fallback(crate::image_viewer::unpreviewed(
+                                        true, false, cx,
+                                    ))
+                                    .into_any_element()
+                            }
+                        }))
+                        .on_click(on_click)
+                        .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+    });
+
+    (thumbnails, files)
+}
+
 fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::IntoElement {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
@@ -166,10 +249,6 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
         fade_text(tr!("rewind.in_progress"))
     )
     .into_any_element()
-}
-
-pub(crate) fn bubble_text_width(text: &str, font_size: Pixels, window: &Window) -> Pixels {
-    bubble_width_of(text, text, font_size, window)
 }
 
 pub(crate) fn bubble_width_of(
@@ -266,66 +345,8 @@ pub(crate) fn user_bubble(
         .into_any_element()
     }));
 
-    let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
-        attachments.iter().partition(|path| is_image_path(path));
-    let files = (!file_paths.is_empty()).then(|| {
-        h_flex().gap_2().justify_end().flex_wrap().children(
-            file_paths
-                .into_iter()
-                .enumerate()
-                .map(|(index, path)| file_chip(entry_id, index, path, cx)),
-        )
-    });
-    let thumbnails = (!image_paths.is_empty()).then(|| {
-        h_flex().gap_2().justify_end().flex_wrap().children(
-            image_paths
-                .into_iter()
-                .zip(images)
-                .enumerate()
-                .map(|(image_index, (path, on_click))| {
-                    let menu_path = path.clone();
-                    let path = PathBuf::from(path);
-                    crate::material::accessible_clickable(
-                        div(),
-                        ss!("user-image-{entry_id}-{image_index}"),
-                        Role::Button,
-                        tr_s!("markdown.open_image"),
-                        cx,
-                    )
-                    .size(px(120.))
-                    .rounded(crate::material::radius_card(cx))
-                    .overflow_hidden()
-                    .bg(cx.theme().muted)
-                    .cursor_pointer()
-                    .child(crate::motion::Sampled::new({
-                        let source = crate::store::image_preview(image_host, path, 120., true);
-                        let id = ss!("user-image-{entry_id}-{image_index}");
-                        let motion = motion.clone();
-                        move |window, cx| {
-                            let arrived = crate::motion::image_arrival(
-                                crate::motion::Clock::from(&motion),
-                                id,
-                                &source,
-                                STEP,
-                                window,
-                                cx,
-                            );
-                            img(source)
-                                .id("attachment-image")
-                                .size(px(120.))
-                                .rounded(crate::material::radius_card(cx))
-                                .object_fit(ObjectFit::Cover)
-                                .opacity(arrived)
-                                .with_fallback(crate::image_viewer::unpreviewed(true, false, cx))
-                                .into_any_element()
-                        }
-                    }))
-                    .on_click(on_click)
-                    .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
-                })
-                .collect::<Vec<_>>(),
-        )
-    });
+    let (thumbnails, files) =
+        attachment_strip(entry_id, attachments, images, image_host, true, &motion, cx);
 
     let content = markdown.map_or_else(
         || div().child(visible.to_string()).into_any_element(),

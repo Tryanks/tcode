@@ -1229,10 +1229,10 @@ fn store_writer_commits_a_waiting_delta_on_its_own_and_at_shutdown() {
     let writer = std::thread::spawn(move || writer.run(queue));
     let delta = |text: &str| StoreWrite::AppendEvent {
         id: "streaming".into(),
-        ts: 1,
-        author: None,
-        origin: None,
-        event: Box::new(ev::delta("answer", agent::DeltaKind::AssistantText, text)),
+        record: Box::new(StoredEvent {
+            ts: Some(1),
+            ..ev::delta("answer", agent::DeltaKind::AssistantText, text).into()
+        }),
         streams: None,
         metas: Vec::new(),
     };

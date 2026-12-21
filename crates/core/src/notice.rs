@@ -13,6 +13,29 @@ pub const ORCHESTRATE_FALLBACK_LABEL: &str =
 
 pub const CHILD_REPORT_REMINDER: &str = include_str!("../../../assets/subagents/reminder.md");
 
+pub const CHILD_REPORT_FOOTER: &str = "\n\n---\nThe tcode_control report_result tool is the only channel through which your work reaches the thread that started you as its subagent; it cannot see your transcript, and your own turns, waits, background tasks and wake-ups never reach it. When your work is complete, send your complete final report through it once, then end your turn. Make the report self-contained: for a discussion, give your reasoning, recommendations, disagreements, and open questions; for execution, include files changed and commands actually run with their outcomes. Include the evidence behind your conclusions. Only if the tool call fails, write that same complete report as your final message instead — it is sent back as the fallback.";
+
+const CHILD_REPORT_FOOTER_STARTS: [&str; 2] = [
+    "\n\n---\nThe tcode_control report_result tool",
+    "\n\n---\nThe tcode_report report_result tool",
+];
+
+pub fn split_brief(text: &str) -> (&str, Option<&str>) {
+    let at = text
+        .strip_suffix(CHILD_REPORT_FOOTER)
+        .map(str::len)
+        .or_else(|| {
+            CHILD_REPORT_FOOTER_STARTS
+                .iter()
+                .filter_map(|start| text.rfind(start))
+                .max()
+        });
+    match at {
+        Some(at) => (&text[..at], Some(&text[at..])),
+        None => (text, None),
+    }
+}
+
 pub fn thread_ref(thread_id: &str, machine: Option<&str>) -> String {
     match machine {
         Some(machine) => format!("{thread_id}@{machine}"),
@@ -273,6 +296,17 @@ mod tests {
             Some(HostNotice::Orchestrate(callbacks)) => callbacks,
             other => panic!("not a callback: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_brief_splits_from_the_footer_any_release_added() {
+        let brief = "Fix the flaky test.\n\n---\nKeep the rule above.";
+        let current = format!("{brief}{CHILD_REPORT_FOOTER}");
+        assert_eq!(split_brief(&current), (brief, Some(CHILD_REPORT_FOOTER)));
+        let older = "\n\n---\nThe tcode_report report_result tool is the only channel through which your work reaches the orchestrator that dispatched you.";
+        let released = format!("{brief}{older}");
+        assert_eq!(split_brief(&released), (brief, Some(older)));
+        assert_eq!(split_brief(brief), (brief, None));
     }
 
     #[test]

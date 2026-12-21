@@ -660,8 +660,8 @@ pub(in crate::chat) fn text_section(
         .when(failed, |body| {
             body.pl_2()
                 .border_l_2()
-                .border_color(cx.theme().danger.opacity(0.6))
-                .text_color(cx.theme().danger)
+                .border_color(cx.theme().danger_border)
+                .text_color(cx.theme().danger_foreground)
         })
         .child(body);
     window::section(

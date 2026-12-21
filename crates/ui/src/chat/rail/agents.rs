@@ -4,15 +4,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::Role;
-use tcode_core::settlement::AgentExecution;
+use gpui_base::StyledExt as _;
+use tcode_core::control::RemoteChildOp;
 use tcode_protocol::BackgroundTaskStatus;
 
 use super::RailView;
-use crate::agents_panel::{AgentLine, AgentState, Agents};
+use crate::agents_panel::{AgentLine, Agents, Settle};
 use crate::chat::ChatView;
 use crate::chat::background::{Background, Place};
 use crate::material::CARD_INSET;
 use crate::scroll::{LeftRows, VirtualList, row_key};
+use crate::store::SubThreadState;
 
 fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     let lead = rail.session_id.as_deref()?;
@@ -27,8 +29,17 @@ pub(super) fn present(rail: &RailView, cx: &App) -> bool {
     agents(rail, cx).is_some()
 }
 
+pub(super) fn title(rail: &RailView, cx: &App) -> Option<SharedString> {
+    agents(rail, cx)
+        .filter(Agents::native_only)
+        .map(|_| tr_s!("agents.native_heading").into())
+}
+
 pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     let agents = agents(rail, cx)?;
+    if agents.native_only() {
+        return Some(tr_s!("agents.native_count", count = agents.count()).into());
+    }
     Some(
         agents
             .summary()
@@ -69,6 +80,7 @@ pub(super) fn body(
         .get_or_insert_with(|| LeftRows::over(STEP))
         .update(keys.iter().copied().zip(lines.iter().cloned()), cx);
     let store = rail.workspace_store.clone();
+    let lead = rail.session_id.clone();
     let host = rail.agent_host(cx);
     let origins = rail.origins.clone();
     let background = rail.background(cx).zip(rail.background_place(cx));
@@ -85,6 +97,7 @@ pub(super) fn body(
         row(
             line,
             &store,
+            lead.as_deref(),
             host.clone(),
             &origins,
             (background, highlighted),
@@ -116,9 +129,11 @@ type BackgroundOf<'a> = (
     bool,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     line: &AgentLine,
     store: &Entity<crate::store::WorkspaceStore>,
+    lead: Option<&str>,
     host: Option<Entity<ChatView>>,
     origins: &crate::motion::expand::Origins,
     (background, highlighted): BackgroundOf<'_>,
@@ -131,10 +146,7 @@ fn row(
         line.title.clone()
     };
     let radius = crate::material::radius_card(cx);
-    let label = match line.state {
-        Some(state) => format!("{title} · {}", state.label()),
-        None => title.clone(),
-    };
+    let label = format!("{title} · {}", line.state.label());
     let elapsed = match (line.running_since, &line.elapsed) {
         (Some(since), _) => Some(
             crate::widgets::clock::Clock::since(
@@ -147,13 +159,23 @@ fn row(
         (None, Some(elapsed)) => Some(fade_text(elapsed.clone()).into_any_element()),
         (None, None) => None,
     };
+    let settle = line
+        .settle
+        .clone()
+        .filter(|_| !store.read(cx).view_only())
+        .map(|settle| settle_button(&line.key, settle, store, lead, cx));
     let title_line = kids!(
         h_flex()
             .full_min()
             .gap_2()
             .items_center()
             .text_body(false, cx),
-        fade_flex(title),
+        div()
+            .flex()
+            .grow_min()
+            .font_medium()
+            .text_color(cx.theme().foreground)
+            .child(fade_flex(title)),
         ..elapsed.map(|elapsed| {
             div()
                 .flex_none()
@@ -161,6 +183,7 @@ fn row(
                 .text_secondary(false, cx)
                 .child(elapsed)
         }),
+        ..settle,
         ..background.map(|(background, task, place)| {
             crate::chat::background::controls(
                 background,
@@ -178,37 +201,24 @@ fn row(
         .flatten()
         .chain(line.branch.as_ref().map(|branch| format!("↳ {branch}")))
         .collect();
-    let about =
-        (line.state.is_some() || !facts.is_empty()).then(|| (line.state, facts.join(" · ")));
-    let about = crate::motion::shown(ss!("rail-agent-about-{}", line.key), about, window, cx).map(
-        |shown| {
-            let (state, facts) = shown.value.clone();
-            let muted = cx.theme().muted_foreground;
-            let word = state.map(|state| {
-                crate::motion::cross_fade_part(
-                    ss!("rail-agent-state-{}", line.key),
-                    state,
-                    window,
-                    cx,
-                    |state: &AgentState, _, cx| {
-                        div()
-                            .whitespace_nowrap()
-                            .text_color(state.color(cx))
-                            .child(fade_text(state.label()))
-                            .into_any_element()
-                    },
-                )
-            });
-            let separator = word.is_some() && !facts.is_empty();
-            shown.fold(
-                kids!(h_flex()
-                    .full_min()
-                    .gap_1()
-                    .text_secondary(false, cx)
-                    .text_color(muted), ..word.map(|word| div().flex_none().child(word)), if separator => div().flex_none().child("·"), if !facts.is_empty() => fade_flex(facts))
-                    .into_any_element(),
-            )
-        },
+    let facts = facts.join(" · ");
+    let word = crate::motion::cross_fade_part(
+        ss!("rail-agent-state-{}", line.key),
+        line.state,
+        window,
+        cx,
+        |state: &SubThreadState, _, cx| state.chip(cx).into_any_element(),
+    );
+    let about = kids!(
+        h_flex()
+            .full_min()
+            .gap_1p5()
+            .pt_0p5()
+            .items_center()
+            .text_secondary(false, cx)
+            .muted_fg(cx),
+        div().flex_none().child(word),
+        if !facts.is_empty() => fade_flex(facts)
     );
     let activity = crate::agents_panel::activity_line(
         "rail-agent",
@@ -217,7 +227,7 @@ fn row(
         window,
         cx,
     );
-    let failed = line.execution == Some(AgentExecution::Failed);
+    let failed = line.state == SubThreadState::Failed;
     let result = crate::motion::fold_opt(
         ss!("rail-agent-result-{}", line.key),
         line.preview.clone(),
@@ -231,7 +241,7 @@ fn row(
                 .line_clamp(2)
                 .overflow_hidden()
                 .text_color(if failed {
-                    cx.theme().danger
+                    cx.theme().danger_foreground
                 } else {
                     cx.theme().muted_foreground
                 })
@@ -263,7 +273,7 @@ fn row(
         ),
         crate::material::row_hover(radius, cx),
         title_line,
-        ..about,
+        about,
         ..activity,
         ..result
     )
@@ -287,4 +297,32 @@ fn row(
         })
     });
     origins.mark(origin, radius, row).into_any_element()
+}
+
+fn settle_button(
+    key: &str,
+    settle: Settle,
+    store: &Entity<crate::store::WorkspaceStore>,
+    lead: Option<&str>,
+    cx: &App,
+) -> AnyElement {
+    let store = store.clone();
+    let lead = lead.map(str::to_owned);
+    Button::new(ss!("rail-agent-settle-{key}"))
+        .ghost_xs()
+        .label(tr!("sidebar.settle"))
+        .aria_label(tr!("agents.settle"))
+        .text_color(cx.theme().muted_foreground)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            store.update(cx, |store, _| match settle.clone() {
+                Settle::Here(id) => store.settle_session(id),
+                Settle::Elsewhere { machine, thread_id } => {
+                    if let Some(lead) = lead.clone() {
+                        store.control_remote_child(lead, machine, thread_id, RemoteChildOp::Settle);
+                    }
+                }
+            });
+        })
+        .into_any_element()
 }

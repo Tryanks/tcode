@@ -392,7 +392,7 @@ struct ThreadFlags {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WaitingAgent {
-    approval: bool,
+    state: crate::store::SubThreadState,
     title: SharedString,
 }
 
@@ -913,19 +913,36 @@ struct ThreadRows<'a> {
 fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<String, ThreadFlags> {
     let mut waiting_agents: HashMap<String, WaitingAgent> = HashMap::new();
     for meta in sessions.iter().filter(|meta| meta.is_dispatched()) {
-        let approval = store.pending_approval_for(&meta.id);
-        if !approval && !store.pending_user_input_for(&meta.id) {
+        use crate::store::{Attention, SubThreadState};
+        let attention = if store.pending_approval_for(&meta.id) {
+            Attention::Approval
+        } else if store.pending_user_input_for(&meta.id) {
+            Attention::Answer
+        } else {
+            continue;
+        };
+        let state = SubThreadState::of(
+            store.agent_status(&meta.id).as_ref(),
+            Some(meta),
+            Some(attention),
+            false,
+            true,
+        );
+        if !matches!(
+            state,
+            SubThreadState::NeedsApproval | SubThreadState::Asking
+        ) {
             continue;
         }
         let row = store.roster_row(&meta.id);
         if waiting_agents
             .get(&row)
-            .is_none_or(|waiting| approval && !waiting.approval)
+            .is_none_or(|waiting| state == SubThreadState::NeedsApproval && waiting.state != state)
         {
             waiting_agents.insert(
                 row,
                 WaitingAgent {
-                    approval,
+                    state,
                     title: meta.title.clone().into(),
                 },
             );

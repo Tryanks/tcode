@@ -113,17 +113,17 @@ impl PluginsSettingsPanel {
                         }
                         None => t!("ready"),
                     },
-                    cx.theme().success,
+                    cx.theme().success_foreground,
                     None,
                 ),
                 None if install => (
                     t!("not_installed"),
-                    cx.theme().warning,
+                    cx.theme().warning_foreground,
                     Some(t!("not_installed_here", harness = kind.display_name())),
                 ),
                 None => (
                     t!("cannot_install"),
-                    cx.theme().danger,
+                    cx.theme().danger_foreground,
                     Some(match row.entry.source.marketplace.as_deref() {
                         Some(marketplace) => t!("cannot_install_here", marketplace = marketplace),
                         None => t!("not_offered", name = account.name),

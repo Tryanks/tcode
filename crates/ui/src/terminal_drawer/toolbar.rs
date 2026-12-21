@@ -43,7 +43,9 @@ impl TerminalDrawer {
                                             div()
                                                 .pr(cx.theme().tokens.spacing.xxs)
                                                 .text_token(&cx.theme().tokens.typography.xs)
-                                                .text_color(cx.theme().warning)
+                                                .text_color(
+                                                    crate::material::StatusTone::Warning.mark(cx),
+                                                )
                                                 .child("●"),
                                         )
                                     }),

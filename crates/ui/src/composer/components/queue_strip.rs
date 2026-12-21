@@ -253,6 +253,87 @@ impl Composer {
         ))
     }
 
+    fn queued_byline(
+        &self,
+        id: u64,
+        sender: &tcode_core::session::ThreadRef,
+        message: &tcode_protocol::QueuedMessageStatus,
+        cx: &App,
+    ) -> gpui::Div {
+        let store = self.workspace_store.read(cx);
+        let phrase = match (message.fire_at_unix_secs, message.pending) {
+            (Some(at), _) => Some(ts!(
+                "queued_from.scheduled",
+                time = crate::time::format_moment(
+                    store.host_moment_here_secs(at),
+                    crate::time::now_local(cx)
+                )
+            )),
+            (None, Some(tcode_protocol::QueuedPending::Joining)) => {
+                Some(ts!("queued_from.joining"))
+            }
+            (None, Some(tcode_protocol::QueuedPending::Unsupported)) => Some(ts!(
+                "queued_from.unsupported",
+                harness = store.harness_name_for(self.session_id.as_deref(), cx)
+            )),
+            (None, Some(tcode_protocol::QueuedPending::AfterTurn)) => {
+                Some(ts!("queued_from.after_turn"))
+            }
+            (None, None) => None,
+        };
+        let thread = sender.thread_id.clone();
+        let (title, on_open) = match sender.machine.clone() {
+            Some(machine) => {
+                let there = crate::machines::machine(&machine, cx);
+                let title = there
+                    .store
+                    .as_ref()
+                    .and_then(|store| {
+                        store
+                            .read(cx)
+                            .thread_meta(&thread)
+                            .map(|meta| meta.title.clone())
+                    })
+                    .unwrap_or_else(|| sender.title.clone());
+                let on_open = there.store.is_some().then(|| {
+                    Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                        crate::machines::open_thread(&machine, &thread, None, cx);
+                    }) as crate::chat::components::changed_files::ClickHandler
+                });
+                (title, on_open)
+            }
+            None => {
+                let meta = store.thread_meta(&thread);
+                let title = meta.map_or_else(|| sender.title.clone(), |meta| meta.title.clone());
+                let on_open = meta.is_some().then(|| {
+                    Box::new(
+                        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                            crate::shell::open_thread(thread.clone(), window, cx);
+                        },
+                    ) as crate::chat::components::changed_files::ClickHandler
+                });
+                (title, on_open)
+            }
+        };
+        kids!(
+            h_flex()
+                .min_w_0()
+                .gap_1()
+                .items_center()
+                .text_xs_tok(cx)
+                .text_color(cx.theme().muted_foreground)
+                .dbg(format!("queued-from-{id}")),
+            crate::chat::components::notices::thread_title(
+                format!("queued-from-title-{id}"),
+                crate::chat::model::one_line(&title).into(),
+                on_open,
+                cx,
+            ),
+            if phrase.is_some() => div().flex_none().child("·"),
+            if let Some(phrase) = phrase => div().min_w_0().child(fade_text(phrase))
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_queued_row(
         &self,
@@ -339,12 +420,20 @@ impl Composer {
                 Some(dragged) => (row.cursor_grab().on_drag(dragged, begin), None),
                 None => (row, None),
             };
-            let row = kids!(kids!(row, ..grip, div()
-                        .grow_min()
-                        .text_body(self.compact, cx)
-                        .fg(cx)
-                        .overflow_hidden()
-                        .child(fade_text(label)))
+            let byline = message
+                .sender
+                .as_ref()
+                .map(|sender| self.queued_byline(id, sender, &message, cx));
+            let row = kids!(kids!(row, ..grip, kids!(
+                        v_flex().grow_min().overflow_hidden(),
+                        ..byline,
+                        div()
+                            .min_w_0()
+                            .text_body(self.compact, cx)
+                            .fg(cx)
+                            .overflow_hidden()
+                            .child(fade_text(label))
+                    ))
                 .when_some(countdown, |row, countdown| {
                     row.child(
                         div()

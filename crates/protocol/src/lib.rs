@@ -50,12 +50,12 @@ pub use event::{
     NativeSubagentStatus, NoticeSeverity, PendingRewind, PluginCatalogState, PluginChallenge,
     PluginChallengeKind, PluginOperationTarget, PluginStaleReason, PluginsDescription,
     ProviderDiskUsage, ProviderPluginCatalog, ProviderUpdateAvailable, ProviderUpdateRun,
-    ProviderVersionStatus, ProvidersStatus, QueuedMessageStatus, RewindBlocked, RewindStatus,
-    RuntimeEffect, RuntimeError, RuntimeNotice, RuntimeNotification, RuntimeOperationId,
-    RuntimeToast, Scope, ScopedProviderChoice, ServerEvent, SessionActivity, SessionPage,
-    SessionPlan, SessionStatus, SettledCursor, SettledScope, SpeechModelState, SpeechModelStatus,
-    StorageMigration, SubagentAsking, TcodeDiskUsage, TcodeUpdateStatus, TerminalContextStatus,
-    TerminalSplitStatus, TerminalStatus, ThreadWakes, Topic,
+    ProviderVersionStatus, ProvidersStatus, QueuedMessageStatus, QueuedPending, RewindBlocked,
+    RewindStatus, RuntimeEffect, RuntimeError, RuntimeNotice, RuntimeNotification,
+    RuntimeOperationId, RuntimeToast, Scope, ScopedProviderChoice, ServerEvent, SessionActivity,
+    SessionPage, SessionPlan, SessionStatus, SettledCursor, SettledScope, SpeechModelState,
+    SpeechModelStatus, StorageMigration, SubagentAsking, TcodeDiskUsage, TcodeUpdateStatus,
+    TerminalContextStatus, TerminalSplitStatus, TerminalStatus, ThreadWakes, Topic,
 };
 pub use query::{
     AgentAccess, AgentGrant, AgentScope, ControlActivityFilter, ControlActivityPage,

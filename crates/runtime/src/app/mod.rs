@@ -31,8 +31,8 @@ use tcode_core::relay::{
     render_relay_transcript,
 };
 use tcode_core::session::{
-    Author, EntryContent, MessageOrigin, ReviewComment, StoredEvent, Timeline,
-    append_review_comments_to_prompt,
+    Author, DeliveryHow, EntryContent, MessageDelivery, MessageOrigin, ReviewComment, StoredEvent,
+    ThreadRef, Timeline, append_review_comments_to_prompt,
 };
 use tcode_core::settings::{
     ChildApprovalMode, EnvVar, FavoriteModel, ProfileSettingsPatch, ProviderProfile,

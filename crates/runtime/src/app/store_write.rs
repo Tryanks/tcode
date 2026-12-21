@@ -11,10 +11,7 @@ const DELTA_WINDOW: Duration = Duration::from_millis(200);
 pub(super) enum StoreWrite {
     AppendEvent {
         id: String,
-        ts: u64,
-        author: Option<Author>,
-        origin: Option<MessageOrigin>,
-        event: Box<AgentEvent>,
+        record: Box<StoredEvent>,
         streams: Option<Option<SupersededStream<u64>>>,
         metas: Vec<SessionMeta>,
     },
@@ -89,21 +86,13 @@ impl StoreWrite {
         Some(Ok(match self {
             StoreWrite::AppendEvent {
                 id,
-                ts,
-                author,
-                origin,
-                event,
+                record,
                 streams,
                 metas,
             } => {
-                match Mutation::append_authored_event(
-                    id,
-                    *ts,
-                    event,
-                    author.as_ref(),
-                    *origin,
-                    |bytes| history::append_projection(bytes, *ts, event, author.as_ref(), *origin),
-                ) {
+                match Mutation::append_record(id, record, |bytes| {
+                    history::append_projection(bytes, record)
+                }) {
                     Ok(mutation) => std::iter::once(match streams {
                         Some(superseded) => mutation.superseding(superseded.clone()),
                         None => mutation,
@@ -144,7 +133,7 @@ impl StoreWrite {
     fn is_streamed_delta(&self) -> bool {
         matches!(
             self,
-            StoreWrite::AppendEvent { event, .. } if matches!(**event, AgentEvent::Delta { .. })
+            StoreWrite::AppendEvent { record, .. } if matches!(record.event, AgentEvent::Delta { .. })
         )
     }
 

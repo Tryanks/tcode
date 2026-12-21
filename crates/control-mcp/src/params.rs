@@ -256,7 +256,7 @@ param_types! {
     struct SendMessageParams @schema {
         thread_ids: Vec<String> => "The threads to send to; one result per thread.",
         text: String => "The message text.",
-        mode: SendMode => "queue (after the running turn), steer (into the running turn, else queued) or {\"schedule\": {\"at\": unix_secs}}.",
+        ? mode: SendMode => "Omit to deliver now: into the running turn when one is running, otherwise it starts a turn (\"steer\" does the same). \"queue\" waits until the running turn has ended; {\"schedule\": {\"at\": unix_secs}} delivers at that time.",
         ? attachments: Vec<String> => "Image paths already in a thread's attachments folder.",
         ? request_id: String => "Idempotency key: a retry with the same key does not send twice.",
     }
@@ -377,6 +377,16 @@ param_types! {
         ? worktree_branch: String,
     }
     struct BatchResponse { results: Vec<BatchResult> }
+    enum SendDelivery @copy @snake { Steering, Starting, Joining, Queued, QueuedUnsupported, Scheduled }
+    struct SendResult {
+        #[serde(flatten)] result: BatchResult,
+        ? delivery: SendDelivery,
+        ? title: String,
+        ? machine: String,
+        ? message_id: String,
+        ? due: u64,
+    }
+    struct SendResponse { results: Vec<SendResult> }
     /// One `control_thread` change; a fork names the thread it created.
     struct RunResult { #[serde(flatten)] result: BatchResult, ? new_thread_id: String }
     struct ControlThreadResponse { results: Vec<RunResult> }

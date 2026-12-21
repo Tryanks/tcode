@@ -191,7 +191,7 @@ impl Render for AddHost {
             div()
                 .min_h(theme.tokens.typography.xs.line_height)
                 .text_token(&theme.tokens.typography.xs)
-                .text_color(theme.danger)
+                .text_color(theme.danger_foreground)
                 .dbg("source-control-add-error")
                 .children(error.map(|error| error.fade(div().child(error.value.clone()))))
         ))

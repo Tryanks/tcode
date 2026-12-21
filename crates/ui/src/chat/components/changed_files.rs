@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
-use crate::material::event_card::{self, CardTone};
+use crate::material::event_card;
 use crate::widgets::menu::ContextMenuExt as _;
 use agent::{ChangeCompleteness, FileChange};
 use gpui::{ClickEvent, Role};
@@ -48,10 +48,10 @@ pub(crate) fn changed_files(
             .text_token(&theme.tokens.typography.xs)
             .font_family(theme.mono_font_family.clone()),
         div()
-            .text_color(theme.success)
+            .text_color(theme.success_foreground)
             .child(format!("+{}", totals.added)),
         div()
-            .text_color(theme.danger)
+            .text_color(theme.danger_foreground)
             .child(format!("\u{2212}{}", totals.deleted)),
         ..totals.uncounted_label().map(|label| {
             div()
@@ -76,7 +76,7 @@ pub(crate) fn changed_files(
         .tooltip(tr!("chat.view_diff_tooltip"))
     );
 
-    let content = event_card::event_card(CardTone::Neutral, cx)
+    let content = event_card::event_card(cx)
         .dbg(format!("changed-files-card-{index}"))
         .child(header);
 
@@ -283,8 +283,12 @@ fn rail_row(
         ..row.counts.map(|(added, deleted)| {
             kids!(
                 h_flex().flex_none().gap_1().whitespace_nowrap(),
-                div().text_color(theme.success).child(format!("+{added}")),
-                div().text_color(theme.danger).child(format!("-{deleted}"))
+                div()
+                    .text_color(theme.success_foreground)
+                    .child(format!("+{added}")),
+                div()
+                    .text_color(theme.danger_foreground)
+                    .child(format!("-{deleted}"))
             )
         })
     )
@@ -345,12 +349,12 @@ fn chip_element(
             fade_text(name.clone()),
             ..counts.map(|(added, _)| {
                 div()
-                    .text_color(cx.theme().success)
+                    .text_color(cx.theme().success_foreground)
                     .child(format!("+{added}"))
             }),
             ..counts.map(|(_, deleted)| {
                 div()
-                    .text_color(cx.theme().danger)
+                    .text_color(cx.theme().danger_foreground)
                     .child(format!("-{deleted}"))
             })
         )

@@ -166,6 +166,9 @@ mod tests {
                 actor_machine: None,
                 action: tcode_core::control::action::PR_LINK.into(),
                 detail: Some(detail.into()),
+                message_id: None,
+                due: None,
+                delivery: None,
             }),
         )
     }

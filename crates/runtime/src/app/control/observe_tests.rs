@@ -175,9 +175,9 @@ fn get_thread_explains_why_an_unsettled_thread_was_not_auto_settled() {
     let later = ControlOp::SendMessage(SendMessageParams {
         thread_ids: vec!["queued".into()],
         text: "Pick this up tomorrow".into(),
-        mode: SendMode::Schedule {
+        mode: Some(SendMode::Schedule {
             at: cx.now_secs() + 24 * 3600,
-        },
+        }),
         attachments: None,
         request_id: None,
     });

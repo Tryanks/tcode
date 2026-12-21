@@ -1,4 +1,5 @@
 use super::*;
+use crate::material::StatusTone;
 
 impl HarnessDialog {
     pub(super) fn render_banners(
@@ -9,7 +10,6 @@ impl HarnessDialog {
         let mut banners = Vec::new();
         let store = self.store.read(cx);
         let builtin = self.builtin_id();
-        let theme = cx.theme().clone();
         let enabled = match &self.harness {
             HarnessId::Native(_) => harness_profiles(store, &self.harness)
                 .iter()
@@ -29,7 +29,7 @@ impl HarnessDialog {
             let output = snapshot.message.clone().unwrap_or_default();
             let diagnostic = format!("{command}\n{output}").trim().to_owned();
             banners.push(
-                kids!(crate::material::notice(theme.danger, cx)
+                kids!(crate::material::notice(StatusTone::Danger, cx)
                     .dbg("harness-banner-failed")
                     .items_start(), kids!(v_flex()
                             .grow_min()
@@ -57,7 +57,7 @@ impl HarnessDialog {
             crate::provider_status::outdated_detail(&harness_name(store, &self.harness), snapshot)
         }) {
             banners.push(text_notice(
-                theme.warning,
+                StatusTone::Warning,
                 Some(|| "harness-banner-outdated".into()),
                 detail,
                 cx,
@@ -70,7 +70,7 @@ impl HarnessDialog {
         if attention && !self.lists_accounts(cx) {
             let snapshot = snapshot.clone().unwrap_or_default();
             banners.push(text_notice(
-                theme.warning,
+                StatusTone::Warning,
                 Some(|| "harness-banner-attention".into()),
                 crate::provider_status::snapshot_detail(description, &snapshot),
                 cx,
@@ -87,7 +87,7 @@ impl HarnessDialog {
             });
         if shared_credentials {
             banners.push(text_notice(
-                theme.warning,
+                StatusTone::Warning,
                 None,
                 tr!("providers.status.shared_credentials"),
                 cx,
@@ -102,7 +102,7 @@ impl HarnessDialog {
             let command = version.update_command.clone();
             let automatic = command.is_some() && !version.update_requires_terminal;
             let updating = version.updating;
-            let mut banner = crate::material::notice(theme.info, cx)
+            let mut banner = crate::material::notice(StatusTone::Info, cx)
                 .dbg("harness-banner-update")
                 .child(banner_text(
                     if updating {
@@ -139,7 +139,7 @@ impl HarnessDialog {
                 .and_then(|version| version.latest_error)
         {
             banners.push(text_notice(
-                theme.warning,
+                StatusTone::Warning,
                 Some(|| "harness-banner-latest-unknown".into()),
                 tr!("providers.harness.latest_unknown", error = error),
                 cx,
@@ -149,7 +149,7 @@ impl HarnessDialog {
             let problems = self.store.read(cx).model_problems(*kind).join("\n");
             if !problems.is_empty() {
                 banners.push(
-                    crate::material::notice(theme.warning, cx)
+                    crate::material::notice(StatusTone::Warning, cx)
                         .dbg("harness-banner-catalog-problems")
                         .child(kids!(
                             v_flex().grow_min().gap_1(),
@@ -176,7 +176,8 @@ impl HarnessDialog {
                 .any(|item| item.id == id && item.installing);
             banners.push(
                 kids!(
-                    crate::material::notice(theme.info, cx).dbg("harness-banner-registry-update"),
+                    crate::material::notice(StatusTone::Info, cx)
+                        .dbg("harness-banner-registry-update"),
                     div()
                         .grow_min()
                         .text_body(false, cx)
@@ -197,7 +198,7 @@ impl HarnessDialog {
         if !enabled {
             banners.push(
                 kids!(
-                    crate::material::notice(theme.warning, cx).dbg("harness-banner-disabled"),
+                    crate::material::notice(StatusTone::Warning, cx).dbg("harness-banner-disabled"),
                     banner_text(tr!("providers.harness.disabled"), true, cx),
                     Button::new("harness-enable")
                         .xsmall()
@@ -306,12 +307,12 @@ fn banner_text(text: impl IntoElement, body: bool, cx: &App) -> gpui::Div {
 }
 
 fn text_notice(
-    color: gpui::Hsla,
+    tone: StatusTone,
     selector: Option<fn() -> String>,
     text: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
-    crate::material::notice(color, cx)
+    crate::material::notice(tone, cx)
         .when_some(selector, |notice, s| notice.debug_selector(s))
         .child(banner_text(text, false, cx))
         .into_any_element()

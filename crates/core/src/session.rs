@@ -151,9 +151,13 @@ pub fn append_review_comments_to_prompt(prompt: &str, comments: &[ReviewComment]
 
 crate::serde_types! {
     pub struct Author @eq { device_id: String, name: String }
-    pub struct StoredEvent { ? origin: Option<MessageOrigin>, ? author: Option<Author>, ts: Option<u64>, event: AgentEvent, ? elided: Option<u64> }
+    pub struct StoredEvent { ? origin: Option<MessageOrigin>, ? author: Option<Author>, ? sender: Option<ThreadRef>, ? delivery: Option<MessageDelivery>, ts: Option<u64>, event: AgentEvent, ? elided: Option<u64> }
     pub enum MessageOrigin @copy @eq @snake { Human, Agent, Server }
+    pub struct ThreadRef @eq { thread_id: String, title: String, ? machine: Option<String> }
+    pub struct MessageDelivery @eq { how: DeliveryHow, ? sent_at: Option<u64>, ? due: Option<u64>, ? message_id: Option<String> }
 }
+
+pub use agent::DeliveryHow;
 
 impl MessageOrigin {
     pub fn legacy(has_parent: bool) -> Self {
@@ -170,6 +174,8 @@ impl StoredEvent {
         StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts,
             event: AgentEvent::UnreadableRecord {
                 line: line.to_owned(),
@@ -194,6 +200,8 @@ impl StoredEvent {
         StoredEvent {
             origin: self.origin,
             author: self.author.clone(),
+            sender: self.sender.clone(),
+            delivery: self.delivery.clone(),
             ts: self.ts,
             event: AgentEvent::RecordWithheld { bytes, row },
             elided: None,
@@ -206,6 +214,8 @@ impl From<AgentEvent> for StoredEvent {
         StoredEvent {
             origin: None,
             author: None,
+            sender: None,
+            delivery: None,
             ts: None,
             event,
             elided: None,

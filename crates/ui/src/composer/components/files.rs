@@ -632,7 +632,9 @@ impl Composer {
                 div()
                     .flex_none()
                     .text_meta_mono(self.compact, cx)
-                    .when(failed, |status| status.text_color(cx.theme().danger))
+                    .when(failed, |status| {
+                        status.text_color(cx.theme().danger_foreground)
+                    })
                     .child(fade_text(status)),
             );
         }

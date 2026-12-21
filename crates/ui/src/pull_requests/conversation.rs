@@ -1248,8 +1248,8 @@ impl PullRequestView {
                     .text_code(cx)
                     .children(hunk.lines().map(|line| {
                         let bg = match line.chars().next() {
-                            Some('+') => Some(cx.theme().success.opacity(0.13)),
-                            Some('-') => Some(cx.theme().danger.opacity(0.12)),
+                            Some('+') => Some(cx.theme().success_subtle),
+                            Some('-') => Some(cx.theme().danger_subtle),
                             _ => None,
                         };
                         div()
@@ -1327,7 +1327,7 @@ impl PullRequestView {
             let note = div()
                 .px(px(material::CARD_INSET))
                 .text_secondary(compact, cx)
-                .text_color(cx.theme().warning);
+                .text_color(cx.theme().warning_foreground);
             card =
                 card.child(crate::motion::Sampled::new(
                     move |window, cx| match crate::motion::shown(failed_id, error, window, cx) {

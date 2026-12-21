@@ -1057,7 +1057,7 @@ impl ChatView {
                     .filter(|title| !title.trim().is_empty()),
             )
         };
-        let execution = heading.as_ref().and_then(|heading| heading.execution);
+        let state = heading.as_ref().map(|heading| heading.state);
         let key = heading.map_or_else(|| session.clone(), |heading| heading.key);
 
         let close = clone_move!(lead = of.lead => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1137,9 +1137,9 @@ impl ChatView {
                     .items_center(),
                 ..back,
                 ..badge,
-                div().flex_none().child(crate::agents_panel::status_mark(
-                    &key, execution, window, cx,
-                )),
+                div()
+                    .flex_none()
+                    .child(crate::agents_panel::status_mark(&key, state, window, cx,)),
                 div()
                     .dbg("chat-side-title")
                     .grow_clip()

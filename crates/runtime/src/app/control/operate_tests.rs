@@ -6,7 +6,7 @@ use agent::ItemStatus;
 use agent::test_support::{ev, item};
 use control_mcp::{ControlOp, GetThreadParams, MoveThreadParams, SetTitleParams, Workspace};
 use serde_json::json;
-use tcode_protocol::{TurnDue, test_support::cmd};
+use tcode_protocol::{QueuedPending, TurnDue, test_support::cmd};
 
 const MESSAGE: &str = "Find out why the sync test flakes";
 
@@ -291,7 +291,7 @@ fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
         let id = reply["thread_id"].as_str().unwrap().to_owned();
         let (_, message) = providers.started(cx, n).next_turn(cx);
         assert!(message.starts_with(MESSAGE));
-        assert!(message.ends_with(crate::app::orchestrate::CHILD_REPORT_FOOTER));
+        assert!(message.ends_with(tcode_core::notice::CHILD_REPORT_FOOTER));
         let meta = cx.seen().session(&id).unwrap();
         assert_eq!(meta.parent_session_id.as_deref(), Some("caller"));
         assert_eq!(meta.cwd, cwd);
@@ -305,6 +305,96 @@ fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
     assert!(state.control_op(cx, "caller", isolated).is_err());
     cx.run_until_parked();
     assert_eq!(started(cx).len(), before);
+}
+
+#[test]
+fn a_brief_names_who_sent_it_and_the_sender_hears_it_was_taken() {
+    use tcode_core::control::action;
+    use tcode_core::session::DeliveryHow;
+    let store = TestStore::new("tcode-control-brief-sender");
+    let root = store.root().join("project");
+    stored_project(&store, "a", &root, |_| {});
+    store.thread_in("caller", ProviderKind::ClaudeCode, "a", &root, |_| {});
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, &store);
+    state.open(cx, "caller");
+    let reply = state
+        .control_op(cx, "caller", start_with("a", |_| {}))
+        .unwrap();
+    let id = reply["thread_id"].as_str().unwrap().to_owned();
+    state.open(cx, &id);
+    let child = providers.started(cx, 0);
+    let (delivery_id, _) = child.next_turn(cx);
+    child.play([AgentEvent::TurnAccepted { delivery_id }]);
+    child.fence(cx, &id);
+    cx.run_until_seen(|view| !view.records("caller").is_empty());
+
+    let records = cx.seen().records(&id);
+    let sent = records
+        .iter()
+        .find_map(|record| match &record.event {
+            AgentEvent::ControlAction(sent) if sent.action == action::START_THREAD => {
+                sent.message_id.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+    let brief = records
+        .iter()
+        .find(|record| record.delivery.is_some())
+        .unwrap();
+    let written = Some((brief.sender.clone(), brief.delivery.clone()));
+    assert_eq!(
+        (
+            brief
+                .sender
+                .as_ref()
+                .map(|sender| sender.thread_id.as_str()),
+            brief.delivery.as_ref().map(|delivery| delivery.how),
+            brief
+                .delivery
+                .as_ref()
+                .and_then(|delivery| delivery.message_id.as_deref()),
+        ),
+        (
+            Some("caller"),
+            Some(DeliveryHow::Started),
+            Some(sent.as_str())
+        )
+    );
+    let receipts: Vec<_> = cx
+        .seen()
+        .records("caller")
+        .iter()
+        .filter_map(|record| match &record.event {
+            AgentEvent::ControlAction(receipt) => Some((
+                receipt.actor_thread_id.clone(),
+                receipt.action.clone(),
+                receipt.message_id.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        receipts,
+        [(id.clone(), action::MESSAGE_DELIVERED.to_owned(), Some(sent))]
+    );
+
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, &id);
+    let stored = |records: &[StoredEvent]| {
+        records
+            .iter()
+            .find(|record| record.delivery.is_some())
+            .map(|record| (record.sender.clone(), record.delivery.clone()))
+    };
+    assert_eq!(
+        stored(cx.seen().records(&id)),
+        written,
+        "kept across a restart"
+    );
 }
 
 fn acp_test_settings() -> Settings {
@@ -515,7 +605,7 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
 }
 
 #[test]
-fn send_message_queues_steers_and_schedules_as_the_agent() {
+fn send_message_delivers_now_unless_asked_and_says_how() {
     let store = TestStore::new("tcode-control-send");
     let root = store.root().clone();
     store.thread_in(
@@ -540,7 +630,7 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
     let running = first_turn(&state, cx, &providers, "running", 0);
     providers.hold();
     let text = "Rebase on main when you can";
-    let send = |ids: &[&str], mode: SendMode, attachments: Option<Vec<String>>| {
+    let send = |ids: &[&str], mode: Option<SendMode>, attachments: Option<Vec<String>>| {
         ControlOp::SendMessage(SendMessageParams {
             thread_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             text: text.into(),
@@ -561,46 +651,54 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
     let at = cx.now_secs() + 3600;
     let hosts = send(
         &["later"],
-        SendMode::Queue,
+        None,
         Some(vec![std::env::temp_dir().display().to_string()]),
     );
     assert!(state.control_op(cx, "caller", hosts).is_err());
 
-    let queued = state
-        .control_op(cx, "caller", send(&["settled"], SendMode::Queue, None))
+    let now = state
+        .control_op(cx, "caller", send(&["running", "settled"], None, None))
         .unwrap();
-    let steer = state
+    let joining = state
+        .control_op(cx, "caller", send(&["settled"], None, None))
+        .unwrap();
+    let queued = state
         .control_op(
             cx,
             "caller",
-            send(&["running", "settled"], SendMode::Steer, None),
+            send(&["running"], Some(SendMode::Queue), None),
         )
         .unwrap();
     let scheduled = state
         .control_op(
             cx,
             "caller",
-            send(&["later"], SendMode::Schedule { at }, None),
+            send(&["later"], Some(SendMode::Schedule { at }), None),
         )
         .unwrap();
 
+    let how = |answer: &serde_json::Value, n: usize| {
+        let result = &answer["results"][n];
+        (result["delivery"].clone(), result["reason"].clone())
+    };
     assert_eq!(
-        (
-            &queued["results"][0]["outcome"],
-            &queued["results"][0]["reason"]
-        ),
-        (&json!("applied"), &json!("queued"))
+        [
+            how(&now, 0),
+            how(&now, 1),
+            how(&joining, 0),
+            how(&queued, 0),
+            how(&scheduled, 0),
+        ],
+        [
+            (json!("steering"), json!("steered")),
+            (json!("starting"), json!("started")),
+            (json!("joining"), json!("queued")),
+            (json!("queued"), json!("queued")),
+            (json!("scheduled"), json!("scheduled")),
+        ]
     );
-    assert!(queued["results"][0]["side_effects"].is_array());
-    assert_eq!(
-        (
-            &steer["results"][0]["reason"],
-            &steer["results"][1]["reason"]
-        ),
-        (&json!("steered"), &json!("queued"))
-    );
-    assert!(steer["results"][1]["side_effects"].is_array());
-    assert_eq!(scheduled["results"][0]["reason"], "scheduled");
+    assert!(now["results"][1]["side_effects"].is_array());
+    assert_eq!(scheduled["results"][0]["due"], json!(at));
 
     assert_eq!(running.next_steer(cx), text);
     running.fence(cx, "running");
@@ -610,9 +708,9 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
     assert_eq!(
         waiting(cx, "settled")
             .iter()
-            .map(|m| m.text.as_str())
+            .map(|m| m.pending)
             .collect::<Vec<_>>(),
-        [text, text]
+        [None, Some(QueuedPending::Joining)]
     );
     assert_eq!(waiting(cx, "later")[0].fire_at_unix_secs, Some(at));
     assert_eq!(
@@ -624,8 +722,216 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
     providers.let_go();
     let settled = providers.started_in(cx, &root.join("settled"));
     settled.start_turn(cx, "turn");
+    assert_eq!(
+        settled.next_steer(cx),
+        text,
+        "the message sent while the turn was starting joins it"
+    );
     settled.fence(cx, "settled");
-    assert_eq!(said(cx, "settled", MessageOrigin::Agent)[0], text);
+    assert_eq!(said(cx, "settled", MessageOrigin::Agent), [text, text]);
+}
+
+fn send_to(id: &str, mode: Option<SendMode>) -> ControlOp {
+    ControlOp::SendMessage(SendMessageParams {
+        thread_ids: vec![id.into()],
+        text: format!("for {id}"),
+        mode,
+        attachments: None,
+        request_id: None,
+    })
+}
+
+#[test]
+fn the_sender_hears_when_its_message_is_taken_or_dropped_and_keeps_no_copy() {
+    use tcode_core::control::action;
+    use tcode_core::session::DeliveryHow;
+    let store = TestStore::new("tcode-control-receipts");
+    let root = store.root().clone();
+    store.thread_in(
+        "caller",
+        ProviderKind::ClaudeCode,
+        "p",
+        &root.join("caller"),
+        |_| {},
+    );
+    for id in ["busy", "idle"] {
+        store.thread_in(id, ProviderKind::Codex, "p", &root.join(id), |_| {});
+    }
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, &store);
+    state.open(cx, "caller");
+    let busy = first_turn(&state, cx, &providers, "busy", 0);
+    state.open(cx, "idle");
+    let sent = |cx: &mut TestAppContext, id: &str, mode| {
+        let answer = state.control_op(cx, "caller", send_to(id, mode)).unwrap();
+        answer["results"][0]["message_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let steered = sent(cx, "busy", None);
+    let waiting = sent(cx, "busy", Some(SendMode::Queue));
+    let started = sent(cx, "idle", None);
+    let SessionCommand::Steer { request_id, .. } = busy.next_command(cx) else {
+        panic!("the running turn is steered");
+    };
+    let idle = providers.started_in(cx, &root.join("idle"));
+    let (delivery_id, _) = idle.next_turn(cx);
+    busy.fence(cx, "busy");
+    idle.fence(cx, "idle");
+    let in_caller = |cx: &TestAppContext| {
+        cx.seen()
+            .records("caller")
+            .iter()
+            .filter_map(|record| match &record.event {
+                AgentEvent::ControlAction(receipt) => Some((
+                    receipt.actor_thread_id.clone(),
+                    receipt.action.clone(),
+                    receipt.message_id.clone().unwrap_or_default(),
+                    receipt.delivery,
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(in_caller(cx), [], "handed over is not yet taken");
+
+    busy.play([AgentEvent::SteerAccepted { request_id }]);
+    busy.fence(cx, "busy");
+    idle.play([AgentEvent::TurnAccepted { delivery_id }]);
+    idle.fence(cx, "idle");
+    let queued = cx
+        .seen()
+        .status("busy")
+        .queued_messages
+        .iter()
+        .find(|message| message.message_id.as_deref() == Some(waiting.as_str()))
+        .unwrap()
+        .id;
+    let drop = ControlOp::ControlThread(ControlThreadParams {
+        changes: vec![RunChange {
+            thread_id: "busy".into(),
+            op: RunOp::DropQueued { id: queued },
+        }],
+        request_id: None,
+    });
+    state.control_op(cx, "caller", drop).unwrap();
+    cx.run_until_seen(|view| view.records("caller").len() >= 3);
+    assert_eq!(
+        in_caller(cx),
+        [
+            (
+                "busy".to_owned(),
+                action::MESSAGE_DELIVERED.to_owned(),
+                steered.clone(),
+                Some(DeliveryHow::Steered)
+            ),
+            (
+                "idle".to_owned(),
+                action::MESSAGE_DELIVERED.to_owned(),
+                started.clone(),
+                Some(DeliveryHow::Started)
+            ),
+            (
+                "busy".to_owned(),
+                action::MESSAGE_DROPPED.to_owned(),
+                waiting,
+                None
+            ),
+        ]
+    );
+
+    let carried = |cx: &TestAppContext, id: &str, text: &str| {
+        cx.seen()
+            .records(id)
+            .iter()
+            .find_map(|record| match &record.event {
+                AgentEvent::SteerRequested { text: said, .. }
+                | AgentEvent::ItemCompleted(agent::ThreadItem {
+                    content: ItemContent::UserMessage { text: said, .. },
+                    ..
+                }) if said == text => Some((
+                    record
+                        .sender
+                        .as_ref()
+                        .map(|sender| sender.thread_id.clone()),
+                    record.delivery.as_ref().map(|delivery| delivery.how),
+                    record.delivery.as_ref().and_then(|d| d.message_id.clone()),
+                )),
+                _ => None,
+            })
+    };
+    assert_eq!(
+        [
+            carried(cx, "busy", "for busy"),
+            carried(cx, "idle", "for idle")
+        ],
+        [
+            Some((
+                Some("caller".into()),
+                Some(DeliveryHow::Steered),
+                Some(steered)
+            )),
+            Some((
+                Some("caller".into()),
+                Some(DeliveryHow::Started),
+                Some(started)
+            )),
+        ]
+    );
+}
+
+#[test]
+fn a_message_a_provider_cannot_steer_waits_for_the_turn_and_says_why() {
+    use tcode_core::session::DeliveryHow;
+    let store = TestStore::new("tcode-control-unsteerable");
+    let root = store.root().clone();
+    store.thread_in(
+        "caller",
+        ProviderKind::ClaudeCode,
+        "p",
+        &root.join("caller"),
+        |_| {},
+    );
+    store.thread_in(
+        "cursor",
+        ProviderKind::Cursor,
+        "p",
+        &root.join("cursor"),
+        |_| {},
+    );
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, &store);
+    let cursor = first_turn(&state, cx, &providers, "cursor", 0);
+    let answer = state
+        .control_op(cx, "caller", send_to("cursor", None))
+        .unwrap();
+    assert_eq!(
+        (
+            &answer["results"][0]["delivery"],
+            &answer["results"][0]["reason"]
+        ),
+        (&json!("queued_unsupported"), &json!("queued"))
+    );
+    cursor.fence(cx, "cursor");
+    assert_eq!(
+        cx.seen().status("cursor").queued_messages[0].pending,
+        Some(QueuedPending::Unsupported)
+    );
+
+    cursor.play([turn_completed()]);
+    let (delivery_id, text) = cursor.next_turn(cx);
+    assert_eq!(text, "for cursor");
+    cursor.play([AgentEvent::TurnAccepted { delivery_id }]);
+    cursor.fence(cx, "cursor");
+    let how = cx.seen().records("cursor").iter().rev().find_map(|record| {
+        record
+            .delivery
+            .as_ref()
+            .filter(|_| record.origin == Some(MessageOrigin::Agent))
+            .map(|delivery| delivery.how)
+    });
+    assert_eq!(how, Some(DeliveryHow::AfterTurn));
 }
 
 #[test]
@@ -684,7 +990,7 @@ fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
     let sent = ControlOp::SendMessage(SendMessageParams {
         thread_ids: vec!["queued".into()],
         text: "from an agent".into(),
-        mode: SendMode::Queue,
+        mode: Some(SendMode::Queue),
         attachments: None,
         request_id: None,
     });
