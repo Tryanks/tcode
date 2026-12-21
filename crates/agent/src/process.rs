@@ -85,6 +85,7 @@ pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(
 pub(crate) trait Leader {
     fn id(&self) -> u32;
     fn kill(&mut self) -> std::io::Result<()>;
+    fn try_exit(&mut self) -> std::io::Result<Option<std::process::ExitStatus>>;
 }
 
 impl Leader for std::process::Child {
@@ -94,6 +95,9 @@ impl Leader for std::process::Child {
     fn kill(&mut self) -> std::io::Result<()> {
         std::process::Child::kill(self)
     }
+    fn try_exit(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.try_wait()
+    }
 }
 
 impl Leader for smol::process::Child {
@@ -102,6 +106,9 @@ impl Leader for smol::process::Child {
     }
     fn kill(&mut self) -> std::io::Result<()> {
         smol::process::Child::kill(self)
+    }
+    fn try_exit(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.try_status()
     }
 }
 
@@ -150,6 +157,133 @@ impl<C: Leader> ProcessTree<C> {
             stop_tree(handle);
         }
         self.leader.kill()
+    }
+
+    pub(crate) fn terminate(&mut self) {
+        #[cfg(unix)]
+        if let Ok(leader) = libc::pid_t::try_from(self.leader.id())
+            && unreaped_child(leader)
+        {
+            // SAFETY: signalling a process id this process still holds unreaped.
+            unsafe { libc::kill(leader, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        let _ = self.kill();
+    }
+
+    pub(crate) fn exited(&self) -> smol::Task<()> {
+        let leader = self.leader.id();
+        unblock(move || wait_for_exit(leader))
+    }
+
+    pub(crate) fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        #[cfg(unix)]
+        if let Ok(leader) = libc::pid_t::try_from(self.leader.id())
+            && let Some(status) = peek_exit(leader)
+        {
+            return status;
+        }
+        self.leader.try_exit().ok().flatten()
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_exit(leader: u32) {
+    loop {
+        // SAFETY: `info` is a valid, writable siginfo; WNOWAIT leaves the
+        // exit status in place for the child's owner.
+        let waited = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                leader as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if waited == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+        {
+            return;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_exit(leader: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    // SAFETY: the caller's child handle keeps `leader` from being reused
+    // while this opens its own handle, which is closed here.
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, leader) {
+            WaitForSingleObject(process, INFINITE);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn wait_for_exit(_leader: u32) {}
+
+#[cfg(unix)]
+fn peek_exit(leader: libc::pid_t) -> Option<Option<std::process::ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt as _;
+    // SAFETY: `info` is a valid, writable siginfo; WNOWAIT leaves the exit
+    // status in place, and the si_* readers are valid for a WEXITED result.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        if libc::waitid(
+            libc::P_PID,
+            leader as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        ) != 0
+        {
+            return None;
+        }
+        if info.si_pid() != leader {
+            return Some(None);
+        }
+        let status = info.si_status();
+        Some(Some(std::process::ExitStatus::from_raw(
+            match info.si_code {
+                libc::CLD_EXITED => (status & 0xff) << 8,
+                libc::CLD_DUMPED => status | 0x80,
+                _ => status,
+            },
+        )))
+    }
+}
+
+pub(crate) struct ChildInput<W: Write>(Option<W>);
+
+impl<W: Write> ChildInput<W> {
+    pub(crate) fn new(input: W) -> Self {
+        Self(Some(input))
+    }
+
+    pub(crate) fn close(&mut self) {
+        if let Some(mut input) = self.0.take() {
+            let _ = input.flush();
+        }
+    }
+
+    fn open(&mut self) -> std::io::Result<&mut W> {
+        self.0
+            .as_mut()
+            .ok_or_else(|| std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+impl<W: Write> Write for ChildInput<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.open()?.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.open()?.flush()
     }
 }
 
@@ -321,8 +455,10 @@ fn stop_tree(leader: &TreeHandle) {
     let own_group = unsafe { libc::getpgrp() };
     for &pid in &tree {
         // SAFETY: as above; a group is signalled only when one of the tree's
-        // processes leads it.
-        if pid != own_group && unsafe { libc::getpgid(pid) } == pid {
+        // processes leads it. The leader's own group is signalled even after
+        // the leader has exited: only the leader could have made a group with
+        // its id, and that id stays reserved while the leader is unreaped.
+        if pid != own_group && (pid == leader || unsafe { libc::getpgid(pid) } == pid) {
             unsafe { libc::killpg(pid, libc::SIGKILL) };
         }
     }
@@ -877,6 +1013,70 @@ mod tests {
         everyone_gone
             .recv()
             .unwrap_or_else(|_| panic!("the harness's background work {work} outlived it"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_asked_to_stop_is_left_to_exit_and_the_work_it_leaves_is_killed_after() {
+        use std::os::unix::process::ExitStatusExt as _;
+        const ROLE: &str = "TCODE_TEST_GRACEFUL_ROLE";
+        let this_test = |mut child: std::process::Command, role: &str| {
+            child
+                .args([
+                    "--exact",
+                    "process::tests::a_harness_asked_to_stop_is_left_to_exit_and_the_work_it_leaves_is_killed_after",
+                    "--quiet",
+                    "--nocapture",
+                ])
+                .env(ROLE, role);
+            child
+        };
+        let exe = std::env::current_exe().unwrap();
+        let wait_for_stdin = || std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        match std::env::var(ROLE).as_deref() {
+            Ok("work") => {
+                let _ = wait_for_stdin();
+                return;
+            }
+            Ok("harness") => {
+                let work = this_test(command(exe), "work").spawn().unwrap();
+                println!("work {}", work.id());
+                let _ = wait_for_stdin();
+                return;
+            }
+            _ => {}
+        }
+
+        let mut harness = ProcessTree::spawn(|| {
+            this_test(harness_command(exe), "harness")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+        })
+        .unwrap();
+        let _stdin = harness.stdin.take();
+        let mut output = BufReader::new(harness.stdout.take().unwrap()).lines();
+        let work = output
+            .find_map(|line| line.unwrap().strip_prefix("work ")?.parse::<u32>().ok())
+            .unwrap();
+
+        harness.terminate();
+        smol::block_on(harness.exited());
+        assert_eq!(
+            harness.exit_status().and_then(|status| status.signal()),
+            Some(libc::SIGTERM)
+        );
+
+        let _ = harness.kill();
+        harness.wait().unwrap();
+        let (closed, everyone_gone) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            output.for_each(drop);
+            let _ = closed.send(());
+        });
+        everyone_gone
+            .recv()
+            .unwrap_or_else(|_| panic!("the work {work} the harness left outlived it"));
     }
 
     #[test]

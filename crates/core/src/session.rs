@@ -1161,6 +1161,7 @@ impl Timeline {
                 self.last_turn_status = None;
             }
             AgentEvent::TurnAccepted { .. }
+            | AgentEvent::ContinuationDeclined
             | AgentEvent::WorktreeRequested { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }

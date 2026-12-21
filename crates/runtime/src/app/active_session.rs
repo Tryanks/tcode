@@ -468,7 +468,10 @@ impl ActiveSession {
         } else {
             None
         };
-        TurnOptions { effort }
+        TurnOptions {
+            effort,
+            continues_cut_off: false,
+        }
     }
 
     pub(super) fn restart_to_idle(&mut self) {

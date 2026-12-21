@@ -4,9 +4,9 @@ use crate::{
     PermissionSummary, RewindFailure, RewindFailureReason, RewindMode, Speed, approval_class,
 };
 use std::collections::{HashMap, HashSet};
-use std::io::BufWriter;
 #[cfg(test)]
 use std::io::{BufRead, BufReader};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 
@@ -15,7 +15,7 @@ use smol::channel::{Receiver, Sender};
 
 use crate::actor::{self, EventSenderExt as _, SessionActor, TransportOutcome};
 use crate::process::{
-    ChildOutput, ProcessTree, StderrTail, send_json as write_json, spawn_line_reader,
+    ChildInput, ChildOutput, ProcessTree, StderrTail, send_json as write_json, spawn_line_reader,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalKind, ApprovalOption, ApprovalOptionKind,
@@ -402,7 +402,7 @@ pub async fn read_rate_limits(
 }
 
 async fn initialize(
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
 ) -> Result<(), AgentError> {
     send_json(
@@ -447,7 +447,7 @@ fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {
 }
 
 async fn paginate_data(
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
     next_id: &mut i64,
     method: &str,
@@ -481,7 +481,7 @@ async fn paginate_data(
 }
 
 async fn list_models_raw(
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
     next_id: &mut i64,
     include_hidden: bool,
@@ -770,7 +770,7 @@ struct Actor {
     clock: crate::Clock,
     child: ProcessTree<Child>,
     stderr_tail: StderrTail,
-    stdin: BufWriter<ChildStdin>,
+    stdin: ChildInput<BufWriter<ChildStdin>>,
     lines: Receiver<ChildOutput>,
     events: Sender<AgentEvent>,
     thread_id: String,
@@ -870,7 +870,7 @@ async fn run_actor(
         clock: opts.clock.clone(),
         child,
         stderr_tail,
-        stdin,
+        stdin: ChildInput::new(stdin),
         lines,
         events,
         thread_id: thread_id.clone(),
@@ -1355,7 +1355,7 @@ impl SessionActor for Actor {
                 self.moved_to = Some(cwd);
                 Ok(())
             }
-            SessionCommand::Shutdown => Ok(()),
+            SessionCommand::Suspend | SessionCommand::Shutdown => Ok(()),
         }
     }
 
@@ -1369,7 +1369,7 @@ impl SessionActor for Actor {
                 TransportOutcome::Continue
             }
             Ok(ChildOutput::Eof) | Err(_) => {
-                let status = self.child.try_wait().ok().flatten();
+                let status = self.child.exit_status();
                 TransportOutcome::Closed(match status {
                     Some(status) => format!("codex app-server exited with {status}"),
                     None => "codex app-server closed stdout".into(),
@@ -1392,6 +1392,22 @@ impl SessionActor for Actor {
 
     async fn settle_shutdown(&mut self) {
         self.clear_retry().await;
+    }
+
+    async fn suspend(&mut self) -> smol::Task<()> {
+        self.interrupted = true;
+        self.clear_retry().await;
+        if let Some(turn_id) = self.active_turn.clone()
+            && let Err(error) = self.request(
+                "turn/interrupt",
+                json!({"threadId":self.thread_id,"turnId":turn_id}),
+                PendingRequest::Interrupt,
+            )
+        {
+            log::warn!("codex: could not interrupt the running turn: {error}");
+        }
+        self.stdin.close();
+        self.child.exited()
     }
 
     async fn teardown(mut self, reason: Option<String>) -> Option<String> {
@@ -1503,7 +1519,7 @@ struct OpenedThread {
 
 async fn initialize_and_open_thread(
     opts: &SessionOptions,
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
 ) -> Result<OpenedThread, AgentError> {
     initialize(stdin, lines).await?;
@@ -1651,7 +1667,7 @@ fn resume_request(
 
 async fn request_permission_profiles(
     cwd: &Path,
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
     next_id: &mut i64,
     said: &mut Vec<String>,
@@ -1669,7 +1685,7 @@ async fn request_permission_profiles(
 
 async fn request_codex_skills(
     cwd: &Path,
-    stdin: &mut BufWriter<ChildStdin>,
+    stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,
     id: i64,
     said: &mut Vec<String>,
@@ -1778,15 +1794,13 @@ async fn wait_for_answer(
     }
 }
 
-fn stop_child(child: &mut ProcessTree<Child>, stdin: BufWriter<ChildStdin>) {
+fn stop_child(child: &mut ProcessTree<Child>, stdin: impl Write) {
     drop(stdin);
-    if child.try_wait().ok().flatten().is_none() {
-        let _ = child.kill();
-    }
+    let _ = child.kill();
     let _ = child.wait();
 }
 
-fn send_json(stdin: &mut BufWriter<ChildStdin>, value: &Value) -> Result<(), AgentError> {
+fn send_json(stdin: &mut impl Write, value: &Value) -> Result<(), AgentError> {
     write_json(stdin, value, None)
 }
 

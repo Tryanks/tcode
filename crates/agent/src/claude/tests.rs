@@ -492,6 +492,67 @@ fn a_fork_from_a_message_ends_where_its_transcript_says_it_was_sent() {
 }
 
 #[test]
+fn only_restoring_a_cut_off_turn_asks_claude_to_continue_it_with_its_own_prompt() {
+    let resume = [
+        "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+        "CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS",
+    ];
+    let continuing = launch_env(true);
+    let plain = launch_env(false);
+    for key in resume {
+        assert!(continuing.contains(&(key, "1")), "{key} missing");
+        assert!(plain.iter().all(|(set, _)| *set != key), "{key} set");
+    }
+    assert!(
+        continuing
+            .iter()
+            .all(|(key, _)| *key != "CLAUDE_CODE_RESUME_PROMPT")
+    );
+}
+
+#[test]
+fn claude_continuing_a_cut_off_turn_shows_what_it_sent_at_the_start_of_that_turn() {
+    let mut m = Mapper::new();
+    m.awaiting_continuation = true;
+    feed_all(
+        &mut m,
+        [
+            r#"{"type":"system","subtype":"session_state_changed","state":"running","session_id":"native"}"#,
+            r#"{"type":"system","subtype":"init","session_id":"native","permissionMode":"default"}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Pick the interrupted work back up."}]},"parent_tool_use_id":null,"session_id":"native","uuid":"00000000-0000-4000-8000-000000000001"}"#,
+        ],
+    );
+    let events = feed(
+        &mut m,
+        r#"{"type":"assistant","message":{"id":"msg-rescue","content":[{"type":"text","text":"Carrying on."}]},"parent_tool_use_id":null,"session_id":"native","resume_reason":"interrupted_turn"}"#,
+    );
+    assert_ev!(&events[0], AgentEvent::TurnStarted { .. });
+    assert_ev!(
+        &events[1],
+        AgentEvent::ItemCompleted(ThreadItem { parent_item_id: None, content: ItemContent::UserMessage { text, .. }, .. })
+            if text == "Pick the interrupted work back up."
+    );
+    let idle = r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#;
+    assert!(
+        !feed(&mut m, idle)
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ContinuationDeclined))
+    );
+}
+
+#[test]
+fn claude_going_idle_before_continuing_a_cut_off_turn_declines_it() {
+    let mut m = Mapper::new();
+    m.awaiting_continuation = true;
+    let idle = r#"{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"native"}"#;
+    assert_ev!(
+        feed(&mut m, idle).as_slice(),
+        [AgentEvent::ContinuationDeclined]
+    );
+    assert!(feed(&mut m, idle).is_empty());
+}
+
+#[test]
 fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
     let os = |args: &[&str]| -> Vec<std::ffi::OsString> { args.iter().map(Into::into).collect() };
     let launch = ClaudeLaunchOptions {

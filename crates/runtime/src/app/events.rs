@@ -55,6 +55,7 @@ impl AppState {
                 self.on_turn_accepted(session_id, *delivery_id, cx);
                 return;
             }
+            AgentEvent::ContinuationDeclined => return,
             AgentEvent::WorktreeRequested {
                 request_id,
                 request,
@@ -1087,6 +1088,7 @@ impl AppState {
 pub(super) fn title_turn_options() -> TurnOptions {
     TurnOptions {
         effort: Some(AI_TITLE_REASONING_EFFORT.into()),
+        continues_cut_off: false,
     }
 }
 
