@@ -168,10 +168,6 @@ impl ChatView {
 
     pub(super) fn offer_selected_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let timeline = self.timeline.read(cx);
-        let selection = timeline.selection.read(cx);
-        if !selection.settled() && selection.has_selection() {
-            return;
-        }
         let quote = timeline
             .quotable(cx)
             .then(|| timeline.selected_quote(cx))

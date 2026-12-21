@@ -656,15 +656,15 @@ mod tests {
         cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("composer-quote").is_none(),
-            "the passage was offered before the selection was let go"
+            cx.debug_bounds("composer-quote").is_some(),
+            "the passage being selected was not offered in the field"
+        );
+        assert!(
+            cx.debug_bounds("edit-menu-quote").is_none(),
+            "the bar came up before the selection was let go"
         );
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         draw_settled(cx);
-        assert!(
-            cx.debug_bounds("composer-quote").is_some(),
-            "the selected passage was not offered in the field"
-        );
 
         let quote = cx
             .debug_bounds("edit-menu-quote")

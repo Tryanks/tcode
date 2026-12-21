@@ -474,13 +474,13 @@ fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
 }
 
 #[gpui::test]
-fn a_passage_offered_from_a_selection_is_sent_only_once_the_field_is_clicked(
+fn a_passage_offered_from_a_selection_follows_it_and_is_sent_only_once_the_field_is_clicked(
     cx: &mut TestAppContext,
 ) {
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
-    let offer = |cx: &mut VisualTestContext| {
+    let offer = |passage: &str, cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.offer_quote(Some((&source, passage)), window, cx)
@@ -489,14 +489,15 @@ fn a_passage_offered_from_a_selection_is_sent_only_once_the_field_is_clicked(
         draw_settled(cx);
     };
 
-    offer(cx);
+    offer(passage, cx);
     focus_composer(&composer, cx);
     cx.simulate_input("why?");
     cx.simulate_keystrokes("enter");
     draw_settled(cx);
     assert_eq!(sent_texts(&host), ["why?"]);
 
-    offer(cx);
+    offer(&passage[..9], cx);
+    offer(passage, cx);
     let card = cx.debug_bounds("composer-card").unwrap();
     cx.simulate_click(
         gpui::point(card.left() + px(80.), card.top() + px(24.)),

@@ -83,6 +83,7 @@ const THREAD_MENU_ROW_CAP: usize = 5;
 const PROJECT_MENU_ROW_CAP: usize = 3;
 const SEND_SIZE: f32 = 32.;
 const OFFERED_QUOTE_OPACITY: f32 = 0.5;
+const OFFERED_STAND_IN: &str = "\u{fffc}";
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
 const CONTROL_ROW_COMPACT_BELOW: f32 = 520.;
@@ -104,7 +105,9 @@ pub enum ComposerEvent {
 }
 
 struct OfferedQuote {
+    source: tcode_core::quote::QuoteSource,
     url: String,
+    text: String,
     written: String,
 }
 
@@ -639,55 +642,54 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let url = quote.map(|(source, _)| source.url());
-        if self.offered_quote.as_ref().map(|offered| &offered.url) == url.as_ref() {
-            return;
-        }
-        self.withdraw_quote(window, cx);
-        let Some(((source, text), url)) = quote.zip(url) else {
+        let value = self.input.read(cx).value();
+        let quote = quote.filter(|(source, _)| {
+            !tcode_core::quote::quotes(&value)
+                .iter()
+                .any(|quote| quote.source == **source)
+        });
+        let Some((source, text)) = quote else {
+            self.withdraw_quote(window, cx);
             return;
         };
-        let value = self.input.read(cx).value();
-        if tcode_core::quote::quotes(&value)
-            .iter()
-            .any(|quote| quote.source == *source)
-        {
-            return;
-        }
-        let written = self.write_quote(source, text, window, cx);
-        self.offered_quote = Some(OfferedQuote { url, written });
+        let written = match self.offered_quote.take() {
+            Some(offered) if offered.source == *source && offered.text == text => {
+                self.offered_quote = Some(offered);
+                return;
+            }
+            Some(offered) if value.contains(offered.written.as_str()) => offered.written,
+            _ => self.write_at_cursor(OFFERED_STAND_IN, window, cx),
+        };
+        self.offered_quote = Some(OfferedQuote {
+            source: source.clone(),
+            url: source.url(),
+            text: text.to_owned(),
+            written,
+        });
+        sync_mention_tokens(&self.input, self.offered_quote.as_ref(), cx);
         cx.notify();
     }
 
     fn withdraw_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(offered) = self.offered_quote.take() else {
-            return;
-        };
-        self.input.update(cx, |state, cx| {
-            use gpui::EntityInputHandler as _;
-            let value = state.value();
-            let Some(start) = value.find(offered.written.as_str()) else {
-                return;
-            };
-            let end = start + offered.written.len();
-            let selection = state.selected_range();
-            let utf16 = |at: usize| value[..at].encode_utf16().count();
-            state.replace_text_in_range(Some(utf16(start)..utf16(end)), "", window, cx);
-            let kept = |at: usize| match at {
-                at if at >= end => at - (end - start),
-                at => at.min(start),
-            };
-            state.set_selected_range(kept(selection.start)..kept(selection.end), cx);
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn keep_offered_quote(&mut self, cx: &mut Context<Self>) -> bool {
-        let value = self.input.read(cx).value();
-        let kept = self.offered_range(&value).is_some();
-        if self.offered_quote.take().is_some() {
+        if let Some(offered) = self.offered_quote.take() {
+            self.rewrite_offered(&offered, 0..offered.written.len(), "", window, cx);
             cx.notify();
         }
+    }
+
+    pub(crate) fn keep_offered_quote(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(offered) = self.offered_quote.take() else {
+            return false;
+        };
+        cx.notify();
+        let stand_in = offered.written.find(OFFERED_STAND_IN).unwrap_or_default();
+        let stand_in = stand_in..stand_in + OFFERED_STAND_IN.len();
+        let handle = self.fold_quotes(&tcode_core::quote::link(&offered.text, &offered.source));
+        let kept = self.rewrite_offered(&offered, stand_in, &handle, window, cx);
         if kept {
             self.draft_text_changed(cx);
             cx.emit(ComposerEvent::QuoteKept);
@@ -695,14 +697,39 @@ impl Composer {
         kept
     }
 
-    fn write_quote(
+    fn rewrite_offered(
         &mut self,
-        source: &tcode_core::quote::QuoteSource,
+        offered: &OfferedQuote,
+        part: std::ops::Range<usize>,
+        with: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.input.update(cx, |state, cx| {
+            use gpui::EntityInputHandler as _;
+            let value = state.value();
+            let Some(at) = value.find(offered.written.as_str()) else {
+                return false;
+            };
+            let (start, end) = (at + part.start, at + part.end);
+            let selection = state.selected_range();
+            let utf16 = |at: usize| value[..at].encode_utf16().count();
+            state.replace_text_in_range(Some(utf16(start)..utf16(end)), with, window, cx);
+            let moved = |at: usize| match at {
+                at if at >= end => at - (end - start) + with.len(),
+                at => at.min(start),
+            };
+            state.set_selected_range(moved(selection.start)..moved(selection.end), cx);
+            true
+        })
+    }
+
+    fn write_at_cursor(
+        &mut self,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> String {
-        let handle = self.fold_quotes(&tcode_core::quote::link(text, source));
         self.input.update(cx, |state, cx| {
             let at = state.cursor();
             let value = state.value();
@@ -710,7 +737,7 @@ impl Composer {
                 Some(before) if !before.is_whitespace() => " ",
                 _ => "",
             };
-            let written = format!("{lead}{handle} ");
+            let written = format!("{lead}{text} ");
             state.insert(written.clone(), window, cx);
             written
         })
@@ -727,15 +754,19 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !(self.offers(&source.url()) && self.keep_offered_quote(cx)) {
+        if !(self.offers(&source.url()) && self.keep_offered_quote(window, cx)) {
             self.withdraw_quote(window, cx);
-            self.write_quote(source, text, window, cx);
+            let handle = self.fold_quotes(&tcode_core::quote::link(text, source));
+            self.write_at_cursor(&handle, window, cx);
         }
         self.input.update(cx, |state, cx| state.focus(window, cx));
         self.recompute_trigger(cx);
     }
 
     fn quoted(&self, url: &str, written: &str) -> Option<String> {
+        if let Some(offered) = self.offered_quote.as_ref().filter(|quote| quote.url == url) {
+            return Some(offered.text.clone());
+        }
         self.quotes.get(url).cloned().or_else(|| {
             tcode_core::quote::quotes(written)
                 .into_iter()
@@ -760,7 +791,7 @@ impl Composer {
     }
 
     fn on_input_notified(&mut self, input: Entity<TextareaState>, cx: &mut Context<Self>) {
-        sync_mention_tokens(&input, cx);
+        sync_mention_tokens(&input, self.offered_quote.as_ref(), cx);
         let has_text = !self.typed(cx).trim().is_empty();
         if self.draft_has_text != has_text {
             self.draft_has_text = has_text;
@@ -2126,8 +2157,10 @@ impl Composer {
                     chip_rows,
                     div()
                         .w_full()
-                        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                            this.keep_offered_quote(cx);
+                        .capture_any_mouse_down(cx.listener(|_, _, window, cx| {
+                            cx.defer_in(window, |this, window, cx| {
+                                this.keep_offered_quote(window, cx);
+                            });
                         }))
                         .child(self.field.clone()),
                     self.render_image_strip(window, cx)
@@ -2361,11 +2394,26 @@ fn draft_has_text(input: &Entity<TextareaState>, cx: &App) -> bool {
     !input.read(cx).value().trim().is_empty()
 }
 
-fn sync_mention_tokens(input: &Entity<TextareaState>, cx: &mut App) {
+fn sync_mention_tokens(
+    input: &Entity<TextareaState>,
+    offered: Option<&OfferedQuote>,
+    cx: &mut App,
+) {
     input.update(cx, |state, cx| {
         let text = state.value();
         let selection = state.selected_range();
         let mut content = gpui_base::input::InputContent::new(text.clone());
+        if let Some(offered) = offered
+            && let Some(at) = text.find(offered.written.as_str())
+            && let Some(start) = offered.written.find(OFFERED_STAND_IN)
+        {
+            let token = gpui_base::input::InlineToken::new(offered.url.clone(), OFFERED_STAND_IN)
+                .with_label(tcode_core::quote::excerpt(&offered.text));
+            let stand_in = at + start..at + start + OFFERED_STAND_IN.len();
+            if let Ok(next) = content.clone().with_token(stand_in, token) {
+                content = next;
+            }
+        }
         for quote in tcode_core::quote::quotes(&text) {
             let inside = |at: usize| quote.range.start < at && at < quote.range.end;
             if inside(selection.start) || inside(selection.end) {
