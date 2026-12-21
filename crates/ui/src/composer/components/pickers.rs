@@ -790,6 +790,7 @@ fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
             display_name: String::new(),
             is_default: false,
             options: Vec::new(),
+            hears: false,
         })
     }
 }

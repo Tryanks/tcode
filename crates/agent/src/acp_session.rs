@@ -2463,6 +2463,7 @@ impl OptionRegistry {
                             id: option.value.clone(),
                             display_name: option.label.clone(),
                             options: Vec::new(),
+                            hears: false,
                         })
                         .collect(),
                 ),

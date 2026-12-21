@@ -1803,6 +1803,7 @@ impl AppState {
                     display_name: id.clone(),
                     is_default: false,
                     options: Vec::new(),
+                    hears: false,
                 });
             }
         }

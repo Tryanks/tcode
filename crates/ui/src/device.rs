@@ -272,6 +272,14 @@ impl DevicePreferences {
         Self::update(cx, |saved| saved.model_dictation = enabled);
     }
 
+    pub(crate) fn send_recordings(cx: &App) -> Option<bool> {
+        Self::saved(cx)?.send_recordings
+    }
+
+    pub(crate) fn set_send_recordings(send: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.send_recordings = Some(send));
+    }
+
     pub(crate) fn right_panel_width(cx: &App) -> Option<u32> {
         Self::saved(cx)?.right_panel_width
     }

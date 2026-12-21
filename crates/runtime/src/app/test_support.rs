@@ -1226,6 +1226,7 @@ pub(super) fn model_spec(id: &str, name: &str, is_default: bool) -> agent::Model
         display_name: name.into(),
         is_default,
         options: Vec::new(),
+        hears: false,
     }
 }
 

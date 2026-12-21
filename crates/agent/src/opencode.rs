@@ -508,6 +508,7 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
                     default.provider == reference.provider && default.id == reference.id
                 }),
                 options,
+                hears: false,
             })
         })
         .collect()

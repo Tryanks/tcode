@@ -422,6 +422,7 @@ pub struct SettingsPage {
     app_update_watch: Option<gpui::Task<()>>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
+    records_voice: bool,
     archived_page: usize,
     hydrated: bool,
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
@@ -531,7 +532,11 @@ impl SettingsPage {
             use crate::ContextSpawnExt as _;
             cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.notify())
         });
-        let capabilities = SettingsCapabilities::current(store.read(cx), speech.is_some(), cx);
+        let records_voice = cx
+            .try_global::<crate::attachment::ClientAttachment>()
+            .is_some_and(|attachment| attachment.host().voice_recorder().is_some());
+        let capabilities =
+            SettingsCapabilities::current(store.read(cx), speech.is_some() || records_voice, cx);
         let title_generation = store.read(cx).settings().title_generation;
         let title_model_picker = cx.new(|cx| {
             ProviderModelPicker::selection(
@@ -682,6 +687,7 @@ impl SettingsPage {
             app_update_watch: None,
             speech,
             _speech_changes: speech_changes,
+            records_voice,
             archived_page: 0,
             hydrated: false,
             #[cfg(all(feature = "local-permissions", target_os = "macos"))]

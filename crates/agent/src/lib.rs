@@ -1072,7 +1072,7 @@ pub fn claude_mcp_config_json<'a>(
 }
 
 crate::wire::wire_types! {
-    pub struct ModelSpec { id: String, display_name: String, is_default: bool, options: Vec<OptionDescriptor> }
+    pub struct ModelSpec { id: String, display_name: String, is_default: bool, options: Vec<OptionDescriptor>, ! hears: bool }
     pub enum OptionDescriptor @tag_kind {
         Select { id: String, label: String, options: Vec<SelectOption>, default_value: Option<String>, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<String>, = permissive: Option<String>, ? minimum: u64 },
         Boolean { id: String, label: String, default_value: bool, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<bool>, = permissive: Option<bool> },

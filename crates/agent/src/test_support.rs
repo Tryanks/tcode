@@ -259,6 +259,7 @@ pub mod ev {
             display_name: id.into(),
             is_default,
             options: Vec::new(),
+            hears: false,
         }
     }
 

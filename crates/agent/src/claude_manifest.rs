@@ -335,6 +335,7 @@ fn catalog_model(
                 .ok_or_else(|| format!("model {slug:?} has no name"))?,
             id: slug,
             options,
+            hears: false,
         },
         aliases: model
             .aliases

@@ -721,6 +721,14 @@ settings:
     description_linux: "在系统托盘显示图标，列出等你处理、未读和工作中的线程。关闭窗口后 Tcode 继续在托盘中运行，可从图标菜单退出。桌面环境没有托盘时，关闭窗口仍会退出。"
   voice:
     title: "语音输入"
+    hearing_section: "能听懂声音的模型"
+    hearing:
+      title: "模型能听懂声音时，麦克风"
+      description: "所选模型支持音频时生效，例如 GPT-6.3 Astra。其他模型始终使用文字。"
+      text: "识别为文字"
+      text_description: "把你说的话识别进草稿，检查后再发送。"
+      recording: "直接发送录音"
+      recording_description: "停止后，音频直接作为消息发出。模型听到的是你的原话，录音会发送给模型的提供方。"
     engine_section: "识别方式"
     engine:
       title: "语音识别使用"
@@ -1399,6 +1407,14 @@ composer:
   voice_model_offer: "语音输入使用 SenseVoice Small 模型在这台设备上识别，需下载 %{size}。录音不会离开这台设备。"
   voice_model_offer_remote: "语音输入使用 SenseVoice Small 模型在 %{machine} 上识别，需在那台机器上下载 %{size}。录音会发送到那里识别，不会保存。"
   voice_model_download: "下载"
+  voice_record_start: "录制语音消息"
+  voice_record_stop: "停止并发送录音"
+  voice_record_discard: "丢弃录音"
+  voice_record_ended: "录音自动结束：达到最长时长，或麦克风被中断。已录的内容附在草稿中，尚未发送。"
+  voice_record_unheard: "当前模型听不到音频。录音已附在草稿中，尚未发送。"
+  voice_use_title: "%{model} 能听懂你说话"
+  voice_use_body: "选择模型能听懂声音时麦克风的用法。之后可以在「设置 → 语音输入」中更改。"
+  voice_use_confirm: "继续"
   queued_from:
     after_turn: "本轮结束后送达"
     joining: "这一轮开始后追加"

@@ -121,6 +121,7 @@ impl ScriptedSpace {
                     display_name: "Team model".into(),
                     is_default: true,
                     options: Vec::new(),
+                    hears: false,
                 }],
             }],
             policy: tcode_protocol::SpacePolicy::unrestricted(),
@@ -486,6 +487,7 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
                 display_name: "CLI model".into(),
                 is_default: true,
                 options: Vec::new(),
+                hears: false,
             }],
         )]
         .into(),

@@ -193,7 +193,13 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
         .max_w(px(420.))
         .overflow_hidden()
         .tooltip(menu_path.clone())
-        .icon(IconName::File)
+        .icon(
+            if tcode_core::attachments::mime_from_path(path).starts_with("audio/") {
+                IconName::Mic
+            } else {
+                IconName::File
+            },
+        )
         .child(
             div()
                 .flex_none()

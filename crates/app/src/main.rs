@@ -803,6 +803,9 @@ fn main() {
             .with_model_speech(tcode_speech::model_speech(
                 &data_dir,
                 tcode_speech::DeviceMicrophone,
+            ))
+            .with_voice_recorder(tcode_client::speech::MicrophoneRecorder::new(
+                tcode_speech::DeviceMicrophone,
             )),
     );
 

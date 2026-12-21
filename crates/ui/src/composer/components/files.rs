@@ -239,7 +239,9 @@ impl Composer {
         let link = store.attachment_link();
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         match transfer_verdict(link, size, limit) {
-            TransferVerdict::Send => self.start_new_upload(name, source, size, cx),
+            TransferVerdict::Send => {
+                self.start_new_upload(name, source, size, window, cx);
+            }
             TransferVerdict::Reject => window.notify_error(
                 tr!(
                     "attach.relay_rejected",
@@ -257,9 +259,9 @@ impl Composer {
                     size,
                     window,
                     cx,
-                    move |composer, _, cx| {
+                    move |composer, window, cx| {
                         if composer.image_load_generation == generation {
-                            composer.start_new_upload(name, source, size, cx);
+                            composer.start_new_upload(name, source, size, window, cx);
                         }
                     },
                     |_, _| {},
@@ -297,8 +299,9 @@ impl Composer {
         name: String,
         source: FileSource,
         size: u64,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
         let id = self.push_file(
             name,
             false,
@@ -307,11 +310,31 @@ impl Composer {
             Some((source, size)),
             FileState::Uploading { sent: 0 },
         );
-        self.run_upload(id, cx);
+        self.run_upload(id, window, cx);
         cx.notify();
+        id
     }
 
-    fn run_upload(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn attach_recording(
+        &mut self,
+        wav: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.sync_images_session(cx);
+        let name = format!(
+            "voice-{}.wav",
+            crate::time::now_local(cx).format("%Y%m%d-%H%M%S")
+        );
+        let size = wav.len() as u64;
+        self.start_new_upload(name, FileSource::Bytes(Arc::new(wav)), size, window, cx)
+    }
+
+    pub(super) fn has_file(&self, id: u64) -> bool {
+        self.pending_files.iter().any(|file| file.id == id)
+    }
+
+    fn run_upload(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) else {
             return;
         };
@@ -321,7 +344,7 @@ impl Composer {
         let session_id = self.session_id.clone().unwrap_or_default();
         let name = file.name.clone();
         let store = self.workspace_store.clone();
-        file.transfer = Some(cx.spawn(async move |this, cx| {
+        file.transfer = Some(cx.spawn_in(window, async move |this, cx| {
             let result = upload(
                 this.clone(),
                 store,
@@ -331,8 +354,10 @@ impl Composer {
                 cx,
             )
             .await;
-            let _ = this.update(cx, |composer, cx| {
+            let _ = this.update_in(cx, |composer, window, cx| {
+                let uploaded = result.is_ok();
                 composer.finish_upload(id, result, cx);
+                composer.recording_settled(id, uploaded, window, cx);
             });
         }));
     }
@@ -363,7 +388,7 @@ impl Composer {
         }
     }
 
-    fn retry_upload(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn retry_upload(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.pending_files.get_mut(index) else {
             return;
         };
@@ -373,7 +398,7 @@ impl Composer {
         if let Some(path) = reserved {
             self.discard_host_copy(path, cx);
         }
-        self.run_upload(id, cx);
+        self.run_upload(id, window, cx);
         cx.notify();
     }
 
@@ -645,9 +670,9 @@ impl Composer {
                     .dbg(format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
                     .aria_label(tr!("attach.retry"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.retry_upload(index, cx);
+                        this.retry_upload(index, window, cx);
                     })),
             );
         }

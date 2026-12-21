@@ -186,11 +186,15 @@ impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Composer {
     fn can_send(&self, cx: &App) -> bool {
-        self.interactive(cx) && (self.draft_has_text || self.dictating(cx))
+        self.interactive(cx)
+            && (self.draft_has_text
+                || !self.pending_images.is_empty()
+                || !self.pending_files.is_empty()
+                || self.dictating(cx))
     }
 
     fn send_awaits_dictation(&self) -> bool {
-        self.voice.pending_submit.is_some()
+        self.voice.pending_submit.is_some() || self.recording_on_its_way()
     }
 
     fn interactive(&self, cx: &App) -> bool {

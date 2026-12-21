@@ -166,6 +166,7 @@ fn map_model(
         display_name: model.str_at("name").unwrap_or(id).to_owned(),
         is_default: current == Some(wire_id.as_str()),
         options,
+        hears: false,
     })
 }
 

@@ -263,6 +263,7 @@ fn model(id: &str) -> agent::ModelSpec {
         display_name: id.into(),
         is_default: true,
         options: Vec::new(),
+        hears: false,
     }
 }
 
