@@ -76,7 +76,7 @@ jobs:
 
             `xattr -dr com.apple.quarantine /Applications/Tcode.app`
 
-          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows.
+          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows. On x64, the speech engine that voice input downloads needs the [Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
           - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
           - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
           - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
@@ -130,7 +130,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows
             arch: x64
-            vulkan: true
           - label: Windows arm64
             os: windows-2022
             target: aarch64-pc-windows-msvc
@@ -141,13 +140,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux
             arch: x64
-            vulkan: true
           - label: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux
             arch: arm64
-            vulkan: true
           - label: iOS arm64
             # The host targets iOS 27 (UIWindowScene.displayLink); macos-26 images
             # ship only Xcode 26.x, so the IPA needs GitHub's Xcode 27 image.
@@ -184,32 +181,17 @@ jobs:
             build-essential clang cmake pkg-config libssl-dev libzstd-dev \
             libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libgbm-dev libvulkan-dev \
-            glslc spirv-headers libwebkit2gtk-4.1-dev libgtk-3-dev
-
-      - &install-vulkan-sdk
-        # LunarG prunes old SDK downloads: a version bump needs its URL to exist.
-        name: Install the Vulkan SDK
-        if: matrix.platform == 'windows' && matrix.vulkan
-        shell: pwsh
-        env:
-          VULKAN_VERSION: 1.4.350.0
-        run: |
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\vulkan_sdk.exe" "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkan_sdk.exe"
-          & "$env:RUNNER_TEMP\vulkan_sdk.exe" --accept-licenses --default-answer --confirm-command install
-          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\$env:VULKAN_VERSION"
-          Add-Content $env:GITHUB_PATH "C:\VulkanSDK\$env:VULKAN_VERSION\bin"
+            libwebkit2gtk-4.1-dev libgtk-3-dev
 
       - name: Build release binary
         if: matrix.platform != 'ios'
         shell: bash
         run: |
           start=$SECONDS
-          features=()
-          if [[ "${{ matrix.vulkan }}" == true ]]; then features=(--features vulkan); fi
           if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
             export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
           fi
-          cargo build --release --locked --target "${{ matrix.target }}" "${features[@]}"
+          cargo build --release --locked --target "${{ matrix.target }}"
           elapsed=$((SECONDS - start))
           echo "### ${{ matrix.label }} build: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
@@ -227,26 +209,6 @@ jobs:
             echo "::error::tcode links a GTK/WebKitGTK library directly; add it to crates/platform/gtk-dlopen"
             exit 1
           fi
-          if grep libvulkan <<<"$needed"; then
-            echo "::error::tcode links the Vulkan loader directly; forward the function in crates/speech/src/vulkan.rs"
-            exit 1
-          fi
-
-      # Speech recognition loads the Vulkan loader when it starts
-      # (crates/speech/src/vulkan.rs), so Tcode starts on a machine without one.
-      - &check-windows-vulkan
-        name: Check the Windows binary does not import the Vulkan loader
-        if: matrix.platform == 'windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          for binary in target/${{ matrix.target }}/release/tcode*.exe; do
-            imports=$(llvm-readobj --coff-imports "$binary")
-            if grep -i 'vulkan-1' <<<"$imports"; then
-              echo "::error::$binary imports the Vulkan loader; forward the function in crates/speech/src/vulkan.rs"
-              exit 1
-            fi
-          done
 
       - name: Build unsigned iOS app
         if: matrix.platform == 'ios'
@@ -559,7 +521,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows
             arch: x64
-            vulkan: true
           - label: Windows arm64
             os: windows-2022
             target: aarch64-pc-windows-msvc
@@ -570,13 +531,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux
             arch: x64
-            vulkan: true
           - label: Linux arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             platform: linux
             arch: arm64
-            vulkan: true
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -599,10 +558,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang cmake pkg-config libssl-dev libzstd-dev \
-            libvulkan-dev glslc spirv-headers
-
-      - *install-vulkan-sdk
+            build-essential clang cmake pkg-config libssl-dev libzstd-dev
 
       - name: Download browser bundle
         uses: actions/download-artifact@v8
@@ -613,26 +569,10 @@ jobs:
       - name: Build headless server with embedded web client
         shell: bash
         run: |
-          features=web
-          if [[ "${{ matrix.vulkan }}" == true ]]; then features=web,vulkan; fi
           if [[ "${{ matrix.target }}" == aarch64-pc-windows-msvc ]]; then
             export TRANSCRIBE_CMAKE_ARGS="$WINDOWS_ARM_ENGINE_CMAKE_ARGS"
           fi
-          cargo build -p tcode-headless --release --locked --features "$features" --target "${{ matrix.target }}"
-
-      - name: Check the Linux server does not link the Vulkan loader
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          needed=$(readelf -d "target/${{ matrix.target }}/release/tcode-headless" | grep NEEDED)
-          echo "$needed"
-          if grep libvulkan <<<"$needed"; then
-            echo "::error::tcode-headless links the Vulkan loader directly; forward the function in crates/speech/src/vulkan.rs"
-            exit 1
-          fi
-
-      - *check-windows-vulkan
+          cargo build -p tcode-headless --release --locked --features web --target "${{ matrix.target }}"
 
       - name: Package Unix server
         if: matrix.platform != 'windows'

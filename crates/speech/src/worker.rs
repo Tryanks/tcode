@@ -9,7 +9,7 @@ use smol::stream::StreamExt as _;
 use tcode_client::speech::{SpeechError, Transcriber, Transcription, from_pcm, to_pcm};
 use tcode_protocol::DictationUpdate;
 
-use crate::engine::{self, Backend, Heard};
+use crate::engine::{self, Heard};
 use crate::model::{ModelFiles, ModelStore};
 
 pub const COMMAND: &str = "speech-worker";
@@ -120,16 +120,9 @@ async fn attend(
 }
 
 pub fn run() {
-    transcribe_cpp::init_logging();
     let mut args = std::env::args_os().skip(2);
     let dir = args.next().unwrap_or_default().into();
-    let backend = if args.next().is_some_and(|backend| backend == ON_CPU) {
-        #[cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
-        crate::vulkan::keep_unloaded();
-        Backend::Cpu
-    } else {
-        Backend::Auto
-    };
+    let gpu = !args.next().is_some_and(|backend| backend == ON_CPU);
     let (sender, audio) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
@@ -148,7 +141,7 @@ pub fn run() {
         let _ = stdout.write_all(b"\n");
         let _ = stdout.flush();
     };
-    if let Err(error) = engine::transcribe(&ModelFiles { dir }, backend, &audio, tell) {
-        tell(DictationUpdate::Failed(error.to_string()));
+    if let Err(error) = engine::transcribe(&ModelFiles { dir }, gpu, &audio, tell) {
+        tell(DictationUpdate::Failed(error));
     }
 }

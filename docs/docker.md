@@ -103,9 +103,9 @@ Use `docker compose exec --user tcode tcode bash` for a maintenance shell.
 
 Voice input in the browser sends the page's recording to the container, which
 recognizes it on the CPU: the image has no Vulkan loader, so no GPU is used.
-The model is downloaded from **Settings → Voice input** on first use. Browsers
-let only HTTPS pages record, so the browser needs to reach the container over
-HTTPS through your own reverse proxy or tunnel.
+The model and the speech engine are downloaded from **Settings → Voice input**
+on first use. Browsers let only HTTPS pages record, so the browser needs to
+reach the container over HTTPS through your own reverse proxy or tunnel.
 
 ## Choose agents
 

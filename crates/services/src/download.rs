@@ -113,6 +113,54 @@ pub fn fetch(
     Ok(())
 }
 
+pub fn unpack(archive: &Path, dir: &str, to: &Path) -> Result<(), String> {
+    let failed = |error: &dyn std::fmt::Display| {
+        format!(
+            "could not unpack {} into {}: {error}",
+            archive.display(),
+            to.display()
+        )
+    };
+    let file = std::fs::File::open(archive).map_err(|error| failed(&error))?;
+    std::fs::create_dir_all(to).map_err(|error| failed(&error))?;
+    let name = |path: &Path| {
+        path.parent()
+            .filter(|parent| *parent == Path::new(dir))
+            .and(path.file_name())
+            .map(|name| to.join(name))
+    };
+    let write = |entry: &mut dyn std::io::Read, path: &Path| {
+        let mut file = std::fs::File::create(path).map_err(|error| failed(&error))?;
+        std::io::copy(entry, &mut file).map_err(|error| failed(&error))?;
+        Ok::<_, String>(())
+    };
+    if archive
+        .extension()
+        .is_some_and(|extension| extension == "zip")
+    {
+        let mut zip = zip::ZipArchive::new(file).map_err(|error| failed(&error))?;
+        for index in 0..zip.len() {
+            let mut entry = zip.by_index(index).map_err(|error| failed(&error))?;
+            let path = entry.enclosed_name().filter(|_| entry.is_file());
+            if let Some(to) = path.as_deref().and_then(name) {
+                write(&mut entry, &to)?;
+            }
+        }
+    } else {
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        for entry in tar.entries().map_err(|error| failed(&error))? {
+            let mut entry = entry.map_err(|error| failed(&error))?;
+            let path = entry.path().map_err(|error| failed(&error))?.into_owned();
+            if entry.header().entry_type().is_file()
+                && let Some(to) = name(&path)
+            {
+                write(&mut entry, &to)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +203,51 @@ mod tests {
         let (altered, _) = host("HTTP/1.1 206 OK\r\ncontent-length: 9\r\n\r\npubLished");
         assert!(fetch_published(&[altered], &to).is_err());
         assert!(!to.exists());
+    }
+
+    #[test]
+    fn only_the_files_directly_in_the_named_directory_are_unpacked() {
+        let scratch = std::env::temp_dir().join(format!("tcode-unpack-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let entries = [
+            ("package/library", &b"library"[..]),
+            ("package/licenses/LICENSE", &b"license"[..]),
+            ("package-1.0.dist-info/RECORD", &b"record"[..]),
+            ("library", &b"elsewhere"[..]),
+        ];
+        let zipped = scratch.join("package.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zipped).unwrap());
+        for (path, body) in entries {
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+        let tarball = scratch.join("package.tar.gz");
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            std::fs::File::create(&tarball).unwrap(),
+            flate2::Compression::fast(),
+        ));
+        for (path, body) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, path, body).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+
+        for archive in [zipped, tarball] {
+            let to = scratch.join("unpacked");
+            unpack(&archive, "package", &to).unwrap();
+            let unpacked: Vec<_> = std::fs::read_dir(&to)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(unpacked, ["library"], "{}", archive.display());
+            assert_eq!(std::fs::read(to.join("library")).unwrap(), b"library");
+            std::fs::remove_dir_all(&to).unwrap();
+        }
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 }
