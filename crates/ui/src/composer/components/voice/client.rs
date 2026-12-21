@@ -3,17 +3,32 @@ use gpui::{EventEmitter, Task};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tcode_client::HostLink;
 use tcode_client::speech::{
-    Dictation, SpeechEvent, SpeechModel, SpeechRecognizer, SpeechSession, Unavailable,
+    Dictation, SpeechError, SpeechEvent, SpeechModel, SpeechRecognizer, SpeechSession, Unavailable,
+    VoiceRecorder,
 };
 pub(super) use tcode_client::speech::{DictationEvent, SpeechStatus};
 use tcode_protocol::SpeechModelState;
 
 use crate::ContextSpawnExt as _;
 use crate::device::DevicePreferences;
+use crate::motion::Instant;
 
 struct Session {
     platform: Rc<RefCell<Box<dyn SpeechSession>>>,
     _events: Task<()>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Take {
+    pub(super) max_bytes: u64,
+    started: Option<Instant>,
+}
+
+impl Take {
+    pub(super) fn seconds(&self) -> u64 {
+        self.started
+            .map_or(0, |started| started.elapsed().as_secs())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +63,8 @@ pub(super) struct SpeechState {
     setup: Option<Setup>,
     recognizer: Option<Rc<dyn SpeechRecognizer>>,
     model: Option<Arc<dyn SpeechModel>>,
+    recorder: Option<Rc<dyn VoiceRecorder>>,
+    take: Option<Take>,
     _model_changes: Option<Task<()>>,
     dictation: Dictation,
     session: Option<Session>,
@@ -62,6 +79,8 @@ impl SpeechState {
             setup: None,
             recognizer: None,
             model: None,
+            recorder: None,
+            take: None,
             _model_changes: None,
             dictation: Dictation::default(),
             session: None,
@@ -84,7 +103,21 @@ impl SpeechState {
             .as_ref()
             .map(|model| cx.spawn_recv(model.changes(), |_, (), cx| cx.notify()));
         self.model = model;
+        self.recorder = cx
+            .global::<crate::remote::ClientAttachment>()
+            .host()
+            .voice_recorder();
         cx.notify();
+    }
+
+    pub(super) fn records(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(|recorder| recorder.availability().is_ok())
+    }
+
+    pub(super) fn take(&self) -> Option<Take> {
+        self.take
     }
 
     pub(super) fn readiness(&self) -> Option<Readiness> {
@@ -140,21 +173,42 @@ impl SpeechState {
         self.dictation.level()
     }
 
-    pub(super) fn toggle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_or_give_up(&mut self, cx: &mut Context<Self>) {
         match self.status() {
             SpeechStatus::Stopping => self.cancel(cx),
-            status if status.is_active() => self.stop(cx),
-            _ => self.start(cx),
+            _ => self.stop(cx),
         }
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dictate(&mut self, cx: &mut Context<Self>) {
         let (Some(recognizer), Some(setup)) = (self.recognizer.clone(), self.setup) else {
             return;
         };
+        self.take = None;
+        self.start(|events| recognizer.start(setup.locale, events), cx);
+    }
+
+    pub(super) fn record(&mut self, max_bytes: u64, cx: &mut Context<Self>) {
+        let Some(recorder) = self.recorder.clone() else {
+            return;
+        };
+        self.take = Some(Take {
+            max_bytes,
+            started: None,
+        });
+        self.start(|events| recorder.start(max_bytes, events), cx);
+    }
+
+    fn start(
+        &mut self,
+        open: impl FnOnce(
+            async_channel::Sender<SpeechEvent>,
+        ) -> Result<Box<dyn SpeechSession>, SpeechError>,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.dictation.start();
         let (sender, receiver) = async_channel::unbounded();
-        let platform = match recognizer.start(setup.locale, sender) {
+        let platform = match open(sender) {
             Ok(platform) => Rc::new(RefCell::new(platform)),
             Err(error) => {
                 self.on_events(id, [SpeechEvent::Error(error)], cx);
@@ -222,6 +276,11 @@ impl SpeechState {
     ) {
         for event in self.dictation.apply(id, events) {
             cx.emit(event);
+        }
+        if let Some(take) = &mut self.take
+            && self.dictation.status() == SpeechStatus::Recording
+        {
+            take.started.get_or_insert_with(Instant::now);
         }
         if !self.dictation.status().is_active() {
             self.session = None;

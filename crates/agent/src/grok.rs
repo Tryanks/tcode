@@ -77,6 +77,7 @@ fn catalog(init: &acp::InitializeResponse) -> Vec<ModelSpec> {
                 display_name: model.str_at("name").unwrap_or(id).to_string(),
                 is_default: Some(id) == current,
                 options: Vec::new(),
+                hears: false,
             })
         })
         .collect()

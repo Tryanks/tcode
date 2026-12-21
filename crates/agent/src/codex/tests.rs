@@ -108,7 +108,7 @@ fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
             .spawn()
     })
     .unwrap();
-    let stdin = BufWriter::new(child.stdin.take().unwrap());
+    let stdin = crate::process::ChildInput::new(BufWriter::new(child.stdin.take().unwrap()));
     let stdout = child.stdout.take().unwrap();
     let (line_tx, line_rx) = smol::channel::unbounded();
     std::thread::spawn(move || {
@@ -1084,6 +1084,14 @@ fn maps_model_list_entries_skips_hidden_and_marks_tier_speeds() {
         (id, def, &*opts[0].value, &*opts[1].label, opts.len()),
         ("contextWindow", Some("272k"), "272k", "872k", 2)
     );
+
+    for (modalities, hears) in [
+        (json!(["text", "image", "audio"]), true),
+        (json!(["text", "image"]), false),
+    ] {
+        let listed = json!({"model": "gpt-x", "inputModalities": modalities});
+        assert_eq!(map_model(&listed, None).unwrap().hears, hears);
+    }
 
     let tiers = map_model(&j(r#"{"model":"gpt-x","displayName":"gpt-x","supportedReasoningEfforts":[],"serviceTiers":[{"id":"priority","name":"Fast","description":""},{"id":"flex","name":"Flex","description":""},{"id":"ultrafast","name":"Ultrafast","description":""}],"defaultServiceTier":null}"#), None).unwrap();
     assert_eq!(tiers.options.len(), 2);

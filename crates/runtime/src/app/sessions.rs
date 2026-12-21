@@ -1103,7 +1103,8 @@ impl AppState {
             self.providers.invalidate_profile_reads(&id);
         }
         let hosts_changed = self.settings.source_control.hosts != settings.source_control.hosts;
-        let control_changed = self.settings.control != settings.control;
+        let control_changed = self.settings.control != settings.control
+            || self.settings.agent_titles != settings.agent_titles;
         self.settings = settings;
         self.executions.settings_changed(&self.settings);
         self.relist_changed_models(cx);
@@ -1268,6 +1269,7 @@ impl AppState {
         }
         meta.settled_override = Some(SettledOverride::Settled);
         meta.unsettled_at = None;
+        meta.cut_off = None;
         self.end_pull_request_watches(&mut meta);
         meta.pinned_at = None;
         meta.pin_order = None;
@@ -1500,6 +1502,7 @@ impl AppState {
             .map(|meta| {
                 let mut meta = meta.clone();
                 meta.archived_at = Some(archived_at);
+                meta.cut_off = None;
                 if meta.is_dispatched() && !meta.is_settled() && meta.cancelled_at.is_none() {
                     meta.cancelled_at = Some(archived_at);
                 }
@@ -1521,9 +1524,11 @@ impl AppState {
         }
         if let Some(session) = self.resident_mut(session_id) {
             session.meta.title = title.to_string();
+            session.meta.title_origin = Some(TitleOrigin::Given);
         }
         if let Some(mut meta) = self.sessions.iter().find(|m| m.id == session_id).cloned() {
             meta.title = title.to_string();
+            meta.title_origin = Some(TitleOrigin::Given);
             self.persist_meta(&meta, cx);
         }
     }
@@ -1591,6 +1596,7 @@ impl AppState {
                 .remove(&ConversationDestination::Thread(id.clone()));
             self.close_orchestrator_children(id, cx);
             self.settings.last_visited.remove(id);
+            self.stored_queues.remove(id);
         }
         if metas
             .iter()
@@ -2461,7 +2467,7 @@ impl AppState {
                     session.timeline = timeline;
                 }
                 state.repair_orphaned_turn(&session_id, cx);
-                state.interrupt_unowned_background_work(&session_id, cx);
+                state.interrupt_unowned_process_work(&session_id, cx);
             },
         );
     }
@@ -2507,23 +2513,21 @@ impl AppState {
         );
     }
 
-    pub(super) fn interrupt_unowned_background_work(&mut self, id: &str, cx: &mut HostCx) {
-        let has_process = |session: &ActiveSession| !matches!(session.runtime, Runtime::Idle);
-        let Some(session) = self.resident(id).filter(|session| !has_process(session)) else {
-            return;
-        };
-        if session.meta.native_subagent.is_some()
-            && (self.native_subagent_turns.get(id) == Some(&true)
-                || session
-                    .meta
-                    .parent_session_id
-                    .as_deref()
-                    .and_then(|parent| self.resident(parent))
-                    .is_some_and(has_process))
-        {
+    fn interrupt_unowned_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        if self.native_subagent_turns.get(id) == Some(&true) || self.owner_process_runs(id) {
             return;
         }
-        for item in session.timeline.interrupted_background_items() {
+        self.interrupt_process_work(id, cx);
+    }
+
+    pub(super) fn interrupt_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        let Some(items) = self
+            .resident(id)
+            .map(|session| session.timeline.interrupted_process_work())
+        else {
+            return;
+        };
+        for item in items {
             self.record_event(id, &AgentEvent::ItemCompleted(item), cx);
         }
     }
@@ -2582,6 +2586,7 @@ impl AppState {
         let session_id = meta.id.clone();
         let provider_commands = self.cached_provider_commands_for(&meta);
         let mut active = ActiveSession::new(meta, false, provider_commands);
+        self.adopt_stored_queue(&mut active, cx);
         self.restore_terminal_workspace(&mut active);
         self.residents.live.insert(session_id.clone(), active);
         self.schedule_timeline_load(

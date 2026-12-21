@@ -200,6 +200,7 @@ impl AppState {
     fn make_fork(&mut self, source: &SessionMeta, plan: ForkPlan, cx: &mut HostCx) -> String {
         let mut fork = SessionMeta::new(source.provider, source.cwd.clone(), source.model.clone());
         fork.title = format!("{} (fork)", source.title);
+        fork.title_origin = source.title_origin;
         fork.option_selections = source.option_selections.clone();
         fork.project_id = source.project_id.clone();
         fork.acp_agent_id = source.acp_agent_id.clone();

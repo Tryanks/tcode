@@ -79,7 +79,7 @@ impl TimelineView {
 
     pub(super) fn compose_pull_request_update(
         &self,
-        (turn, key, steering): (usize, String, bool),
+        (turn, entry, key, delivery): (usize, &TimelineEntry, String, Option<SharedString>),
         (number, notice): (u64, &WatchNotice),
         message: &str,
         cx: &mut Context<Self>,
@@ -98,23 +98,95 @@ impl TimelineView {
             _ => None,
         };
         let title = std::iter::once(tr_s!("pull_requests.update_title", number = number))
-            .chain(pull_request_title)
-            .chain(steering.then(|| tr_s!("chat.steering")))
+            .chain(pull_request_title.map(|title| crate::chat::model::one_line(&title)))
             .collect::<Vec<_>>()
             .join(" · ");
-        let expanded = self.expanded.contains(&key);
-        let toggle_key = key.clone();
+        let line = update_line(message)
+            .into_iter()
+            .chain(delivery.map(String::from))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let received_key = crate::chat::model::received_key(&key);
+        let toggle_key = received_key.clone();
         components::pull_request::update_card(
-            &key,
-            title.into(),
+            components::pull_request::Update {
+                title: title.into(),
+                line: Some(SharedString::from(line)).filter(|line| !line.is_empty()),
+                at: entry
+                    .ts
+                    .map(|at| crate::chat::model::format_local_time(at).into()),
+                received: crate::material::event_card::Received {
+                    expanded: self.expanded.contains(&received_key),
+                    key: received_key,
+                    label: tr!("chat.received_text").into_owned().into(),
+                    text: message.to_owned().into(),
+                    on_toggle: std::rc::Rc::new(cx.listener(move |this, _, _, cx| {
+                        this.toggle_expanded(turn, &toggle_key, cx);
+                    })),
+                },
+                key,
+            },
             notice,
-            message,
-            expanded,
-            cx.listener(move |this, _, _, cx| {
-                this.toggle_expanded(turn, &toggle_key, cx);
-            }),
             &self.motion,
-            cx,
         )
     }
+}
+
+fn check_name(line: &str) -> String {
+    let line = line.trim();
+    let line = match line.rsplit_once(' ') {
+        Some((name, url)) if url.starts_with("http://") || url.starts_with("https://") => name,
+        _ => line,
+    };
+    if let Some(name) = line.strip_suffix(" (cancelled)") {
+        tr_s!("pull_requests.check_cancelled", name = name)
+    } else if let Some(name) = line.strip_suffix(" (action-required)") {
+        tr_s!("pull_requests.check_action_required", name = name)
+    } else {
+        line.to_owned()
+    }
+}
+
+pub(in crate::chat) fn update_line(message: &str) -> Option<String> {
+    let mut failing = Vec::new();
+    let mut summary = None;
+    let mut in_failed = false;
+    for line in message.lines() {
+        if let Some(change) = line.strip_prefix("- ") {
+            in_failed = change.starts_with("Checks failed");
+            if summary.is_some() || in_failed {
+                continue;
+            }
+            summary = if let Some(rest) = change.strip_prefix("All ") {
+                let (count, rest) = rest.split_once(' ')?;
+                let count: usize = count.parse().ok()?;
+                Some(if rest.starts_with("required ") {
+                    tr_s!("pull_requests.update_required_checks_passed", count = count)
+                } else {
+                    tr_s!("pull_requests.update_checks_passed", count = count)
+                })
+            } else if change.starts_with("The branch now conflicts") {
+                Some(tr_s!("pull_requests.kind_merge_conflict"))
+            } else {
+                change
+                    .split_once(" new comment")
+                    .and_then(|(count, _)| count.parse::<usize>().ok())
+                    .map(|count| tr_s!("pull_requests.update_new_comments", count = count))
+            };
+        } else if in_failed && let Some(check) = line.strip_prefix("  - ") {
+            failing.push(check_name(check));
+        }
+    }
+    if failing.is_empty() {
+        return summary;
+    }
+    let shown = crate::i18n::join_list(failing.iter().take(2));
+    Some(match failing.len() {
+        0..=2 => shown,
+        count => tr_s!(
+            "pull_requests.update_checks_more",
+            checks = shown,
+            count = count
+        ),
+    })
 }

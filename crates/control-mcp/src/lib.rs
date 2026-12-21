@@ -29,7 +29,7 @@ macro_rules! with_control_tools {
             (local, update_threads, UpdateThreads, "update_threads", UpdateThreadsParams, changes, "Batch thread lifecycle/metadata changes: settle, unsettle, archive, unarchive, pin, unpin, rename, mark_read, mark_unread, follow_up, park, keep. One result per change (applied, would_apply, skipped, failed); dry_run previews, expect guards against concurrent changes. Settle refuses busy/queued threads; stops provider, PR watches and idle terminal shells (output stays readable), unpins, and closes non-blocking input. Unsettle makes Active with a manual override."),
             (local, settle_self, SettleSelf, "settle_self", SettleSelfParams, none, "Arrange for this thread only to settle itself at end_of_turn or when a PR merges/closes (same side effects as update_threads settle). Only when the user asked for it: quote their words verbatim in consent_quote. Revocable from the title menu or any new user message; never fires mid-turn or with queued messages."),
             (local, start_thread, StartThread, "start_thread", StartThreadParams, none, "Start a new thread with a first message (origin agent; never blocks you, never touches the user's draft or activity). Accepts any provider from list_providers (for acp, pass acp_agent, omit model, and use options for acp:model / acp:cfg:<id>). Under a collaboration, subagent: true starts only listed collaborators with their exact provider, profile, model and allowed reasoningEffort; collaboration: \"<id>\" starts a thread that leads that collaboration with its lead's provider, profile and model, which the caller omits. Default: ordinary thread in project checkout with project default permissions. With subagent: true: child thread in Subagents view using Settings → Control subagent approvals (optionally in a worktree); make its message self-contained (Tcode appends the report contract). Its report_result (or fallback final message), failures, approvals and questions arrive as messages; settle with update_threads or cancel with control_thread. request_id deduplicates retries across restarts."),
-            (on_machine, send_message, SendMessage, "send_message", SendMessageParams, ids, "Send a message (origin agent) to threads: queue, steer (queued if idle), or schedule. Wakes settled threads without counting as user activity. Queuing/steering your own subagent opens a new owed report (superseding undelivered ones); scheduled does not. One result per thread; request_id deduplicates while the host runs."),
+            (on_machine, send_message, SendMessage, "send_message", SendMessageParams, ids, "Send a message (origin agent) to threads: delivered now by default (into the running turn, otherwise starting one), or queued after the running turn, or scheduled. Wakes settled threads without counting as user activity. Sending to your own subagent now or queued opens a new owed report (superseding undelivered ones); scheduled does not. One result per thread, saying how it was delivered; request_id deduplicates while the host runs."),
             (on_machine, control_thread, ControlThread, "control_thread", ControlThreadParams, changes, "Batch-control threads: interrupt, retry, compact, set_model (same provider/profile, next turn), set_option (never permission/approval options), fork, fork_at, steer_queued, drop_queued (user-authored only if asked), or cancel (your own subagent only: stops undelivered; a message reopens it). One result per change; request_id deduplicates while the host runs."),
             (local, pull_request, PullRequest, "pull_request", PullRequestParams, single, "Link, unlink, watch, unwatch or refresh a thread's PR; comment, reply or resolve review threads only when the user asked. Watch wakes on check pass/fail, comments/reviews, conflicts, merge or close, ending on settle/archive."),
             (local, git, Git, "git", GitParams, single, "Git in a thread's checkout: checkout_branch (refused if busy/dirty) and commit. push, pull, commit_push, publish_branch and merge_worktree only when the user asked."),
@@ -44,6 +44,7 @@ macro_rules! with_control_tools {
             (local, delete_threads, DeleteThreads, "delete_threads", DeleteThreadsParams, ids, "Permanently delete threads and their descendants (log, attachments, metadata; no undo) only when the user explicitly asked. remove_worktree deletes unshared worktrees; dry_run previews. One result per thread."),
             (local, rewind, Rewind, "rewind", RewindParams, single, "Rewind a thread to an earlier turn via its provider, only when the user asked. files restores tracked files; conversation truncates provider history (log stays appended). Only provider-offered scopes; answers completed, partial or failed."),
             (local, patch_settings, PatchSettings, "patch_settings", PatchSettingsParams, none, "Apply one display-preference settings patch (language, theme, diff word wrap, live command panel, sidebar provider marks, inactive frame throttle, scroll on send, shorten commands). All security, provider, hosting and lifecycle settings are refused."),
+            (local, set_title, SetTitle, SET_TITLE, SetTitleParams, none, "Set this thread's title in Tcode's thread list: the subject and outcome of the whole thread in 3-8 words, in the language of the user's request. Call it first in a new conversation, even for a quick question, once you understand the request; later, only if the user changes the goal."),
             (local, set_model_guide, SetModelGuide, SET_MODEL_GUIDE, SetModelGuideParams, none, "Save the collaboration guide for the model this thread was opened to research, replacing its entry in Settings → Collaboration for decision models."),
             (local, list_machines, ListMachines, LIST_MACHINES, ListMachinesParams, none, "List machines in this machine's group (live check): id (for machine param), name, host_name, reachable, accepts_threads, accepts_projects, same_version, this_machine. Reads only."),
             (local, start_thread_on_machine, StartThreadOnMachine, START_THREAD_ON_MACHINE, StartThreadOnMachineParams, none, "Start a thread with a first message on another machine in the group (never blocks you; only when the user asked). Runs on that machine's code, harnesses, models and Settings → Control; no files or attachments transfer. Discover targets with list_machines, list_projects and list_providers passing machine; parameters match start_thread. With subagent: true, its report_result, approvals and questions route back here (control via respond_approval/respond_input/control_thread passing machine; disallowed under a collaboration). Returns thread id, machine, and link. request_id deduplicates retries."),
@@ -122,6 +123,7 @@ pub struct ThreadAccess {
     pub subagent: bool,
     pub model_guide: bool,
     pub machines: bool,
+    pub title: bool,
 }
 
 impl ThreadAccess {
@@ -131,10 +133,14 @@ impl ThreadAccess {
             subagent: false,
             model_guide: false,
             machines: false,
+            title: false,
         }
     }
 
     pub fn offers(&self, tool: &str) -> bool {
+        if tool == SET_TITLE {
+            return self.title;
+        }
         self.enabled
             && match tool {
                 REPORT_RESULT => self.subagent,
@@ -145,6 +151,7 @@ impl ThreadAccess {
     }
 }
 
+pub const SET_TITLE: &str = "set_title";
 const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";
@@ -165,10 +172,16 @@ pub type AccessResolver = Arc<dyn Fn(&str) -> Option<ThreadAccess> + Send + Sync
 
 pub type ListedTools = Vec<(String, String)>;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    pub tools: ListedTools,
+    pub instructions: String,
+}
+
 #[derive(Clone, Default)]
 pub struct AccessSource {
     resolver: Arc<Mutex<Option<AccessResolver>>>,
-    offered: Arc<Mutex<HashMap<String, ListedTools>>>,
+    offered: Arc<Mutex<HashMap<String, Offered>>>,
 }
 
 impl AccessSource {
@@ -183,7 +196,7 @@ impl AccessSource {
             .unwrap_or_else(ThreadAccess::none)
     }
 
-    pub fn offered(&self, thread_id: &str) -> Option<ListedTools> {
+    pub fn offered(&self, thread_id: &str) -> Option<Offered> {
         self.offered.lock().unwrap().get(thread_id).cloned()
     }
 
@@ -191,11 +204,11 @@ impl AccessSource {
         self.offered.lock().unwrap().remove(thread_id);
     }
 
-    fn record_offered(&self, thread_id: &str, tools: ListedTools) {
+    fn record_offered(&self, thread_id: &str, offered: Offered) {
         self.offered
             .lock()
             .unwrap()
-            .insert(thread_id.to_owned(), tools);
+            .insert(thread_id.to_owned(), offered);
     }
 }
 

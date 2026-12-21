@@ -266,7 +266,9 @@ impl HarnessDialog {
             HarnessId::Acp(id) => (None, Some(id.clone())),
         };
         let can_hide = matches!(self.harness, HarnessId::Native(_))
-            || store.read(cx).host_takes_model_switches();
+            || store
+                .read(cx)
+                .host_takes(tcode_protocol::BuildVersion::takes_model_switches);
         let fav_id = model.id.clone();
         let hide_owner = owner.to_owned();
         let hide_id = model.id.clone();

@@ -118,9 +118,9 @@ pub(in crate::chat) fn section_of(
         let rows = shown.iter().enumerate().map(|(index, node)| {
             let selector = format!("{key}-{index}");
             let mark_color = match node.mark {
-                Some('+') => theme.success,
-                Some('-') => theme.danger,
-                _ => theme.warning,
+                Some('+') => theme.success_foreground,
+                Some('-') => theme.danger_foreground,
+                _ => theme.warning_foreground,
             };
             h_flex()
                 .full_min()

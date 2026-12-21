@@ -422,8 +422,8 @@ impl Desktop<'_> {
             let message = result.and_then(|step| step.get("message")?.as_str());
             let skipped = result.is_none() && stopped_at.is_some_and(|stop| number > stop);
             let (label, color) = match (outcome, skipped) {
-                (Some("worked"), _) => (Some(tr!("tools.outcome.worked")), theme.success),
-                (Some("didnt"), _) => (Some(tr!("tools.outcome.didnt")), theme.danger),
+                (Some("worked"), _) => (Some(tr!("tools.outcome.worked")), theme.success_foreground),
+                (Some("didnt"), _) => (Some(tr!("tools.outcome.didnt")), theme.danger_foreground),
                 (Some(_), _) => (Some(tr!("tools.outcome.unknown")), theme.muted_foreground),
                 (None, true) => (Some(tr!("tools.outcome.not_run")), theme.muted_foreground),
                 (None, false) => (None, theme.muted_foreground),
@@ -484,9 +484,9 @@ impl Desktop<'_> {
                 .and_then(|report| report.get("expect")?.as_str())
                 .unwrap_or_default();
             let (label, color) = match status {
-                "verified" => (tr!("tools.expect.verified"), theme.success),
-                "preexisting" => (tr!("tools.expect.preexisting"), theme.success),
-                "failed" => (tr!("tools.expect.failed"), theme.danger),
+                "verified" => (tr!("tools.expect.verified"), theme.success_foreground),
+                "preexisting" => (tr!("tools.expect.preexisting"), theme.success_foreground),
+                "failed" => (tr!("tools.expect.failed"), theme.danger_foreground),
                 _ => (tr!("tools.expect.pending"), theme.muted_foreground),
             };
             kids!(

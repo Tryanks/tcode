@@ -290,18 +290,18 @@ impl TestAppContext {
     }
 
     pub(super) fn now_millis(&self) -> u64 {
-        self.clock.host_clock().unix_millis()
+        crate::clock::HostClock::manual(&self.clock).unix_millis()
     }
 
     pub(super) fn now_secs(&self) -> u64 {
-        self.clock.host_clock().unix_secs()
+        crate::clock::HostClock::manual(&self.clock).unix_secs()
     }
 
     pub(super) fn host_cx(&self) -> HostCx {
         HostCx::new(
             self.mailbox_tx.clone(),
             self.outgoing_tx.clone(),
-            self.clock.host_clock(),
+            crate::clock::HostClock::manual(&self.clock),
         )
     }
 
@@ -1058,14 +1058,18 @@ impl Played {
 #[derive(Clone)]
 pub(crate) struct McpClient(pub(crate) agent::McpRegistration, pub(crate) Option<String>);
 
+fn initialize(reg: &agent::McpRegistration) -> (serde_json::Value, Option<String>) {
+    rpc(
+        &reg.url,
+        &reg.bearer_token,
+        None,
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-harness","version":"1"}}}),
+    )
+}
+
 impl McpClient {
     pub(crate) fn connect(reg: &agent::McpRegistration) -> Self {
-        let (_, session) = rpc(
-            &reg.url,
-            &reg.bearer_token,
-            None,
-            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-harness","version":"1"}}}),
-        );
+        let (_, session) = initialize(reg);
         rpc(
             &reg.url,
             &reg.bearer_token,
@@ -1087,6 +1091,12 @@ impl McpClient {
 
     pub(crate) fn rpc(&self, body: serde_json::Value) -> serde_json::Value {
         rpc(&self.0.url, &self.0.bearer_token, self.1.as_deref(), body).0
+    }
+
+    pub(crate) fn instructions(&self) -> Option<String> {
+        initialize(&self.0).0["result"]["instructions"]
+            .as_str()
+            .map(str::to_owned)
     }
 
     pub(crate) fn listed(&self) -> Vec<String> {
@@ -1159,6 +1169,8 @@ pub(super) fn controlled_host(
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
         state.pump_control_requests(cx);
+        state.sweep_cut_off_threads(cx);
+        state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
         state.start_activity(cx);
     });
@@ -1189,6 +1201,8 @@ pub(super) fn played_host(
     state.set_provider_launcher(providers.launcher());
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
+        state.sweep_cut_off_threads(cx);
+        state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
         state.start_activity(cx);
     });
@@ -1216,6 +1230,7 @@ pub(super) fn model_spec(id: &str, name: &str, is_default: bool) -> agent::Model
         display_name: name.into(),
         is_default,
         options: Vec::new(),
+        hears: false,
     }
 }
 

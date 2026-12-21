@@ -377,7 +377,7 @@ mod tests {
                 None,
             ),
             (ProviderKind::Cursor, "2025.01.02-abc1234", "2025.1.2", None),
-            (ProviderKind::Antigravity, "1.5.13", "1.5.13", None),
+            (ProviderKind::Antigravity, "1.6.1", "1.6.1", None),
             (
                 ProviderKind::Codex,
                 "codex-cli (dev build)",

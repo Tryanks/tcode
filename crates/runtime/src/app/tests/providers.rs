@@ -770,6 +770,7 @@ fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
                         permissive: None,
                         minimum: None,
                     }],
+                    hears: false,
                 },
                 ev::model_spec("model-plain", false),
             ],
@@ -858,6 +859,7 @@ fn the_models_a_session_reports_become_its_harnesss() {
             display_name: id.into(),
             is_default: true,
             options: Vec::new(),
+            hears: false,
         }]
     };
 

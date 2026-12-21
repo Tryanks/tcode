@@ -89,6 +89,10 @@ fn queued(
         text: text.into(),
         fire_at_unix_secs,
         space_held: false,
+        origin: None,
+        sender: None,
+        message_id: None,
+        pending: None,
     }
 }
 
@@ -538,6 +542,148 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
     events.try_send(SpeechEvent::Finished).unwrap();
     cx.run_until_parked();
     assert_eq!(sent_texts(&host), ["Note: fix the bug before lunch"]);
+}
+
+#[derive(Default)]
+struct Recorder {
+    events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
+    stopped: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl tcode_client::speech::VoiceRecorder for Recorder {
+    fn availability(&self) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: u64,
+        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
+    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
+    {
+        *self.events.borrow_mut() = Some(events);
+        Ok(Box::new(Listening(self.stopped.clone())))
+    }
+}
+
+#[gpui::test]
+fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &mut TestAppContext) {
+    use tcode_client::speech::SpeechEvent;
+    let (host, mut status) = attach(cx);
+    let dictation = std::rc::Rc::new(Recognizer::default());
+    let recorder = std::rc::Rc::new(Recorder::default());
+    cx.update(|cx| {
+        let client = crate::test_client::TestHost {
+            speech: Some(dictation.clone()),
+            recorder: Some(recorder.clone()),
+            ..Default::default()
+        };
+        crate::test_client::attach(std::rc::Rc::new(client), true, cx);
+    });
+    let model = |id: &str, hears| ModelSpec {
+        id: id.into(),
+        display_name: id.into(),
+        is_default: false,
+        options: Vec::new(),
+        hears,
+    };
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            model_catalogs: [(
+                ProviderKind::Codex,
+                vec![model("hears", true), model("deaf", false)],
+            )]
+            .into(),
+            ..Default::default()
+        })),
+    );
+    status.requested_model = Some("hears".into());
+    let (_composer, cx) = composer_on(&host, status.clone(), cx);
+    let speak = |cx: &mut VisualTestContext| {
+        let events = recorder.events.borrow().clone().expect("a recording");
+        events.try_send(SpeechEvent::Ready).unwrap();
+        cx.run_until_parked();
+        draw_settled(cx);
+        events
+    };
+    let sent_after_upload = |cx: &mut VisualTestContext| {
+        let mut sent = Vec::new();
+        cx.run_until_parked();
+        while let Ok(line) = host.outgoing.try_recv() {
+            let message = tcode_protocol::decode_client_line(&line).unwrap();
+            let answer = match message.payload {
+                tcode_protocol::ClientPayload::Query(Query::BeginUpload { .. }) => {
+                    QueryResponse::UploadBegun("/host/voice.wav".into())
+                }
+                tcode_protocol::ClientPayload::Query(Query::WriteUpload { .. }) => {
+                    QueryResponse::UploadWritten
+                }
+                tcode_protocol::ClientPayload::Command(Command::SendTurn {
+                    text,
+                    attachment_paths,
+                    ..
+                }) => {
+                    sent.push((text, attachment_paths));
+                    continue;
+                }
+                _ => continue,
+            };
+            host.reply_query(message.id, Ok(answer));
+            cx.run_until_parked();
+        }
+        draw_settled(cx);
+        sent
+    };
+    let use_model = |id: &str, cx: &mut VisualTestContext| {
+        let mut status = status.clone();
+        status.draft = false;
+        status.requested_model = Some(id.into());
+        host.seed_status(status);
+        cx.run_until_parked();
+        draw_settled(cx);
+    };
+
+    click_draw(cx, "voice-mic");
+    assert!(
+        recorder.events.borrow().is_none() && dictation.events.borrow().is_none(),
+        "the first press asks before anything is heard"
+    );
+    click_draw(cx, "voice-use-recording");
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(gpui_base::actions::Confirm { secondary: false }),
+            cx,
+        )
+    });
+    draw_settled(cx);
+    let events = speak(cx);
+    click_draw(cx, "voice-mic");
+    assert!(recorder.stopped.get());
+    events.try_send(SpeechEvent::Recorded(vec![1])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [(String::new(), vec![PathBuf::from("/host/voice.wav")])]
+    );
+
+    use_model("deaf", cx);
+    click_draw(cx, "voice-mic");
+    let dictated = dictation.events.borrow().clone();
+    dictated
+        .expect("a model that cannot hear gets text whatever was chosen")
+        .try_send(SpeechEvent::Finished)
+        .unwrap();
+    cx.run_until_parked();
+
+    use_model("hears", cx);
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    events.try_send(SpeechEvent::Recorded(vec![2])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [],
+        "a recording that was cut off is not sent"
+    );
+    assert!(cx.debug_bounds("attached-file-0").is_some());
 }
 
 #[derive(Default)]
@@ -1420,6 +1566,7 @@ fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
             display_name: "Claude Opus 4.5".into(),
             is_default: true,
             options: Vec::new(),
+            hears: false,
         }],
     );
     catalogs.insert(
@@ -1429,6 +1576,7 @@ fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
             display_name: "GPT-5.4".into(),
             is_default: true,
             options: Vec::new(),
+            hears: false,
         }],
     );
     host.seed_settings(tcode_core::settings::Settings::default());
@@ -1496,6 +1644,7 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
             display_name: "Claude Opus 4.5".into(),
             is_default: true,
             options: Vec::new(),
+            hears: false,
         }],
     );
     catalogs.insert(
@@ -1506,12 +1655,14 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
                 display_name: "GPT-5.4".into(),
                 is_default: true,
                 options: Vec::new(),
+                hears: false,
             },
             ModelSpec {
                 id: "gpt-5.4-mini".into(),
                 display_name: "GPT-5.4 Mini".into(),
                 is_default: false,
                 options: Vec::new(),
+                hears: false,
             },
         ],
     );

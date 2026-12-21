@@ -790,6 +790,7 @@ fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
             display_name: String::new(),
             is_default: false,
             options: Vec::new(),
+            hears: false,
         })
     }
 }
@@ -2039,6 +2040,9 @@ fn render_context_meter_pane(
                 Progress::new(glide("context"))
                     .small()
                     .color(bar_color)
+                    .when(overloaded, |bar| {
+                        bar.track(crate::material::StatusTone::Danger.subtle(cx))
+                    })
                     .value(pct.unwrap_or_default()),
             ),
         );

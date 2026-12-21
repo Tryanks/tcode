@@ -1,4 +1,5 @@
 use super::*;
+use crate::material::StatusTone;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
@@ -43,11 +44,13 @@ impl Scale {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum StatusKind {
     Approval,
     Answer,
+    Agent(crate::store::SubThreadState),
     Working,
+    Interrupted,
     Failed,
     Background,
     Waiting,
@@ -59,7 +62,9 @@ impl StatusKind {
         match self {
             StatusKind::Approval => tr!("sidebar.waiting_approval"),
             StatusKind::Answer => tr!("sidebar.waiting_input"),
+            StatusKind::Agent(state) => Cow::Owned(state.label().to_string()),
             StatusKind::Working => tr!("sidebar.working"),
+            StatusKind::Interrupted => tr!("sidebar.interrupted"),
             StatusKind::Failed => tr!("sidebar.failed"),
             StatusKind::Background => tr!("sidebar.background"),
             StatusKind::Waiting => tr!("sidebar.waiting"),
@@ -67,15 +72,36 @@ impl StatusKind {
         }
     }
 
-    fn color(self, cx: &App) -> gpui::Hsla {
+    pub(super) fn tone(self) -> Option<StatusTone> {
         match self {
-            StatusKind::Approval | StatusKind::Answer => cx.theme().warning,
-            StatusKind::Working => cx.theme().primary,
-            StatusKind::Failed => cx.theme().danger,
-            StatusKind::Background | StatusKind::Waiting | StatusKind::Draft => {
-                cx.theme().muted_foreground
+            StatusKind::Approval | StatusKind::Answer | StatusKind::Interrupted => {
+                Some(StatusTone::Warning)
             }
+            StatusKind::Agent(state) => state.tone(),
+            StatusKind::Failed => Some(StatusTone::Danger),
+            StatusKind::Working
+            | StatusKind::Background
+            | StatusKind::Waiting
+            | StatusKind::Draft => None,
         }
+    }
+
+    fn untoned(self, cx: &App) -> gpui::Hsla {
+        if self == StatusKind::Working {
+            cx.theme().primary
+        } else {
+            cx.theme().muted_foreground
+        }
+    }
+
+    pub(super) fn color(self, cx: &App) -> gpui::Hsla {
+        self.tone()
+            .map_or_else(|| self.untoned(cx), |tone| tone.foreground(cx))
+    }
+
+    fn dot(self, cx: &App) -> gpui::Hsla {
+        self.tone()
+            .map_or_else(|| self.untoned(cx), |tone| tone.mark(cx))
     }
 }
 
@@ -108,7 +134,7 @@ impl RowStatus {
         }
         if let Some(agent) = &state.waiting_agent {
             return Some(Self {
-                kind: Self::waiting_kind(agent.approval),
+                kind: StatusKind::Agent(agent.state),
                 name: Some(agent.title.clone()),
             });
         }
@@ -116,6 +142,8 @@ impl RowStatus {
             status(StatusKind::Failed)
         } else if working {
             status(StatusKind::Working)
+        } else if state.cut_off {
+            status(StatusKind::Interrupted)
         } else if state.background != (0, 0) {
             status(StatusKind::Background)
         } else if !state.wakes.is_empty() {
@@ -150,6 +178,10 @@ impl RowStatus {
 
     pub(super) fn color(&self, cx: &App) -> gpui::Hsla {
         self.kind.color(cx)
+    }
+
+    pub(super) fn dot(&self, cx: &App) -> gpui::Hsla {
+        self.kind.dot(cx)
     }
 
     pub(super) fn breathes(&self) -> bool {
@@ -398,7 +430,7 @@ impl SessionsSidebar {
         let lamp = folded_status(
             format!("row-lamp-{name}"),
             status
-                .map(|status| (status.color(cx), status.breathes()))
+                .map(|status| (status.dot(cx), status.breathes()))
                 .or_else(|| shows.unread.then(|| (cx.theme().primary, false))),
             div().flex_none().dbg(format!("row-lamp-{name}")),
             window,
@@ -432,7 +464,7 @@ impl SessionsSidebar {
                         .into_any_element()
                 },
             );
-            let key = u64::from(shown.value.1) << 8 | shown.value.0 as u64;
+            let key = hash_key(&shown.value);
             let word = crate::motion::SizeGlide::new(&glide, word)
                 .axes(crate::motion::GlideAxes::Width)
                 .on_change(key);

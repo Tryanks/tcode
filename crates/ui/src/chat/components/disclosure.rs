@@ -21,8 +21,15 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             number = number,
             kinds = crate::pull_requests::watch_notice_kinds(notice)
         ),
-        HostNotice::ReportReminder => tr_s!("chat.report_reminder"),
-        HostNotice::Control(messages) => messages.join(" · "),
+        HostNotice::ReportReminder => tr_s!("chat.reminded_report"),
+        HostNotice::Control(messages) => messages
+            .iter()
+            .map(|message| match super::super::model::control_wake(message) {
+                Some(wake) => wake.label(),
+                None => message.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(" · "),
     }
 }
 
@@ -30,15 +37,22 @@ fn callback_label(callback: &OrchestrateCallback) -> String {
     format!(
         "{} {}",
         one_line(&callback.title),
-        callback_event_label(callback)
+        callback_kind(&callback.event)
     )
 }
 
-fn callback_event_label(callback: &OrchestrateCallback) -> Cow<'static, str> {
-    match &callback.event {
-        CallbackEvent::Ended(state) => localized_callback_state(state),
-        CallbackEvent::Approval => tr!("chat.orchestrate_state_approval"),
-        CallbackEvent::Question => tr!("chat.orchestrate_state_question"),
+pub(crate) fn callback_kind(event: &CallbackEvent) -> Cow<'static, str> {
+    match event {
+        CallbackEvent::Ended(state) => match state.as_str() {
+            "reported" => tr!("chat.callback_card.reported"),
+            "updated" => tr!("chat.callback_card.updated"),
+            "unreported" => tr!("chat.callback_card.unreported"),
+            "failed" => tr!("chat.message_kind.turn_failed"),
+            "completed" => tr!("chat.message_kind.turn_finished"),
+            other => Cow::Owned(other.to_string()),
+        },
+        CallbackEvent::Approval => tr!("chat.message_kind.asks_approval"),
+        CallbackEvent::Question => tr!("chat.message_kind.asks"),
     }
 }
 
@@ -61,15 +75,4 @@ pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
                         .child(full_text.to_string()),
                 ),
         )
-}
-
-fn localized_callback_state(state: &str) -> Cow<'static, str> {
-    match state {
-        "completed" => tr!("chat.orchestrate_state_completed"),
-        "reported" => tr!("chat.orchestrate_state_reported"),
-        "updated" => tr!("chat.orchestrate_state_updated"),
-        "unreported" => tr!("chat.orchestrate_state_unreported"),
-        "failed" => tr!("chat.orchestrate_state_failed"),
-        other => Cow::Owned(other.to_string()),
-    }
 }

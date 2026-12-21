@@ -194,7 +194,7 @@ pub(crate) fn turn_working_indicator(
     cx: &App,
 ) -> AnyElement {
     let motion = motion.clone();
-    let warning = cx.theme().warning;
+    let warning = cx.theme().warning_foreground;
     let primary = cx.theme().primary;
     let muted = cx.theme().muted_foreground;
     let radius = crate::material::radius_chip(cx);
@@ -292,7 +292,7 @@ fn turn_time_footer(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let warning = cx.theme().warning;
+    let warning = cx.theme().warning_foreground;
     let typography = &cx.theme().tokens.typography;
     let below_centre = |text: &str| {
         crate::typography::baseline_below_centre(

@@ -47,7 +47,7 @@ impl ToolView for Ask<'_> {
                                 IconName::CircleDashed
                             })
                             .text_color(if picked {
-                                theme.success
+                                theme.success_foreground
                             } else {
                                 theme.muted_foreground
                             }),

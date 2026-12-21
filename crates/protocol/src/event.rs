@@ -9,7 +9,10 @@ use tcode_core::{
     git::{GitAction, GitStatus},
     project::{Project, SessionMeta, WorktreeInfo},
     provider_status::ProviderSnapshot,
-    session::{LatestActivity, PendingUserInput, ReviewComment, RunningTurn, StoredEvent},
+    session::{
+        LatestActivity, MessageOrigin, PendingUserInput, ReviewComment, RunningTurn, StoredEvent,
+        ThreadRef,
+    },
     settings::Settings,
     settlement::{AgentDelivery, AgentExecution, AgentReport},
     ui::{TerminalSplitDirection, WorkspaceMode},
@@ -151,6 +154,7 @@ crate::wire::wire_types! {
         pub waiting_for_approval: bool, pub waiting_for_input: bool, * pub asking: SubagentAsking,
         pub settle_blocked: bool, pub failed: bool, pub unread: bool, ? pub last_activity_at: u64,
         pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
+        ~ pub held_messages: u32,
     }
     pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
     pub enum AskingKind @copy @snake { Approval, Question }
@@ -200,7 +204,8 @@ crate::wire::wire_types! {
     pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool }
     pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
     pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
-    pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool }
+    pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending }
+    pub enum QueuedPending @copy @snake { Joining, AfterTurn, Unsupported }
     pub struct IndexSnapshot @part { #[serde(flatten)] pub summary: IndexSummary, pub sessions: Vec<SessionMeta>, pub projects: Vec<Project> }
     pub struct IndexSummary @default { pub activity: HashMap<String, SessionActivity>, pub title_generating: HashSet<String>, pub archived_counts: HashMap<String, usize>, pub settled_counts: HashMap<String, usize>, pub outside_updated_at: HashMap<String, u64>, pub worktree_shared: HashSet<String>, pub archived_revision: u64 }
     pub struct SessionPage @part @default { pub sessions: Vec<SessionMeta>, pub activity: HashMap<String, SessionActivity>, pub worktree_shared: HashSet<String> }
@@ -366,6 +371,10 @@ impl HarnessDescription {
 }
 
 impl SessionActivity {
+    pub fn at_work(&self) -> bool {
+        self.working || self.background.tasks > 0
+    }
+
     pub fn attention(activity: Option<&Self>, unread: bool) -> tcode_core::thread_sort::Attention {
         use tcode_core::thread_sort::Attention;
         match activity {

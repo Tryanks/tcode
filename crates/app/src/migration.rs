@@ -255,7 +255,7 @@ impl Render for MigrationView {
             .child(
                 div()
                     .text_color(if failed {
-                        theme.danger
+                        theme.danger_foreground
                     } else {
                         theme.muted_foreground
                     })

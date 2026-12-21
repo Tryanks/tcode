@@ -1,10 +1,8 @@
 use crate::ui_prelude::*;
-use std::path::Path;
 
-use crate::markdown::{MarkdownState, MarkdownView};
+use crate::chat::model::one_line;
 use gpui::{ClickEvent, Div, Role, Stateful};
 use gpui_base::StyledExt as _;
-use tcode_core::session::SteeringStatus;
 
 use super::changed_files::ClickHandler;
 
@@ -21,12 +19,15 @@ pub(crate) struct Capsule {
 fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let spacing = &theme.tokens.spacing;
+    let (fill, hover) = (
+        theme.foreground.opacity(0.06),
+        theme.foreground.opacity(0.11),
+    );
     let tint = if warning {
-        theme.warning
+        theme.warning_foreground
     } else {
         theme.foreground
     };
-    let fill = tint.opacity(if warning { 0.12 } else { 0.06 });
     let Capsule { glyph, label, back } = capsule;
     let content = |pill: Div| {
         kids!(
@@ -61,7 +62,7 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
             )
             .dbg(id.to_string())
             .cursor_pointer()
-            .hover(move |pill| pill.bg(tint.opacity(if warning { 0.22 } else { 0.11 })))
+            .hover(move |pill| pill.bg(hover))
             .on_click(move |event, window, cx| on_press(event, window, cx))
             .with_text_tooltip(tooltip)
             .into_any_element()
@@ -121,7 +122,13 @@ pub(crate) fn capsule_note(
         .child(div().min_w_0().text_center().child(text))
 }
 
-fn thread_link(
+pub(crate) struct Actor {
+    pub(crate) title: SharedString,
+    pub(crate) machine: Option<String>,
+    pub(crate) on_open: Option<ClickHandler>,
+}
+
+pub(crate) fn thread_title(
     id: String,
     title: SharedString,
     on_open: Option<ClickHandler>,
@@ -138,145 +145,166 @@ fn thread_link(
     .min_w_0()
     .flex_shrink_1()
     .overflow_hidden()
-    .text_color(cx.theme().primary)
+    .font_medium()
+    .text_color(cx.theme().foreground)
     .child(fade_text(title))
     .when_some(on_open, |link, on_open| {
         link.cursor_pointer()
             .hover(|link| link.underline())
-            .on_click(move |event, window, cx| on_open(event, window, cx))
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_open(event, window, cx)
+            })
             .with_text_tooltip(tr!("tools.open_thread"))
     })
 }
 
-pub(crate) enum Sender {
-    Tcode,
-    Threads(Vec<SenderThread>),
-}
-
-pub(crate) struct SenderThread {
-    pub(crate) title: SharedString,
-    pub(crate) machine: Option<String>,
-    pub(crate) on_open: Option<ClickHandler>,
-}
-
-fn on_machine(row: gpui::Div, link: impl gpui::IntoElement, machine: Option<&str>) -> gpui::Div {
-    let Some(machine) = machine else {
-        return row.child(link);
-    };
-    let (before, after) = crate::machines::on_machine_parts(machine);
-    kids!(row, if !before.trim().is_empty() => before.trim_end().to_owned(), link, if !after.trim().is_empty() => after.trim_start().to_owned())
-}
-
-pub(crate) struct Incoming<'a> {
-    pub(crate) id: &'a str,
-    pub(crate) sender: Sender,
-    pub(crate) text: &'a str,
-    pub(crate) markdown: Option<Entity<MarkdownState>>,
-    pub(crate) image_host: crate::store::ImageHost,
-    pub(crate) cwd: &'a Path,
-    pub(crate) steering: Option<SteeringStatus>,
-    pub(crate) compact: bool,
-}
-
-pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> AnyElement {
-    let Incoming {
-        id,
-        sender,
-        text,
-        markdown,
-        image_host,
-        cwd,
-        steering,
-        compact,
-    } = message;
-    let theme = cx.theme();
-    let (padding_y, padding_x) = crate::material::user_bubble_padding(compact);
-    let primary = theme.primary;
-    let prose = crate::typography::chat_prose(cx);
-    let measured = markdown
-        .as_ref()
-        .map(|markdown| markdown.read(cx).rendered_text());
-    let text_width =
-        super::bubble::bubble_text_width(measured.as_deref().unwrap_or(text), prose.size, window);
-    let caption = match sender {
-        Sender::Tcode => h_flex().child(t!("from_tcode")),
-        Sender::Threads(threads) => {
-            const TITLE: &str = "\u{1}";
-            let template = ts!("from_thread", title = TITLE);
-            let (before, after) = template.split_once(TITLE).unwrap_or((&template, ""));
-            let mut caption = h_flex()
-                .min_w_0()
-                .gap_1()
-                .child_if(!before.trim().is_empty(), || before.trim_end().to_owned());
-            for (index, thread) in threads.into_iter().enumerate() {
-                if index > 0 {
-                    caption = caption.child("·");
-                }
-                let link = thread_link(
-                    format!("incoming-open-{id}-{index}"),
-                    thread.title,
-                    thread.on_open,
-                    cx,
-                );
-                caption = on_machine(caption, link, thread.machine.as_deref());
-            }
-            caption.child_if(!after.trim().is_empty(), || after.trim_start().to_owned())
-        }
-    };
-    let steering = steering.map(|steering| {
-        crate::material::semantic_chip(
-            match steering {
-                SteeringStatus::Pending => t!("steering"),
-                SteeringStatus::Accepted => t!("steered"),
-            },
-            theme.muted,
-            theme.muted_foreground,
-            cx,
-        )
-        .dbg(format!("incoming-steering-{id}"))
-    });
-    let content = markdown.map_or_else(
-        || div().child(text.to_owned()).into_any_element(),
-        |markdown| {
-            MarkdownView::new(&markdown)
-                .selectable(true)
-                .compact_headings(true)
-                .image_host(image_host)
-                .base_dir(cwd)
-                .into_any_element()
-        },
-    );
+pub(crate) fn with_machine(
+    row: gpui::Div,
+    link: impl gpui::IntoElement,
+    machine: Option<String>,
+    cx: &App,
+) -> gpui::Div {
     kids!(
-        v_flex()
-            .dbg(format!("incoming-{id}"))
-            .w_full()
-            .items_start()
-            .gap(px(2.)),
-        kids!(
-            h_flex()
-                .max_w_full()
-                .min_w_0()
-                .px(padding_x)
-                .items_center()
-                .gap_2()
-                .text_secondary(compact, cx),
-            caption,
-            ..steering
-        ),
-        div()
-            .w((text_width + padding_x * 2.).ceil() + px(3.))
-            .flex_none()
-            .max_w_3_4()
-            .px(padding_x)
-            .py(padding_y)
-            .rounded(crate::material::radius_user_bubble())
-            .border_1()
-            .border_color(primary.opacity(0.22))
-            .bg(primary.opacity(0.08))
-            .text_color(theme.foreground)
-            .text_token(&prose)
-            .child(content)
+        row,
+        link,
+        ..machine.map(|machine| crate::material::chip(machine, cx).flex_none())
     )
+}
+
+pub(crate) const ACTOR: &str = "\u{1}";
+
+pub(crate) struct Activity {
+    pub(crate) key: String,
+    pub(crate) icon: IconName,
+    pub(crate) tone: Option<crate::material::StatusTone>,
+    pub(crate) actor: Option<Actor>,
+    pub(crate) sentence: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) at: Option<SharedString>,
+    pub(crate) open: Option<ClickHandler>,
+    pub(crate) received: Option<crate::material::event_card::Received>,
+}
+
+pub(crate) fn activity_line(
+    activity: Activity,
+    motion: &crate::motion::owned::Owned,
+) -> AnyElement {
+    let motion = motion.clone();
+    crate::motion::Sampled::new(move |window, cx| {
+        let Activity {
+            key,
+            icon,
+            tone,
+            actor,
+            sentence,
+            detail,
+            at,
+            open,
+            received,
+        } = activity;
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let tint = tone.map_or(muted, |tone| tone.foreground(cx));
+        let (before, after) = sentence.split_once(ACTOR).unwrap_or(("", &sentence));
+        let mut said = h_flex()
+            .min_w_0()
+            .flex_shrink_1()
+            .gap_1()
+            .items_center()
+            .child_if(!before.trim().is_empty(), || {
+                div().flex_none().child(before.trim().to_owned())
+            });
+        if let Some(Actor {
+            title,
+            machine,
+            on_open,
+        }) = actor
+        {
+            let link = thread_title(format!("activity-actor-{key}"), title, on_open, cx);
+            said = with_machine(said, link, machine, cx);
+        }
+        let after = after.trim().to_owned();
+        let said = said.child_if(!after.is_empty(), || {
+            div()
+                .min_w_0()
+                .flex_shrink_1()
+                .when(tone.is_some(), |text| text.text_color(tint))
+                .child(fade_text(after))
+        });
+        let detail = detail
+            .filter(|detail| !detail.trim().is_empty())
+            .map(|detail| {
+                div()
+                    .min_w_0()
+                    .flex_shrink_1()
+                    .dbg(format!("activity-detail-{key}"))
+                    .child(fade_text(tr_s!(
+                        "chat.detail_suffix",
+                        detail = one_line(&detail)
+                    )))
+            });
+        let chevron = received.as_ref().map(|received| {
+            crate::widgets::Chevron::owned_icon(
+                &motion,
+                ss!("{key}-chevron"),
+                received.expanded,
+                window,
+                cx,
+            )
+            .flex_none()
+            .size(px(13.))
+        });
+        let open = open.map(|on_open| {
+            let label = SharedString::from(tr_s!("agents.open_child"));
+            crate::material::accessible_clickable(
+                div(),
+                ss!("activity-open-{key}"),
+                Role::Link,
+                label.clone(),
+                cx,
+            )
+            .dbg(format!("activity-open-{key}"))
+            .flex_none()
+            .cursor_pointer()
+            .hover(|link| link.underline())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_open(event, window, cx)
+            })
+            .child(label)
+        });
+        let line = kids!(
+            h_flex()
+                .id_dbg(ss!("activity-{key}"))
+                .full_min()
+                .gap_1p5()
+                .items_center()
+                .text_xs_tok(cx)
+                .text_color(muted),
+            Icon::new(icon).flex_none().size(px(13.)).text_color(tint),
+            said,
+            ..detail,
+            ..chevron,
+            div().flex_1(),
+            ..open,
+            ..at.map(|at| div().flex_none().child(at))
+        );
+        let line = match &received {
+            Some(received) => {
+                let on_toggle = received.on_toggle.clone();
+                line.aria_expanded(received.expanded)
+                    .cursor_pointer()
+                    .on_click(move |event, window, cx| on_toggle(event, window, cx))
+                    .into_any_element()
+            }
+            None => line.into_any_element(),
+        };
+        let fold = received
+            .as_ref()
+            .and_then(|received| received.fold_below(&motion, window, cx));
+        kids!(v_flex().w_full(), line, ..fold).into_any_element()
+    })
     .into_any_element()
 }
 
@@ -315,66 +343,29 @@ pub(crate) struct Relay {
     pub(crate) from: Capsule,
     pub(crate) to: Capsule,
     pub(crate) note: Option<String>,
-    pub(crate) relayed: Option<String>,
-    pub(crate) expanded: bool,
+    pub(crate) received: Option<crate::material::event_card::Received>,
 }
 
 pub(crate) fn relay_handoff(
     id: &str,
-    key: &str,
     relay: Relay,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     motion: &crate::motion::owned::Owned,
 ) -> AnyElement {
     let Relay {
         from,
         to,
         note,
-        relayed,
-        expanded,
+        received,
     } = relay;
     let id = id.to_owned();
-    let key = key.to_owned();
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
-        let primary = cx.theme().primary;
-        let toggle = relayed.is_some().then(|| {
-            let selector = format!("relay-toggle-{id}");
-            let label = ts!("relay_content");
-            Button::new(SharedString::from(selector.clone()))
-                .motion(&motion)
-                .text()
-                .xsmall()
-                .aria_label(label.clone())
-                .aria_expanded(expanded)
-                .on_click(on_toggle)
-                .dbg(selector)
-                .child(kids!(
-                    h_flex()
-                        .items_center()
-                        .gap_0p5()
-                        .text_xs_tok(cx)
-                        .text_color(primary),
-                    label,
-                    crate::widgets::Chevron::owned_icon(
-                        &motion,
-                        ss!("relay-chevron-{id}"),
-                        expanded,
-                        window,
-                        cx,
-                    )
-                ))
-                .into_any_element()
-        });
-        let body = relayed.and_then(|relayed| {
-            motion.fold_if(
-                format!("relay-fold-{key}"),
-                expanded,
-                window,
-                cx,
-                |_, cx| super::disclosure::disclosure_body(&key, &relayed, cx),
-            )
-        });
+        let toggle = received
+            .as_ref()
+            .map(|received| received.toggle(&motion, window, cx));
+        let body = received
+            .as_ref()
+            .and_then(|received| received.fold_framed(&motion, window, cx));
         let muted = cx.theme().muted_foreground;
         v_flex()
             .w_full()
@@ -437,28 +428,26 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                     )
                 }
             };
-            let tint = if warning {
-                cx.theme().warning
-            } else {
-                cx.theme().muted_foreground
-            };
-            let fill = if warning {
-                cx.theme().warning.opacity(0.11)
-            } else {
-                cx.theme().foreground.opacity(0.06)
-            };
-            kids!(h_flex()
-                .id(ss!("message-tag-{entry_id}-{index}"))
-                .dbg(format!("message-tag-{name}-{entry_id}"))
+            let tag = h_flex()
                 .flex_none()
                 .gap_1()
                 .items_center()
                 .px(px(7.))
                 .py(px(1.))
                 .rounded(crate::material::radius_chip(cx))
-                .bg(fill)
+                .bg(cx.theme().foreground.opacity(0.06))
                 .text_xs_tok(cx)
-                .text_color(tint), label, if warning => Icon::new(IconName::Info).xsmall().text_color(tint))
+                .text_color(cx.theme().muted_foreground)
+                .child(label)
+                .when(warning, |tag| {
+                    tag.child(
+                        Icon::new(IconName::Info)
+                            .xsmall()
+                            .text_color(crate::material::StatusTone::Warning.foreground(cx)),
+                    )
+                });
+            tag.id(ss!("message-tag-{entry_id}-{index}"))
+                .dbg(format!("message-tag-{name}-{entry_id}"))
                 .with_text_tooltip(tooltip)
         }))
         .into_any_element()
@@ -473,7 +462,7 @@ pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
         .px_1()
         .items_center()
         .text_xs_tok(cx)
-        .text_color(cx.theme().warning)
+        .text_color(cx.theme().warning_foreground)
         .child(fade_text(label))
         .with_text_tooltip(tooltip)
         .into_any_element()
@@ -591,7 +580,7 @@ pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
             .gap_1p5()
             .items_start()
             .text_xs_tok(cx)
-            .text_color(cx.theme().warning),
+            .text_color(cx.theme().warning_foreground),
         alert_mark(cx),
         div().min_w_0().flex_1().child(label)
     )
@@ -628,7 +617,8 @@ pub(crate) fn expandable_alert(
     let key = key.to_owned();
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
-        let warning = cx.theme().warning;
+        let theme = cx.theme();
+        let (warning, fill) = (theme.warning_foreground, theme.warning_subtle);
         let radius = crate::material::radius_card(cx);
         let header = kids!(
             crate::material::accessible_clickable(
@@ -649,7 +639,7 @@ pub(crate) fn expandable_alert(
             .px(px(11.))
             .py(px(7.))
             .rounded(radius)
-            .bg(warning.opacity(0.09))
+            .bg(fill)
             .on_click(on_toggle),
             Icon::new(IconName::TriangleAlert).xsmall(),
             div()
@@ -679,44 +669,6 @@ pub(crate) fn expandable_alert(
         });
         kids!(v_flex().w_full().gap_1(), header, ..body).into_any_element()
     })
-    .into_any_element()
-}
-
-pub(crate) fn control_actions_line(
-    id: &str,
-    actor_title: &str,
-    machine: Option<&str>,
-    on_open: Option<ClickHandler>,
-    actions: String,
-    details: Vec<String>,
-    cx: &App,
-) -> AnyElement {
-    let link = thread_link(
-        format!("control-actor-{id}"),
-        crate::chat::model::one_line(actor_title).into(),
-        on_open,
-        cx,
-    );
-    let actor = on_machine(h_flex().min_w_0().gap_1p5().items_center(), link, machine);
-    kids!(
-        h_flex()
-            .id_dbg(ss!("control-actions-{id}"))
-            .full_min()
-            .gap_1p5()
-            .items_center()
-            .text_xs_tok(cx)
-            .muted_fg(cx),
-        actor,
-        div()
-            .id(ss!("control-actions-label-{id}"))
-            .flex_none()
-            .max_w_full()
-            .child(actions)
-            .when(!details.is_empty(), |label| {
-                let details = details.join("\n");
-                label.with_text_tooltip(details)
-            })
-    )
     .into_any_element()
 }
 

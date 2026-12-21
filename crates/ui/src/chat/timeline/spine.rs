@@ -340,8 +340,8 @@ impl Render for SpineView {
             theme.border,
             theme.muted_foreground,
             theme.foreground,
-            theme.danger,
-            theme.warning,
+            crate::material::StatusTone::Danger.mark(cx),
+            crate::material::StatusTone::Warning.mark(cx),
             theme.popover,
             theme.list_hover,
         );

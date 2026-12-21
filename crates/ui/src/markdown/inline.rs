@@ -14,10 +14,7 @@ use gpui::{
 
 use super::{
     nodes::LinkMark,
-    selection::{
-        AnnotationHighlight, PaintedRun, RunOrigin, annotation_run_range, paint_annotation_badge,
-        paint_highlight_range,
-    },
+    selection::{PaintedRun, RunOrigin},
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
 
@@ -48,8 +45,8 @@ pub(super) struct Inline {
     text_layout: TextLayout,
     origin: Option<RunOrigin>,
     selected: Option<Range<usize>>,
-    annotation_ranges: Vec<(Range<usize>, usize, AnnotationHighlight, bool)>,
     link_rows: Rc<Vec<LinkRow>>,
+    faded: Option<super::fade::Faded>,
 }
 
 struct LinkRow {
@@ -83,8 +80,8 @@ impl Inline {
             text_layout,
             origin: None,
             selected: None,
-            annotation_ranges: Vec::new(),
             link_rows: Rc::default(),
+            faded: None,
         }
     }
 
@@ -168,35 +165,6 @@ impl Inline {
             .find(|(range, _)| range.contains(&offset))
             .map(|(range, link)| (range.clone(), link.clone()))
     }
-
-    fn annotation_for_position(
-        layout: &TextLayout,
-        annotations: &[(Range<usize>, usize, AnnotationHighlight, bool)],
-        position: Point<Pixels>,
-    ) -> Option<(usize, Range<usize>)> {
-        let offset = layout.index_for_position(position).ok()?;
-        annotations.iter().find_map(|(range, number, kind, _)| {
-            (*kind == AnnotationHighlight::Pending && *number > 0 && range.contains(&offset))
-                .then(|| (*number - 1, range.clone()))
-        })
-    }
-
-    fn annotation_anchor_bounds(
-        layout: &TextLayout,
-        range: &Range<usize>,
-        fallback: Point<Pixels>,
-    ) -> Bounds<Pixels> {
-        let height = layout.line_height();
-        let Some(start) = layout.position_for_index(range.start) else {
-            return Bounds::new(fallback, gpui::size(px(1.), height));
-        };
-        let end = layout.position_for_index(range.end);
-        let right = match end {
-            Some(end) if end.y == start.y => end.x.max(start.x + px(1.)),
-            _ => layout.bounds().right().max(start.x + px(1.)),
-        };
-        Bounds::from_corners(start, point(right, start.y + height))
-    }
 }
 
 impl Element for Inline {
@@ -265,6 +233,21 @@ impl Element for Inline {
         let hitbox = self
             .interactive_text
             .prepaint(id, inspector_id, bounds, &mut (), window, cx);
+        let (math_glyph, layout) = (self.math_glyph, self.text_layout.clone());
+        self.faded = super::fade::prepaint(
+            bounds,
+            move || match math_glyph {
+                Some((glyph, baseline)) => Rc::new(move |window: &mut Window, _: &mut App| {
+                    paint_math_glyph(bounds, glyph, baseline, window)
+                }),
+                None => Rc::new(move |window: &mut Window, cx: &mut App| {
+                    layout.paint_background(window, cx).ok();
+                    layout.paint_foreground(window, cx).ok();
+                }),
+            },
+            window,
+            cx,
+        );
         self.link_rows = Rc::new(
             self.links
                 .iter()
@@ -282,16 +265,6 @@ impl Element for Inline {
                 .collect(),
         );
         let view = self.view.read(cx);
-        if let Some(origin) = &self.origin {
-            self.annotation_ranges = view
-                .resolved_annotations
-                .iter()
-                .filter_map(|mark| {
-                    let (range, is_end) = annotation_run_range(mark, origin, self.text.len())?;
-                    Some((range, mark.number, mark.kind, is_end))
-                })
-                .collect();
-        }
         if let (Some(origin), Some(_)) = (&self.origin, &view.selection) {
             self.selected = view.selected_range(origin, self.text.len(), cx);
             view.register_run(PaintedRun {
@@ -319,47 +292,19 @@ impl Element for Inline {
         if self.origin.is_some() && self.view.read(cx).is_selectable() {
             window.set_cursor_style(CursorStyle::IBeam, hitbox);
         }
-        if let Some((glyph, baseline)) = self.math_glyph {
-            let style = window.text_style();
-            let font_id = window.text_system().resolve_font(&style.font());
-            let _ = window.paint_glyph(
-                bounds.origin + point(px(0.), baseline),
-                font_id,
-                glyph,
-                style.font_size.to_pixels(window.rem_size()),
-                style.color,
-            );
-        } else {
-            self.interactive_text
-                .paint(global_id, None, bounds, &mut (), hitbox, window, cx);
-        }
-
-        for (range, _, kind, _) in &self.annotation_ranges {
-            let color = match kind {
-                AnnotationHighlight::Pending | AnnotationHighlight::Draft => {
-                    cx.theme().primary.alpha(0.22)
+        let (math_glyph, interactive_text, selected) =
+            (self.math_glyph, &mut self.interactive_text, &self.selected);
+        super::fade::paint(self.faded.as_mut(), window, cx, |window, cx| {
+            match math_glyph {
+                Some((glyph, baseline)) => paint_math_glyph(bounds, glyph, baseline, window),
+                None => {
+                    interactive_text.paint(global_id, None, bounds, &mut (), hitbox, window, cx)
                 }
-                AnnotationHighlight::Flash => cx.theme().primary.alpha(0.45),
-            };
-            paint_highlight_range(range, color, &text_layout, bounds, window);
-        }
-
-        if let Some(selected) = &self.selected {
-            super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
-        }
-
-        for (range, number, kind, is_end) in &self.annotation_ranges {
-            if *is_end && *number > 0 {
-                paint_annotation_badge(
-                    *number,
-                    range.end,
-                    *kind == AnnotationHighlight::Draft,
-                    &text_layout,
-                    window,
-                    cx,
-                );
             }
-        }
+            if let Some(selected) = selected {
+                super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
+            }
+        });
 
         let owner = window.use_keyed_state("tcode-tooltip-trigger", cx, |_, _| {
             crate::overlay::TooltipOwner::default()
@@ -381,7 +326,7 @@ impl Element for Inline {
             cx,
         );
 
-        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, annotations = self.annotation_ranges, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
                 }
@@ -390,16 +335,7 @@ impl Element for Inline {
                         let origin = Self::link_for_position(&layout, &links, event.position)
                             .is_some()
                             .then_some(event.position);
-                        let annotation = if origin.is_none() {
-                            Self::annotation_for_position(&layout, &annotations, event.position)
-                                .map(|(index, _)| (event.position, index))
-                        } else {
-                            None
-                        };
-                        view.update(cx, |state, _| {
-                            state.link_press_origin = origin;
-                            state.annotation_press_origin = annotation;
-                        });
+                        view.update(cx, |state, _| state.link_press_origin = origin);
                     }
                     MouseButton::Right => {
                         Self::record_link(&view, &layout, &links, &text, event.position, cx);
@@ -419,7 +355,6 @@ impl Element for Inline {
 
         window.on_mouse_event({
             let links = self.links.clone();
-            let annotations = self.annotation_ranges.clone();
             let layout = text_layout;
             let hitbox = hitbox.clone();
             let view = self.view.clone();
@@ -430,45 +365,38 @@ impl Element for Inline {
                 {
                     return;
                 }
-                let (link_origin, annotation_origin) = view.update(cx, |state, _| {
-                    (
-                        state.link_press_origin.take(),
-                        state.annotation_press_origin.take(),
-                    )
-                });
-                if let Some(origin) = link_origin {
-                    let moved = event.position - origin;
-                    if event.click_count == 1
-                        && moved.x.abs() <= px(3.)
-                        && moved.y.abs() <= px(3.)
-                        && let Some(link) = Self::link_for_position(&layout, &links, event.position)
-                    {
-                        cx.stop_propagation();
-                        MarkdownState::open_link(&view, &link.url, window, cx);
-                    }
+                let Some(origin) = view.update(cx, |state, _| state.link_press_origin.take())
+                else {
+                    return;
+                };
+                let moved = event.position - origin;
+                if event.click_count != 1 || moved.x.abs() > px(3.) || moved.y.abs() > px(3.) {
                     return;
                 }
-                if let Some((origin, pressed_index)) = annotation_origin {
-                    let moved = event.position - origin;
-                    if event.click_count == 1
-                        && moved.x.abs() <= px(3.)
-                        && moved.y.abs() <= px(3.)
-                        && let Some((index, range)) =
-                            Self::annotation_for_position(&layout, &annotations, event.position)
-                        && index == pressed_index
-                    {
-                        let anchor =
-                            Self::annotation_anchor_bounds(&layout, &range, event.position);
-                        cx.stop_propagation();
-                        window.dispatch_action(
-                            Box::new(super::EditPendingAnnotation::new(index, anchor)),
-                            cx,
-                        );
-                    }
+                if let Some(link) = Self::link_for_position(&layout, &links, event.position) {
+                    cx.stop_propagation();
+                    MarkdownState::open_link(&view, &link.url, window, cx);
                 }
             }
         });
     }
+}
+
+fn paint_math_glyph(
+    bounds: Bounds<Pixels>,
+    glyph: gpui::GlyphId,
+    baseline: Pixels,
+    window: &mut Window,
+) {
+    let style = window.text_style();
+    let font_id = window.text_system().resolve_font(&style.font());
+    let _ = window.paint_glyph(
+        bounds.origin + point(px(0.), baseline),
+        font_id,
+        glyph,
+        style.font_size.to_pixels(window.rem_size()),
+        style.color,
+    );
 }
 
 pub(super) fn text_runs(

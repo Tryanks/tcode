@@ -29,6 +29,7 @@ use crate::{
 const WORKTREE_CREATE_CALLBACK: &str = "tcode-worktree-create";
 const WORKTREE_REMOVE_CALLBACK: &str = "tcode-worktree-remove";
 const SUBAGENT_WORKTREE_PREFIX: &str = "agent-";
+const CONTINUATION_PROMPT: &str = "Continue from where you left off.";
 
 fn effective_permission_mode(internal: &str, extra_args: &[String]) -> String {
     let mut effective = internal.to_owned();
@@ -306,7 +307,7 @@ impl ClaudeActor {
             effective_permission_mode(launch_permission_mode, &opts.extra_args);
 
         let mut cmd = crate::process::async_harness_command(&binary);
-        cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
+        cmd.envs(launch_env(opts.continue_cut_off));
         let instructions_file = opts
             .instructions
             .as_deref()
@@ -334,8 +335,7 @@ impl ClaudeActor {
 
         cmd.current_dir(&opts.cwd)
             .env_remove("CLAUDECODE")
-            .env_remove("CLAUDE_CODE_ENTRYPOINT")
-            .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+            .env_remove("CLAUDE_CODE_ENTRYPOINT");
         let crate::process::PipedChild {
             child,
             stdin,
@@ -403,6 +403,7 @@ impl ClaudeActor {
 
         let mut mapper = Mapper::new_configured(applied_permission_mode);
         mapper.applied_settings = launch;
+        mapper.continuation = opts.continue_cut_off.then_some(Continuation::Asked);
         mapper.launch_cwd = Some(opts.cwd.clone());
         mapper.cwd = Some(opts.cwd);
         mapper.worktrees = opts.worktrees;
@@ -416,6 +417,7 @@ impl ClaudeActor {
             claude_dir: config_dir(&opts.launch_env),
             resumed: opts.resume.is_some(),
             tailers: HashMap::new(),
+            tail_user_rows: HashMap::new(),
             tail_tx,
             goal: None,
             goal_poll: None,
@@ -424,6 +426,26 @@ impl ClaudeActor {
             stderr_task,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Continuation {
+    Asked,
+    Running,
+}
+
+fn launch_env(continue_cut_off: bool) -> Vec<(&'static str, &'static str)> {
+    let mut env = vec![
+        ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
+        ("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1"),
+    ];
+    if continue_cut_off {
+        env.extend([
+            ("CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "1"),
+            ("CLAUDE_CODE_RESUME_SHOWS_CUT_OFF_CALLS", "1"),
+        ]);
+    }
+    env
 }
 
 fn launch_args(
@@ -733,6 +755,7 @@ struct PendingSettings {
 }
 
 const GOAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+const SUBAGENT_TAIL_POLL: std::time::Duration = std::time::Duration::from_millis(400);
 const GOAL_POLL_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn fork_anchor(
@@ -804,6 +827,7 @@ struct ClaudeActor {
     claude_dir: Option<PathBuf>,
     resumed: bool,
     tailers: HashMap<String, Sender<TailControl>>,
+    tail_user_rows: HashMap<String, u64>,
     tail_tx: Sender<SubagentTailNotice>,
     goal: Option<GoalTranscript>,
     goal_poll: Option<(std::time::Instant, std::time::Instant)>,
@@ -1067,6 +1091,7 @@ impl SessionActor for ClaudeActor {
             }
             SessionCommand::RetryTurn { .. }
             | SessionCommand::MoveTo { .. }
+            | SessionCommand::Suspend
             | SessionCommand::Shutdown => {}
             SessionCommand::RespondWorktree { request_id, answer } => {
                 match self.mapper.worktree_response(&request_id, &answer) {
@@ -1119,10 +1144,21 @@ impl SessionActor for ClaudeActor {
             Ok(ClaudeTransport::Tail(notice)) => {
                 if notice.stopped {
                     self.tailers.remove(&notice.parent_id);
+                    self.tail_user_rows
+                        .insert(notice.parent_id.clone(), notice.user_rows);
                 }
                 for ev in self.mapper.on_tail_notice(notice) {
                     self.events.emit(ev).await;
                 }
+                process_tail_requests(
+                    self.mapper.take_tail_requests(),
+                    &mut self.tailers,
+                    &self.tail_user_rows,
+                    self.claude_dir.as_deref(),
+                    &self.clock,
+                    &self.tail_tx,
+                )
+                .await;
                 TransportOutcome::Continue
             }
             Ok(ClaudeTransport::Line(line)) => {
@@ -1164,7 +1200,9 @@ impl SessionActor for ClaudeActor {
                 process_tail_requests(
                     self.mapper.take_tail_requests(),
                     &mut self.tailers,
+                    &self.tail_user_rows,
                     self.claude_dir.as_deref(),
+                    &self.clock,
                     &self.tail_tx,
                 )
                 .await;
@@ -1172,7 +1210,7 @@ impl SessionActor for ClaudeActor {
             }
             Ok(ClaudeTransport::Eof) | Err(_) => {
                 self.provider_exited = true;
-                TransportOutcome::Closed(match self.child.try_status().ok().flatten() {
+                TransportOutcome::Closed(match self.child.exit_status() {
                     Some(status) => format!("claude exited with {status}"),
                     None => "claude closed stdout".into(),
                 })
@@ -1183,6 +1221,12 @@ impl SessionActor for ClaudeActor {
     async fn settle_shutdown(&mut self) {
         let _ = self.stdin.close().await;
         let _ = self.child.kill();
+    }
+
+    async fn suspend(&mut self) -> smol::Task<()> {
+        self.mapper.stopping = true;
+        self.child.terminate();
+        self.child.exited()
     }
 
     async fn teardown(mut self, reason: Option<String>) -> Option<String> {
@@ -1213,23 +1257,42 @@ pub(crate) struct SubagentTailNotice {
     pub(crate) parent_id: String,
     pub(crate) events: Vec<AgentEvent>,
     pub(crate) model: Option<(Option<String>, Option<String>)>,
+    pub(crate) user_rows: u64,
     pub(crate) stopped: bool,
 }
 
 pub(crate) enum TailControl {
+    Follow(String),
     PreferPath(PathBuf),
+    Drain,
     Stop,
 }
 
 async fn process_tail_requests(
     requests: Vec<TailRequest>,
     tailers: &mut HashMap<String, smol::channel::Sender<TailControl>>,
+    user_rows: &HashMap<String, u64>,
     claude_dir: Option<&Path>,
+    clock: &crate::Clock,
     tail_tx: &smol::channel::Sender<SubagentTailNotice>,
 ) {
     for request in requests {
         match request {
+            TailRequest::Follow {
+                parent_id,
+                task_id,
+                session_id: _,
+            } if tailers.contains_key(&parent_id) => {
+                if let Some(control) = tailers.get(&parent_id) {
+                    let _ = control.send(TailControl::Follow(task_id)).await;
+                }
+            }
             TailRequest::Start {
+                parent_id,
+                task_id,
+                session_id,
+            }
+            | TailRequest::Follow {
                 parent_id,
                 task_id,
                 session_id,
@@ -1241,14 +1304,29 @@ async fn process_tail_requests(
                 tailers.insert(parent_id.clone(), control_tx);
                 let claude_dir = claude_dir.map(Path::to_path_buf);
                 let notices = tail_tx.clone();
+                let user_rows = user_rows.get(&parent_id).copied().unwrap_or_default();
                 smol::spawn(run_subagent_tail(
-                    parent_id, task_id, session_id, claude_dir, control_rx, notices,
+                    TailSubject {
+                        parent_id,
+                        task_id,
+                        session_id,
+                        user_rows,
+                    },
+                    claude_dir,
+                    clock.clone(),
+                    control_rx,
+                    notices,
                 ))
                 .detach();
             }
             TailRequest::PreferPath { parent_id, path } => {
                 if let Some(control) = tailers.get(&parent_id) {
                     let _ = control.send(TailControl::PreferPath(path)).await;
+                }
+            }
+            TailRequest::Drain { parent_id } => {
+                if let Some(control) = tailers.get(&parent_id) {
+                    let _ = control.send(TailControl::Drain).await;
                 }
             }
             TailRequest::Stop { parent_id } => {
@@ -1260,15 +1338,30 @@ async fn process_tail_requests(
     }
 }
 
+pub(crate) struct TailSubject {
+    pub(crate) parent_id: String,
+    pub(crate) task_id: String,
+    pub(crate) session_id: String,
+    pub(crate) user_rows: u64,
+}
+
 pub(crate) async fn run_subagent_tail(
-    parent_id: String,
-    task_id: String,
-    session_id: String,
+    subject: TailSubject,
     claude_dir: Option<PathBuf>,
+    clock: crate::Clock,
     controls: smol::channel::Receiver<TailControl>,
     notices: smol::channel::Sender<SubagentTailNotice>,
 ) {
+    let TailSubject {
+        parent_id,
+        mut task_id,
+        session_id,
+        user_rows,
+    } = subject;
     let mut reader: Option<crate::subagent_tail::TailReader> = None;
+    let mut following = false;
+    let mut draining_until = None;
+    let mut previous_until = None;
     let mut stopping = false;
     let mut woken = None;
     loop {
@@ -1278,30 +1371,41 @@ pub(crate) async fn run_subagent_tail(
             .chain(std::iter::from_fn(|| controls.try_recv().ok()))
         {
             match control {
-                TailControl::PreferPath(preferred) if reader.is_none() => {
-                    reader = Some(crate::subagent_tail::TailReader::new(
-                        preferred,
-                        parent_id.clone(),
-                    ));
+                TailControl::Follow(next) => {
+                    task_id = next;
+                    following = reader.is_some();
+                    draining_until = None;
+                }
+                TailControl::PreferPath(preferred) if reader.is_none() || following => {
+                    if follow(&mut reader, preferred, &parent_id, user_rows) {
+                        previous_until = Some(clock.now() + SUBAGENT_TAIL_POLL);
+                    }
+                    following = false;
                 }
                 TailControl::PreferPath(_) => {}
+                TailControl::Drain => {
+                    draining_until.get_or_insert(clock.now() + SUBAGENT_TAIL_POLL);
+                }
                 TailControl::Stop => stopping = true,
             }
         }
-        if reader.is_none()
+        let now = clock.now();
+        stopping |= draining_until.is_some_and(|until| now >= until);
+        if (reader.is_none() || following)
             && let Some(root) = &claude_dir
             && let Some(found) =
                 crate::subagent_tail::find_transcript(root, &session_id, &task_id, &parent_id)
         {
-            reader = Some(crate::subagent_tail::TailReader::new(
-                found,
-                parent_id.clone(),
-            ));
+            if follow(&mut reader, found, &parent_id, user_rows) {
+                previous_until = Some(now + SUBAGENT_TAIL_POLL);
+            }
+            following = false;
         }
         let mut notice = SubagentTailNotice {
             parent_id: parent_id.clone(),
             events: Vec::new(),
             model: None,
+            user_rows,
             stopped: stopping,
         };
         if let Some(reader) = &mut reader {
@@ -1310,9 +1414,13 @@ pub(crate) async fn run_subagent_tail(
                     notice.events = mapped;
                     notice.model = reader.take_model();
                 }
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => log::debug!("claude subagent tail read failed: {err}"),
             }
+            if previous_until.is_some_and(|until| now >= until) {
+                reader.retire_previous();
+                previous_until = None;
+            }
+            notice.user_rows = reader.user_rows();
         }
         if (stopping || !notice.events.is_empty() || notice.model.is_some())
             && notices.send(notice).await.is_err()
@@ -1322,14 +1430,35 @@ pub(crate) async fn run_subagent_tail(
         if stopping {
             return;
         }
+        let due = clock.timer_at(clock.now() + SUBAGENT_TAIL_POLL);
         woken = smol::future::or(
             async { Some(controls.recv().await.unwrap_or(TailControl::Stop)) },
             async {
-                smol::Timer::after(std::time::Duration::from_millis(400)).await;
+                due.await;
                 None
             },
         )
         .await;
+    }
+}
+
+fn follow(
+    reader: &mut Option<crate::subagent_tail::TailReader>,
+    path: PathBuf,
+    parent_id: &str,
+    user_rows: u64,
+) -> bool {
+    match reader {
+        Some(reader) => {
+            reader.follow(path);
+            true
+        }
+        None => {
+            *reader = Some(crate::subagent_tail::TailReader::new(
+                path, parent_id, user_rows,
+            ));
+            false
+        }
     }
 }
 
@@ -1772,9 +1901,17 @@ enum TailRequest {
         task_id: String,
         session_id: String,
     },
+    Follow {
+        parent_id: String,
+        task_id: String,
+        session_id: String,
+    },
     PreferPath {
         parent_id: String,
         path: PathBuf,
+    },
+    Drain {
+        parent_id: String,
     },
     Stop {
         parent_id: String,
@@ -1831,6 +1968,7 @@ pub(crate) struct Mapper {
     tool_items: HashMap<String, ToolItem>,
     task_tools: HashMap<String, String>,
     child_mappers: HashMap<String, crate::subagent_tail::TranscriptMapper>,
+    workflow_runs: HashMap<String, workflow::WorkflowRun>,
     tail_requests: Vec<TailRequest>,
     tailed: HashSet<String>,
     pending_subagent_terminals: HashMap<String, AgentEvent>,
@@ -1860,6 +1998,7 @@ pub(crate) struct Mapper {
     usage_message_ids: HashSet<String>,
     result_ids: HashSet<String>,
     pending_steers: VecDeque<String>,
+    stopping: bool,
     saw_requesting: bool,
     background_tasks: Vec<crate::BackgroundTask>,
     background_drain_withheld: bool,
@@ -1878,6 +2017,8 @@ pub(crate) struct Mapper {
     limit_resets_at: Option<u64>,
     warned_stop_reason: Option<String>,
     pending_edit_diff: Option<String>,
+    continuation: Option<Continuation>,
+    continuation_prompt: Option<String>,
 }
 
 impl Mapper {
@@ -1902,6 +2043,13 @@ impl Mapper {
         std::mem::take(&mut self.tail_requests)
     }
 
+    fn frame_session_id(&self, msg: &Value) -> String {
+        msg.non_empty_str("session_id")
+            .or(self.session_id.as_deref())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     async fn on_wire_message(&mut self, msg: Value, claude_dir: Option<&Path>) -> Vec<AgentEvent> {
         let resumed = msg.str_ptr("/tool_use_result/resumedAgentId");
         let task_id = resumed.or_else(|| {
@@ -1909,12 +2057,7 @@ impl Mapper {
                 .then(|| msg.str_at("task_id"))
                 .flatten()
         });
-        let session_id = msg
-            .str_at("session_id")
-            .filter(|id| !id.is_empty())
-            .or(self.session_id.as_deref())
-            .unwrap_or_default()
-            .to_owned();
+        let session_id = self.frame_session_id(&msg);
         if let Some(task_id) = task_id
             && self.task_tools.get(task_id).is_none_or(|id| {
                 !matches!(self.tool_items.get(id), Some(ToolItem::Subagent { .. }))
@@ -1958,7 +2101,8 @@ impl Mapper {
             events.extend(self.fold_child_events(child));
             return events;
         }
-        match msg.str_at("type") {
+        let mut events = self.on_continuation(&msg);
+        events.extend(match msg.str_at("type") {
             Some("system") => self.on_system(&msg),
             Some("stream_event") => {
                 let mut events = self.synthesized_turn_started();
@@ -1986,6 +2130,52 @@ impl Mapper {
                 log::debug!("claude: ignoring message type {other:?}");
                 Vec::new()
             }
+        });
+        events
+    }
+
+    fn on_continuation(&mut self, msg: &Value) -> Vec<AgentEvent> {
+        if self.continuation.is_none() {
+            return Vec::new();
+        }
+        match msg.str_at("type") {
+            Some("user") => {
+                if let Some(text) = prompt_text(msg) {
+                    self.continuation_prompt = Some(text);
+                }
+                Vec::new()
+            }
+            Some("assistant" | "stream_event" | "result") if msg.get("resume_reason").is_some() => {
+                self.continuation = None;
+                let started = self.synthesized_turn_started();
+                let text = self
+                    .continuation_prompt
+                    .take()
+                    .unwrap_or_else(|| CONTINUATION_PROMPT.to_owned());
+                let mut events = vec![AgentEvent::ItemCompleted(ThreadItem::new(
+                    format!(
+                        "claude-continuation-{}",
+                        self.current_turn_id.as_deref().unwrap_or_default()
+                    ),
+                    ItemContent::user(text, Vec::new()),
+                ))];
+                events.extend(started);
+                events
+            }
+            Some("system") if msg.str_at("subtype") == Some("session_state_changed") => {
+                match msg.str_at("state") {
+                    Some("running") => {
+                        self.continuation = Some(Continuation::Running);
+                        Vec::new()
+                    }
+                    Some("idle") => {
+                        self.continuation = None;
+                        vec![AgentEvent::ContinuationDeclined]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -2076,6 +2266,7 @@ impl Mapper {
                 })];
             }
             Some("task_started") => return self.on_task_started(msg),
+            Some("task_progress") => return self.on_task_progress(msg),
             Some("task_updated") => return self.on_task_updated(msg),
             Some("task_notification") => return self.on_task_notification(msg),
             Some("background_tasks_changed") => return self.on_background_tasks_changed(msg),
@@ -2194,6 +2385,9 @@ impl Mapper {
     }
 
     fn accept_pending_steers(&mut self) -> Vec<AgentEvent> {
+        if self.stopping {
+            return Vec::new();
+        }
         self.pending_steers
             .drain(..)
             .map(|request_id| AgentEvent::SteerAccepted { request_id })
@@ -2307,6 +2501,25 @@ impl Mapper {
         self.outgoing.push(read);
         events
     }
+}
+
+fn prompt_text(msg: &Value) -> Option<String> {
+    let text = match msg.pointer("/message/content")? {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks)
+            if blocks
+                .iter()
+                .all(|block| block.str_at("type") == Some("text")) =>
+        {
+            blocks
+                .iter()
+                .filter_map(|block| block.str_at("text"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn notice(text: Option<&Value>) -> Vec<AgentEvent> {
@@ -2694,6 +2907,7 @@ mod parse;
 mod requests;
 mod stream;
 mod tasks;
+mod workflow;
 pub use parse::*;
 
 #[cfg(test)]

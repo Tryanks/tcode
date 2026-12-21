@@ -104,9 +104,12 @@ impl TopicHold {
 
 mod apply;
 mod chat_queries;
+pub(crate) use chat_queries::Arrival;
+pub(crate) use chat_queries::{Attention, MessageSource, SubThreadState};
 mod command_output;
 mod deletion;
 mod history;
+pub(crate) use history::Receipt;
 mod providers;
 pub(crate) use providers::AgentChoice;
 pub(crate) mod images;
@@ -865,6 +868,15 @@ impl WorkspaceStore {
         matches!(self.attachment, WorkspaceAttachment::Remote { .. })
     }
 
+    pub(crate) fn host_takes(&self, takes: fn(&tcode_protocol::BuildVersion) -> bool) -> bool {
+        !self.is_remote()
+            || self
+                .current_host
+                .as_ref()
+                .and_then(|live| live.snapshot().version)
+                .is_some_and(|version| takes(&version))
+    }
+
     pub fn host_key(&self) -> HostKey {
         match &self.attachment {
             WorkspaceAttachment::Local => HostKey::Local,
@@ -1450,19 +1462,11 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn working_sessions_count(&self) -> usize {
+    pub fn threads_at_work(&self) -> usize {
         self.index_summary
             .activity
             .values()
-            .filter(|activity| activity.working)
-            .count()
-    }
-
-    pub fn background_sessions_count(&self) -> usize {
-        self.index_summary
-            .activity
-            .values()
-            .filter(|activity| !activity.working && activity.background.tasks > 0)
+            .filter(|activity| activity.at_work())
             .count()
     }
 

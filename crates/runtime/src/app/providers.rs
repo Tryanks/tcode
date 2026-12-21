@@ -1803,6 +1803,7 @@ impl AppState {
                     display_name: id.clone(),
                     is_default: false,
                     options: Vec::new(),
+                    hears: false,
                 });
             }
         }
@@ -2056,6 +2057,7 @@ pub(super) fn session_options(
         model: meta.model.clone(),
         resume: meta.resume_cursor.clone(),
         fork: meta.pending_fork.clone(),
+        continue_cut_off: false,
         binary_path: provider_settings.binary_path.clone(),
         option_selections: meta.option_selections.clone(),
         mcp_servers: [

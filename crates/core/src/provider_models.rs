@@ -233,6 +233,7 @@ mod tests {
             display_name: name.into(),
             is_default: false,
             options: Vec::new(),
+            hears: false,
         }
     }
     fn catalog() -> Vec<ModelSpec> {

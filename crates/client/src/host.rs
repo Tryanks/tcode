@@ -142,6 +142,8 @@ pub struct ClientPreferences {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub model_dictation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_recordings: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub five_hour_usage_spent_before_reset_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_usage_spent_before_reset_hours: Option<u32>,
@@ -239,6 +241,10 @@ pub trait ClientHost: 'static {
     }
 
     fn model_speech(&self, _link: &crate::HostLink) -> Option<crate::speech::ModelSpeech> {
+        None
+    }
+
+    fn voice_recorder(&self) -> Option<std::rc::Rc<dyn crate::speech::VoiceRecorder>> {
         None
     }
 

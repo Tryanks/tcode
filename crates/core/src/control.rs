@@ -211,6 +211,7 @@ crate::serde_types! {
         Reported,
         Failed,
         Cancelled,
+        Interrupted,
         /// Its lead settled it.
         Settled,
         /// The machine left the group.
@@ -310,6 +311,8 @@ pub mod action {
     pub const SEND_QUEUED: &str = "send_queued";
     pub const SEND_STEERED: &str = "send_steered";
     pub const SEND_SCHEDULED: &str = "send_scheduled";
+    pub const MESSAGE_DELIVERED: &str = "message_delivered";
+    pub const MESSAGE_DROPPED: &str = "message_dropped";
     pub const INTERRUPT: &str = "interrupt";
     /// A subagent stopped by the thread that started it, its result undelivered.
     pub const CANCEL: &str = "cancel";
@@ -345,6 +348,10 @@ pub mod action {
     pub const GIT_INITIALIZE: &str = "git_initialize";
     /// Detail: the project root.
     pub const CREATE_PROJECT: &str = "create_project";
+
+    pub fn is_receipt(action: &str) -> bool {
+        matches!(action, MESSAGE_DELIVERED | MESSAGE_DROPPED)
+    }
 }
 
 crate::serde_types! {

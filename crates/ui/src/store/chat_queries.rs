@@ -1,21 +1,348 @@
 use super::*;
+use crate::material::StatusTone;
+use history::Sent;
+use tcode_core::control::{RemoteChild, RemoteChildState};
+use tcode_core::session::{MessageDelivery, MessageOrigin, ThreadRef};
+use tcode_core::settlement::{AgentExecution, AgentReport};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MessageSource {
+    User(Option<String>),
+    Thread(ThreadRef),
+    Lead(ThreadRef),
+    Tcode,
+    UnknownThread,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Stored(String),
+    Queued,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Attention {
+    Approval,
+    Answer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SubThreadState {
+    Unreachable,
+    MachineLeft,
+    Starting,
+    Cancelled,
+    Settled,
+    NeedsApproval,
+    Asking,
+    Working,
+    Background,
+    Waiting,
+    Failed,
+    Interrupted,
+    Reported,
+    Unreported,
+    Stalled,
+    Ended,
+    Started,
+    Completed,
+    Declined,
+}
+
+struct Facts {
+    starting: bool,
+    cancelled: bool,
+    settled: bool,
+    attention: Option<Attention>,
+    execution: Option<AgentExecution>,
+    report: AgentReport,
+    subagent: bool,
+}
+
+impl SubThreadState {
+    pub(crate) const SUMMARY_ORDER: [Self; 11] = [
+        Self::NeedsApproval,
+        Self::Asking,
+        Self::Working,
+        Self::Background,
+        Self::Starting,
+        Self::Waiting,
+        Self::Reported,
+        Self::Failed,
+        Self::Interrupted,
+        Self::Unreported,
+        Self::Stalled,
+    ];
+
+    pub(crate) fn of(
+        status: Option<&tcode_protocol::AgentStatus>,
+        meta: Option<&SessionMeta>,
+        attention: Option<Attention>,
+        starting: bool,
+        subagent: bool,
+    ) -> Self {
+        Self::decide(Facts {
+            starting,
+            cancelled: meta.is_some_and(|meta| meta.cancelled_at.is_some())
+                || status.is_some_and(|status| status.execution == AgentExecution::Cancelled),
+            settled: meta.is_some_and(SessionMeta::is_settled),
+            attention,
+            execution: status.map(|status| status.execution),
+            report: status.map_or_else(
+                || meta.map_or(AgentReport::None, SessionMeta::report),
+                |status| status.report,
+            ),
+            subagent,
+        })
+    }
+
+    pub(crate) fn of_remote(
+        child: &RemoteChild,
+        standing: crate::machines::Standing,
+        status: Option<&tcode_protocol::AgentStatus>,
+        meta: Option<&SessionMeta>,
+        attention: Option<Attention>,
+    ) -> Self {
+        let execution = match standing {
+            crate::machines::Standing::Unreachable => return Self::Unreachable,
+            crate::machines::Standing::MachineLeft => return Self::MachineLeft,
+            crate::machines::Standing::Execution(execution) => execution,
+        };
+        let report = match (status, meta) {
+            (Some(status), _) => status.report,
+            (None, Some(meta)) => meta.report(),
+            (None, None) if child.report_taken.is_some() => AgentReport::Reported,
+            (None, None) => match child.state {
+                RemoteChildState::Reported => AgentReport::Reported,
+                RemoteChildState::Failed => AgentReport::Failed,
+                RemoteChildState::Running if child.subagent => AgentReport::Expected,
+                _ => AgentReport::None,
+            },
+        };
+        Self::decide(Facts {
+            starting: false,
+            cancelled: child.state == RemoteChildState::Cancelled
+                || execution == AgentExecution::Cancelled
+                || meta.is_some_and(|meta| meta.cancelled_at.is_some()),
+            settled: child.state == RemoteChildState::Settled
+                || meta.is_some_and(SessionMeta::is_settled),
+            attention,
+            execution: Some(execution),
+            report,
+            subagent: child.subagent,
+        })
+    }
+
+    pub(crate) fn of_item(
+        status: agent::ItemStatus,
+        background: bool,
+        attention: Option<Attention>,
+    ) -> Self {
+        match (attention, status) {
+            (Some(Attention::Approval), agent::ItemStatus::InProgress) => Self::NeedsApproval,
+            (Some(Attention::Answer), agent::ItemStatus::InProgress) => Self::Asking,
+            (_, agent::ItemStatus::InProgress) if background => Self::Background,
+            (_, agent::ItemStatus::InProgress) => Self::Working,
+            (_, agent::ItemStatus::Completed) => Self::Completed,
+            (_, agent::ItemStatus::Failed) => Self::Failed,
+            (_, agent::ItemStatus::Interrupted) => Self::Interrupted,
+            (_, agent::ItemStatus::Declined) => Self::Declined,
+        }
+    }
+
+    fn decide(facts: Facts) -> Self {
+        let report = facts.report;
+        match facts.execution {
+            _ if facts.starting => Self::Starting,
+            _ if facts.cancelled => Self::Cancelled,
+            _ if facts.settled => Self::Settled,
+            _ if facts.attention == Some(Attention::Approval) => Self::NeedsApproval,
+            _ if facts.attention == Some(Attention::Answer) => Self::Asking,
+            Some(AgentExecution::Working) => Self::Working,
+            Some(AgentExecution::Background) => Self::Background,
+            Some(AgentExecution::Waiting) => Self::Waiting,
+            Some(AgentExecution::Failed) => Self::Failed,
+            _ if report == AgentReport::Failed => Self::Failed,
+            Some(AgentExecution::Interrupted) => Self::Interrupted,
+            _ => match report {
+                AgentReport::Reported => Self::Reported,
+                AgentReport::Unreported => Self::Unreported,
+                AgentReport::Expected => Self::Stalled,
+                AgentReport::None if facts.subagent => Self::Ended,
+                AgentReport::None | AgentReport::Failed => Self::Started,
+            },
+        }
+    }
+
+    pub(crate) fn label(self) -> SharedString {
+        tr_s!(match self {
+            Self::Unreachable => "machines.dispatch.unreachable",
+            Self::MachineLeft => "machines.dispatch.machine_left",
+            Self::Starting => "agents.state_starting",
+            Self::Cancelled => "agents.state_cancelled",
+            Self::Settled => "agents.state_settled",
+            Self::NeedsApproval => "agents.state_needs_approval",
+            Self::Asking => "agents.state_asking",
+            Self::Working => "agents.state_working",
+            Self::Background => "agents.state_background",
+            Self::Waiting => "agents.state_waiting",
+            Self::Failed => "agents.state_failed",
+            Self::Interrupted => "agents.state_interrupted",
+            Self::Reported => "agents.state_reported",
+            Self::Unreported => "agents.state_unreported",
+            Self::Stalled => "agents.state_stalled",
+            Self::Ended => "agents.state_ended",
+            Self::Started => "agents.state_started",
+            Self::Completed => "agents.state_finished",
+            Self::Declined => "tools.status.declined",
+        })
+        .into()
+    }
+
+    pub(crate) fn tone(self) -> Option<StatusTone> {
+        match self {
+            Self::Starting | Self::Working | Self::Background => Some(StatusTone::Info),
+            Self::NeedsApproval
+            | Self::Asking
+            | Self::Interrupted
+            | Self::Unreported
+            | Self::Stalled => Some(StatusTone::Warning),
+            Self::Failed => Some(StatusTone::Danger),
+            Self::Reported | Self::Completed => Some(StatusTone::Success),
+            Self::Unreachable
+            | Self::MachineLeft
+            | Self::Cancelled
+            | Self::Settled
+            | Self::Waiting
+            | Self::Ended
+            | Self::Started
+            | Self::Declined => None,
+        }
+    }
+
+    pub(crate) fn running(self) -> bool {
+        matches!(
+            self,
+            Self::Starting
+                | Self::Working
+                | Self::Background
+                | Self::Waiting
+                | Self::NeedsApproval
+                | Self::Asking
+        )
+    }
+
+    pub(crate) fn settles(self) -> bool {
+        matches!(
+            self,
+            Self::Failed
+                | Self::Interrupted
+                | Self::Reported
+                | Self::Unreported
+                | Self::Stalled
+                | Self::Ended
+        )
+    }
+
+    pub(crate) fn dot(self, cx: &App) -> gpui::Hsla {
+        self.tone()
+            .map_or(cx.theme().muted_foreground, |tone| tone.mark(cx))
+    }
+
+    pub(crate) fn chip(self, cx: &App) -> gpui::Div {
+        let label = self.label();
+        let Some(tone) = self.tone() else {
+            return crate::material::quiet_status_chip(label, cx);
+        };
+        let glyph = match self {
+            Self::Starting | Self::Working => crate::widgets::Spinner::new()
+                .color(tone.foreground(cx))
+                .into_any_element(),
+            Self::Background => crate::widgets::BreathingDot::new(tone.mark(cx)).into_any_element(),
+            _ => crate::material::status_chip_dot(tone.mark(cx)).into_any_element(),
+        };
+        crate::material::status_chip_surface(cx)
+            .child(glyph)
+            .child(fade_text(label))
+    }
+}
 
 impl WorkspaceStore {
-    pub(crate) fn message_byline_for(
+    pub(crate) fn message_source_for(
         &self,
         session_id: Option<&str>,
         entry_id: &str,
         cx: &App,
-    ) -> Option<String> {
+    ) -> Option<MessageSource> {
         let held = self
             .watched(session_id, Part::Timeline, cx)?
             .history
             .as_ref()?;
         let attribution = &held.attribution;
-        if attribution.origins.get(entry_id) == Some(&tcode_core::session::MessageOrigin::Agent) {
-            return Some(tr_s!("chat.from_orchestrator"));
-        }
         let author = attribution.authors.get(entry_id)?;
+        let meta = session_id.and_then(|id| self.thread_meta(id));
+        let origin = attribution
+            .origins
+            .get(entry_id)
+            .copied()
+            .unwrap_or_else(|| {
+                MessageOrigin::legacy(meta.is_some_and(|meta| meta.parent_session_id.is_some()))
+            });
+        match origin {
+            MessageOrigin::Human => {
+                return Some(MessageSource::User(self.byline(attribution, author)));
+            }
+            MessageOrigin::Server => return Some(MessageSource::Tcode),
+            MessageOrigin::Agent => {}
+        }
+        let brief = held.from == 0 && attribution.first_message.as_deref() == Some(entry_id);
+        let lead = meta.filter(|_| brief).and_then(|meta| self.lead_of(meta));
+        Some(match (attribution.senders.get(entry_id), lead) {
+            (Some(Sent::Thread(sender)), Some(lead)) if sender.thread_id == lead.thread_id => {
+                MessageSource::Lead(ThreadRef {
+                    title: Some(lead.title)
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| sender.title.clone()),
+                    ..lead
+                })
+            }
+            (Some(Sent::Thread(sender)), _) => MessageSource::Thread(sender.clone()),
+            (Some(Sent::Tcode), _) => MessageSource::Tcode,
+            (None, Some(lead)) => MessageSource::Lead(lead),
+            (None, None) => MessageSource::UnknownThread,
+        })
+    }
+
+    fn lead_of(&self, meta: &SessionMeta) -> Option<ThreadRef> {
+        if let Some(parent) = &meta.parent_session_id {
+            let title = self
+                .thread_meta(parent)
+                .or_else(|| {
+                    self.archived_sessions()
+                        .iter()
+                        .find(|archived| &archived.id == parent)
+                })
+                .map(|parent| parent.title.clone())
+                .unwrap_or_default();
+            return Some(ThreadRef {
+                thread_id: parent.clone(),
+                title,
+                machine: None,
+            });
+        }
+        meta.remote_parent.as_ref().map(|parent| ThreadRef {
+            thread_id: parent.thread_id.clone(),
+            title: parent.title.clone(),
+            machine: Some(parent.machine.clone()),
+        })
+    }
+
+    fn byline(
+        &self,
+        attribution: &history::Attribution,
+        author: &Option<tcode_core::session::Author>,
+    ) -> Option<String> {
         let own_id = self
             .client_host
             .as_ref()
@@ -29,6 +356,68 @@ impl WorkspaceStore {
                 .map(|author| author.name.clone())
                 .unwrap_or_else(|| tr_s!("member.owner"))
         })
+    }
+
+    pub(crate) fn message_delivery_for(
+        &self,
+        session_id: Option<&str>,
+        entry_id: &str,
+        cx: &App,
+    ) -> Option<MessageDelivery> {
+        self.watched(session_id, Part::Timeline, cx)?
+            .history
+            .as_ref()?
+            .attribution
+            .deliveries
+            .get(entry_id)
+            .cloned()
+    }
+
+    pub(crate) fn message_receipt_for(
+        &self,
+        session_id: Option<&str>,
+        message_id: &str,
+        cx: &App,
+    ) -> Option<history::Receipt> {
+        self.watched(session_id, Part::Timeline, cx)?
+            .history
+            .as_ref()?
+            .attribution
+            .receipts
+            .get(message_id)
+            .copied()
+    }
+
+    pub(crate) fn message_arrival_for(
+        &self,
+        session_id: Option<&str>,
+        message_id: &str,
+        cx: &App,
+    ) -> Option<Arrival> {
+        let held = self
+            .watched(session_id, Part::Timeline, cx)?
+            .history
+            .as_ref()?;
+        if let Some(entry_id) = held.attribution.arrivals.get(message_id) {
+            return Some(Arrival::Stored(entry_id.clone()));
+        }
+        let queued = self
+            .thread_status(session_id, cx)?
+            .queued_messages
+            .iter()
+            .any(|queued| queued.message_id.as_deref() == Some(message_id));
+        if queued {
+            return Some(Arrival::Queued);
+        }
+        let withheld = held.records.iter().any(|record| {
+            matches!(record.event, agent::AgentEvent::RecordWithheld { .. })
+                && record
+                    .delivery
+                    .as_ref()
+                    .and_then(|delivery| delivery.message_id.as_deref())
+                    == Some(message_id)
+        });
+        (!withheld).then_some(Arrival::Lost)
     }
 
     pub fn with_timeline_for<R>(

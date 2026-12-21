@@ -9,6 +9,7 @@ pub enum SpeechEvent {
     Hypothesis(String),
     Phrase(String),
     Finished,
+    Recorded(Vec<u8>),
     PermissionDenied,
     Unsupported,
     Error(SpeechError),
@@ -83,7 +84,42 @@ pub trait SpeechRecognizer {
     ) -> Result<Box<dyn SpeechSession>, SpeechError>;
 }
 
+pub trait VoiceRecorder {
+    fn availability(&self) -> Result<(), Unavailable>;
+    fn start(
+        &self,
+        max_bytes: u64,
+        events: async_channel::Sender<SpeechEvent>,
+    ) -> Result<Box<dyn SpeechSession>, SpeechError>;
+}
+
 pub const SAMPLE_RATE: u32 = 16_000;
+const WAV_HEADER_BYTES: u64 = 44;
+const PCM_BYTES_PER_SECOND: u64 = SAMPLE_RATE as u64 * 2;
+
+pub fn recording_seconds(max_bytes: u64) -> u64 {
+    max_bytes.saturating_sub(WAV_HEADER_BYTES) / PCM_BYTES_PER_SECOND
+}
+
+#[cfg(feature = "microphone")]
+fn wav(pcm: &[u8]) -> Vec<u8> {
+    let length = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(WAV_HEADER_BYTES as usize + pcm.len());
+    wav.extend(b"RIFF");
+    wav.extend((length + 36).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(SAMPLE_RATE.to_le_bytes());
+    wav.extend((PCM_BYTES_PER_SECOND as u32).to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(length.to_le_bytes());
+    wav.extend(pcm);
+    wav
+}
 
 pub trait Transcriber: Send + Sync {
     fn start(
@@ -155,7 +191,7 @@ mod resample;
 #[cfg(all(feature = "voice", target_os = "macos"))]
 pub use macos::{SystemRecognizer, request_microphone};
 #[cfg(feature = "microphone")]
-pub use microphone::MicrophoneRecognizer;
+pub use microphone::{MicrophoneRecognizer, MicrophoneRecorder};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SpeechStatus {
@@ -177,6 +213,7 @@ pub enum DictationEvent {
     Started,
     Revised(Revision),
     Final,
+    Recorded { wav: Vec<u8>, stopped_by_user: bool },
     Cancelled,
     Error(SpeechError),
 }
@@ -265,6 +302,10 @@ impl Dictation {
                     continue;
                 }
                 SpeechEvent::Finished => DictationEvent::Final,
+                SpeechEvent::Recorded(wav) => DictationEvent::Recorded {
+                    wav,
+                    stopped_by_user: self.status == SpeechStatus::Stopping,
+                },
                 SpeechEvent::PermissionDenied => {
                     DictationEvent::Error(SpeechError::PermissionDenied)
                 }

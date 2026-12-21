@@ -298,6 +298,14 @@ impl RailCard {
         }
     }
 
+    fn heading(self, rail: &RailView, cx: &App) -> SharedString {
+        match self {
+            Self::Agents => agents::title(rail, cx),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.title().into_owned().into())
+    }
+
     fn icon(self) -> IconName {
         match self {
             Self::Goal => IconName::CircleDot,
@@ -595,7 +603,7 @@ impl RailView {
                     .text_body(false, cx)
                     .font_medium()
                     .fg(cx)
-                    .child(fade_text(card.title())),
+                    .child(fade_text(card.heading(self, cx))),
                 div()
                     .grow_clip()
                     .text_secondary(false, cx)

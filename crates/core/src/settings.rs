@@ -450,6 +450,7 @@ crate::serde_types! {
         ModelGuide(crate::collaboration::ModelGuide),
         SettlementAutomation(crate::control::SettlementAutomation),
         TitleGeneration(Option<TitleGenerationSettings>),
+        AgentTitles(bool),
         SidebarLayout(SidebarLayout),
         RemoteHostingEnabled(bool),
         Traverse(TraverseSetting),
@@ -648,6 +649,7 @@ crate::serde_types! {
         #[serde(default, skip_serializing_if = "crate::control::SettlementAutomation::is_default")]
         settlement_automation: crate::control::SettlementAutomation,
         ? title_generation: Option<TitleGenerationSettings>,
+        = agent_titles: bool,
         ? collapsed_projects: Vec<String>,
         ? favorite_models: Vec<FavoriteModel>,
         = project_sort: ProjectSort,
@@ -717,7 +719,7 @@ impl Default for Settings {
             inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize collaborations model_guides
-            settlement_automation title_generation collapsed_projects favorite_models
+            settlement_automation title_generation agent_titles collapsed_projects favorite_models
             project_sort sidebar_layout remote_hosting_enabled traverse remote_host_name
             last_visited last_project_id new_project_dir project_start project_start_custom
             acp_agents unknown
@@ -791,6 +793,7 @@ impl Settings {
             VisualizeEnabled => visualize.enabled,
             SettlementAutomation => settlement_automation,
             TitleGeneration => title_generation,
+            AgentTitles => agent_titles,
             SidebarLayout => sidebar_layout,
             RemoteHostingEnabled => remote_hosting_enabled,
             RemoteHostName => remote_host_name,
@@ -878,7 +881,8 @@ impl SettingsPatch {
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
                 ComputerUseShowAgentCursor, BrowserEnabled, BrowserHomeUrl, BrowserAllowEvaluate,
                 ControlEnabled, ControlMachines, ControlAgents, VisualizeEnabled,
-                SaveCollaboration, ModelGuide, SettlementAutomation, TitleGeneration, SidebarLayout,
+                SaveCollaboration, ModelGuide, SettlementAutomation, TitleGeneration, AgentTitles,
+                SidebarLayout,
                 RemoteHostingEnabled, Traverse, RemoteHostName, LastProject, NewProjectDir,
                 ProjectStart, ProjectStartCustom
             ];

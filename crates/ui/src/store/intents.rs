@@ -223,6 +223,8 @@ impl WorkspaceStore {
         pub fn cancel_agent(session_id: String) => CancelAgent { session_id };
         pub(crate) fn control_remote_child(lead: String, machine: String, thread_id: String, op: tcode_core::control::RemoteChildOp) => ControlRemoteChild { session_id: lead, machine, thread_id, op };
         pub fn interrupt_session(session_id: String) => Interrupt { session_id };
+        pub(crate) fn restore_cut_off(session_ids: Vec<String>) => RestoreCutOff { session_ids };
+        pub(crate) fn dismiss_cut_off(session_ids: Vec<String>) => DismissCutOff { session_ids };
         pub fn force_terminate(session_id: String) => ForceTerminate { session_id };
         pub fn move_to_background(session_id: String, item_id: String) => MoveToBackground { session_id, item_id };
         pub fn stop_background_task(session_id: String, task_id: Option<String>) => StopBackgroundTask { session_id, task_id };
@@ -896,7 +898,7 @@ impl WorkspaceStore {
     pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
         match patch {
             ProfileSettingsPatch::SetModelShown { model, shown }
-                if !self.host_takes_model_switches() =>
+                if !self.host_takes(tcode_protocol::BuildVersion::takes_model_switches) =>
             {
                 let mut hidden_models = self
                     .profile_settings_with_edits_under_way(&profile_id)

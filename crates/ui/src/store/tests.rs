@@ -121,6 +121,7 @@ impl ScriptedSpace {
                     display_name: "Team model".into(),
                     is_default: true,
                     options: Vec::new(),
+                    hears: false,
                 }],
             }],
             policy: tcode_protocol::SpacePolicy::unrestricted(),
@@ -486,6 +487,7 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
                 display_name: "CLI model".into(),
                 is_default: true,
                 options: Vec::new(),
+                hears: false,
             }],
         )]
         .into(),
@@ -1478,6 +1480,8 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
                     records: vec![StoredEvent {
                         origin: None,
                         author: None,
+                        sender: None,
+                        delivery: None,
                         ts: Some(1),
                         event: tool.clone(),
                         elided: Some(700_000),
@@ -1544,6 +1548,8 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     let message = |id: &str, author: Option<Author>| StoredEvent {
         origin: None,
         author,
+        sender: None,
+        delivery: None,
         ts: Some(1),
         event: ev::user(id, id),
         elided: None,
@@ -1571,13 +1577,14 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
             ServerEvent::SessionEvent(record),
         )
     };
+    use super::MessageSource::User;
     workspace.update(cx, |store, cx| {
         store.show_alone("shared".into(), cx);
+        let source = |store: &WorkspaceStore, id: &str, cx: &App| {
+            store.message_source_for(store.sole_thread().as_deref(), id, cx)
+        };
         store.receive(snapshot(vec![message("owner", None)]), cx);
-        assert_eq!(
-            store.message_byline_for(store.sole_thread().as_deref(), "owner", cx),
-            None
-        );
+        assert_eq!(source(store, "owner", cx), Some(User(None)));
 
         let member = Author {
             device_id: "member-device".into(),
@@ -1585,33 +1592,125 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
         };
         store.receive(snapshot(vec![message("member", Some(member))]), cx);
         assert_eq!(
-            store
-                .message_byline_for(store.sole_thread().as_deref(), "member", cx)
-                .as_deref(),
-            Some("Alex's laptop")
+            source(store, "member", cx),
+            Some(User(Some("Alex's laptop".into())))
         );
         store.receive(shared_event(message("owner", None)), cx);
         assert_eq!(
-            store
-                .message_byline_for(store.sole_thread().as_deref(), "owner", cx)
-                .as_deref(),
-            Some(crate::tr!("member.owner").as_ref())
+            source(store, "owner", cx),
+            Some(User(Some(crate::tr_s!("member.owner"))))
         );
         assert_eq!(
-            store
-                .message_byline_for(store.sole_thread().as_deref(), "member", cx)
-                .as_deref(),
-            Some("Alex's laptop")
+            source(store, "member", cx),
+            Some(User(Some("Alex's laptop".into())))
         );
+    });
+}
 
-        let mut lead = message("lead", None);
-        lead.origin = Some(tcode_core::session::MessageOrigin::Agent);
-        store.receive(shared_event(lead), cx);
+#[gpui::test]
+fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppContext) {
+    use super::{Arrival, MessageSource};
+    use tcode_core::control::action;
+    use tcode_core::session::{
+        DeliveryHow, MessageDelivery, MessageOrigin, StoredEvent, ThreadRef,
+    };
+    let (workspace, _outgoing, _incoming, _link) =
+        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+    let agent = |id: &str, text: &str| StoredEvent {
+        origin: Some(MessageOrigin::Agent),
+        ..stored(1, ev::user(id, text))
+    };
+    let sent = |actor: &str, key: &str, message_id: Option<&str>| {
+        stored(
+            1,
+            AgentEvent::ControlAction(agent::ControlAction {
+                actor_thread_id: actor.into(),
+                actor_title: format!("{actor} title"),
+                actor_machine: None,
+                action: key.into(),
+                detail: None,
+                message_id: message_id.map(str::to_owned),
+                due: None,
+                delivery: None,
+            }),
+        )
+    };
+    let thread = |id: &str| ThreadRef {
+        thread_id: id.into(),
+        title: format!("{id} title"),
+        machine: None,
+    };
+    let callback = format!(
+        "{} reported.\nDone.",
+        tcode_core::notice::callback_header("kid", None, "Kid")
+    );
+    let records = vec![
+        agent("brief", "Survey the parser."),
+        sent("peer", action::SEND_QUEUED, None),
+        sent("child", action::SEND_STEERED, None),
+        agent("from-peer", "Keep the old bindings."),
+        sent("other", action::SEND_QUEUED, None),
+        agent("callback", &callback),
+        agent("from-other", "Write the table."),
+        sent("late", action::SEND_SCHEDULED, Some("lost")),
+        sent("known", action::SEND_QUEUED, Some("kept")),
+        StoredEvent {
+            sender: Some(thread("known")),
+            delivery: Some(MessageDelivery {
+                how: DeliveryHow::AfterTurn,
+                sent_at: None,
+                due: None,
+                message_id: Some("kept".into()),
+            }),
+            ..agent("from-known", "Here it is.")
+        },
+        agent("stray", "Nobody sent this."),
+    ];
+    let mut status = draft_status();
+    status.session_id = "child".into();
+    workspace.update(cx, |store, cx| {
+        let mut lead = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
+        lead.id = "lead".into();
+        lead.title = "lead title".into();
+        let mut child = SessionMeta::new(ProviderKind::Codex, "/project".into(), None);
+        child.id = "child".into();
+        child.parent_session_id = Some("lead".into());
+        store.receive(
+            index_envelope(index_snapshot(vec![], vec![lead, child])),
+            cx,
+        );
+        store.show_alone("child".into(), cx);
+        store.receive(status_envelope(&status), cx);
+        store.receive(session_snapshot("child", 0, records), cx);
+        let source = |id: &str| store.message_source_for(Some("child"), id, cx);
+        assert_eq!(source("brief"), Some(MessageSource::Lead(thread("lead"))));
         assert_eq!(
-            store
-                .message_byline_for(store.sole_thread().as_deref(), "lead", cx)
-                .as_deref(),
-            Some(crate::tr!("chat.from_orchestrator").as_ref())
+            source("from-peer"),
+            Some(MessageSource::Thread(thread("peer")))
+        );
+        assert_eq!(
+            source("callback"),
+            Some(MessageSource::Thread(ThreadRef {
+                title: "Kid".into(),
+                ..thread("kid")
+            }))
+        );
+        assert_eq!(
+            source("from-other"),
+            Some(MessageSource::Thread(thread("other")))
+        );
+        assert_eq!(
+            source("from-known"),
+            Some(MessageSource::Thread(thread("known")))
+        );
+        assert_eq!(source("stray"), Some(MessageSource::UnknownThread));
+        assert_eq!(
+            store.message_arrival_for(Some("child"), "kept", cx),
+            Some(Arrival::Stored("from-known".into()))
+        );
+        assert_eq!(
+            store.message_arrival_for(Some("child"), "lost", cx),
+            Some(Arrival::Lost)
         );
     });
 }

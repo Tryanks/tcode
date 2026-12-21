@@ -16,6 +16,7 @@ pub(super) struct TitleGeneration {
 impl AppState {
     pub(super) fn on_event(&mut self, session_id: &str, event: AgentEvent, cx: &mut HostCx) {
         let mut handed_over = Vec::new();
+        let mut accepted_envelope = None;
         if matches!(
             &event,
             AgentEvent::TurnCompleted { .. }
@@ -52,6 +53,10 @@ impl AppState {
             }
             AgentEvent::TurnAccepted { delivery_id } => {
                 self.on_turn_accepted(session_id, *delivery_id, cx);
+                return;
+            }
+            AgentEvent::ContinuationDeclined => {
+                self.continuation_declined(session_id, cx);
                 return;
             }
             AgentEvent::WorktreeRequested {
@@ -102,6 +107,9 @@ impl AppState {
                     }
                     self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
                 }
+                return;
+            }
+            AgentEvent::SessionClosed { .. } if self.suspended_thread_closed(session_id, cx) => {
                 return;
             }
             AgentEvent::SessionClosed { reason } => {
@@ -279,8 +287,10 @@ impl AppState {
 
             AgentEvent::TurnStarted { .. } => {
                 if let Some(resident) = self.resident_mut(session_id) {
-                    resident.turn_in_flight = true;
-                    resident.idle_since = None;
+                    resident.turn_began();
+                    if resident.meta.cut_off.is_some() {
+                        self.cut_off_turn_continues(session_id, cx);
+                    }
                 }
             }
             AgentEvent::SessionStarted { resume, model, .. } => {
@@ -372,16 +382,16 @@ impl AppState {
                 }
             }
             AgentEvent::SteerAccepted { request_id } => {
-                handed_over = self
-                    .resident_mut(session_id)
-                    .and_then(|resident| {
-                        let position = resident
-                            .pending_steers
-                            .iter()
-                            .position(|steer| steer.request_id == *request_id)?;
-                        Some(resident.pending_steers.remove(position).reports)
-                    })
-                    .unwrap_or_default();
+                if let Some(steer) = self.resident_mut(session_id).and_then(|resident| {
+                    let position = resident
+                        .pending_steers
+                        .iter()
+                        .position(|steer| steer.request_id == *request_id)?;
+                    Some(resident.pending_steers.remove(position))
+                }) {
+                    handed_over = steer.reports;
+                    accepted_envelope = Some(steer.envelope);
+                }
             }
             AgentEvent::SteerRejected { request_id } => {
                 self.record_event(session_id, &event, cx);
@@ -485,7 +495,27 @@ impl AppState {
             _ => {}
         }
         self.record_approval_event(session_id, &event);
+        let origin = cx.origin;
+        if self
+            .resident(session_id)
+            .is_some_and(|resident| resident.continuing)
+        {
+            cx.origin = Some(MessageOrigin::Server);
+        }
         self.record_handover(session_id, &event, &handed_over, cx);
+        cx.origin = origin;
+        if let Some(envelope) = accepted_envelope {
+            self.write_receipt(
+                session_id,
+                &envelope,
+                tcode_core::control::action::MESSAGE_DELIVERED,
+                Some(DeliveryHow::Steered),
+                cx,
+            );
+        }
+        if matches!(event, AgentEvent::TurnStarted { .. }) {
+            self.promote_queued_steers(session_id, cx);
+        }
         if let AgentEvent::ItemStarted(item) = &event {
             self.background_command_under_steer(session_id, item);
         }
@@ -537,8 +567,10 @@ impl AppState {
                 .filter(|active| active.meta.id == session_id)
             {
                 active.turn_in_flight = false;
-                let restartable =
-                    active.background_task_count == 0 && !native_subagents_running && !rewinding;
+                let restartable = active.background_task_count == 0
+                    && !native_subagents_running
+                    && !rewinding
+                    && self.suspension.is_none();
                 restart = restartable
                     && !active.queue.is_empty()
                     && !active.queue_held
@@ -631,31 +663,27 @@ impl AppState {
             }
             _ => None,
         };
-        let origin = match event {
+        let message = matches!(
+            event,
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::UserMessage { .. },
                 ..
-            })
-            | AgentEvent::SteerRequested { .. } => cx.origin,
-            _ => None,
-        };
+            }) | AgentEvent::SteerRequested { .. }
+        );
         let record = StoredEvent {
-            origin,
-            author: author.clone(),
+            origin: cx.origin.filter(|_| message),
+            author,
+            sender: cx.sender.clone().filter(|_| message),
+            delivery: cx.delivery.clone().filter(|_| message),
             ts: Some(ts),
             event: event.clone(),
             elided: None,
         };
+        let origin = record.origin;
+        let written = record.clone();
         if tcode_core::settlement::ThreadActivity::moves_clock(event)
             && let Some(activity) = self.thread_activity.get_mut(session_id)
         {
-            let message = matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem {
-                    content: ItemContent::UserMessage { .. },
-                    ..
-                }) | AgentEvent::SteerRequested { .. }
-            );
             let has_parent = message
                 && origin.is_none()
                 && self
@@ -699,10 +727,7 @@ impl AppState {
         self.enqueue_store_write(
             StoreWrite::AppendEvent {
                 id: session_id.to_string(),
-                ts,
-                author,
-                origin,
-                event: Box::new(event.clone()),
+                record: Box::new(written),
                 streams,
                 metas,
             },
@@ -745,8 +770,14 @@ impl AppState {
         }
 
         let Some(fallback_meta) = self.resident_mut(target_id).and_then(|active| {
-            active.meta.title.starts_with("New ").then(|| {
+            (active.meta.title.starts_with("New ")
+                && matches!(
+                    active.meta.title_origin,
+                    None | Some(TitleOrigin::Placeholder)
+                ))
+            .then(|| {
                 active.meta.title = fallback.clone();
+                active.meta.title_origin = Some(TitleOrigin::Automatic);
                 active.meta.updated_at = cx.clock().unix_secs();
                 active.meta.clone()
             })
@@ -754,6 +785,9 @@ impl AppState {
             return;
         };
         self.persist_meta(&fallback_meta, cx);
+        if self.names_itself(&fallback_meta) {
+            return;
+        }
 
         self.spawn_title_generation(
             fallback_meta,
@@ -1006,6 +1040,7 @@ impl AppState {
         self.mutate_meta(session_id, false, false, cx, |meta| {
             if meta.title == fallback {
                 meta.title = generated.to_string();
+                meta.title_origin = Some(TitleOrigin::Automatic);
                 true
             } else {
                 false
@@ -1072,6 +1107,7 @@ impl AppState {
 pub(super) fn title_turn_options() -> TurnOptions {
     TurnOptions {
         effort: Some(AI_TITLE_REASONING_EFFORT.into()),
+        continues_cut_off: false,
     }
 }
 

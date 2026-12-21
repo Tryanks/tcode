@@ -250,6 +250,10 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         true
     }
 
+    fn form_elicitation(&self) -> bool {
+        false
+    }
+
     fn accepts_http_mcp(&self, init: &acp::InitializeResponse) -> bool {
         init.agent_capabilities.mcp_capabilities.http || accepts_undeclared_http_mcp(init)
     }
@@ -686,6 +690,7 @@ impl Session {
         let Some((turn_id, generation, capabilities)) = self.with_state(|state| {
             let turn_id = state.turn.clone()?;
             state.prompt_generation += 1;
+            state.prompts_in_flight += 1;
             Some((
                 turn_id,
                 state.prompt_generation,
@@ -700,7 +705,8 @@ impl Session {
         );
         let pending = self.connection.send_request(request);
         let turn_tx = self.turn_tx.clone();
-        self.connection
+        let sent = self
+            .connection
             .spawn(async move {
                 let result = pending.block_task().await;
                 let _ = turn_tx
@@ -712,7 +718,11 @@ impl Session {
                     .await;
                 Ok(())
             })
-            .is_ok()
+            .is_ok();
+        if !sent {
+            self.with_state(|state| state.prompts_in_flight -= 1);
+        }
+        sent
     }
 
     pub(crate) async fn interrupt(&self, session_id: &acp::SessionId) {
@@ -949,7 +959,9 @@ where
                     .name(format!("tcode-acp-query-{name}"))
                     .connect_with(sdk::ByteStreams::new(stdin, stdout), async |connection| {
                         Ok(
-                            match initialize(&connection, &name, &launch, client_services).await {
+                            match initialize(&connection, &name, &launch, client_services, false)
+                                .await
+                            {
                                 Ok(init) => query(&connection, &init).await,
                                 Err(err) => Err(err),
                             },
@@ -1224,6 +1236,9 @@ async fn run_actor<D: Dialect>(
         })
         .await;
 
+    if let Ok(Exit::Suspended) = connection_result {
+        child.exited().await;
+    }
     let _ = child.kill();
     let _ = child.status().await;
 
@@ -1233,6 +1248,7 @@ async fn run_actor<D: Dialect>(
             return;
         }
         Ok(Exit::Closed(reason)) => Ok(reason),
+        Ok(Exit::Suspended) => Ok(None),
         Err(err) => Err(err),
     };
     if !session_started.load(Ordering::Acquire) {
@@ -1259,6 +1275,7 @@ async fn run_actor<D: Dialect>(
 enum Exit {
     StartFailed(AgentError),
     Closed(Option<String>),
+    Suspended,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1384,6 +1401,8 @@ async fn connected_actor<D: Dialect>(
 
     let session = client.session(connection.clone());
     let mut turn_seq: u64 = 0;
+    let mut suspending = false;
+    let prompts_settled = || state.lock_recover().prompts_in_flight == 0;
 
     let close_reason = loop {
         enum Input {
@@ -1409,6 +1428,18 @@ async fn connected_actor<D: Dialect>(
 
         match input {
             Input::Command(Ok(SessionCommand::Shutdown)) | Input::Command(Err(_)) => break None,
+            Input::Command(Ok(SessionCommand::Suspend)) => {
+                if !suspending {
+                    suspending = true;
+                    session.interrupt(&session_id).await;
+                    let interrupted = dialect.on_interrupt(&mut state.lock_recover());
+                    events.emit_all(interrupted).await;
+                }
+                if prompts_settled() {
+                    break None;
+                }
+            }
+            Input::Command(Ok(_)) if suspending => {}
             Input::Command(Ok(command)) => {
                 handle_command(
                     command,
@@ -1422,7 +1453,17 @@ async fn connected_actor<D: Dialect>(
                 )
                 .await;
             }
-            Input::Turn(outcome) => finish_turn(dialect, state, events, outcome).await,
+            Input::Turn(outcome) => {
+                {
+                    let mut state = state.lock_recover();
+                    state.prompts_in_flight = state.prompts_in_flight.saturating_sub(1);
+                }
+                finish_turn(dialect, state, events, outcome).await;
+                if suspending && prompts_settled() {
+                    break None;
+                }
+            }
+            Input::Io(_) if suspending => break None,
             Input::Io(reason) => break Some(reason),
         }
     };
@@ -1438,7 +1479,10 @@ async fn connected_actor<D: Dialect>(
         }
     }
 
-    Ok(Exit::Closed(close_reason))
+    Ok(match close_reason {
+        None if suspending => Exit::Suspended,
+        reason => Exit::Closed(reason),
+    })
 }
 
 struct TurnOutcome {
@@ -1456,7 +1500,14 @@ async fn handshake<D: Dialect>(
     events: &Sender<AgentEvent>,
 ) -> Result<(Established, bool), AgentError> {
     let name = dialect.name();
-    let init = initialize(connection, name, launch, dialect.client_services()).await?;
+    let init = initialize(
+        connection,
+        name,
+        launch,
+        dialect.client_services(),
+        dialect.form_elicitation(),
+    )
+    .await?;
     state.lock_recover().prompt_capabilities = init.agent_capabilities.prompt_capabilities.clone();
     let setup = Setup {
         connection,
@@ -1477,12 +1528,17 @@ async fn initialize(
     name: &str,
     launch: &Launch,
     client_services: bool,
+    form_elicitation: bool,
 ) -> Result<acp::InitializeResponse, AgentError> {
     let mut client_capabilities = acp::ClientCapabilities::new()
         .fs(acp::FileSystemCapabilities::new()
             .read_text_file(client_services)
             .write_text_file(client_services))
         .terminal(client_services);
+    if form_elicitation {
+        client_capabilities.elicitation =
+            Some(acp::ElicitationCapabilities::new().form(acp::ElicitationFormCapabilities::new()));
+    }
     client_capabilities.meta = launch.client_meta.clone();
     connection
         .call(
@@ -1534,6 +1590,7 @@ async fn handle_command<D: Dialect>(
                 let mut state = state.lock_recover();
                 state.turn = Some(id.clone());
                 state.prompt_generation += 1;
+                state.prompts_in_flight += 1;
                 let checkpoint = state
                     .options
                     .provider
@@ -1767,7 +1824,9 @@ async fn handle_command<D: Dialect>(
         | SessionCommand::SetGoal { .. }
         | SessionCommand::ClearGoal
         | SessionCommand::ReadAccountUsage { .. } => {}
-        SessionCommand::Shutdown => unreachable!("handled by the caller"),
+        SessionCommand::Suspend | SessionCommand::Shutdown => {
+            unreachable!("handled by the caller")
+        }
     }
 }
 
@@ -2463,6 +2522,7 @@ impl OptionRegistry {
                             id: option.value.clone(),
                             display_name: option.label.clone(),
                             options: Vec::new(),
+                            hears: false,
                         })
                         .collect(),
                 ),
@@ -2526,6 +2586,7 @@ pub(crate) struct State {
     cwd: PathBuf,
     turn: Option<String>,
     prompt_generation: u64,
+    prompts_in_flight: usize,
     loading: bool,
     tools: HashMap<String, ToolState>,
     text: Option<TextStream>,

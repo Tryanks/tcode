@@ -53,7 +53,8 @@ fn child_activity(
 }
 
 #[gpui::test]
-fn child_rows_report_settlement_and_approval_priority(cx: &mut TestAppContext) {
+fn the_summary_counts_each_row_by_the_state_the_row_shows(cx: &mut TestAppContext) {
+    use crate::store::SubThreadState;
     use tcode_core::project::WorktreeInfo;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
 
@@ -72,53 +73,104 @@ fn child_rows_report_settlement_and_approval_priority(cx: &mut TestAppContext) {
         sessions: vec![
             thread("lead", None),
             settled,
-            thread("unsettled", Some("lead")),
             asking,
+            thread("worker", Some("lead")),
+            thread("reported", Some("lead")),
+            thread("stalled", Some("lead")),
         ],
         summary: Default::default(),
     };
-    index.summary.activity.insert(
-        "asking".into(),
-        child_activity(
+    for (id, execution, delivery, report, approval) in [
+        (
+            "asking",
             AgentExecution::Waiting,
             AgentDelivery::Running,
             AgentReport::Expected,
             true,
-            None,
         ),
-    );
+        (
+            "worker",
+            AgentExecution::Working,
+            AgentDelivery::Running,
+            AgentReport::Expected,
+            false,
+        ),
+        (
+            "reported",
+            AgentExecution::Finished,
+            AgentDelivery::AwaitingSettle,
+            AgentReport::Reported,
+            false,
+        ),
+        (
+            "stalled",
+            AgentExecution::Finished,
+            AgentDelivery::Running,
+            AgentReport::Expected,
+            false,
+        ),
+    ] {
+        index.summary.activity.insert(
+            id.into(),
+            child_activity(execution, delivery, report, approval, None),
+        );
+    }
     let host = host_with_index(cx, index);
     let mut driver = crate::store::tests::LocalHostDriver::from_link(host.link.clone());
     driver.wait_until(cx, "child status", |cx| {
-        host.store
-            .read_with(cx, |store, _| store.agent_status("asking").is_some())
+        host.store.read_with(cx, |store, _| {
+            ["asking", "worker", "reported", "stalled"]
+                .iter()
+                .all(|id| store.agent_status(id).is_some())
+        })
     });
 
     host.store.read_with(cx, |store, cx| {
         let agents = Agents::of(store, "lead", cx);
-        let keys =
-            |rows: &[super::AgentRow]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
-        assert_eq!(keys(&agents.settled), ["settled"]);
-        assert_eq!(keys(&agents.running), ["unsettled", "asking"]);
-        assert_eq!(agents.count(), 2);
-        let asking = agents
-            .lines()
-            .into_iter()
-            .find(|line| line.key == "asking")
-            .unwrap();
+        let mut lines = agents.lines();
+        lines.sort_by(|a, b| a.key.cmp(&b.key));
         assert_eq!(
-            asking.state,
-            Some(super::AgentState::Attention(super::Attention::Approval))
+            lines
+                .iter()
+                .map(|line| (line.key.as_str(), line.state, line.settle.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("asking", SubThreadState::NeedsApproval, None),
+                (
+                    "reported",
+                    SubThreadState::Reported,
+                    Some(super::Settle::Here("reported".into()))
+                ),
+                (
+                    "stalled",
+                    SubThreadState::Stalled,
+                    Some(super::Settle::Here("stalled".into()))
+                ),
+                ("worker", SubThreadState::Working, None),
+            ]
         );
-        assert_eq!(asking.model.as_deref(), Some("gpt-6"));
-        assert_eq!(asking.branch.as_deref(), Some("tcode/asking"));
+        assert_eq!(lines[0].model.as_deref(), Some("gpt-6"));
+        assert_eq!(lines[0].branch.as_deref(), Some("tcode/asking"));
+        let counted = |state: &str| {
+            crate::tr!(
+                "agents.summary_state",
+                count = 1,
+                state = crate::tr!(state).as_ref()
+            )
+            .into_owned()
+        };
         assert_eq!(
             agents.summary(),
-            Some(format!(
-                "{} · {}",
-                crate::tr!("agents.summary_approval_one"),
-                crate::tr!("agents.summary_running", count = 2)
-            ))
+            Some(
+                [
+                    "agents.state_needs_approval",
+                    "agents.state_working",
+                    "agents.state_reported",
+                    "agents.state_stalled",
+                ]
+                .map(counted)
+                .join(" · ")
+            )
         );
     });
     host.link.close();
@@ -206,7 +258,14 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
     );
     assert_eq!(
         store.read_with(cx, |store, cx| Agents::of(store, "lead", cx).summary()),
-        Some(crate::tr!("agents.summary_running", count = 2).into_owned()),
+        Some(
+            crate::tr!(
+                "agents.summary_state",
+                count = 2,
+                state = crate::tr!("agents.state_working").as_ref()
+            )
+            .into_owned()
+        ),
     );
 
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -324,8 +383,8 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
 fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate(
     cx: &mut TestAppContext,
 ) {
+    use crate::store::SubThreadState;
     use agent::ItemStatus;
-    use tcode_core::settlement::AgentExecution;
     use tcode_protocol::NativeSubagentStatus;
 
     let thread = |id: &str, parent: Option<&str>, native: Option<&str>| {
@@ -416,16 +475,23 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             assert_eq!(agents.count(), 2);
             assert_eq!(
                 agents.summary(),
-                Some(crate::tr!("agents.summary_running_one").into_owned()),
+                Some(
+                    crate::tr!(
+                        "agents.summary_state",
+                        count = 1,
+                        state = crate::tr!("agents.state_background").as_ref()
+                    )
+                    .into_owned()
+                ),
             );
             let lines = agents.lines();
             assert_eq!(
                 lines.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(),
                 vec!["spawn_early", "spawn_recent"]
             );
-            assert_eq!(lines[0].execution, Some(AgentExecution::Background));
+            assert_eq!(lines[0].state, SubThreadState::Background);
             assert_eq!(lines[0].open.as_deref(), Some("mirror_early"));
-            assert_eq!(lines[1].execution, Some(AgentExecution::Finished));
+            assert_eq!(lines[1].state, SubThreadState::Completed);
             assert_eq!(lines[1].preview.as_deref(), Some("Done"));
         });
     };

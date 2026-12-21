@@ -31,7 +31,7 @@ impl HarnessDialog {
             .filter(|detail| !detail.is_empty());
         if let Some(trouble) = trouble {
             column = column.child(
-                crate::material::notice(cx.theme().warning, cx)
+                crate::material::notice(crate::material::StatusTone::Warning, cx)
                     .dbg("harness-banner-profile")
                     .child(div().grow_min().text_secondary(false, cx).child(trouble)),
             );

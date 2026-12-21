@@ -11,7 +11,7 @@ use agent::{AgentEvent, ProviderKind, ResumeCursor, ThreadItem, TurnStatus};
 use serde_json::json;
 
 use crate::store::{Mutation, SessionStore};
-use tcode_core::project::{Project, SessionMeta};
+use tcode_core::project::{Project, SessionMeta, TitleOrigin};
 pub use tcode_protocol::{ExternalHistory, ExternalThread, RecentDir, SourceTool};
 
 #[derive(Debug, Clone)]
@@ -172,10 +172,16 @@ pub fn import_thread(
 
     let mut meta = SessionMeta::new(provider, project.root.clone(), None);
     meta.project_id = Some(project.id.clone());
-    meta.title = thread
+    let named = thread
         .title_hint
         .clone()
-        .or_else(|| converted.title.clone())
+        .or_else(|| converted.title.clone());
+    meta.title_origin = Some(if named.is_some() {
+        TitleOrigin::Given
+    } else {
+        TitleOrigin::Automatic
+    });
+    meta.title = named
         .or_else(|| title_user.map(title_from_text))
         .unwrap_or_else(|| format!("Imported {} thread", thread.source.display_name()));
     meta.created_at = converted.created_ms / 1000;

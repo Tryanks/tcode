@@ -297,10 +297,9 @@ impl PullRequestView {
             kids!(kids!(h_flex()
             .gap_2()
             .items_center()
-            .text_secondary(compact, cx), material::semantic_chip(
+            .text_secondary(compact, cx), material::status_chip(
+                material::StatusTone::Info,
                 t!("review.pending"),
-                cx.theme().info.opacity(0.1),
-                cx.theme().info,
                 cx,
             ), fade_text(lines_label(
                 comment.start_line,
@@ -411,10 +410,9 @@ impl PullRequestView {
             .id(ss!("pr-off-diff-pending-{id}"))
             .text_secondary(false, cx)
             .fg(cx)
-            .child(material::semantic_chip(
+            .child(material::status_chip(
+                material::StatusTone::Info,
                 t!("review.pending"),
-                cx.theme().info.opacity(0.1),
-                cx.theme().info,
                 cx,
             ));
         off_diff_row_fields(
@@ -428,7 +426,7 @@ impl PullRequestView {
                 row,
                 div()
                     .flex_none()
-                    .text_color(cx.theme().warning)
+                    .text_color(cx.theme().warning_foreground)
                     .child(fade_text(t!("review.line_changed"))),
                 super::detail::icon_action(
                     ss!("pr-pending-copy-{id}"),
@@ -546,7 +544,7 @@ impl PullRequestView {
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .text_color(cx.theme().warning),
+                        .text_color(cx.theme().warning_foreground),
                     Icon::new(IconName::TriangleAlert),
                     fade_text(t!("review.head_changed"))
                 )))
@@ -966,7 +964,7 @@ impl PullRequestView {
                 cx,
             ), if unplaced > 0 => div()
                         .text_secondary(compact, cx)
-                        .text_color(cx.theme().warning)
+                        .text_color(cx.theme().warning_foreground)
                         .child(if unplaced == 1 {
                             ts!("review.unplaced_one")
                         } else {

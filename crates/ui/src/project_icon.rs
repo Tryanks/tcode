@@ -466,7 +466,7 @@ impl Render for Picker {
                         error.fold(
                             div()
                                 .text_secondary(false, cx)
-                                .text_color(cx.theme().danger)
+                                .text_color(cx.theme().danger_foreground)
                                 .child(error.value.clone()),
                         ),
                     )

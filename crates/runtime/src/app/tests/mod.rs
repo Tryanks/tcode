@@ -39,11 +39,34 @@ fn is_turn_end(event: &AgentEvent) -> bool {
     matches!(event, AgentEvent::TurnCompleted { .. })
 }
 
+fn item_status(view: &ClientView, id: &str, item_id: &str) -> Option<ItemStatus> {
+    view.timeline(id)
+        .entries
+        .iter()
+        .find(|entry| entry.id == item_id)
+        .and_then(|entry| match &entry.content {
+            EntryContent::Item(content) => content.status(),
+            _ => None,
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MirrorEnd {
     SubagentCompleted,
     ParentTurnThenSubagentCompleted,
     SessionClosed,
+    ForceTerminate,
+    CancelViewed,
+    CancelParked,
+}
+
+impl MirrorEnd {
+    fn ends_process(self) -> bool {
+        !matches!(
+            self,
+            MirrorEnd::SubagentCompleted | MirrorEnd::ParentTurnThenSubagentCompleted
+        )
+    }
 }
 
 fn assert_native_mirror_turn_lifecycle(
@@ -100,27 +123,56 @@ fn assert_native_mirror_turn_lifecycle(
         MirrorEnd::SessionClosed => {
             provider.play([AgentEvent::SessionClosed { reason: None }]);
         }
+        MirrorEnd::ForceTerminate => {
+            provider.fence(cx, parent);
+            state.cmd_ok(
+                cx,
+                Command::ForceTerminate {
+                    session_id: parent.into(),
+                },
+            );
+        }
+        MirrorEnd::CancelViewed | MirrorEnd::CancelParked => {
+            provider.fence(cx, parent);
+            if end == MirrorEnd::CancelParked {
+                state.leave(cx, parent);
+            }
+            state.cmd_ok(
+                cx,
+                Command::CancelAgent {
+                    session_id: parent.into(),
+                },
+            );
+        }
     }
     if late {
         provider.play([native_mirror_child_item(4)]);
     }
-    if end == MirrorEnd::SessionClosed {
-        cx.run_until_seen(|view| {
+    match end {
+        MirrorEnd::SessionClosed => cx.run_until_seen(|view| {
             has_record(view, parent, |event| {
                 matches!(event, AgentEvent::SessionClosed { .. })
             })
-        });
-    } else {
-        provider.fence(cx, parent);
+        }),
+        MirrorEnd::ForceTerminate => {
+            cx.run_until_seen(|view| has_record(view, parent, is_turn_end))
+        }
+        MirrorEnd::CancelViewed => {}
+        MirrorEnd::CancelParked => state.open(cx, parent),
+        _ => provider.fence(cx, parent),
     }
 
     let expected_items =
         3 + usize::from(end == MirrorEnd::ParentTurnThenSubagentCompleted) + usize::from(late);
-    let expected_status = if end == MirrorEnd::SessionClosed {
-        TurnStatus::Interrupted
+    let (expected_status, expected_item_status) = if end.ends_process() {
+        (TurnStatus::Interrupted, ItemStatus::Interrupted)
     } else {
-        TurnStatus::Completed
+        (TurnStatus::Completed, ItemStatus::Completed)
     };
+    assert_eq!(
+        item_status(cx.seen(), parent, "spawn-1"),
+        Some(expected_item_status)
+    );
     state.open(cx, &mirror_id);
     let (mut open, mut boundaries, mut items) = (false, 0, 0);
     for stored in cx.seen().records(&mirror_id) {
@@ -804,7 +856,7 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
         |_| {},
     );
     let build = ev::started(item::cmd("build", "make", ItemStatus::InProgress));
-    let stopped = test_clock().host_clock().unix_millis();
+    let stopped = crate::clock::HostClock::manual(&test_clock()).unix_millis();
     if restarted {
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
@@ -927,6 +979,7 @@ fn connect_mux_link(mux: &tcode_traverse::HostMux) -> tcode_client::HostLink {
 
 mod acp_catalog;
 mod background;
+mod cut_off;
 mod drafts;
 mod handoff;
 mod history;

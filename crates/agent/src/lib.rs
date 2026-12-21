@@ -18,6 +18,8 @@ mod claude_manifest;
 mod claude_plugins;
 #[cfg(feature = "process")]
 mod clock;
+#[cfg(all(feature = "process", any(test, feature = "test-support")))]
+pub use clock::ManualClock;
 #[cfg(feature = "process")]
 pub use clock::{Clock, Timekeeper};
 mod plugin_command;
@@ -267,6 +269,7 @@ pub struct Caps {
     pub session_move: bool,
     pub relayed_history: bool,
     pub side_questions: bool,
+    pub continues_cut_off_turn: bool,
 }
 
 impl Caps {
@@ -297,6 +300,7 @@ impl Caps {
         session_move: false,
         relayed_history: false,
         side_questions: false,
+        continues_cut_off_turn: false,
     };
 }
 
@@ -452,6 +456,7 @@ impl ProviderKind {
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
                 session_transfer: true,
+                continues_cut_off_turn: true,
                 ..Caps::BASE
             },
             ProviderKind::Codex => Caps {
@@ -924,6 +929,7 @@ pub struct SessionOptions {
     pub model: Option<String>,
     pub resume: Option<ResumeCursor>,
     pub fork: Option<ForkPoint>,
+    pub continue_cut_off: bool,
     pub binary_path: Option<PathBuf>,
     pub option_selections: Vec<OptionSelection>,
     pub mcp_servers: Vec<McpRegistration>,
@@ -952,6 +958,7 @@ impl SessionOptions {
             model: None,
             resume: None,
             fork: None,
+            continue_cut_off: false,
             binary_path,
             option_selections: Vec::new(),
             mcp_servers: Vec::new(),
@@ -1070,7 +1077,7 @@ pub fn claude_mcp_config_json<'a>(
 }
 
 crate::wire::wire_types! {
-    pub struct ModelSpec { id: String, display_name: String, is_default: bool, options: Vec<OptionDescriptor> }
+    pub struct ModelSpec { id: String, display_name: String, is_default: bool, options: Vec<OptionDescriptor>, ! hears: bool }
     pub enum OptionDescriptor @tag_kind {
         Select { id: String, label: String, options: Vec<SelectOption>, default_value: Option<String>, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<String>, = permissive: Option<String>, ? minimum: u64 },
         Boolean { id: String, label: String, default_value: bool, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<bool>, = permissive: Option<bool> },
@@ -1719,6 +1726,7 @@ crate::wire::wire_types! {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnOptions {
     pub effort: Option<String>,
+    pub continues_cut_off: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1893,6 +1901,7 @@ pub enum SessionCommand {
     ReadAccountUsage {
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
     },
+    Suspend,
     Shutdown,
 }
 
@@ -2126,6 +2135,7 @@ crate::wire::wire_types! {
         ProviderStartFailed { error: String },
         Error { message: String, fatal: bool },
         UsageLimitReached { resets_at: u64 },
+        ContinuationDeclined,
         SessionClosed { reason: Option<String> },
     }
     pub struct PlanStep @eq { step: String, status: PlanStepStatus }
@@ -2520,7 +2530,8 @@ crate::wire::wire_types! {
     pub enum ApprovalDecision @eq @snake { Cancel, Option(String), Feedback(String) }
     pub enum ContextFreshness @copy @default @eq @snake { #[default] Unknown, Current, LastKnown, Compacting, AwaitingObservation }
     pub enum ChildRequestAnswer @eq @tag_kind { Approval { decision: ApprovalDecision, ? label: String }, Input { answers: serde_json::Map<String, serde_json::Value> } }
-    pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String }
+    pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String, ? message_id: String, ? due: u64, ? delivery: DeliveryHow }
+    pub enum DeliveryHow @copy @eq @snake { Steered, Started, AfterTurn, Scheduled }
     pub struct Compaction @default @eq @sdefault { in_progress: bool, trigger: Option<String>, pre_tokens: Option<u64>, post_tokens: Option<u64>, dropped_tokens: Option<u64>, duration_ms: Option<u64> }
     pub struct TokenUsage @copy @default @sdefault { freshness: ContextFreshness, turn_processed_tokens: Option<u64>, input_tokens: Option<u64>, cached_input_tokens: Option<u64>, output_tokens: Option<u64>, used_tokens: Option<u64>, context_window: Option<u64>, total_processed_tokens: Option<u64>, cost_usd: Option<f64>, duration_ms: Option<u64> }
 }

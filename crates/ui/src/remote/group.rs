@@ -336,7 +336,7 @@ impl GroupSection {
 
     fn intro(&self, compact: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let risk = kids!(
-            notice(cx.theme().warning, cx)
+            notice(crate::material::StatusTone::Warning, cx)
                 .text_body(compact, cx)
                 .dbg("group-risk"),
             Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning_foreground),
@@ -693,7 +693,7 @@ fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
 
 fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElement {
     kids!(
-        notice(cx.theme().warning, cx)
+        notice(crate::material::StatusTone::Warning, cx)
             .flex_col()
             .items_start()
             .text_body(compact, cx)

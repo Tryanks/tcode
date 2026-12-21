@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use agent::{AgentEvent, FileChangeKind, ItemContent, ItemStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
+use tcode_core::control::action::is_receipt;
 use tcode_core::session::{EntryContent, Timeline, TimelineEntry};
 
 use crate::store::EventLog;
@@ -67,6 +68,10 @@ impl IndexedLog {
         let mut rewinds = Vec::new();
         let mut removed = HashMap::new();
         for (record, &row) in log.records.iter().zip(&log.rows) {
+            if matches!(&record.event, AgentEvent::ControlAction(action) if is_receipt(&action.action))
+            {
+                continue;
+            }
             if reorders_entries(&record.event) {
                 let before: Vec<(String, u64)> = timeline
                     .entries

@@ -382,6 +382,7 @@ struct ThreadFlags {
     working: bool,
     settle_blocked: bool,
     failed: bool,
+    cut_off: bool,
     background: (u32, u32),
     wakes: tcode_protocol::ThreadWakes,
     forks: bool,
@@ -392,7 +393,7 @@ struct ThreadFlags {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WaitingAgent {
-    approval: bool,
+    state: crate::store::SubThreadState,
     title: SharedString,
 }
 
@@ -409,6 +410,7 @@ struct ThreadRowState {
     waiting_agent: Option<WaitingAgent>,
     native_asking: Option<(row::StatusKind, SharedString)>,
     failed: bool,
+    cut_off: bool,
     auto_settle_enabled: bool,
     is_worktree: bool,
     show_unread: bool,
@@ -913,19 +915,36 @@ struct ThreadRows<'a> {
 fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<String, ThreadFlags> {
     let mut waiting_agents: HashMap<String, WaitingAgent> = HashMap::new();
     for meta in sessions.iter().filter(|meta| meta.is_dispatched()) {
-        let approval = store.pending_approval_for(&meta.id);
-        if !approval && !store.pending_user_input_for(&meta.id) {
+        use crate::store::{Attention, SubThreadState};
+        let attention = if store.pending_approval_for(&meta.id) {
+            Attention::Approval
+        } else if store.pending_user_input_for(&meta.id) {
+            Attention::Answer
+        } else {
+            continue;
+        };
+        let state = SubThreadState::of(
+            store.agent_status(&meta.id).as_ref(),
+            Some(meta),
+            Some(attention),
+            false,
+            true,
+        );
+        if !matches!(
+            state,
+            SubThreadState::NeedsApproval | SubThreadState::Asking
+        ) {
             continue;
         }
         let row = store.roster_row(&meta.id);
         if waiting_agents
             .get(&row)
-            .is_none_or(|waiting| approval && !waiting.approval)
+            .is_none_or(|waiting| state == SubThreadState::NeedsApproval && waiting.state != state)
         {
             waiting_agents.insert(
                 row,
                 WaitingAgent {
-                    approval,
+                    state,
                     title: meta.title.clone().into(),
                 },
             );
@@ -943,6 +962,7 @@ fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<St
                     working: store.turn_running_for(&meta.id),
                     settle_blocked: store.settle_blocked_for(&meta.id),
                     failed: store.failed_for(&meta.id),
+                    cut_off: meta.cut_off.is_some(),
                     background: {
                         let (tasks, agents) = store.activity(&meta.id).map_or((0, 0), |activity| {
                             (activity.background.tasks, activity.background.agents)

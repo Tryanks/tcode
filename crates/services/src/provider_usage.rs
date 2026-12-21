@@ -182,7 +182,10 @@ pub fn parse_antigravity_usage(value: &Value, fetched_at: u64) -> ProviderUsage 
                 kind,
                 scope: scope.clone(),
                 used_percent,
-                resets_at: bucket.get("reset_time").and_then(rfc3339_seconds),
+                resets_at: bucket
+                    .get("reset_time")
+                    .and_then(rfc3339_seconds)
+                    .filter(|&at| at > 0),
             });
         }
         sort_windows(&mut group_windows);
@@ -330,7 +333,7 @@ mod tests {
                     ]},
                     {"name": "Claude and GPT models", "buckets": [
                         {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-01-08T00:00:00Z"},
-                        {"id": "3p-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": null}
+                        {"id": "3p-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z"}
                     ]}
                 ]}}
             }),

@@ -275,7 +275,7 @@ impl ChatView {
                             h_flex().min_w_0().gap_1p5().items_center(),
                             crate::agents_panel::status_mark(
                                 &format!("chip-{key}"),
-                                line.execution,
+                                Some(line.state),
                                 window,
                                 cx,
                             ),

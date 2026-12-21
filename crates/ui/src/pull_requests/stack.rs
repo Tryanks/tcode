@@ -3,6 +3,7 @@ use crate::ui_prelude::*;
 use std::rc::Rc;
 
 use gpui::{ClipboardItem, Hsla};
+use gpui_base::StyledExt as _;
 use tcode_core::pull_request::{
     self as core_pr, PullRequestKey, PullRequestMergeMethod, PullRequestStackOperation,
     PullRequestState, StackBlocker, StackLayerCondition, StackLayerRole, StackMap,
@@ -22,7 +23,10 @@ use super::{
     row_state,
 };
 use crate::{
-    material, overlay::Notification, store::WorkspaceStore, widgets::Popover,
+    material::{self, StatusTone},
+    overlay::Notification,
+    store::WorkspaceStore,
+    widgets::Popover,
     widgets::spinner::Spinner,
 };
 
@@ -274,7 +278,8 @@ pub(super) fn operation_chip(
     compact: bool,
     cx: &App,
 ) -> AnyElement {
-    let (icon, color, label, tooltip) = chip_words(operation, host_now, cx);
+    let (icon, tone, label, tooltip) = chip_words(operation, host_now);
+    let mark = tone.mark(cx);
     let glyph = match operation.kind {
         StackOperationKind::Rebasing { .. } => None,
         _ => Some(crate::icon::IconNamed::path(icon)),
@@ -285,32 +290,32 @@ pub(super) fn operation_chip(
         h_flex()
             .id(chip_id.clone())
             .flex_none()
-            .rounded(material::radius_chip(cx))
+            .rounded_full()
             .text_secondary(compact, cx)
             .child(crate::motion::Sampled::new(move |window, cx| {
-                let color = crate::motion::step(
+                let mark = crate::motion::step(
                     (gpui::ElementId::from(id.clone()), "color"),
-                    color,
+                    mark,
                     window,
                     cx,
                 );
                 kids!(
                     h_flex()
-                        .gap_1()
+                        .gap(px(6.))
                         .items_center()
-                        .px_2()
-                        .py_0p5()
-                        .rounded(material::radius_chip(cx))
-                        .bg(color.opacity(0.1))
-                        .text_color(color),
+                        .font_medium()
+                        .text_color(cx.theme().muted_foreground),
                     crate::motion::cross_fade(
                         (gpui::ElementId::from(id.clone()), "glyph"),
                         glyph,
                         window,
                         cx,
-                        |glyph, _, _| match glyph {
-                            Some(path) => Icon::empty().path(path.clone()).into_any_element(),
-                            None => Spinner::new().into_any_element(),
+                        move |glyph, _, _| match glyph {
+                            Some(path) => Icon::empty()
+                                .path(path.clone())
+                                .text_color(mark)
+                                .into_any_element(),
+                            None => Spinner::new().color(mark).into_any_element(),
                         },
                     ),
                     div()
@@ -331,7 +336,7 @@ pub(super) fn operation_chip(
         return match target {
             Some(target) => Button::new(ss!("pr-stack-operation-progress-{}", operation.stack))
                 .text()
-                .rounded(material::radius_chip(cx))
+                .rounded(cx.theme().tokens.radius.full)
                 .aria_label(label.clone())
                 .tooltip(tooltip.clone())
                 .on_click(move |_, window, cx| open_progress(target.clone(), window, cx))
@@ -360,7 +365,7 @@ pub(super) fn operation_chip(
     let popover = Popover::new(ss!("pr-stack-operation-popover-{}", operation.stack)).trigger(
         Button::new(ss!("pr-stack-operation-trigger-{}", operation.stack))
             .text()
-            .rounded(material::radius_chip(cx))
+            .rounded(cx.theme().tokens.radius.full)
             .aria_label(format!("{label}, {}", ts!("operation_id", id = id)))
             .tooltip(tooltip.clone())
             .child(chip()),
@@ -414,8 +419,7 @@ pub(super) fn operation_chip(
 pub(super) fn chip_words(
     operation: &PullRequestStackOperation,
     host_now: u64,
-    cx: &App,
-) -> (IconName, Hsla, String, String) {
+) -> (IconName, StatusTone, String, String) {
     let ago = super::detail::ago(operation.started_at, host_now);
     match &operation.kind {
         StackOperationKind::Merging {
@@ -428,14 +432,14 @@ pub(super) fn chip_words(
             }
             (
                 IconName::Hourglass,
-                cx.theme().warning,
+                StatusTone::Warning,
                 ts!("chip_merging"),
                 tooltip,
             )
         }
         StackOperationKind::MergeUnconfirmed { .. } => (
             IconName::CircleQuestionMark,
-            cx.theme().warning,
+            StatusTone::Warning,
             ts!("chip_unconfirmed"),
             ts!("chip_unconfirmed_tooltip"),
         ),
@@ -450,25 +454,25 @@ pub(super) fn chip_words(
                 })
                 .count();
             let label = ts!("chip_rebasing", done = done, count = layers.len());
-            (IconName::RefreshCw, cx.theme().info, label.clone(), label)
+            (IconName::RefreshCw, StatusTone::Info, label.clone(), label)
         }
         StackOperationKind::RebaseEnded { layers } => {
-            let (icon, color, label) = match layers
+            let (icon, tone, label) = match layers
                 .iter()
                 .find(|layer| matches!(layer.step, StackRebaseStep::Failed { .. }))
             {
                 Some(failed) => (
                     IconName::CircleX,
-                    cx.theme().danger,
+                    StatusTone::Danger,
                     ts!("result_rebase_stopped", number = failed.number),
                 ),
                 None => (
                     IconName::CircleCheck,
-                    cx.theme().success,
+                    StatusTone::Success,
                     ts!("result_rebased", stack = operation.stack),
                 ),
             };
-            (icon, color, label.clone(), label)
+            (icon, tone, label.clone(), label)
         }
     }
 }
@@ -496,17 +500,21 @@ pub(super) fn map_selector(
         .operation
         .as_ref()
         .and_then(|operation| match operation.kind {
-            StackOperationKind::Merging { .. } => {
-                Some((IconName::Hourglass, cx.theme().warning, "trigger_merging"))
-            }
+            StackOperationKind::Merging { .. } => Some((
+                IconName::Hourglass,
+                cx.theme().warning_foreground,
+                "trigger_merging",
+            )),
             StackOperationKind::MergeUnconfirmed { .. } => Some((
                 IconName::CircleQuestionMark,
-                cx.theme().warning,
+                cx.theme().warning_foreground,
                 "trigger_unconfirmed",
             )),
-            StackOperationKind::Rebasing { .. } => {
-                Some((IconName::RefreshCw, cx.theme().info, "trigger_rebasing"))
-            }
+            StackOperationKind::Rebasing { .. } => Some((
+                IconName::RefreshCw,
+                cx.theme().info_foreground,
+                "trigger_rebasing",
+            )),
             StackOperationKind::RebaseEnded { .. } => None,
         });
     if let Some((_, _, suffix)) = status {
@@ -665,8 +673,8 @@ fn map_content(
             ),
             StackLayerRole::Blocks(kind) => {
                 let (color, label) = match kind {
-                    StackBlocker::Draft => (theme.warning, ts!("blocks_draft")),
-                    StackBlocker::Closed => (theme.danger, ts!("blocks_closed")),
+                    StackBlocker::Draft => (theme.warning_foreground, ts!("blocks_draft")),
+                    StackBlocker::Closed => (theme.danger_foreground, ts!("blocks_closed")),
                 };
                 (
                     kids!(
@@ -1316,7 +1324,7 @@ fn changed_warning_banner(
     let theme = cx.theme();
     Some(shown.fold(kids!(
             warning_wash(cx),
-            line(IconName::TriangleAlert, theme.warning, ts!("changed")),
+            line(IconName::TriangleAlert, theme.warning_foreground, ts!("changed")),
             div().child(shown.value.clone()),
             Button::new(ids.1)
                 .outline_xs()
@@ -1341,7 +1349,7 @@ fn notes(cx: &App) -> gpui::Div {
 }
 
 fn warning_wash(cx: &App) -> gpui::Div {
-    material::notice(cx.theme().warning, cx)
+    material::notice(crate::material::StatusTone::Warning, cx)
         .flex_col()
         .items_start()
         .text_xs_tok(cx)
@@ -1782,9 +1790,9 @@ impl Render for StackDialog {
                                 tag_badge(
                                     IconName::Lock,
                                     if layer.draft {
-                                        theme.warning
+                                        theme.warning_foreground
                                     } else {
-                                        theme.danger
+                                        theme.danger_foreground
                                     },
                                     t_if!(layer.draft, "blocks_draft", "blocks_closed")
                                         .into_owned(),
@@ -1841,20 +1849,24 @@ impl Render for StackDialog {
                         "merge".into(),
                         (
                             IconName::GitMerge,
-                            theme.info,
+                            theme.info_foreground,
                             ts!("note_merge", count = count, base = state.base),
                         ),
                     )];
                     if state.merge_queue {
                         notes.push((
                             "queue".into(),
-                            (IconName::ListOrdered, theme.info, ts!("note_queue")),
+                            (
+                                IconName::ListOrdered,
+                                theme.info_foreground,
+                                ts!("note_queue"),
+                            ),
                         ));
                     }
                     for b in &blockers {
                         notes.push((
                             ss!("blocker-{b}"),
-                            (IconName::Lock, theme.danger, b.clone()),
+                            (IconName::Lock, theme.danger_foreground, b.clone()),
                         ));
                     }
                     let links = target.store.read(cx).pull_requests(&target.session);
@@ -1874,7 +1886,7 @@ impl Render for StackDialog {
                                     ss!("checks-{}", l.number),
                                     (
                                         IconName::CircleX,
-                                        theme.danger,
+                                        theme.danger_foreground,
                                         ts!("note_checks", number = l.number),
                                     ),
                                 ));
@@ -1886,7 +1898,7 @@ impl Render for StackDialog {
                                     ss!("changes-{}", l.number),
                                     (
                                         IconName::MessageSquareWarning,
-                                        theme.danger,
+                                        theme.danger_foreground,
                                         ts!("note_changes", number = l.number),
                                     ),
                                 ));
@@ -1907,7 +1919,7 @@ impl Render for StackDialog {
                             "unconfirmed".into(),
                             (
                                 IconName::CircleQuestionMark,
-                                theme.warning,
+                                theme.warning_foreground,
                                 ts!(
                                     "previous_unconfirmed",
                                     ago = super::detail::ago(
@@ -1944,7 +1956,11 @@ impl Render for StackDialog {
                                 Some(PullRequestStackPushAccess::MaintainerCanModify) => {
                                     tag_badge(IconName::Check, muted, ts!("access_maintainer"))
                                 }
-                                _ => tag_badge(IconName::Lock, theme.danger, ts!("access_denied")),
+                                _ => tag_badge(
+                                    IconName::Lock,
+                                    theme.danger_foreground,
+                                    ts!("access_denied"),
+                                ),
                             };
                             layer_row(Some(index), layer, tag, true, false, cx)
                         })
@@ -1971,7 +1987,7 @@ impl Render for StackDialog {
                             line(IconName::GitBranch, muted, ts!("rebase_step_local"))
                         ),
                         crate::typography::secondary(ts!("rebase_no_promise", machine = machine), false, cx),
-                        if !blockers.is_empty() => notes(cx).children(blockers.iter().map(|b| line(IconName::Lock, theme.danger, b.clone())))
+                        if !blockers.is_empty() => notes(cx).children(blockers.iter().map(|b| line(IconName::Lock, theme.danger_foreground, b.clone())))
                     );
                     ready = blockers.is_empty() && self.notice.is_none();
                 }
@@ -2117,7 +2133,7 @@ fn step_parts(
         StackRebaseStep::Pushing => (Spinner::new().into_any_element(), ts!("step_pushing")),
         StackRebaseStep::Pushed { from, to } => (
             Icon::new(IconName::CircleCheck)
-                .text_color(theme.success)
+                .text_color(theme.success_foreground)
                 .into_any_element(),
             ts!("step_pushed", from = short(from), to = short(to)),
         ),
@@ -2134,9 +2150,9 @@ fn step_parts(
                 _ => IconName::CircleX,
             })
             .text_color(match reason {
-                StackRebaseFailure::PushUnconfirmed => theme.warning,
+                StackRebaseFailure::PushUnconfirmed => theme.warning_foreground,
                 StackRebaseFailure::Stopped => muted,
-                _ => theme.danger,
+                _ => theme.danger_foreground,
             })
             .into_any_element(),
             match reason {

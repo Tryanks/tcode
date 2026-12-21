@@ -188,6 +188,7 @@ impl AppState {
             subagent: meta.has_lead(),
             model_guide: meta.guide_for.is_some(),
             machines: self.settings.control.machines && self.machine_link().is_ok(),
+            title: self.settings.agent_titles,
         }
     }
 
@@ -204,17 +205,54 @@ impl AppState {
     }
 
     pub(super) fn control_offered(&self, meta: &SessionMeta) -> bool {
-        self.settings.control.enabled
-            && self.mcp.control.url.is_some()
-            && meta.provider.caps().mcp_servers
+        self.settings.control.enabled && self.control_reachable(meta)
+    }
+
+    pub(super) fn control_server_offered(&self, meta: &SessionMeta) -> bool {
+        (self.settings.control.enabled || self.settings.agent_titles)
+            && self.control_reachable(meta)
+    }
+
+    fn control_reachable(&self, meta: &SessionMeta) -> bool {
+        self.mcp.control.url.is_some() && meta.provider.caps().mcp_servers
+    }
+
+    pub(in crate::app) fn control_offering(&self, meta: &SessionMeta) -> control_mcp::Offered {
+        self.mcp
+            .control_source
+            .as_ref()
+            .and_then(|source| source.offered(&meta.id))
+            .unwrap_or_else(|| {
+                let access = self.control_access(meta);
+                control_mcp::Offered {
+                    tools: control_mcp::tool_descriptions(&access),
+                    instructions: control_mcp::instructions(&access),
+                }
+            })
+    }
+
+    pub(in crate::app) fn names_itself(&self, meta: &SessionMeta) -> bool {
+        self.settings.agent_titles
+            && self.mcp.control.registrations.contains_key(&meta.id)
+            && self
+                .resident(&meta.id)
+                .is_some_and(|session| session.mcp_servers_attached)
+            && self
+                .control_offering(meta)
+                .tools
+                .iter()
+                .any(|(name, _)| name == control_mcp::SET_TITLE)
     }
 
     pub(super) fn control_registration_for(
         &mut self,
         meta: &SessionMeta,
     ) -> Option<agent::McpRegistration> {
-        if !self.control_offered(meta) {
+        if !self.control_server_offered(meta) {
             return None;
+        }
+        if let Some(source) = &self.mcp.control_source {
+            source.forget(&meta.id);
         }
         let registration = self
             .mcp
@@ -304,14 +342,18 @@ impl AppState {
         authored_cx.author = None;
         authored_cx.space = self.turn_space_of(&thread_id);
         let cx = &mut authored_cx;
-        let answer = match self.find_meta(&thread_id) {
-            _ if !self.settings.control.enabled => Answer::Now(Err(
-                "tcode_control is turned off in Settings → Control".into(),
-            )),
-            Some(meta) if meta.archived_at.is_some() => {
+        let turned_off = match &op {
+            ControlOp::SetTitle(_) => (!self.settings.agent_titles)
+                .then_some("set_title is turned off in Settings → Threads"),
+            _ => (!self.settings.control.enabled)
+                .then_some("tcode_control is turned off in Settings → Control"),
+        };
+        let answer = match (turned_off, self.find_meta(&thread_id)) {
+            (Some(refusal), _) => Answer::Now(Err(refusal.into())),
+            (None, Some(meta)) if meta.archived_at.is_some() => {
                 Answer::Now(Err("this thread is archived".into()))
             }
-            Some(meta) => {
+            (None, Some(meta)) => {
                 let caller = self.caller_of(&meta);
                 match machine {
                     Some(machine) => self.forward_control_op(&caller, machine, op, cx),
@@ -321,7 +363,7 @@ impl AppState {
                     },
                 }
             }
-            None => Answer::Now(Err("unknown thread".into())),
+            (None, None) => Answer::Now(Err("unknown thread".into())),
         };
         self.answer_control_call(answer, reply, cx);
     }
@@ -461,6 +503,7 @@ impl AppState {
             ControlOp::DeleteThreads(p) => return self.op_delete_threads(caller, p, cx),
             ControlOp::Rewind(p) => return self.op_rewind(caller, p, cx),
             ControlOp::PatchSettings(p) => self.op_patch_settings(caller, p, cx),
+            ControlOp::SetTitle(p) => self.op_set_title(caller, p, cx),
             ControlOp::SetModelGuide(p) => self.op_set_model_guide(caller, p, cx),
             ControlOp::ListMachines(p) => return self.op_list_machines(caller, p, cx),
             ControlOp::StartThreadOnMachine(p) => {
@@ -468,6 +511,39 @@ impl AppState {
             }
         };
         Answer::Now(now)
+    }
+
+    pub(in crate::app) fn caller_ref(&self, caller: &Caller) -> ThreadRef {
+        ThreadRef {
+            thread_id: caller.thread_id.clone(),
+            title: match &caller.machine {
+                Some(remote) => remote.title.clone(),
+                None => self
+                    .find_meta(&caller.thread_id)
+                    .map(|meta| meta.title)
+                    .unwrap_or_default(),
+            },
+            machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
+        }
+    }
+
+    pub(in crate::app) fn control_action(
+        &self,
+        caller: &Caller,
+        action: &str,
+        detail: Option<String>,
+    ) -> ControlAction {
+        let actor = self.caller_ref(caller);
+        ControlAction {
+            actor_thread_id: actor.thread_id,
+            actor_title: actor.title,
+            actor_machine: actor.machine,
+            action: action.to_owned(),
+            detail,
+            message_id: None,
+            due: None,
+            delivery: None,
+        }
     }
 
     pub(in crate::app) fn audit(
@@ -478,36 +554,22 @@ impl AppState {
         detail: Option<String>,
         cx: &mut HostCx,
     ) {
-        let actor_title = match &caller.machine {
-            Some(remote) => remote.title.clone(),
-            None => self
-                .find_meta(&caller.thread_id)
-                .map(|meta| meta.title)
-                .unwrap_or_default(),
-        };
+        let action = self.control_action(caller, action, detail);
+        self.audit_action(target, action, cx);
+    }
+
+    pub(in crate::app) fn audit_action(
+        &mut self,
+        target: &str,
+        action: ControlAction,
+        cx: &mut HostCx,
+    ) {
         let target_title = self
             .find_meta(target)
             .map(|meta| meta.title)
             .unwrap_or_default();
-        let action = ControlAction {
-            actor_thread_id: caller.thread_id.clone(),
-            actor_title,
-            actor_machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
-            action: action.to_owned(),
-            detail,
-        };
         let at = cx.clock().unix_millis();
         self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
-        if caller.machine.is_none() && target != caller.thread_id {
-            let in_caller = ControlAction {
-                detail: Some(match &action.detail {
-                    Some(detail) => format!("{target_title} — {detail}"),
-                    None => target_title.clone(),
-                }),
-                ..action.clone()
-            };
-            self.record_event(&caller.thread_id, &AgentEvent::ControlAction(in_caller), cx);
-        }
         self.control.activity.push_front(ControlActivityEntry {
             target_thread_id: target.to_owned(),
             target_title,

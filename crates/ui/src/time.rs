@@ -71,6 +71,23 @@ pub(crate) fn format_span(secs: u64) -> String {
     }
 }
 
+pub(crate) fn format_moment(unix_secs: u64, now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::{Local, TimeZone as _};
+    let Some(at) = Local.timestamp_opt(unix_secs as i64, 0).single() else {
+        return String::new();
+    };
+    let time = at.format("%-I:%M %p").to_string();
+    match (at.date_naive() - now.date_naive()).num_days() {
+        0 => time,
+        1 => ts!("tomorrow_at", time = time),
+        _ => ts!(
+            "date_at",
+            date = at.format("%Y-%m-%d").to_string(),
+            time = time
+        ),
+    }
+}
+
 pub fn humanize_ago(secs: u64) -> String {
     if secs < 60 {
         ts!("just_now")

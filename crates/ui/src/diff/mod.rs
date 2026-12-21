@@ -23,8 +23,8 @@ impl RenderAppearance {
         Self {
             theme: theme.highlight_theme.clone(),
             colors: model::DiffColors {
-                added_word_bg: theme.success.opacity(0.30),
-                removed_word_bg: theme.danger.opacity(0.28),
+                added_word_bg: theme.success_border,
+                removed_word_bg: theme.danger_border,
             },
             whitespace_style: HighlightStyle {
                 color: Some(theme.muted_foreground),
@@ -94,8 +94,10 @@ pub(crate) fn line_stats(
     kids!(
         row.flex_none().text_meta_mono(compact, cx),
         div()
-            .text_color(cx.theme().success)
+            .text_color(cx.theme().success_foreground)
             .child(format!("+{added}")),
-        div().text_color(cx.theme().danger).child(removed_el)
+        div()
+            .text_color(cx.theme().danger_foreground)
+            .child(removed_el)
     )
 }

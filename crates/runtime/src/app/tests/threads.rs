@@ -674,14 +674,14 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     assert!(!cx.seen().timeline(&fork_id).turn_running);
     let records = cx.seen().records(&fork_id).to_vec();
     assert!(matches!(records[0].event, AgentEvent::TurnStarted { .. }));
-    assert!(matches!(records[1].event, AgentEvent::CheckpointsCleared));
     assert!(matches!(
-        records[2].event,
+        records[1].event,
         AgentEvent::TurnCompleted {
             status: TurnStatus::Interrupted,
             ..
         }
     ));
+    assert!(matches!(records[2].event, AgentEvent::CheckpointsCleared));
 
     let fork_id =
         extract!(fork_of(cx, "empty-source").unwrap(), CommandResponse::SessionId(Some(id)) => id);

@@ -75,62 +75,78 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let settings = self.store.read(cx).settings();
-        let threads = vec![
-            self.title_generation_row(cx),
-            self.bool_setting(
-                ("delete-confirm", "reset-delete-confirm"),
-                (
-                    t!("delete_confirmation.title"),
-                    t!("delete_confirmation.description"),
+        let agent_titles = self
+            .store
+            .read(cx)
+            .host_takes(tcode_protocol::BuildVersion::takes_agent_titles)
+            .then(|| {
+                self.bool_setting(
+                    ("agent-titles", "reset-agent-titles"),
+                    (t!("agent_titles.title"), t!("agent_titles.description")),
+                    (settings.agent_titles, false),
+                    cx,
+                    SettingsPatch::AgentTitles,
+                )
+            });
+        let threads = agent_titles
+            .into_iter()
+            .chain([
+                self.title_generation_row(cx),
+                self.bool_setting(
+                    ("delete-confirm", "reset-delete-confirm"),
+                    (
+                        t!("delete_confirmation.title"),
+                        t!("delete_confirmation.description"),
+                    ),
+                    (!settings.skip_delete_confirmation, true),
+                    cx,
+                    |checked| SettingsPatch::SkipDeleteConfirmation(!checked),
                 ),
-                (!settings.skip_delete_confirmation, true),
-                cx,
-                |checked| SettingsPatch::SkipDeleteConfirmation(!checked),
-            ),
-            self.bool_setting(
-                ("scroll-to-latest-on-send", "reset-scroll-to-latest-on-send"),
-                (
-                    t!("scroll_to_latest_on_send.title"),
-                    t!("scroll_to_latest_on_send.description"),
+                self.bool_setting(
+                    ("scroll-to-latest-on-send", "reset-scroll-to-latest-on-send"),
+                    (
+                        t!("scroll_to_latest_on_send.title"),
+                        t!("scroll_to_latest_on_send.description"),
+                    ),
+                    (settings.scroll_to_latest_on_send, true),
+                    cx,
+                    SettingsPatch::ScrollToLatestOnSend,
                 ),
-                (settings.scroll_to_latest_on_send, true),
-                cx,
-                SettingsPatch::ScrollToLatestOnSend,
-            ),
-            self.bool_setting(
-                ("shorten-long-commands", "reset-shorten-long-commands"),
-                (
-                    t!("shorten_long_commands.title"),
-                    t!("shorten_long_commands.description"),
+                self.bool_setting(
+                    ("shorten-long-commands", "reset-shorten-long-commands"),
+                    (
+                        t!("shorten_long_commands.title"),
+                        t!("shorten_long_commands.description"),
+                    ),
+                    (settings.shorten_long_commands, true),
+                    cx,
+                    SettingsPatch::ShortenLongCommands,
                 ),
-                (settings.shorten_long_commands, true),
-                cx,
-                SettingsPatch::ShortenLongCommands,
-            ),
-            self.bool_setting(
-                (
-                    "background-commands-on-steer",
-                    "reset-background-commands-on-steer",
+                self.bool_setting(
+                    (
+                        "background-commands-on-steer",
+                        "reset-background-commands-on-steer",
+                    ),
+                    (
+                        t!("background_commands_on_steer.title"),
+                        t!("background_commands_on_steer.description"),
+                    ),
+                    (settings.background_commands_on_steer, false),
+                    cx,
+                    SettingsPatch::BackgroundCommandsOnSteer,
                 ),
-                (
-                    t!("background_commands_on_steer.title"),
-                    t!("background_commands_on_steer.description"),
+                self.bool_setting(
+                    ("resume-on-limit-reset", "reset-resume-on-limit-reset"),
+                    (
+                        t!("resume_on_limit_reset.title"),
+                        t!("resume_on_limit_reset.description"),
+                    ),
+                    (settings.resume_on_limit_reset, true),
+                    cx,
+                    SettingsPatch::ResumeOnLimitReset,
                 ),
-                (settings.background_commands_on_steer, false),
-                cx,
-                SettingsPatch::BackgroundCommandsOnSteer,
-            ),
-            self.bool_setting(
-                ("resume-on-limit-reset", "reset-resume-on-limit-reset"),
-                (
-                    t!("resume_on_limit_reset.title"),
-                    t!("resume_on_limit_reset.description"),
-                ),
-                (settings.resume_on_limit_reset, true),
-                cx,
-                SettingsPatch::ResumeOnLimitReset,
-            ),
-        ];
+            ])
+            .collect::<Vec<_>>();
         let settling = self.settling_rows(&settings, window, cx);
         let panels = self.panel_rows(&settings, cx);
         let can_manage_host = self.store.read(cx).can_manage_host();
