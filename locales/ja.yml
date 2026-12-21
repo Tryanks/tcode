@@ -127,6 +127,8 @@ chat:
     schedule: "上限のリセット後に再開"
   steering: "追加指示中…"
   steered: "追加指示済み"
+  message_expand: "メッセージ全体を表示"
+  message_collapse: "メッセージを折りたたむ"
   plan_title: "計画"
   plan_feedback_hint: "計画を承認するか、下に返信して計画を続けてください。"
   plan_mode_entered: "プランモードに入りました"

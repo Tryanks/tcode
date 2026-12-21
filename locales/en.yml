@@ -127,6 +127,8 @@ chat:
     schedule: "Resume when limit resets"
   steering: "Steering…"
   steered: "Steered"
+  message_expand: "Show full message"
+  message_collapse: "Collapse message"
   plan_title: "Plan"
   plan_feedback_hint: "Approve the plan, or reply below to keep planning."
   plan_mode_entered: "Entered plan mode"
