@@ -411,6 +411,7 @@ impl AppState {
                 child.timeline.mark_idle();
                 child.shutdown_to_idle();
             }
+            self.interrupt_native_subagent_work(thread_id, cx);
         } else {
             self.drop_background(thread_id, cx);
         }

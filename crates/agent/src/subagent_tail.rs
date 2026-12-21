@@ -214,6 +214,7 @@ fn launch_acknowledged(value: &Value, output: &str) -> bool {
 
 pub(crate) struct TailReader {
     tail: JsonlTailer,
+    previous: Vec<JsonlTailer>,
     mapper: TranscriptMapper,
 }
 
@@ -221,8 +222,18 @@ impl TailReader {
     pub(crate) fn new(path: PathBuf, parent_id: impl Into<String>) -> Self {
         Self {
             tail: JsonlTailer::new(path),
+            previous: Vec::new(),
             mapper: TranscriptMapper::new(parent_id),
         }
+    }
+
+    pub(crate) fn follow(&mut self, path: PathBuf) {
+        let previous = std::mem::replace(&mut self.tail, JsonlTailer::new(path));
+        self.previous.push(previous);
+    }
+
+    pub(crate) fn retire_previous(&mut self) {
+        self.previous.clear();
     }
 
     pub(crate) fn take_model(&mut self) -> Option<(Option<String>, Option<String>)> {
@@ -230,10 +241,18 @@ impl TailReader {
     }
 
     pub(crate) fn read_appended(&mut self) -> std::io::Result<Vec<AgentEvent>> {
+        let Self {
+            tail,
+            previous,
+            mapper,
+        } = self;
         let mut events = Vec::new();
-        self.tail.read_json::<Value>(|value| {
-            events.extend(self.mapper.map_value(&value));
-        })?;
+        for tail in previous.iter_mut().chain([tail]) {
+            match tail.read_json::<Value>(|value| events.extend(mapper.map_value(&value))) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
+        }
         Ok(events)
     }
 }
@@ -273,14 +292,14 @@ pub(crate) fn find_transcript(
     if task_path.is_file() {
         return Some(task_path);
     }
+    let named = format!("agent-{task_id}.meta.json");
     for path in subagent_metas(&session_dir) {
-        let Ok(meta) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(meta) = serde_json::from_str::<Value>(&meta) else {
-            continue;
-        };
-        if meta.str_at("toolUseId") == Some(tool_use_id) {
+        let found = path.file_name().is_some_and(|name| name == named.as_str())
+            || std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|meta| serde_json::from_str::<Value>(&meta).ok())
+                .is_some_and(|meta| meta.str_at("toolUseId") == Some(tool_use_id));
+        if found {
             let transcript = path.with_file_name(
                 path.file_name()
                     .and_then(|name| name.to_str())?
@@ -346,7 +365,7 @@ pub(crate) fn model_and_effort(value: &Value) -> Option<(Option<String>, Option<
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let model = text(value.pointer("/message/model"));
+    let model = text(value.pointer("/message/model")).filter(|model| model != "<synthetic>");
     let effort = text(value.get("effort"));
     (model.is_some() || effort.is_some()).then_some((model, effort))
 }
@@ -462,26 +481,22 @@ mod tests {
     }
 
     #[test]
-    fn a_transcript_in_a_subagents_subdirectory_is_found() {
+    fn a_workflow_agents_transcript_is_found_by_its_agent_id() {
         let claude_dir =
             std::env::temp_dir().join(format!("tcode-subagent-dirs-{}", uuid::Uuid::new_v4()));
         let run =
             claude_dir.join("projects/-work-example/session-1/subagents/workflows/wf_example1");
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(
-            run.join("agent-a1.meta.json"),
-            r#"{"agentType":"general-purpose","description":"Check the build","toolUseId":"toolu_wf"}"#,
+            run.join("agent-a0000000000000002.meta.json"),
+            r#"{"agentType":"workflow-subagent","isBuiltIn":true,"description":"scout:a","workflowPhase":"Scout","spawnDepth":1,"requestShape":"foreground","requestNonInteractive":true,"model":"sonnet","inWorkflowRun":true}"#,
         )
         .unwrap();
-        std::fs::write(run.join("agent-a1.jsonl"), "").unwrap();
+        std::fs::write(run.join("agent-a0000000000000002.jsonl"), "").unwrap();
         assert_eq!(
-            find_transcript(&claude_dir, "session-1", "a1", "toolu_wf"),
-            Some(run.join("agent-a1.jsonl"))
+            find_transcript(&claude_dir, "session-1", "a0000000000000002", "toolu_wf:1"),
+            Some(run.join("agent-a0000000000000002.jsonl"))
         );
-        assert!(matches!(
-            read_subagent_spawn(&claude_dir, "session-1", "a1"),
-            Some(ThreadItem { id, .. }) if id == "toolu_wf"
-        ));
         let _ = std::fs::remove_dir_all(claude_dir);
     }
 

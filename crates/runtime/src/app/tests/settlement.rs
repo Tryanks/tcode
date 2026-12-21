@@ -5,7 +5,7 @@ use tcode_protocol::test_support::cmd;
 fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename() {
     let store = TestStore::new("cold-settlement");
     let clock = test_clock();
-    let stamp = clock.host_clock().unix_millis();
+    let stamp = crate::clock::HostClock::manual(&clock).unix_millis();
     clock.advance(Duration::from_secs(10 * 86_400));
     for id in ["inherit", "never"] {
         let mut p = Project::from_root(store.root().join(id));
@@ -32,7 +32,10 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     }
     std::fs::write(store.root().join("settings.json"), r#"{"auto_settle_after_days":null,"project_settlement_overrides":{"inherit":{},"never":{"auto_settle_after_days":null}}}"#).unwrap();
 
-    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
+    let host = crate::pipe::tests::PipeHost::from_store(
+        (*store).clone(),
+        Some(crate::clock::HostClock::manual(&clock)),
+    );
     host.cmd(Command::RenameSession {
         session_id: "aged".into(),
         title: "Recently renamed".into(),
@@ -61,7 +64,7 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
 
     let restarted = crate::pipe::tests::PipeHost::from_store(
         SessionStore::open_at(store.root().clone()).unwrap(),
-        Some(clock.host_clock()),
+        Some(crate::clock::HostClock::manual(&clock)),
     );
     let snapshot = restarted.next_snapshot();
     let settled = restarted.settled_threads();
@@ -183,7 +186,7 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
     let store = TestStore::new("startup-human-clock");
     let hour = 3_600_000;
     let clock = test_clock();
-    let created = clock.host_clock().unix_millis();
+    let created = crate::clock::HostClock::manual(&clock).unix_millis();
     clock.advance(Duration::from_secs(10 * 3_600));
     let (merged, resumed, completed) = (created + 2 * hour, created + 4 * hour, created + 5 * hour);
     let mut meta = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
@@ -257,7 +260,10 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
         store.apply(&ms).unwrap();
     }
 
-    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
+    let host = crate::pipe::tests::PipeHost::from_store(
+        (*store).clone(),
+        Some(crate::clock::HostClock::manual(&clock)),
+    );
     let snapshot = host.next_snapshot();
     assert_eq!(snapshot.summary.activity.len(), 3);
     assert!(
@@ -298,6 +304,9 @@ fn a_store_with_a_native_subagent_mirror_parented_to_itself_still_opens() {
     let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), None);
     let snapshot = host.next_snapshot();
     assert!(snapshot.summary.activity.contains_key("fork"));
+    host.sub(Topic::SessionEvents {
+        session_id: "fork".into(),
+    });
     host.shutdown();
 }
 
@@ -826,6 +835,35 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
     assert!(
         cx.seen().activity(&im).unwrap().turn_running
             && cx.seen().activity("independent").unwrap().turn_running
+    );
+    assert_eq!(
+        item_status(cx.seen(), "worker", "spawn-worker"),
+        Some(ItemStatus::Interrupted)
+    );
+
+    independent.play([
+        ev::started(item::subagent(
+            "nested",
+            Some("spawn-independent"),
+            "explorer",
+            "Inspect nested sample",
+            ItemStatus::InProgress,
+        )),
+        ev::completed(item::subagent(
+            "spawn-independent",
+            None,
+            "explorer",
+            "Inspect sample",
+            ItemStatus::Completed,
+        )),
+    ]);
+    cx.run_until_seen(|v| v.mirror("nested").is_some() && !v.activity(&im).unwrap().turn_running);
+    let nm = cx.seen().mirror("nested").unwrap().id.clone();
+    state.cmd_ok(cx, cmd::settle(&im));
+    state.open(cx, &im);
+    assert!(
+        cx.seen().activity(&nm).unwrap().turn_running
+            && item_status(cx.seen(), &im, "nested") == Some(ItemStatus::InProgress)
     );
     assert!(next_command(&independent.commands).is_err());
 

@@ -665,6 +665,14 @@ impl AppState {
     }
 
     pub(super) fn drop_background(&mut self, session_id: &str, cx: &mut HostCx) {
+        if self
+            .residents
+            .parked
+            .get(session_id)
+            .is_some_and(|parked| !matches!(parked.runtime, Runtime::Idle))
+        {
+            self.interrupt_native_subagent_work(session_id, cx);
+        }
         self.mcp.computer_use.revoke(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);

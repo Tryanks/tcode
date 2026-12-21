@@ -18,6 +18,8 @@ mod claude_manifest;
 mod claude_plugins;
 #[cfg(feature = "process")]
 mod clock;
+#[cfg(all(feature = "process", any(test, feature = "test-support")))]
+pub use clock::ManualClock;
 #[cfg(feature = "process")]
 pub use clock::{Clock, Timekeeper};
 mod plugin_command;

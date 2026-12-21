@@ -509,6 +509,13 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
         let cold = first_turn(&state, cx, &providers, "cold", 0);
+        cold.play([ev::started(item::subagent(
+            "research",
+            None,
+            "general",
+            "Read the docs",
+            ItemStatus::InProgress,
+        ))]);
         cold.play(backgrounded(None));
         cold.play([completed_turn("turn")]);
         cx.run_until_seen(|v| has_record(v, "cold", is_turn_end));
@@ -527,9 +534,15 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
     ))]);
     live.play(backgrounded(Some("task")));
     live.play(backgrounded(None));
+    let nested =
+        |status| item::subagent("nested", Some("task"), "general", "Serve the API", status);
+    live.play([ev::started(nested(ItemStatus::InProgress))]);
+    live.play(backgrounded(Some("nested")));
+    live.play([ev::completed(nested(ItemStatus::Completed))]);
     live.play([completed_turn("turn")]);
     cx.run_until_seen(|v| has_record(v, "live", is_turn_end));
     let mirror = cx.seen().mirror("task").unwrap().id.clone();
+    let nested = cx.seen().mirror("nested").unwrap().id.clone();
     state.leave(cx, "live");
 
     state.open(cx, "cold");
@@ -544,11 +557,17 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
             ..
         })
     ));
+    assert_eq!(
+        item_status(cx.seen(), "cold", "research"),
+        Some(ItemStatus::Interrupted)
+    );
     state.open(cx, "live");
     state.open(cx, &mirror);
+    state.open(cx, &nested);
     live.fence(cx, "live");
     assert_eq!(status(cx.seen(), "live"), ItemStatus::InProgress);
     assert_eq!(status(cx.seen(), &mirror), ItemStatus::InProgress);
+    assert_eq!(status(cx.seen(), &nested), ItemStatus::InProgress);
 }
 
 #[test]

@@ -5,10 +5,9 @@ use tcode_protocol::test_support::{cmd, status_topic};
 use tcode_services::user_files::UserDirectories;
 
 fn clock() -> crate::clock::HostClock {
-    crate::clock::ManualClock::starting_at(
+    crate::clock::HostClock::manual(&crate::clock::ManualClock::starting_at(
         std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_780_000_000),
-    )
-    .host_clock()
+    ))
 }
 
 fn fixture(documents: bool) -> PipeHost {

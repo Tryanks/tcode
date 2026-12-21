@@ -304,6 +304,9 @@ impl Mapper {
             };
             let launched_in_background = msg.pointer("/tool_use_result/backgroundTaskId").is_some();
             self.deferred_background_moves.remove(&tool_use_id);
+            if super::workflow::launched_workflow(msg) {
+                out.extend(self.workflow_launched(&tool_use_id, msg));
+            }
             let item = match self.tool_items.remove(&tool_use_id) {
                 Some(i) => i,
                 None => continue,
@@ -326,7 +329,19 @@ impl Mapper {
                     item_id: tool_use_id.clone(),
                     parent_item_id,
                 });
+                out.extend(self.workflow_call_finished(
+                    &tool_use_id,
+                    block,
+                    msg.get("tool_use_result"),
+                ));
                 continue;
+            }
+            if self.is_workflow_run(&tool_use_id) {
+                out.extend(self.workflow_call_finished(
+                    &tool_use_id,
+                    block,
+                    msg.get("tool_use_result"),
+                ));
             }
             let is_error = block.flag("is_error");
             let result_path = |key: &str| {

@@ -366,6 +366,13 @@ fn a_subagents_streamed_text_stays_out_of_the_parent_thread() {
 fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completion() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-native-mirror-turn-lifecycle");
+    stored_thread(
+        &test_store,
+        "lead",
+        ProviderKind::Codex,
+        &test_store.root().join("lead"),
+        |_| {},
+    );
     let mut cases = Vec::new();
     for evict in [false, true] {
         for late in [false, true] {
@@ -373,8 +380,11 @@ fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completio
                 MirrorEnd::SubagentCompleted,
                 MirrorEnd::ParentTurnThenSubagentCompleted,
                 MirrorEnd::SessionClosed,
+                MirrorEnd::ForceTerminate,
+                MirrorEnd::CancelViewed,
+                MirrorEnd::CancelParked,
             ] {
-                if late && end == MirrorEnd::SessionClosed {
+                if late && end.ends_process() {
                     continue;
                 }
                 let parent = native_mirror_parent(evict, late, end);
@@ -383,7 +393,11 @@ fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completio
                     &parent,
                     ProviderKind::Codex,
                     &test_store.root().join(&parent),
-                    |_| {},
+                    |m| {
+                        if matches!(end, MirrorEnd::CancelViewed | MirrorEnd::CancelParked) {
+                            m.parent_session_id = Some("lead".into());
+                        }
+                    },
                 );
                 cases.push((evict, late, end));
             }
@@ -557,6 +571,10 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
             matches!(e, AgentEvent::SessionClosed { .. })
         })
     });
+    assert_eq!(
+        item_status(cx.seen(), &child_id, "toolu_grandchild_2"),
+        Some(ItemStatus::Interrupted)
+    );
     let second = cx
         .seen()
         .mirror("toolu_grandchild_2")
@@ -620,6 +638,13 @@ fn loading_a_mirror_with_an_open_turn_and_no_live_parent_ends_it() {
     for (i, event) in [
         ev::turn_started("toolu_zombie"),
         ev::assistant("toolu_zombie:msg:0", "Research complete."),
+        ev::started(subagent_item(
+            "toolu_nested",
+            None,
+            "Explore",
+            "Check limits",
+            ItemStatus::InProgress,
+        )),
     ]
     .iter()
     .enumerate()
@@ -631,10 +656,21 @@ fn loading_a_mirror_with_an_open_turn_and_no_live_parent_ends_it() {
     let (state, _providers) = played_host(cx, &test_store);
     state.open(cx, "mirror");
     cx.run_until_seen(|v| has_record(v, "mirror", is_turn_end));
-    let records = cx.seen().records("mirror");
-    assert_eq!(records.len(), 3);
-    assert!(
-        matches!(&records[2].event, AgentEvent::TurnCompleted { turn_id, status: TurnStatus::Interrupted, .. } if turn_id == "toolu_zombie")
+    let ends: Vec<_> = cx
+        .seen()
+        .records("mirror")
+        .iter()
+        .filter_map(|record| match &record.event {
+            AgentEvent::TurnCompleted {
+                turn_id, status, ..
+            } => Some((turn_id.as_str(), *status)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, [("toolu_zombie", TurnStatus::Interrupted)]);
+    assert_eq!(
+        item_status(cx.seen(), "mirror", "toolu_nested"),
+        Some(ItemStatus::Interrupted)
     );
     let timeline = cx.seen().timeline("mirror");
     assert!(!timeline.turn_running && timeline.turns[0].status == Some(TurnStatus::Interrupted));
