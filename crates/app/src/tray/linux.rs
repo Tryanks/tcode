@@ -8,7 +8,7 @@ use futures_lite::{StreamExt as _, future};
 use gpui::{Image, ImageFormat, SvgRenderer, Window};
 use smol::lock::Mutex as AsyncMutex;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{ObjectPath, Structure, Value};
+use zbus::{ObjectPath, Structure, Variant};
 
 use super::Event;
 use super::menu::{Action, Entry, Menu};
@@ -30,8 +30,8 @@ const IMAGES: [&[u8]; 2] = [
 static SERVING: AsyncMutex<()> = AsyncMutex::new(());
 
 type Pixmap = (i32, i32, Vec<u8>);
-type Properties = HashMap<String, Value<'static>>;
-type Layout = (i32, Properties, Vec<Value<'static>>);
+type Properties = HashMap<String, Variant<'static>>;
+type Layout = (i32, Properties, Vec<Variant<'static>>);
 
 #[derive(Default)]
 struct Shown {
@@ -72,14 +72,17 @@ fn bus_name(data_dir: &Path) -> String {
 
 pub(crate) fn raise_running(data_dir: &Path) -> bool {
     let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-    let raised = zbus::blocking::Connection::session().and_then(|connection| {
-        connection.call_method(
-            Some(bus_name(data_dir).as_str()),
-            ITEM_PATH,
-            Some("com.tryanks.tcode.Tray"),
-            "Raise",
-            &(token,),
-        )
+    let raised = zbus::block_on(async {
+        zbus::Connection::session()
+            .await?
+            .call_method(
+                Some(bus_name(data_dir).as_str()),
+                ITEM_PATH,
+                Some("com.tryanks.tcode.Tray"),
+                "Raise",
+                &(token,),
+            )
+            .await
     });
     raised.is_ok()
 }
@@ -153,7 +156,7 @@ impl Shown {
     }
 
     fn nodes(&mut self, entries: &[Entry], used: &mut Used) -> Vec<Node> {
-        let text = |label: &str| Value::from(label.replace('_', "__"));
+        let text = |label: &str| Variant::from(label.replace('_', "__"));
         entries
             .iter()
             .map(|entry| {
@@ -244,7 +247,7 @@ impl Node {
         } else {
             self.children
                 .iter()
-                .map(|child| Value::from(Structure::from(child.layout(depth - 1))))
+                .map(|child| Variant::from(Structure::from(child.layout(depth - 1))))
                 .collect()
         };
         (self.id, self.properties.clone(), children)
@@ -402,7 +405,7 @@ impl DbusMenu {
             .collect()
     }
 
-    fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<Value<'static>> {
+    fn get_property(&self, id: i32, name: String) -> zbus::fdo::Result<Variant<'static>> {
         self.shared
             .lock()
             .root
@@ -411,11 +414,11 @@ impl DbusMenu {
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("no {name} on item {id}")))
     }
 
-    fn event(&self, id: i32, event: String, _data: Value<'_>, _time: u32) {
+    fn event(&self, id: i32, event: String, _data: Variant<'_>, _time: u32) {
         self.chosen(id, &event);
     }
 
-    fn event_group(&self, events: Vec<(i32, String, Value<'_>, u32)>) -> Vec<i32> {
+    fn event_group(&self, events: Vec<(i32, String, Variant<'_>, u32)>) -> Vec<i32> {
         for (id, event, _, _) in events {
             self.chosen(id, &event);
         }
@@ -441,8 +444,7 @@ impl DbusMenu {
 #[zbus::proxy(
     interface = "org.kde.StatusNotifierWatcher",
     default_service = "org.kde.StatusNotifierWatcher",
-    default_path = "/StatusNotifierWatcher",
-    gen_blocking = false
+    default_path = "/StatusNotifierWatcher"
 )]
 trait Watcher {
     fn register_status_notifier_item(&self, service: &str) -> zbus::Result<()>;
@@ -481,11 +483,11 @@ async fn serve(
         shared: shared.clone(),
         events: events.clone(),
     };
-    let connection = zbus::connection::Builder::session()?
-        .serve_at(ITEM_PATH, item)?
-        .serve_at(ITEM_PATH, Raise(events.clone()))?
-        .serve_at(MENU_PATH, menu)?
-        .name(name.as_str())?
+    let connection = zbus::connection::Builder::session()
+        .serve_at(ITEM_PATH, item)
+        .serve_at(ITEM_PATH, Raise(events.clone()))
+        .serve_at(MENU_PATH, menu)
+        .name(name.as_str())
         .build()
         .await?;
     let bus = zbus::fdo::DBusProxy::new(&connection).await?;
