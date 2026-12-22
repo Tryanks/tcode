@@ -22,7 +22,7 @@ smol = "2"
 transcribe-cpp-sys = { version = "0.6", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", all(target_os = "windows", target_arch = "aarch64"))))'.dependencies]
-libloading = "0.8"
+libloading = "0.9"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "android"))'.dependencies]
 cpal = { version = "0.18", optional = true }
