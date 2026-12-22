@@ -83,7 +83,7 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-lite = "2"
-rushdown = "0.19.0"
+rushdown = "0.20.0"
 # Pure-Rust Mermaid layout; the SVG it emits goes through GPUI's own image pipeline.
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 rust-i18n = "4"
