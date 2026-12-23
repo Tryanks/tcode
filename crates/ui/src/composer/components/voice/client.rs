@@ -120,34 +120,34 @@ impl SpeechState {
         self.take
     }
 
-    pub(super) fn readiness(&self) -> Option<Readiness> {
-        let recognizer = self.recognizer.as_ref()?;
-        let model = match &self.model {
-            Some(model) => Some((model, model.status()?)),
-            None => None,
+    pub(super) fn readiness(&self) -> Readiness {
+        const UNAVAILABLE: Readiness = Readiness::Unusable("composer.voice_unavailable");
+        let Some(recognizer) = &self.recognizer else {
+            return UNAVAILABLE;
         };
         let locale = self.setup.map_or("en-US", |setup| setup.locale);
         match recognizer.availability(locale) {
             Err(Unavailable::InsecurePage) => {
-                return Some(Readiness::Unusable("composer.voice_needs_https"));
+                return Readiness::Unusable("composer.voice_needs_https");
             }
-            Err(Unavailable::System) => {
-                return Some(Readiness::Unusable("composer.voice_unavailable"));
-            }
+            Err(Unavailable::System) => return UNAVAILABLE,
             Ok(()) => {}
         }
-        Some(match model {
-            None => Readiness::Usable,
-            Some((model, status)) => match status.state {
-                SpeechModelState::Ready => Readiness::Usable,
-                SpeechModelState::Absent => Readiness::Absent {
-                    model: model.clone(),
-                    size: status.size,
-                },
-                SpeechModelState::Downloading { .. } => Readiness::Downloading,
-                SpeechModelState::Unsupported => Readiness::Unusable("composer.voice_unsupported"),
+        let Some(model) = &self.model else {
+            return Readiness::Usable;
+        };
+        let Some(status) = model.status() else {
+            return UNAVAILABLE;
+        };
+        match status.state {
+            SpeechModelState::Ready => Readiness::Usable,
+            SpeechModelState::Absent => Readiness::Absent {
+                model: model.clone(),
+                size: status.size,
             },
-        })
+            SpeechModelState::Downloading { .. } => Readiness::Downloading,
+            SpeechModelState::Unsupported => Readiness::Unusable("composer.voice_unsupported"),
+        }
     }
 
     pub(super) fn refresh_permission(&self, cx: &mut Context<Self>) {

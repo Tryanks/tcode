@@ -1853,16 +1853,10 @@ impl Composer {
 
         let control_row_base = h_flex().full_min().overflow_hidden().gap_1().items_center();
 
-        let mic = self.render_mic_button(cx);
         let mic = self
             .motion
-            .shown(
-                self.motion_key("mic"),
-                (!subagent && mic.is_some()).then_some(()),
-                window,
-                cx,
-            )
-            .and_then(|shown| mic.map(|mic| shown.fold_across(mic)));
+            .shown_if(self.motion_key("mic"), !subagent, window, cx)
+            .map(|shown| shown.fold_across_gap(px(4.), self.render_mic_button(cx)));
 
         let attach_shown = !subagent
             && self.interactive(cx)
@@ -1967,8 +1961,8 @@ impl Composer {
                     ..meter,
                     ..permission
                 )
-                .spacer()
-                .children(mic),
+                .spacer(),
+                ..mic,
                 ..primary
             )
         } else {
@@ -2057,9 +2051,9 @@ impl Composer {
                         ..overflow.map(whole)
                     )
                     .spacer(),
-                    ..mic.map(|mic| whole(reflow.part("mic", gapped(mic)))),
                     ..meter_end.map(whole)
                 ),
+                ..mic.map(|mic| reflow.part("mic", mic)),
                 ..primary
             );
             reflow_scope = Some(reflow);

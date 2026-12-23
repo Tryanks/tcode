@@ -703,6 +703,8 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     );
     status.requested_model = Some("hears".into());
     let (_composer, cx) = composer_on(&host, status.clone(), cx);
+    cx.simulate_resize(gpui::size(px(340.), px(800.)));
+    draw_settled(cx);
     let speak = |cx: &mut VisualTestContext| {
         let events = recorder.events.borrow().clone().expect("a recording");
         events.try_send(SpeechEvent::Ready).unwrap();
@@ -762,7 +764,10 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     draw_settled(cx);
     let events = speak(cx);
     click_draw(cx, "voice-mic");
-    assert!(recorder.stopped.get());
+    assert!(
+        recorder.stopped.get(),
+        "a row with no room for its other controls still has the one that stops the recording"
+    );
     events.try_send(SpeechEvent::Recorded(vec![1])).unwrap();
     assert_eq!(
         sent_after_upload(cx),
