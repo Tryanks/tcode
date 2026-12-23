@@ -1,0 +1,34 @@
+app-id: com.tryanks.tcode
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: tcode
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --socket=session-bus
+  - --device=dri
+  - --filesystem=host
+  - --filesystem=host-os
+  - --filesystem=/tmp
+  - --env=PATH=/app/bin:/usr/bin:/run/host/usr/bin:/run/host/usr/local/bin:/run/host/bin:/run/host/sbin
+modules:
+  - name: tcode
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 tcode /app/bin/tcode
+      - install -Dm644 com.tryanks.tcode.desktop /app/share/applications/com.tryanks.tcode.desktop
+      - install -Dm644 com.tryanks.tcode.png /app/share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png
+      - install -Dm644 com.tryanks.tcode.metainfo.xml /app/share/metainfo/com.tryanks.tcode.metainfo.xml
+    sources:
+      - type: file
+        path: tcode
+      - type: file
+        path: com.tryanks.tcode.desktop
+      - type: file
+        path: com.tryanks.tcode.png
+      - type: file
+        path: com.tryanks.tcode.metainfo.xml

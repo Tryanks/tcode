@@ -208,6 +208,11 @@ sudo apt install libwebkit2gtk-4.1-0      # Debian / Ubuntu
 sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 ```
 
+On Linux, desktop releases also include an executable `.AppImage` and a
+single-file `.flatpak` bundle. Run the AppImage directly, or install the
+Flatpak bundle with `flatpak install --user ./tcode-<version>-linux-<arch>.flatpak`;
+the Flatpak uses `org.freedesktop.Platform//26.08` from Flathub.
+
 For an unsigned macOS build, remove quarantine after installing the app with
 `xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
 browser is available on macOS, Windows, Android, iOS and Linux. On a Linux
@@ -225,7 +230,7 @@ also include a `SHA256SUMS.txt` file.
 | --- | --- |
 | macOS, arm64 / x64 | Desktop `.zip` / `.dmg`; headless `.zip` |
 | Windows, x64 / arm64 | Desktop or headless `.zip` |
-| Linux, x64 / arm64 | Desktop or headless `.tar.gz` |
+| Linux, x64 / arm64 | Desktop `.tar.gz`, `.AppImage` or `.flatpak`; headless `.tar.gz` |
 | Android, arm64 | `tcode-<version>-android-arm64.apk` — signed with the project's release key; install with adb |
 | iOS / iPadOS 27+, arm64 | `tcode-<version>-ios-arm64-unsigned.ipa` — unsigned; re-sign with your own Apple ID or install with a sideloading tool such as AltStore or Sideloadly |
 | Browser | Embedded in the headless release; open the HTTP link it prints (HTTPS only through your own tunnel). No separate signed app package |
@@ -239,10 +244,10 @@ so Tcode can replace itself, or it asks for administrator permission. On macOS
 it saves the new disk image to Downloads for you to install. The Android app
 downloads the new APK and asks Android to install it. The iOS app says when
 there is a new version and opens its download page. A package manager's
-install (the AUR package) and the container image are updated the way they were
-installed. **Machines → Update all** updates every machine a device is
-paired with, and machines in a group can update one another from **Settings →
-Machine group**.
+install (the AUR package, or a Flatpak) and the container image are updated the
+way they were installed; an AppImage is replaced by downloading the new file.
+**Machines → Update all** updates every machine a device is paired with, and
+machines in a group can update one another from **Settings → Machine group**.
 
 **2. Have an agent installed.** Tcode drives the CLIs, it doesn't bundle them.
 Make sure `claude`, `codex`, `pi`, `opencode`, `cursor-agent`, `grok` or `agy` is on your `PATH` — or install an ACP agent from

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.tryanks.tcode</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Tcode</name>
+  <summary>A native desktop app for the coding agents you already use</summary>
+  <developer id="com.tryanks">
+    <name>Tryanks</name>
+  </developer>
+  <url type="homepage">https://github.com/Tryanks/tcode</url>
+  <url type="bugtracker">https://github.com/Tryanks/tcode/issues</url>
+  <launchable type="desktop-id">com.tryanks.tcode.desktop</launchable>
+  <description>
+    <p>Tcode is a native GUI proxy for the TUI coding agents already installed on your machine.</p>
+    <p>It keeps projects, threads, terminals and providers in one desktop window, on a phone, or in a browser tab.</p>
+  </description>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <provides>
+    <binary>tcode</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

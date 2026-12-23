@@ -81,7 +81,7 @@ jobs:
           - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
           - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
 
-          Windows MSI/NSIS and Linux AppImage packages are not currently produced. `SHA256SUMS.txt` lists every package; `tcode-release.json` lists them again with sizes, signed by the Tcode publisher key in `tcode-release.json.sig`, which is what Tcode's own updater checks before installing anything.
+          Windows MSI/NSIS packages are not currently produced. Linux desktop releases also include an `.AppImage` and a single-file `.flatpak` bundle; the Flatpak bundle uses `org.freedesktop.Platform//26.08` from Flathub. `SHA256SUMS.txt` lists every package; `tcode-release.json` lists them again with sizes, signed by the Tcode publisher key in `tcode-release.json.sig`, which is what Tcode's own updater checks before installing anything.
           NOTES
 
           image_repo="$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
@@ -416,18 +416,9 @@ jobs:
           cp "target/${{ matrix.target }}/release/tcode" "$stage/bin/tcode"
           cp assets/icons/app/tcode.png \
             "$stage/share/icons/hicolor/1024x1024/apps/com.tryanks.tcode.png"
+          cp packaging/linux/com.tryanks.tcode.desktop \
+            "$stage/share/applications/com.tryanks.tcode.desktop"
           chmod +x "$stage/bin/tcode"
-          cat > "$stage/share/applications/com.tryanks.tcode.desktop" <<DESKTOP
-          [Desktop Entry]
-          Type=Application
-          Name=Tcode
-          Comment=Desktop coding agent client
-          Exec=tcode
-          Icon=com.tryanks.tcode
-          Terminal=false
-          Categories=Development;
-          StartupWMClass=com.tryanks.tcode
-          DESKTOP
           cat > "$stage/README.txt" <<README
           Tcode ${VERSION}
 
@@ -443,6 +434,29 @@ jobs:
           tar -C dist -czf "dist/tcode-${VERSION}-linux-${{ matrix.arch }}.tar.gz" \
             "tcode-${VERSION}-linux-${{ matrix.arch }}"
           rm -rf "$stage"
+
+      - name: Install Flatpak build tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          sudo flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install --system -y --noninteractive flathub \
+            org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+
+      - name: Package Linux AppImage
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          packaging/linux/appimage.sh "$VERSION" "${{ matrix.arch }}" \
+            "target/${{ matrix.target }}/release/tcode" dist
+
+      - name: Package Linux Flatpak
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          packaging/linux/flatpak.sh "$VERSION" "${{ matrix.arch }}" \
+            "target/${{ matrix.target }}/release/tcode" dist
 
       - name: List packaged files
         shell: bash
@@ -467,6 +481,8 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
             dist/*.ipa
+            dist/*.AppImage
+            dist/*.flatpak
           if-no-files-found: error
           retention-days: 14
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tcode
+Comment=Desktop coding agent client
+Exec=tcode
+Icon=com.tryanks.tcode
+Terminal=false
+Categories=Development;
+StartupWMClass=com.tryanks.tcode

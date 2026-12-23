@@ -1,0 +1,67 @@
+name: Linux packaging smoke
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Linux ${{ matrix.arch }} packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: 0.6.3
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download a released Linux binary
+        run: |
+          set -euo pipefail
+          archive="tcode-${VERSION}-linux-${{ matrix.arch }}.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/Tryanks/tcode/releases/download/v${VERSION}/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          mkdir -p dist
+
+      - name: Install Flatpak build tools and runtime
+        run: |
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends \
+            flatpak flatpak-builder xvfb
+          sudo flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install --system -y --noninteractive flathub \
+            org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+
+      - name: Package AppImage
+        run: |
+          packaging/linux/appimage.sh "$VERSION" "${{ matrix.arch }}" \
+            "$RUNNER_TEMP/tcode-${VERSION}-linux-${{ matrix.arch }}/bin/tcode" dist
+
+      - name: Package Flatpak
+        run: |
+          packaging/linux/flatpak.sh "$VERSION" "${{ matrix.arch }}" \
+            "$RUNNER_TEMP/tcode-${VERSION}-linux-${{ matrix.arch }}/bin/tcode" dist
+
+      - name: Verify packages
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          appimage=$(echo dist/tcode-*.AppImage)
+          chmod +x "$appimage"
+          "$appimage" --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/tcode
+          test -f squashfs-root/com.tryanks.tcode.desktop
+          rm -rf squashfs-root
+          flatpak install --user -y --noninteractive --bundle dist/tcode-*.flatpak
+          flatpak info com.tryanks.tcode
+          xvfb-run -a flatpak run --command=sh com.tryanks.tcode -c 'test -x /app/bin/tcode'
