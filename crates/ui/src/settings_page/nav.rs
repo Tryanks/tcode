@@ -64,10 +64,24 @@ impl SettingsPage {
     }
 
     pub(super) fn nav_item(&self, section: Section, cx: &mut Context<Self>) -> TabItem {
-        TabItem::new(section.id(), section.label())
+        let item = TabItem::new(section.id(), section.label())
             .icon(section.icon())
             .selected(self.section == section)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)));
+        if self.offers_update(section, cx) {
+            item.trailing(|_, cx| {
+                about::update_dot(cx)
+                    .mr_1()
+                    .dbg("settings-nav-about-update")
+                    .into_any_element()
+            })
+        } else {
+            item
+        }
+    }
+
+    fn offers_update(&self, section: Section, cx: &App) -> bool {
+        section == Section::About && about::update_offered(self.store.read(cx), cx)
     }
 
     pub(super) fn group_caption(&self, group: SectionGroup, cx: &mut Context<Self>) -> AnyElement {
@@ -379,6 +393,7 @@ impl SettingsPage {
                 .text_body(true, cx),
             Icon::new(section.icon()).muted_fg(cx),
             div().flex_1().child(fade_text(label)),
+            if self.offers_update(section, cx) => about::update_dot(cx).dbg("settings-nav-about-update"),
             crate::muted_icon(IconName::ChevronRight, cx)
         )
         .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))

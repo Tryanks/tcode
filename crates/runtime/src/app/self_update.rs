@@ -68,11 +68,8 @@ impl AppState {
         cx.spawn_detached(async move {
             loop {
                 host.clock().timer(RELEASE_CHECK).await;
-                let checked = host.enqueue_and_wait(|state, cx| {
-                    if state.provider_update_checks_enabled() {
-                        state.check_tcode_release(cx);
-                    }
-                });
+                let checked =
+                    host.enqueue_and_wait(|state, cx| state.check_tcode_release_if_enabled(cx));
                 if checked.await.is_err() {
                     return;
                 }

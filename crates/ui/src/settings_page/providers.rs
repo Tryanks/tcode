@@ -41,11 +41,6 @@ impl SettingsPage {
                 cx,
             )));
         }
-        let update_available = self.store.read(cx).tcode_update_status().update_available;
-        if let Some(update) = crate::motion::shown_if("tcode-update", update_available, window, cx)
-        {
-            header = header.child(update.fade(self.render_tcode_update_popover(cx)));
-        }
         header = header.child(
             Button::new("add-acp-agent")
                 .outline_xs()
@@ -94,11 +89,19 @@ impl SettingsPage {
             .read(cx)
             .settings()
             .provider_update_checks_disabled;
+        let apart = self
+            .store
+            .read(cx)
+            .host_takes(tcode_protocol::BuildVersion::checks_tcode_apart);
         let updates = vec![self.bool_setting(
             ("provider-update-checks", "reset-provider-update-checks"),
             (
                 tr!("settings.provider_updates.title"),
-                tr!("settings.provider_updates.description"),
+                if apart {
+                    tr!("settings.provider_updates.description")
+                } else {
+                    tr!("settings.provider_updates.description_with_tcode")
+                },
             ),
             (!update_checks_disabled, true),
             cx,
@@ -172,18 +175,6 @@ impl SettingsPage {
                             .grow_min()
                             .text_secondary(compact, cx)
                             .child(tr!("providers.login_shell_unread", error = error)),
-                    ),
-            );
-        }
-        if let Some(error) = self.store.read(cx).tcode_update_status().check_error {
-            section = section.child(
-                crate::material::notice(crate::material::StatusTone::Warning, cx)
-                    .dbg("providers-tcode-update-unchecked")
-                    .child(
-                        div()
-                            .grow_min()
-                            .text_secondary(compact, cx)
-                            .child(tr!("providers.tcode_update_unchecked", error = error)),
                     ),
             );
         }

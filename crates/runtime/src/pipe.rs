@@ -270,6 +270,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
                 if state.provider_update_checks_enabled() {
                     state.check_provider_versions(&mut cx);
                 }
+                state.check_tcode_release_if_enabled(&mut cx);
                 state.watch_tcode_releases(&cx);
                 state.refresh_provider_usage(&mut cx);
                 state.refresh_provider_status(&mut cx);
@@ -623,7 +624,8 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit LogoutProvider { profile_id } => app.logout_provider(&profile_id, cx);
         unit RefreshProviderStatus => app.refresh_provider_status(cx);
         unit RefreshProviderUsage => app.refresh_provider_usage(cx);
-        unit CheckProviderVersions => app.check_provider_versions(cx);
+        unit CheckProviderVersions => { app.check_provider_versions(cx); app.check_tcode_release_if_enabled(cx); };
+        unit CheckTcodeUpdate => app.check_tcode_release(cx);
         unit DownloadTcodeUpdate => app.download_tcode_update(cx);
         unit ApplyTcodeUpdate { idle } => app.apply_tcode_update(idle, cx);
         unit OpenTcodeDownload => if let Err(error) = app.open_tcode_download() { return CommandOutcome::Immediate(Err(ProtocolError::new("tcode_download", error))); };

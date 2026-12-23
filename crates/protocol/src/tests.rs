@@ -158,6 +158,33 @@ fn cut_off_commands_have_a_literal_wire() {
 }
 
 #[test]
+fn tcode_update_checks_have_a_literal_wire() {
+    for (command, wire) in [
+        (
+            Command::CheckTcodeUpdate,
+            json!({"type": "check_tcode_update"}),
+        ),
+        (
+            Command::PatchSettings {
+                patch: SettingsPatch::TcodeUpdateChecksDisabled(true),
+            },
+            json!({"type": "patch_settings", "content": {"patch": {"type": "tcode_update_checks_disabled", "content": true}}}),
+        ),
+    ] {
+        let message = ClientMessage {
+            principal: None,
+            key: None,
+            id: 1,
+            payload: ClientPayload::Command(command),
+        };
+        let wire = json!({"id": 1, "payload": {"type": "command", "content": wire}});
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{

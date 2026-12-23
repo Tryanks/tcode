@@ -791,11 +791,11 @@ if this service must run after logout. Reprint the invitation with the same
 ### Updates
 
 A released `tcode-headless` looks for a newer release when it starts and every
-six hours while **Settings → Harnesses → Harness update checks** is on. In a
+six hours while **Settings → About → Check automatically** is on. In a
 directory its own account can write, such as `~/.local/bin` above, it downloads
 the package named in that release's signed `tcode-release.json` into `updates/`
 in its data directory, checks it and runs it once for its version. It does not
-restart by itself: it replaces its executable when **Settings → Harnesses** on
+restart by itself: it replaces its executable when **Settings → About** on
 a connected app, or another machine of its group, asks for the update. Asked to
 update when idle, it waits until no thread, terminal or background task is
 running. On Linux and macOS it then restarts in the same process, so the

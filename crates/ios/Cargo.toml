@@ -19,6 +19,7 @@ tcode-client = { path = "../client", features = ["microphone"] }
 # build unifies the desktop's features into it.
 tcode-traverse = { path = "../traverse", default-features = false, features = ["native"] }
 tcode-ui = { path = "../ui", default-features = false, features = ["native-preview"] }
+tcode-core = { path = "../core", default-features = false }
 tcode-protocol = { path = "../protocol" }
 async-channel = "2"
 dirs = "7"

@@ -1,4 +1,5 @@
 use crate::ui_prelude::*;
+pub(crate) mod about;
 mod archived;
 mod browser;
 mod computer_use;
@@ -104,7 +105,7 @@ enum Section {
     Traverse,
     Voice,
     Archived,
-    Maintenance,
+    About,
 }
 
 const SECTIONS: &[Section] = &[
@@ -130,7 +131,7 @@ const SECTIONS: &[Section] = &[
     Section::Archived,
     Section::ComputerUse,
     Section::Browser,
-    Section::Maintenance,
+    Section::About,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,13 +295,7 @@ impl Section {
             Self::Traverse => m!("traverse", Link, "settings.traverse", device_or_machine()),
             Self::Voice => m!("voice", Mic, "settings.voice.title", device_or_machine()),
             Self::Archived => m!("archived", Inbox, "settings.archived", G::Machine),
-            Self::Maintenance => m!(
-                "maintenance",
-                Settings2,
-                "settings.maintenance",
-                G::Machine,
-                true
-            ),
+            Self::About => m!("about", Info, "settings.about.title", G::Machine),
         }
     }
 
@@ -329,7 +324,7 @@ impl Section {
     fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
         self.applies(cx)
             && (full_scope
-                || matches!(self, Self::General | Self::Archived)
+                || matches!(self, Self::General | Self::Archived | Self::About)
                 || (self == Self::Voice && self.group() == SectionGroup::Device))
     }
 
@@ -403,7 +398,7 @@ pub struct SettingsPage {
     device_name_input: SettingsInput,
     section: Section,
     archived_held: bool,
-    maintenance_held: bool,
+    about_held: bool,
     providers_shown: bool,
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
@@ -419,7 +414,8 @@ pub struct SettingsPage {
     control: control::ControlSection,
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
-    app_update_watch: Option<gpui::Task<()>>,
+    copied: crate::widgets::copy::CopiedMark,
+    _device_update_changes: Option<gpui::Task<()>>,
     launch_at_login: Option<general::LaunchAtLogin>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
@@ -463,6 +459,17 @@ impl SettingsPage {
     fn section_applies(&self, section: &Section, cx: &App) -> bool {
         section.available(&self.capabilities, self.store.read(cx).may_operate())
     }
+
+    pub(crate) fn shows_about(&self, cx: &App) -> bool {
+        let state = self.window_state.read(cx);
+        self.section == Section::About
+            && match state.destination() {
+                crate::window_state::Destination::SettingsSection => true,
+                crate::window_state::Destination::Settings => !state.compact,
+                _ => false,
+            }
+    }
+
     pub(crate) fn open_section(&mut self, name: &str, cx: &mut Context<Self>) {
         let section = match name {
             "providers" => Section::Providers,
@@ -484,7 +491,7 @@ impl SettingsPage {
             "voice" => Section::Voice,
             "archived" => Section::Archived,
             "thread_behavior" | "threads" => Section::Threads,
-            "maintenance" => Section::Maintenance,
+            "about" => Section::About,
             _ => Section::General,
         };
         self.select_section(section, cx);
@@ -533,6 +540,10 @@ impl SettingsPage {
             use crate::ContextSpawnExt as _;
             cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.notify())
         });
+        let device_update_changes = about::device_update(cx).map(|update| {
+            use crate::ContextSpawnExt as _;
+            cx.spawn_recv(update.changes(), |_, (), cx| cx.notify())
+        });
         let records_voice = cx
             .try_global::<crate::attachment::ClientAttachment>()
             .is_some_and(|attachment| attachment.host().voice_recorder().is_some());
@@ -573,6 +584,7 @@ impl SettingsPage {
             }),
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.hydrate_inputs(window, cx);
+                this.sync_holds(cx);
             }),
             cx.observe_in(&device, window, |this, _, window, cx| {
                 let name = DevicePreferences::device_name(cx);
@@ -673,7 +685,7 @@ impl SettingsPage {
             },
             section: Section::General,
             archived_held: false,
-            maintenance_held: false,
+            about_held: false,
             providers_shown: false,
             disk_usage_open: Default::default(),
             capabilities,
@@ -693,7 +705,8 @@ impl SettingsPage {
                 pushed: remote_attachment_limit,
                 dirty: false,
             },
-            app_update_watch: None,
+            copied: Default::default(),
+            _device_update_changes: device_update_changes,
             launch_at_login: general::LaunchAtLogin::of(cx),
             speech,
             _speech_changes: speech_changes,
@@ -794,7 +807,7 @@ impl SettingsPage {
                 if this.archived_held {
                     store.release_archived_sessions();
                 }
-                if this.maintenance_held {
+                if this.about_held {
                     store.release_storage_migration();
                     store.release_disk_usage();
                 }
@@ -1014,11 +1027,11 @@ impl SettingsPage {
                 }
             });
         }
-        let maintenance = self.section == Section::Maintenance;
-        if maintenance != self.maintenance_held {
-            self.maintenance_held = maintenance;
+        let about = self.section == Section::About && self.store.read(cx).may_operate();
+        if about != self.about_held {
+            self.about_held = about;
             self.store.update(cx, |store, _| {
-                if maintenance {
+                if about {
                     store.hold_storage_migration();
                     store.hold_disk_usage();
                 } else {
@@ -1171,7 +1184,7 @@ impl SettingsPage {
             Section::Traverse => v_flex().children(self.remote.traverse.clone()),
             Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
-            Section::Maintenance => self.render_maintenance(window, cx),
+            Section::About => self.render_about(window, cx),
         };
         let entering = self.motion.entered("section", self.section, window, cx);
         let column = if self.window_state.read(cx).compact {

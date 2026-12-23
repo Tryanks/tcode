@@ -11803,6 +11803,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tcode-client",
+ "tcode-core",
  "tcode-protocol",
  "tcode-traverse",
  "tcode-ui",
