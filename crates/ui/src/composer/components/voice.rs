@@ -67,10 +67,7 @@ fn clock(seconds: u64) -> String {
 }
 
 impl Composer {
-    pub(in super::super) fn render_mic_button(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(in super::super) fn render_mic_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.voice
             .state
             .update(cx, |state, cx| state.follow_setup(cx));
@@ -82,7 +79,7 @@ impl Composer {
         let may_record = hears && state.records() && choice != Some(false);
         let readiness = match state.readiness() {
             _ if may_record || take.is_some() => Readiness::Usable,
-            readiness => readiness?,
+            readiness => readiness,
         };
         let preparing = matches!(status, SpeechStatus::Connecting | SpeechStatus::Stopping);
         let unusable = match readiness {
@@ -176,7 +173,7 @@ impl Composer {
                 .aria_tooltip(tr!("composer.voice_record_discard"))
                 .on_click(cx.listener(|this, _, _, cx| this.abort_dictation(cx)))
         });
-        Some(kids!(h_flex().flex_none().gap_1().items_center(), ..discard, mic).into_any_element())
+        kids!(h_flex().flex_none().gap_1().items_center(), ..discard, mic).into_any_element()
     }
 
     fn model_hears(&self, cx: &App) -> bool {
@@ -213,12 +210,10 @@ impl Composer {
 
     fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.voice.state.read(cx).readiness() {
-            Some(Readiness::Absent { model, size }) => {
-                self.offer_speech_model(model, size, window, cx)
-            }
-            Some(Readiness::Downloading) => crate::shell::open_settings_section("voice", cx),
-            Some(Readiness::Usable) => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
-            Some(Readiness::Unusable(_)) | None => {}
+            Readiness::Absent { model, size } => self.offer_speech_model(model, size, window, cx),
+            Readiness::Downloading => crate::shell::open_settings_section("voice", cx),
+            Readiness::Usable => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
+            Readiness::Unusable(_) => {}
         }
     }
 
