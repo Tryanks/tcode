@@ -247,7 +247,7 @@ impl AppState {
                     RefreshCollaborationTemplates ResetSettings CycleProjectSort ReloadProvider
                     RefreshHostCredentials RefreshProviderStatus RefreshProviderUsage
                     CheckProviderVersions MeasureDiskUsage CancelProviderUpdate RefreshAcpRegistry
-                    DownloadTcodeUpdate OpenTcodeDownload DownloadSpeechModel
+                    CheckTcodeUpdate DownloadTcodeUpdate OpenTcodeDownload DownloadSpeechModel
                     CancelSpeechModelDownload DeleteSpeechModel
                 ];
                 fields_deny [

@@ -56,7 +56,7 @@ crate::wire::wire_types! {
         DictationAudio { dictation_id: String, #[serde(with = "crate::wire::base64_bytes")] pcm: Vec<u8> },
         FinishDictation { dictation_id: String },
         UpdateProviders { providers: Vec<ProviderKind> },
-        DownloadTcodeUpdate, OpenTcodeDownload,
+        CheckTcodeUpdate, DownloadTcodeUpdate, OpenTcodeDownload,
         ApplyTcodeUpdate { idle: bool },
         CancelProviderUpdate,
         SetSidebarCollapsed { collapsed: bool },

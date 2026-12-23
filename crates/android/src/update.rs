@@ -64,7 +64,11 @@ impl Shared {
     }
 
     fn check(&self) {
-        self.change(|status| status.checking = true);
+        let mut already = false;
+        self.change(|status| already = std::mem::replace(&mut status.checking, true));
+        if already {
+            return;
+        }
         let current = self.status.lock().unwrap().current.clone();
         let json = release::latest_json();
         let assessment = releases::check(&current, json.as_deref().map_err(String::as_str));
@@ -74,6 +78,7 @@ impl Shared {
             if status.check_error.is_some() {
                 return;
             }
+            status.checked_at = Some(tcode_services::store::now_secs());
             status.latest = assessment.latest.clone();
             status.release_url = assessment.release_url.clone();
             status.update_available = assessment.update_available;
@@ -155,6 +160,11 @@ impl tcode_client::host::AppUpdate for AndroidUpdate {
         let (sender, receiver) = async_channel::bounded(1);
         self.shared.watchers.lock().unwrap().push(sender);
         receiver
+    }
+
+    fn check(&self) {
+        let shared = self.shared.clone();
+        std::thread::spawn(move || shared.check());
     }
 
     fn download(&self) {

@@ -422,6 +422,7 @@ crate::serde_types! {
         SkipDeleteConfirmation(bool),
         LiveCommandPanelDisabled(bool),
         ProviderUpdateChecksDisabled(bool),
+        TcodeUpdateChecksDisabled(bool),
         InactiveFrameThrottleDisabled(bool),
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
@@ -626,6 +627,7 @@ crate::serde_types! {
         = skip_delete_confirmation: bool,
         = live_command_panel_disabled: bool,
         = provider_update_checks_disabled: bool,
+        ? tcode_update_checks_disabled: Option<bool>,
         = inactive_frame_throttle_disabled: bool,
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
@@ -708,6 +710,7 @@ impl Default for Settings {
                     scroll_to_latest_on_send: true,
                     shorten_long_commands: true,
                     resume_on_limit_reset: true,
+                    tcode_update_checks_disabled: Some(false),
                     auto_settle_after_days: default_auto_settle_after_days(),
                 }
             };
@@ -745,6 +748,12 @@ impl Settings {
         self.collaborations
             .iter()
             .find(|collaboration| collaboration.id == id)
+    }
+
+    pub fn tcode_update_checks_enabled(&self) -> bool {
+        !self
+            .tcode_update_checks_disabled
+            .unwrap_or(self.provider_update_checks_disabled)
     }
 
     pub fn project_start_dir(&self) -> &str {
@@ -800,6 +809,9 @@ impl Settings {
             LastProject => last_project_id,
             ProjectStart => project_start,
         ]
+            SettingsPatch::TcodeUpdateChecksDisabled(disabled) => {
+                self.tcode_update_checks_disabled = Some(disabled);
+            }
             SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
                     .source_control
@@ -875,7 +887,8 @@ impl SettingsPatch {
                 InactiveFrameThrottleDisabled, ScrollToLatestOnSend, ShortenLongCommands
             ];
             restricted_tuple: [
-                SkipDeleteConfirmation, ProviderUpdateChecksDisabled, ResumeOnLimitReset,
+                SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
+                ResumeOnLimitReset,
                 BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
@@ -1109,6 +1122,8 @@ impl Settings {
 
     pub fn migrate_legacy(&mut self) {
         self.unknown.remove("remote_port");
+        self.tcode_update_checks_disabled
+            .get_or_insert(self.provider_update_checks_disabled);
         for (host, legacy) in self.github.take().unwrap_or_default().hosts {
             self.source_control
                 .hosts
@@ -1634,6 +1649,24 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(written.get("remote_port"), None);
         assert_eq!(written.get("traverse"), None, "the default is not written");
+    }
+
+    #[test]
+    fn a_shared_update_check_switch_splits_and_then_each_stands_alone() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"provider_update_checks_disabled":true}"#).unwrap();
+        settings.migrate_legacy();
+        settings
+            .apply(SettingsPatch::ProviderUpdateChecksDisabled(false))
+            .unwrap();
+        assert!(!settings.tcode_update_checks_enabled());
+        settings
+            .apply(SettingsPatch::TcodeUpdateChecksDisabled(false))
+            .unwrap();
+        settings
+            .apply(SettingsPatch::ProviderUpdateChecksDisabled(true))
+            .unwrap();
+        assert!(settings.tcode_update_checks_enabled());
     }
 
     #[test]

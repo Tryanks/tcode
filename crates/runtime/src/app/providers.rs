@@ -345,8 +345,7 @@ impl ProviderCatalog {
                 || self
                     .provider_versions
                     .values()
-                    .any(|status| status.checking)
-                || self.tcode_update.checking,
+                    .any(|status| status.checking),
             secret_names: self.provider_secret_names.clone(),
             secrets_unreadable: self.secrets_unreadable.clone(),
             login_shell_unread: self.login_shell_unread.clone(),
@@ -1415,10 +1414,15 @@ impl AppState {
         if self.providers.version_rounds[&round].pending == 0 {
             self.providers.version_rounds.remove(&round);
         }
-        self.check_tcode_release(cx);
     }
 
-    pub(super) fn check_tcode_release(&mut self, cx: &mut HostCx) {
+    pub(crate) fn check_tcode_release_if_enabled(&mut self, cx: &mut HostCx) {
+        if self.settings.tcode_update_checks_enabled() {
+            self.check_tcode_release(cx);
+        }
+    }
+
+    pub(crate) fn check_tcode_release(&mut self, cx: &mut HostCx) {
         if self.providers.tcode_update.checking {
             return;
         }
@@ -1449,6 +1453,7 @@ impl AppState {
         if status.check_error.is_some() {
             return;
         }
+        status.checked_at = Some(tcode_core::project::now_secs());
         let told = status
             .update_available
             .then(|| status.latest.take())

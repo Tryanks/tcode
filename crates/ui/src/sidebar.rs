@@ -1168,7 +1168,8 @@ impl SessionsSidebar {
                     .update(cx, |state, cx| state.open_settings(cx));
             })),
             crate::muted_icon(IconName::Settings, cx),
-            fade_text(tr!("settings.title"))
+            div().flex_1().child(fade_text(tr!("settings.title"))),
+            if crate::shell::settings_offer_update(cx) => crate::settings_page::about::update_dot(cx).dbg("sidebar-settings-update")
         ))
     }
 }

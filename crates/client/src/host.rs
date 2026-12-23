@@ -229,6 +229,7 @@ impl DeviceFailure {
 pub trait AppUpdate {
     fn status(&self) -> tcode_protocol::TcodeUpdateStatus;
     fn changes(&self) -> async_channel::Receiver<()>;
+    fn check(&self) {}
     fn download(&self) {}
     fn install(&self) {}
 }

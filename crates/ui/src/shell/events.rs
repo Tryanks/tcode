@@ -30,6 +30,15 @@ impl AppShell {
                 );
                 return;
             }
+            RuntimeEvent::Notice(RuntimeNotice::TcodeUpdateAvailable { .. })
+                if store.read(cx).may_operate() =>
+            {
+                if self.shows_about(store, cx) {
+                    return;
+                }
+                self.present_tcode_update(store, event, window, cx);
+                return;
+            }
             RuntimeEvent::Error(_) | RuntimeEvent::Notice(_) => {
                 let presented = present_runtime_event(event);
                 let message = self.said_by(store, presented.message, cx);
@@ -127,6 +136,39 @@ impl AppShell {
             (title, presented.detail, presented.progress),
             action,
             window,
+            cx,
+        );
+    }
+
+    fn shows_about(&self, store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+        self.settings_link(cx)
+            .is_some_and(|link| link.store == *store && link.settings_page.read(cx).shows_about(cx))
+    }
+
+    fn present_tcode_update(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        event: &RuntimeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let toast_id = self.take_toast_id();
+        let title = self.said_by(store, present_runtime_event(event).message, cx);
+        let host = store.read(cx).host_key();
+        let window_state = self.window_state.clone();
+        let action = ToastAction {
+            label: tr!("settings.about.view").into(),
+            handler: Rc::new(move |window, cx| {
+                window.remove_notification1::<RuntimeToastNotification>(toast_id as usize, cx);
+                window_state.update(cx, |state, cx| {
+                    state.pending_settings_section = Some("about".into());
+                    state.open_settings_on(host.clone(), cx);
+                });
+            }),
+        };
+        window.push_notification(
+            crate::toast::notification(toast_id, ToastKind::Info, title, None, Some(action), None)
+                .autohide(true),
             cx,
         );
     }

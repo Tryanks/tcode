@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 41;
+pub const PROTOCOL_VERSION: u32 = 42;
 pub const MIN_PROTOCOL_VERSION: u32 = 40;
 
 pub fn app_version() -> &'static str {
@@ -115,6 +115,10 @@ impl BuildVersion {
 
     pub fn takes_cut_off_children(&self) -> bool {
         self.protocol_version >= 41
+    }
+
+    pub fn checks_tcode_apart(&self) -> bool {
+        self.protocol_version >= 42
     }
 }
 

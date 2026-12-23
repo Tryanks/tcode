@@ -660,15 +660,22 @@ impl AppShell {
         let actions = starts
             .then_some(new_thread)
             .into_iter()
-            .chain([nav_icon_button(
-                "compact-settings",
-                compact_label("settings"),
-                IconName::Settings,
+            .chain([kids!(
+                div().relative(),
+                nav_icon_button(
+                    "compact-settings",
+                    compact_label("settings"),
+                    IconName::Settings,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.window_state
+                        .update(cx, |state, cx| state.open_settings(cx));
+                })),
+                if self.offers_update(cx) => crate::settings_page::about::update_dot(cx)
+                    .absolute()
+                    .top_2()
+                    .right_2()
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.window_state
-                    .update(cx, |state, cx| state.open_settings(cx));
-            }))
             .into_any_element()])
             .collect();
         kids!(

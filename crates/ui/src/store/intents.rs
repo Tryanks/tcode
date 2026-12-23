@@ -895,6 +895,15 @@ impl WorkspaceStore {
         pub fn verify_host_token(host: String, token: String, email: Option<String>) => VerifyHostToken { host, token, email };
         pub fn create_account_profile(provider: ProviderKind, name: String, inherit_config: bool) => CreateAccountProfile { provider, name, inherit_config };
     }
+    pub fn check_tcode_update(&mut self) {
+        self.dispatch(
+            if self.host_takes(tcode_protocol::BuildVersion::checks_tcode_apart) {
+                Command::CheckTcodeUpdate
+            } else {
+                Command::CheckProviderVersions
+            },
+        );
+    }
     pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
         match patch {
             ProfileSettingsPatch::SetModelShown { model, shown }
