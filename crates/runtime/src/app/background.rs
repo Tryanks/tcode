@@ -64,6 +64,10 @@ impl BackgroundWork {
                             description.clone()
                         },
                     ),
+                    ItemContent::ToolCall {
+                        workflow: Some(run),
+                        ..
+                    } => (BackgroundKind::Agent, run.description.clone()),
                     ItemContent::ToolCall { name, .. } => (BackgroundKind::Other, name.clone()),
                     _ => (BackgroundKind::Other, entry.id.clone()),
                 };

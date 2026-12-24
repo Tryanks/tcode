@@ -1,5 +1,8 @@
 use super::*;
+use tcode_core::session::TimelineSubagent;
 use tcode_protocol::{AskingKind, SubagentAsking};
+
+const UNNAMED_MIRROR: &str = "subagent";
 
 impl AppState {
     pub(super) fn reroute_native_subagent_event(
@@ -55,7 +58,11 @@ impl AppState {
             return false;
         };
 
-        if let Some(parent_item_id) = item.parent_item_id.as_deref() {
+        if let Some(parent_item_id) = item
+            .parent_item_id
+            .as_deref()
+            .filter(|_| item.run_id().is_none())
+        {
             let mirror_id =
                 self.ensure_native_subagent_mirror(parent_session_id, parent_item_id, None, cx);
             let Some(mirror_id) = mirror_id else {
@@ -76,12 +83,7 @@ impl AppState {
             } else {
                 self.native_subagent_streams.insert(key, mirror_id.clone());
             }
-            if let ItemContent::Subagent {
-                agent_type,
-                description,
-                ..
-            } = &item.content
-            {
+            if let ItemContent::Subagent { .. } = &item.content {
                 let nested = match self.find_native_subagent_mirror(parent_session_id, &item.id, cx)
                 {
                     Some(nested) => {
@@ -95,45 +97,80 @@ impl AppState {
                         });
                         Some(nested)
                     }
-                    None => self.ensure_native_subagent_mirror(
-                        &mirror_id,
-                        &item.id,
-                        Some((agent_type, description)),
-                        cx,
-                    ),
+                    None => {
+                        self.ensure_native_subagent_mirror(&mirror_id, &item.id, Some(item), cx)
+                    }
                 };
                 if let Some(nested) = nested {
                     self.native_subagent_sessions.insert(
                         (parent_session_id.to_string(), item.id.clone()),
                         nested.clone(),
                     );
-                    self.apply_subagent_snapshot(&nested, item, cx);
+                    self.apply_subagent_snapshot(&mirror_id, &nested, item, cx);
                 }
             }
             return true;
         }
 
-        let ItemContent::Subagent {
-            agent_type,
-            description,
-            ..
-        } = &item.content
-        else {
+        let ItemContent::Subagent { in_run, .. } = &item.content else {
             return false;
         };
-        let details = (agent_type.as_str(), description.as_str());
-        if let Some(mirror_id) =
-            self.ensure_native_subagent_mirror(parent_session_id, &item.id, Some(details), cx)
+        let runs_itself = in_run
+            .as_ref()
+            .is_none_or(|place| !place.queued && place.cached_from.is_none());
+        if runs_itself
+            && let Some(mirror_id) =
+                self.ensure_native_subagent_mirror(parent_session_id, &item.id, Some(item), cx)
         {
-            self.apply_subagent_snapshot(&mirror_id, item, cx);
+            self.apply_subagent_snapshot(parent_session_id, &mirror_id, item, cx);
         }
         false
     }
 
-    fn apply_subagent_snapshot(&mut self, mirror_id: &str, item: &ThreadItem, cx: &mut HostCx) {
+    fn mirror_title(&self, holder_id: &str, item: &ThreadItem) -> Option<String> {
         let ItemContent::Subagent {
             agent_type,
             description,
+            in_run,
+            ..
+        } = &item.content
+        else {
+            return None;
+        };
+        let first_line = description.lines().next().unwrap_or_default().trim();
+        let Some(place) = in_run else {
+            return Some(format!("{agent_type}: {first_line}"));
+        };
+        let phase = place.phase.and_then(|index| {
+            let timeline = &self.resident(holder_id)?.timeline;
+            let run = timeline
+                .entries
+                .iter()
+                .rev()
+                .find(|entry| Some(entry.id.as_str()) == item.run_id())?;
+            let EntryContent::Item(ItemContent::ToolCall {
+                workflow: Some(workflow),
+                ..
+            }) = &run.content
+            else {
+                return None;
+            };
+            workflow.phases.iter().find(|phase| phase.index == index)
+        });
+        Some(match phase {
+            Some(phase) => format!("{}: {first_line}", phase.title),
+            None => first_line.to_owned(),
+        })
+    }
+
+    fn apply_subagent_snapshot(
+        &mut self,
+        holder_id: &str,
+        mirror_id: &str,
+        item: &ThreadItem,
+        cx: &mut HostCx,
+    ) {
+        let ItemContent::Subagent {
             status,
             model,
             effort,
@@ -143,11 +180,15 @@ impl AppState {
             return;
         };
         let in_progress = matches!(status, ItemStatus::InProgress);
-        let title = mirror_title(agent_type, description);
+        let title = self
+            .resident(mirror_id)
+            .filter(|mirror| mirror.meta.title == UNNAMED_MIRROR)
+            .and_then(|_| self.mirror_title(holder_id, item));
         let meta = self.resident_mut(mirror_id).map(|mirror| {
-            let title_changed = mirror.meta.title == "subagent" && mirror.meta.title != title;
-            if title_changed {
+            let named = title.is_some();
+            if let Some(title) = title {
                 mirror.meta.title = title;
+                mirror.meta.workflow_run = item.run_id().map(str::to_owned);
             }
             let mut settings_changed = false;
             if let Some(model) = model
@@ -176,7 +217,7 @@ impl AppState {
                     settings_changed = true;
                 }
             }
-            if !in_progress || title_changed || settings_changed {
+            if !in_progress || named || settings_changed {
                 mirror.meta.updated_at = cx.clock().unix_secs();
                 Some(mirror.meta.clone())
             } else {
@@ -319,7 +360,7 @@ impl AppState {
         &mut self,
         parent_session_id: &str,
         subagent_item_id: &str,
-        details: Option<(&str, &str)>,
+        spawn: Option<&ThreadItem>,
         cx: &mut HostCx,
     ) -> Option<String> {
         if let Some(id) = self.find_native_subagent_mirror(parent_session_id, subagent_item_id, cx)
@@ -336,10 +377,10 @@ impl AppState {
         meta.acp_agent_id = parent.acp_agent_id.clone();
         meta.parent_session_id = Some(parent.id.clone());
         meta.native_subagent = Some(subagent_item_id.to_string());
-        meta.title = details.map_or_else(
-            || "subagent".to_string(),
-            |(agent_type, description)| mirror_title(agent_type, description),
-        );
+        meta.workflow_run = spawn.and_then(ThreadItem::run_id).map(str::to_owned);
+        meta.title = spawn
+            .and_then(|item| self.mirror_title(parent_session_id, item))
+            .unwrap_or_else(|| UNNAMED_MIRROR.to_owned());
 
         self.record_new_meta(&meta, cx);
         self.upsert_session_in_memory(meta.clone());
@@ -382,38 +423,40 @@ impl AppState {
             {
                 continue;
             }
-            if let Some((agent_type, description)) = self.native_subagent_spawn(session_id, item_id)
+            if let Some(spawn) = self.native_subagent_spawn(session_id, item_id)
+                && let ItemContent::Subagent {
+                    agent_type,
+                    description,
+                    ..
+                } = spawn.content
             {
                 asking.push(SubagentAsking {
                     item_id: item_id.to_owned(),
                     agent_type: agent_type.clone(),
                     description: description.clone(),
                     kind,
+                    run: spawn.run.map(str::to_owned),
                 });
             }
         }
         asking
     }
 
-    fn native_subagent_spawn(&self, session_id: &str, item_id: &str) -> Option<(&String, &String)> {
+    fn native_subagent_spawn(
+        &self,
+        session_id: &str,
+        item_id: &str,
+    ) -> Option<TimelineSubagent<'_>> {
         let holder = self
             .native_subagent_sessions
             .get(&(session_id.to_owned(), item_id.to_owned()))
             .and_then(|mirror| self.find_meta(mirror)?.parent_session_id)
             .unwrap_or_else(|| session_id.to_owned());
-        let timeline = &self.resident(&holder)?.timeline;
-        timeline
-            .entries
-            .iter()
+        self.resident(&holder)?
+            .timeline
+            .subagents()
             .rev()
-            .find_map(|entry| match &entry.content {
-                EntryContent::Item(ItemContent::Subagent {
-                    agent_type,
-                    description,
-                    ..
-                }) if entry.id == item_id => Some((agent_type, description)),
-                _ => None,
-            })
+            .find(|subagent| subagent.id == item_id)
     }
 
     pub(super) fn interrupt_native_subagent_work(
@@ -507,9 +550,4 @@ fn strip_parent_item_id(event: &AgentEvent) -> AgentEvent {
         AgentEvent::ItemCompleted(item) => AgentEvent::ItemCompleted(strip(item)),
         _ => unreachable!("only lifecycle events are rerouted"),
     }
-}
-
-fn mirror_title(agent_type: &str, description: &str) -> String {
-    let first_line = description.lines().next().unwrap_or_default().trim();
-    format!("{agent_type}: {first_line}")
 }

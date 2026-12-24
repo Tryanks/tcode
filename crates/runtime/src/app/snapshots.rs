@@ -2,6 +2,7 @@ use super::*;
 use tcode_core::settlement::{AgentDelivery, AgentExecution};
 use tcode_protocol::{
     AgentStatus, BackgroundActivity, BackgroundTaskStatus, NativeSubagentStatus, ThreadWakes,
+    WorkflowRunStatus,
 };
 
 pub(crate) struct DomainDiff {
@@ -577,11 +578,14 @@ impl<'a> ActivityProjection<'a> {
                 Some(AgentDelivery::AwaitingSettle) => unsettled += 1,
                 Some(_) => {}
                 None => {
-                    let in_background = child.native_subagent.as_deref().is_some_and(|spawn| {
-                        background
-                            .iter()
-                            .any(|task| task.task.item_id.as_deref() == Some(spawn))
-                    });
+                    let in_background = [&child.native_subagent, &child.workflow_run]
+                        .into_iter()
+                        .flatten()
+                        .any(|spawn| {
+                            background
+                                .iter()
+                                .any(|task| task.task.item_id.as_ref() == Some(spawn))
+                        });
                     let runs = self.state.resident(&child.id).is_some_and(|session| {
                         session.is_unfinished() || session.timeline.turn_running
                     }) || self.children_hold(&child.id);
@@ -1445,7 +1449,7 @@ impl AppState {
             project_id: meta.project_id.clone(),
             background_tasks: session.background.statuses(&session.timeline),
             native_subagents: native_subagents(&session.timeline),
-            workflow_runs: Vec::new(),
+            workflow_runs: workflow_runs(&session.timeline),
             queued_messages: session
                 .queue
                 .iter()
@@ -1623,34 +1627,62 @@ fn compact_preview(text: &str) -> Option<String> {
 
 fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
     timeline
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            let EntryContent::Item(ItemContent::Subagent {
+        .subagents()
+        .filter_map(|subagent| {
+            let ItemContent::Subagent {
                 agent_type,
                 description,
                 status,
                 summary,
                 model,
                 effort,
+                in_run,
+            } = subagent.content
+            else {
+                return None;
+            };
+            Some(NativeSubagentStatus {
+                item_id: subagent.id.to_owned(),
+                agent_type: agent_type.clone(),
+                description: description.clone(),
+                status: *status,
+                background: subagent.background,
+                preview: summary
+                    .as_deref()
+                    .filter(|_| subagent.run.is_none())
+                    .and_then(compact_preview),
+                model: model.clone(),
+                effort: effort.clone(),
+                started_at: subagent.ts,
+                ended_at: subagent
+                    .finished_ts
+                    .filter(|_| *status != ItemStatus::InProgress),
+                run: subagent.run.map(str::to_owned),
+                place: in_run.clone(),
+            })
+        })
+        .collect()
+}
+
+fn workflow_runs(timeline: &Timeline) -> Vec<WorkflowRunStatus> {
+    timeline
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let EntryContent::Item(ItemContent::ToolCall {
+                status,
+                workflow: Some(workflow),
                 ..
             }) = &entry.content
             else {
                 return None;
             };
-            Some(NativeSubagentStatus {
+            Some(WorkflowRunStatus {
                 item_id: entry.id.clone(),
-                agent_type: agent_type.clone(),
-                description: description.clone(),
                 status: *status,
-                background: entry.background,
-                preview: summary.as_deref().and_then(compact_preview),
-                model: model.clone(),
-                effort: effort.clone(),
                 started_at: entry.ts,
-                ended_at: None,
-                run: None,
-                place: None,
+                ended_at: entry.finished_ts,
+                workflow: (**workflow).clone(),
             })
         })
         .collect()

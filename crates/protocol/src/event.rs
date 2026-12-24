@@ -156,7 +156,7 @@ crate::wire::wire_types! {
         pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
         ~ pub held_messages: u32,
     }
-    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
+    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind, ? pub run: String }
     pub enum AskingKind @copy @snake { Approval, Question }
     pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
     pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
