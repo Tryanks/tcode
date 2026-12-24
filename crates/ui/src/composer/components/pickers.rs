@@ -1741,7 +1741,6 @@ fn render_traits_pane(
         .on_click(move |_, window, cx| p.set_dismiss(&opt_id, value.clone(), window, cx))
     };
     let fast = FastMode::of(spec);
-    let refused = window.use_keyed_state("fast-mode-refused", cx, |_, _| false);
     for descriptor in &spec.options {
         let fast_owned = fast
             .as_ref()
@@ -1851,19 +1850,9 @@ fn render_traits_pane(
             .max_h(px(360.))
             .overflow_y_scroll_area()
             .child(pane),
-        folding_note(
-            "fast-mode-refused-note",
-            fast.is_none() && *refused.read(cx),
-            move |cx| {
-                footer_note_bar(t!("fast_mode_unsupported"), compact, cx)
-                    .dbg("fast-mode-refused-note")
-                    .into_any_element()
-            },
-        ),
         render_fast_mode_bolt(
             fast.as_ref(),
             &states.shown_selections(&spec.options),
-            &refused,
             p,
             cx,
         )
@@ -1874,7 +1863,6 @@ fn render_traits_pane(
 fn render_fast_mode_bolt(
     fast: Option<&FastMode>,
     selections: &[agent::OptionSelection],
-    refused: &Entity<bool>,
     p: &PickerCtx,
     cx: &App,
 ) -> AnyElement {
@@ -1892,24 +1880,17 @@ fn render_fast_mode_bolt(
         .right_1()
         .block_mouse_except_scroll();
     let Some(fast) = fast else {
-        let refused = refused.clone();
+        let unsupported = t!("fast_mode_unsupported");
         return wrapper
             .child(
                 crate::material::toolbar_icon_button(
                     "traits-fast-mode",
                     icon,
-                    t!("fast_mode_unsupported"),
+                    unsupported.clone(),
                     p.compact,
                 )
                 .dbg("traits-fast-mode")
-                .opacity(0.5)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    refused.update(cx, |refused, cx| {
-                        *refused = true;
-                        cx.notify();
-                    });
-                }),
+                .unavailable(unsupported),
             )
             .into_any_element();
     };

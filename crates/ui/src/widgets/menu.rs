@@ -751,13 +751,13 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let state = state.clone();
             trigger = trigger.child(
                 gpui::canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
+                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| {
                         window.on_mouse_event(
                             move |event: &gpui::LongPressEvent, phase, window, cx| {
                                 if phase != gpui::DispatchPhase::Bubble
                                     || event.phase != gpui::TouchPhase::Started
-                                    || !bounds.contains(&event.position)
+                                    || !hitbox.is_hovered(window)
                                 {
                                     return;
                                 }

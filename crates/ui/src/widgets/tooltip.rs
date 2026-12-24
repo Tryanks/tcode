@@ -5,9 +5,9 @@ use crate::overlay::{TooltipBuilder, TooltipHost, TooltipOwner};
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, ParentElement,
-    Pixels, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div,
-    px,
+    InspectorElementId, IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, canvas, div, px,
 };
 use gpui_base::StyledExt as _;
 
@@ -79,6 +79,14 @@ pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
     }
 
     fn with_tooltip(self, build: impl Fn(&mut Window, &mut App) -> Tooltip + 'static) -> Self {
+        self.with_tooltip_on(false, build)
+    }
+
+    fn with_tooltip_on(
+        self,
+        tap: bool,
+        build: impl Fn(&mut Window, &mut App) -> Tooltip + 'static,
+    ) -> Self {
         let build: TooltipBuilder = Rc::new(build);
         self.child(
             canvas(
@@ -89,6 +97,9 @@ pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
                     (owner, window.insert_hitbox(bounds, HitboxBehavior::Normal))
                 },
                 move |bounds, (owner, hitbox), window, cx| {
+                    if tap {
+                        show_on_tap(&owner, &hitbox, bounds, &build, window);
+                    }
                     track(owner, hitbox, bounds, build, window, cx)
                 },
             )
@@ -171,6 +182,26 @@ impl Element for TooltipArea {
 }
 
 pub(crate) type TooltipPart = (usize, Bounds<Pixels>, TooltipBuilder);
+
+fn show_on_tap(
+    owner: &Entity<TooltipOwner>,
+    hitbox: &Hitbox,
+    bounds: Bounds<Pixels>,
+    build: &TooltipBuilder,
+    window: &mut Window,
+) {
+    let (owner, hitbox, build) = (owner.clone(), hitbox.clone(), build.clone());
+    window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+        if phase.bubble()
+            && hitbox.is_hovered(window)
+            && let Some(host) = TooltipHost::of(window, cx)
+        {
+            host.update(cx, |host, cx| {
+                host.show_for_tap(&owner, bounds, build.clone(), window, cx)
+            });
+        }
+    });
+}
 
 fn track(
     owner: Entity<TooltipOwner>,

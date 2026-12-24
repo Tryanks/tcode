@@ -500,7 +500,8 @@ impl RenderOnce for Dialog {
                             .ghost_sm()
                             .icon(IconName::Close),
                     )
-            });
+            })
+            .child(crate::scroll::still_surface());
         let popup = crate::material::raised(popup).child_if(exiting, || {
             div()
                 .fill_abs()

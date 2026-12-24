@@ -1,5 +1,5 @@
 use super::super::*;
-use gpui::{Bounds, Point, TouchDragEvent, TouchPhase, canvas, deferred};
+use gpui::{Bounds, HitboxBehavior, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
 
 const CHOICE_GAP: Pixels = px(8.);
@@ -25,15 +25,15 @@ impl Composer {
     pub(in super::super) fn render_steer_gesture(&self, cx: &mut Context<Self>) -> AnyElement {
         let composer = cx.entity();
         let touch = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
                 window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                     if !phase.bubble() {
                         return;
                     }
                     match event.phase {
                         TouchPhase::Started => {
-                            if window.default_prevented() || !bounds.contains(&event.position) {
+                            if window.default_prevented() || !hitbox.is_hovered(window) {
                                 return;
                             }
                             window.prevent_default();

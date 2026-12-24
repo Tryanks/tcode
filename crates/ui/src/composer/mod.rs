@@ -1804,7 +1804,6 @@ impl Composer {
             |_, _, _, _| {},
         )
         .fill_abs();
-        let input = self.input.clone();
         kids!(
             v_flex()
                 .id(self.scene.id("composer"))
@@ -1817,8 +1816,6 @@ impl Composer {
                 .pb_2()
                 .key_context(CONTEXT)
                 .on_action(cx.listener(Self::on_menu)),
-            // upstream: #1291
-            crate::scroll::still_surface(move |cx| input.read(cx).scroll_offset()),
             kids!(
                 v_flex()
                     .w_full()
@@ -1834,7 +1831,8 @@ impl Composer {
                 kids!(v_flex().w_full().flex_none(), card, under_card, ..drawer),
                 ..checkout.map(|checkout| div().w_full().flex_none().child(checkout))
             ),
-            extent
+            extent,
+            crate::scroll::still_surface()
         )
         .into_any_element()
     }

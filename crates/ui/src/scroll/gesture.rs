@@ -18,7 +18,7 @@ use crate::ui_prelude::*;
 
 use crate::motion::Instant;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     DispatchPhase, GlobalElementId, HitboxBehavior, HitboxId, IsZero as _, Point, ScrollDelta,
@@ -52,6 +52,8 @@ enum Owner {
     Page,
 }
 
+type Scrolled = Rc<dyn Fn(&App) -> Point<Pixels>>;
+
 #[derive(Default)]
 struct Gesture {
     window: Option<WindowId>,
@@ -59,6 +61,7 @@ struct Gesture {
     owner: Owner,
     passed: bool,
     lifted: bool,
+    under: Vec<(Scrolled, Point<Pixels>)>,
 }
 
 impl gpui::Global for Gesture {}
@@ -102,6 +105,7 @@ fn record(event: &ScrollEvent, window: &Window, cx: &mut App) {
     } else if gesture.owner == Owner::Open && gesture.passed {
         gesture.owner = Owner::Page;
     }
+    gesture.under.clear();
     gesture.passed = event.delta.pixel_delta(window.line_height()) != Default::default();
     gesture.lifted |= matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
 }
@@ -143,14 +147,24 @@ pub(crate) fn run_out(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let owner = area.map_or(Owner::Page, Owner::Area);
+    if cx
+        .try_global::<Gesture>()
+        .is_some_and(|gesture| gesture.owner == owner)
+    {
+        end_fling(event, window, cx);
+    }
+}
+
+fn end_fling(event: &ScrollEvent, window: &mut Window, cx: &mut App) {
     if event.source != ScrollSource::Touch || event.touch_phase != TouchPhase::Moved {
         return;
     }
     let window_id = window.window_handle().window_id();
-    let owner = area.map_or(Owner::Page, Owner::Area);
-    if !cx.try_global::<Gesture>().is_some_and(|gesture| {
-        gesture.window == Some(window_id) && gesture.lifted && gesture.owner == owner
-    }) {
+    if !cx
+        .try_global::<Gesture>()
+        .is_some_and(|gesture| gesture.window == Some(window_id) && gesture.lifted)
+    {
         return;
     }
     cx.global_mut::<Gesture>().lifted = false;
@@ -175,17 +189,69 @@ pub(super) fn end_flings_at_page_end<H: ScrollbarHandle + 'static>(
         if !super::autoscroll::room(&handle).vertical
             || (offset + delta).clamp(-max, px(0.)) == offset
         {
-            run_out(None, event, window, cx);
+            let event = event.clone();
+            window.defer(cx, move |window, cx| {
+                if all_still(cx) {
+                    run_out(None, &event, window, cx);
+                }
+            });
         }
     });
 }
 
-pub(crate) fn still_surface(
-    scrolled: impl Fn(&App) -> Point<Pixels> + Clone + 'static,
-) -> impl IntoElement {
+fn all_still(cx: &App) -> bool {
+    cx.try_global::<Gesture>().is_none_or(|gesture| {
+        gesture
+            .under
+            .iter()
+            .all(|(scrolled, before)| scrolled(cx) == *before)
+    })
+}
+
+pub(crate) fn watch(
+    hitbox: HitboxId,
+    scrolled: impl Fn(&App) -> Point<Pixels> + 'static,
+    window: &mut Window,
+) {
+    let scrolled: Scrolled = Rc::new(scrolled);
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if phase.capture()
+            && event.source == ScrollSource::Touch
+            && hitbox.should_handle_scroll(window)
+        {
+            let before = scrolled(cx);
+            cx.default_global::<Gesture>()
+                .under
+                .push((scrolled.clone(), before));
+        }
+    });
+}
+
+pub(super) fn watch_scroller<H: ScrollbarHandle + 'static>(
+    hitbox: HitboxId,
+    handle: H,
+    window: &mut Window,
+) {
+    watch(
+        hitbox,
+        move |_| {
+            let (content, viewport) = (handle.content_size(), handle.viewport_bounds().size);
+            let within = |offset: Pixels, extent: Pixels| offset.clamp(-extent.max(px(0.)), px(0.));
+            let offset = handle.offset();
+            point(
+                within(offset.x, content.width - viewport.width),
+                within(offset.y, content.height - viewport.height),
+            )
+        },
+        window,
+    );
+}
+
+// upstream: #1291
+pub(crate) fn still_surface() -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
-        move |_, hitbox, window, _| {
+        |_, hitbox, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if !(phase.capture() && hitbox.should_handle_scroll(window))
                     || event.source != ScrollSource::Touch
@@ -193,11 +259,10 @@ pub(crate) fn still_surface(
                 {
                     return;
                 }
-                let before = scrolled(cx);
-                let (scrolled, event) = (scrolled.clone(), event.clone());
+                let event = event.clone();
                 window.defer(cx, move |window, cx| {
-                    if scrolled(cx) == before {
-                        run_out(None, &event, window, cx);
+                    if all_still(cx) {
+                        end_fling(&event, window, cx);
                     }
                 });
             });

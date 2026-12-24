@@ -112,6 +112,7 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
         let hitbox = hitbox.id;
         let handle = self.handle.clone();
         let view = window.current_view();
+        gesture::watch_scroller(hitbox, handle.clone(), window);
         super::autoscroll::listen_for_press(
             hitbox,
             handle.clone(),

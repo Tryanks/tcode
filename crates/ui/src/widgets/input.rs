@@ -414,8 +414,14 @@ impl RenderOnce for Input {
                     .text_color(foreground),
                 editor,
                 gpui::canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
                     move |bounds, hitbox, window, cx| {
+                        let scrolled = input_entity.clone();
+                        crate::scroll::watch(
+                            hitbox,
+                            move |cx| scrolled.read(cx).scroll_offset(),
+                            window,
+                        );
                         if cfg!(target_family = "wasm") && !disabled {
                             let focus = focus.clone();
                             window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
@@ -431,7 +437,7 @@ impl RenderOnce for Input {
                             if phase.bubble()
                                 && event.phase == TouchPhase::Started
                                 && !window.default_prevented()
-                                && bounds.contains(&event.start_position)
+                                && hitbox.is_hovered(window)
                                 && !disabled
                             {
                                 crate::haptics::long_press();

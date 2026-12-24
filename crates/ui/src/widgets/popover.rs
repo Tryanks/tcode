@@ -439,6 +439,8 @@ impl Popover {
                     .flex_none()
                     .max_h(max_height + insets.bottom)
                     .pb(insets.bottom)
+                    .pl(insets.left)
+                    .pr(insets.right)
                     .fg(cx),
                 material::sheet_grabber(cx),
                 kids!(
@@ -472,7 +474,8 @@ impl Popover {
                         .p(px(material::COMPACT_PAGE_INSET)),
                     ..content,
                     ..self.children
-                )
+                ),
+                crate::scroll::still_surface()
             );
             let request_close = state.clone();
             root = root.child(
@@ -490,7 +493,8 @@ impl Popover {
                                 .id_dbg("touch-picker-backdrop")
                                 .fill_abs()
                                 .occlude()
-                                .bg(material::scrim(progress * (1. - drag_progress), cx)),
+                                .bg(material::scrim(progress * (1. - drag_progress), cx))
+                                .child(crate::scroll::still_surface()),
                         )
                         .surface(
                             crate::overlay::sheet_anchor(
@@ -698,5 +702,305 @@ mod tests {
             .expect("sheet option is laid out");
         window.simulate_click(bounds.center(), gpui::Modifiers::default());
         assert_eq!(selected.get(), 1);
+    }
+
+    type SheetContent = Rc<dyn Fn(&mut Window, &mut App) -> gpui::AnyElement>;
+
+    fn tall(height: f32) -> SheetContent {
+        Rc::new(move |_, _| {
+            div()
+                .debug_selector(|| "sheet-content".into())
+                .h(px(height))
+                .w_full()
+                .into_any_element()
+        })
+    }
+
+    struct CoveredHarness {
+        scroll: gpui::ScrollHandle,
+        menus: Rc<Cell<usize>>,
+        sheet_content: SheetContent,
+    }
+    impl Render for CoveredHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use crate::widgets::menu::ContextMenuExt as _;
+            let (menus, sheet_content) = (self.menus.clone(), self.sheet_content.clone());
+            div()
+                .size_full()
+                .relative()
+                .child(crate::scroll::gesture_recorder())
+                .child(
+                    div()
+                        .id("covered-scroller")
+                        .size_full()
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .id("covered-row")
+                                .h(px(1000.))
+                                .w_full()
+                                .context_menu(move |menu, _, _| {
+                                    menus.set(menus.get() + 1);
+                                    menu.menu("Copy", gpui_base::actions::Cancel)
+                                })
+                                .touch(true),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(crate::widgets::scrollbar::Scrollbar::vertical(&self.scroll)),
+                )
+                .child(
+                    div().absolute().top_0().left_0().child(
+                        Popover::new("covering-sheet")
+                            .bottom_sheet("Model")
+                            .trigger(
+                                crate::widgets::button::Button::new("trigger")
+                                    .label("Model")
+                                    .debug_selector(|| "sheet-trigger".into()),
+                            )
+                            .content(move |_, window, cx| sheet_content(window, cx)),
+                    ),
+                )
+        }
+    }
+
+    fn covered_phone(
+        sheet_content: SheetContent,
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::ScrollHandle,
+        Rc<Cell<usize>>,
+        &mut gpui::VisualTestContext,
+    ) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::window_seam::force_mobile_layout);
+        let scroll = gpui::ScrollHandle::new();
+        let menus = Rc::new(Cell::new(0));
+        let (_, cx) = crate::test_client::add_root_view(cx, {
+            let (scroll, menus) = (scroll.clone(), menus.clone());
+            move |_, cx| {
+                cx.new(|_| CoveredHarness {
+                    scroll,
+                    menus,
+                    sheet_content,
+                })
+            }
+        });
+        crate::test_frames::resize_phone(cx);
+        crate::test_frames::draw_settled(cx);
+        (scroll, menus, cx)
+    }
+
+    fn drag(cx: &mut gpui::VisualTestContext, id: u64, x: f32, ys: &[f32]) {
+        use gpui::TouchPhase::{Ended, Moved, Started};
+        let last = ys.len() - 1;
+        for (index, y) in ys.iter().enumerate() {
+            let phase = if index == 0 { Started } else { Moved };
+            crate::test_frames::touch(cx, id, phase, gpui::point(px(x), px(*y)));
+            if index == last {
+                crate::test_frames::touch(cx, id, Ended, gpui::point(px(x), px(*y)));
+            } else {
+                cx.executor().advance_clock(Duration::from_millis(16));
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_sheet_keeps_touches_from_what_it_covers(cx: &mut TestAppContext) {
+        use crate::test_frames::{click, draw, draw_settled, long_press_at};
+        let (scroll, menus, cx) = covered_phone(tall(500.), cx);
+        let drag_the_thumb = |cx: &mut gpui::VisualTestContext| {
+            scroll.set_offset(gpui::point(px(0.), px(-60.)));
+            draw(cx);
+            draw(cx);
+            drag(cx, 1, 388., &[600., 630.]);
+            scroll.offset().y
+        };
+        let row = gpui::point(px(200.), px(700.));
+
+        assert!(drag_the_thumb(cx) < px(-60.));
+        draw_settled(cx);
+        long_press_at(cx, row);
+        assert_eq!(menus.get(), 1);
+        cx.simulate_keystrokes("escape");
+        draw_settled(cx);
+
+        click(cx, "sheet-trigger");
+        assert!(
+            cx.debug_bounds("touch-picker-sheet")
+                .unwrap()
+                .contains(&row)
+        );
+        assert_eq!(drag_the_thumb(cx), px(-60.));
+        draw_settled(cx);
+        long_press_at(cx, row);
+        assert_eq!(menus.get(), 1);
+    }
+
+    #[gpui::test]
+    fn a_dialog_keeps_touches_from_what_it_dims(cx: &mut TestAppContext) {
+        use crate::overlay::{OverlayExt as _, dialog_open};
+        use crate::test_frames::{draw_settled, long_press_at, tap};
+        let (_, menus, cx) = covered_phone(tall(0.), cx);
+        for (sheet, dimmed) in [(false, 700.), (true, 100.)] {
+            let dimmed = gpui::point(px(200.), px(dimmed));
+            cx.update(|window, cx| {
+                window.open_dialog(cx, move |dialog, _, _| {
+                    let dialog = dialog.title("Details");
+                    if sheet { dialog.sheet() } else { dialog }
+                })
+            });
+            draw_settled(cx);
+            long_press_at(cx, dimmed);
+            assert_eq!(menus.get(), 0);
+            tap(cx, 1, dimmed);
+            draw_settled(cx);
+            assert!(!cx.update(|window, cx| dialog_open(window, cx)));
+        }
+    }
+
+    #[gpui::test]
+    fn the_first_tap_after_a_flick_over_a_dialog_reaches_its_button(cx: &mut TestAppContext) {
+        use crate::overlay::{OverlayExt as _, dialog_open};
+        use crate::test_frames::{draw, draw_settled, tap};
+        let (_, _, cx) = covered_phone(tall(0.), cx);
+        for sheet in [true, false] {
+            for on_the_dialog in [true, false] {
+                cx.update(|window, cx| {
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        let dialog = dialog.title("Details").footer(
+                            Button::new("done")
+                                .label("Done")
+                                .debug_selector(|| "done".into())
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        );
+                        if sheet { dialog.sheet() } else { dialog }
+                    })
+                });
+                draw_settled(cx);
+                let done = cx.debug_bounds("done").unwrap();
+                let y = if on_the_dialog {
+                    done.top().as_f32() - 24.
+                } else {
+                    400.
+                };
+                drag(cx, 1, 100., &[y, y + 20., y + 40., y + 60.]);
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                draw(cx);
+                tap(cx, 2, done.center());
+                draw_settled(cx);
+                assert!(
+                    !cx.update(|window, cx| dialog_open(window, cx)),
+                    "sheet: {sheet}, flicked on the dialog: {on_the_dialog}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn the_first_tap_after_a_flick_over_a_sheets_footer_reaches_it(cx: &mut TestAppContext) {
+        use crate::test_frames::{click, draw, tap};
+        let taps = Rc::new(Cell::new(0));
+        let tapped = taps.clone();
+        let footer: SheetContent = Rc::new(move |_, _| {
+            let tapped = tapped.clone();
+            div()
+                .id_dbg("sheet-footer")
+                .occlude()
+                .h(px(100.))
+                .on_click(move |_, _, _| tapped.set(tapped.get() + 1))
+                .into_any_element()
+        });
+        let (_, _, cx) = covered_phone(footer, cx);
+        click(cx, "sheet-trigger");
+        let footer = cx.debug_bounds("sheet-footer").unwrap().center();
+        let y = footer.y.as_f32();
+        drag(cx, 1, 200., &[y, y - 20., y - 40., y - 60.]);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        draw(cx);
+        tap(cx, 2, footer);
+        assert_eq!(taps.get(), 1);
+    }
+
+    #[gpui::test]
+    fn a_sheet_flicked_after_pulling_past_its_top_coasts(cx: &mut TestAppContext) {
+        pull_past_the_top_then_flick(tall(6000.), cx);
+    }
+
+    #[gpui::test]
+    fn a_page_as_tall_as_its_rows_lets_the_sheet_around_it_coast(cx: &mut TestAppContext) {
+        let page = gpui::ScrollHandle::new();
+        let rows = tall(6000.);
+        let content: SheetContent = Rc::new(move |window, cx| {
+            crate::scroll::page_viewport(
+                "page",
+                &page,
+                div()
+                    .id("page-rows")
+                    .track_scroll(&page)
+                    .overflow_y_scroll()
+                    .child(rows(window, cx)),
+            )
+            .into_any_element()
+        });
+        pull_past_the_top_then_flick(content, cx);
+    }
+
+    fn pull_past_the_top_then_flick(content: SheetContent, cx: &mut TestAppContext) {
+        use crate::test_frames::{click, draw, draw_settled};
+        let (_, _, cx) = covered_phone(content, cx);
+        click(cx, "sheet-trigger");
+        let top =
+            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sheet-content").unwrap().top();
+        drag(
+            cx,
+            1,
+            200.,
+            &[500., 520., 540., 560., 530., 490., 440., 380., 320.],
+        );
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        draw(cx);
+        let coasting = top(cx);
+        draw_settled(cx);
+        assert!(top(cx) < coasting - px(100.));
+    }
+
+    #[gpui::test]
+    fn a_flick_over_long_text_in_a_sheet_coasts(cx: &mut TestAppContext) {
+        use crate::test_frames::{click, draw, draw_settled};
+        use crate::widgets::input::{Textarea, TextareaState};
+        let text: Rc<std::cell::RefCell<Option<gpui::Entity<TextareaState>>>> = Rc::default();
+        let made = text.clone();
+        let content: SheetContent = Rc::new(move |window, cx| {
+            let state = made
+                .borrow_mut()
+                .get_or_insert_with(|| {
+                    cx.new(|cx| {
+                        TextareaState::new(window, cx)
+                            .auto_grow(4, 10)
+                            .default_value("line\n".repeat(400))
+                    })
+                })
+                .clone();
+            Textarea::new(&state).into_any_element()
+        });
+        let (_, _, cx) = covered_phone(content, cx);
+        click(cx, "sheet-trigger");
+        let state = text.borrow().clone().unwrap();
+        let offset = |cx: &mut gpui::VisualTestContext| {
+            state.read_with(cx, |state, _| state.scroll_offset().y)
+        };
+        let y = cx.update(|_, cx| state.read(cx).text_bounds().unwrap().center().y.as_f32());
+        drag(cx, 1, 200., &[y, y - 20., y - 50., y - 90., y - 140.]);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        draw(cx);
+        let coasting = offset(cx);
+        assert!(coasting < px(0.));
+        draw_settled(cx);
+        assert!(offset(cx) < coasting - px(100.));
     }
 }

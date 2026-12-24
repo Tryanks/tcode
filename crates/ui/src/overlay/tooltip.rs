@@ -1,5 +1,6 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{Bounds, EntityId, Subscription, Task, deferred};
 use gpui_base::{TooltipDefaults, TooltipPositioner};
@@ -7,6 +8,7 @@ use gpui_base::{TooltipDefaults, TooltipPositioner};
 use crate::widgets::Tooltip;
 
 const TOOLTIP_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 100;
+const TAPPED_STAYS: Duration = Duration::from_secs(3);
 
 pub(crate) type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Tooltip>;
 
@@ -96,6 +98,31 @@ impl TooltipHost {
                 }
             }),
         );
+    }
+
+    pub(crate) fn show_for_tap(
+        &mut self,
+        owner: &Entity<TooltipOwner>,
+        trigger_bounds: Bounds<Pixels>,
+        build: TooltipBuilder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hide(cx);
+        self.adopt(owner, cx);
+        let request = Request {
+            owner: (owner.entity_id(), 0),
+            trigger_bounds,
+            build,
+        };
+        self.show(request, window, cx);
+        let epoch = self.next_epoch();
+        self.hide_task = Some(cx.spawn_in_after(window, TAPPED_STAYS, move |this, _, cx| {
+            if this.epoch == epoch {
+                this.leave();
+                cx.notify();
+            }
+        }));
     }
 
     pub(crate) fn request_hide(
@@ -194,6 +221,7 @@ impl TooltipHost {
             TooltipPositioner::new(shown.trigger_bounds).child(
                 div()
                     .id(("tcode-tooltip", shown.id))
+                    .dbg("tooltip-surface")
                     .child(shown.tooltip.surface(progress, window, cx)),
             ),
         )
@@ -240,6 +268,12 @@ impl Render for TooltipHost {
                     window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
                         if phase.capture() {
                             pressed.update(cx, |host, cx| host.hide(cx));
+                        }
+                    });
+                    let touched = host.clone();
+                    window.on_mouse_event(move |event: &gpui::TouchDragEvent, phase, _, cx| {
+                        if phase.capture() && event.phase == gpui::TouchPhase::Started {
+                            touched.update(cx, |host, cx| host.hide(cx));
                         }
                     });
                     let scrolled = host.clone();
