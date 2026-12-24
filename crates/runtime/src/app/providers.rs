@@ -24,7 +24,6 @@ struct ListingInputs {
     home_path: Option<PathBuf>,
     env: Vec<EnvVar>,
     shared_env: Vec<EnvVar>,
-    network: bool,
 }
 
 #[derive(Default)]
@@ -378,7 +377,6 @@ impl AppState {
             home_path: settings.home_path,
             env: settings.env,
             shared_env: settings.shared_env,
-            network: provider == ProviderKind::ClaudeCode && self.provider_update_checks_enabled(),
         }
     }
 
@@ -446,7 +444,6 @@ impl AppState {
         let store = self.store.clone();
         let catalog = CatalogRefresh {
             cache_dir: Some(store.root().clone()),
-            network: inputs.network,
             account_usage: reads_usage,
         };
         let host_cx = cx.clone();

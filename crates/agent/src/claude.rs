@@ -2896,10 +2896,8 @@ pub async fn list_models(
     refresh: CatalogRefresh,
     processes: &crate::SessionProcesses,
 ) -> Result<crate::ModelListing, AgentError> {
-    crate::process::unblock(move || {
-        crate::claude_manifest::refresh(refresh.cache_dir.as_deref(), refresh.network)
-    })
-    .await;
+    crate::process::unblock(move || crate::claude_manifest::refresh(refresh.cache_dir.as_deref()))
+        .await;
     let version = claude_version(binary_path.as_deref(), &launch_env, processes).await;
     Ok(crate::ModelListing {
         models: crate::claude_manifest::current().models_for_version(version),
