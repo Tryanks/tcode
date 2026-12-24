@@ -263,6 +263,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.pump_control_requests(&mut cx);
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
+            state.continue_on_restart(&mut cx);
             if services.background_startup_probes {
                 state.recover_orphaned_worktrees(&mut cx);
                 state.refresh_model_catalogs(&mut cx);
@@ -367,6 +368,7 @@ pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx
     state.sync_terminal_handles();
     state.reap_terminal_projections();
     state.store_changed_queues(cx);
+    state.store_turn_spaces(cx);
     domain_diff.emit_changes(state, cx);
 }
 
@@ -442,6 +444,13 @@ pub(crate) fn handle_client_message(
                     cx.origin = None;
                     return;
                 }
+            }
+            if scoped_key.is_some() && state.leaves_to_the_next_run(&command) {
+                cx.principal = Principal::Full;
+                cx.author = None;
+                cx.space = None;
+                cx.origin = None;
+                return;
             }
             cx.delivery_key = scoped_key.as_ref().map(|(_, key)| key.clone());
             let outcome = dispatch_command(state, cx, command);
@@ -582,6 +591,7 @@ macro_rules! dispatch_queries {
 }
 
 fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> CommandOutcome {
+    app.load_message_target(&command, cx);
     if let Err(error) = app.validate_command_target(&command) {
         return CommandOutcome::Immediate(Err(error));
     }

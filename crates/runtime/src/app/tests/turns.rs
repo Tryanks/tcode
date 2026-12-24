@@ -518,3 +518,19 @@ fn a_message_after_a_restart_mid_turn_runs_a_turn_of_its_own() {
 fn a_message_after_the_process_exits_mid_turn_runs_a_turn_of_its_own() {
     a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(false);
 }
+
+#[test]
+fn a_message_for_a_thread_no_client_has_opened_starts_its_turn() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-message-unopened-test");
+    stored_thread(
+        &test_store,
+        "thread",
+        ProviderKind::Codex,
+        &test_store.root().join("thread"),
+        |_| {},
+    );
+    let (state, providers) = played_host(cx, &test_store);
+    state.send(cx, "thread", "Go");
+    assert_eq!(providers.started(cx, 0).next_turn(cx).1, "Go");
+}

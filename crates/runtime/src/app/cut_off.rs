@@ -20,9 +20,27 @@ fn continues_natively(meta: &SessionMeta) -> bool {
         && meta.session_transfer_from.is_none()
 }
 
+fn runs_without_a_person(meta: &SessionMeta) -> bool {
+    meta.archived_at.is_none() && meta.turn_space.is_none()
+}
+
+fn promised(meta: &SessionMeta) -> bool {
+    meta.cut_off
+        .as_ref()
+        .is_some_and(|cut_off| cut_off.continues_on_restart)
+}
+
 impl AppState {
     pub(super) fn suspending(&self) -> bool {
         self.suspension.is_some()
+    }
+
+    pub(crate) fn leaves_to_the_next_run(&self, command: &tcode_protocol::Command) -> bool {
+        self.suspending()
+            && command.carries_message()
+            && command
+                .session_id()
+                .is_some_and(|id| self.sessions.by_id(id).is_some())
     }
 
     fn cut_off_of(
@@ -57,6 +75,7 @@ impl AppState {
             background_only: !turn && !unsent,
             unsent,
             continues_natively: turn && continues_natively(&session.meta),
+            continues_on_restart: false,
         })
     }
 
@@ -129,20 +148,27 @@ impl AppState {
     }
 
     pub(super) fn cut_off_working_threads(&mut self, cx: &mut HostCx) {
-        let cause = self
-            .suspension
-            .as_ref()
-            .map_or(CutOffCause::Quit, |suspension| suspension.cause);
-        let mut due = self
-            .suspension
-            .as_mut()
-            .map(|suspension| std::mem::take(&mut suspension.stopping))
-            .unwrap_or_default();
+        let suspension = self.suspension.get_or_insert_with(|| Suspension {
+            cause: CutOffCause::Quit,
+            stopping: HashMap::new(),
+            waiting: Vec::new(),
+        });
+        let cause = suspension.cause;
+        let mut due = std::mem::take(&mut suspension.stopping);
         for (id, cut_off) in self.working_threads(cause, cx.clock().unix_millis()) {
             due.entry(id).or_insert(cut_off);
         }
         for (id, cut_off) in due {
             self.cut_off_thread(&id, cut_off, cx);
+        }
+        let promised: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|meta| meta.continued_on_restart && promised(meta))
+            .map(|meta| meta.id.clone())
+            .collect();
+        for id in promised {
+            self.taken_over(&id, cx);
         }
     }
 
@@ -175,6 +201,8 @@ impl AppState {
             cut_off.waiting = None;
             cut_off.continues_natively = false;
         }
+        cut_off.continues_on_restart =
+            self.settings.continue_on_restart && runs_without_a_person(&session.meta);
         self.requeue_unconfirmed_steers(id, cx);
         self.clear_approvals(id);
         self.interrupt_native_subagent_work(id, cx);
@@ -288,7 +316,10 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let Some(meta) = self.find_meta(id).filter(|meta| {
-            meta.cut_off.is_none() && meta.archived_at.is_none() && meta.native_subagent.is_none()
+            meta.cut_off.is_none()
+                && meta.archived_at.is_none()
+                && meta.cancelled_at.is_none()
+                && meta.native_subagent.is_none()
         }) else {
             return;
         };
@@ -299,8 +330,36 @@ impl AppState {
             background_only: false,
             unsent,
             continues_natively: !unsent && continues_natively(&meta),
+            continues_on_restart: self.settings.continue_on_restart && runs_without_a_person(&meta),
         };
         self.set_cut_off(id, Some(cut_off), cx);
+    }
+
+    pub fn continue_on_restart(&mut self, cx: &mut HostCx) {
+        let promised: Vec<SessionMeta> = self
+            .sessions
+            .iter()
+            .filter(|meta| promised(meta))
+            .cloned()
+            .collect();
+        let due: Vec<String> = promised
+            .iter()
+            .filter(|meta| !meta.continued_on_restart)
+            .map(|meta| meta.id.clone())
+            .collect();
+        let mut host = cx.clone();
+        host.origin = Some(MessageOrigin::Server);
+        let continued = self.continue_threads(&due, &mut host);
+        for meta in promised {
+            let continues = continued.contains(&meta.id);
+            self.mutate_meta(&meta.id, false, false, cx, |meta| {
+                if let Some(cut_off) = &mut meta.cut_off {
+                    cut_off.continues_on_restart = continues;
+                }
+                meta.continued_on_restart |= continues;
+                true
+            });
+        }
     }
 
     pub fn resume_scheduled_queues(&mut self, cx: &mut HostCx) {
@@ -319,8 +378,15 @@ impl AppState {
         self.reschedule_scheduled_wake(cx);
     }
 
+    fn taken_over(&mut self, id: &str, cx: &mut HostCx) {
+        self.mutate_meta(id, false, false, cx, |meta| {
+            std::mem::take(&mut meta.continued_on_restart)
+        });
+    }
+
     pub fn dismiss_cut_off(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
+            self.taken_over(id, cx);
             self.set_cut_off(id, None, cx);
             if let Some(session) = self.resident_mut(id) {
                 session.drop_held_hand_over();
@@ -333,6 +399,13 @@ impl AppState {
     }
 
     pub fn restore_cut_off(&mut self, ids: &[String], cx: &mut HostCx) {
+        for id in ids {
+            self.taken_over(id, cx);
+        }
+        let _ = self.continue_threads(ids, cx);
+    }
+
+    fn continue_threads(&mut self, ids: &[String], cx: &mut HostCx) -> Vec<String> {
         let mut due: Vec<(usize, SessionMeta)> = ids
             .iter()
             .collect::<BTreeSet<_>>()
@@ -342,9 +415,12 @@ impl AppState {
             .map(|meta| (self.depth_of(&meta), meta))
             .collect();
         due.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-        for (_, meta) in due {
-            self.continue_cut_off(meta, cx);
-        }
+        due.into_iter()
+            .filter_map(|(_, meta)| {
+                let id = meta.id.clone();
+                self.continue_cut_off(meta, cx).then_some(id)
+            })
+            .collect()
     }
 
     fn depth_of(&self, meta: &SessionMeta) -> usize {
@@ -356,10 +432,10 @@ impl AppState {
         seen.len()
     }
 
-    fn continue_cut_off(&mut self, meta: SessionMeta, cx: &mut HostCx) {
+    fn continue_cut_off(&mut self, meta: SessionMeta, cx: &mut HostCx) -> bool {
         let id = meta.id.clone();
         let Some(cut_off) = meta.cut_off.clone() else {
-            return;
+            return false;
         };
         if self.suspending()
             || self.thread_moving(&id)
@@ -367,7 +443,7 @@ impl AppState {
                 .resident(&id)
                 .is_some_and(ActiveSession::has_in_flight_work)
         {
-            return;
+            return false;
         }
         if let Err(error) = super::provider_execution::resolve_selection(
             &self.settings,
@@ -376,16 +452,18 @@ impl AppState {
             meta.acp_agent_id.as_deref(),
         ) {
             self.report_error(RuntimeError::External(error.message), cx);
-            return;
+            return false;
         }
         let native = cut_off.continues_natively && continues_natively(&meta);
         self.reactivate_session(&id, cx);
         self.resume_pull_request_watches(&id, cx);
-        if self.resident(&id).is_none() {
+        if self.resident(&id).is_none()
+            && let Some(meta) = self.find_meta(&id)
+        {
             self.load_background_session(meta, cx);
         }
         let Some(session) = self.resident_mut(&id) else {
-            return;
+            return false;
         };
         session.queue_held = false;
         session
@@ -395,12 +473,13 @@ impl AppState {
             session.continuing = true;
             self.enter_turn_space(&id, cx.space.clone());
             self.ensure_session_started(&id, cx);
-            return;
+            return true;
         }
         if !cut_off.unsent || session.queue.is_empty() {
             session.push_continuation(cut_off_prompt(&cut_off), cx);
         }
         self.resume_provider_queue(&id, cx);
+        true
     }
 
     pub(super) fn continuation_declined(&mut self, id: &str, cx: &mut HostCx) {
@@ -535,6 +614,7 @@ impl ActiveSession {
                 relay_transcript: None,
                 not_before: None,
                 unconfirmed: false,
+                delivery_key: steer.delivery_key.clone(),
                 ..stored_message(
                     steer.origin.unwrap_or(MessageOrigin::Human),
                     &steer.text,
@@ -554,6 +634,7 @@ impl ActiveSession {
                 relay_transcript: message.relay_transcript.clone(),
                 not_before: message.not_before.and_then(unix_millis),
                 unconfirmed: self.delivery_in_flight == Some(message.id),
+                delivery_key: message.delivery_key.clone(),
                 ..stored_message(
                     message.origin,
                     &message.text,
@@ -585,6 +666,7 @@ impl ActiveSession {
             let overdue = not_before.filter(|at| *at <= now);
             message.author = stored.author.clone();
             message.space = stored.space.clone();
+            message.delivery_key = stored.delivery_key.clone();
             message.relay_transcript = stored.relay_transcript.clone();
             message.not_before = not_before.filter(|at| *at > now);
             message.options.effort = stored.effort.clone();
@@ -646,5 +728,6 @@ fn stored_message(
         steer_when_running: envelope.steer_when_running,
         kind: kind.clone(),
         unconfirmed: false,
+        delivery_key: None,
     }
 }

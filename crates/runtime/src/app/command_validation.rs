@@ -22,6 +22,22 @@ impl AppState {
             })
     }
 
+    pub(crate) fn load_message_target(
+        &mut self,
+        command: &tcode_protocol::Command,
+        cx: &mut HostCx,
+    ) {
+        if !command.carries_message() || self.store_failed || self.suspending() {
+            return;
+        }
+        if let Some(id) = command.session_id()
+            && self.resident(id).is_none()
+            && let Some(meta) = self.find_meta(id)
+        {
+            self.load_background_session(meta, cx);
+        }
+    }
+
     pub(crate) fn validate_command_target(
         &self,
         command: &tcode_protocol::Command,
@@ -30,7 +46,7 @@ impl AppState {
         let error = |code: &str, message: &str| tcode_protocol::ProtocolError::new(code, message);
         let unknown_session = || {
             error(
-                "unknown_session",
+                tcode_protocol::ProtocolError::UNKNOWN_SESSION,
                 "This thread is no longer available on the host.",
             )
         };

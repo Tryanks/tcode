@@ -188,6 +188,7 @@ impl ProtocolError {
     pub const UNSUPPORTED: &str = "unsupported";
     pub const UNREADABLE_REPLY: &str = "unreadable_reply";
     pub const PARTLY_UNREADABLE: &str = "partly_unreadable";
+    pub const UNKNOWN_SESSION: &str = "unknown_session";
 
     pub fn is_from_a_version_gap(&self) -> bool {
         self.code == Self::UNSUPPORTED || self.code == Self::UNREADABLE_REPLY

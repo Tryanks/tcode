@@ -312,14 +312,11 @@ impl HostLink {
                             }
                             if let HostMessage::Ack { result: Ok(_), .. } = &message
                                 && !write.adopted
-                                && matches!(
-                                    write.entry.command,
-                                    Command::SendTurn { .. }
-                                        | Command::ScheduleTurn { .. }
-                                        | Command::Steer { .. }
-                                        | Command::ConfirmRelayAndSend { .. }
-                                        | Command::UpdateProfileSettings { .. }
-                                )
+                                && (write.entry.command.carries_message()
+                                    || matches!(
+                                        write.entry.command,
+                                        Command::UpdateProfileSettings { .. }
+                                    ))
                             {
                                 delivery.acknowledged.push_back(write.entry);
                                 while delivery.acknowledged.len() > outbox::MAX_ITEMS
@@ -517,6 +514,24 @@ impl HostLink {
             self.discard_failed(key);
         }
         Ok(())
+    }
+
+    fn retry_messages_refused_for_an_unloaded_thread(&self) {
+        let keys: Vec<String> = self
+            .inner
+            .delivery
+            .lock()
+            .unwrap()
+            .failed
+            .iter()
+            .filter(|(entry, error)| {
+                entry.command.carries_message() && error.code == ProtocolError::UNKNOWN_SESSION
+            })
+            .map(|(entry, _)| entry.key.clone())
+            .collect();
+        for key in keys {
+            let _ = self.retry_failed(&key);
+        }
     }
 
     fn enqueue(&self, id: u64, command: Command) -> Result<(), ProtocolError> {
@@ -945,6 +960,7 @@ impl HostLink {
             for subscription in subscriptions {
                 let _ = self.send_subscription(subscription);
             }
+            self.retry_messages_refused_for_an_unloaded_thread();
         }
         if matches!(
             state,
@@ -1307,6 +1323,14 @@ mod tests {
         }
     }
 
+    fn message(text: &str) -> Command {
+        Command::SendTurn {
+            session_id: "one".into(),
+            text: text.into(),
+            attachment_paths: Vec::new(),
+        }
+    }
+
     fn request(outgoing: &async_channel::Receiver<String>) -> ClientMessage {
         tcode_protocol::decode_client_line(&outgoing.try_recv().unwrap()).unwrap()
     }
@@ -1397,6 +1421,58 @@ mod tests {
             assert_eq!(original.key, again.key);
             assert_eq!(original.payload, again.payload);
         }
+        link.close();
+        poll_ready(pump.as_mut());
+    }
+
+    #[test]
+    fn reconnect_resends_only_messages_refused_for_an_unloaded_thread_after_the_subscriptions() {
+        let (link, outgoing, incoming) = unbounded_link();
+        let mut pump = std::pin::pin!(link.pump());
+        link.subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: "one".into(),
+        }))
+        .unwrap();
+        outgoing.try_recv().unwrap();
+        let refusals = [
+            (message("first"), ProtocolError::UNKNOWN_SESSION),
+            (message("declined"), "rejected"),
+            (rename(0), ProtocolError::UNKNOWN_SESSION),
+            (message("second"), ProtocolError::UNKNOWN_SESSION),
+        ];
+        let refused: Vec<_> = refusals
+            .iter()
+            .map(|(command, code)| {
+                link.dispatch(command.clone()).unwrap();
+                let sent = request(&outgoing);
+                push_ack(&incoming, pump.as_mut(), sent.id, Err(error(code, "no")));
+                sent
+            })
+            .collect();
+        assert!(
+            outgoing.try_recv().is_err(),
+            "left before the link returned"
+        );
+        set_reconnecting(&link);
+        set_syncing(&link);
+        assert!(matches!(
+            request(&outgoing).payload,
+            ClientPayload::Subscribe(_)
+        ));
+        let again: Vec<_> = (0..2).map(|_| request(&outgoing)).collect();
+        assert!(outgoing.try_recv().is_err());
+        for (sent, again) in [&refused[0], &refused[3]].into_iter().zip(&again) {
+            assert_eq!(again.payload, sent.payload);
+            assert!(again.key.is_some());
+            assert_ne!(again.key, sent.key);
+        }
+        assert_eq!(
+            link.failed_commands()
+                .into_iter()
+                .map(|(entry, _)| Some(entry.key))
+                .collect::<Vec<_>>(),
+            [refused[1].key.clone(), refused[2].key.clone()]
+        );
         link.close();
         poll_ready(pump.as_mut());
     }

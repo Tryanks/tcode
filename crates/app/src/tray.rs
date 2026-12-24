@@ -176,10 +176,13 @@ fn handle(event: Event, cx: &mut App) {
             });
         }),
         Event::Chosen(Action::RestartToUpdate) => {
-            let Some(threads) = cx.try_global::<Tray>().map(|tray| tray.threads.at_work()) else {
+            let Some((threads, continues)) = cx
+                .try_global::<Tray>()
+                .map(|tray| (tray.threads.at_work(), tray.threads.continues_on_restart()))
+            else {
                 return;
             };
-            crate::stop(Stop::Update, threads, cx);
+            crate::stop(Stop::Update, threads, continues, cx);
         }
         Event::Chosen(Action::Quit) => crate::request_quit(cx),
     }

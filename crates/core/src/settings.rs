@@ -427,6 +427,7 @@ crate::serde_types! {
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
         ResumeOnLimitReset(bool),
+        ContinueOnRestart(bool),
         BackgroundCommandsOnSteer(bool),
         AutoSettleAfterDays(Option<f64>),
         AutoSettleOnMerge(bool),
@@ -632,6 +633,7 @@ crate::serde_types! {
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
         + resume_on_limit_reset: bool,
+        = continue_on_restart: bool,
         = background_commands_on_steer: bool,
         #[serde(default = "default_auto_settle_after_days")]
         auto_settle_after_days: Option<f64>,
@@ -719,7 +721,8 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
-            inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
+            inactive_frame_throttle_disabled continue_on_restart background_commands_on_steer
+            auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize collaborations model_guides
             settlement_automation title_generation agent_titles collapsed_projects favorite_models
@@ -785,6 +788,7 @@ impl Settings {
             ShortenLongCommands => shorten_long_commands,
             BackgroundCommandsOnSteer => background_commands_on_steer,
             ResumeOnLimitReset => resume_on_limit_reset,
+            ContinueOnRestart => continue_on_restart,
             AutoSettleOnMerge => auto_settle_on_merge,
             RemoveAgentCreditsOnMerge => remove_agent_credits_on_merge,
             OrchestrateChildApproval => subagents.child_approval,
@@ -890,7 +894,7 @@ impl SettingsPatch {
             ];
             restricted_tuple: [
                 SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
-                ResumeOnLimitReset,
+                ResumeOnLimitReset, ContinueOnRestart,
                 BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
@@ -1221,6 +1225,7 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.auto_settle_after_days, Some(3.0));
         assert!(!legacy.auto_settle_on_merge);
+        assert!(!legacy.continue_on_restart);
         assert!(legacy.scroll_to_latest_on_send);
         assert!(!legacy.sidebar_collapsed);
         assert!(!legacy.remote_hosting_enabled);

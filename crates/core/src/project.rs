@@ -153,6 +153,8 @@ crate::serde_types! {
         ? workflow_run: Option<String>,
         ? cancelled_at: Option<u64>,
         ? cut_off: Option<CutOff>,
+        ? continued_on_restart: bool,
+        ? turn_space: Option<String>,
         ? expectation: Option<ChildExpectation>,
         ? follow_up: Option<crate::control::FollowUp>,
         ? parked_at: Option<u64>,
@@ -183,6 +185,7 @@ crate::serde_types! {
         ? background_only: bool,
         ? unsent: bool,
         ? continues_natively: bool,
+        ? continues_on_restart: bool,
     }
 
     pub enum CutOffCause @copy @eq @snake {
@@ -358,7 +361,8 @@ impl SessionMeta {
                 draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
-                cancelled_at cut_off expectation follow_up parked_at settle_suggestion_dismissed_at
+                cancelled_at cut_off continued_on_restart turn_space expectation follow_up parked_at
+                settle_suggestion_dismissed_at
                 self_settle started_by control_watches remote_parent remote_children remote_watches
             ]
         }
@@ -719,6 +723,7 @@ mod tests {
             background_only: false,
             unsent: false,
             continues_natively: true,
+            continues_on_restart: true,
         });
         let json = serde_json::to_value(&meta).unwrap();
         assert!(json.get("forked_from").is_none());
@@ -727,7 +732,7 @@ mod tests {
             json["cut_off"],
             serde_json::json!({
                 "at": 1_700_000_000_000_u64, "cause": "unclean", "waiting": "approval",
-                "continues_natively": true,
+                "continues_natively": true, "continues_on_restart": true,
             })
         );
     }

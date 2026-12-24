@@ -64,6 +64,14 @@ moves the listener to another port, override `healthcheck` in Compose to match.
 Stopping waits up to 30 seconds (`stop_grace_period`) while running agent
 sessions are flushed.
 
+The template's `restart: unless-stopped` starts the container again whenever
+`tcode-headless` exits without Docker having stopped it. That includes its host
+stopping unexpectedly: `tcode-headless` then exits with status 1 instead of
+staying up without a host. Whether the machine then goes on with the threads
+that were working is its **Settings → Threads → Continue threads when Tcode
+starts again**, off by default; see
+[Run with systemd](remote.md#run-with-systemd).
+
 To pair a phone once and reach both the NAS and your desktop, create a group
 on the NAS in the browser's **Settings → Remote → Machine group** and join it
 from the desktop with an invitation from the NAS; see
