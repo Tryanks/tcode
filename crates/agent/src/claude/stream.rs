@@ -1,5 +1,12 @@
 use super::*;
 
+fn stopped_during_run(msg: &Value, tool_use_id: &str) -> bool {
+    msg.arr_slice("tool_result_meta").iter().any(|meta| {
+        meta.str_at("id") == Some(tool_use_id)
+            && meta.str_at("call_ended") == Some("stopped_during_run")
+    })
+}
+
 impl Mapper {
     pub(super) fn on_stream_event(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let event = match msg.get("event") {
@@ -385,15 +392,35 @@ impl Mapper {
                     .or_insert_with(|| tool_use_id.clone());
                 out.extend(self.link_background_tasks());
             }
-            let content = match item {
-                ToolItem::Command { command, .. } if backgrounded => {
-                    self.tool_items.insert(
-                        tool_use_id.clone(),
-                        ToolItem::Command {
-                            command: command.clone(),
-                            output: output.clone(),
-                        },
-                    );
+            let told_stopped = matches!(
+                item,
+                ToolItem::Command {
+                    stage: CommandStage::EndedBeforeResult(ItemStatus::Interrupted),
+                    ..
+                }
+            );
+            let stopped = is_error && (told_stopped || stopped_during_run(msg, &tool_use_id));
+            let mut ended = None;
+            let mut content = match item {
+                ToolItem::Command { command, stage } if backgrounded => {
+                    if let CommandStage::EndedBeforeResult(status) = stage {
+                        ended = Some(super::tasks::background_command_ended(
+                            &tool_use_id,
+                            command.clone(),
+                            output.clone(),
+                            status,
+                        ));
+                    } else {
+                        self.tool_items.insert(
+                            tool_use_id.clone(),
+                            ToolItem::Command {
+                                command: command.clone(),
+                                stage: CommandStage::Backgrounded {
+                                    output: output.clone(),
+                                },
+                            },
+                        );
+                    }
                     ItemContent::command(command, output, None, ItemStatus::InProgress)
                 }
                 item @ (ToolItem::Command { .. }
@@ -428,6 +455,9 @@ impl Mapper {
                     }
                 }
             };
+            if stopped {
+                content.set_status(ItemStatus::Interrupted);
+            }
             let event = if matches!(
                 &content,
                 ItemContent::CommandExecution {
@@ -460,6 +490,7 @@ impl Mapper {
                     parent_item_id: None,
                 });
             }
+            out.extend(ended);
             out.extend(moved_to.and_then(|to| self.move_session(to)));
         }
         out

@@ -1683,7 +1683,7 @@ fn user_message(text: &str, attachments: &[Attachment]) -> Value {
 pub(crate) enum ToolItem {
     Command {
         command: String,
-        output: String,
+        stage: CommandStage,
     },
     File {
         changes: Vec<FileChange>,
@@ -1709,6 +1709,12 @@ pub(crate) enum ToolItem {
     },
 }
 
+pub(crate) enum CommandStage {
+    Called,
+    EndedBeforeResult(ItemStatus),
+    Backgrounded { output: String },
+}
+
 impl ToolItem {
     pub(crate) fn started(name: String, input: Value) -> (Self, ItemContent) {
         if name == EXIT_PLAN_MODE {
@@ -1729,7 +1735,7 @@ impl ToolItem {
             (
                 ToolItem::Command {
                     command: command.clone(),
-                    output: String::new(),
+                    stage: CommandStage::Called,
                 },
                 ItemContent::CommandExecution {
                     command,
