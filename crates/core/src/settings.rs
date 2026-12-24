@@ -848,7 +848,9 @@ impl Settings {
                 self.project_merge_methods.insert(project_id, method);
             }
             SettingsPatch::SaveCollaboration(collaboration) => {
-                match self.collaborations.iter_mut().find(|held| held.id == collaboration.id) {
+                let held = self.collaborations.iter_mut().find(|held| held.id == collaboration.id);
+                let collaboration = collaboration.saved_over(held.as_deref())?;
+                match held {
                     Some(held) => *held = collaboration,
                     None => self.collaborations.push(collaboration),
                 }

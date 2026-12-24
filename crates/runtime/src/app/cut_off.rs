@@ -49,7 +49,7 @@ impl AppState {
         };
         let turn = session.turn_in_flight || session.timeline.turn_running || waiting.is_some();
         let unsent = !turn && session.sending();
-        let background = session.background_task_count > 0 || self.has_running_native_subagents(id);
+        let background = session.background_work() > 0 || self.has_running_native_subagents(id);
         (turn || unsent || background).then(|| CutOff {
             at,
             cause,
@@ -169,7 +169,7 @@ impl AppState {
             && open_turn.is_none()
             && !session.turn_in_flight
             && session.timeline.last_turn_status == Some(TurnStatus::Completed);
-        let finished = turn_finished && session.background_task_count == 0;
+        let finished = turn_finished && session.background_work() == 0;
         if turn_finished {
             cut_off.background_only = true;
             cut_off.waiting = None;
@@ -262,7 +262,11 @@ impl AppState {
         let unsent: Vec<String> = self
             .stored_queues
             .iter()
-            .filter(|(_, queue)| queue.iter().any(|message| message.unconfirmed))
+            .filter(|(_, queue)| {
+                queue
+                    .iter()
+                    .any(|message| message.unconfirmed || message.kind.hands_over())
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in unsent {
@@ -318,6 +322,13 @@ impl AppState {
     pub fn dismiss_cut_off(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
             self.set_cut_off(id, None, cx);
+            if let Some(session) = self.resident_mut(id) {
+                session.drop_held_hand_over();
+            } else if let Some(stored) = self.stored_queues.get(id) {
+                let mut kept = stored.clone();
+                kept.retain(|message| !message.kind.hands_over());
+                self.store_queue(id, kept, cx);
+            }
         }
     }
 
@@ -436,23 +447,38 @@ impl AppState {
             let Some(messages) = self.resident_mut(&id).map(ActiveSession::queue_to_store) else {
                 continue;
             };
-            if messages.is_empty() {
-                self.forget_stored_queue(&id, cx);
-                continue;
-            }
-            if self.stored_queues.get(&id) == Some(&messages) {
-                continue;
-            }
-            self.stored_queues.insert(id.clone(), messages.clone());
-            self.enqueue_store_write(StoreWrite::ReplaceQueue { id, messages }, cx);
+            self.store_queue(&id, messages, cx);
         }
+    }
+
+    fn store_queue(&mut self, id: &str, messages: Vec<StoredQueuedMessage>, cx: &mut HostCx) {
+        if messages.is_empty() {
+            self.forget_stored_queue(id, cx);
+            return;
+        }
+        if self.stored_queues.get(id) == Some(&messages) {
+            return;
+        }
+        self.stored_queues.insert(id.to_owned(), messages.clone());
+        let id = id.to_owned();
+        self.enqueue_store_write(StoreWrite::ReplaceQueue { id, messages }, cx);
     }
 
     pub(super) fn held_messages(&self, id: &str, resident: Option<&ActiveSession>) -> u32 {
         match resident {
             Some(session) if !session.queue_held => 0,
-            Some(session) => session.queue.len() as u32,
-            None => self.stored_queues.get(id).map_or(0, |queue| queue.len()) as u32,
+            Some(session) => session
+                .queue
+                .iter()
+                .filter(|message| !message.kind.hands_over())
+                .count() as u32,
+            None => self
+                .stored_queues
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter(|message| !message.kind.hands_over())
+                .count() as u32,
         }
     }
 }
@@ -467,6 +493,7 @@ pub(super) struct QueueMark {
 impl ActiveSession {
     fn sending(&self) -> bool {
         self.delivery_in_flight.is_some()
+            || (!self.queue_held && self.hand_over_waits())
             || (matches!(self.runtime, Runtime::Starting { .. })
                 && !self.queue_held
                 && self
@@ -541,7 +568,11 @@ impl ActiveSession {
     }
 
     fn adopt_queue(&mut self, stored: &[StoredQueuedMessage], now: SystemTime) {
-        for stored in stored {
+        let hand_over_waits = self.meta.cut_off.is_some();
+        for stored in stored
+            .iter()
+            .filter(|stored| hand_over_waits || !stored.kind.hands_over())
+        {
             let mut message = self.new_message(
                 stored.origin,
                 stored.text.clone(),

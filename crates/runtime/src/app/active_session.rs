@@ -11,6 +11,7 @@ pub struct QueuedMessage {
     pub origin: MessageOrigin,
     pub text: String,
     pub(super) relay_transcript: Option<String>,
+    pub(super) missed_work: Option<super::dual::MissedWork>,
     pub attachments: Vec<Attachment>,
     pub not_before: Option<SystemTime>,
     pub(super) options: TurnOptions,
@@ -69,7 +70,9 @@ pub(super) use tcode_core::session::QueuedMessageKind;
 
 impl QueuedMessage {
     pub(super) fn wire_text(&self, provider_commands: &[ProviderCommand]) -> String {
-        let text = if let Some(transcript) = &self.relay_transcript {
+        let text = if let Some(missed) = &self.missed_work {
+            missed.prompt(&self.text)
+        } else if let Some(transcript) = &self.relay_transcript {
             assemble_relay_prompt(transcript, &self.text)
         } else {
             self.text.clone()
@@ -122,9 +125,13 @@ pub(super) enum SendRouting {
     QueueUnsupported,
 }
 
+#[derive(Default)]
 pub(super) enum Runtime {
+    #[default]
     Idle,
-    Starting { generation: u64 },
+    Starting {
+        generation: u64,
+    },
     Live(ProviderCommands),
 }
 
@@ -137,6 +144,9 @@ pub struct ActiveSession {
     pub(super) draft_device_id: Option<String>,
     pub(super) runtime: Runtime,
     pub(super) provider_processes: agent::SessionProcesses,
+    pub(super) hand_over: Option<String>,
+    pub(super) executor_at_work: bool,
+    pub(super) open_requests: HashMap<String, String>,
     pub(super) queue_held: bool,
     pub(super) queue_mark: super::cut_off::QueueMark,
     pub(super) continuing: bool,
@@ -171,6 +181,7 @@ pub struct ActiveSession {
     pub(super) provider_commands: Vec<ProviderCommand>,
     pub(super) provider_options: Vec<OptionDescriptor>,
     pub terminal_workspace: TerminalWorkspace,
+    pub(super) standby: Option<Box<super::dual::StandbySeat>>,
     pub(super) _pump: Option<HostTask<()>>,
 }
 
@@ -241,12 +252,12 @@ impl ActiveSession {
             ]
             [
                 timeline git_branch branches draft_device_id provider_processes
-                queue_held queue_mark continuing live_model live_option_selections collaboration_brief
+                queue_held queue_mark continuing hand_over executor_at_work open_requests live_model live_option_selections collaboration_brief
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
                 turn_woken_by_control interrupt_requested interrupt_requested_at requested_command side_questions
-                background_task_count background idle_since provider_options terminal_workspace _pump
+                background_task_count background idle_since provider_options terminal_workspace standby _pump
             ]
         }
     }
@@ -323,6 +334,108 @@ impl ActiveSession {
             })
     }
 
+    fn send_option(&self, id: &str) -> Option<&OptionSelection> {
+        let Runtime::Live(commands) = &self.runtime else {
+            return None;
+        };
+        let selection = self
+            .meta
+            .option_selections
+            .iter()
+            .find(|selection| selection.id == id)?;
+        let _ = commands.try_send(SessionCommand::SetOption {
+            id: selection.id.clone(),
+            value: selection.value.clone(),
+        });
+        Some(selection)
+    }
+
+    pub(super) fn send_permission(&self) {
+        if let Some(descriptor) = self.permission_descriptor()
+            && self
+                .permission_restart_id(&self.live_option_selections)
+                .is_none()
+        {
+            self.send_option(descriptor.id());
+        }
+    }
+
+    pub(super) fn permission_changed_while_starting(&self) -> bool {
+        self.permission_descriptor().is_some_and(|descriptor| {
+            let chosen = |selections: &[OptionSelection]| {
+                selections
+                    .iter()
+                    .find(|selection| selection.id == descriptor.id())
+                    .cloned()
+            };
+            chosen(&self.meta.option_selections) != chosen(&self.live_option_selections)
+        })
+    }
+
+    pub(super) fn push_live_option(&mut self, id: &str) {
+        if self.meta.provider.caps().live_option_push.supports(id)
+            && let Some(sent) = self.send_option(id).cloned()
+        {
+            self.live_option_selections
+                .retain(|selection| selection.id != id);
+            self.live_option_selections.push(sent);
+        }
+    }
+
+    pub(super) fn adopt_provider_options(
+        &mut self,
+        descriptors: &[OptionDescriptor],
+        selections: &[OptionSelection],
+    ) {
+        let wire = matches!(
+            self.meta.provider.caps().option_descriptors,
+            OptionDescriptors::Wire
+        );
+        if wire {
+            let current_ids: HashSet<_> = descriptors.iter().map(OptionDescriptor::id).collect();
+            let retired_ids: HashSet<_> = self
+                .provider_options
+                .iter()
+                .map(OptionDescriptor::id)
+                .filter(|id| !current_ids.contains(id))
+                .map(str::to_owned)
+                .collect();
+            for list in [
+                &mut self.meta.option_selections,
+                &mut self.live_option_selections,
+                &mut self.confirmed_option_selections,
+            ] {
+                list.retain(|s| !retired_ids.contains(&s.id));
+            }
+            self.provider_options = descriptors.to_vec();
+        } else {
+            for descriptor in descriptors {
+                let id = descriptor.id();
+                self.provider_options.retain(|e| e.id() != id);
+                self.provider_options.push(descriptor.clone());
+            }
+        }
+        let launch_permission_id = self
+            .permission_restart_pending()
+            .then(|| self.permission_descriptor())
+            .flatten()
+            .map(|descriptor| descriptor.id().to_owned());
+        let upsert = |list: &mut Vec<OptionSelection>, selection: &OptionSelection| {
+            list.retain(|value| value.id != selection.id);
+            list.push(selection.clone());
+        };
+        for selection in selections {
+            upsert(&mut self.confirmed_option_selections, selection);
+            if !wire || selection.value.is_null() {
+                continue;
+            }
+            upsert(&mut self.live_option_selections, selection);
+            if launch_permission_id.as_deref() != Some(selection.id.as_str()) {
+                upsert(&mut self.meta.option_selections, selection);
+            }
+        }
+    }
+
     pub(super) fn options_changed_while_live(&self) -> bool {
         if !matches!(self.runtime, Runtime::Live(_)) {
             return false;
@@ -357,7 +470,7 @@ impl ActiveSession {
                         .queue
                         .iter()
                         .all(|message| message.not_before.is_none())))
-            && self.background_task_count == 0
+            && self.background_work() == 0
     }
 
     pub(super) fn launch_settings_changed_while_live(&self) -> bool {
@@ -417,7 +530,7 @@ impl ActiveSession {
         self.meta.session_transfer_from.is_some() && self.meta.resume_cursor.is_none()
     }
 
-    fn profile_changed_while_live(&self) -> bool {
+    pub(super) fn profile_changed_while_live(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_))
             && self.meta.pending_relay.is_none()
             && self.live_profile_id != self.meta.profile_id
@@ -443,19 +556,35 @@ impl ActiveSession {
                 || self.delivery_in_flight.is_some())
     }
 
-    fn next_dispatchable(&self, now: SystemTime) -> Option<&QueuedMessage> {
+    pub(super) fn between_turns(&self) -> bool {
+        !(self.queue_held
+            || self.continuing
+            || self.turn_in_flight
+            || self.delivery_in_flight.is_some()
+            || self.settings_apply_in_flight.is_some()
+            || matches!(self.runtime, Runtime::Starting { .. })
+            || self.standby_ends_turn()
+            || self.meta.pending_relay.is_some())
+    }
+
+    pub(super) fn next_due(&self, now: SystemTime) -> Option<&QueuedMessage> {
+        self.queue.iter().find(|message| {
+            !message.space_held && message.not_before.is_none_or(|time| time <= now)
+        })
+    }
+
+    pub(super) fn next_dispatchable(&self, now: SystemTime) -> Option<&QueuedMessage> {
         if self.queue_held
             || self.continuing
             || self.turn_in_flight
             || self.delivery_in_flight.is_some()
             || self.settings_apply_in_flight.is_some()
+            || self.standby_ends_turn()
             || !matches!(self.runtime, Runtime::Live(_))
         {
             return None;
         }
-        self.queue.iter().find(|message| {
-            !message.space_held && message.not_before.is_none_or(|time| time <= now)
-        })
+        self.next_due(now)
     }
 
     pub(super) fn handoff_message(&self, now: SystemTime) -> Option<(u64, String)> {
@@ -485,13 +614,16 @@ impl ActiveSession {
 
     pub(super) fn restart_to_idle(&mut self) {
         let pending = self.requested_command.take();
+        let standby = self.standby.take();
         self.shutdown_to_idle();
+        self.standby = standby;
         self.requested_command = pending;
     }
 
     pub(super) fn shutdown_to_idle(&mut self) {
         self.stop_provider();
         self.mark_dead();
+        self.standby = None;
         self.idle_since = None;
     }
 
@@ -508,6 +640,9 @@ impl ActiveSession {
             let _ = commands.try_send(SessionCommand::Shutdown);
         }
         self.provider_processes.stop();
+        if let Some(standby) = &self.standby {
+            standby.stop();
+        }
     }
 
     pub(super) fn stop_continuing(&mut self) {
@@ -528,6 +663,7 @@ impl ActiveSession {
         self.side_questions.clear();
         self.background_task_count = 0;
         self.background.clear();
+        self.open_requests.clear();
         self._pump = None;
     }
 
@@ -539,7 +675,7 @@ impl ActiveSession {
         self.turn_in_flight
             || self.delivery_in_flight.is_some()
             || !self.queue.is_empty()
-            || self.background_task_count > 0
+            || self.background_work() > 0
     }
 
     pub(super) fn queue_stranded(&self) -> bool {
@@ -696,6 +832,8 @@ impl ActiveSession {
             || matches!(self.runtime, Runtime::Starting { .. })
             || self.turn_in_flight
             || self.delivery_in_flight.is_some()
+            || (!self.queue_held && self.hand_over_waits())
+            || self.waits_for_standby()
     }
 
     pub(super) fn has_live_run(&self) -> bool {
@@ -743,6 +881,7 @@ impl ActiveSession {
             context_window_changed: self.window_change(default_window),
             kept_settings: false,
             relay_transcript: None,
+            missed_work: None,
             behind_turn: self.turn_in_flight,
             envelope: Envelope {
                 due,
@@ -874,6 +1013,7 @@ impl ActiveSession {
             id,
             text,
             relay_transcript: None,
+            missed_work: None,
             attachments,
             not_before: None,
             options: self.turn_options(),
@@ -886,9 +1026,16 @@ impl ActiveSession {
         }
     }
 
+    pub(super) fn takes_on_work(&mut self) {
+        self.hand_over = None;
+        self.executor_at_work = self.role() == agent::DualRole::Executor;
+    }
+
     pub(super) fn turn_began(&mut self) {
         self.turn_in_flight = true;
-        self.continuing = false;
+        if std::mem::take(&mut self.continuing) {
+            self.takes_on_work();
+        }
         self.idle_since = None;
         let delivering = self.delivery_in_flight;
         for message in &mut self.queue {
@@ -957,6 +1104,7 @@ impl ActiveSession {
         self.delivery_in_flight = None;
         let message = self.queue.remove(position);
         self.turn_began();
+        self.takes_on_work();
         self.turn_woken_by_control = message.kind == QueuedMessageKind::OrchestrateCallback
             && is_control_callback(&message.text);
         Some(message)

@@ -115,6 +115,7 @@ impl Mapper {
                         .unwrap_or(0),
                 )
         });
+        self.latest_usage.prompt_tokens = self.latest_usage.used_tokens;
         self.latest_usage.freshness = if self.latest_usage.used_tokens.is_some() {
             crate::ContextFreshness::Current
         } else {

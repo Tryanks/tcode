@@ -48,6 +48,7 @@ pub struct ComposerState {
     pub pending_user_input: Option<PendingUserInput>,
     pub pending_user_input_asker: Option<tcode_protocol::SubagentAsking>,
     pub active_model: Option<ComposerActiveModel>,
+    pub dual: bool,
     pub model_pending_restart: bool,
     pub active_model_spec: Option<agent::ModelSpec>,
     pub active_option_descriptors: Vec<agent::OptionDescriptor>,
@@ -177,6 +178,7 @@ pub(crate) fn composer_state(
             profile_id: status.requested_profile_id.clone(),
             collaboration_id: status.collaboration_id.clone(),
         }),
+        dual: status.is_some_and(|status| status.dual.is_some()),
         model_pending_restart: status.is_some_and(|status| status.model_pending_restart),
         active_model_spec,
         active_option_descriptors: status

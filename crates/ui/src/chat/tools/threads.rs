@@ -30,6 +30,7 @@ enum Kind {
     SetTitle,
     Approve,
     Report,
+    HandOver,
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
@@ -49,6 +50,7 @@ pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView
         "set_title" => Kind::SetTitle,
         "respond_approval" => Kind::Approve,
         "report_result" => Kind::Report,
+        "hand_over" => Kind::HandOver,
         _ => return None,
     };
     call.input
@@ -495,7 +497,9 @@ fn targets(input: &Value) -> Vec<&str> {
 }
 
 fn carried(input: &Value) -> Option<&str> {
-    string(input, "text").or_else(|| string(input, "message"))
+    string(input, "text")
+        .or_else(|| string(input, "message"))
+        .or_else(|| string(input, "note"))
 }
 
 fn variant<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
@@ -523,6 +527,7 @@ impl Threads {
             Kind::SetTitle => "set_title",
             Kind::Approve => "approve",
             Kind::Report => "report",
+            Kind::HandOver => "hand_over",
         })
     }
 
@@ -634,8 +639,8 @@ impl Threads {
                     })
                     .unwrap_or_default(),
             ),
-            Kind::Report => Argument::plain(
-                string(input, "text")
+            Kind::Report | Kind::HandOver => Argument::plain(
+                carried(input)
                     .and_then(super::window::first_line)
                     .map(|line| one_line(line.trim_start_matches('#').trim()))
                     .unwrap_or_default(),
@@ -671,6 +676,7 @@ impl ToolView for Threads {
             Kind::StartThread => IconName::Bot,
             Kind::Report => IconName::FileText,
             Kind::NotifyWhen => IconName::Bell,
+            Kind::HandOver => IconName::ArrowRightLeft,
             _ => IconName::MessageSquare,
         };
         let header = Header::new(icon, self.verb())

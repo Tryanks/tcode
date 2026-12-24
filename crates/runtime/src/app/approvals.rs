@@ -27,6 +27,19 @@ impl AppState {
         self.approvals.remove(session_id);
     }
 
+    pub(super) fn clear_closed_approvals(&mut self, session_id: &str) {
+        let resident = self.residents.resident(session_id);
+        let Some(requests) = self.approvals.get_mut(session_id) else {
+            return;
+        };
+        requests.retain(|request| {
+            resident.is_some_and(|session| session.asked_by_standby(&request.id))
+        });
+        if requests.is_empty() {
+            self.approvals.remove(session_id);
+        }
+    }
+
     fn clear_approval(&mut self, session_id: &str, request_id: &str) {
         let Some(requests) = self.approvals.get_mut(session_id) else {
             return;
@@ -100,17 +113,14 @@ impl AppState {
         request_id: String,
         decision: ApprovalDecision,
     ) -> Result<(), String> {
-        let commands = match &self
+        let (commands, asked_as) = self
             .resident(session_id)
             .ok_or_else(|| "session is not loaded".to_string())?
-            .runtime
-        {
-            Runtime::Live(commands) => commands.clone(),
-            _ => return Err("session is not live".into()),
-        };
+            .asker(&request_id)
+            .ok_or_else(|| "session is not live".to_string())?;
         commands
             .try_send(SessionCommand::RespondApproval {
-                request_id: request_id.clone(),
+                request_id: asked_as,
                 decision,
             })
             .map_err(|err| format!("failed to respond to approval: {}", err.message))?;

@@ -25,6 +25,8 @@ struct EventAddress {
     pub id: Option<String>,
     #[serde(default)]
     pub item_id: Option<String>,
+    #[serde(default)]
+    pub dual: Option<Box<EventAddress>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -177,6 +179,10 @@ impl LogRead {
                     }
                     if address.id.as_deref() == Some(item_id)
                         || address.item_id.as_deref() == Some(item_id)
+                        || address
+                            .dual
+                            .as_ref()
+                            .is_some_and(|dual| dual.id.as_deref() == Some(item_id))
                     {
                         let physical_turn =
                             index.starts.partition_point(|start| *start <= position);

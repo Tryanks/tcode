@@ -39,6 +39,7 @@ fn every_tool() -> Vec<String> {
         model_guide: false,
         machines: false,
         title: false,
+        hand_over: false,
     };
     control_mcp::tool_descriptions(&access)
         .into_iter()

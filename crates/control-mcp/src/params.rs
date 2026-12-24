@@ -205,7 +205,7 @@ param_types! {
         ? acp_agent: String => "ACP agent id from list_providers; required only for provider=acp.",
         ? model: String => "Model id from list_providers (omit for default; refused for acp).",
         ? profile: String => "Profile id from list_providers; omit for built-in.",
-        ? collaboration: String => "Collaboration id from get_settings; the new thread leads it with the lead's provider, profile and model, and starts its collaborators as subagents.",
+        ? collaboration: String => "Collaboration id from get_settings; the new thread leads it with the lead's provider, profile and model, and starts its collaborators as subagents. One of kind dual starts none: its two models take turns in that one thread.",
         ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (e.g. reasoningEffort; acp:model / acp:cfg:<id> for acp). Permission mode is refused.",
         ? title: String => "Thread title; omit to auto-title.",
         message: String => "First message text.",
@@ -324,6 +324,7 @@ param_types! {
     }
     struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
     struct SetTitleParams @schema { title: String => "At most 40 characters." }
+    struct HandOverParams @schema { note: String => "What the other model needs to go on and cannot read from the conversation: the goal, what is decided and why, the steps, the checks; or what you tried and where it failed." }
     struct SetModelGuideParams @schema { guide: String => "The guide, in English: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
 }
 

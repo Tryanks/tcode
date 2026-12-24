@@ -139,7 +139,8 @@ impl AppState {
                 }
                 Ok(ControlOp::UpdateThreads(params))
             }
-            ControlOp::Search(_)
+            ControlOp::HandOver(_)
+            | ControlOp::Search(_)
             | ControlOp::FileHistory(_)
             | ControlOp::GetGit(_)
             | ControlOp::GetPullRequest(_)

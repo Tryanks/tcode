@@ -342,6 +342,7 @@ fn provider_relay_marker_folds_before_the_next_user_message() {
         prompt: None,
         moved_from: None,
         left: None,
+        dual: None,
     };
     let timeline = Timeline::fold_events([
         ev::user("u1", "before"),

@@ -211,6 +211,9 @@ impl StoredEvent {
             AgentEvent::Delta { item_id, .. } | AgentEvent::ItemBackgrounded { item_id, .. } => {
                 Some(item_id)
             }
+            AgentEvent::ProviderRelay {
+                dual: Some(dual), ..
+            } => Some(&dual.id),
             _ => None,
         }
     }
@@ -519,6 +522,8 @@ pub enum EntryContent {
         prompt: Option<String>,
         moved_from: Option<std::path::PathBuf>,
         left: Option<agent::LeftSession>,
+        dual: Option<Box<agent::DualRelay>>,
+        first_request: Option<FirstRequest>,
     },
     ModelChanged {
         from: Option<String>,
@@ -594,13 +599,27 @@ impl Rewound {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstRequest {
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastPrompt {
+    pub tokens: u64,
+    pub window: Option<u64>,
+    pub at: Option<u64>,
+}
+
 fn relay_left_session(
     from: agent::ProviderKind,
     to: agent::ProviderKind,
     moved_from: &Option<std::path::PathBuf>,
     left: &Option<agent::LeftSession>,
+    dual: bool,
 ) -> bool {
-    left.is_some() || moved_from.is_some() || from != to || !from.caps().relayed_history
+    !dual && (left.is_some() || moved_from.is_some() || from != to || !from.caps().relayed_history)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -766,6 +785,10 @@ pub struct Timeline {
     relays: usize,
     boundaries: TurnBoundaries,
     next_synthetic_id: u64,
+    dual_holder: agent::DualRole,
+    dual_pair: Option<String>,
+    last_prompts: [Option<LastPrompt>; 2],
+    awaiting_first_request: bool,
     committed_file_change_items: HashSet<String>,
     tool_clock: ToolClock,
     pub elided_outputs: HashMap<String, u64>,
@@ -839,8 +862,15 @@ impl Timeline {
                     to_provider,
                     moved_from,
                     left,
+                    dual,
                     ..
-                } => relay_left_session(*from_provider, *to_provider, moved_from, left),
+                } => relay_left_session(
+                    *from_provider,
+                    *to_provider,
+                    moved_from,
+                    left,
+                    dual.is_some(),
+                ),
                 _ => false,
             })
             .count();
@@ -935,7 +965,7 @@ impl Timeline {
         self.pending_user_input = None;
     }
 
-    fn running_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
+    pub fn running_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
         self.entries
             .iter()
             .filter_map(|entry| match &entry.content {
@@ -948,6 +978,15 @@ impl Timeline {
 
     pub fn running_background_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
         self.running_items().filter(|(entry, _)| entry.background)
+    }
+
+    pub fn last_turn_runs_a_command(&self) -> bool {
+        let last = self.turns.len().saturating_sub(1);
+        self.running_items().any(|(entry, content)| {
+            entry.turn == last
+                && !entry.background
+                && matches!(content, ItemContent::CommandExecution { .. })
+        })
     }
 
     pub fn subagents(&self) -> impl DoubleEndedIterator<Item = TimelineSubagent<'_>> {
@@ -999,6 +1038,95 @@ impl Timeline {
             .collect()
     }
 
+    fn measure_first_request(&mut self, measured: FirstRequest) {
+        let relay = self.entries.iter_mut().rev().find(|entry| {
+            matches!(
+                &entry.content,
+                EntryContent::ProviderRelay { dual: Some(_), .. }
+            )
+        });
+        if let Some(entry) = relay
+            && let EntryContent::ProviderRelay { first_request, .. } =
+                &mut Arc::make_mut(entry).content
+        {
+            *first_request = Some(measured);
+        }
+    }
+
+    fn settle_dual_holder(&mut self) {
+        self.dual_holder = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.content {
+                EntryContent::ProviderRelay {
+                    dual: Some(dual), ..
+                } => Some(dual.to),
+                _ => None,
+            })
+            .unwrap_or_default();
+    }
+
+    pub fn last_prompt(&self, role: agent::DualRole) -> Option<LastPrompt> {
+        self.last_prompts[role as usize]
+    }
+
+    fn dual_relays(&self) -> impl DoubleEndedIterator<Item = (usize, &agent::DualRelay)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match &entry.content {
+                EntryContent::ProviderRelay {
+                    dual: Some(dual), ..
+                } => Some((index, dual.as_ref())),
+                _ => None,
+            })
+    }
+
+    pub fn hand_overs(&self) -> impl DoubleEndedIterator<Item = (usize, &agent::DualRelay)> {
+        self.dual_relays()
+            .map(|(index, dual)| (self.entries[index].turn, dual))
+    }
+
+    pub fn dual_role_at(&self, pair: &str, turn: usize) -> agent::DualRole {
+        self.hand_overs()
+            .rev()
+            .find(|(opened, dual)| dual.pair == pair && *opened <= turn)
+            .map_or(agent::DualRole::Lead, |(_, dual)| dual.to)
+    }
+
+    pub fn last_message(&self, turn: usize, pair: Option<&str>) -> Option<&str> {
+        let end = self
+            .left_session(turn)
+            .map_or(self.turns.len(), |left| left.relay_turn);
+        let same_session = |at: usize| {
+            pair.is_none_or(|pair| self.dual_role_at(pair, at) == self.dual_role_at(pair, turn))
+        };
+        (0..end)
+            .rev()
+            .filter(|at| same_session(*at))
+            .find_map(|at| {
+                let turn = self.turns.get(at)?;
+                turn.steer_checkpoints
+                    .last()
+                    .map(|(_, checkpoint)| checkpoint)
+                    .or(turn.provider_checkpoint_id.as_ref())
+            })
+            .map(String::as_str)
+    }
+
+    pub fn missed_from(&self, pair: &str, role: agent::DualRole) -> Option<usize> {
+        let mut missed = None;
+        for (index, dual) in self.dual_relays().filter(|(_, dual)| dual.pair == pair) {
+            if dual.to == role {
+                missed = None;
+            } else {
+                missed.get_or_insert(index);
+            }
+        }
+        missed
+    }
+
     pub fn has_relays(&self) -> bool {
         self.relays > 0
     }
@@ -1014,9 +1142,16 @@ impl Timeline {
                 to_provider,
                 moved_from,
                 left,
+                dual,
                 ..
             } if found(entry.turn)
-                && relay_left_session(*from_provider, *to_provider, moved_from, left) =>
+                && relay_left_session(
+                    *from_provider,
+                    *to_provider,
+                    moved_from,
+                    left,
+                    dual.is_some(),
+                ) =>
             {
                 Some(LeftTurn {
                     relay_turn: entry.turn,
@@ -1179,13 +1314,18 @@ impl Timeline {
                 prompt,
                 moved_from,
                 left,
+                dual,
             } => {
                 let turn = self.begin_user_turn();
-                if relay_left_session(*from_provider, *to_provider, moved_from, left) {
+                if relay_left_session(*from_provider, *to_provider, moved_from, left, dual.is_some()) {
                     self.relays += 1;
                 }
-                self.push_synthetic_in_turn(
-                    "relay",
+                let id = match dual {
+                    Some(dual) => dual.id.clone(),
+                    None => self.synthetic_id("relay", ts),
+                };
+                self.push_entry(
+                    id,
                     turn,
                     ts,
                     EntryContent::ProviderRelay {
@@ -1196,8 +1336,21 @@ impl Timeline {
                         prompt: prompt.clone(),
                         moved_from: moved_from.clone(),
                         left: left.clone(),
+                        dual: dual.clone().map(Box::new),
+                        first_request: None,
                     },
                 );
+                if let Some(dual) = dual {
+                    if self.dual_pair.as_ref() != Some(&dual.pair) {
+                        self.dual_pair = Some(dual.pair.clone());
+                        let last = self.last_prompts[self.dual_holder as usize];
+                        self.last_prompts = [None; 2];
+                        self.last_prompts[dual.from as usize] = last;
+                    }
+                    self.dual_holder = dual.to;
+                    self.last_served_model.clone_from(to_model);
+                    self.awaiting_first_request = true;
+                }
             }
             AgentEvent::SessionStarted {
                 provider_session_id,
@@ -1518,9 +1671,9 @@ impl Timeline {
             }
             AgentEvent::TokenUsage(usage) => {
                 let mut usage = *usage;
-                usage.context_window = usage
-                    .context_window
-                    .or(self.usage.and_then(|u| u.context_window));
+                let reported_window = usage.context_window;
+                usage.context_window =
+                    reported_window.or(self.usage.and_then(|u| u.context_window));
                 if usage.turn_processed_tokens.is_some() || usage.total_processed_tokens.is_none() {
                     usage.total_processed_tokens = self
                         .usage
@@ -1528,6 +1681,25 @@ impl Timeline {
                         .or(usage.total_processed_tokens);
                 }
                 self.usage = Some(usage);
+                if self.turn_running
+                    && usage.freshness == agent::ContextFreshness::Current
+                    && let Some(tokens) = usage.prompt_tokens
+                {
+                    let last = &mut self.last_prompts[self.dual_holder as usize];
+                    *last = Some(LastPrompt {
+                        tokens,
+                        window: reported_window.or(last.and_then(|last| last.window)),
+                        at: ts,
+                    });
+                    if std::mem::take(&mut self.awaiting_first_request)
+                        && let Some(cached_tokens) = usage.cached_input_tokens
+                    {
+                        self.measure_first_request(FirstRequest {
+                            prompt_tokens: tokens,
+                            cached_tokens,
+                        });
+                    }
+                }
             }
             AgentEvent::RequestRetry { message } => {
                 let content = EntryContent::RequestRetry {
@@ -1617,6 +1789,8 @@ impl Timeline {
                     usage.input_tokens = None;
                     usage.cached_input_tokens = None;
                     usage.output_tokens = None;
+                    usage.prompt_tokens = None;
+                    self.last_prompts[self.dual_holder as usize] = None;
                 }
                 self.push_synthetic(
                     "compacted",
@@ -1726,6 +1900,9 @@ impl Timeline {
         });
         rewound.removed = self.entries.split_off(from);
         self.reindex_entries();
+        self.last_prompts = [None; 2];
+        self.awaiting_first_request = false;
+        self.settle_dual_holder();
         let kept = cut.turn + usize::from(cut.steer.is_some());
         rewound.removed_meta = self.turns.split_off(kept.min(self.turns.len()));
         rewound.removed_turns = rewound.removed_meta.len();
@@ -1780,6 +1957,7 @@ impl Timeline {
             entry
         }));
         self.reindex_entries();
+        self.settle_dual_holder();
         self.tool_clock = ToolClock::default();
         self.last_turn_status = self.turns.last().and_then(|turn| turn.status);
     }

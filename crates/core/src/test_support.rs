@@ -46,6 +46,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         option_selections: Vec::new(),
         acp_agent_id: None,
         collaboration_id: None,
+        dual: None,
         guide_for: None,
         parent_session_id: None,
         native_subagent: None,

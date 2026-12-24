@@ -262,7 +262,8 @@ impl Composer {
             .active_model
             .as_ref()
             .and_then(|model| model.collaboration_id.as_deref())
-            .and_then(|id| settings.collaboration(id));
+            .and_then(|id| settings.collaboration(id))
+            .filter(|collaboration| !collaboration.is_dual());
 
         let model_candidate = |profile_id: &str,
                                model_id: String,
@@ -430,7 +431,11 @@ impl Composer {
             }
             candidates.push(Candidate {
                 primary: collaboration.name.clone(),
-                secondary: ts!("collaboration_members", count = collaboration.members.len()),
+                secondary: if collaboration.is_dual() {
+                    crate::collaboration_settings::summary(store, collaboration)
+                } else {
+                    ts!("collaboration_members", count = collaboration.members.len())
+                },
                 label: collaboration.name.clone(),
                 target: AgentTarget::Collaboration(collaboration.id.clone()),
                 provider_name: ts!("collaboration_kind"),

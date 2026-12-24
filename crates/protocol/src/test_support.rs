@@ -265,5 +265,6 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         options_pending_restart: false,
         injected_tools: None,
         control: None,
+        dual: None,
     }
 }

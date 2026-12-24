@@ -1291,6 +1291,7 @@ impl SessionActor for Actor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
+                ..
             } => {
                 let params = json!({
                     "threadId": self.thread_id,

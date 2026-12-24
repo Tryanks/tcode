@@ -189,6 +189,7 @@ impl AppState {
             model_guide: meta.guide_for.is_some(),
             machines: self.settings.control.machines && self.machine_link().is_ok(),
             title: self.settings.agent_titles,
+            hand_over: meta.dual.is_some(),
         }
     }
 
@@ -209,7 +210,7 @@ impl AppState {
     }
 
     pub(super) fn control_server_offered(&self, meta: &SessionMeta) -> bool {
-        (self.settings.control.enabled || self.settings.agent_titles)
+        (self.settings.control.enabled || self.settings.agent_titles || meta.dual.is_some())
             && self.control_reachable(meta)
     }
 
@@ -345,6 +346,7 @@ impl AppState {
         let turned_off = match &op {
             ControlOp::SetTitle(_) => (!self.settings.agent_titles)
                 .then_some("set_title is turned off in Settings → Threads"),
+            ControlOp::HandOver(_) => None,
             _ => (!self.settings.control.enabled)
                 .then_some("tcode_control is turned off in Settings → Control"),
         };
@@ -504,6 +506,7 @@ impl AppState {
             ControlOp::Rewind(p) => return self.op_rewind(caller, p, cx),
             ControlOp::PatchSettings(p) => self.op_patch_settings(caller, p, cx),
             ControlOp::SetTitle(p) => self.op_set_title(caller, p, cx),
+            ControlOp::HandOver(p) => self.op_hand_over(caller, p),
             ControlOp::SetModelGuide(p) => self.op_set_model_guide(caller, p, cx),
             ControlOp::ListMachines(p) => return self.op_list_machines(caller, p, cx),
             ControlOp::StartThreadOnMachine(p) => {
@@ -701,25 +704,16 @@ impl AppState {
                 refused("cannot start a thread outside the space's projects")
             }
             ControlOp::StartThread(params) => {
-                let lead = params
+                let collaboration = params
                     .collaboration
                     .as_deref()
                     .map(str::trim)
                     .filter(|id| !id.is_empty())
-                    .map(|id| {
-                        self.settings
-                            .collaboration(id)
-                            .map(|collaboration| collaboration.lead.clone())
-                    });
-                match lead {
+                    .map(|id| self.settings.collaboration(id));
+                match collaboration {
                     Some(None) => Ok(()),
-                    Some(Some(lead)) => self
-                        .model_allowed(
-                            policy,
-                            lead.provider,
-                            lead.profile_id.as_deref(),
-                            Some(&lead.model),
-                        )
+                    Some(Some(collaboration)) => self
+                        .collaboration_allowed(policy, collaboration)
                         .map_err(refusal),
                     None => {
                         let key = params.provider.as_deref().unwrap_or_default();

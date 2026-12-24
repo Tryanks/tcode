@@ -1,18 +1,26 @@
 use super::*;
+use crate::chat::CopyWholeOutput;
 use crate::chat::components::notices::{
-    self, ACTOR, Activity, Actor, Capsule, Expandable, MessageTag,
+    self, ACTOR, Activity, Actor, Capsule, Expandable, MessageTag, RelayLine,
 };
-use crate::chat::model::{format_local_time, message_tags, standing_rewind_failure};
-use crate::material::StatusTone;
+use crate::chat::model::{
+    cache_line, dual_role_name, format_local_time, hand_over_key, message_tags,
+    standing_rewind_failure,
+};
+use crate::chat::tools::{ElidedOutput, Whole, elided_control};
+use crate::material::{StatusTone, event_card::Received};
 use crate::provider_card::{profile_glyph, provider_glyph};
-use crate::store::Arrival;
-use agent::ProviderKind;
+use crate::store::{Arrival, WorkspaceStore};
+use agent::{DualRelay, DualRole, ProviderKind};
 use gpui::ClickEvent;
 use tcode_core::control::action;
 
 const UNREADABLE_KEY: &str = "unreadable-records";
 
-fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<ProviderKind> {
+pub(super) fn provider_at(
+    entries: &[std::sync::Arc<TimelineEntry>],
+    at: usize,
+) -> Option<ProviderKind> {
     let relay = |entry: &TimelineEntry| match &entry.content {
         EntryContent::ProviderRelay {
             from_provider,
@@ -26,10 +34,24 @@ fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<P
         .rev()
         .find_map(|entry| relay(entry).map(|(_, to)| to))
         .or_else(|| {
-            entries[at + 1..]
+            entries[at..]
                 .iter()
                 .find_map(|entry| relay(entry).map(|(from, _)| from))
         })
+}
+
+fn seat_name(
+    store: &WorkspaceStore,
+    provider: ProviderKind,
+    profile_id: Option<&str>,
+    model: Option<&str>,
+) -> String {
+    let Some(model) = model else {
+        return provider.display_name().to_owned();
+    };
+    store
+        .profile_model_name(provider, profile_id, model)
+        .unwrap_or_else(|| model.to_owned())
 }
 
 fn did(key: &str, actor: &str, label: &str) -> String {
@@ -445,10 +467,15 @@ impl TimelineView {
                 store.harness_name_for(session_id, cx),
             ),
         };
-        let name = |model: &str| self.model_name(model, cx);
+        let name = |model: &str| {
+            provider
+                .and_then(|provider| store.profile_model_name(provider, None, model))
+                .unwrap_or_else(|| self.model_name(model, cx))
+        };
         let capsule = |model: &str| Capsule {
             glyph: glyph.clone(),
             label: name(model),
+            role: None,
             back: None,
         };
         let rerouted = reason
@@ -464,7 +491,7 @@ impl TimelineView {
         let back = from
             .clone()
             .filter(|_| rerouted.is_some() && !self.workspace_store.read(cx).view_only())
-            .zip(meta.filter(|_| latest))
+            .zip(meta.filter(|meta| latest && meta.dual.is_none()))
             .filter(|(from, meta)| meta.model.as_deref() != Some(from.as_str()))
             .zip(self.session_id.clone())
             .map(|((from, meta), session_id)| {
@@ -506,10 +533,26 @@ impl TimelineView {
         )
     }
 
+    pub(super) fn dual_worker(&self, cx: &App) -> Option<components::indicator::Worker> {
+        let store = self.workspace_store.read(cx);
+        let dual = store
+            .session_status_for(self.session_id.as_deref(), cx)?
+            .dual
+            .as_ref()?;
+        let seat = crate::store::dual_seat(dual, dual.role);
+        let profile_id = seat.profile_id.as_deref();
+        let model = seat_name(store, seat.provider, profile_id, seat.model.as_deref());
+        Some(components::indicator::Worker {
+            glyph: provider_glyph(seat.provider),
+            label: format!("{} · {model}", dual_role_name(dual.role)),
+        })
+    }
+
     pub(super) fn compose_relay(
-        &self,
-        turn: usize,
+        &mut self,
+        (turn, cwd): (usize, &Path),
         entry: &TimelineEntry,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let EntryContent::ProviderRelay {
@@ -517,26 +560,36 @@ impl TimelineView {
             to_provider,
             prompt,
             moved_from,
+            dual,
             ..
         } = &entry.content
         else {
             unreachable!();
         };
         let (from, to) = (*from_provider, *to_provider);
-        let capsule = |provider: ProviderKind| Capsule {
-            glyph: Some(provider_glyph(provider)),
-            label: provider.display_name().to_owned(),
-            back: None,
+        let quiet = |text| RelayLine {
+            text,
+            warning: false,
         };
-        let note = match moved_from {
-            Some(dir) => Some(tr!(
+        let moved = moved_from.as_ref().map(|dir| {
+            quiet(tr_s!(
                 "chat.moved",
                 from = dir.to_string_lossy(),
                 to = to.display_name()
-            )),
-            None if from == to => Some(tr!("chat.handed_over", to = to.display_name())),
-            None => None,
+            ))
+        });
+        if let Some(dual) = dual {
+            return self.compose_hand_over((turn, cwd), entry, dual, moved, window, cx);
+        }
+        let capsule = |provider: ProviderKind| Capsule {
+            glyph: Some(provider_glyph(provider)),
+            label: provider.display_name().to_owned(),
+            role: None,
+            back: None,
         };
+        let line = moved.or_else(|| {
+            (from == to).then(|| quiet(tr_s!("chat.handed_over", to = to.display_name())))
+        });
         let key = format!("relay-handoff-{}", entry.id);
         let received = prompt
             .as_deref()
@@ -544,10 +597,98 @@ impl TimelineView {
         notices::relay_handoff(
             &entry.id,
             notices::Relay {
-                from: capsule(from),
+                from: Some(capsule(from)),
                 to: capsule(to),
-                note: note.map(|note| note.into_owned()),
+                lines: line.into_iter().collect(),
+                brief: None,
                 received,
+                rest: None,
+            },
+            &self.motion,
+        )
+    }
+
+    fn compose_hand_over(
+        &mut self,
+        (turn, cwd): (usize, &Path),
+        entry: &TimelineEntry,
+        dual: &DualRelay,
+        moved: Option<RelayLine>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let EntryContent::ProviderRelay {
+            from_provider,
+            from_model,
+            to_provider,
+            to_model,
+            prompt,
+            first_request,
+            ..
+        } = &entry.content
+        else {
+            unreachable!();
+        };
+        let store = self.workspace_store.read(cx);
+        let capsule = |provider: ProviderKind, model: Option<&str>, role: DualRole| Capsule {
+            glyph: Some(provider_glyph(provider)),
+            label: seat_name(store, provider, None, model),
+            role: Some(dual_role_name(role)),
+            back: None,
+        };
+        let from = (dual.from != dual.to)
+            .then(|| capsule(*from_provider, from_model.as_deref(), dual.from));
+        let to = capsule(*to_provider, to_model.as_deref(), dual.to);
+        let key = hand_over_key(&entry.id);
+        let brief = dual
+            .note
+            .as_deref()
+            .map(|note| self.hand_over_brief((turn, &key, cwd), note, window, cx));
+        let elided = self.elided_output(&entry.id, turn, cx);
+        let received = prompt.as_deref().map(|prompt| {
+            let received = self.received(turn, &key, tr_s!("chat.relay_content"), prompt, cx);
+            match &elided {
+                None => received,
+                Some(ElidedOutput::Loaded(whole)) => Received {
+                    text: whole.clone(),
+                    ..received
+                },
+                Some(_) => {
+                    let copy = CopyWholeOutput {
+                        item_id: entry.id.clone(),
+                        turn,
+                    };
+                    Received {
+                        on_copy: Some(std::rc::Rc::new(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.on_copy_whole_output(&copy, window, cx)
+                            },
+                        ))),
+                        ..received
+                    }
+                }
+            }
+        });
+        let rest =
+            elided.and_then(|elided| elided_control(elided, Whole::Text, &entry.id, &self.motion));
+        notices::relay_handoff(
+            &entry.id,
+            notices::Relay {
+                from,
+                to,
+                lines: moved
+                    .into_iter()
+                    .chain(first_request.map(|first| {
+                        let line = cache_line(dual, first);
+                        RelayLine {
+                            text: line.text,
+                            warning: line.missed,
+                        }
+                    }))
+                    .collect(),
+                brief,
+                received,
+                rest,
             },
             &self.motion,
         )

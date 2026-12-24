@@ -1233,6 +1233,20 @@ pub fn entry_text(entry: &TimelineEntry) -> (&'static str, String) {
         EntryContent::Warning { message } => ("warning", message.clone()),
         EntryContent::RequestRetry { message } => ("request_retry", message.clone()),
         EntryContent::ProviderRelay {
+            from_model,
+            to_model,
+            dual: Some(dual),
+            ..
+        } => (
+            "provider_relay",
+            format!(
+                "{} → {}\n{}",
+                from_model.as_deref().unwrap_or("?"),
+                to_model.as_deref().unwrap_or("?"),
+                dual.note.as_deref().unwrap_or_default()
+            ),
+        ),
+        EntryContent::ProviderRelay {
             from_provider,
             to_provider,
             prompt,

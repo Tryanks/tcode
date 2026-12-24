@@ -5,10 +5,12 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent::{FileChange, ItemContent, ItemStatus, TurnStatus};
+use agent::{DualRelay, DualRole, FileChange, ItemContent, ItemStatus, TurnStatus};
 use tcode_core::control::action::is_receipt;
 use tcode_core::notice::{HostNotice, host_notice};
-use tcode_core::session::{EntryContent, SteeringStatus, TimelineEntry, TurnMeta, TurnTiming};
+use tcode_core::session::{
+    EntryContent, FirstRequest, SteeringStatus, TimelineEntry, TurnMeta, TurnTiming,
+};
 
 use super::components::notices::MessageTag;
 use super::timeline::rows::TimelineRow;
@@ -256,6 +258,11 @@ pub(crate) fn segment_entries<'a>(
                 run_start.get_or_insert(index);
                 activities.push(entry);
             }
+            EntryContent::Item(ItemContent::UserMessage { text, .. })
+                if told_by_relay(&segments, &ranges, index, text) =>
+            {
+                ranges.last_mut().expect("a relay segment has a range").end = index + 1;
+            }
             EntryContent::Item(ItemContent::UserMessage { .. })
             | EntryContent::Steer { .. }
             | EntryContent::Feedback { .. } => {
@@ -388,6 +395,23 @@ pub(crate) fn segment_entries<'a>(
         ranges,
         pending_steers,
     }
+}
+
+fn told_by_relay(
+    segments: &[Segment<'_>],
+    ranges: &[Range<usize>],
+    index: usize,
+    text: &str,
+) -> bool {
+    let (Some(Segment::Relay(relay)), Some(range)) = (segments.last(), ranges.last()) else {
+        return false;
+    };
+    range.end == index
+        && matches!(
+            relay.content,
+            EntryContent::ProviderRelay { dual: Some(_), .. }
+        )
+        && tcode_core::dual::parse_hand_over(text).is_some()
 }
 
 fn continues_outbound_run(
@@ -654,6 +678,70 @@ pub(crate) fn one_line_with_break_markers(text: &str) -> (String, Vec<Range<usiz
         }
     }
     (out, markers)
+}
+
+const REREAD_SLACK: u64 = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CacheLine {
+    pub(crate) text: String,
+    pub(crate) missed: bool,
+}
+
+pub(crate) fn cache_line(relay: &DualRelay, first: FirstRequest) -> CacheLine {
+    let tokens = |count| crate::context_meter::format_tokens(Some(count));
+    let written = tokens(first.prompt_tokens.saturating_sub(first.cached_tokens));
+    let Some(known) = relay.known_tokens else {
+        let opening = relay.whole.then(|| {
+            if relay.restarted {
+                ts!("dual.restarted")
+            } else {
+                ts!("dual.joined")
+            }
+        });
+        let clauses = opening
+            .into_iter()
+            .chain([ts!("dual.written", tokens = written)]);
+        return CacheLine {
+            text: clauses.collect::<Vec<_>>().join(" · "),
+            missed: false,
+        };
+    };
+    let kept = first.cached_tokens.min(known);
+    let missed = known - kept > REREAD_SLACK;
+    let clauses = if missed {
+        let idle = relay.idle_ms.map(|idle| {
+            ts!(
+                "dual.idle",
+                span = crate::time::format_span(idle.div_ceil(1_000))
+            )
+        });
+        [
+            Some(ts!("dual.reread", tokens = tokens(known - kept))),
+            idle,
+        ]
+    } else {
+        let hit = crate::context_meter::format_percentage(Some(kept as f32 / known as f32 * 100.));
+        [
+            hit.map(|hit| ts!("dual.cache_hit", percent = hit)),
+            Some(ts!("dual.newly_written", tokens = written)),
+        ]
+    };
+    CacheLine {
+        text: clauses
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        missed,
+    }
+}
+
+pub(crate) fn dual_role_name(role: DualRole) -> String {
+    match role {
+        DualRole::Lead => ts!("dual.lead"),
+        DualRole::Executor => ts!("dual.executor"),
+    }
 }
 
 const MINUTE: u64 = 60;
@@ -1042,9 +1130,14 @@ pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
             .map(|index| format!("control-wake-{entry_id}-{index}"))
             .collect(),
         HostNotice::ReportReminder => vec![format!("report-reminder-{entry_id}")],
+        HostNotice::HandOver { .. } => vec![hand_over_key(entry_id)],
     };
     keys.extend(keys.last().map(|last| received_key(last)));
     keys
+}
+
+pub(crate) fn hand_over_key(entry_id: &str) -> String {
+    format!("hand-over-{entry_id}")
 }
 
 pub(crate) fn received_key(key: &str) -> String {
@@ -1113,6 +1206,10 @@ impl ControlWake<'_> {
 }
 
 pub(crate) fn disclosure_keys(content: &EntryContent, entry_id: &str) -> Vec<String> {
+    if matches!(content, EntryContent::ProviderRelay { dual: Some(_), .. }) {
+        let key = hand_over_key(entry_id);
+        return vec![received_key(&key), key];
+    }
     if matches!(
         content,
         EntryContent::Item(ItemContent::PlanModeEntered { reason: Some(_) })

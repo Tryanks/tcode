@@ -63,6 +63,11 @@ fn oversized_output(event: &AgentEvent) -> bool {
             text,
             ..
         } => text.len() > OUTPUT_PREVIEW_BYTES,
+        AgentEvent::ProviderRelay {
+            prompt: Some(prompt),
+            dual: Some(_),
+            ..
+        } => prompt.len() > OUTPUT_PREVIEW_BYTES,
         _ => false,
     }
 }
@@ -105,6 +110,21 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
             },
             Some(text.len() as u64),
         ));
+    }
+    if let AgentEvent::ProviderRelay { prompt, .. } = event {
+        let full = prompt.as_ref().map(|prompt| prompt.len() as u64);
+        let mut preview = event.clone();
+        if let AgentEvent::ProviderRelay {
+            prompt: Some(prompt),
+            ..
+        } = &mut preview
+        {
+            let shown = prompt.floor_char_boundary(OUTPUT_PREVIEW_BYTES);
+            let left_out = prompt.len() - shown;
+            prompt.truncate(shown);
+            prompt.push_str(&format!("\n[… {left_out} more bytes]"));
+        }
+        return Some((preview, full));
     }
     let item = match event {
         AgentEvent::ItemStarted(item)
@@ -637,6 +657,7 @@ impl SessionLog {
                 EntryContent::Item(ItemContent::CommandExecution { output, .. }) => {
                     Some(output.clone())
                 }
+                EntryContent::ProviderRelay { prompt, .. } => prompt.clone(),
                 _ => None,
             })
             .ok_or_else(|| tcode_protocol::ProtocolError {

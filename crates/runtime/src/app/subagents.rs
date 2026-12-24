@@ -298,7 +298,7 @@ impl AppState {
     pub(super) fn owner_process_runs(&self, id: &str) -> bool {
         self.native_subagent_owner_id(id)
             .and_then(|owner| self.resident(&owner))
-            .is_some_and(|owner| !matches!(owner.runtime, Runtime::Idle))
+            .is_some_and(ActiveSession::runs)
     }
 
     pub(super) fn runs_native_subagents_itself(&self, session_id: &str) -> bool {
@@ -471,12 +471,20 @@ impl AppState {
         {
             return;
         }
-        self.native_subagent_streams
-            .retain(|(session_id, _), _| session_id != parent_session_id);
+        self.interrupt_started_work(parent_session_id, |_| true, cx);
+    }
+
+    pub(super) fn interrupt_started_work(
+        &mut self,
+        parent_session_id: &str,
+        lost: impl Fn(&str) -> bool,
+        cx: &mut HostCx,
+    ) {
         let mut native_children: HashMap<&str, Vec<&str>> = HashMap::new();
         for meta in &self.sessions {
-            if meta.native_subagent.is_some()
+            if let Some(item) = meta.native_subagent.as_deref()
                 && let Some(parent) = meta.parent_session_id.as_deref()
+                && (parent != parent_session_id || lost(item))
             {
                 native_children.entry(parent).or_default().push(&meta.id);
             }
@@ -490,14 +498,7 @@ impl AppState {
                 }
             }
         }
-        let ended: Vec<_> = std::iter::once(parent_session_id.to_string())
-            .chain(
-                self.sessions
-                    .iter()
-                    .filter(|meta| descendants.contains(meta.id.as_str()))
-                    .map(|meta| meta.id.clone()),
-            )
-            .collect();
+        let ended: HashSet<String> = descendants.iter().map(|id| (*id).to_owned()).collect();
         let running: Vec<_> = self
             .sessions
             .iter()
@@ -507,6 +508,11 @@ impl AppState {
             })
             .filter_map(|meta| Some((meta.id.clone(), meta.native_subagent.clone()?)))
             .collect();
+        self.native_subagent_streams
+            .retain(|(session_id, _), mirror| {
+                session_id != parent_session_id || !ended.contains(mirror)
+            });
+        self.interrupt_items(parent_session_id, lost, cx);
         for id in ended {
             self.interrupt_process_work(&id, cx);
         }
@@ -529,7 +535,7 @@ impl AppState {
     }
 }
 
-fn lifecycle_item(event: &AgentEvent) -> Option<&ThreadItem> {
+pub(super) fn lifecycle_item(event: &AgentEvent) -> Option<&ThreadItem> {
     match event {
         AgentEvent::ItemStarted(item)
         | AgentEvent::ItemUpdated(item)

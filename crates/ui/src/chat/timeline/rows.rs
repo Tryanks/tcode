@@ -99,10 +99,44 @@ pub(crate) enum TimelineContinuity {
 pub(crate) struct TurnIndexCache {
     entries: Vec<(Weak<TimelineEntry>, usize)>,
     turns: Vec<TurnIndexMeta>,
+    hand_overs: Vec<HandOver>,
     expanded: HashSet<String>,
 }
 
+#[derive(Debug)]
+struct HandOver {
+    entry: usize,
+    turn: usize,
+    from_model: Option<String>,
+}
+
+impl HandOver {
+    fn of(index: usize, entry: &TimelineEntry) -> Option<Self> {
+        match &entry.content {
+            EntryContent::ProviderRelay {
+                from_model,
+                dual: Some(_),
+                ..
+            } => Some(Self {
+                entry: index,
+                turn: entry.turn,
+                from_model: from_model.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl TurnIndexCache {
+    pub(crate) fn model_before_next_hand_over(&self, turn: usize) -> Option<Option<&str>> {
+        let next = self
+            .hand_overs
+            .partition_point(|hand_over| hand_over.turn <= turn);
+        self.hand_overs
+            .get(next)
+            .map(|hand_over| hand_over.from_model.as_deref())
+    }
+
     pub(crate) fn sync(
         &mut self,
         items: &mut Vec<TimelineRow>,
@@ -172,6 +206,17 @@ impl TurnIndexCache {
         items.truncate(kept);
         items.extend(suffix);
 
+        self.hand_overs.truncate(
+            self.hand_overs
+                .partition_point(|hand_over| hand_over.entry < entry_divergence),
+        );
+        self.hand_overs.extend(
+            entries
+                .iter()
+                .enumerate()
+                .skip(entry_divergence)
+                .filter_map(|(index, entry)| HandOver::of(index, entry)),
+        );
         self.entries.truncate(entry_divergence);
         self.entries.extend(
             entries[entry_divergence..]
@@ -555,13 +600,25 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
         }
         EntryContent::ProviderRelay {
             from_provider,
+            from_model,
             to_provider,
+            to_model,
             prompt,
+            dual,
+            first_request,
             ..
         } => {
             from_provider.hash(hash);
             to_provider.hash(hash);
             prompt.as_ref().map(String::len).hash(hash);
+            if let Some(dual) = dual {
+                (from_model, to_model).hash(hash);
+                dual.note.as_ref().map(String::len).hash(hash);
+                (dual.whole, dual.known_tokens, dual.idle_ms).hash(hash);
+                first_request
+                    .map(|first| (first.prompt_tokens, first.cached_tokens))
+                    .hash(hash);
+            }
         }
         EntryContent::ModelChanged { from, to, reason } => {
             from.hash(hash);

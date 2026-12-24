@@ -4,12 +4,14 @@ use std::rc::Rc;
 use crate::overlay::DialogActions;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
+use crate::widgets::choice::{Choice, ChoiceGroup};
 use crate::widgets::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use agent::DualRole;
 use gpui::{Role, Subscription};
-use gpui_base::StyledExt as _;
+use gpui_base::{PopoverState, StyledExt as _};
 
 use tcode_core::collaboration::{
-    Collaboration, CollaborationMember, ModelGuide, ModelRef, Templates,
+    Collaboration, CollaborationKind, CollaborationMember, ModelGuide, ModelRef, Templates,
 };
 use tcode_protocol::CommandResponse;
 
@@ -23,6 +25,22 @@ fn model_name(store: &WorkspaceStore, model: &ModelRef) -> String {
         .into_iter()
         .find(|row| row.id == model.model)
         .map_or_else(|| model.model.clone(), |row| row.name)
+}
+
+pub(crate) fn summary(store: &WorkspaceStore, collaboration: &Collaboration) -> String {
+    let lead = model_name(store, &collaboration.lead);
+    if let Some((_, executor)) = collaboration.dual_models() {
+        return ts!(
+            "summary_dual",
+            lead = lead,
+            executor = model_name(store, executor)
+        );
+    }
+    match collaboration.members.len() {
+        0 => ts!("summary_none", lead = lead),
+        1 => ts!("summary_one", lead = lead),
+        count => ts!("summary_many", lead = lead, count = count),
+    }
 }
 
 fn model_pill(
@@ -39,6 +57,16 @@ fn model_pill(
         profile_glyph(store, model.provider, model.profile_id.as_deref()),
         model_name(store, model)
     )
+}
+
+fn model_card(cx: &App) -> gpui::Div {
+    v_flex()
+        .w_full()
+        .gap(cx.theme().tokens.spacing.sm)
+        .p(px(10.))
+        .rounded(crate::material::radius_card(cx))
+        .border_1()
+        .border_color(cx.theme().border)
 }
 
 fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &App) -> gpui::Div {
@@ -211,10 +239,15 @@ impl CollaborationsPanel {
                     .cursor_pointer()
                     .relative(),
                     crate::material::row_hover(px(0.), cx),
-                    div()
-                        .text_body(compact, cx)
-                        .font_medium()
-                        .child(fade_text(name)),
+                    kids!(
+                        h_flex().w_full().gap_2().items_center(),
+                        div()
+                            .min_w_0()
+                            .text_body(compact, cx)
+                            .font_medium()
+                            .child(fade_text(name)),
+                        if collaboration.is_dual() => crate::material::chip(t!("kind.dual"), cx)
+                    ),
                     flow
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -255,7 +288,11 @@ impl CollaborationsPanel {
         let store = self.store.read(cx);
         let settings = store.settings_ref();
         let mut models: Vec<(ModelRef, Option<ModelRef>)> = Vec::new();
-        for collaboration in &settings.collaborations {
+        for collaboration in settings
+            .collaborations
+            .iter()
+            .filter(|collaboration| !collaboration.is_dual())
+        {
             for member in &collaboration.members {
                 if !models.iter().any(|(model, _)| model == &member.model) {
                     models.push((member.model.clone(), Some(collaboration.lead.clone())));
@@ -405,7 +442,13 @@ impl CollaborationsPanel {
 impl Render for CollaborationsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let needs_control = (!self.store.read(cx).settings_ref().control.enabled).then(|| {
+        let settings = self.store.read(cx).settings_ref();
+        let needs_control = (!settings.control.enabled
+            && settings
+                .collaborations
+                .iter()
+                .any(|collaboration| !collaboration.is_dual()))
+        .then(|| {
             crate::material::notice(crate::material::StatusTone::Warning, cx)
                 .child(t!("needs_control"))
         });
@@ -424,6 +467,12 @@ struct MemberDraft {
     model: ModelRef,
     mandate: Entity<TextareaState>,
     efforts: Vec<String>,
+}
+
+struct SeatDraft {
+    model: Option<ModelRef>,
+    effort: Option<String>,
+    picker: Entity<ProviderModelPicker>,
 }
 
 fn menu_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
@@ -493,6 +542,51 @@ fn efforts_label(levels: &[(String, String)], efforts: &[String]) -> String {
     }
 }
 
+fn effort_popover(
+    id: SharedString,
+    label: SharedString,
+    cx: &mut App,
+    content: impl Fn(&mut Context<PopoverState>) -> gpui::Div + 'static,
+) -> AnyElement {
+    crate::material::overlay_popover(id.clone(), cx)
+        .trigger(
+            Button::new(ss!("{id}-trigger"))
+                .dbg(id.to_string())
+                .ghost()
+                .outline_xs()
+                .aria_label(label.clone())
+                .child(menu_label(label, cx)),
+        )
+        .content(move |_, _, cx| content(cx))
+        .into_any_element()
+}
+
+fn effort_row(
+    row: usize,
+    role: Role,
+    label: &str,
+    on: bool,
+    cx: &App,
+) -> crate::material::Clickable<gpui::Div> {
+    kids!(
+        crate::material::accessible_clickable(
+            crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx),
+            ("collaboration-effort-row", row),
+            role,
+            label.to_owned(),
+            cx,
+        )
+        .dbg(format!("collaboration-effort-row-{row}"))
+        .aria_selected(on)
+        .w_full()
+        .items_center()
+        .text_body(false, cx)
+        .cursor_pointer(),
+        div().grow_min().child(label.to_owned()),
+        if on => Icon::new(IconName::Check)
+    )
+}
+
 fn model_ref(option: &ModelOption) -> ModelRef {
     ModelRef {
         provider: option.provider,
@@ -521,11 +615,13 @@ pub(crate) struct PlanDialog {
     existing: bool,
     favorite: bool,
     name: Entity<InputState>,
-    lead: Option<ModelRef>,
+    kind: CollaborationKind,
+    lead: SeatDraft,
+    executor: SeatDraft,
+    executor_id: String,
     lead_mandate: Entity<TextareaState>,
     members: Vec<MemberDraft>,
     templates: Templates,
-    lead_picker: Entity<ProviderModelPicker>,
     member_picker: Entity<ProviderModelPicker>,
     joining: Vec<ModelRef>,
     _subscriptions: Vec<Subscription>,
@@ -549,7 +645,11 @@ impl PlanDialog {
                         .unwrap_or_default(),
                 )
             });
-            let lead_mandate = collaboration.as_ref().map_or_else(
+            let (team, dual) = match collaboration.as_ref() {
+                Some(collaboration) if collaboration.is_dual() => (None, Some(collaboration)),
+                team => (team, None),
+            };
+            let lead_mandate = team.map_or_else(
                 || templates.lead.clone(),
                 |collaboration| collaboration.lead_mandate.clone(),
             );
@@ -558,19 +658,54 @@ impl PlanDialog {
                     .auto_grow(3, 8)
                     .default_value(lead_mandate)
             });
-            let lead_picker = cx.new(|cx| {
-                ProviderModelPicker::selection(
-                    store.clone(),
-                    "collaboration-lead-popover",
-                    "collaboration-lead-pick",
-                    collaboration.as_ref().map(|collaboration| {
-                        let lead = &collaboration.lead;
-                        (lead.provider, lead.model.clone(), lead.profile_id.clone())
+            let executing = dual.and_then(|collaboration| collaboration.members.first());
+            let mut seat = |role: DualRole, model: Option<ModelRef>| {
+                let (popover, trigger, unchosen) = match role {
+                    DualRole::Lead => (
+                        "collaboration-lead-popover",
+                        "collaboration-lead-pick",
+                        t!("lead.pick"),
+                    ),
+                    DualRole::Executor => (
+                        "collaboration-executor-popover",
+                        "collaboration-executor-pick",
+                        t!("dual.executor_pick"),
+                    ),
+                };
+                let selected = model.as_ref().map(|model| {
+                    (
+                        model.provider,
+                        model.model.clone(),
+                        model.profile_id.clone(),
+                    )
+                });
+                SeatDraft {
+                    model,
+                    effort: dual
+                        .and_then(|collaboration| collaboration.dual_effort(role))
+                        .map(str::to_owned),
+                    picker: cx.new(|cx| {
+                        ProviderModelPicker::selection(
+                            store.clone(),
+                            popover,
+                            trigger,
+                            selected,
+                            cx,
+                        )
+                        .unchosen(unchosen)
                     }),
-                    cx,
-                )
-                .unchosen(t!("lead.pick"))
-            });
+                }
+            };
+            let lead = seat(
+                DualRole::Lead,
+                collaboration
+                    .as_ref()
+                    .map(|collaboration| collaboration.lead.clone()),
+            );
+            let executor = seat(
+                DualRole::Executor,
+                executing.map(|executor| executor.model.clone()),
+            );
             let member_picker = cx.new(|cx| {
                 ProviderModelPicker::adding(
                     store.clone(),
@@ -583,10 +718,15 @@ impl PlanDialog {
             });
             let subscriptions = vec![
                 cx.subscribe(
-                    &lead_picker,
+                    &lead.picker,
                     |dialog: &mut PlanDialog, _, picked: &ModelSelected, cx| {
-                        dialog.lead = Some(model_ref(&picked.0));
-                        cx.notify();
+                        dialog.choose(DualRole::Lead, model_ref(&picked.0), cx);
+                    },
+                ),
+                cx.subscribe(
+                    &executor.picker,
+                    |dialog: &mut PlanDialog, _, picked: &ModelSelected, cx| {
+                        dialog.choose(DualRole::Executor, model_ref(&picked.0), cx);
                     },
                 ),
                 cx.subscribe(
@@ -608,8 +748,8 @@ impl PlanDialog {
                     }
                 }),
             ];
-            let members: Vec<MemberDraft> = collaboration
-                .iter()
+            let members: Vec<MemberDraft> = team
+                .into_iter()
                 .flat_map(|collaboration| &collaboration.members)
                 .map(|member| MemberDraft {
                     id: member.id.clone(),
@@ -624,6 +764,17 @@ impl PlanDialog {
                 .collect();
             member_picker.update(cx, |picker, cx| picker.set_taken(taken(&members), cx));
             PlanDialog {
+                kind: if dual.is_some() {
+                    CollaborationKind::Dual
+                } else {
+                    CollaborationKind::Team
+                },
+                executor_id: executing.map_or_else(
+                    || uuid::Uuid::new_v4().to_string(),
+                    |executor| executor.id.clone(),
+                ),
+                lead,
+                executor,
                 store,
                 id: collaboration.as_ref().map_or_else(
                     || uuid::Uuid::new_v4().to_string(),
@@ -634,11 +785,9 @@ impl PlanDialog {
                     .as_ref()
                     .is_some_and(|collaboration| collaboration.favorite),
                 name,
-                lead: collaboration.map(|collaboration| collaboration.lead),
                 lead_mandate,
                 members,
                 templates,
-                lead_picker,
                 member_picker,
                 joining: Vec::new(),
                 _subscriptions: subscriptions,
@@ -654,6 +803,35 @@ impl PlanDialog {
                 .wide()
                 .footer(Self::footer(&dialog, cx))
         });
+    }
+
+    fn seat(&self, role: DualRole) -> &SeatDraft {
+        match role {
+            DualRole::Lead => &self.lead,
+            DualRole::Executor => &self.executor,
+        }
+    }
+
+    fn seat_mut(&mut self, role: DualRole) -> &mut SeatDraft {
+        match role {
+            DualRole::Lead => &mut self.lead,
+            DualRole::Executor => &mut self.executor,
+        }
+    }
+
+    fn choose(&mut self, role: DualRole, model: ModelRef, cx: &mut Context<Self>) {
+        let efforts = effort_levels(self.store.read(cx), &model);
+        let seat = self.seat_mut(role);
+        seat.effort = seat.effort.take().filter(|held| {
+            efforts.is_some_and(|efforts| efforts.levels.iter().any(|(level, _)| level == held))
+        });
+        seat.model = Some(model);
+        cx.notify();
+    }
+
+    fn ready(&self) -> bool {
+        self.lead.model.is_some()
+            && (self.kind == CollaborationKind::Team || self.executor.model.is_some())
     }
 
     fn members_changed(&mut self, cx: &mut Context<Self>) {
@@ -673,7 +851,7 @@ impl PlanDialog {
     fn footer(dialog: &Entity<Self>, cx: &App) -> impl IntoElement {
         let (existing, ready) = {
             let dialog = dialog.read(cx);
-            (dialog.existing, dialog.lead.is_some())
+            (dialog.existing, dialog.ready())
         };
         let (removing, saving) = (dialog.clone(), dialog.clone());
         DialogActions::new()
@@ -708,10 +886,42 @@ impl PlanDialog {
     }
 
     fn save(&self, cx: &mut Context<Self>) {
-        let Some(lead) = self.lead.clone() else {
+        let Some(lead) = self.lead.model.clone() else {
             return;
         };
         let name = self.name.read(cx).value().trim().to_owned();
+        let (lead_effort, lead_mandate, members) = match self.kind {
+            CollaborationKind::Team => (
+                None,
+                self.lead_mandate.read(cx).value().trim().to_owned(),
+                self.members
+                    .iter()
+                    .map(|member| CollaborationMember {
+                        id: member.id.clone(),
+                        model: member.model.clone(),
+                        mandate: member.mandate.read(cx).value().trim().to_owned(),
+                        efforts: match effort_levels(self.store.read(cx), &member.model) {
+                            Some(efforts) => efforts.held(&member.efforts),
+                            None => member.efforts.clone(),
+                        },
+                    })
+                    .collect(),
+            ),
+            CollaborationKind::Dual => (
+                self.lead.effort.clone(),
+                String::new(),
+                self.executor
+                    .model
+                    .iter()
+                    .map(|model| CollaborationMember {
+                        id: self.executor_id.clone(),
+                        model: model.clone(),
+                        mandate: String::new(),
+                        efforts: self.executor.effort.iter().cloned().collect(),
+                    })
+                    .collect(),
+            ),
+        };
         let collaboration = Collaboration {
             id: self.id.clone(),
             name: if name.is_empty() {
@@ -719,21 +929,11 @@ impl PlanDialog {
             } else {
                 name
             },
+            kind: Some(self.kind),
             lead,
-            lead_mandate: self.lead_mandate.read(cx).value().trim().to_owned(),
-            members: self
-                .members
-                .iter()
-                .map(|member| CollaborationMember {
-                    id: member.id.clone(),
-                    model: member.model.clone(),
-                    mandate: member.mandate.read(cx).value().trim().to_owned(),
-                    efforts: match effort_levels(self.store.read(cx), &member.model) {
-                        Some(efforts) => efforts.held(&member.efforts),
-                        None => member.efforts.clone(),
-                    },
-                })
-                .collect(),
+            lead_effort,
+            lead_mandate,
+            members,
             favorite: self.favorite,
         };
         self.store.update(cx, |store, _| {
@@ -762,58 +962,37 @@ impl PlanDialog {
         if efforts.levels.is_empty() {
             return None;
         }
-        let levels = efforts.levels.clone();
         let dialog = cx.entity();
-        let id = ss!("collaboration-effort-{index}");
         let label = t!(
             "members.effort",
-            levels = efforts_label(&levels, &efforts.held(&member.efforts))
+            levels = efforts_label(&efforts.levels, &efforts.held(&member.efforts))
         );
-        Some(
-            crate::material::overlay_popover(id.clone(), cx)
-                .trigger(
-                    Button::new(ss!("{id}-trigger"))
-                        .dbg(format!("collaboration-effort-{index}"))
-                        .ghost()
-                        .outline_xs()
-                        .aria_label(label.clone())
-                        .child(menu_label(label, cx)),
-                )
-                .content(move |_, _, cx| {
-                    let popover = cx.entity();
-                    let held: Vec<String> = dialog
-                        .read(cx)
-                        .members
-                        .get(index)
-                        .map(|member| efforts.held(&member.efforts))
-                        .unwrap_or_default();
-                    let rows: Vec<AnyElement> = levels
-                        .iter()
-                        .enumerate()
-                        .map(|(row, (value, label))| {
-                            let on = held.contains(value);
-                            let (dialog, popover) = (dialog.clone(), popover.clone());
-                            let (levels, value) = (levels.clone(), value.clone());
-                            let held = held.clone();
-                            kids!(crate::material::accessible_clickable(
-                                crate::material::menu_item_frame(
-                                    false,
-                                    crate::material::ItemFill::Hover,
-                                    cx,
-                                ),
-                                ("collaboration-effort-row", row),
-                                Role::MenuItemCheckBox,
-                                label.clone(),
-                                cx,
-                            )
-                            .aria_selected(on)
-                            .w_full()
-                            .items_center()
-                            .text_body(false, cx)
-                            .cursor_pointer(), div().grow_min().child(label.clone()), if on => Icon::new(IconName::Check))
+        Some(effort_popover(
+            ss!("collaboration-effort-{index}"),
+            label.into(),
+            cx,
+            move |cx| {
+                let popover = cx.entity();
+                let held: Vec<String> = dialog
+                    .read(cx)
+                    .members
+                    .get(index)
+                    .map(|member| efforts.held(&member.efforts))
+                    .unwrap_or_default();
+                let rows: Vec<AnyElement> = efforts
+                    .levels
+                    .iter()
+                    .enumerate()
+                    .map(|(row, (value, label))| {
+                        let on = held.contains(value);
+                        let (dialog, popover) = (dialog.clone(), popover.clone());
+                        let (efforts, value) = (efforts.clone(), value.clone());
+                        let held = held.clone();
+                        effort_row(row, Role::MenuItemCheckBox, label, on, cx)
                             .on_click(move |_, _, cx| {
                                 dialog.update(cx, |dialog, cx| {
-                                    let chosen: Vec<String> = levels
+                                    let chosen: Vec<String> = efforts
+                                        .levels
                                         .iter()
                                         .map(|(level, _)| level)
                                         .filter(|level| held.contains(level) != (**level == value))
@@ -829,16 +1008,141 @@ impl PlanDialog {
                                 popover.update(cx, |_, cx| cx.notify());
                             })
                             .into_any_element()
-                        })
-                        .collect();
-                    kids!(v_flex().w(px(240.)).p_1().gap_0p5(), ..rows, div()
-                            .px_2()
-                            .py_1p5()
-                            .text_caption(cx)
-                            .child(t!("members.effort_hint")))
-                })
-                .into_any_element(),
+                    })
+                    .collect();
+                kids!(
+                    v_flex().w(px(240.)).p_1().gap_0p5(),
+                    ..rows,
+                    div()
+                        .px_2()
+                        .py_1p5()
+                        .text_caption(cx)
+                        .child(t!("members.effort_hint"))
+                )
+            },
+        ))
+    }
+
+    fn seat_effort_menu(&self, role: DualRole, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let seat = self.seat(role);
+        let levels = effort_levels(self.store.read(cx), seat.model.as_ref()?)?.levels;
+        if levels.is_empty() {
+            return None;
+        }
+        let dialog = cx.entity();
+        let label = t!(
+            "members.effort",
+            levels = efforts_label(&levels, seat.effort.as_slice())
+        );
+        Some(effort_popover(
+            match role {
+                DualRole::Lead => "collaboration-effort-lead",
+                DualRole::Executor => "collaboration-effort-executor",
+            }
+            .into(),
+            label.into(),
+            cx,
+            move |cx| {
+                let popover = cx.entity();
+                let chosen = dialog.read(cx).seat(role).effort.clone();
+                let rows = std::iter::once((None, ts!("dual.effort_default")))
+                    .chain(
+                        levels
+                            .iter()
+                            .map(|(value, label)| (Some(value.clone()), label.clone())),
+                    )
+                    .enumerate()
+                    .map(|(row, (value, label))| {
+                        let (dialog, popover) = (dialog.clone(), popover.clone());
+                        effort_row(row, Role::MenuItemRadio, &label, chosen == value, cx).on_click(
+                            move |_, window, cx| {
+                                dialog.update(cx, |dialog, cx| {
+                                    dialog.seat_mut(role).effort.clone_from(&value);
+                                    cx.notify();
+                                });
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            },
+                        )
+                    });
+                v_flex().w(px(240.)).p_1().gap_0p5().children(rows)
+            },
+        ))
+    }
+
+    fn seat_card(&self, role: DualRole, cx: &mut Context<Self>) -> AnyElement {
+        let (id, title, description) = match role {
+            DualRole::Lead => (
+                "collaboration-seat-lead",
+                t!("lead.title"),
+                t!("dual.lead_description"),
+            ),
+            DualRole::Executor => (
+                "collaboration-seat-executor",
+                t!("dual.executor_title"),
+                t!("dual.executor_description"),
+            ),
+        };
+        kids!(
+            model_card(cx).dbg(id),
+            self.caption(title, description, cx),
+            kids!(
+                h_flex().w_full().flex_wrap().gap_2().items_center(),
+                self.seat(role).picker.clone(),
+                ..self.seat_effort_menu(role, cx)
+            )
         )
+        .into_any_element()
+    }
+
+    fn kind_choice(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let choice = |id: &'static str, kind, label, cx: &mut Context<Self>| {
+            let dialog = cx.entity();
+            Choice::new(id, label)
+                .selected(self.kind == kind)
+                .on_select(move |_, cx| {
+                    dialog.update(cx, |dialog, cx| {
+                        dialog.kind = kind;
+                        cx.notify();
+                    });
+                })
+        };
+        let choices = [
+            choice(
+                "collaboration-kind-team",
+                CollaborationKind::Team,
+                t!("kind.team"),
+                cx,
+            ),
+            choice(
+                "collaboration-kind-dual",
+                CollaborationKind::Dual,
+                t!("kind.dual"),
+                cx,
+            ),
+        ];
+        kids!(
+            v_flex().w_full().gap(cx.theme().tokens.spacing.xs),
+            div()
+                .text_body(false, cx)
+                .font_medium()
+                .child(t!("kind.label")),
+            h_flex().child(
+                ChoiceGroup::new("collaboration-kind")
+                    .compact(compact)
+                    .aria_label(t!("kind.label"))
+                    .choices(choices)
+            ),
+            crate::typography::secondary(
+                t_if!(
+                    self.kind == CollaborationKind::Dual,
+                    "kind.dual_hint",
+                    "kind.team_hint"
+                ),
+                false,
+                cx,
+            )
+        )
+        .into_any_element()
     }
 
     fn template_menu(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -902,41 +1206,13 @@ impl PlanDialog {
             })
             .into_any_element()
     }
-}
 
-impl Render for PlanDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for model in std::mem::take(&mut self.joining) {
-            let mandate = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
-            let efforts = effort_levels(self.store.read(cx), &model)
-                .and_then(|efforts| efforts.default)
-                .into_iter()
-                .collect();
-            self.members.push(MemberDraft {
-                id: uuid::Uuid::new_v4().to_string(),
-                model,
-                mandate,
-                efforts,
-            });
-        }
-        let spacing = cx.theme().tokens.spacing;
-        let store = self.store.read(cx);
-        let now_secs = store.host_now_secs(cx);
-
-        let name = kids!(
-            v_flex().w_full().gap(spacing.xs),
-            div()
-                .text_body(false, cx)
-                .font_medium()
-                .child(t!("dialog.name")),
-            Input::new(&self.name).placeholder(t!("name_placeholder"))
-        );
-
+    fn team_lead(&self, cx: &mut Context<Self>) -> AnyElement {
         let template = self.templates.lead.clone();
-        let lead = kids!(
-            v_flex().w_full().gap(spacing.sm),
+        kids!(
+            v_flex().w_full().gap(cx.theme().tokens.spacing.sm),
             self.caption(t!("lead.title"), t!("lead.description"), cx),
-            h_flex().child(self.lead_picker.clone()),
+            h_flex().child(self.lead.picker.clone()),
             Textarea::new(&self.lead_mandate).placeholder(t!("lead.mandate_placeholder")),
             kids!(
                 h_flex().w_full().gap_2().items_center(),
@@ -953,8 +1229,13 @@ impl Render for PlanDialog {
                             .update(cx, |input, cx| input.set_value(template, window, cx));
                     }))
             )
-        );
+        )
+        .into_any_element()
+    }
 
+    fn team_members(&self, cx: &mut Context<Self>) -> AnyElement {
+        let spacing = cx.theme().tokens.spacing;
+        let now_secs = self.store.read(cx).host_now_secs(cx);
         let cards: Vec<AnyElement> = self
             .members
             .iter()
@@ -962,21 +1243,17 @@ impl Render for PlanDialog {
             .map(|(index, member)| {
                 let store = self.store.read(cx);
                 let guide = store.settings_ref().model_guide(&member.model).cloned();
-                let (entity, model, lead) =
-                    (self.store.clone(), member.model.clone(), self.lead.clone());
+                let (entity, model, lead) = (
+                    self.store.clone(),
+                    member.model.clone(),
+                    self.lead.model.clone(),
+                );
                 let saving: Leaving = {
                     let dialog = cx.entity();
                     Rc::new(move |cx: &mut App| dialog.update(cx, |dialog, cx| dialog.save(cx)))
                 };
                 kids!(
-                    v_flex()
-                        .dbg(format!("collaboration-member-{index}"))
-                        .w_full()
-                        .gap(spacing.sm)
-                        .p(px(10.))
-                        .rounded(crate::material::radius_card(cx))
-                        .border_1()
-                        .border_color(cx.theme().border),
+                    model_card(cx).dbg(format!("collaboration-member-{index}")),
                     kids!(
                         kids!(
                             h_flex().w_full().gap_2().items_center(),
@@ -1038,7 +1315,7 @@ impl Render for PlanDialog {
                 .text_secondary(false, cx)
                 .child(t!("members.none"))
         });
-        let members = kids!(
+        kids!(
             v_flex().w_full().gap(spacing.sm),
             kids!(
                 h_flex().w_full().gap_2().items_end(),
@@ -1047,7 +1324,53 @@ impl Render for PlanDialog {
             ),
             ..cards,
             ..none
+        )
+        .into_any_element()
+    }
+}
+
+impl Render for PlanDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for model in std::mem::take(&mut self.joining) {
+            let mandate = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
+            let efforts = effort_levels(self.store.read(cx), &model)
+                .and_then(|efforts| efforts.default)
+                .into_iter()
+                .collect();
+            self.members.push(MemberDraft {
+                id: uuid::Uuid::new_v4().to_string(),
+                model,
+                mandate,
+                efforts,
+            });
+        }
+        let spacing = cx.theme().tokens.spacing;
+
+        let name = kids!(
+            v_flex().w_full().gap(spacing.xs),
+            div()
+                .text_body(false, cx)
+                .font_medium()
+                .child(t!("dialog.name")),
+            Input::new(&self.name).placeholder(t!("name_placeholder"))
         );
+
+        let kind = self
+            .store
+            .read(cx)
+            .host_takes(tcode_protocol::BuildVersion::takes_dual)
+            .then(|| self.kind_choice(crate::window_seam::window_is_compact(window, cx), cx));
+        let models = match self.kind {
+            CollaborationKind::Team => vec![self.team_lead(cx), self.team_members(cx)],
+            CollaborationKind::Dual => vec![
+                kids!(
+                    v_flex().w_full().gap(spacing.sm),
+                    self.seat_card(DualRole::Lead, cx),
+                    self.seat_card(DualRole::Executor, cx)
+                )
+                .into_any_element(),
+            ],
+        };
 
         div()
             .id_dbg("collaboration-dialog-body")
@@ -1056,8 +1379,8 @@ impl Render for PlanDialog {
             .child(kids!(
                 v_flex().w_full().gap(spacing.lg),
                 name,
-                lead,
-                members
+                ..kind,
+                ..models
             ))
     }
 }
@@ -1235,5 +1558,118 @@ impl Render for GuideDialog {
                 .spacer()
                 .children(thread_link)
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_client::{ScriptedHost, add_root_view};
+    use crate::test_frames::{click, draw_settled, resize_desktop};
+    use agent::{ModelSpec, OptionDescriptor, OptionRole, ProviderKind, SelectOption};
+    use gpui::TestAppContext;
+    use tcode_protocol::{
+        Command, ProvidersStatus, Query, QueryResponse, ServerEvent, SettingsPatch, Topic,
+    };
+
+    #[gpui::test]
+    fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(
+        cx: &mut TestAppContext,
+    ) {
+        let host = ScriptedHost::local(cx);
+        let model = |id: &str| ModelSpec {
+            id: id.into(),
+            display_name: id.into(),
+            is_default: false,
+            options: vec![OptionDescriptor::Select {
+                id: "effort".into(),
+                label: "Effort".into(),
+                options: ["low", "high"]
+                    .map(|level| SelectOption::new(level, level))
+                    .to_vec(),
+                default_value: Some("low".into()),
+                role: OptionRole::Effort,
+                apply: Default::default(),
+                recommended: None,
+                permissive: None,
+                minimum: None,
+            }],
+            hears: false,
+        };
+        host.push(
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(ProvidersStatus {
+                model_catalogs: [(
+                    ProviderKind::ClaudeCode,
+                    vec![model("strong"), model("fast")],
+                )]
+                .into(),
+                ..Default::default()
+            })),
+        );
+        let scheme = |value| serde_json::from_value::<Collaboration>(value).unwrap();
+        let team = scheme(serde_json::json!({
+            "id": "scheme", "name": "Scheme",
+            "lead": {"provider": "claude_code", "model": "strong"},
+            "lead_mandate": "Decide.",
+            "members": [{"id": "m1", "provider": "claude_code", "model": "strong"}],
+        }));
+        host.seed_settings(tcode_core::settings::Settings {
+            collaborations: vec![team],
+            ..Default::default()
+        });
+        cx.run_until_parked();
+
+        let store = host.store.clone();
+        let (_panel, cx) = add_root_view(cx, move |window, cx| {
+            cx.new(|cx| CollaborationsPanel::new(store, window, cx))
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        resize_desktop(cx);
+        click(cx, "collaboration-row-scheme");
+        for (id, query) in host.queries() {
+            if matches!(query, Query::CollaborationTemplates) {
+                host.reply_query(
+                    id,
+                    Ok(QueryResponse::CollaborationTemplates(Templates::bundled())),
+                );
+            }
+        }
+        draw_settled(cx);
+
+        click(cx, "collaboration-kind-dual");
+        click(cx, "collaboration-executor-pick");
+        click(cx, "settings-model-option-1");
+        click(cx, "collaboration-effort-executor");
+        click(cx, "collaboration-effort-row-1");
+        click(cx, "collaboration-effort-executor");
+        click(cx, "collaboration-effort-row-2");
+        click(cx, "collaboration-kind-team");
+        assert!(cx.debug_bounds("collaboration-member-0").is_some());
+        click(cx, "collaboration-kind-dual");
+        click(cx, "collaboration-save");
+
+        let saved: Vec<Collaboration> = host
+            .commands()
+            .into_iter()
+            .filter_map(|(_, command)| match command {
+                Command::PatchSettings {
+                    patch: SettingsPatch::SaveCollaboration(saved),
+                } => Some(saved),
+                _ => None,
+            })
+            .collect();
+        let executor = saved[0].members[0].id.clone();
+        assert_eq!(
+            saved,
+            [scheme(serde_json::json!({
+                "id": "scheme", "name": "Scheme", "kind": "dual",
+                "lead": {"provider": "claude_code", "model": "strong"},
+                "members": [{
+                    "id": executor,
+                    "provider": "claude_code", "model": "fast", "efforts": ["high"],
+                }],
+            }))]
+        );
     }
 }

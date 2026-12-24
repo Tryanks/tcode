@@ -60,14 +60,18 @@ pub fn existing_external_ids(metas: &[SessionMeta]) -> HashSet<String> {
         if let Some(id) = &meta.imported_from {
             ids.insert(id.clone());
         }
-        let Some(cursor) = &meta.resume_cursor else {
-            continue;
-        };
-        if let Some(id) = cursor.0.get("session_id").and_then(|value| value.as_str()) {
-            ids.insert(format!("claude:{id}"));
-        }
-        if let Some(id) = cursor.0.get("thread_id").and_then(|value| value.as_str()) {
-            ids.insert(format!("codex:{id}"));
+        let waiting = meta.dual.as_ref().map(|dual| &dual.other.resume_cursor);
+        for cursor in [Some(&meta.resume_cursor), waiting]
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Some(id) = cursor.0.get("session_id").and_then(|value| value.as_str()) {
+                ids.insert(format!("claude:{id}"));
+            }
+            if let Some(id) = cursor.0.get("thread_id").and_then(|value| value.as_str()) {
+                ids.insert(format!("codex:{id}"));
+            }
         }
     }
     ids

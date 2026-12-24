@@ -370,8 +370,19 @@ struct SnapshotWindow {
 
 const KEPT_THREADS: usize = 4;
 
+pub(crate) fn dual_seat(
+    dual: &tcode_protocol::DualStatus,
+    role: agent::DualRole,
+) -> &tcode_protocol::DualSeat {
+    match role {
+        agent::DualRole::Lead => &dual.lead,
+        agent::DualRole::Executor => &dual.executor,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RewindTarget {
+    pub undoes_hand_over: bool,
     pub checkpoint_id: String,
     pub modes: Vec<agent::RewindMode>,
     pub rewind: tcode_protocol::RewindStatus,
@@ -1495,11 +1506,16 @@ impl WorkspaceStore {
 
     pub(crate) fn thread_model_name(&self, session_id: &str, model: &str) -> Option<String> {
         let meta = self.thread_meta(session_id)?;
-        let profile_id = meta
-            .profile_id
-            .as_deref()
-            .unwrap_or(Settings::builtin_profile_id(meta.provider));
-        self.profile_catalog(profile_id)
+        self.profile_model_name(meta.provider, meta.profile_id.as_deref(), model)
+    }
+
+    pub(crate) fn profile_model_name(
+        &self,
+        provider: agent::ProviderKind,
+        profile_id: Option<&str>,
+        model: &str,
+    ) -> Option<String> {
+        self.profile_catalog(profile_id.unwrap_or(Settings::builtin_profile_id(provider)))
             .into_iter()
             .find(|spec| spec.id == model)
             .map(|spec| spec.display_name)

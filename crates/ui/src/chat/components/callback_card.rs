@@ -272,6 +272,56 @@ fn body_element(body: Body, clamp: Option<Overflow>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+fn body_frame(key: &str, shown: AnyElement, expanded: bool) -> AnyElement {
+    if expanded {
+        div()
+            .id(ss!("callback-body-{key}"))
+            .w_full()
+            .max_h(px(BODY_MAX_HEIGHT))
+            .overflow_y_scroll_area()
+            .dbg(format!("callback-card-body-{key}"))
+            .child(shown)
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .dbg(format!("callback-card-body-{key}"))
+            .child(shown)
+            .into_any_element()
+    }
+}
+
+pub(crate) struct Brief {
+    pub(crate) key: String,
+    pub(crate) body: Body,
+    pub(crate) expanded: bool,
+    pub(crate) on_expand: event_card::Toggle,
+    pub(crate) overflow: Overflow,
+}
+
+pub(super) fn brief_card(brief: Brief, cx: &App) -> AnyElement {
+    let Brief {
+        key,
+        body,
+        expanded,
+        on_expand,
+        overflow,
+    } = brief;
+    let long = overflow.known;
+    let shown = body_element(body, (!expanded).then_some(overflow), cx);
+    kids!(
+        event_card::comment_card(cx).gap(event_card::Beat::Meta.space()),
+        body_frame(&key, shown, expanded),
+        ..long.then(|| {
+            h_flex()
+                .text_xs_tok(cx)
+                .text_color(cx.theme().muted_foreground)
+                .child(expand_link(&key, expanded, on_expand, cx))
+        })
+    )
+    .into_any_element()
+}
+
 fn expand_link(
     key: &str,
     expanded: bool,
@@ -330,23 +380,8 @@ pub(crate) fn message_card(card: MessageCard) -> AnyElement {
             } else {
                 body_element(body, (!expanded).then_some(overflow), cx)
             };
-            let frame = if expanded {
-                div()
-                    .id(ss!("callback-body-{key}"))
-                    .w_full()
-                    .max_h(px(BODY_MAX_HEIGHT))
-                    .overflow_y_scroll_area()
-                    .dbg(format!("callback-card-body-{key}"))
-                    .child(shown)
-                    .into_any_element()
-            } else {
-                div()
-                    .w_full()
-                    .dbg(format!("callback-card-body-{key}"))
-                    .child(shown)
-                    .into_any_element()
-            };
-            event_card::under_header(event_card::Beat::Body).child(frame)
+            event_card::under_header(event_card::Beat::Body)
+                .child(body_frame(&key, shown, expanded))
         });
         let attachments = attachments
             .map(|attachments| event_card::under_header(event_card::Beat::Body).child(attachments));

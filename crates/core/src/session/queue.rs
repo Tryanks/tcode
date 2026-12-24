@@ -26,6 +26,13 @@ crate::serde_types! {
         User,
         OrchestrateCallback,
         Continuation,
+        HandOver { to: agent::DualRole },
         PullRequestWake { key: PullRequestKey, id: String },
+    }
+}
+
+impl QueuedMessageKind {
+    pub fn hands_over(&self) -> bool {
+        matches!(self, Self::HandOver { .. })
     }
 }

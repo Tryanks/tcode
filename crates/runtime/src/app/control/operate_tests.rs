@@ -1239,6 +1239,8 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
             id: "delivery".into(),
             name: "Delivery".into(),
             lead: model(ProviderKind::ClaudeCode, "decider"),
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m".into(),
@@ -1384,6 +1386,8 @@ fn starting_a_collaboration_leads_it_with_the_preset_lead_and_nothing_the_caller
             id: "delivery".into(),
             name: "Delivery".into(),
             lead: model(ProviderKind::ClaudeCode, "decider"),
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m".into(),
