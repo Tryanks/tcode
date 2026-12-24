@@ -3145,6 +3145,7 @@ agents:
   state_working: "作業中"
   state_waiting: "待機中"
   state_background: "バックグラウンドで実行中"
+  state_queued: "順番待ち"
   state_finished: "終了"
   state_failed: "失敗"
   state_cancelled: "キャンセル済み"
@@ -3182,6 +3183,12 @@ agents:
   activity_tool: "%{tool} を呼び出し中"
   activity_tool_target: "%{tool} を呼び出し中 · %{target}"
   activity_subagent: "サブエージェント：%{description}"
+workflow:
+  not_started: "未開始"
+  failed: "%{count} 件失敗"
+  reused: "以前の結果を再利用"
+  show_launch: "スクリプトと起動時の出力を表示"
+  hide_launch: "スクリプトと起動時の出力を非表示"
 tabs:
   with_count: "%{label}（%{count}）"
 choice:

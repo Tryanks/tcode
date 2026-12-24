@@ -332,6 +332,7 @@ fn tool_kinds_image_reads_and_locations_map() {
         status: ItemStatus::Completed,
         image_reads: Vec::new(),
         family: None,
+        workflow: None,
     };
     for (kind, expected) in [
         ("read", card.clone()),

@@ -424,6 +424,7 @@ pub(super) struct RailView {
     layout: RailLayout,
     below_card: Rc<Cell<Pixels>>,
     expanded: HashSet<String>,
+    run_folds: crate::agents_panel::RunFolds,
     screen: screen::Screenshots,
     commands: commands::Commands,
     background_highlight: Option<String>,
@@ -459,6 +460,7 @@ impl RailView {
             layout: RailLayout::default(),
             below_card,
             expanded: HashSet::new(),
+            run_folds: Default::default(),
             screen: Default::default(),
             commands: Default::default(),
             background_highlight: None,
@@ -468,6 +470,7 @@ impl RailView {
     pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         self.session_id = session_id;
         self.expanded.clear();
+        self.run_folds.clear();
         changes::forget(self);
         cx.notify();
     }
@@ -515,15 +518,20 @@ impl RailView {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
         let store = self.workspace_store.read(cx);
-        let tasks = store
+        let (tasks, runs) = store
             .session_status_for(self.session_id.as_deref(), cx)
-            .map(|status| status.background_tasks.as_slice())
+            .map(|status| {
+                (
+                    status.background_tasks.as_slice(),
+                    status.workflow_runs.as_slice(),
+                )
+            })
             .unwrap_or_default();
         let listed = store.with_entries_for(
             self.session_id.as_deref(),
             |timeline| {
                 screen.sync(&timeline.entries);
-                commands.sync(timeline, tasks);
+                commands.sync(timeline, tasks, runs);
             },
             cx,
         );

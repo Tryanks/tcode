@@ -7,6 +7,7 @@ use std::sync::Arc;
 use agent::{AgentEvent, FileChangeKind, ItemContent, ItemStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
 use tcode_core::control::action::is_receipt;
+use tcode_core::relay::{run_phase_lines, status_label, workflow_title};
 use tcode_core::session::{EntryContent, Timeline, TimelineEntry};
 
 use crate::store::EventLog;
@@ -1010,7 +1011,7 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
             ));
             break;
         }
-        let (kind, text) = entry_text(&entry.content);
+        let (kind, text) = entry_text(entry);
         let (text, redacted) = redact(&text);
         result.redacted += redacted;
         let (shown, truncated) = view(&text, *offset, remaining.max(MIN_ENTRY_BYTES), *position);
@@ -1110,7 +1111,7 @@ fn cut_after(text: &str, limit: usize) -> usize {
     }
 }
 
-pub fn entry_text(content: &EntryContent) -> (&'static str, String) {
+pub fn entry_text(entry: &TimelineEntry) -> (&'static str, String) {
     fn with_attachments(text: &str, attachments: &[String]) -> String {
         if attachments.is_empty() {
             text.to_owned()
@@ -1118,7 +1119,7 @@ pub fn entry_text(content: &EntryContent) -> (&'static str, String) {
             format!("{text}\n[attachments: {}]", attachments.join(", "))
         }
     }
-    match content {
+    match &entry.content {
         EntryContent::Item(item) => match item {
             ItemContent::UserMessage { text, attachments } => {
                 ("user_message", with_attachments(text, attachments))
@@ -1174,6 +1175,22 @@ pub fn entry_text(content: &EntryContent) -> (&'static str, String) {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            ItemContent::ToolCall {
+                name,
+                status,
+                workflow: Some(workflow),
+                ..
+            } => {
+                let run = format!(
+                    "{name} {} [{}]",
+                    workflow_title(workflow),
+                    status_label(*status)
+                );
+                let lines = std::iter::once(run)
+                    .chain(workflow.summary.clone())
+                    .chain(run_phase_lines(entry));
+                ("tool_call", lines.collect::<Vec<_>>().join("\n"))
+            }
             ItemContent::ToolCall {
                 name,
                 input,

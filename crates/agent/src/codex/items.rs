@@ -16,6 +16,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             output: None,
             status: ItemStatus::Completed,
             family: question_family(ASYNC_QUESTION_TOOL, item, None).map(Box::new),
+            workflow: None,
         },
         "plan" | "proposed_plan" => ItemContent::plan(string_field(item, "text")),
         "agentMessage" => ItemContent::assistant(string_field(item, "text")),
@@ -64,6 +65,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                     .or(result.map(|_| text)),
                 status: map_status(item.str_at("status")),
                 family: None,
+                workflow: None,
             }
         }
         "collabAgentToolCall" => ItemContent::tool_call(
@@ -99,6 +101,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                     .map(Value::to_string),
                 status: ItemStatus::InProgress,
                 family: Some(Box::new(ToolFamily::WebSearch { query, links: None })),
+                workflow: None,
             }
         }
         "sleep" => ItemContent::ToolCall {
@@ -110,6 +113,7 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             family: item
                 .u64_at("durationMs")
                 .map(|duration_ms| Box::new(ToolFamily::Wait { duration_ms })),
+            workflow: None,
         },
         "imageGeneration" => image_generation(item),
         _ => ItemContent::Other {
@@ -166,6 +170,7 @@ pub fn image_generation(item: &Value) -> ItemContent {
         family: Some(Box::new(ToolFamily::ImageGeneration {
             prompt: item.non_empty_owned("revisedPrompt"),
         })),
+        workflow: None,
     }
 }
 

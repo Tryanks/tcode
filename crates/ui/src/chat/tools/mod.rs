@@ -18,6 +18,7 @@ pub(in crate::chat) mod threads;
 pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
+pub(in crate::chat) mod workflow;
 
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
@@ -50,6 +51,7 @@ impl<'a> Call<'a> {
             output,
             status,
             family,
+            ..
         }) = &entry.content
         else {
             return None;

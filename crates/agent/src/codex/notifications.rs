@@ -243,6 +243,7 @@ impl Actor {
                             summary,
                             model: subagent.model.clone(),
                             effort: subagent.effort.clone(),
+                            in_run: None,
                         };
                     }
                     self.items.insert(item.id.clone(), item.clone());

@@ -423,6 +423,9 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             model: Some("claude-sonnet".into()),
             effort: None,
             started_at: Some(1_000),
+            ended_at: None,
+            run: None,
+            place: None,
         },
         NativeSubagentStatus {
             item_id: "spawn_recent".into(),
@@ -434,6 +437,9 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             model: None,
             effort: None,
             started_at: Some(2_000),
+            ended_at: None,
+            run: None,
+            place: None,
         },
     ];
     let mut recent_spawn = item::subagent(
@@ -533,4 +539,100 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     });
     assert_consistent(cx);
     host.link.close();
+}
+
+#[gpui::test]
+fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppContext) {
+    use super::{Listed, RunFolds};
+    use agent::{ItemStatus, RunPlace};
+
+    let in_phase = |phase| RunPlace {
+        phase: Some(phase),
+        ..Default::default()
+    };
+    let events = vec![
+        ev::turn_started("t1"),
+        ev::started(item::workflow_run("done", &["Dust"], ItemStatus::Completed)),
+        ev::completed(item::run_agent(
+            "done",
+            1,
+            "attic",
+            ItemStatus::Completed,
+            in_phase(1),
+        )),
+        ev::started(item::subagent(
+            "plain",
+            None,
+            "Explore",
+            "find the broom",
+            ItemStatus::InProgress,
+        )),
+        ev::started(item::workflow_run(
+            "live",
+            &["Dust", "Polish"],
+            ItemStatus::InProgress,
+        )),
+    ];
+    let dusted = (1..=8).map(|index| {
+        ev::completed(item::run_agent(
+            "live",
+            index,
+            &format!("shelf {index}"),
+            ItemStatus::Completed,
+            in_phase(1),
+        ))
+    });
+    let polishing = ev::started(item::run_agent(
+        "live",
+        9,
+        "shelf 9",
+        ItemStatus::InProgress,
+        in_phase(2),
+    ));
+    let events = events
+        .into_iter()
+        .chain(dusted)
+        .chain([polishing])
+        .collect();
+    let agents = |store: &WorkspaceStore, cx: &gpui::App| {
+        Agents::of(store, &store.sole_thread().expect("the lead is shown"), cx)
+    };
+    let thread =
+        crate::chat::tests::running_thread(cx, events, |store, cx| agents(store, cx).count() == 11);
+
+    thread.store.read_with(cx, |store, cx| {
+        let agents = agents(store, cx);
+        let listed = |folds: &RunFolds| -> Vec<String> {
+            agents
+                .grouped(folds)
+                .into_iter()
+                .map(|line| match line {
+                    Listed::Agent(agent) => agent.key,
+                    Listed::Run(run, _) => run.key,
+                    Listed::Phase(phase, _) => phase.key,
+                })
+                .collect()
+        };
+        let mut folds = RunFolds::default();
+        assert_eq!(
+            listed(&folds),
+            ["live", "live/1", "live/2", "live:9", "plain", "done"],
+            "a large run opens only the phases at work"
+        );
+        folds.set("live/1".into(), true);
+        folds.set("live/2".into(), false);
+        assert_eq!(
+            listed(&folds),
+            [
+                "live", "live/1", "live:1", "live:2", "live:3", "live:4", "live:5", "live:6",
+                "live:7", "live:8", "live/2", "plain", "done"
+            ]
+        );
+        folds.set("live".into(), false);
+        folds.set("done".into(), true);
+        assert_eq!(
+            listed(&folds),
+            ["live", "plain", "done", "done/1", "done:1"]
+        );
+    });
 }

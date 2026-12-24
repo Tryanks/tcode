@@ -45,6 +45,7 @@ pub(crate) enum Segment<'a> {
     Visualize(&'a TimelineEntry),
     PullRequest(&'a TimelineEntry),
     ThreadCard(&'a TimelineEntry),
+    WorkflowRun(&'a TimelineEntry),
     Outbound(Vec<&'a TimelineEntry>),
     Error(&'a TimelineEntry),
     RequestRetry(&'a TimelineEntry),
@@ -177,6 +178,11 @@ pub(crate) fn segment_entries<'a>(
             ranges.push(index..index + 1);
         };
         match &entry.content {
+            EntryContent::Item(ItemContent::ToolCall {
+                workflow: Some(_), ..
+            }) => {
+                single(&mut segments, &mut ranges, Segment::WorkflowRun(entry));
+            }
             EntryContent::Item(ItemContent::ToolCall { .. })
                 if super::tools::visualize::card(entry).is_some() =>
             {
@@ -1140,6 +1146,7 @@ pub(in crate::chat) mod tests {
             finished_ts: None,
             background: false,
             turn: 0,
+            agents: Vec::new(),
         })
     }
 
@@ -1210,6 +1217,7 @@ pub(in crate::chat) mod tests {
                 status,
                 image_reads,
                 family: None,
+                workflow: None,
             }),
         )
     }
@@ -1291,6 +1299,7 @@ pub(in crate::chat) mod tests {
                     summary: None,
                     model: None,
                     effort: None,
+                    in_run: None,
                 }),
             ),
             start(

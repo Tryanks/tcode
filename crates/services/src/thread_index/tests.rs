@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use agent::test_support::ev;
+use agent::test_support::{ev, item};
 use agent::{AgentEvent, FileChange, ProviderKind, ThreadItem};
 use serde_json::json;
 use tcode_core::project::SessionMeta;
@@ -77,6 +77,7 @@ fn tool(output: Option<&str>) -> ItemContent {
             first_line: None,
             note: None,
         })),
+        workflow: None,
     }
 }
 
@@ -173,7 +174,7 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     let (_, full) = log
         .entries()
         .find(|(at, _)| *at == pos)
-        .map(|(_, e)| entry_text(&e.content))
+        .map(|(_, e)| entry_text(e))
         .unwrap();
     assert!(full.ends_with(&output));
 
@@ -231,6 +232,38 @@ fn search_in_item_ignores_case_and_stops_at_the_limit() {
     assert_eq!(hits, [2, 4]);
     assert_eq!(search_in_item(output, "error", 0, 1).len(), 1);
     assert!(search_in_item(output, "   ", 1, 10).is_empty());
+}
+
+#[test]
+fn a_workflow_run_reads_as_its_phases_and_agents_not_its_script() {
+    let mut thread = Thread::new();
+    thread.record(ev::user("u1", "Sweep"));
+    let run = thread.record(ev::started(item::workflow_run(
+        "run",
+        &["Dust", "Wax"],
+        ItemStatus::InProgress,
+    )));
+    let place = agent::RunPlace {
+        phase: Some(1),
+        ..Default::default()
+    };
+    thread.record(ev::completed(item::run_agent(
+        "run",
+        1,
+        "top",
+        ItemStatus::Failed,
+        place,
+    )));
+    let (_, text) = thread
+        .index()
+        .entries()
+        .find(|(at, _)| *at == run)
+        .map(|(_, entry)| entry_text(entry))
+        .unwrap();
+    assert_eq!(
+        text,
+        "Workflow sweep: Sweep the shelves [in progress]\nDust: top (failed)\nWax: not started"
+    );
 }
 
 #[test]

@@ -328,6 +328,7 @@ fn tool_results_keep_exit_code_patch_and_images() {
                 output: Some("Read image file [image/png]".into()),
                 status: ItemStatus::Completed,
                 family: Some(Box::new(ToolFamily::Read { path: "blue.png".into(), first_line: None, note: None })),
+                workflow: None,
             },
         ]
     );

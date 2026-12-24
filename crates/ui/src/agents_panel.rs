@@ -16,6 +16,7 @@ use crate::overlay::ConfirmSpec;
 use crate::store::{Attention, SubThreadState, WorkspaceStore};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
+use crate::workflow_run::{Mirrors, PhaseHead, Run, RunAgent};
 use gpui_base::PopoverState;
 use gpui_base::StyledExt as _;
 
@@ -86,9 +87,31 @@ struct AgentRow {
     elsewhere: Option<(String, String)>,
     closed: Option<SharedString>,
     remote: Option<RemoteAgent>,
+    reused: bool,
 }
 
 impl AgentRow {
+    fn line(&self) -> AgentLine {
+        let running = self.execution.is_some_and(AgentExecution::running);
+        AgentLine {
+            key: self.key.clone(),
+            title: self.title.clone(),
+            state: self.state,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            branch: self.branch.clone(),
+            activity: self.activity.clone(),
+            preview: self.result(),
+            running_since: self
+                .started_at
+                .filter(|started| running && !self.ended_at.is_some_and(|ended| ended >= *started)),
+            elapsed: self.elapsed(),
+            open: self.open.clone(),
+            elsewhere: self.elsewhere.clone(),
+            settle: self.settle(),
+        }
+    }
+
     fn detail(&self) -> String {
         [
             self.machine.as_deref(),
@@ -143,13 +166,64 @@ impl AgentRow {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct RunHead {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) state: SubThreadState,
+    pub(crate) done: usize,
+    pub(crate) total: usize,
+    pub(crate) since: Option<u64>,
+    pub(crate) ran: Option<u64>,
+    live: bool,
+    stop_task: Option<String>,
+}
+
+struct RunGroup {
+    head: RunHead,
+    phases: Vec<(Option<PhaseHead>, Vec<AgentRow>)>,
+}
+
+impl RunGroup {
+    fn rows(&self) -> impl Iterator<Item = &AgentRow> {
+        self.phases.iter().flat_map(|(_, rows)| rows)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RunFolds(std::collections::HashMap<String, bool>);
+
+impl RunFolds {
+    fn chosen(&self, key: &str) -> Option<bool> {
+        self.0.get(key).copied()
+    }
+
+    fn open(&self, run: &RunHead) -> bool {
+        self.chosen(&run.key).unwrap_or(run.live)
+    }
+
+    fn phase_open(&self, phase: &PhaseHead) -> bool {
+        phase.started() && self.chosen(&phase.key).unwrap_or(phase.opens)
+    }
+
+    pub(crate) fn set(&mut self, key: String, open: bool) {
+        self.0.insert(key, open);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Agents {
     needs_settle: Vec<AgentRow>,
     running: Vec<AgentRow>,
+    runs: Vec<RunGroup>,
     native: Vec<AgentRow>,
     done: Vec<AgentRow>,
     settled: Vec<AgentRow>,
+    harness: Option<&'static str>,
 }
 
 impl Agents {
@@ -204,7 +278,9 @@ impl Agents {
             model: Option<&'a str>,
             effort: Option<&'a str>,
             started_at: Option<u64>,
+            ended_at: Option<u64>,
         }
+        let mirrors = Mirrors::of(store, parent_id);
         let mut native = Vec::new();
         let mut settled_native = Vec::new();
         let mut seen_native = std::collections::HashSet::new();
@@ -214,10 +290,7 @@ impl Agents {
             if !seen_native.insert(sub.item_id.to_owned()) {
                 return;
             }
-            let mirror = live.iter().find(|meta| {
-                meta.parent_session_id.as_deref() == Some(parent_id)
-                    && meta.native_subagent.as_deref() == Some(sub.item_id)
-            });
+            let mirror = mirrors.thread(sub.item_id);
             let execution = match sub.status {
                 ItemStatus::InProgress if sub.background => AgentExecution::Background,
                 ItemStatus::InProgress => AgentExecution::Working,
@@ -230,7 +303,9 @@ impl Agents {
             } else {
                 &mut native
             };
-            let asking = attention(mirror.map(|meta| meta.id.as_str()));
+            let asking = mirrors
+                .attention(sub.item_id)
+                .or_else(|| attention(mirror.map(|meta| meta.id.as_str())));
             group.push(AgentRow {
                 key: sub.item_id.to_owned(),
                 title: Some(compact(sub.description))
@@ -254,17 +329,22 @@ impl Agents {
                     .flatten(),
                 managed_by: provider.map(|provider| provider.display_name()),
                 agent_type: Some(sub.agent_type.to_owned()),
-                started_at: sub.started_at.filter(|_| execution.running()),
-                ended_at: None,
+                started_at: sub.started_at,
+                ended_at: sub.ended_at.filter(|_| !execution.running()),
                 machine: None,
                 note: None,
                 elsewhere: None,
                 closed: None,
                 remote: None,
+                reused: false,
             });
         };
         if let Some(status) = status {
-            for sub in &status.native_subagents {
+            for sub in status
+                .native_subagents
+                .iter()
+                .filter(|sub| sub.run.is_none())
+            {
                 push_native(NativeRowInput {
                     item_id: &sub.item_id,
                     agent_type: &sub.agent_type,
@@ -275,6 +355,7 @@ impl Agents {
                     model: sub.model.as_deref(),
                     effort: sub.effort.as_deref(),
                     started_at: sub.started_at,
+                    ended_at: sub.ended_at,
                 });
             }
         }
@@ -289,6 +370,7 @@ impl Agents {
                         summary,
                         model,
                         effort,
+                        ..
                     }) = &entry.content
                     else {
                         continue;
@@ -303,6 +385,7 @@ impl Agents {
                         model: model.as_deref(),
                         effort: effort.as_deref(),
                         started_at: entry.ts,
+                        ended_at: entry.finished_ts,
                     });
                 }
             },
@@ -311,6 +394,22 @@ impl Agents {
         native.reverse();
         native.sort_by_key(|row| !row.execution.is_some_and(AgentExecution::running));
         settled_native.reverse();
+        let runs = status
+            .into_iter()
+            .flat_map(|status| {
+                store
+                    .with_entries_for(
+                        Some(parent_id),
+                        |timeline| Run::listed(status, Some(timeline), &mirrors),
+                        cx,
+                    )
+                    .unwrap_or_else(|| Run::listed(status, None, &mirrors))
+            })
+            .map(|run| {
+                let stop_task = run.live.then(|| stop_task(&run.key)).flatten();
+                run_group(run, stop_task, provider, profile_id.as_deref())
+            })
+            .collect();
 
         let mut dispatched: Vec<_> = live
             .iter()
@@ -321,7 +420,9 @@ impl Agents {
             .collect();
         dispatched.sort_by_key(|meta| std::cmp::Reverse(meta.created_at));
         let mut agents = Self {
+            runs,
             native,
+            harness: provider.map(|provider| provider.display_name()),
             ..Self::default()
         };
         for meta in dispatched {
@@ -364,6 +465,7 @@ impl Agents {
                 elsewhere: None,
                 closed: None,
                 remote: None,
+                reused: false,
             };
             agents.push(delivery, row);
         }
@@ -446,7 +548,7 @@ impl Agents {
         self
     }
 
-    fn listed(&self) -> impl Iterator<Item = &AgentRow> {
+    fn threads(&self) -> impl Iterator<Item = &AgentRow> {
         self.needs_settle
             .iter()
             .chain(&self.running)
@@ -454,20 +556,33 @@ impl Agents {
             .chain(&self.native)
     }
 
+    fn listed(&self) -> impl Iterator<Item = &AgentRow> {
+        self.needs_settle
+            .iter()
+            .chain(&self.running)
+            .chain(&self.done)
+            .chain(self.runs.iter().flat_map(RunGroup::rows))
+            .chain(&self.native)
+    }
+
     fn any_running(&self) -> bool {
-        self.listed().any(|row| row.state.running())
+        self.runs.iter().any(|run| run.head.live) || self.listed().any(|row| row.state.running())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.count() == 0 && self.settled.is_empty()
+        !self.any_listed() && self.settled.is_empty()
+    }
+
+    pub(crate) fn any_listed(&self) -> bool {
+        !self.runs.is_empty() || self.count() > 0
     }
 
     pub(crate) fn count(&self) -> usize {
-        self.needs_settle.len() + self.running.len() + self.native.len() + self.done.len()
+        self.listed().count()
     }
 
     pub(crate) fn native_only(&self) -> bool {
-        !self.native.is_empty()
+        !(self.native.is_empty() && self.runs.is_empty())
             && self.needs_settle.is_empty()
             && self.running.is_empty()
             && self.done.is_empty()
@@ -486,7 +601,13 @@ impl Agents {
         if self.any_running() {
             return Some(StatusTone::Info.mark(cx));
         }
-        let tones: Vec<StatusTone> = self.listed().filter_map(|row| row.state.tone()).collect();
+        let tones: Vec<StatusTone> = self
+            .runs
+            .iter()
+            .map(|run| run.head.state)
+            .chain(self.threads().map(|row| row.state))
+            .filter_map(SubThreadState::tone)
+            .collect();
         [StatusTone::Danger, StatusTone::Warning]
             .into_iter()
             .find(|tone| tones.contains(tone))
@@ -494,32 +615,56 @@ impl Agents {
     }
 
     pub(crate) fn lines(&self) -> Vec<AgentLine> {
-        self.listed()
-            .map(|row| {
-                let running = row.execution.is_some_and(AgentExecution::running);
-                AgentLine {
-                    key: row.key.clone(),
-                    title: row.title.clone(),
-                    state: row.state,
-                    model: row.model.clone(),
-                    effort: row.effort.clone(),
-                    branch: row.branch.clone(),
-                    activity: row.activity.clone(),
-                    preview: row.result(),
-                    running_since: row.started_at.filter(|started| {
-                        running && !row.ended_at.is_some_and(|ended| ended >= *started)
-                    }),
-                    elapsed: row.elapsed(),
-                    open: row.open.clone(),
-                    elsewhere: row.elsewhere.clone(),
-                    settle: row.settle(),
+        self.threads().map(AgentRow::line).collect()
+    }
+
+    pub(crate) fn grouped(&self, folds: &RunFolds) -> Vec<Listed<AgentLine>> {
+        let line = |row: &AgentRow| Listed::Agent(row.line());
+        let mut lines: Vec<_> = self
+            .needs_settle
+            .iter()
+            .chain(&self.running)
+            .chain(&self.done)
+            .map(line)
+            .collect();
+        self.list_native(folds, &mut lines, line);
+        lines
+    }
+
+    fn list_native<T>(
+        &self,
+        folds: &RunFolds,
+        into: &mut Vec<Listed<T>>,
+        row: impl Fn(&AgentRow) -> Listed<T>,
+    ) {
+        for live in [true, false] {
+            for run in self.runs.iter().filter(|run| run.head.live == live) {
+                let open = folds.open(&run.head);
+                into.push(Listed::Run(run.head.clone(), open));
+                for (phase, rows) in run.phases.iter().filter(|_| open) {
+                    let open = phase.as_ref().is_none_or(|phase| folds.phase_open(phase));
+                    into.extend(phase.clone().map(|phase| Listed::Phase(phase, open)));
+                    into.extend(rows.iter().filter(|_| open).map(&row));
                 }
-            })
-            .collect()
+            }
+            into.extend(
+                self.native
+                    .iter()
+                    .filter(|row| row.execution.is_some_and(AgentExecution::running) == live)
+                    .map(&row),
+            );
+        }
+    }
+
+    pub(crate) fn running_runs(&self) -> impl Iterator<Item = String> {
+        self.runs
+            .iter()
+            .filter(|run| run.head.live)
+            .map(|run| run.head.title.clone())
     }
 
     pub(crate) fn summary(&self) -> Option<String> {
-        let parts: Vec<String> = SubThreadState::SUMMARY_ORDER
+        let counts = SubThreadState::SUMMARY_ORDER
             .into_iter()
             .filter_map(|state| {
                 let count = self.listed().filter(|row| row.state == state).count();
@@ -530,8 +675,8 @@ impl Agents {
                         state = state.label().as_ref()
                     )
                 })
-            })
-            .collect();
+            });
+        let parts: Vec<String> = self.running_runs().chain(counts).collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
@@ -546,7 +691,7 @@ impl Agents {
     pub(crate) fn heading(&self, open: &str) -> Option<AgentHeading> {
         self.listed()
             .chain(&self.settled)
-            .find(|row| row.open.as_deref() == Some(open))
+            .find(|row| !row.reused && row.open.as_deref() == Some(open))
             .map(|row| AgentHeading {
                 key: row.key.clone(),
                 title: row.title.clone(),
@@ -632,8 +777,84 @@ fn remote_row(
             pending: child.pending,
             state: child.state,
         }),
+        reused: false,
     };
     (delivery, row)
+}
+
+fn run_group(
+    run: Run,
+    stop_task: Option<String>,
+    provider: Option<ProviderKind>,
+    profile_id: Option<&str>,
+) -> RunGroup {
+    let opens_whole = run.opens_whole();
+    let head = RunHead {
+        done: run.agents().filter(|agent| agent.ended()).count(),
+        total: run.agents().count(),
+        since: run.since(),
+        ran: run.ran(),
+        state: run.state,
+        live: run.live,
+        title: run.title,
+        key: run.key,
+        stop_task,
+    };
+    let phases = run
+        .phases
+        .into_iter()
+        .map(|phase| {
+            let caption = phase.head(&head.key, opens_whole);
+            let rows = phase
+                .agents
+                .into_iter()
+                .map(|agent| run_row(agent, provider, profile_id))
+                .collect();
+            (caption, rows)
+        })
+        .collect();
+    RunGroup { head, phases }
+}
+
+fn run_row(agent: RunAgent, provider: Option<ProviderKind>, profile_id: Option<&str>) -> AgentRow {
+    let execution = match agent.state {
+        SubThreadState::Queued => None,
+        state if state.running() => Some(AgentExecution::Working),
+        SubThreadState::Completed => Some(AgentExecution::Finished),
+        SubThreadState::Interrupted => Some(AgentExecution::Interrupted),
+        _ => Some(AgentExecution::Failed),
+    };
+    AgentRow {
+        key: agent.key,
+        title: agent.label,
+        provider,
+        profile_id: profile_id.map(str::to_owned),
+        model: agent.model,
+        effort: agent.effort,
+        execution,
+        state: agent.state,
+        branch: None,
+        archived: false,
+        activity: agent.activity,
+        preview: if agent.reused {
+            Some(tr_s!("workflow.reused"))
+        } else {
+            agent.said
+        },
+        open: agent.open,
+        agent: None,
+        stop_task: None,
+        managed_by: provider.map(|provider| provider.display_name()),
+        agent_type: Some(agent.agent_type),
+        started_at: agent.started_at,
+        ended_at: agent.ended_at,
+        machine: None,
+        note: None,
+        elsewhere: None,
+        closed: None,
+        remote: None,
+        reused: agent.reused,
+    }
 }
 
 pub(crate) struct AgentHeading {
@@ -732,6 +953,57 @@ pub(crate) struct AgentLine {
     pub(crate) settle: Option<Settle>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum Listed<T> {
+    Agent(T),
+    Run(RunHead, bool),
+    Phase(PhaseHead, bool),
+}
+
+pub(crate) fn phase_line(
+    surface: &str,
+    line: gpui::Div,
+    phase: &PhaseHead,
+    open: bool,
+    toggle: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let id = ss!("{surface}-phase-{}", phase.key);
+    let radius = material::radius_card(cx);
+    let started = phase.started();
+    let line = kids!(
+        line.relative()
+            .full_min()
+            .gap_1p5()
+            .items_center()
+            .text_caption(cx),
+        if started && !crate::window_seam::is_mobile(cx) => material::row_hover(radius, cx),
+        crate::widgets::Chevron::new(ss!("{id}-chevron"), open)
+            .when(!started, |chevron| chevron.invisible()),
+        div()
+            .grow_min()
+            .overflow_hidden()
+            .child(fade_text(phase.title.clone())),
+        phase.counts(cx)
+    );
+    if !started {
+        return line.into_any_element();
+    }
+    material::accessible_clickable(
+        line,
+        id.clone(),
+        gpui::Role::Button,
+        phase.title.clone(),
+        cx,
+    )
+    .aria_expanded(open)
+    .dbg(id.to_string())
+    .rounded(radius)
+    .cursor_pointer()
+    .on_click(move |_, _, cx| toggle(cx))
+    .into_any_element()
+}
+
 fn panel_origin(id: String) -> SharedString {
     format!("agents-panel-{id}").into()
 }
@@ -799,6 +1071,7 @@ fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) +
 }
 
 pub(crate) fn status_mark(
+    clock: crate::motion::Clock<'_>,
     key: &str,
     state: Option<SubThreadState>,
     window: &mut Window,
@@ -808,17 +1081,19 @@ pub(crate) fn status_mark(
         state,
         Some(SubThreadState::Starting | SubThreadState::Working | SubThreadState::Background)
     );
-    let color = crate::motion::step(
+    let color = clock.transition(
         ss!("agent-status-color-{key}"),
         state
             .filter(|_| !working)
             .map_or(cx.theme().muted_foreground, |state| state.dot(cx)),
+        &crate::motion::Curve::STEP,
         window,
         cx,
     );
-    crate::motion::cross_fade_part(
+    clock.cross_fade_part(
         ss!("agent-status-{key}"),
         working,
+        &crate::motion::Curve::STEP,
         window,
         cx,
         move |working, _, cx| {
@@ -838,6 +1113,7 @@ pub struct AgentsPanel {
     session_id: Option<String>,
     shown: bool,
     settled_expanded: bool,
+    run_folds: RunFolds,
     hover: crate::motion::ListHover,
     sheet: Option<WeakEntity<PopoverState>>,
     left: Rc<RefCell<crate::scroll::LeftRows<Entry>>>,
@@ -863,6 +1139,7 @@ impl AgentsPanel {
             session_id,
             shown: false,
             settled_expanded: false,
+            run_folds: RunFolds::default(),
             hover: crate::motion::ListHover::new(crate::material::HOVER),
             sheet: None,
             left: Rc::new(RefCell::new(crate::scroll::LeftRows::over(STEP))),
@@ -1144,6 +1421,22 @@ impl Entries {
                 .child(summary.clone())
                 .into_any_element(),
             Entry::Row(row) => self.render_row(row, compact, window, cx),
+            Entry::Run(run, open) => self.render_run(run, *open, compact, window, cx),
+            Entry::Phase(phase, open) => {
+                let open = *open;
+                let line = h_flex()
+                    .h(px(material::bar_height(material::Bar::Section, compact)))
+                    .px(inset);
+                let toggle = clone_move!(panel = self.panel, key = phase.key => move |cx: &mut App| {
+                    panel
+                        .update(cx, |this, cx| {
+                            this.run_folds.set(key.clone(), !open);
+                            cx.notify();
+                        })
+                        .ok();
+                });
+                phase_line("agent-run", line, phase, open, toggle, cx)
+            }
             Entry::NativeCaption(provider) => material::list_caption(
                 ts!(
                     "provider_subagents",
@@ -1196,6 +1489,96 @@ impl Entries {
             }
         };
         div().w_full().pb_0p5().child(entry).into_any_element()
+    }
+
+    fn render_run(
+        &self,
+        run: &RunHead,
+        open: bool,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let key = &run.key;
+        let stop = run
+            .stop_task
+            .clone()
+            .filter(|_| !self.store.read(cx).view_only())
+            .map(|task| {
+                let label = tr!("background.stop_task");
+                Button::new_dbg(ss!("agent-run-stop-{key}"))
+                    .ghost_xs()
+                    .touch(compact)
+                    .icon(Icon::new(IconName::Square).muted_fg(cx))
+                    .aria_label(label.clone())
+                    .tooltip(label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        window.dispatch_action(Box::new(AgentStopBackground(task.clone())), cx);
+                    })
+            });
+        let elapsed = crate::workflow_run::elapsed(
+            ss!("agent-run-elapsed-{key}"),
+            run.since,
+            run.ran,
+            &self.store,
+            cx,
+        );
+        let title = kids!(
+            h_flex()
+                .full_min()
+                .gap_1p5()
+                .items_center()
+                .text_body(compact, cx),
+            crate::widgets::Chevron::new(ss!("agent-run-chevron-{key}"), open)
+                .text_color(cx.theme().muted_foreground),
+            div()
+                .grow_min()
+                .overflow_hidden()
+                .fg(cx)
+                .font_medium()
+                .child(fade_text(run.title.clone())),
+            ..elapsed.map(|elapsed| div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_secondary(compact, cx)
+                .child(elapsed)),
+            ..stop
+        );
+        let state = crate::motion::cross_fade_part(
+            ss!("agent-run-state-{key}"),
+            run.state,
+            window,
+            cx,
+            |state, _, cx| div().flex_none().child(state.chip(cx)).into_any_element(),
+        );
+        let progress = kids!(
+            h_flex()
+                .full_min()
+                .gap_1p5()
+                .pt_0p5()
+                .items_center()
+                .text_secondary(compact, cx),
+            state,
+            format!("{} / {}", run.done, run.total)
+        );
+        let label = format!("{}, {}", run.title, run.state.label());
+        kids!(
+            material::panel_row(ss!("agent-run-{key}"), label.into(), compact, cx),
+            kids!(v_flex().grow_min(), title, progress)
+        )
+        .aria_expanded(open)
+        .dbg(format!("agent-run-{key}"))
+        .cursor_pointer()
+        .on_click(clone_move!(panel = self.panel, key => move |_, _, cx| {
+            panel
+                .update(cx, |this, cx| {
+                    this.run_folds.set(key.clone(), !open);
+                    cx.notify();
+                })
+                .ok();
+        }))
+        .into_any_element()
     }
 
     fn render_row(
@@ -1290,7 +1673,13 @@ impl Entries {
         });
         let line_one = kids!(
             h_flex().full_min().items_center().text_body(compact, cx),
-            status_mark(&row.key, Some(row.state), window, cx),
+            status_mark(
+                crate::motion::Clock::Element,
+                &row.key,
+                Some(row.state),
+                window,
+                cx
+            ),
             div()
                 .grow_min()
                 .pl_2()
@@ -1500,6 +1889,8 @@ enum Entry {
     NativeCaption(Option<&'static str>),
     ReadOnly,
     SettledHeader { count: usize, expanded: bool },
+    Run(RunHead, bool),
+    Phase(PhaseHead, bool),
 }
 
 impl AgentsPanel {
@@ -1528,11 +1919,21 @@ impl AgentsPanel {
                 .chain(&agents.done)
                 .map(row),
         );
-        if !agents.native.is_empty() {
-            let provider = agents.native.first().and_then(|row| row.managed_by);
-            entries.push(("native-caption".into(), Entry::NativeCaption(provider)));
-            entries.extend(agents.native.iter().map(row));
-            if provider.is_some() {
+        if !(agents.native.is_empty() && agents.runs.is_empty()) {
+            let harness = agents.harness;
+            entries.push(("native-caption".into(), Entry::NativeCaption(harness)));
+            let mut native = Vec::new();
+            agents.list_native(&self.run_folds, &mut native, |row| {
+                Listed::Agent(row.clone())
+            });
+            entries.extend(native.into_iter().map(|listed| match listed {
+                Listed::Agent(member) => row(&member),
+                Listed::Run(run, open) => (ss!("run-{}", run.key), Entry::Run(run, open)),
+                Listed::Phase(phase, open) => {
+                    (ss!("phase-{}", phase.key), Entry::Phase(phase, open))
+                }
+            }));
+            if harness.is_some() {
                 entries.push(("native-readonly".into(), Entry::ReadOnly));
             }
         }

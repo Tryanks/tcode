@@ -140,6 +140,7 @@ mod tests {
             finished_ts: None,
             background: false,
             turn: 0,
+            agents: Vec::new(),
         })
     }
 
@@ -153,6 +154,7 @@ mod tests {
                 status: ItemStatus::Completed,
                 image_reads: Vec::new(),
                 family: None,
+                workflow: None,
             }),
         )
     }

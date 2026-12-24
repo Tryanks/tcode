@@ -293,6 +293,10 @@ impl WorkspaceStore {
         self.thread(session_id)?.history_error.as_deref()
     }
 
+    pub(crate) fn load_earlier_history(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.load_history_pages(session_id, false, cx);
+    }
+
     pub(super) fn load_pending_chat_history(&mut self, cx: &mut Context<Self>) {
         let Some((session_id, turn)) = self.pending_chat_turn.clone() else {
             return;

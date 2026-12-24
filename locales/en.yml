@@ -3145,6 +3145,7 @@ agents:
   state_working: "Working"
   state_waiting: "Waiting"
   state_background: "In the background"
+  state_queued: "Queued"
   state_finished: "Finished"
   state_failed: "Failed"
   state_cancelled: "Cancelled"
@@ -3182,6 +3183,12 @@ agents:
   activity_tool: "Calling %{tool}"
   activity_tool_target: "Calling %{tool} · %{target}"
   activity_subagent: "Subagent: %{description}"
+workflow:
+  not_started: "Not started"
+  failed: "%{count} failed"
+  reused: "Reuses an earlier result"
+  show_launch: "Show script and launch output"
+  hide_launch: "Hide script and launch output"
 tabs:
   with_count: "%{label} (%{count})"
 choice:

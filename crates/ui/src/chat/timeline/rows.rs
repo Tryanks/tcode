@@ -320,6 +320,7 @@ fn index_rows_from(
                     std::mem::discriminant(&entry.content).hash(&mut content);
                     entry.ts.hash(&mut content);
                     entry.background.hash(&mut content);
+                    hash_run_agents(entry, &mut content);
                     hash_entry_shape(&entry.content, &mut content);
                     for key in disclosure_keys(&entry.content, &entry.id) {
                         expanded.contains(&key).hash(&mut content);
@@ -419,6 +420,32 @@ fn segment_parts(
     parts
 }
 
+fn hash_run_agents(entry: &TimelineEntry, hash: &mut DefaultHasher) {
+    if crate::workflow_run::workflow(entry).is_some() {
+        entry.finished_ts.hash(hash);
+    }
+    for agent in &entry.agents {
+        (&agent.id, agent.ts, agent.finished_ts).hash(hash);
+        let ItemContent::Subagent {
+            agent_type,
+            description,
+            status,
+            summary,
+            in_run,
+            ..
+        } = &agent.content
+        else {
+            continue;
+        };
+        (agent_type, description, summary).hash(hash);
+        std::mem::discriminant(status).hash(hash);
+        in_run
+            .as_ref()
+            .map(|place| (place.phase, place.queued, &place.cached_from))
+            .hash(hash);
+    }
+}
+
 fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
     if let EntryContent::Item(item) = content {
         std::mem::discriminant(item).hash(hash);
@@ -481,8 +508,17 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
             output,
             status,
             image_reads,
+            workflow,
             ..
         }) => {
+            if let Some(workflow) = workflow {
+                workflow.name.hash(hash);
+                workflow.description.hash(hash);
+                workflow.summary.hash(hash);
+                for phase in &workflow.phases {
+                    (phase.index, &phase.title).hash(hash);
+                }
+            }
             image_reads.len().hash(hash);
             name.len().hash(hash);
             input.to_string().len().hash(hash);
@@ -496,6 +532,7 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
             summary,
             model,
             effort,
+            ..
         }) => {
             agent_type.len().hash(hash);
             description.len().hash(hash);

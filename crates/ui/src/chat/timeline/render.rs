@@ -259,6 +259,9 @@ impl TimelineView {
                 Segment::ThreadCard(entry) => {
                     column = column.child(self.compose_thread_card(index, entry, window, cx));
                 }
+                Segment::WorkflowRun(entry) => {
+                    column = column.child(self.compose_workflow_run(entry, cwd, window, cx));
+                }
                 Segment::Outbound(run) => {
                     column = column.child(self.compose_outbound(index, run, window, cx));
                 }
@@ -2542,6 +2545,7 @@ impl TimelineView {
 }
 
 pub(in crate::chat) mod thread_card;
+mod workflow_card;
 
 #[cfg(test)]
 mod tests;

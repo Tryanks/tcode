@@ -1705,6 +1705,7 @@ pub(crate) enum ToolItem {
         summary: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        in_run: Option<crate::RunPlace>,
         parent_item_id: Option<String>,
     },
 }
@@ -1772,6 +1773,7 @@ impl ToolItem {
                     output: None,
                     status: ItemStatus::InProgress,
                     family: family.map(Box::new),
+                    workflow: None,
                 },
             )
         }
@@ -1829,6 +1831,7 @@ impl ToolItem {
                     output,
                     status,
                     family: family.map(Box::new),
+                    workflow: None,
                 }
             }
             ToolItem::Plan { markdown } => ItemContent::Plan { markdown },
@@ -1841,6 +1844,7 @@ impl ToolItem {
                         output: (!text.is_empty()).then_some(text),
                         status,
                         family: None,
+                        workflow: None,
                     }
                 } else {
                     ItemContent::PlanModeEntered { reason: None }
@@ -1852,6 +1856,7 @@ impl ToolItem {
                 summary,
                 model,
                 effort,
+                in_run,
                 ..
             } => ItemContent::Subagent {
                 agent_type,
@@ -1860,6 +1865,7 @@ impl ToolItem {
                 summary,
                 model,
                 effort,
+                in_run,
             },
         }
     }
@@ -1872,6 +1878,7 @@ impl ToolItem {
             summary,
             model,
             effort,
+            in_run,
         } = content
         else {
             return None;
@@ -1883,7 +1890,33 @@ impl ToolItem {
             summary: summary.clone(),
             model: model.clone(),
             effort: effort.clone(),
+            in_run: in_run.clone(),
             parent_item_id,
+        })
+    }
+
+    fn subagent_content(&self) -> Option<ItemContent> {
+        let ToolItem::Subagent {
+            agent_type,
+            description,
+            status,
+            summary,
+            model,
+            effort,
+            in_run,
+            parent_item_id: _,
+        } = self
+        else {
+            return None;
+        };
+        Some(ItemContent::Subagent {
+            agent_type: agent_type.clone(),
+            description: description.clone(),
+            status: *status,
+            summary: summary.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            in_run: in_run.clone(),
         })
     }
 }
@@ -1931,7 +1964,7 @@ struct PendingApproval {
 
 enum ChildItemStage {
     Started,
-    Updated(ItemContent),
+    Updated(Box<ItemContent>),
     Completed,
 }
 
@@ -2065,6 +2098,7 @@ impl Mapper {
         });
         let session_id = self.frame_session_id(&msg);
         if let Some(task_id) = task_id
+            && !self.names_workflow_run(&msg)
             && self.task_tools.get(task_id).is_none_or(|id| {
                 !matches!(self.tool_items.get(id), Some(ToolItem::Subagent { .. }))
             })

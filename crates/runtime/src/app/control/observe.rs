@@ -49,7 +49,7 @@ control_dtos! {
     struct PendingInput @debug { request_id: String, questions: usize }
     struct Lineage @debug {
         parent_session_id: Option<String>, children: Vec<String>, pending_fork: bool,
-        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool,
+        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool, ?workflow_run: String,
         ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
     }
     struct TerminalRow @debug { id: u64, label: String }
@@ -699,6 +699,7 @@ impl AppState {
                     .map(|origin| origin.thread_id.clone()),
                 imported_from: meta.imported_from.clone(),
                 native_subagent: meta.native_subagent.is_some(),
+                workflow_run: meta.workflow_run.clone(),
                 remote_parent: meta.remote_parent.clone(),
                 remote_children: meta.remote_children.clone(),
             },

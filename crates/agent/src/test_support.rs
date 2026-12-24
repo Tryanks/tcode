@@ -75,7 +75,7 @@ impl Drop for TempDir {
 pub mod item {
     use serde_json::Value;
 
-    use crate::{ItemContent, ItemStatus, ThreadItem};
+    use crate::{ItemContent, ItemStatus, RunPlace, ThreadItem, Workflow, WorkflowPhase};
 
     pub fn user(id: &str, text: &str) -> ThreadItem {
         ThreadItem::new(
@@ -143,6 +143,7 @@ pub mod item {
                 output: output.map(str::to_owned),
                 status,
                 family: None,
+                workflow: None,
             },
         )
     }
@@ -164,8 +165,49 @@ pub mod item {
                 summary: None,
                 model: None,
                 effort: None,
+                in_run: None,
             },
         )
+    }
+
+    pub fn workflow_run(id: &str, phases: &[&str], status: ItemStatus) -> ThreadItem {
+        let mut run = tool(
+            id,
+            "Workflow",
+            serde_json::json!({"script": "agent('Dust the top shelf')"}),
+            Some("Workflow launched in background."),
+            status,
+        );
+        if let ItemContent::ToolCall { workflow, .. } = &mut run.content {
+            *workflow = Some(Box::new(Workflow {
+                name: "sweep".into(),
+                description: "Sweep the shelves".into(),
+                phases: (1..)
+                    .zip(phases)
+                    .map(|(index, title)| WorkflowPhase {
+                        index,
+                        title: (*title).into(),
+                    })
+                    .collect(),
+                summary: None,
+            }));
+        }
+        run
+    }
+
+    pub fn run_agent(
+        run: &str,
+        index: u64,
+        label: &str,
+        status: ItemStatus,
+        place: RunPlace,
+    ) -> ThreadItem {
+        let id = RunPlace::item_id(run, index);
+        let mut agent = subagent(&id, Some(run), "workflow-subagent", label, status);
+        if let ItemContent::Subagent { in_run, .. } = &mut agent.content {
+            *in_run = Some(place);
+        }
+        agent
     }
 
     pub fn with_parent(mut item: ThreadItem, parent: &str) -> ThreadItem {

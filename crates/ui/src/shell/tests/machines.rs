@@ -13,6 +13,7 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
         output: Some(r#"{"thread_id":"agent","link":"tcode-thread://agent@host-b","created":true,"title":"agent","subagent":true,"machine":{"id":"host-b","name":"host-b"}}"#.into()),
         status: agent::ItemStatus::Completed,
         family: None,
+        workflow: None,
     };
     vec![
         turn_start("turn-1").into(),

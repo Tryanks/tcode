@@ -100,12 +100,9 @@ impl Mapper {
                     name: task.str_at("description").unwrap_or(id).to_owned(),
                     kind: match task.str_at("task_type") {
                         Some("local_bash") => crate::BackgroundKind::Command,
-                        Some(
-                            "local_agent"
-                            | "remote_agent"
-                            | "in_process_teammate"
-                            | "local_workflow",
-                        ) => crate::BackgroundKind::Agent,
+                        Some("local_agent" | "remote_agent" | "in_process_teammate") => {
+                            crate::BackgroundKind::Agent
+                        }
                         _ => crate::BackgroundKind::Other,
                     },
                     item_id: self.task_tools.get(id).cloned(),
@@ -206,15 +203,16 @@ impl Mapper {
         status: ItemStatus,
         summary: Option<String>,
     ) -> Vec<AgentEvent> {
-        let Some(ToolItem::Subagent {
-            agent_type,
-            description,
+        let Some(tool) = self.tool_items.get_mut(tool_use_id) else {
+            return Vec::new();
+        };
+        let ToolItem::Subagent {
             status: saved_status,
             summary: saved_summary,
-            model,
-            effort,
+            in_run,
             parent_item_id,
-        }) = self.tool_items.get_mut(tool_use_id)
+            ..
+        } = tool
         else {
             return Vec::new();
         };
@@ -222,18 +220,17 @@ impl Mapper {
             *saved_summary = summary;
         }
         *saved_status = status;
-        let event = AgentEvent::ItemUpdated(ThreadItem::child(
-            tool_use_id,
-            parent_item_id.clone(),
-            ItemContent::Subagent {
-                agent_type: agent_type.clone(),
-                description: description.clone(),
-                status,
-                summary: saved_summary.clone(),
-                model: model.clone(),
-                effort: effort.clone(),
-            },
-        ));
+        let ended_in_run = in_run.is_some() && status != ItemStatus::InProgress;
+        let parent_item_id = parent_item_id.clone();
+        let content = tool
+            .subagent_content()
+            .expect("the item was matched as a subagent");
+        let item = ThreadItem::child(tool_use_id, parent_item_id, content);
+        let event = if ended_in_run {
+            AgentEvent::ItemCompleted(item)
+        } else {
+            AgentEvent::ItemUpdated(item)
+        };
         if status == ItemStatus::InProgress {
             self.pending_subagent_terminals.remove(tool_use_id);
             vec![event]
@@ -303,7 +300,10 @@ impl Mapper {
     pub(super) fn advance_child_item(&mut self, event: &AgentEvent) -> bool {
         let (item, stage) = match event {
             AgentEvent::ItemStarted(item) => (item, ChildItemStage::Started),
-            AgentEvent::ItemUpdated(item) => (item, ChildItemStage::Updated(item.content.clone())),
+            AgentEvent::ItemUpdated(item) => (
+                item,
+                ChildItemStage::Updated(Box::new(item.content.clone())),
+            ),
             AgentEvent::ItemCompleted(item) => (item, ChildItemStage::Completed),
             _ => return true,
         };

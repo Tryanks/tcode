@@ -1583,6 +1583,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
                 output: text,
                 status,
                 family: family.map(Box::new),
+                workflow: None,
             }
         }
     };

@@ -21,6 +21,7 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
                 output: None,
                 status: ItemStatus::Completed,
                 family: None,
+                workflow: None,
             }),
         )
     };
@@ -918,6 +919,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut Te
             summary: None,
             model: None,
             effort: None,
+            in_run: None,
         },
     };
     for reused_item in [false, true] {
@@ -941,6 +943,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut Te
                                 output: Some("ok".into()),
                                 status: ItemStatus::Completed,
                                 family: None,
+                                workflow: None,
                             },
                         };
                         events.push(agent::AgentEvent::ItemStarted(item.clone()));

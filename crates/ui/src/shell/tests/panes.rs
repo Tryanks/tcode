@@ -303,16 +303,17 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
+fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("panes_index sends a snapshot");
     };
-    for (id, created_at, settled_at) in [
-        ("agent-old", 1, None),
-        ("agent-new", 2, None),
-        ("agent-settled", 3, Some(4)),
+    for (id, created_at, settled_at, run) in [
+        ("agent-old", 1, None, None),
+        ("agent-new", 2, None, None),
+        ("agent-of-a-run", 3, None, Some("run")),
+        ("agent-settled", 3, Some(4), None),
     ] {
         let mut agent = index.sessions[1].clone();
         agent.id = id.into();
@@ -320,6 +321,7 @@ fn spreading_agents_leaves_settled_ones_out(cx: &mut TestAppContext) {
         agent.parent_session_id = Some("thread-1".into());
         agent.created_at = created_at;
         agent.settled_at = settled_at;
+        agent.workflow_run = run.map(str::to_owned);
         index.sessions.push(agent);
     }
     host.send([(Topic::Index, ServerEvent::IndexSnapshot(index))]);

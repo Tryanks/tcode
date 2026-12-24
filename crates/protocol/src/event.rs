@@ -156,11 +156,12 @@ crate::wire::wire_types! {
         pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
         ~ pub held_messages: u32,
     }
-    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
+    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind, ? pub run: String }
     pub enum AskingKind @copy @snake { Approval, Question }
     pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
     pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
-    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64 }
+    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace }
+    pub struct WorkflowRunStatus { pub item_id: String, pub status: agent::ItemStatus, ? pub started_at: u64, ? pub ended_at: u64, pub workflow: agent::Workflow }
     pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
     pub struct SessionPlan @part { pub session_id: String, pub steps: Vec<PlanStep>, ? pub explanation: String }
@@ -169,7 +170,8 @@ crate::wire::wire_types! {
         pub provider: ProviderKind, pub requested_model: Option<String>, pub requested_profile_id: Option<String>,
         pub acp_agent_id: Option<String>, ? pub collaboration_id: String, pub project_id: Option<String>,
         pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
-        * pub native_subagents: NativeSubagentStatus, pub review_comment_drafts: Vec<ReviewComment>,
+        * pub native_subagents: NativeSubagentStatus, * pub workflow_runs: WorkflowRunStatus,
+        pub review_comment_drafts: Vec<ReviewComment>,
         pub terminals: Vec<TerminalStatus>, pub active_terminal_id: Option<u64>,
         pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
         pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,

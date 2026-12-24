@@ -870,4 +870,88 @@ mod tests {
         draw_settled(cx);
         assert!(cx.debug_bounds("move-to-background-call_2").is_none());
     }
+
+    #[gpui::test]
+    fn a_run_from_earlier_history_is_listed_once_and_leads_to_its_card(cx: &mut TestAppContext) {
+        let (mut live, lead, (_commands, provider)) = live_turn(cx);
+        let store = live.store.clone();
+        let launch = [
+            ev::turn_started("sweep"),
+            ev::started(item::workflow_run("run", &["Dust"], ItemStatus::InProgress)),
+            AgentEvent::ItemBackgrounded {
+                item_id: "run".into(),
+                parent_item_id: None,
+            },
+            ev::started(item::run_agent(
+                "run",
+                1,
+                "top shelf",
+                ItemStatus::InProgress,
+                agent::RunPlace::default(),
+            )),
+            ev::turn_done("sweep"),
+        ];
+        let latest = [
+            ev::turn_started("build"),
+            ev::started(item::cmd("call", "cargo build", ItemStatus::InProgress)),
+        ];
+        for event in launch.into_iter().chain(qa_turns(120, 1)).chain(latest) {
+            provider.try_send(event).unwrap();
+        }
+        live.wait_until(cx, "the latest command", |cx| {
+            store.read_with(cx, |store, _| {
+                matches!(
+                    store.latest_activity(&lead),
+                    Some(tcode_core::session::LatestActivity::Command { .. })
+                )
+            })
+        });
+
+        let mut late = crate::test_client::attach_mux(&live.mux());
+        let store = late.workspace(cx);
+        show_thread(&store, &mut late, &lead, cx);
+        let (_chat, cx) = open_shown(&store, &lead, size(px(1_400.), px(900.)), cx);
+        late.settle_until(cx, "the rail's command", |cx| {
+            cx.debug_bounds("rail-command-call").is_some()
+        });
+        assert!(cx.debug_bounds("rail-run-run").is_some());
+        assert!(cx.debug_bounds("rail-agent-run:1").is_some());
+        assert!(cx.debug_bounds("rail-command-run").is_none());
+
+        for event in [
+            ev::updated(item::workflow_run(
+                "run",
+                &["Dust", "Polish"],
+                ItemStatus::InProgress,
+            )),
+            ev::started(item::run_agent(
+                "run",
+                2,
+                "low shelf",
+                ItemStatus::InProgress,
+                agent::RunPlace::default(),
+            )),
+        ] {
+            provider.try_send(event).unwrap();
+        }
+        late.settle_until(cx, "the run's next agent", |cx| {
+            cx.debug_bounds("rail-agent-run:2").is_some()
+        });
+        let holds_the_run = store.read_with(cx, |store, cx| {
+            store.with_entries_for(
+                Some(&lead),
+                |timeline| timeline.entries.iter().any(|entry| entry.id == "run"),
+                cx,
+            )
+        });
+        assert_eq!(holds_the_run, Some(false));
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        draw_settled(cx);
+        click(cx, "background-pill");
+        click(cx, "background-row-run");
+        late.settle_until(cx, "the run's card", |cx| {
+            cx.debug_bounds("run-card-run").is_some()
+        });
+    }
 }

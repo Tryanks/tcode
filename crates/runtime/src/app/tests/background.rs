@@ -116,7 +116,7 @@ fn settings_updates_apply_live_when_supported_and_restart_after_background_work(
 }
 
 #[test]
-fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
+fn background_work_is_listed_stopped_and_moved_where_the_harness_can() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-background-stop-test");
     stored_thread(
@@ -210,6 +210,15 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
         ))
     );
     let pi = first_turn(&state, cx, &providers, "cannot", 1);
+
+    let review = cx.seen().mirror("toolu-review").unwrap().id.clone();
+    state.open(cx, &review);
+    let movable = |id: &str| {
+        let control = cx.seen().status(id).background_control;
+        control.is_some_and(|control| control.move_running)
+    };
+    assert!(movable("lists") && !movable("cannot"));
+    assert!(!movable(&review), "its commands run in the lead's harness");
 
     for (session_id, task_id) in [
         ("lists", Some(task.id.clone())),

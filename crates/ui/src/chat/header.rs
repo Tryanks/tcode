@@ -282,6 +282,7 @@ impl ChatView {
                         .child(kids!(
                             h_flex().min_w_0().gap_1p5().items_center(),
                             crate::agents_panel::status_mark(
+                                crate::motion::Clock::Element,
                                 &format!("chip-{key}"),
                                 Some(line.state),
                                 window,

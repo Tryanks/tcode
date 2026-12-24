@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use agent::{ItemContent, ItemStatus, PlanStepStatus, ProviderKind};
+use agent::{ItemContent, ItemStatus, PlanStepStatus, ProviderKind, Workflow};
 
-use crate::session::{EntryContent, Timeline, TimelineEntry};
+use crate::session::{EntryContent, RunAgent, Timeline, TimelineEntry};
 
 pub const RELAY_TRANSCRIPT_MAX_CHARS: usize = 60_000;
 pub const RELAY_PREAMBLE: &str = "You are taking over an ongoing conversation another agent worked on. The transcript follows; continue seamlessly, do not re-introduce yourself or re-do completed work.";
@@ -261,6 +261,23 @@ fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
             }
             EntryContent::Item(ItemContent::ToolCall {
                 name,
+                status,
+                workflow: Some(workflow),
+                ..
+            }) => {
+                let outcome = status_outcome(*status, workflow.summary.as_deref().unwrap_or(""));
+                activity(
+                    &mut body,
+                    name,
+                    &one_line(&workflow_title(workflow)),
+                    &outcome,
+                );
+                for phase in run_phase_lines(entry) {
+                    body.push_str(&format!("  - {}\n", one_line(&phase)));
+                }
+            }
+            EntryContent::Item(ItemContent::ToolCall {
+                name,
                 input,
                 output,
                 status,
@@ -416,19 +433,64 @@ fn tool_target(input: &serde_json::Value) -> String {
 
 fn status_outcome(status: ItemStatus, output: &str) -> String {
     let output = one_line(output);
-    let label = match status {
-        ItemStatus::Failed => "failed",
-        ItemStatus::Interrupted => "interrupted",
-        ItemStatus::InProgress => "in progress",
-        ItemStatus::Completed if !output.is_empty() => return output,
-        ItemStatus::Completed => "completed",
-        ItemStatus::Declined => "declined",
-    };
+    let label = status_label(status);
     if output.is_empty() {
         label.into()
+    } else if status == ItemStatus::Completed {
+        output
     } else {
         format!("{label}: {output}")
     }
+}
+
+pub fn status_label(status: ItemStatus) -> &'static str {
+    match status {
+        ItemStatus::Failed => "failed",
+        ItemStatus::Interrupted => "interrupted",
+        ItemStatus::InProgress => "in progress",
+        ItemStatus::Completed => "completed",
+        ItemStatus::Declined => "declined",
+    }
+}
+
+pub fn workflow_title(workflow: &Workflow) -> String {
+    format!("{}: {}", workflow.name, workflow.description)
+}
+
+pub fn run_phase_lines(run: &TimelineEntry) -> Vec<String> {
+    run.run_phases()
+        .into_iter()
+        .map(|listed| {
+            let agents = listed
+                .agents
+                .into_iter()
+                .map(run_agent_state)
+                .collect::<Vec<_>>()
+                .join(", ");
+            match listed.phase {
+                Some(phase) if agents.is_empty() => format!("{}: not started", phase.title),
+                Some(phase) => format!("{}: {agents}", phase.title),
+                None => agents,
+            }
+        })
+        .collect()
+}
+
+fn run_agent_state(agent: &RunAgent) -> String {
+    let ItemContent::Subagent {
+        description,
+        status,
+        ..
+    } = &agent.content
+    else {
+        return String::new();
+    };
+    let queued = agent.place().is_some_and(|place| place.queued);
+    let state = match status {
+        ItemStatus::InProgress if queued => "queued",
+        status => status_label(*status),
+    };
+    format!("{description} ({state})")
 }
 
 pub(crate) fn one_line(value: &str) -> String {
@@ -443,7 +505,7 @@ pub(crate) fn truncate_chars(value: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use agent::test_support::{ev, item};
-    use agent::{ItemStatus, TurnStatus};
+    use agent::{ItemStatus, RunPlace, TurnStatus};
     use std::path::Path;
 
     fn render(tl: &Timeline, max_chars: usize) -> String {
@@ -479,6 +541,42 @@ mod tests {
             t.contains("Original provider/model: Claude Code / opus")
                 && t.contains("Completed turns: 2")
         );
+    }
+
+    #[test]
+    fn a_workflow_run_is_told_by_its_phases_and_agents_not_its_script() {
+        let agent = |index, label, phase, queued| {
+            let place = RunPlace {
+                phase,
+                queued,
+                ..RunPlace::default()
+            };
+            let status = if queued {
+                ItemStatus::InProgress
+            } else {
+                ItemStatus::Completed
+            };
+            ev::started(item::run_agent("run", index, label, status, place))
+        };
+        let tl = Timeline::fold_events([
+            ev::user("u1", "sweep"),
+            ev::started(item::workflow_run(
+                "run",
+                &["Dust", "Wax"],
+                ItemStatus::InProgress,
+            )),
+            agent(1, "top", Some(1), false),
+            agent(2, "bottom", Some(1), true),
+            agent(3, "bin", None, false),
+        ]);
+        let t = render(&tl, 60_000);
+        assert!(
+            t.contains(
+                "- `Workflow` — sweep: Sweep the shelves — in progress\n  - bin (completed)\n  - Dust: top (completed), bottom (queued)\n  - Wax: not started\n"
+            ),
+            "{t}"
+        );
+        assert!(!t.contains("agent('"), "{t}");
     }
 
     #[test]
