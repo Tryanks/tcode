@@ -1,6 +1,23 @@
 use super::workflow::is_workflow_task;
 use super::*;
 
+pub(super) fn background_command_ended(
+    tool_use_id: &str,
+    command: String,
+    output: String,
+    status: ItemStatus,
+) -> AgentEvent {
+    AgentEvent::ItemCompleted(ThreadItem::new(
+        tool_use_id,
+        ItemContent::command(
+            command,
+            output,
+            (status == ItemStatus::Completed).then_some(0),
+            status,
+        ),
+    ))
+}
+
 impl Mapper {
     pub(super) fn on_task_started(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let Some(tool_use_id) = msg.str_at("tool_use_id") else {
@@ -165,43 +182,22 @@ impl Mapper {
             msg.get("handback_report"),
             msg.str_owned("summary"),
         );
-        if matches!(
-            self.tool_items.get(&tool_use_id),
-            Some(ToolItem::Command { .. })
-        ) {
-            self.complete_background_command(&tool_use_id, status, summary)
-        } else {
-            self.update_subagent(&tool_use_id, status, summary)
-        }
-    }
-
-    pub(super) fn complete_background_command(
-        &mut self,
-        tool_use_id: &str,
-        status: ItemStatus,
-        summary: Option<String>,
-    ) -> Vec<AgentEvent> {
-        let Some(ToolItem::Command {
-            command,
-            mut output,
-        }) = self.tool_items.remove(tool_use_id)
-        else {
-            return Vec::new();
-        };
-        if output.trim().is_empty()
-            && let Some(summary) = summary
-        {
-            output = summary;
-        }
-        vec![AgentEvent::ItemCompleted(ThreadItem::new(
-            tool_use_id,
-            ItemContent::command(
+        match self.tool_items.get_mut(&tool_use_id) {
+            Some(ToolItem::Command {
                 command,
-                output,
-                (status == ItemStatus::Completed).then_some(0),
-                status,
-            ),
-        ))]
+                stage: CommandStage::Backgrounded { output },
+            }) => {
+                let event =
+                    background_command_ended(&tool_use_id, command.clone(), output.clone(), status);
+                self.tool_items.remove(&tool_use_id);
+                vec![event]
+            }
+            Some(ToolItem::Command { stage, .. }) => {
+                *stage = CommandStage::EndedBeforeResult(status);
+                Vec::new()
+            }
+            _ => self.update_subagent(&tool_use_id, status, summary),
+        }
     }
 
     pub(super) fn update_subagent(

@@ -1416,6 +1416,67 @@ fn a_command_carries_the_code_it_exited_with() {
 }
 
 #[test]
+fn a_command_shows_its_own_result_when_its_tasks_end_is_told_first() {
+    let shown = |told: &str, result: &str| {
+        let mut m = Mapper::new();
+        let notice = json!({"type":"system","subtype":"task_notification","task_id":"b00000004","run_id":"000000005-00000000","tool_use_id":"toolu-slow","status":told,"output_file":"","summary":"Regenerate the bindings","duration_ms":8025}).to_string();
+        let told_early = feed_all(
+            &mut m,
+            [
+                r#"{"type":"assistant","message":{"id":"msg-slow","content":[{"type":"tool_use","id":"toolu-slow","name":"Bash","input":{"command":"./regenerate.sh","description":"Regenerate the bindings"}}]}}"#,
+                r#"{"type":"system","subtype":"task_started","task_id":"b00000004","run_id":"000000005-00000000","tool_use_id":"toolu-slow","description":"Regenerate the bindings","is_backgrounded":false,"task_type":"local_bash"}"#,
+                notice.as_str(),
+            ],
+        );
+        assert_ev!(told_early.as_slice(), [AgentEvent::ItemStarted(_)]);
+        feed(&mut m, result)
+    };
+
+    let returned = shown(
+        "failed",
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Exit code 3\nno schema","is_error":true,"tool_use_id":"toolu-slow"}]},"tool_use_result":"Error: Exit code 3\nno schema"}"#,
+    );
+    assert_ev!(returned.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output, exit_code: Some(3), status: ItemStatus::Failed, .. }, .. })] if output == "no schema");
+
+    let stopped = shown(
+        "stopped",
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user doesn't want to proceed with this tool use.","is_error":true,"tool_use_id":"toolu-slow"}]},"tool_use_result":"User rejected tool use"}"#,
+    );
+    assert_ev!(stopped.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output, exit_code: None, status: ItemStatus::Interrupted, .. }, .. })] if output == "The user doesn't want to proceed with this tool use.");
+
+    let launched = shown(
+        "failed",
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu-slow","type":"tool_result","content":"Command running in background with ID: b00000004","is_error":false}]},"tool_use_result":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"b00000004"}}"#,
+    );
+    assert_ev!(launched.as_slice(), [AgentEvent::ItemUpdated(_), AgentEvent::ItemBackgrounded { .. }, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output, status: ItemStatus::Failed, .. }, .. })] if output.starts_with("Command running in background"));
+}
+
+#[test]
+fn a_call_the_harness_stopped_while_it_ran_is_interrupted() {
+    let mut m = Mapper::new();
+    let ended = feed_all(
+        &mut m,
+        [
+            r#"{"type":"assistant","message":{"id":"msg-quick","content":[{"type":"tool_use","id":"toolu-quick","name":"Bash","input":{"command":"sleep 30","description":"Wait"}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user doesn't want to proceed with this tool use.","is_error":true,"tool_use_id":"toolu-quick"}]},"tool_use_result":"User rejected tool use","tool_result_meta":[{"id":"toolu-quick","non_execution_kind":"user-rejected","call_ended":"stopped_during_run"}]}"#,
+        ],
+    );
+    assert_ev!(
+        ended.as_slice(),
+        [
+            AgentEvent::ItemStarted(_),
+            AgentEvent::ItemCompleted(ThreadItem {
+                content: ItemContent::CommandExecution {
+                    status: ItemStatus::Interrupted,
+                    ..
+                },
+                ..
+            })
+        ]
+    );
+}
+
+#[test]
 fn the_files_a_command_changed_follow_it_as_one_file_change() {
     let mut mapper = Mapper::new();
     feed(
