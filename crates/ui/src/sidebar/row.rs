@@ -1,5 +1,6 @@
 use super::*;
 use crate::material::StatusTone;
+use crate::workflow_run::asker_named;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
@@ -202,9 +203,10 @@ pub(super) fn native_subagent_asking(
 ) -> Option<(StatusKind, SharedString)> {
     let asking = store.asking(session_id);
     let named = |kind: tcode_protocol::AskingKind| {
-        asking.iter().find(|asker| asker.kind == kind).map(|asker| {
-            SharedString::from(store.asker_named(Some(session_id), asker).0.to_owned())
-        })
+        asking
+            .iter()
+            .find(|asker| asker.kind == kind)
+            .map(|asker| SharedString::from(asker_named(asker).0.to_owned()))
     };
     named(tcode_protocol::AskingKind::Approval)
         .map(|name| (StatusKind::Approval, name))

@@ -282,6 +282,8 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         ("mirror", Some("lead-short"), "mirror"),
         ("lead-long", None, "lead-long"),
         ("agent-long", Some("lead-long"), long.as_str()),
+        ("lead-native", None, "lead-native"),
+        ("lead-run", None, "lead-run"),
     ]
     .map(|(id, parent, title)| {
         let mut meta = session(id, parent);
@@ -294,10 +296,28 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         waiting_for_input: true,
         ..session_activity()
     };
+    let asks = |agent_type: &str, description: &str, run: Option<&str>| {
+        let asker = tcode_protocol::SubagentAsking {
+            item_id: "asker".into(),
+            agent_type: agent_type.into(),
+            description: description.into(),
+            kind: tcode_protocol::AskingKind::Approval,
+            run: run.map(str::to_owned),
+        };
+        tcode_protocol::SessionActivity {
+            asking: vec![asker],
+            ..session_activity()
+        }
+    };
     let summary = IndexSummary {
         activity: HashMap::from([
             ("agent-short".into(), waiting.clone()),
             ("agent-long".into(), waiting),
+            ("lead-native".into(), asks("Plan", "Plan the move", None)),
+            (
+                "lead-run".into(),
+                asks("workflow-subagent", "top shelf", Some("run")),
+            ),
         ]),
         ..Default::default()
     };
@@ -316,7 +336,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         } else {
             "sidebar-thread"
         };
-        for lead in ["lead-short", "lead-long"] {
+        for lead in ["lead-short", "lead-long", "lead-native", "lead-run"] {
             assert!(
                 cx.debug_bounds(format!("{row_prefix}-{lead}").leak())
                     .is_some()
@@ -332,12 +352,18 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
         }
     }
     sidebar.read_with(cx, |sidebar, _| {
-        for (lead, agent) in [("lead-short", "Explore"), ("lead-long", long.as_str())] {
+        let asking = StatusKind::Agent(crate::store::SubThreadState::Asking);
+        for (lead, kind, agent) in [
+            ("lead-short", asking, "Explore"),
+            ("lead-long", asking, long.as_str()),
+            ("lead-native", StatusKind::Approval, "Plan"),
+            ("lead-run", StatusKind::Approval, "top shelf"),
+        ] {
             let row = phone_row(sidebar, lead);
             assert_eq!(
                 RowStatus::of(&row.state, row.working),
                 Some(RowStatus {
-                    kind: StatusKind::Agent(crate::store::SubThreadState::Asking),
+                    kind,
                     name: Some(agent.to_owned().into()),
                 }),
                 "{lead}'s row names its agent"

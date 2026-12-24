@@ -270,6 +270,7 @@ impl Agents {
             model: Option<&'a str>,
             effort: Option<&'a str>,
             started_at: Option<u64>,
+            ended_at: Option<u64>,
         }
         let mirrors = Mirrors::of(store, parent_id);
         let mut native = Vec::new();
@@ -320,8 +321,8 @@ impl Agents {
                     .flatten(),
                 managed_by: provider.map(|provider| provider.display_name()),
                 agent_type: Some(sub.agent_type.to_owned()),
-                started_at: sub.started_at.filter(|_| execution.running()),
-                ended_at: None,
+                started_at: sub.started_at,
+                ended_at: sub.ended_at.filter(|_| !execution.running()),
                 machine: None,
                 note: None,
                 elsewhere: None,
@@ -346,6 +347,7 @@ impl Agents {
                     model: sub.model.as_deref(),
                     effort: sub.effort.as_deref(),
                     started_at: sub.started_at,
+                    ended_at: sub.ended_at,
                 });
             }
         }
@@ -375,6 +377,7 @@ impl Agents {
                         model: model.as_deref(),
                         effort: effort.as_deref(),
                         started_at: entry.ts,
+                        ended_at: entry.finished_ts,
                     });
                 }
             },

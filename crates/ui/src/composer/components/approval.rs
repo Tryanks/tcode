@@ -315,10 +315,7 @@ impl Composer {
         asker: &tcode_protocol::SubagentAsking,
         cx: &App,
     ) -> impl gpui::IntoElement {
-        let (name, description) = self
-            .workspace_store
-            .read(cx)
-            .asker_named(self.session_id.as_deref(), asker);
+        let (name, description) = crate::workflow_run::asker_named(asker);
         let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
         kids!(h_flex()
             .dbg("request-asker")

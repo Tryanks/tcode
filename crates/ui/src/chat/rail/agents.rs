@@ -392,6 +392,7 @@ fn row(
             label,
             cx,
         )
+        .dbg(format!("rail-agent-{}", line.key))
         .relative()
         .full_min()
         .px_1()

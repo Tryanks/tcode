@@ -334,11 +334,7 @@ pub(crate) struct RunningThread {
     pub(crate) provider: ScriptedHandles,
 }
 
-pub(crate) fn running_thread(
-    cx: &mut TestAppContext,
-    events: Vec<agent::AgentEvent>,
-    arrived: impl Fn(&WorkspaceStore, &gpui::App) -> bool,
-) -> RunningThread {
+pub(in crate::chat) fn live_turn(cx: &mut TestAppContext) -> (LiveHost, String, ScriptedHandles) {
     let meta = thread_meta(None);
     let scripts = tcode_runtime::app::Scripts::default();
     cx.update(crate::markdown::init);
@@ -351,13 +347,7 @@ pub(crate) fn running_thread(
         },
         |disk, _| record_thread(disk, &meta, []),
     );
-    let store = live.store.clone();
-    store.update(cx, |store, cx| store.show_alone(meta.id.clone(), cx));
-    live.wait_until(cx, "selected conversation", |cx| {
-        store.read_with(cx, |store, cx| {
-            !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-        })
-    });
+    show_thread(&live.store.clone(), &mut live.driver, &meta.id, cx);
     let provider = scripted_turn(
         &scripts,
         &mut live.driver,
@@ -365,6 +355,44 @@ pub(crate) fn running_thread(
         agent::ProviderKind::ClaudeCode,
         cx,
     );
+    (live, meta.id, provider)
+}
+
+pub(in crate::chat) fn show_thread(
+    store: &Entity<WorkspaceStore>,
+    driver: &mut crate::store::tests::LocalHostDriver,
+    thread: &str,
+    cx: &mut TestAppContext,
+) {
+    store.update(cx, |store, cx| store.show_alone(thread.to_owned(), cx));
+    driver.wait_until(cx, "selected conversation", |cx| {
+        store.read_with(cx, |store, cx| !store.chat_loading_for(Some(thread), cx))
+    });
+}
+
+pub(in crate::chat) fn open_shown<'a>(
+    store: &Entity<WorkspaceStore>,
+    thread: &str,
+    size: gpui::Size<gpui::Pixels>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<ChatView>, &'a mut VisualTestContext) {
+    let store = store.clone();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let window_state = cx.new(|_| WindowState::default());
+    let (chat, cx) = add_chat_window(cx, |window, cx| {
+        ChatView::new(store, window_state, Some(thread.to_owned()), window, cx)
+    });
+    cx.simulate_resize(size);
+    (chat, cx)
+}
+
+pub(crate) fn running_thread(
+    cx: &mut TestAppContext,
+    events: Vec<agent::AgentEvent>,
+    arrived: impl Fn(&WorkspaceStore, &gpui::App) -> bool,
+) -> RunningThread {
+    let (mut live, session_id, provider) = live_turn(cx);
+    let store = live.store.clone();
     for event in events {
         provider.1.try_send(event).unwrap();
     }
@@ -379,7 +407,7 @@ pub(crate) fn running_thread(
     cx.on_quit(move || drop(live));
     RunningThread {
         store,
-        session_id: meta.id,
+        session_id,
         provider,
     }
 }

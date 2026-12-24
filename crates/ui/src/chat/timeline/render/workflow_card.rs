@@ -442,15 +442,10 @@ fn detail(agent: &RunAgent) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use agent::{
-        AgentEvent, ItemStatus, ProviderKind, RunPlace, ThreadItem,
+        AgentEvent, ItemStatus, RunPlace, ThreadItem,
         test_support::{ev, item},
     };
     use gpui::{TestAppContext, VisualTestContext, px, size};
-    use tcode_core::project::SessionMeta;
-    use tcode_protocol::{
-        AskingKind, IndexSnapshot, ServerEvent, SubagentAsking, Topic,
-        test_support::session_activity,
-    };
 
     use crate::chat::tests::*;
     use crate::test_frames::{click, draw_settled};
@@ -473,30 +468,6 @@ mod tests {
         events
     }
 
-    fn index(mirrors: &[&str], asking: Vec<SubagentAsking>) -> IndexSnapshot {
-        let thread = |id: &str| {
-            let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, std::env::temp_dir(), None);
-            meta.id = id.into();
-            meta
-        };
-        let mut index = IndexSnapshot {
-            projects: Vec::new(),
-            sessions: vec![thread(THREAD)],
-            summary: Default::default(),
-        };
-        index.sessions.extend(mirrors.iter().map(|item| {
-            let mut mirror = thread(&format!("thread of {item}"));
-            mirror.parent_session_id = Some(THREAD.into());
-            mirror.native_subagent = Some((*item).into());
-            mirror.workflow_run = Some("run".into());
-            mirror
-        }));
-        let mut activity = session_activity();
-        activity.asking = asking;
-        index.summary.activity.insert(THREAD.into(), activity);
-        index
-    }
-
     fn drawn(cx: &mut VisualTestContext, agent: &str) -> bool {
         cx.debug_bounds(format!("run-agent-{agent}").leak())
             .is_some()
@@ -504,40 +475,79 @@ mod tests {
 
     #[gpui::test]
     fn one_press_on_a_runs_agent_opens_the_thread_that_did_its_work(cx: &mut TestAppContext) {
+        let (mut live, lead, (_commands, provider)) = live_turn(cx);
+        let store = live.store.clone();
+        let done = ItemStatus::Completed;
+        let working = ItemStatus::InProgress;
         let reuses = RunPlace {
-            cached_from: Some("run:1".into()),
+            cached_from: Some("earlier:1".into()),
             ..Default::default()
         };
         let queued = RunPlace {
             queued: true,
             ..Default::default()
         };
-        let events = launched([
-            of_run(1, ItemStatus::Completed, RunPlace::default()),
-            of_run(2, ItemStatus::InProgress, RunPlace::default()),
-            of_run(3, ItemStatus::Completed, reuses),
-            of_run(4, ItemStatus::InProgress, queued),
-        ]);
-        let thread = ScriptedThread::new(cx, events, 0, true);
-        thread.event(
-            Topic::Index,
-            ServerEvent::IndexSnapshot(index(&["run:1", "run:2"], Vec::new())),
-        );
-        let (chat, cx) = thread.open_at(size(px(1_600.), px(900.)), cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        thread.deliver(cx);
-        draw_settled(cx);
-        for (pressed, shown) in [
-            ("run-agent-run:2", "thread of run:2"),
-            ("run-agent-run:3", "thread of run:1"),
-            ("run-agent-run:4", "thread of run:1"),
+        for event in [
+            ev::turn_started("t1"),
+            ev::started(item::workflow_run("earlier", &[], working)),
+            ev::started(item::run_agent(
+                "earlier",
+                1,
+                "shelf 1",
+                working,
+                RunPlace::default(),
+            )),
+            ev::completed(item::run_agent(
+                "earlier",
+                1,
+                "shelf 1",
+                done,
+                RunPlace::default(),
+            )),
+            ev::completed(item::workflow_run("earlier", &[], done)),
+            ev::started(item::workflow_run("run", &[], working)),
+            ev::started(of_run(1, done, reuses)),
+            ev::started(of_run(2, working, RunPlace::default())),
+            ev::started(of_run(3, working, queued)),
+        ] {
+            provider.try_send(event).unwrap();
+        }
+        let (chat, cx) = open_shown(&live.store, &lead, size(px(1_600.), px(900.)), cx);
+        let thread_of = |item: &str, cx: &mut VisualTestContext| {
+            store.read_with(cx, |store, _| {
+                let mut threads = store.sidebar_sessions().iter();
+                threads
+                    .find(|meta| meta.native_subagent.as_deref() == Some(item))
+                    .map(|meta| meta.id.clone())
+            })
+        };
+        live.driver.settle_until(cx, "the queued agent", |cx| {
+            drawn(cx, "run:3") && thread_of("run:2", cx).is_some()
+        });
+        for (pressed, worker) in [
+            ("run-agent-run:2", "run:2"),
+            ("run-agent-run:1", "earlier:1"),
+            ("run-agent-run:3", "earlier:1"),
         ] {
             click(cx, pressed);
-            draw_settled(cx);
+            let shown = thread_of(worker, cx);
+            assert!(shown.is_some(), "{worker} has a thread");
             chat.read_with(cx, |chat, _| {
-                assert_eq!(chat.side_session_id(), Some(shown), "{pressed}");
+                assert_eq!(chat.side_session_id(), shown.as_deref(), "{pressed}");
             });
         }
+
+        provider
+            .try_send(ev::updated(of_run(3, working, RunPlace::default())))
+            .unwrap();
+        live.driver.settle_until(cx, "the started agent", |cx| {
+            thread_of("run:3", cx).is_some()
+        });
+        click(cx, "run-agent-run:3");
+        let started = thread_of("run:3", cx);
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.side_session_id(), started.as_deref());
+        });
     }
 
     #[gpui::test]
@@ -573,32 +583,31 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_that_asks_comes_before_those_that_do_not(cx: &mut TestAppContext) {
+        let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let queued = RunPlace {
             queued: true,
             ..Default::default()
         };
-        let events = launched([
-            of_run(1, ItemStatus::Completed, RunPlace::default()),
-            of_run(2, ItemStatus::InProgress, queued),
-            of_run(3, ItemStatus::InProgress, RunPlace::default()),
-            of_run(4, ItemStatus::InProgress, RunPlace::default()),
-        ]);
-        let thread = ScriptedThread::new(cx, events, 0, true);
-        let asking = SubagentAsking {
-            item_id: "run:4".into(),
-            agent_type: "workflow-subagent".into(),
-            description: "shelf 4".into(),
-            kind: AskingKind::Approval,
-            run: Some("run".into()),
+        let AgentEvent::ApprovalRequested(mut request) = ev::approval("copy", "cp a b", &[]) else {
+            unreachable!()
         };
-        thread.event(
-            Topic::Index,
-            ServerEvent::IndexSnapshot(index(&["run:3", "run:4"], vec![asking])),
-        );
-        let (_chat, cx) = thread.open(cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        thread.deliver(cx);
-        draw_settled(cx);
+        request.parent_item_id = Some("run:4".into());
+        for event in [
+            ev::turn_started("t1"),
+            ev::started(item::workflow_run("run", &[], ItemStatus::InProgress)),
+            ev::started(of_run(1, ItemStatus::Completed, RunPlace::default())),
+            ev::started(of_run(2, ItemStatus::InProgress, queued)),
+            ev::started(of_run(3, ItemStatus::InProgress, RunPlace::default())),
+            ev::started(of_run(4, ItemStatus::InProgress, RunPlace::default())),
+            AgentEvent::ApprovalRequested(request),
+        ] {
+            provider.try_send(event).unwrap();
+        }
+        let (_chat, cx) = open_shown(&live.store, &lead, size(px(1_024.), px(900.)), cx);
+        let store = live.store.clone();
+        live.driver.settle_until(cx, "the request", |cx| {
+            store.read_with(cx, |store, _| !store.asking(&lead).is_empty()) && drawn(cx, "run:4")
+        });
         let mut listed: Vec<_> = (1..=4)
             .map(|index| {
                 let selector = format!("run-agent-run:{index}").leak();

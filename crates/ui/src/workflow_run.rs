@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use agent::{ItemContent, ItemStatus, RunPlace, Workflow};
 use tcode_core::project::SessionMeta;
 use tcode_core::session::{EntryContent, LatestActivity, Timeline, TimelineEntry};
-use tcode_protocol::{AskingKind, NativeSubagentStatus, SessionStatus};
+use tcode_protocol::{AskingKind, NativeSubagentStatus, SessionStatus, SubagentAsking};
 
 use crate::chat::model::one_line;
 use crate::store::{Attention, SubThreadState, WorkspaceStore};
@@ -61,6 +61,14 @@ pub(crate) fn workflow(entry: &TimelineEntry) -> Option<(&Workflow, ItemStatus)>
             ..
         }) => Some((workflow, *status)),
         _ => None,
+    }
+}
+
+pub(crate) fn asker_named(asker: &SubagentAsking) -> (&str, &str) {
+    if asker.run.is_some() {
+        (&asker.description, "")
+    } else {
+        (&asker.agent_type, &asker.description)
     }
 }
 

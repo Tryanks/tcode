@@ -1932,23 +1932,6 @@ impl WorkspaceStore {
             .unwrap_or_default()
     }
 
-    pub(crate) fn asker_named<'a>(
-        &self,
-        lead: Option<&str>,
-        asker: &'a tcode_protocol::SubagentAsking,
-    ) -> (&'a str, &'a str) {
-        let in_run = self.sidebar_sessions().iter().any(|meta| {
-            meta.workflow_run.is_some()
-                && meta.parent_session_id.as_deref() == lead
-                && meta.native_subagent.as_deref() == Some(asker.item_id.as_str())
-        });
-        if in_run {
-            (&asker.description, "")
-        } else {
-            (&asker.agent_type, &asker.description)
-        }
-    }
-
     pub fn sidebar_sessions(&self) -> &[SessionMeta] {
         &self.index_replica.0
     }

@@ -872,11 +872,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_run_is_listed_once_and_leads_to_its_card_in_earlier_history(cx: &mut TestAppContext) {
-        let mut events = vec![
+    fn a_run_from_earlier_history_is_listed_once_and_leads_to_its_card(cx: &mut TestAppContext) {
+        let (mut live, lead, (_commands, provider)) = live_turn(cx);
+        let store = live.store.clone();
+        let launch = [
             ev::turn_started("sweep"),
-            user_event("u1", "Sweep the shelves."),
             ev::started(item::workflow_run("run", &["Dust"], ItemStatus::InProgress)),
+            AgentEvent::ItemBackgrounded {
+                item_id: "run".into(),
+                parent_item_id: None,
+            },
             ev::started(item::run_agent(
                 "run",
                 1,
@@ -884,46 +889,50 @@ mod tests {
                 ItemStatus::InProgress,
                 agent::RunPlace::default(),
             )),
-            AgentEvent::ItemBackgrounded {
-                item_id: "run".into(),
-                parent_item_id: None,
-            },
             ev::turn_done("sweep"),
         ];
-        let run = events.len();
-        events.extend(qa_turns(12, 12));
-        let mut thread = ScriptedThread::new(cx, events, run + 40, false);
-        let mut listed = task("w1", Some("run"), "Sweep the shelves");
-        listed.task.kind = BackgroundKind::Agent;
-        thread.status.background_tasks = vec![listed];
-        thread.status.workflow_runs = vec![tcode_protocol::WorkflowRunStatus {
-            item_id: "run".into(),
-            status: ItemStatus::InProgress,
-            started_at: Some(1),
-            ended_at: None,
-            workflow: agent::Workflow {
-                name: "sweep".into(),
-                description: "Sweep the shelves".into(),
-                phases: Vec::new(),
-                summary: None,
-            },
-        }];
-        thread.host.seed_status(thread.status.clone());
-        let (_chat, cx) = thread.open_at(size(px(1_400.), px(900.)), cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        thread.deliver(cx);
-        draw_settled(cx);
+        let latest = [
+            ev::turn_started("build"),
+            ev::started(item::cmd("call", "cargo build", ItemStatus::InProgress)),
+        ];
+        for event in launch.into_iter().chain(qa_turns(120, 1)).chain(latest) {
+            provider.try_send(event).unwrap();
+        }
+        live.wait_until(cx, "the latest command", |cx| {
+            store.read_with(cx, |store, _| {
+                matches!(
+                    store.latest_activity(&lead),
+                    Some(tcode_core::session::LatestActivity::Command { .. })
+                )
+            })
+        });
+
+        let mut late = crate::test_client::attach_mux(&live.mux());
+        let store = late.workspace(cx);
+        show_thread(&store, &mut late, &lead, cx);
+        let (_chat, cx) = open_shown(&store, &lead, size(px(1_400.), px(900.)), cx);
+        late.settle_until(cx, "the rail's command", |cx| {
+            cx.debug_bounds("rail-command-call").is_some()
+        });
+        let holds_the_run = store.read_with(cx, |store, cx| {
+            store.with_entries_for(
+                Some(&lead),
+                |timeline| timeline.entries.iter().any(|entry| entry.id == "run"),
+                cx,
+            )
+        });
+        assert_eq!(holds_the_run, Some(false));
         assert!(cx.debug_bounds("rail-run-run").is_some());
+        assert!(cx.debug_bounds("rail-agent-run:1").is_some());
         assert!(cx.debug_bounds("rail-command-run").is_none());
 
         cx.simulate_resize(size(px(900.), px(900.)));
         draw_settled(cx);
         click(cx, "background-pill");
-        draw_settled(cx);
-        click(cx, "background-row-w1");
-        thread.settle_pages(cx);
-        draw_settled(cx);
-        assert!(cx.debug_bounds("run-card-run").is_some());
+        click(cx, "background-row-run");
+        late.settle_until(cx, "the run's card", |cx| {
+            cx.debug_bounds("run-card-run").is_some()
+        });
     }
 
     #[gpui::test]
