@@ -61,7 +61,7 @@ fn error(code: &str, message: &str) -> ProtocolError {
 
 fn native_message(error: AgentError) -> String {
     match error {
-        AgentError::Provider(message) => message,
+        AgentError::Provider(message) | AgentError::SignedOut(message) => message,
         other => other.to_string(),
     }
 }

@@ -43,10 +43,62 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
             "session fork is not supported for Antigravity".into(),
         ));
     }
-    acp_session::start(ProviderKind::Antigravity, Antigravity::default(), opts).await
+    under_either_sign_in(opts.launch_env.clone(), |launch_env| {
+        let opts = SessionOptions {
+            launch_env,
+            ..opts.clone()
+        };
+        acp_session::start(ProviderKind::Antigravity, Antigravity::default(), opts)
+    })
+    .await
+}
+
+const FORCE_FILE_SIGN_IN: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+
+// upstream: #1319
+async fn under_either_sign_in<T, F: Future<Output = Result<T, AgentError>>>(
+    launch_env: LaunchEnv,
+    ask: impl Fn(LaunchEnv) -> F,
+) -> Result<T, AgentError> {
+    let answer = ask(launch_env.clone()).await;
+    let chosen = launch_env
+        .child_path(ProviderKind::Antigravity, FORCE_FILE_SIGN_IN)
+        .filter(|value| !value.as_os_str().is_empty());
+    match file_sign_in_after(&answer, launch_env, chosen) {
+        Some(launch_env) => {
+            log::info!(
+                "antigravity: signed out by default; trying the sign-in agy keeps in a file"
+            );
+            ask(launch_env).await
+        }
+        None => answer,
+    }
+}
+
+fn file_sign_in_after<T>(
+    answer: &Result<T, AgentError>,
+    mut launch_env: LaunchEnv,
+    chosen: Option<PathBuf>,
+) -> Option<LaunchEnv> {
+    if chosen.is_some() || !matches!(answer, Err(AgentError::SignedOut(_))) {
+        return None;
+    }
+    launch_env.env.push((FORCE_FILE_SIGN_IN.into(), "1".into()));
+    Some(launch_env)
 }
 
 pub async fn list_models(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+    processes: &SessionProcesses,
+) -> Result<Vec<ModelSpec>, AgentError> {
+    under_either_sign_in(launch_env, |launch_env| {
+        models_of_a_session(binary_path.clone(), launch_env, processes)
+    })
+    .await
+}
+
+async fn models_of_a_session(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
     processes: &SessionProcesses,
@@ -56,9 +108,7 @@ pub async fn list_models(
         launch_env,
         processes,
         async move |connection, init, cwd| {
-            let new = create_session(connection, cwd)
-                .await?
-                .ok_or_else(signed_out)?;
+            let new = create_session(connection, cwd).await?;
             let models = list_session_models(connection, &new).await;
             close_session(connection, init, &new.session_id).await;
             Ok(models)
@@ -71,11 +121,52 @@ pub async fn signed_in(
     binary_path: Option<PathBuf>,
     launch_env: LaunchEnv,
 ) -> Result<bool, AgentError> {
+    match signed_in_env(binary_path, launch_env).await {
+        Ok(_) => Ok(true),
+        Err(AgentError::SignedOut(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn signed_in_env(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+) -> Result<LaunchEnv, AgentError> {
+    under_either_sign_in(launch_env, |launch_env| {
+        let binary_path = binary_path.clone();
+        async move {
+            open_and_close_session(binary_path, launch_env.clone()).await?;
+            Ok(launch_env)
+        }
+    })
+    .await
+}
+
+// upstream: #1319
+async fn other_signed_in_env(
+    binary_path: Option<PathBuf>,
+    launch_env: &LaunchEnv,
+) -> Option<LaunchEnv> {
+    let (found, signed_in) = smol::channel::bounded(1);
+    let search = signed_in_env(binary_path, launch_env.clone());
+    smol::spawn(async move { found.send(search.await).await }).detach();
+    let signed_in = signed_in.recv().await.ok()?.ok()?;
+    (signed_in != *launch_env).then_some(signed_in)
+}
+
+async fn open_and_close_session(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+) -> Result<(), AgentError> {
     outside_a_thread(
         binary_path,
         launch_env,
         &SessionProcesses::default(),
-        async move |connection, init, cwd| Ok(open_session(connection, init, cwd).await?.is_some()),
+        async move |connection, init, cwd| {
+            let new = create_session(connection, cwd).await?;
+            close_session(connection, init, &new.session_id).await;
+            Ok(())
+        },
     )
     .await
 }
@@ -147,19 +238,21 @@ async fn sign_in_and_retry<T>(
 async fn create_session(
     connection: &Connection,
     cwd: &Path,
-) -> Result<Option<acp::NewSessionResponse>, AgentError> {
-    match sign_in_and_retry(connection, || {
+) -> Result<acp::NewSessionResponse, AgentError> {
+    sign_in_and_retry(connection, || {
         connection.call(acp::NewSessionRequest::new(cwd.to_path_buf()))
     })
     .await
-    {
-        Ok(new) => Ok(Some(new)),
-        Err(err) if is_auth_required(&err) => Ok(None),
-        Err(err) => Err(AgentError::Protocol(format!(
-            "Antigravity could not open a session: {}",
-            describe(&err)
-        ))),
-    }
+    .map_err(|err| {
+        if is_auth_required(&err) {
+            signed_out()
+        } else {
+            AgentError::Protocol(format!(
+                "Antigravity could not open a session: {}",
+                describe(&err)
+            ))
+        }
+    })
 }
 
 async fn close_session(
@@ -168,18 +261,6 @@ async fn close_session(
     session_id: &acp::SessionId,
 ) {
     acp_session::close_if_supported(connection, init, session_id, "antigravity").await;
-}
-
-async fn open_session(
-    connection: &Connection,
-    init: &acp::InitializeResponse,
-    cwd: &Path,
-) -> Result<Option<acp::NewSessionResponse>, AgentError> {
-    let Some(new) = create_session(connection, cwd).await? else {
-        return Ok(None);
-    };
-    close_session(connection, init, &new.session_id).await;
-    Ok(Some(new))
 }
 
 async fn list_session_models(
@@ -257,7 +338,24 @@ pub async fn read_usage(
             "Antigravity reports usage only for a Google sign-in, not for GEMINI_API_KEY.".into(),
         ));
     }
-    let binary = crate::resolve_binary(binary_path.as_deref(), "agy")?;
+    let report = usage_report(binary_path.as_deref(), &launch_env).await;
+    if report
+        .as_ref()
+        .is_ok_and(|report| report.str_at("status") == Some("SUCCESS"))
+    {
+        return report;
+    }
+    match other_signed_in_env(binary_path.clone(), &launch_env).await {
+        Some(launch_env) => usage_report(binary_path.as_deref(), &launch_env).await,
+        None => report,
+    }
+}
+
+async fn usage_report(
+    binary_path: Option<&Path>,
+    launch_env: &LaunchEnv,
+) -> Result<Value, AgentError> {
+    let binary = crate::resolve_binary(binary_path, "agy")?;
     let binary_display = binary.to_string_lossy().into_owned();
     let mut cmd = crate::process::command(&binary);
     cmd.args(USAGE_ARGS).current_dir(std::env::temp_dir());
@@ -294,7 +392,7 @@ async fn sign_in_with_api_key(connection: &Connection) -> bool {
 }
 
 fn signed_out() -> AgentError {
-    AgentError::Provider(
+    AgentError::SignedOut(
         "Antigravity is not signed in. Sign in, or set GEMINI_API_KEY, in Settings → Harnesses → Antigravity, then try again."
             .into(),
     )
@@ -1229,6 +1327,34 @@ mod tests {
 
     fn update(dialect: &Antigravity, state: &mut State, json: &str) -> Vec<AgentEvent> {
         dialect.session_update(state, notif(json))
+    }
+
+    #[test]
+    fn a_signed_out_agy_is_asked_for_its_file_sign_in_unless_the_user_chose_one() {
+        let env = |pairs: &[(&str, &str)]| LaunchEnv {
+            env: pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+            home: None,
+        };
+        let signed_out = Err::<(), _>(signed_out());
+
+        assert_eq!(
+            file_sign_in_after(&signed_out, env(&[("FOO", "bar")]), None),
+            Some(env(&[
+                ("FOO", "bar"),
+                ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+            ]))
+        );
+        for chosen in ["0", "1"] {
+            let chosen = Some(PathBuf::from(chosen));
+            assert_eq!(file_sign_in_after(&signed_out, env(&[]), chosen), None);
+        }
+        let offline = Err::<(), _>(AgentError::Protocol("offline".into()));
+        for answer in [Ok(()), offline] {
+            assert_eq!(file_sign_in_after(&answer, env(&[]), None), None);
+        }
     }
 
     fn started_state() -> (Antigravity, State) {

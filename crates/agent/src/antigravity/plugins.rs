@@ -28,9 +28,22 @@ pub(crate) async fn run(
     op: &PluginOp,
 ) -> Result<PluginOpOutcome, AgentError> {
     let argv = op_args(op)?;
-    cli::run(ProviderKind::Antigravity, "agy", context, &argv, &[])
-        .await?
-        .into_done_outcome()
+    let output = cli::run(ProviderKind::Antigravity, "agy", context, &argv, &[]).await?;
+    if output.success || !matches!(op, PluginOp::Install { .. }) {
+        return output.into_done_outcome();
+    }
+    match super::other_signed_in_env(context.binary_path.clone(), &context.launch_env).await {
+        Some(launch_env) => {
+            let context = PluginContext {
+                launch_env,
+                ..context.clone()
+            };
+            cli::run(ProviderKind::Antigravity, "agy", &context, &argv, &[])
+                .await?
+                .into_done_outcome()
+        }
+        None => output.into_done_outcome(),
+    }
 }
 
 crate::wire::wire_types! {
