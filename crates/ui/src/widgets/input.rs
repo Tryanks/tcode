@@ -36,6 +36,18 @@ pub(crate) fn commit_marked_text<M: gpui_base::input::InputModeKind>(
     }
 }
 
+pub(crate) fn marked_range<M: gpui_base::input::InputModeKind>(
+    state: &mut gpui_base::input::InputBaseState<M>,
+    window: &mut Window,
+    cx: &mut gpui::Context<gpui_base::input::InputBaseState<M>>,
+) -> Option<std::ops::Range<usize>> {
+    use gpui::EntityInputHandler as _;
+    use gpui_base::input::RopeExt as _;
+    let marked = state.marked_text_range(window, cx)?;
+    let text = state.text();
+    Some(text.offset_utf16_to_offset(marked.start)..text.offset_utf16_to_offset(marked.end))
+}
+
 // upstream: #1258
 const IMPERCEPTIBLE: f32 = f32::EPSILON;
 
