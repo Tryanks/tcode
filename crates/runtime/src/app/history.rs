@@ -136,6 +136,7 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
             output,
             status,
             family,
+            workflow,
         } => {
             let full = output.as_ref().map(|output| output.len() as u64);
             let mut preview = output.as_deref().map(Cow::Borrowed);
@@ -168,6 +169,7 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
                     output,
                     status: *status,
                     family: family.clone(),
+                    workflow: workflow.clone(),
                 },
                 elided,
             )

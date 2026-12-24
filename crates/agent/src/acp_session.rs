@@ -3189,6 +3189,7 @@ fn tool_call_content(tool: &ToolState, status: ItemStatus, output: String) -> It
         output: (!output.is_empty()).then_some(output),
         status,
         family: tool_family(tool).map(Box::new),
+        workflow: None,
     }
 }
 

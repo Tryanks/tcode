@@ -49,6 +49,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         guide_for: None,
         parent_session_id: None,
         native_subagent: None,
+        workflow_run: None,
         cancelled_at: None,
         cut_off: None,
         expectation: None,

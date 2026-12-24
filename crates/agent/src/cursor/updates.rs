@@ -291,6 +291,7 @@ impl Spawn {
                 summary: None,
                 model: self.model.clone(),
                 effort: None,
+                in_run: None,
             },
         );
         if !std::mem::replace(&mut self.announced, true) {

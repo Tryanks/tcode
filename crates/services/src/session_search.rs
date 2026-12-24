@@ -354,8 +354,22 @@ fn searchable_text(content: &EntryContent) -> Option<(SearchKind, String)> {
             SearchKind::FileChange,
             join_parts(changes.iter().map(|change| change.path.as_str())),
         ),
-        ItemContent::ToolCall { name, input, .. } => {
-            (SearchKind::ToolCall, format!("{name} {input}"))
+        ItemContent::ToolCall {
+            name,
+            input,
+            workflow,
+            ..
+        } => {
+            let call = format!("{name} {input}");
+            let run = workflow.iter().flat_map(|workflow| {
+                [&workflow.name, &workflow.description]
+                    .into_iter()
+                    .chain(&workflow.summary)
+            });
+            (
+                SearchKind::ToolCall,
+                join_parts(std::iter::once(call.as_str()).chain(run.map(String::as_str))),
+            )
         }
         ItemContent::Subagent {
             agent_type,

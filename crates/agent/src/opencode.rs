@@ -2350,6 +2350,7 @@ impl Mapper {
                     .str_owned("model")
                     .or_else(|| tool.child_model.clone()),
                 effort: None,
+                in_run: None,
             },
             name => {
                 let output = if status == ItemStatus::Completed {
@@ -2368,6 +2369,7 @@ impl Mapper {
                     output,
                     status,
                     family: family.map(Box::new),
+                    workflow: None,
                 }
             }
         };

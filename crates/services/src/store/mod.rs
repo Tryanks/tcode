@@ -1048,7 +1048,7 @@ fn subagent_item(event: &AgentEvent) -> bool {
     matches!(
         event,
         AgentEvent::ItemStarted(item) | AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item)
-            if item.parent_item_id.is_some()
+            if item.parent_item_id.is_some() && item.run_id().is_none()
     )
 }
 

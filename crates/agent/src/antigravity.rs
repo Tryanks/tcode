@@ -478,6 +478,7 @@ impl PlanModeCall {
             output,
             status: ItemStatus::Failed,
             family: None,
+            workflow: None,
         }
     }
 }

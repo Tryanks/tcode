@@ -423,6 +423,9 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             model: Some("claude-sonnet".into()),
             effort: None,
             started_at: Some(1_000),
+            ended_at: None,
+            run: None,
+            place: None,
         },
         NativeSubagentStatus {
             item_id: "spawn_recent".into(),
@@ -434,6 +437,9 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             model: None,
             effort: None,
             started_at: Some(2_000),
+            ended_at: None,
+            run: None,
+            place: None,
         },
     ];
     let mut recent_spawn = item::subagent(

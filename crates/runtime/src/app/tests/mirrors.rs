@@ -173,6 +173,7 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
                 summary: summary.map(Into::into),
                 model: model.map(Into::into),
                 effort: model.map(|_| "low".into()),
+                in_run: None,
             },
         );
         match (status, model) {
@@ -310,6 +311,7 @@ fn a_subagents_streamed_text_stays_out_of_the_parent_thread() {
                 summary: summary.map(Into::into),
                 model: Some("opencode/deepseek-v4.1-flash-free".into()),
                 effort: None,
+                in_run: None,
             },
         )
     };
@@ -705,6 +707,7 @@ fn session_status_lists_all_native_subagents_from_full_history() {
                 summary: Some("Line 1\n\n  Line 2".into()),
                 model: Some("claude-sonnet".into()),
                 effort: Some("high".into()),
+                in_run: None,
             },
         )),
         completed_turn("turn-0"),

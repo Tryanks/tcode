@@ -1445,6 +1445,7 @@ impl AppState {
             project_id: meta.project_id.clone(),
             background_tasks: session.background.statuses(&session.timeline),
             native_subagents: native_subagents(&session.timeline),
+            workflow_runs: Vec::new(),
             queued_messages: session
                 .queue
                 .iter()
@@ -1632,6 +1633,7 @@ fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
                 summary,
                 model,
                 effort,
+                ..
             }) = &entry.content
             else {
                 return None;
@@ -1646,6 +1648,9 @@ fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
                 model: model.clone(),
                 effort: effort.clone(),
                 started_at: entry.ts,
+                ended_at: None,
+                run: None,
+                place: None,
             })
         })
         .collect()

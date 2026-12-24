@@ -2247,6 +2247,15 @@ impl ThreadItem {
             content,
         }
     }
+
+    pub fn run_id(&self) -> Option<&str> {
+        match self.content {
+            ItemContent::Subagent {
+                in_run: Some(_), ..
+            } => self.parent_item_id.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 crate::wire::wire_types! {
@@ -2258,11 +2267,28 @@ crate::wire::wire_types! {
         PlanModeEntered { ? reason: String },
         CommandExecution { command: String, * input: String, output: String, exit_code: Option<i32>, status: ItemStatus },
         FileChange { changes: Vec<FileChange>, status: ItemStatus, ? output: String, ? command: String },
-        ToolCall { * image_reads: Attachment, name: String, input: serde_json::Value, output: Option<String>, status: ItemStatus, ? family: Box<ToolFamily> },
-        Subagent { agent_type: String, description: String, status: ItemStatus, summary: Option<String>, ? model: String, ? effort: String },
+        ToolCall { * image_reads: Attachment, name: String, input: serde_json::Value, output: Option<String>, status: ItemStatus, ? family: Box<ToolFamily>, ? workflow: Box<Workflow> },
+        Subagent { agent_type: String, description: String, status: ItemStatus, summary: Option<String>, ? model: String, ? effort: String, ? in_run: RunPlace },
         ImageRead { path: String, ? image: Attachment },
         WebSearch { query: String },
         Other { provider_kind: String, summary: String },
+    }
+    pub struct Workflow @eq { name: String, description: String, * phases: WorkflowPhase, ? summary: String }
+    pub struct WorkflowPhase @eq { index: u64, title: String }
+    pub struct RunPlace @default @eq { ? phase: u64, ! queued: bool, ? cached_from: String, ? tokens: u64, ? tool_calls: u64 }
+}
+
+impl RunPlace {
+    pub fn item_id(run_id: &str, index: u64) -> String {
+        format!("{run_id}:{index}")
+    }
+
+    pub fn index_of(run_id: &str, item_id: &str) -> Option<u64> {
+        item_id
+            .strip_prefix(run_id)?
+            .strip_prefix(':')?
+            .parse()
+            .ok()
     }
 }
 
@@ -2335,6 +2361,7 @@ impl ItemContent {
             output,
             status,
             family: None,
+            workflow: None,
         }
     }
 

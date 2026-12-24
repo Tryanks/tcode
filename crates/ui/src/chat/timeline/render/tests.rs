@@ -302,6 +302,7 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
             status: ItemStatus::Completed,
             image_reads: Vec::new(),
             family: None,
+            workflow: None,
         },
     );
     let log = [
@@ -408,6 +409,7 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
             status: ItemStatus::Completed,
             image_reads: Vec::new(),
             family: None,
+            workflow: None,
         },
     );
     let delivered = agent::AgentEvent::ControlAction(agent::ControlAction {

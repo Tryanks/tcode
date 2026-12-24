@@ -56,6 +56,7 @@ pub use event::{
     SessionPage, SessionPlan, SessionStatus, SettledCursor, SettledScope, SpeechModelState,
     SpeechModelStatus, StorageMigration, SubagentAsking, TcodeDiskUsage, TcodeUpdateStatus,
     TerminalContextStatus, TerminalSplitStatus, TerminalStatus, ThreadWakes, Topic,
+    WorkflowRunStatus,
 };
 pub use query::{
     AgentAccess, AgentGrant, AgentScope, ControlActivityFilter, ControlActivityPage,

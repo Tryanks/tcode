@@ -182,6 +182,7 @@ impl TranscriptMapper {
                                     summary,
                                     model,
                                     effort,
+                                    in_run: None,
                                 },
                             )));
                         }
@@ -283,6 +284,7 @@ pub(crate) fn read_subagent_spawn(
             summary: None,
             model: None,
             effort: None,
+            in_run: None,
         },
     ))
 }

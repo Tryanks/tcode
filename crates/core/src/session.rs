@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use agent::{
     AgentEvent, ApprovalRequest, ChangeCompleteness, DeltaKind, FileChange, ItemContent,
-    ItemStatus, PlanStep, ResumeCursor, ThreadItem, TokenUsage, ToolFamily, TurnStatus,
-    UserInputDelivery, UserInputQuestion,
+    ItemStatus, PlanStep, ResumeCursor, RunPlace, ThreadItem, TokenUsage, ToolFamily, TurnStatus,
+    UserInputDelivery, UserInputQuestion, WorkflowPhase,
 };
 use serde::{Deserialize, Serialize};
 
@@ -250,6 +250,70 @@ pub struct TimelineEntry {
     pub finished_ts: Option<u64>,
     pub background: bool,
     pub turn: usize,
+    pub agents: Vec<RunAgent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunAgent {
+    pub id: String,
+    pub content: ItemContent,
+    pub ts: Option<u64>,
+    pub finished_ts: Option<u64>,
+}
+
+impl RunAgent {
+    pub fn place(&self) -> Option<&RunPlace> {
+        match &self.content {
+            ItemContent::Subagent { in_run, .. } => in_run.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPhase<'a> {
+    pub phase: Option<&'a WorkflowPhase>,
+    pub agents: Vec<&'a RunAgent>,
+}
+
+impl TimelineEntry {
+    pub fn run_phases(&self) -> Vec<RunPhase<'_>> {
+        let EntryContent::Item(ItemContent::ToolCall {
+            workflow: Some(workflow),
+            ..
+        }) = &self.content
+        else {
+            return Vec::new();
+        };
+        let mut phases = vec![RunPhase {
+            phase: None,
+            agents: Vec::new(),
+        }];
+        phases.extend(workflow.phases.iter().map(|phase| RunPhase {
+            phase: Some(phase),
+            agents: Vec::new(),
+        }));
+        for agent in &self.agents {
+            let index = agent.place().and_then(|place| place.phase);
+            let at = phases
+                .iter()
+                .position(|listed| index.is_some() && listed.phase.map(|p| p.index) == index)
+                .unwrap_or(0);
+            phases[at].agents.push(agent);
+        }
+        phases.retain(|listed| listed.phase.is_some() || !listed.agents.is_empty());
+        phases
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TimelineSubagent<'a> {
+    pub id: &'a str,
+    pub run: Option<&'a str>,
+    pub content: &'a ItemContent,
+    pub background: bool,
+    pub ts: Option<u64>,
+    pub finished_ts: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -608,6 +672,7 @@ impl LatestActivity {
                 name,
                 input,
                 family,
+                workflow,
                 ..
             } => match family.as_deref() {
                 Some(ToolFamily::Read { path, .. }) => Self::Read { path: clip(path) },
@@ -616,6 +681,9 @@ impl LatestActivity {
                     name: clip(name),
                     target: family
                         .and_then(ToolFamily::subject)
+                        .or(workflow
+                            .as_ref()
+                            .map(|workflow| workflow.description.as_str()))
                         .map(str::to_owned)
                         .or_else(|| identifying_argument(input))
                         .map(|target| clip(&target)),
@@ -882,20 +950,52 @@ impl Timeline {
         self.running_items().filter(|(entry, _)| entry.background)
     }
 
-    pub fn interrupted_process_work(&self) -> Vec<ThreadItem> {
-        self.running_items()
-            .filter(|(entry, content)| {
-                entry.background || matches!(content, ItemContent::Subagent { .. })
-            })
-            .map(|(entry, content)| {
-                let mut content = content.clone();
-                content.set_status(ItemStatus::Interrupted);
-                ThreadItem {
-                    id: entry.id.clone(),
-                    parent_item_id: None,
-                    content,
+    pub fn subagents(&self) -> impl DoubleEndedIterator<Item = TimelineSubagent<'_>> {
+        self.entries.iter().flat_map(|entry| {
+            let own = match &entry.content {
+                EntryContent::Item(content @ ItemContent::Subagent { .. }) => {
+                    Some(TimelineSubagent {
+                        id: &entry.id,
+                        run: None,
+                        content,
+                        background: entry.background,
+                        ts: entry.ts,
+                        finished_ts: entry.finished_ts,
+                    })
                 }
-            })
+                _ => None,
+            };
+            own.into_iter()
+                .chain(entry.agents.iter().map(|agent| TimelineSubagent {
+                    id: &agent.id,
+                    run: Some(&entry.id),
+                    content: &agent.content,
+                    background: entry.background,
+                    ts: agent.ts,
+                    finished_ts: agent.finished_ts,
+                }))
+        })
+    }
+
+    pub fn interrupted_process_work(&self) -> Vec<ThreadItem> {
+        let interrupted = |id: &str, run: Option<&str>, content: &ItemContent| {
+            let mut content = content.clone();
+            content.set_status(ItemStatus::Interrupted);
+            ThreadItem::child(id, run.map(str::to_owned), content)
+        };
+        let calls = self
+            .running_items()
+            .filter(|(entry, content)| match content {
+                ItemContent::Subagent { .. } => false,
+                ItemContent::ToolCall {
+                    workflow: Some(_), ..
+                } => true,
+                _ => entry.background,
+            });
+        self.subagents()
+            .filter(|subagent| item_is_in_progress(subagent.content))
+            .map(|subagent| interrupted(subagent.id, subagent.run, subagent.content))
+            .chain(calls.map(|(entry, content)| interrupted(&entry.id, None, content)))
             .collect()
     }
 
@@ -1317,11 +1417,11 @@ impl Timeline {
                 }
             }
             AgentEvent::ItemStarted(item) => {
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Started);
                 self.track_tool_item(ts, item, ToolLifecycle::Started);
             }
             AgentEvent::ItemUpdated(item) => {
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Updated);
                 self.track_tool_item(ts, item, ToolLifecycle::Updated);
             }
             AgentEvent::ItemBackgrounded {
@@ -1339,7 +1439,7 @@ impl Timeline {
             }
             AgentEvent::ItemCompleted(item) => {
                 let observed = self.item_entry(&item.id).is_some();
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Completed);
                 if observed
                     && item.parent_item_id.is_none()
                     && let Some(position) = self.item_entry(&item.id)
@@ -1464,6 +1564,7 @@ impl Timeline {
                     finished_ts: None,
                     background: false,
                     turn: entry.turn,
+                    agents: Vec::new(),
                 });
             }
             AgentEvent::SessionClosed { reason } => {
@@ -1537,6 +1638,9 @@ impl Timeline {
     }
 
     fn track_tool_item(&mut self, ts: Option<u64>, item: &ThreadItem, lifecycle: ToolLifecycle) {
+        if item.run_id().is_some() {
+            return;
+        }
         let Some(state) = tool_item_state(&item.content) else {
             return;
         };
@@ -1571,6 +1675,7 @@ impl Timeline {
             finished_ts: None,
             background: false,
             turn,
+            agents: Vec::new(),
         }));
     }
 
@@ -1760,7 +1865,11 @@ impl Timeline {
             .map(|position| self.entries[position].turn)
     }
 
-    fn upsert_item(&mut self, ts: Option<u64>, item: &ThreadItem) {
+    fn upsert_item(&mut self, ts: Option<u64>, item: &ThreadItem, lifecycle: ToolLifecycle) {
+        if let Some(run_id) = item.run_id() {
+            self.upsert_run_agent(ts, run_id, item, lifecycle);
+            return;
+        }
         if item.parent_item_id.is_some() {
             return;
         }
@@ -1782,6 +1891,39 @@ impl Timeline {
                 self.ensure_turn()
             };
             self.push_entry(item.id.clone(), turn, ts, incoming);
+        }
+    }
+
+    fn upsert_run_agent(
+        &mut self,
+        ts: Option<u64>,
+        run_id: &str,
+        item: &ThreadItem,
+        lifecycle: ToolLifecycle,
+    ) {
+        let Some(position) = self.last_entry(run_id) else {
+            return;
+        };
+        let agents = &mut Arc::make_mut(&mut self.entries[position]).agents;
+        let mut incoming = RunAgent {
+            id: item.id.clone(),
+            content: item.content.clone(),
+            ts: None,
+            finished_ts: None,
+        };
+        incoming.ts = ts.filter(|_| incoming.place().is_some_and(|place| !place.queued));
+        let index = |id: &str| RunPlace::index_of(run_id, id).unwrap_or(u64::MAX);
+        match agents.iter_mut().find(|agent| agent.id == item.id) {
+            Some(known) => {
+                let content = std::mem::replace(&mut known.content, incoming.content.clone());
+                known.content = merge_item(content, incoming.content);
+                known.ts = known.ts.or(incoming.ts);
+                known.finished_ts = ts.filter(|_| lifecycle == ToolLifecycle::Completed);
+            }
+            None => {
+                let at = agents.partition_point(|agent| index(&agent.id) <= index(&incoming.id));
+                agents.insert(at, incoming);
+            }
         }
     }
 
@@ -1920,66 +2062,71 @@ fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent
             status,
             attachments,
         },
+        (EntryContent::Item(existing), EntryContent::Item(incoming)) => {
+            EntryContent::Item(merge_item(existing, incoming))
+        }
+        (_, incoming) => incoming,
+    }
+}
+
+fn merge_item(existing: ItemContent, incoming: ItemContent) -> ItemContent {
+    match (existing, incoming) {
         (
-            EntryContent::Item(ItemContent::AssistantMessage { text: old, .. }),
-            EntryContent::Item(ItemContent::AssistantMessage {
+            ItemContent::AssistantMessage { text: old, .. },
+            ItemContent::AssistantMessage {
                 text: new,
                 summarized,
-            }),
-        ) => EntryContent::Item(ItemContent::AssistantMessage {
+            },
+        ) => ItemContent::AssistantMessage {
             text: merge_text(old, new),
             summarized,
-        }),
+        },
+        (ItemContent::Reasoning { text: old }, ItemContent::Reasoning { text: new }) => {
+            ItemContent::Reasoning {
+                text: merge_text(old, new),
+            }
+        }
         (
-            EntryContent::Item(ItemContent::Reasoning { text: old }),
-            EntryContent::Item(ItemContent::Reasoning { text: new }),
-        ) => EntryContent::Item(ItemContent::Reasoning {
-            text: merge_text(old, new),
-        }),
-        (
-            EntryContent::Item(
-                ItemContent::Plan { markdown: old }
-                | ItemContent::AssistantMessage { text: old, .. },
-            ),
-            EntryContent::Item(ItemContent::Plan { markdown: new }),
-        ) => EntryContent::Item(ItemContent::Plan {
+            ItemContent::Plan { markdown: old } | ItemContent::AssistantMessage { text: old, .. },
+            ItemContent::Plan { markdown: new },
+        ) => ItemContent::Plan {
             markdown: merge_text(old, new),
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::PlanModeEntered { reason: old }),
-            EntryContent::Item(ItemContent::PlanModeEntered { reason: new }),
-        ) => EntryContent::Item(ItemContent::PlanModeEntered {
+            ItemContent::PlanModeEntered { reason: old },
+            ItemContent::PlanModeEntered { reason: new },
+        ) => ItemContent::PlanModeEntered {
             reason: new.or(old),
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::CommandExecution {
+            ItemContent::CommandExecution {
                 output: old_output, ..
-            }),
-            EntryContent::Item(ItemContent::CommandExecution {
+            },
+            ItemContent::CommandExecution {
                 command,
                 input,
                 output,
                 exit_code,
                 status,
-            }),
-        ) => EntryContent::Item(ItemContent::CommandExecution {
+            },
+        ) => ItemContent::CommandExecution {
             command,
             input,
             output: merge_text(old_output, output),
             exit_code,
             status,
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::FileChange {
+            ItemContent::FileChange {
                 changes: existing_changes,
                 ..
-            }),
-            EntryContent::Item(ItemContent::FileChange {
+            },
+            ItemContent::FileChange {
                 mut changes,
                 status,
                 output,
                 command,
-            }),
+            },
         ) => {
             for change in &mut changes {
                 if change.diff.is_none()
@@ -1991,36 +2138,62 @@ fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent
                     change.diff = Some(existing_diff.clone());
                 }
             }
-            EntryContent::Item(ItemContent::FileChange {
+            ItemContent::FileChange {
                 changes,
                 status,
                 output,
                 command,
-            })
+            }
         }
         (
-            EntryContent::Item(ItemContent::Subagent {
+            ItemContent::ToolCall {
+                workflow: old_workflow,
+                ..
+            },
+            ItemContent::ToolCall {
+                image_reads,
+                name,
+                input,
+                output,
+                status,
+                family,
+                workflow,
+            },
+        ) => ItemContent::ToolCall {
+            image_reads,
+            name,
+            input,
+            output,
+            status,
+            family,
+            workflow: workflow.or(old_workflow),
+        },
+        (
+            ItemContent::Subagent {
                 summary: old_summary,
                 model: old_model,
                 effort: old_effort,
+                in_run: old_in_run,
                 ..
-            }),
-            EntryContent::Item(ItemContent::Subagent {
+            },
+            ItemContent::Subagent {
                 agent_type,
                 description,
                 status,
                 summary,
                 model,
                 effort,
-            }),
-        ) => EntryContent::Item(ItemContent::Subagent {
+                in_run,
+            },
+        ) => ItemContent::Subagent {
             agent_type,
             description,
             status,
             summary: summary.or(old_summary),
             model: model.or(old_model),
             effort: effort.or(old_effort),
-        }),
+            in_run: in_run.or(old_in_run),
+        },
         (_, incoming) => incoming,
     }
 }

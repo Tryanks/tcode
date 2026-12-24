@@ -496,6 +496,7 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
             summary,
             model,
             effort,
+            ..
         }) => {
             agent_type.len().hash(hash);
             description.len().hash(hash);

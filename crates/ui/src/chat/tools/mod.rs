@@ -50,6 +50,7 @@ impl<'a> Call<'a> {
             output,
             status,
             family,
+            ..
         }) = &entry.content
         else {
             return None;

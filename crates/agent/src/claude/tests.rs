@@ -1,6 +1,9 @@
 use super::*;
 use crate::test_support::{TempDir, attachment as file, ev::select, j, sample_mcp_registrations};
-use crate::{PlanStepStatus, UserInputQuestion, assert_any_ev, assert_ev, extract_ev};
+use crate::{
+    PlanStepStatus, RunPlace, UserInputQuestion, Workflow, WorkflowPhase, assert_any_ev, assert_ev,
+    extract_ev,
+};
 
 fn ctrl_ok(request_id: &str, response: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":response}})
@@ -3448,37 +3451,38 @@ impl WorkflowReplay {
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Shown {
-    agent_type: String,
-    description: String,
-    status: ItemStatus,
-    summary: Option<String>,
-    model: Option<String>,
+fn ended<'a>(events: &'a [AgentEvent], id: &str) -> &'a ItemContent {
+    let last = events
+        .iter()
+        .rfind(|event| {
+            matches!(event, AgentEvent::ItemStarted(item) | AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item) if item.id == id)
+        });
+    match last {
+        Some(AgentEvent::ItemCompleted(item)) => &item.content,
+        other => panic!("{id} does not end with ItemCompleted: {other:?}"),
+    }
 }
 
-fn shown(events: &[AgentEvent], id: &str) -> Shown {
-    let item = subagent_snapshots(events, id)
-        .pop()
-        .unwrap_or_else(|| panic!("{id} is never shown"));
-    let ItemContent::Subagent {
-        agent_type,
-        description,
+fn run_agent(
+    label: &str,
+    status: ItemStatus,
+    summary: Option<&str>,
+    model: &str,
+    place: RunPlace,
+) -> ItemContent {
+    ItemContent::Subagent {
+        agent_type: "workflow-subagent".into(),
+        description: label.into(),
         status,
-        summary,
-        model,
-        ..
-    } = &item.content
-    else {
-        unreachable!()
-    };
-    Shown {
-        agent_type: agent_type.clone(),
-        description: description.clone(),
-        status: *status,
-        summary: summary.clone(),
-        model: model.clone(),
+        summary: summary.map(str::to_owned),
+        model: Some(model.into()),
+        effort: None,
+        in_run: Some(place),
     }
+}
+
+fn queued(item: &ThreadItem) -> bool {
+    matches!(&item.content, ItemContent::Subagent { in_run: Some(place), .. } if place.queued)
 }
 
 fn children_of<'a>(events: &'a [AgentEvent], parent: &str) -> Vec<&'a str> {
@@ -3495,50 +3499,84 @@ fn children_of<'a>(events: &'a [AgentEvent], parent: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn a_workflow_run_is_a_subagent_holding_its_script_call_and_one_subagent_per_agent() {
+fn a_workflow_run_is_its_tool_call_with_one_subagent_per_agent() {
     const RUN: &str = "toolu_010000000000000000000001";
     let events = smol::block_on(WorkflowReplay::new("workflow_run").finish());
 
+    let ItemContent::ToolCall {
+        name,
+        input,
+        output: Some(output),
+        status: ItemStatus::Completed,
+        workflow: Some(workflow),
+        ..
+    } = ended(&events, RUN)
+    else {
+        panic!("the run is not a completed tool call");
+    };
+    assert_eq!(name, "Workflow");
+    assert!(
+        input["script"]
+            .as_str()
+            .is_some_and(|script| script.contains("name: 'scout-wrap'"))
+    );
+    assert!(output.starts_with("Workflow launched in background. Task ID: w00000001"));
+    let phase = |index, title: &str| WorkflowPhase {
+        index,
+        title: title.into(),
+    };
     assert_eq!(
-        shown(&events, RUN),
-        Shown {
-            agent_type: "scout-wrap".into(),
+        **workflow,
+        Workflow {
+            name: "scout-wrap".into(),
             description: "Two parallel scouts, then one wrap agent".into(),
-            status: ItemStatus::Completed,
+            phases: vec![phase(1, "Scout"), phase(2, "Wrap")],
             summary: Some(
                 r#"Dynamic workflow "Two parallel scouts, then one wrap agent" completed"#.into(),
             ),
-            model: None,
         }
     );
+    assert!(subagent_snapshots(&events, RUN).is_empty());
     assert_any_ev!(events, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None } if item_id == RUN);
     assert_any_ev!(events, AgentEvent::BackgroundTaskList { tasks } if tasks.iter().any(|task| task.kind == crate::BackgroundKind::Agent && task.item_id.as_deref() == Some(RUN)));
-    assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { name, input, output: Some(output), status: ItemStatus::Completed, .. }, .. })
-        if *id == format!("{RUN}:call") && name == "Workflow" && input["script"].as_str().is_some_and(|script| script.contains("name: 'scout-wrap'")) && output.starts_with("Workflow launched in background. Task ID: w00000001"));
 
     let agents = [
-        (1, "Scout", "scout:a", "Acknowledged."),
-        (2, "Scout", "scout:b", "Acknowledged"),
-        (3, "Wrap", "wrap", "done"),
+        (1, 1, "scout:a", "Acknowledged."),
+        (2, 1, "scout:b", "Acknowledged"),
+        (3, 2, "wrap", "done"),
     ];
-    let mut expected = vec![format!("{RUN}:call")];
-    expected.extend(agents.iter().map(|(index, ..)| format!("{RUN}:{index}")));
-    assert_eq!(children_of(&events, RUN), expected);
+    assert_eq!(
+        children_of(&events, RUN),
+        agents
+            .map(|(index, ..)| format!("{RUN}:{index}"))
+            .each_ref()
+    );
     for (index, phase, label, result) in agents {
         let id = format!("{RUN}:{index}");
         assert_eq!(
-            shown(&events, &id),
-            Shown {
-                agent_type: phase.into(),
-                description: label.into(),
-                status: ItemStatus::Completed,
-                summary: Some(result.into()),
-                model: Some("claude-sonnet-5-5".into()),
-            }
+            *ended(&events, &id),
+            run_agent(
+                label,
+                ItemStatus::Completed,
+                Some(result),
+                "claude-sonnet-5-5",
+                RunPlace {
+                    phase: Some(phase),
+                    tokens: Some(15746),
+                    tool_calls: Some(0),
+                    ..RunPlace::default()
+                }
+            )
         );
         assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. })
             if *parent == id && text == result);
     }
+    let waited: Vec<_> = subagent_snapshots(&events, &format!("{RUN}:2"))
+        .into_iter()
+        .map(queued)
+        .collect();
+    assert_eq!(waited, [true, false, false]);
+    assert!(!queued(subagent_snapshots(&events, &format!("{RUN}:1"))[0]));
 }
 
 #[test]
@@ -3566,41 +3604,162 @@ fn a_stopped_workflow_run_ends_each_agent_as_the_harness_reported_it() {
         replay.finish().await
     });
 
-    assert_eq!(
-        shown(&events, RUN),
-        Shown {
-            agent_type: "fail-stop".into(),
-            description: "One failing agent, then a long agent to stop".into(),
-            status: ItemStatus::Interrupted,
-            summary: Some("One failing agent, then a long agent to stop".into()),
-            model: None,
-        }
-    );
-    let bad_model = shown(&events, &format!("{RUN}:1"));
-    assert_eq!(
-        (bad_model.status, bad_model.model.as_deref()),
-        (ItemStatus::Failed, Some("claude-does-not-exist-9"))
-    );
-    assert!(
-        bad_model
-            .summary
-            .is_some_and(|error| error.contains("claude-does-not-exist-9"))
-    );
-    let good = shown(&events, &format!("{RUN}:2"));
-    assert_eq!(
-        (good.status, good.summary.as_deref()),
-        (ItemStatus::Completed, Some("ok"))
-    );
-    let long = shown(&events, &format!("{RUN}:3"));
-    assert_eq!(
-        (long.status, long.summary.as_deref()),
-        (
-            ItemStatus::Interrupted,
-            Some("Stopped because the workflow was stopped")
-        )
-    );
+    assert_ev!(ended(&events, RUN), ItemContent::ToolCall { status: ItemStatus::Interrupted, workflow: Some(workflow), .. }
+        if workflow.summary.as_deref() == Some("One failing agent, then a long agent to stop"));
+    assert_ev!(ended(&events, &format!("{RUN}:1")), ItemContent::Subagent { status: ItemStatus::Failed, model: Some(model), summary: Some(error), .. }
+        if model == "claude-does-not-exist-9" && error.contains("claude-does-not-exist-9"));
+    assert_ev!(ended(&events, &format!("{RUN}:2")), ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(result), .. } if result == "ok");
+    assert_ev!(ended(&events, &format!("{RUN}:3")), ItemContent::Subagent { status: ItemStatus::Interrupted, summary: Some(reason), .. }
+        if reason == "Stopped because the workflow was stopped");
     assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::CommandExecution { command, output, status: ItemStatus::Failed, .. }, .. })
         if *parent == format!("{RUN}:3") && command == "sleep 90" && output.starts_with("The user doesn't want to proceed with this tool use."));
+}
+
+fn workflow_frames(run: &str, task: &str, progress: Value, end: Value) -> Vec<Value> {
+    let mut end = end;
+    for (key, value) in [
+        ("type", json!("system")),
+        ("subtype", json!("task_notification")),
+        ("task_id", json!(task)),
+        ("tool_use_id", json!(run)),
+        ("status", json!("completed")),
+        (
+            "summary",
+            json!("Dynamic workflow \"Sweep the shelves\" completed"),
+        ),
+    ] {
+        end[key] = value;
+    }
+    vec![
+        json!({"type":"assistant","message":{"id":format!("msg-{run}"),"role":"assistant","content":[{"type":"tool_use","id":run,"name":"Workflow","input":{"scriptPath":"/work/example/sweep.js"}}]}}),
+        json!({"type":"system","subtype":"task_started","task_id":task,"tool_use_id":run,"task_type":"local_workflow","workflow_name":"sweep","description":"Sweep the shelves"}),
+        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":run,"content":format!("Workflow launched in background. Task ID: {task}"),"is_error":false}]},"tool_use_result":{"status":"async_launched","taskId":task,"taskType":"local_workflow","workflowName":"sweep","summary":"Sweep the shelves","transcriptDir":"/work/example/run"}}),
+        json!({"type":"system","subtype":"task_progress","task_id":task,"tool_use_id":run,"workflow_progress":progress}),
+        end,
+    ]
+}
+
+fn feed_workflow(mapper: &mut Mapper, frames: Vec<Value>) -> Vec<AgentEvent> {
+    let mut events: Vec<_> = frames
+        .into_iter()
+        .flat_map(|frame| mapper.on_message(frame))
+        .collect();
+    for id in std::mem::take(&mut mapper.tailed) {
+        events.extend(mapper.on_tail_notice(SubagentTailNotice {
+            parent_id: id,
+            events: Vec::new(),
+            model: None,
+            user_rows: 0,
+            stopped: true,
+        }));
+    }
+    events
+}
+
+#[test]
+fn a_trimmed_end_frame_resets_nothing_and_interrupts_no_agent_it_leaves_out() {
+    let events = feed_workflow(
+        &mut Mapper::new(),
+        workflow_frames(
+            "run",
+            "task",
+            json!([
+                {"type":"workflow_phase","index":1,"title":"Dust"},
+                {"type":"workflow_agent","index":1,"label":"top","phaseIndex":1,"phaseTitle":"Dust","agentId":"agent-1","agentType":"Explore","model":"claude-sonnet-5-5","state":"done","startedAt":10,"queuedAt":9,"tokens":120,"toolCalls":2,"durationMs":5,"resultPreview":"Top is clean"},
+                {"type":"workflow_agent","index":2,"label":"middle","phaseIndex":1,"phaseTitle":"Dust","agentId":"agent-2","model":"claude-sonnet-5-5","state":"start","startedAt":11,"queuedAt":9},
+                {"type":"workflow_agent","index":3,"label":"bottom","phaseIndex":1,"phaseTitle":"Dust","agentId":"agent-3","model":"claude-sonnet-5-5","state":"start","startedAt":12,"queuedAt":9},
+            ]),
+            json!({
+                "workflow_progress": [
+                    {"type":"workflow_phase","index":1,"title":"Dust"},
+                    {"type":"workflow_agent","index":1,"label":"top","phaseIndex":1,"agentId":"agent-1","state":"done","startedAt":10,"queuedAt":9,"tokens":120,"toolCalls":2,"durationMs":5},
+                    {"type":"workflow_agent","index":2,"label":"middle","phaseIndex":1,"agentId":"agent-2","state":"start","startedAt":11,"queuedAt":9},
+                ],
+                "workflow_progress_omitted": 1,
+            }),
+        ),
+    );
+
+    let place = |tokens, tool_calls| RunPlace {
+        phase: Some(1),
+        tokens,
+        tool_calls,
+        ..RunPlace::default()
+    };
+    let mut top = run_agent(
+        "top",
+        ItemStatus::Completed,
+        Some("Top is clean"),
+        "claude-sonnet-5-5",
+        place(Some(120), Some(2)),
+    );
+    if let ItemContent::Subagent { agent_type, .. } = &mut top {
+        *agent_type = "Explore".into();
+    }
+    assert_eq!(*ended(&events, "run:1"), top);
+    for (id, label, status) in [
+        ("run:2", "middle", ItemStatus::Interrupted),
+        ("run:3", "bottom", ItemStatus::Completed),
+    ] {
+        assert_eq!(
+            *ended(&events, id),
+            run_agent(label, status, None, "claude-sonnet-5-5", place(None, None))
+        );
+    }
+}
+
+#[test]
+fn a_resumed_run_reuses_the_first_runs_agent_only_when_it_is_known() {
+    let row = json!([{"type":"workflow_agent","index":1,"label":"top","agentId":"agent-1","model":"claude-sonnet-5-5","state":"done","startedAt":10,"resultPreview":"Top is clean"}]);
+    let mut cached = row.clone();
+    cached[0]["cached"] = json!(true);
+    let first = workflow_frames(
+        "first",
+        "task-1",
+        row.clone(),
+        json!({"workflow_progress": row}),
+    );
+    let second = || {
+        workflow_frames(
+            "second",
+            "task-2",
+            cached.clone(),
+            json!({"workflow_progress": cached}),
+        )
+    };
+    let reuses = |cached_from: Option<&str>| {
+        run_agent(
+            "top",
+            ItemStatus::Completed,
+            Some("Top is clean"),
+            "claude-sonnet-5-5",
+            RunPlace {
+                cached_from: cached_from.map(str::to_owned),
+                ..RunPlace::default()
+            },
+        )
+    };
+    let reads_a_transcript = |mapper: &mut Mapper| {
+        mapper
+            .take_tail_requests()
+            .iter()
+            .any(|request| matches!(request, TailRequest::Start { parent_id, .. } if parent_id == "second:1"))
+    };
+
+    let mut mapper = Mapper::new();
+    feed_workflow(&mut mapper, first);
+    assert_eq!(
+        *ended(&feed_workflow(&mut mapper, second()), "second:1"),
+        reuses(Some("first:1"))
+    );
+    assert!(!reads_a_transcript(&mut mapper));
+
+    let mut fresh = Mapper::new();
+    assert_eq!(
+        *ended(&feed_workflow(&mut fresh, second()), "second:1"),
+        reuses(None)
+    );
+    assert!(reads_a_transcript(&mut fresh));
 }
 
 #[test]
@@ -3669,6 +3828,8 @@ fn a_retried_workflow_agent_is_read_from_its_new_transcript_after_its_tail_stopp
         }
     }
     assert_eq!(prompts.len(), 2, "both attempts' prompts are shown");
+    assert_any_ev!(events, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::InProgress, summary: Some(cleared), in_run: Some(RunPlace { tokens: None, tool_calls: None, .. }), .. }, .. })
+        if *id == bad_model && cleared.is_empty());
     assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. })
         if *parent == bad_model && text == "ok on retry");
 }

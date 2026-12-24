@@ -1888,6 +1888,7 @@ impl Actor {
                 output: (!rationale.is_empty()).then(|| rationale.to_owned()),
                 status: item_status,
                 family: Some(Box::new(family)),
+                workflow: None,
             },
         );
         self.events

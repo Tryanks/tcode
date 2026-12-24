@@ -289,6 +289,7 @@ impl Agents {
                         summary,
                         model,
                         effort,
+                        ..
                     }) = &entry.content
                     else {
                         continue;

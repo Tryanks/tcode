@@ -149,6 +149,7 @@ crate::serde_types! {
         ? guide_for: Option<crate::collaboration::ModelRef>,
         ? parent_session_id: Option<String>,
         ? native_subagent: Option<String>,
+        ? workflow_run: Option<String>,
         ? cancelled_at: Option<u64>,
         ? cut_off: Option<CutOff>,
         ? expectation: Option<ChildExpectation>,
@@ -355,7 +356,7 @@ impl SessionMeta {
                 settled_override unsettled_at auto_settle_disabled_at pinned_at pin_order
                 draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
-                acp_agent_id collaboration_id guide_for parent_session_id native_subagent
+                acp_agent_id collaboration_id guide_for parent_session_id native_subagent workflow_run
                 cancelled_at cut_off expectation follow_up parked_at settle_suggestion_dismissed_at
                 self_settle started_by control_watches remote_parent remote_children remote_watches
             ]

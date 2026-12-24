@@ -1140,6 +1140,7 @@ pub(in crate::chat) mod tests {
             finished_ts: None,
             background: false,
             turn: 0,
+            agents: Vec::new(),
         })
     }
 
@@ -1210,6 +1211,7 @@ pub(in crate::chat) mod tests {
                 status,
                 image_reads,
                 family: None,
+                workflow: None,
             }),
         )
     }
@@ -1291,6 +1293,7 @@ pub(in crate::chat) mod tests {
                     summary: None,
                     model: None,
                     effort: None,
+                    in_run: None,
                 }),
             ),
             start(
