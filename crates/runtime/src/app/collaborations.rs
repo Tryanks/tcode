@@ -8,13 +8,26 @@ impl AppState {
         collaboration_id: &str,
         cx: &mut HostCx,
     ) {
-        let Some(lead) = self
-            .settings
-            .collaboration(collaboration_id)
-            .map(|collaboration| collaboration.lead.clone())
-        else {
+        let Some(collaboration) = self.settings.collaboration(collaboration_id).cloned() else {
             return;
         };
+        let held = self
+            .resident(target_id)
+            .filter(|active| {
+                !active.draft
+                    && active.meta.dual.is_some()
+                    && active.meta.collaboration_id.as_deref() == Some(collaboration_id)
+            })
+            .map(ActiveSession::between_turns);
+        if let Some(between_turns) = held
+            && collaboration.is_dual()
+        {
+            if between_turns {
+                self.refresh_pair(target_id, cx);
+            }
+            return;
+        }
+        let lead = collaboration.lead.clone();
         self.set_active_model(
             target_id,
             lead.provider,
@@ -22,7 +35,17 @@ impl AppState {
             lead.profile_id,
             cx,
         );
-        self.set_collaboration(target_id, Some(collaboration_id.to_owned()), cx);
+        let Some(mut meta) = self.resident(target_id).map(|active| active.meta.clone()) else {
+            return;
+        };
+        meta.collaboration_id = Some(collaboration_id.to_owned());
+        self.form_pair(&mut meta, &collaboration);
+        if let Some(active) = self.resident_mut(target_id) {
+            active.meta = meta;
+        }
+        self.refresh_collaboration_briefs();
+        self.refresh_control_access();
+        self.preview_draft_or_persist_active(target_id, cx);
     }
 
     pub(crate) fn set_collaboration(
@@ -31,10 +54,16 @@ impl AppState {
         collaboration_id: Option<String>,
         cx: &mut HostCx,
     ) {
+        let dual = self
+            .resident(target_id)
+            .is_some_and(|active| active.meta.dual.is_some());
+        if dual {
+            self.dissolve_pair(target_id, cx);
+        }
         let Some(active) = self.resident_mut(target_id) else {
             return;
         };
-        if active.meta.collaboration_id == collaboration_id {
+        if active.meta.collaboration_id == collaboration_id && !dual {
             return;
         }
         active.meta.collaboration_id = collaboration_id;
@@ -49,10 +78,16 @@ impl AppState {
     }
 
     pub(super) fn collaboration_brief(&self, meta: &SessionMeta) -> Option<String> {
+        if let Some(dual) = &meta.dual {
+            return self
+                .control_server_offered(meta)
+                .then(|| tcode_core::dual::brief(dual.role).to_owned());
+        }
         let collaboration = self
             .settings
             .collaboration(meta.collaboration_id.as_deref()?)?;
-        if !self.control_offered(meta)
+        if collaboration.is_dual()
+            || !self.control_offered(meta)
             || meta.provider.caps().instruction_channel == agent::InstructionChannel::None
         {
             return None;

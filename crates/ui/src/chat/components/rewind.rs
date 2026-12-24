@@ -8,8 +8,11 @@ use agent::{
 };
 use gpui::Axis;
 use gpui_base::{Radio, RadioGroup};
+use tcode_core::notice::HostNotice;
 use tcode_core::session::{EntryContent, Rewound, TimelineEntry};
 
+use super::disclosure::notice_label;
+use crate::chat::model::user_notice;
 use crate::overlay::{Dialog, DialogActions};
 use crate::store::RewindTarget;
 
@@ -190,6 +193,7 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
     let includes_files = panel.selected.includes_files();
     let target = &panel.target;
     let notes = [
+        target.undoes_hand_over.then(|| ts!("note.hand_over")),
         (panel.no_files).then(|| ts!("preview.no_files")),
         (includes_files && !target.rewind.restores_command_edits)
             .then(|| ts!("note.command_edits", harness = harness.as_str())),
@@ -469,7 +473,7 @@ pub(crate) fn rewound_divider(
     expanded: bool,
     on_toggle: Handler,
     undo: Option<DividerUndo>,
-    harness: String,
+    (harness, writer): (String, String),
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
@@ -579,14 +583,14 @@ pub(crate) fn rewound_divider(
             expanded,
             window,
             cx,
-            |_, cx| removed_turns(&key, &rewound, &harness, cx),
+            |_, cx| removed_turns(&key, &rewound, &writer, cx),
         );
         kids!(v_flex().w_full().gap_1(), row, ..body).into_any_element()
     })
     .into_any_element()
 }
 
-fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyElement {
+fn removed_turns(key: &str, rewound: &Rewound, mut writer: &str, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut work = 0usize;
@@ -610,12 +614,21 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
         kids!(
             v_flex().w_full().gap_0p5(),
             div().text_xs_tok(cx).text_color(muted).child(who),
-            div().w_full().text_body(false, cx).child(text.to_owned())
+            if !text.is_empty() => div().w_full().text_body(false, cx).child(text.to_owned())
         )
         .into_any_element()
     };
     for entry in &rewound.removed {
+        if let Some(notice @ HostNotice::HandOver { note, .. }) = &user_notice(&entry.content) {
+            flush(&mut work, &mut rows);
+            rows.push(said(
+                notice_label(notice),
+                note.as_deref().unwrap_or_default(),
+            ));
+            continue;
+        }
         match &entry.content {
+            EntryContent::ProviderRelay { to_provider, .. } => writer = to_provider.display_name(),
             EntryContent::Item(ItemContent::UserMessage { text, .. })
             | EntryContent::Steer { text, .. }
             | EntryContent::Feedback { text } => {
@@ -628,7 +641,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
                 if !text.trim().is_empty() =>
             {
                 flush(&mut work, &mut rows);
-                rows.push(said(harness.to_owned(), text.trim()));
+                rows.push(said(writer.to_owned(), text.trim()));
             }
             EntryContent::Item(
                 ItemContent::CommandExecution { .. }

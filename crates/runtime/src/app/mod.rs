@@ -244,6 +244,7 @@ mod control;
 mod cut_off;
 mod dev_servers;
 mod disk_usage;
+mod dual;
 mod events;
 mod git;
 mod harness_worktrees;

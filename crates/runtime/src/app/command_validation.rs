@@ -241,11 +241,21 @@ impl AppState {
         ) || matches!(command, Command::SetGoal { objective, status, .. }
             if objective.is_some() || *status == Some(agent::GoalStatus::Active))
         {
+            let (provider, profile_id, acp_agent_id) = match command {
+                Command::SendTurn { .. }
+                | Command::ScheduleTurn { .. }
+                | Command::ConfirmRelayAndSend { .. } => self.answering_account(active),
+                _ => (
+                    active.meta.provider,
+                    active.meta.profile_id.clone(),
+                    active.meta.acp_agent_id.clone(),
+                ),
+            };
             provider_execution::resolve_selection(
                 &self.settings,
-                active.meta.provider,
-                active.meta.profile_id.as_deref(),
-                active.meta.acp_agent_id.as_deref(),
+                provider,
+                profile_id.as_deref(),
+                acp_agent_id.as_deref(),
             )?;
             if matches!(command, Command::RetryTurn { .. })
                 && let Runtime::Live(commands) = &active.runtime
@@ -312,7 +322,9 @@ impl AppState {
                 && !active.turn_in_flight
                 && !active.preparing_turn()
                 && !active.timeline.turn_running
-                && active.background_task_count == 0,
+                && !active.hand_over_waits()
+                && !active.waits_for_standby()
+                && active.background_work() == 0,
             "no_running_turn",
             "There is no running turn to interrupt."
         );
@@ -322,16 +334,21 @@ impl AppState {
                 | Command::RespondApproval { .. }
                 | Command::RespondUserInput { .. }
         ) {
-            match &active.runtime {
-                Runtime::Live(commands) if !commands.is_closed() => {}
-                Runtime::Starting { .. } if matches!(command, Command::Interrupt { .. }) => {}
-                _ => {
-                    return Err(error(
-                        "no_running_turn",
-                        "The provider is no longer running.",
-                    ));
-                }
-            }
+            let answers = match command {
+                Command::RespondApproval { request_id, .. }
+                | Command::RespondUserInput { request_id, .. } => active
+                    .asker(request_id)
+                    .is_some_and(|(commands, _)| !commands.is_closed()),
+                _ => match &active.runtime {
+                    Runtime::Live(commands) => !commands.is_closed(),
+                    runtime => matches!(runtime, Runtime::Starting { .. }),
+                },
+            };
+            bail_if!(
+                !answers,
+                "no_running_turn",
+                "The provider is no longer running."
+            );
         }
         if matches!(
             command,

@@ -282,7 +282,13 @@ impl WorkspaceStore {
         self.index_replica
             .0
             .iter()
-            .filter(|meta| meta.profile_id.as_deref() == Some(profile_id))
+            .filter(|meta| {
+                let waiting = meta.dual.as_ref().map(|dual| &dual.other.profile_id);
+                [Some(&meta.profile_id), waiting]
+                    .into_iter()
+                    .flatten()
+                    .any(|used| used.as_deref() == Some(profile_id))
+            })
             .count()
     }
 

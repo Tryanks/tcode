@@ -492,6 +492,7 @@ pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
         cached_input_tokens: last.u64_at("cachedInputTokens"),
         output_tokens: last.u64_at("outputTokens"),
         used_tokens: last.u64_at("totalTokens"),
+        prompt_tokens: last.u64_at("inputTokens"),
         ..TokenUsage::default()
     })
 }

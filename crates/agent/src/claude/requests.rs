@@ -21,7 +21,12 @@ impl Mapper {
         format!("tcode-ctrl-{}", self.control_counter)
     }
 
-    pub(super) fn begin_rewind(&mut self, checkpoint_id: String, mode: RewindMode) -> Value {
+    pub(super) fn begin_rewind(
+        &mut self,
+        checkpoint_id: String,
+        mode: RewindMode,
+        last_message: Option<String>,
+    ) -> Value {
         let step = if !mode.includes_files() {
             RewindStep::Conversation
         } else if self.current_turn_id.is_some() {
@@ -32,6 +37,7 @@ impl Mapper {
         self.rewind_request(PendingRewind {
             checkpoint_id,
             mode,
+            last_message,
             step,
             files: None,
             files_failure: None,
@@ -63,6 +69,7 @@ impl Mapper {
             self.rewind_request(PendingRewind {
                 checkpoint_id,
                 mode,
+                last_message: None,
                 step: RewindStep::Preview,
                 files: None,
                 files_failure: None,
@@ -89,12 +96,18 @@ impl Mapper {
                 "user_message_id": checkpoint_id,
                 "dry_run": true,
             }),
-            RewindStep::Conversation => json!({
-                "subtype": "rewind_conversation",
-                "target_message_uuid": checkpoint_id,
-                "interrupt_if_running": true,
-                "allow_summarized_target": true,
-            }),
+            RewindStep::Conversation => {
+                let mut request = json!({
+                    "subtype": "rewind_conversation",
+                    "target_message_uuid": checkpoint_id,
+                    "interrupt_if_running": true,
+                    "allow_summarized_target": true,
+                });
+                if let Some(last_message) = &pending.last_message {
+                    request["last_seen_user_message_uuid"] = json!(last_message);
+                }
+                request
+            }
         };
         let message = self.control_request(request);
         let request_id = message["request_id"]

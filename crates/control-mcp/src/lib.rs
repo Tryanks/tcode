@@ -45,6 +45,7 @@ macro_rules! with_control_tools {
             (local, rewind, Rewind, "rewind", RewindParams, single, "Rewind a thread to an earlier turn via its provider, only when the user asked. files restores tracked files; conversation truncates provider history (log stays appended). Only provider-offered scopes; answers completed, partial or failed."),
             (local, patch_settings, PatchSettings, "patch_settings", PatchSettingsParams, none, "Apply one display-preference settings patch (language, theme, diff word wrap, live command panel, sidebar provider marks, inactive frame throttle, scroll on send, shorten commands). All security, provider, hosting and lifecycle settings are refused."),
             (local, set_title, SetTitle, SET_TITLE, SetTitleParams, none, "Set this thread's title in Tcode's thread list: the subject and outcome of the whole thread in 3-8 words, in the language of the user's request. Call it first in a new conversation, even for a quick question, once you understand the request; later, only if the user changes the goal."),
+            (local, hand_over, HandOver, HAND_OVER, HandOverParams, none, "Pass this thread to the other of its two models, which gets everything it missed. Only this thread's main agent calls it, once, as the last call of its turn: end the turn right after it."),
             (local, set_model_guide, SetModelGuide, SET_MODEL_GUIDE, SetModelGuideParams, none, "Save the collaboration guide for the model this thread was opened to research, replacing its entry in Settings → Collaboration for decision models."),
             (local, list_machines, ListMachines, LIST_MACHINES, ListMachinesParams, none, "List machines in this machine's group (live check): id (for machine param), name, host_name, reachable, accepts_threads, accepts_projects, same_version, this_machine. Reads only."),
             (local, start_thread_on_machine, StartThreadOnMachine, START_THREAD_ON_MACHINE, StartThreadOnMachineParams, none, "Start a thread with a first message on another machine in the group (never blocks you; only when the user asked). Runs on that machine's code, harnesses, models and Settings → Control; no files or attachments transfer. Discover targets with list_machines, list_projects and list_providers passing machine; parameters match start_thread. With subagent: true, its report_result, approvals and questions route back here (control via respond_approval/respond_input/control_thread passing machine; disallowed under a collaboration). Returns thread id, machine, and link. request_id deduplicates retries."),
@@ -124,6 +125,7 @@ pub struct ThreadAccess {
     pub model_guide: bool,
     pub machines: bool,
     pub title: bool,
+    pub hand_over: bool,
 }
 
 impl ThreadAccess {
@@ -134,12 +136,15 @@ impl ThreadAccess {
             model_guide: false,
             machines: false,
             title: false,
+            hand_over: false,
         }
     }
 
     pub fn offers(&self, tool: &str) -> bool {
-        if tool == SET_TITLE {
-            return self.title;
+        match tool {
+            SET_TITLE => return self.title,
+            HAND_OVER => return self.hand_over,
+            _ => {}
         }
         self.enabled
             && match tool {
@@ -152,6 +157,7 @@ impl ThreadAccess {
 }
 
 pub const SET_TITLE: &str = "set_title";
+pub const HAND_OVER: &str = "hand_over";
 const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";

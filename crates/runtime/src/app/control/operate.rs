@@ -317,13 +317,14 @@ impl AppState {
         if let Some(id) = &collaboration {
             if subagent {
                 return Err(
-                    "refused: a collaboration is led by an ordinary thread, which then starts its \
-                     collaborators as subagents; pass subagent: false"
+                    "refused: a collaboration runs in an ordinary thread, not in a subagent; pass \
+                     subagent: false"
                         .into(),
                 );
             }
             if let Some(name) = self
                 .current_meta(&caller.thread_id)
+                .filter(|meta| meta.dual.is_none())
                 .and_then(|meta| meta.collaboration_id.as_deref())
                 .map(|under| self.collaboration_name(under))
             {
@@ -337,6 +338,25 @@ impl AppState {
                     "unknown collaboration: {id}; get_settings lists them under collaborations"
                 ));
             };
+            if let Some((_, executor)) = collaboration.dual_models() {
+                let effort_given = params
+                    .options
+                    .as_ref()
+                    .is_some_and(|options| options.contains_key(agent::EFFORT_OPTION_ID));
+                if effort_given {
+                    return Err(format!(
+                        "refused: the collaboration \"{}\" is of kind dual; its two models and their \
+                         effort are set in Settings → Collaboration",
+                        collaboration.name
+                    ));
+                }
+                self.control_agents_allow(
+                    executor.provider,
+                    executor.profile_id.as_deref(),
+                    None,
+                    Some(&executor.model),
+                )?;
+            }
             let lead = collaboration.lead.clone();
             if params.provider.is_some() || params.model.is_some() || params.profile.is_some() {
                 return Err(format!(
@@ -497,6 +517,14 @@ impl AppState {
             meta.option_selections
                 .extend(self.initial_permission_selection(Some(&project.id), provider, None));
         }
+        if let Some(collaboration) = meta
+            .collaboration_id
+            .as_deref()
+            .and_then(|id| self.settings.collaboration(id))
+            .cloned()
+        {
+            self.form_pair(&mut meta, &collaboration);
+        }
         if let Some(space) = &caller.space {
             self.fit_to_policy(&space.policy, &mut meta)
                 .map_err(refusal)?;
@@ -524,6 +552,7 @@ impl AppState {
     ) -> Result<(), String> {
         let Some(collaboration) = self
             .current_meta(&caller.thread_id)
+            .filter(|meta| meta.dual.is_none())
             .and_then(|meta| meta.collaboration_id.as_deref())
             .and_then(|id| self.settings.collaboration(id))
         else {
@@ -939,6 +968,16 @@ impl AppState {
         let meta = self
             .find_meta(target)
             .ok_or_else(|| skipped("unknown thread".into()))?;
+        let of_the_scheme = match &op {
+            RunOp::SetModel { .. } => true,
+            RunOp::SetOption { id, .. } => id == agent::EFFORT_OPTION_ID,
+            _ => false,
+        };
+        if of_the_scheme && meta.dual.is_some() {
+            return Err(failed(
+                "this thread runs a Dual collaboration; its two models and their effort are set in Settings → Collaboration".into(),
+            ));
+        }
         let session_id = target.to_owned();
         if let RunOp::Cancel = op {
             if !self.own_subagent(caller, &meta) {
@@ -1572,7 +1611,7 @@ impl AppState {
         let target = params.thread_id;
         if self
             .find_meta(&target)
-            .is_some_and(|meta| meta.provider.caps().rewind.is_none())
+            .is_some_and(|meta| meta.provider.caps().rewind.is_none() && meta.dual.is_none())
             && !self
                 .resident(&target)
                 .is_some_and(|active| active.timeline.has_relays())

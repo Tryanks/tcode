@@ -1,4 +1,4 @@
-use agent::{EFFORT_OPTION_ID, ProviderKind};
+use agent::{DualRole, EFFORT_OPTION_ID, ProviderKind};
 
 use crate::settings::{Settings, provider_key};
 
@@ -49,10 +49,17 @@ impl CollaborationMember {
 }
 
 crate::serde_types! {
+    pub enum CollaborationKind @copy @eq @snake {
+        Team,
+        Dual,
+    }
+
     pub struct Collaboration @eq {
         id: String,
         name: String,
+        ? kind: Option<CollaborationKind>,
         lead: ModelRef,
+        ? lead_effort: Option<String>,
         ? lead_mandate: String,
         ? members: Vec<CollaborationMember>,
         ? favorite: bool,
@@ -76,6 +83,39 @@ crate::serde_types! {
     pub struct RoleTemplate @eq {
         name: String,
         mandate: String,
+    }
+}
+
+impl Collaboration {
+    pub fn is_dual(&self) -> bool {
+        self.kind == Some(CollaborationKind::Dual)
+    }
+
+    pub fn dual_models(&self) -> Option<(&ModelRef, &ModelRef)> {
+        let [executor] = self.members.as_slice() else {
+            return None;
+        };
+        self.is_dual().then_some((&self.lead, &executor.model))
+    }
+
+    pub fn dual_effort(&self, role: DualRole) -> Option<&str> {
+        match role {
+            DualRole::Lead => self.lead_effort.as_deref(),
+            DualRole::Executor => self.members.first()?.efforts.first().map(String::as_str),
+        }
+    }
+
+    pub(crate) fn saved_over(mut self, held: Option<&Self>) -> Result<Self, &'static str> {
+        if self.kind.is_none()
+            && let Some(held) = held
+        {
+            self.kind = held.kind;
+            self.lead_effort.clone_from(&held.lead_effort);
+        }
+        if self.is_dual() && self.members.len() != 1 {
+            return Err("A Dual scheme has exactly one executing model.");
+        }
+        Ok(self)
     }
 }
 
@@ -206,6 +246,33 @@ mod tests {
         }]);
         let collaborations: Vec<Collaboration> = serde_json::from_value(stored.clone()).unwrap();
         assert_eq!(serde_json::to_value(&collaborations).unwrap(), stored);
+    }
+
+    #[test]
+    fn a_save_that_names_no_kind_keeps_a_dual_scheme() {
+        let scheme = |value: serde_json::Value| serde_json::from_value::<Collaboration>(value);
+        let held = scheme(serde_json::json!({
+            "id": "pair", "name": "Pair", "kind": "dual", "lead_effort": "high",
+            "lead": {"provider": "claude_code", "model": "strong"},
+            "members": [{"id": "m1", "provider": "codex", "model": "fast"}],
+        }))
+        .unwrap();
+        let renamed = scheme(serde_json::json!({
+            "id": "pair", "name": "Renamed",
+            "lead": {"provider": "claude_code", "model": "strong"},
+            "members": [{"id": "m1", "provider": "codex", "model": "fast"}],
+        }))
+        .unwrap()
+        .saved_over(Some(&held))
+        .unwrap();
+        assert!(renamed.is_dual());
+        assert_eq!(renamed.dual_effort(DualRole::Lead), Some("high"));
+
+        let alone = Collaboration {
+            members: Vec::new(),
+            ..held
+        };
+        assert!(alone.saved_over(None).is_err());
     }
 
     #[test]

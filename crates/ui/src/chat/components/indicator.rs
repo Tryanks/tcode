@@ -183,11 +183,18 @@ pub(crate) struct RunningActivityRow {
 
 const MAX_SHOWN_RUNNING_ACTIVITIES: usize = 3;
 
+#[derive(Clone)]
+pub(crate) struct Worker {
+    pub(crate) glyph: Icon,
+    pub(crate) label: String,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn turn_working_indicator(
     turn: usize,
     started_at: Option<u64>,
     stopping: bool,
+    worker: Option<Worker>,
     served_model: Option<String>,
     running_activities: &[RunningActivityRow],
     motion: &crate::motion::owned::Owned,
@@ -209,6 +216,17 @@ pub(crate) fn turn_working_indicator(
             started_at,
             stopping,
         },
+        ..worker.map(|worker| {
+            kids!(
+                h_flex()
+                    .id_dbg(ss!("working-model-{turn}"))
+                    .min_w_0()
+                    .gap_1p5()
+                    .items_center(),
+                worker.glyph.flex_none().xsmall(),
+                fade_text(worker.label)
+            )
+        }),
         crate::motion::Sampled::new(move |window, cx| {
             let id = ss!("served-model-{turn}");
             match motion.shown(id.clone(), served_model, window, cx) {

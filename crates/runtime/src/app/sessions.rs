@@ -410,6 +410,8 @@ impl AppState {
                 resident.meta.moved_from = meta.moved_from.clone();
                 resident.meta.resume_cursor = meta.resume_cursor.clone();
                 resident.meta.pending_fork = meta.pending_fork.clone();
+                resident.meta.dual = meta.dual.clone();
+                resident.settle_standby();
             }
             self.persist_meta(&meta, cx);
             if let Some(moved) = moved {
@@ -556,6 +558,7 @@ impl AppState {
         }
         if let Some(resident) = self.resident_mut(session_id) {
             resident.meta = meta.clone();
+            resident.settle_standby();
             resident.git_branch = None;
             resident.branches.clear();
         }
@@ -599,6 +602,10 @@ impl AppState {
         }
         meta.cwd = cwd.to_path_buf();
         meta.updated_at = cx.clock().unix_secs();
+        if let Some(dual) = &mut meta.dual {
+            dual.directory_changed(true);
+        }
+        session.settle_standby();
         session.live_cwd = cwd.to_path_buf();
         session.git_branch = None;
         session.branches.clear();
@@ -1211,7 +1218,7 @@ impl AppState {
     pub(super) fn thread_busy(&self, id: &str) -> bool {
         self.resident(id).is_some_and(|session| {
             session.has_live_run()
-                || session.background_task_count > 0
+                || session.background_work() > 0
                 || !session.timeline.pending_approvals.is_empty()
                 || session
                     .timeline
@@ -1665,6 +1672,7 @@ impl AppState {
             .filter(|id| !deleted.contains(*id))
             .collect();
         for parent in parents {
+            self.subagent_changed(parent, cx);
             self.evaluate_thread_settlement(parent, cx);
         }
         self.persist_settings(cx);
@@ -2521,13 +2529,23 @@ impl AppState {
     }
 
     pub(super) fn interrupt_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        self.interrupt_items(id, |_| true, cx);
+    }
+
+    pub(super) fn interrupt_items(
+        &mut self,
+        id: &str,
+        lost: impl Fn(&str) -> bool,
+        cx: &mut HostCx,
+    ) {
         let Some(items) = self
             .resident(id)
             .map(|session| session.timeline.interrupted_process_work())
         else {
             return;
         };
-        for item in items {
+        let lost = |item: &ThreadItem| lost(item.run_id().unwrap_or(&item.id));
+        for item in items.into_iter().filter(lost) {
             self.record_event(id, &AgentEvent::ItemCompleted(item), cx);
         }
     }
@@ -2553,7 +2571,7 @@ impl AppState {
                 && !parked.turn_in_flight
                 && parked.delivery_in_flight.is_none()
                 && (parked.queue.is_empty() || parked.queue_held)
-                && parked.background_task_count == 0
+                && parked.background_work() == 0
                 && !self.rewind_requests.contains_key(session_id);
             let needs_restart = matches!(parked.runtime, Runtime::Idle)
                 && !parked.queue.is_empty()
@@ -2600,10 +2618,13 @@ impl AppState {
 
 fn move_meta(meta: &mut SessionMeta, cwd: PathBuf) -> Option<AgentEvent> {
     let from = std::mem::replace(&mut meta.cwd, cwd);
-    if meta.provider.caps().session_move
+    let sessions_move = meta.provider.caps().session_move
         && meta.resume_cursor.is_some()
-        && meta.moved_from.is_none()
-    {
+        && meta.moved_from.is_none();
+    if let Some(dual) = &mut meta.dual {
+        dual.directory_changed(sessions_move);
+    }
+    if sessions_move {
         return Some(AgentEvent::SessionMoved {
             from,
             to: meta.cwd.clone(),

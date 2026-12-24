@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use agent::{
-    ApprovalRequest, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderKind,
-    RewindMode, TokenUsage,
+    ApprovalRequest, DualRole, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand,
+    ProviderKind, RewindMode, TokenUsage,
 };
 use tcode_core::{
     git::{GitAction, GitStatus},
@@ -191,11 +191,13 @@ crate::wire::wire_types! {
         pub git_branch: Option<String>, pub branches: Vec<String>, pub draft: bool, pub draft_workspace: WorkspaceMode,
         pub worktree: Option<WorktreeInfo>, pub preparing_worktree: bool, pub relay_confirmation: Option<(String, String)>,
         pub model_pending_restart: bool, pub options_pending_restart: bool,
-        ? pub injected_tools: InjectedTools, ? pub control: ControlStatus,
+        ? pub injected_tools: InjectedTools, ? pub control: ControlStatus, ? pub dual: DualStatus,
     }
+    pub struct DualStatus { pub role: DualRole, pub lead: DualSeat, pub executor: DualSeat }
+    pub struct DualSeat { pub provider: ProviderKind, ? pub profile_id: String, ? pub model: String, ? pub effort: String }
     pub struct ChildRequests @part { pub child_id: String, * pub approvals: ApprovalRequest, ? pub user_input: PendingUserInput }
     pub struct ForkStatus @copy { ! pub blocked: bool, ! pub left_only: bool }
-    pub struct RewindStatus { pub modes: Vec<RewindMode>, pub first_turn_conversation: bool, pub steer_targets: bool, pub later_history: agent::LaterHistory, pub preview: agent::RewindPreviewKind, pub restores_command_edits: bool, ? pub blocked: RewindBlocked, ? pub pending: PendingRewind }
+    pub struct RewindStatus { pub modes: Vec<RewindMode>, pub first_turn_conversation: bool, pub steer_targets: bool, pub later_history: agent::LaterHistory, pub preview: agent::RewindPreviewKind, pub restores_command_edits: bool, ? pub last_hand_over: usize, ? pub blocked: RewindBlocked, ? pub pending: PendingRewind }
     pub enum RewindBlocked @copy @snake { InProgress, Delivering }
     pub struct PendingRewind { pub checkpoint_id: String, pub mode: RewindMode, ! pub undo: bool }
     pub struct ControlStatus { pub self_settle: Option<tcode_core::control::SelfSettleGrant>, pub tools_offered: bool }
@@ -411,6 +413,12 @@ impl RewindStatus {
         self.modes.contains(&mode)
             && (!steer || (self.steer_targets && mode == RewindMode::Conversation))
             && (turn > 0 || steer || self.first_turn_conversation || !mode.includes_conversation())
+            && (!self.undoes_hand_over(turn, steer) || (!steer && mode == RewindMode::Conversation))
+    }
+
+    pub fn undoes_hand_over(&self, turn: usize, steer: bool) -> bool {
+        self.last_hand_over
+            .is_some_and(|opened| turn < opened || (turn == opened && !steer))
     }
 }
 

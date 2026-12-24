@@ -213,6 +213,7 @@ impl Grok {
             cached_input_tokens: Some(count("cache_read_input_tokens")),
             output_tokens: Some(count("output_tokens")),
             used_tokens: Some(prompt + count("output_tokens")),
+            prompt_tokens: Some(prompt),
             context_window: models.window(),
             ..TokenUsage::default()
         };
@@ -279,7 +280,7 @@ impl Grok {
                 .zip(state.turn())
                 .map(|(index, turn_id)| AgentEvent::TurnCheckpoint {
                     turn_id: turn_id.to_owned(),
-                    checkpoint_id: index.to_string(),
+                    checkpoint_id: format!("{running}:{index}"),
                 })
                 .into_iter()
                 .collect();
@@ -732,6 +733,7 @@ impl Dialect for Grok {
                     message: format!("Grok did not accept the steer: {}", describe(&err)),
                 })
                 .await;
+            session.emit(AgentEvent::SteerRejected { request_id }).await;
         }
     }
 
@@ -788,6 +790,7 @@ impl Dialect for Grok {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                ..
             } => Some(
                 match self
                     .execute(&session, &session_id, &checkpoint_id, mode)
@@ -1159,7 +1162,10 @@ fn list<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 fn prompt_index(checkpoint_id: &str) -> Result<usize, RewindFailure> {
-    checkpoint_id.parse().map_err(|_| {
+    let number = checkpoint_id
+        .rsplit_once(':')
+        .map_or(checkpoint_id, |(_, number)| number);
+    number.parse().map_err(|_| {
         RewindFailure::new(
             RewindFailureReason::TargetNotFound,
             format!("`{checkpoint_id}` is not a Grok prompt number"),

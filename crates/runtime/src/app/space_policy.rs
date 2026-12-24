@@ -39,7 +39,17 @@ impl AppState {
         if !policy.allows_class(class) {
             return Err(policy_error(approval_refusal(policy.approval)));
         }
-        Ok(())
+        let Some(other) = meta.dual.as_ref().map(|dual| &dual.other) else {
+            return Ok(());
+        };
+        self.setup_allowed(
+            policy,
+            &SessionMeta {
+                option_selections: other.option_selections.clone(),
+                profile_id: other.profile_id.clone(),
+                ..SessionMeta::new(other.provider, meta.cwd.clone(), other.model.clone())
+            },
+        )
     }
 
     pub(super) fn session_runs_under(
@@ -99,6 +109,25 @@ impl AppState {
                 model.as_deref().unwrap_or("the profile's default")
             )))
         }
+    }
+
+    pub(super) fn collaboration_allowed(
+        &self,
+        policy: &SpacePolicy,
+        collaboration: &tcode_core::collaboration::Collaboration,
+    ) -> Result<(), ProtocolError> {
+        let executor = collaboration.dual_models().map(|(_, executor)| executor);
+        [Some(&collaboration.lead), executor]
+            .into_iter()
+            .flatten()
+            .try_for_each(|model| {
+                self.model_allowed(
+                    policy,
+                    model.provider,
+                    model.profile_id.as_deref(),
+                    Some(&model.model),
+                )
+            })
     }
 
     pub(super) fn option_allowed(
@@ -266,13 +295,18 @@ impl AppState {
         policy: &SpacePolicy,
         meta: &mut SessionMeta,
     ) -> Result<(), ProtocolError> {
-        let class = agent::session_approval_class(meta.provider, &meta.option_selections);
-        if !policy.allows_class(class)
-            && let Some(selection) = allowed_permission(policy, meta.provider)
-        {
-            meta.option_selections
-                .retain(|chosen| chosen.id != selection.id);
-            meta.option_selections.push(selection);
+        let fit = |provider, selections: &mut Vec<OptionSelection>| {
+            if !policy.allows_class(agent::session_approval_class(provider, selections))
+                && let Some(selection) =
+                    permission_where(provider, |class| policy.allows_class(class))
+            {
+                selections.retain(|chosen| chosen.id != selection.id);
+                selections.push(selection);
+            }
+        };
+        fit(meta.provider, &mut meta.option_selections);
+        if let Some(dual) = &mut meta.dual {
+            fit(dual.other.provider, &mut dual.other.option_selections);
         }
         self.setup_allowed(policy, meta)
     }
@@ -325,14 +359,18 @@ impl AppState {
         };
         let class = agent::session_approval_class(meta.provider, &meta.option_selections);
         if !policy.allows_class(class)
-            && let Some(selection) = allowed_permission(&policy, meta.provider)
+            && let Some(selection) =
+                permission_where(meta.provider, |class| policy.allows_class(class))
         {
             self.set_active_option(session_id, &selection.id, Some(selection.value), cx);
         }
     }
 }
 
-fn allowed_permission(policy: &SpacePolicy, provider: ProviderKind) -> Option<OptionSelection> {
+pub(super) fn permission_where(
+    provider: ProviderKind,
+    fits: impl Fn(agent::ApprovalClass) -> bool,
+) -> Option<OptionSelection> {
     let agent::OptionDescriptor::Select {
         id,
         options,
@@ -347,10 +385,7 @@ fn allowed_permission(policy: &SpacePolicy, provider: ProviderKind) -> Option<Op
         .into_iter()
         .chain(default_value)
         .chain(options.into_iter().map(|option| option.value))
-        .find(|value| {
-            agent::approval_class(provider, &id, value)
-                .is_some_and(|class| policy.allows_class(class))
-        })?;
+        .find(|value| agent::approval_class(provider, &id, value).is_some_and(&fits))?;
     Some(OptionSelection {
         id,
         value: serde_json::Value::String(value),

@@ -380,7 +380,7 @@ impl AppState {
         if subagent
             && self
                 .find_meta(&caller.thread_id)
-                .is_some_and(|meta| meta.collaboration_id.is_some())
+                .is_some_and(|meta| meta.collaboration_id.is_some() && meta.dual.is_none())
         {
             return Answer::Now(Err(
                 "refused: this thread runs under a collaboration, whose members are all on \
@@ -842,6 +842,7 @@ impl AppState {
                     kept.state = state;
                     kept.updated_at = now;
                 });
+                self.subagent_changed(&lead.id, cx);
             }
             if !text.is_empty() {
                 self.deliver_orchestrate_callback_to_parent(&lead.id, text, cx);

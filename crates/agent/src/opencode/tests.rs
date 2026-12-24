@@ -84,8 +84,8 @@ fn a_text_turn_streams_the_reply_and_reports_its_usage() {
             json!({"type": "item_started", "id": "msg_198aaca0a00100000000000328:text:0", "content": {"kind": "assistant_message", "text": ""}}),
             json!({"type": "delta", "item_id": "msg_198aaca0a00100000000000328:text:0", "kind": "assistant_text", "text": "PONG"}),
             json!({"type": "item_completed", "id": "msg_198aaca0a00100000000000328:text:0", "content": {"kind": "assistant_message", "text": "PONG"}}),
-            json!({"type": "token_usage", "freshness": "current", "turn_processed_tokens": null, "input_tokens": 6335, "cached_input_tokens": 3328, "output_tokens": 4, "used_tokens": 9667, "context_window": null, "total_processed_tokens": null, "cost_usd": null, "duration_ms": null}),
-            json!({"type": "turn_completed", "turn_id": "evt_198aac9f500200000000000325", "status": "completed", "usage": {"freshness": "current", "turn_processed_tokens": 9667, "input_tokens": 6335, "cached_input_tokens": 3328, "output_tokens": 4, "used_tokens": 9667, "context_window": null, "total_processed_tokens": null, "cost_usd": 0.0, "duration_ms": null}}),
+            json!({"type": "token_usage", "freshness": "current", "turn_processed_tokens": null, "input_tokens": 6335, "cached_input_tokens": 3328, "output_tokens": 4, "used_tokens": 9667, "prompt_tokens": 9663, "context_window": null, "total_processed_tokens": null, "cost_usd": null, "duration_ms": null}),
+            json!({"type": "turn_completed", "turn_id": "evt_198aac9f500200000000000325", "status": "completed", "usage": {"freshness": "current", "turn_processed_tokens": 9667, "input_tokens": 6335, "cached_input_tokens": 3328, "output_tokens": 4, "used_tokens": 9667, "prompt_tokens": 9663, "context_window": null, "total_processed_tokens": null, "cost_usd": 0.0, "duration_ms": null}}),
         ]
     );
 }
@@ -600,8 +600,8 @@ fn an_execution_that_only_moves_the_session_is_no_turn() {
             json!({"type": "item_started", "id": text, "content": {"kind": "assistant_message", "text": ""}}),
             json!({"type": "delta", "item_id": text, "kind": "assistant_text", "text": "PONG"}),
             json!({"type": "item_completed", "id": text, "content": {"kind": "assistant_message", "text": "PONG"}}),
-            json!({"type": "token_usage", "freshness": "current", "turn_processed_tokens": null, "input_tokens": 4325, "cached_input_tokens": 4096, "output_tokens": 46, "used_tokens": 8467, "context_window": null, "total_processed_tokens": null, "cost_usd": null, "duration_ms": null}),
-            json!({"type": "turn_completed", "turn_id": turn_id, "status": "completed", "usage": {"freshness": "current", "turn_processed_tokens": 8467, "input_tokens": 4325, "cached_input_tokens": 4096, "output_tokens": 46, "used_tokens": 8467, "context_window": null, "total_processed_tokens": null, "cost_usd": 0.0, "duration_ms": null}}),
+            json!({"type": "token_usage", "freshness": "current", "turn_processed_tokens": null, "input_tokens": 4325, "cached_input_tokens": 4096, "output_tokens": 46, "used_tokens": 8467, "prompt_tokens": 8421, "context_window": null, "total_processed_tokens": null, "cost_usd": null, "duration_ms": null}),
+            json!({"type": "turn_completed", "turn_id": turn_id, "status": "completed", "usage": {"freshness": "current", "turn_processed_tokens": 8467, "input_tokens": 4325, "cached_input_tokens": 4096, "output_tokens": 46, "used_tokens": 8467, "prompt_tokens": 8421, "context_window": null, "total_processed_tokens": null, "cost_usd": 0.0, "duration_ms": null}}),
         ]
     );
 }

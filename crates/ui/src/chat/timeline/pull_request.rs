@@ -123,6 +123,7 @@ impl TimelineView {
                     on_toggle: std::rc::Rc::new(cx.listener(move |this, _, _, cx| {
                         this.toggle_expanded(turn, &toggle_key, cx);
                     })),
+                    on_copy: None,
                 },
                 key,
             },

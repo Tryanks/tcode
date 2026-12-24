@@ -224,6 +224,94 @@ fn a_message_another_thread_put_in_is_a_card_never_a_user_bubble(cx: &mut TestAp
     }
 }
 
+fn handed_to_executor(message: &str) -> agent::AgentEvent {
+    use agent::{DualRelay, DualRole, ProviderKind};
+    agent::AgentEvent::ProviderRelay {
+        from_provider: ProviderKind::ClaudeCode,
+        from_model: Some("lead".into()),
+        to_provider: ProviderKind::Codex,
+        to_model: Some("executor".into()),
+        prompt: Some(message.into()),
+        moved_from: None,
+        left: None,
+        dual: Some(DualRelay {
+            id: "moved".into(),
+            pair: "pair".into(),
+            from: DualRole::Lead,
+            to: DualRole::Executor,
+            note: Some("Write the table.".into()),
+            whole: true,
+            restarted: false,
+            known_tokens: None,
+            idle_ms: None,
+        }),
+    }
+}
+
+#[gpui::test]
+fn a_hand_over_is_one_row_with_or_without_a_move(cx: &mut TestAppContext) {
+    let message =
+        tcode_core::dual::hand_over_message(agent::DualRole::Executor, Some("Write the table."));
+    let told = |id: &str| done(id, ItemContent::user(message.clone(), Vec::new()));
+    let log = [
+        turn_of(
+            "first",
+            vec![handed_to_executor(&message), told("after-move")],
+        ),
+        turn_of("second", vec![told("alone")]),
+    ]
+    .concat();
+    let (_, _, cx) = open_recorded(cx, vec![(thread_meta(None), log)]);
+    let mut shows = |selector: &str| cx.debug_bounds(selector.to_owned().leak()).is_some();
+    assert!(shows("relay-brief-moved"));
+    assert!(!shows("relay-brief-after-move"), "the note is told twice");
+    assert!(shows("relay-brief-alone"));
+    for id in ["after-move", "alone"] {
+        assert!(
+            !shows(&format!("user-bubble-{id}")),
+            "{id} is drawn as the user's own message"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut TestAppContext) {
+    use agent::{DualRole, ProviderKind};
+    let seat = |model: &str| tcode_protocol::DualSeat {
+        provider: ProviderKind::Codex,
+        profile_id: None,
+        model: Some(model.into()),
+        effort: None,
+    };
+    let mut meta = thread_meta(None);
+    meta.id = THREAD.into();
+    meta.dual = serde_json::from_value(serde_json::json!({
+        "id": "pair", "role": "executor", "other": {"provider": "codex", "model": "lead"},
+    }))
+    .unwrap();
+    let mut thread = ScriptedThread::new(cx, qa_turns(1, 1), 0, false);
+    thread.host.seed_index(vec![], vec![meta]);
+    thread.status.requested_model = Some("executor".into());
+    thread.status.dual = Some(tcode_protocol::DualStatus {
+        role: DualRole::Executor,
+        lead: seat("lead"),
+        executor: seat("executor"),
+    });
+    thread.host.seed_status(thread.status.clone());
+    let (_, cx) = thread.open(cx);
+    let store = thread.store.clone();
+    let model_of = |turn: usize, cx: &mut gpui::VisualTestContext| {
+        store.read_with(cx, |store, cx| {
+            store.chat_requested_model_for(Some(THREAD), turn, cx)
+        })
+    };
+    assert_eq!(model_of(0, cx).as_deref(), Some("lead"));
+
+    thread.stream(turn_of("second", vec![handed_to_executor("Go on.")]));
+    thread.deliver(cx);
+    assert_eq!(model_of(1, cx).as_deref(), Some("executor"));
+}
+
 #[gpui::test]
 fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut TestAppContext) {
     let lead = thread_meta(None);
@@ -716,6 +804,7 @@ fn scripted_rewind_thread(
             later_history: c.later_history,
             preview: c.preview,
             restores_command_edits: c.restores_command_edits,
+            last_hand_over: None,
             blocked: None,
             pending: None,
         });

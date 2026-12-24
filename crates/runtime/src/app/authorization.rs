@@ -358,7 +358,7 @@ impl AppState {
                 Command::SetActiveCollaboration { session_id, collaboration_id } => {
                     session(session_id)?;
                     match self.settings.collaboration(collaboration_id) {
-                        Some(c) => self.model_allowed(policy, c.lead.provider, c.lead.profile_id.as_deref(), Some(&c.lead.model)),
+                        Some(c) => self.collaboration_allowed(policy, c),
                         None => Err(refusal("collaboration")),
                     }
                 }

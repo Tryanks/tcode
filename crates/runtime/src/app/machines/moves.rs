@@ -297,7 +297,7 @@ impl AppState {
             };
             if active.turn_in_flight
                 || active.delivery_in_flight.is_some()
-                || active.background_task_count > 0
+                || active.background_work() > 0
                 || active.preparing_turn()
                 || active.timeline.turn_running
             {

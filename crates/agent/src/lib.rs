@@ -270,6 +270,8 @@ pub struct Caps {
     pub relayed_history: bool,
     pub side_questions: bool,
     pub continues_cut_off_turn: bool,
+    pub answers_background_in_own_turn: bool,
+    pub longest_message: Option<usize>,
 }
 
 impl Caps {
@@ -301,6 +303,8 @@ impl Caps {
         relayed_history: false,
         side_questions: false,
         continues_cut_off_turn: false,
+        answers_background_in_own_turn: false,
+        longest_message: None,
     };
 }
 
@@ -491,6 +495,7 @@ impl ProviderKind {
                 instruction_channel: InstructionChannel::DeveloperContext,
                 account_login: true,
                 session_move: true,
+                longest_message: Some(1 << 20),
                 ..Caps::BASE
             },
             ProviderKind::Acp => Caps {
@@ -528,6 +533,7 @@ impl ProviderKind {
             },
             ProviderKind::OpenCode => Caps {
                 supports_steering: true,
+                answers_background_in_own_turn: true,
                 side_questions: true,
                 supports_fork: true,
                 fork_at: true,
@@ -584,6 +590,7 @@ impl ProviderKind {
             },
             ProviderKind::Antigravity => Caps {
                 supports_steering: true,
+                answers_background_in_own_turn: true,
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RELAYED_REWIND),
@@ -1879,6 +1886,7 @@ pub enum SessionCommand {
     Rewind {
         checkpoint_id: String,
         mode: RewindMode,
+        last_message: Option<String>,
     },
     PreviewRewind {
         checkpoint_id: String,
@@ -2078,9 +2086,11 @@ crate::wire::wire_types! {
     pub struct TurnRetry { turn_id: String, retry_at: Option<u64> }
     pub struct SideAnswer @eq { text: Option<String>, ? instructions: String }
     pub struct LeftSession { id: String, ? profile: String, ? acp_agent: String, * options: OptionSelection, resume: ResumeCursor }
+    pub enum DualRole @copy @default @eq @hash @snake { #[default] Lead, Executor }
+    pub struct DualRelay @eq { id: String, pair: String, from: DualRole, to: DualRole, ? note: String, ! whole: bool, ! restarted: bool, ? known_tokens: u64, ? idle_ms: u64 }
     pub enum AgentEvent @tag_type {
         TurnRetry { retry: Option<TurnRetry> },
-        ProviderRelay { from_provider: ProviderKind, from_model: Option<String>, to_provider: ProviderKind, to_model: Option<String>, ? prompt: String, ? moved_from: PathBuf, ? left: LeftSession },
+        ProviderRelay { from_provider: ProviderKind, from_model: Option<String>, to_provider: ProviderKind, to_model: Option<String>, ? prompt: String, ? moved_from: PathBuf, ? left: LeftSession, ? dual: DualRelay },
         RelayUndone { relay: String },
         ProviderOptions { descriptors: Vec<OptionDescriptor>, selections: Vec<OptionSelection> },
         SessionStarted { provider_session_id: String, resume: ResumeCursor, model: Option<String> },
@@ -2154,6 +2164,7 @@ impl SessionCommand {
             Self::Rewind {
                 checkpoint_id,
                 mode,
+                ..
             } => AgentEvent::RewindFailed {
                 checkpoint_id: checkpoint_id.clone(),
                 mode: *mode,
@@ -2529,6 +2540,17 @@ impl ApprovalRequest {
             options,
         }
     }
+
+    pub fn asks_for_mcp_tool(&self, server: &str, tool: &str) -> bool {
+        let ApprovalKind::ToolUse { name, detail, .. } = &self.kind else {
+            return false;
+        };
+        let named = ToolName::parse(name);
+        (named.server == Some(server) && named.tool == tool)
+            || *name == format!("{server}_{tool}")
+            || (name == server
+                && *detail == format!("Allow the {server} MCP server to run tool \"{tool}\"?"))
+    }
 }
 
 crate::wire::wire_types! {
@@ -2562,7 +2584,16 @@ crate::wire::wire_types! {
     pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String, ? message_id: String, ? due: u64, ? delivery: DeliveryHow }
     pub enum DeliveryHow @copy @eq @snake { Steered, Started, AfterTurn, Scheduled }
     pub struct Compaction @default @eq @sdefault { in_progress: bool, trigger: Option<String>, pre_tokens: Option<u64>, post_tokens: Option<u64>, dropped_tokens: Option<u64>, duration_ms: Option<u64> }
-    pub struct TokenUsage @copy @default @sdefault { freshness: ContextFreshness, turn_processed_tokens: Option<u64>, input_tokens: Option<u64>, cached_input_tokens: Option<u64>, output_tokens: Option<u64>, used_tokens: Option<u64>, context_window: Option<u64>, total_processed_tokens: Option<u64>, cost_usd: Option<f64>, duration_ms: Option<u64> }
+    pub struct TokenUsage @copy @default @sdefault { freshness: ContextFreshness, turn_processed_tokens: Option<u64>, input_tokens: Option<u64>, cached_input_tokens: Option<u64>, output_tokens: Option<u64>, used_tokens: Option<u64>, ? prompt_tokens: u64, context_window: Option<u64>, total_processed_tokens: Option<u64>, cost_usd: Option<f64>, duration_ms: Option<u64> }
+}
+
+impl DualRole {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Lead => Self::Executor,
+            Self::Executor => Self::Lead,
+        }
+    }
 }
 
 impl TokenUsage {

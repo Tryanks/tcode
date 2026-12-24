@@ -3090,6 +3090,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             if let agent::SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                ..
             } = driver.recv(cx, &provider.commands)
             {
                 break (checkpoint_id, mode);

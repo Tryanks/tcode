@@ -1,3 +1,4 @@
+use super::notices::provider_at;
 use super::*;
 use crate::chat::tools;
 use crate::widgets::input::{InputEvent, TextareaState};
@@ -58,7 +59,7 @@ impl TimelineView {
         for segment in segments.iter() {
             match segment {
                 Segment::Relay(entry) => {
-                    column = column.child(self.compose_relay(index, entry, cx));
+                    column = column.child(self.compose_relay((index, cwd), entry, window, cx));
                 }
                 Segment::ModelChange(entry) => {
                     column = column.child(self.compose_model_change(entry, cx));
@@ -543,13 +544,18 @@ impl TimelineView {
                 cx,
             );
         if turn.running || finished_at.is_some() || ending.is_some() || stops_background {
-            let requested_model = self
-                .workspace_store
-                .read(cx)
-                .chat_requested_model_for(self.session_id.as_deref(), cx);
+            let requested_model = match self.turn_index_cache.model_before_next_hand_over(index) {
+                Some(model) => model.map(str::to_owned),
+                None => self.workspace_store.read(cx).chat_requested_model_for(
+                    self.session_id.as_deref(),
+                    index,
+                    cx,
+                ),
+            };
             let served_model =
                 divergent_served_model(turn.served_model.as_deref(), requested_model.as_deref())
                     .map(|served| self.model_name(served, cx));
+            let worker = turn.running.then(|| self.dual_worker(cx)).flatten();
             let stopping = self
                 .workspace_store
                 .read(cx)
@@ -635,6 +641,7 @@ impl TimelineView {
                                     number,
                                     started_here,
                                     stopping,
+                                    worker.clone(),
                                     served_model.clone(),
                                     &running_activities,
                                     &indicator_motion,
@@ -859,6 +866,15 @@ impl TimelineView {
             .and_then(|_| self.rewind_failure_label(&rewound.checkpoint_id, true, cx));
         let store = self.workspace_store.read(cx);
         let harness = store.harness_name_for(self.session_id.as_deref(), cx);
+        let writer = provider_at(&rewound.removed, 0)
+            .or_else(|| {
+                let held_by = |timeline: &Timeline| {
+                    let at = timeline.entries.iter().rposition(|e| e.id == entry.id)?;
+                    provider_at(&timeline.entries, at)
+                };
+                store.with_timeline_for(self.session_id.as_deref(), held_by, cx)?
+            })
+            .map_or_else(|| harness.clone(), |held| held.display_name().to_owned());
         let status = store
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.rewind.as_ref())
@@ -928,7 +944,7 @@ impl TimelineView {
             expanded,
             on_toggle,
             undo,
-            harness,
+            (harness, writer),
             &self.motion,
             cx,
         )

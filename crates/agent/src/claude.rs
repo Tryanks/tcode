@@ -1054,8 +1054,11 @@ impl SessionActor for ClaudeActor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                last_message,
             } => {
-                let request = self.mapper.begin_rewind(checkpoint_id.clone(), mode);
+                let request = self
+                    .mapper
+                    .begin_rewind(checkpoint_id.clone(), mode, last_message);
                 if write_line(&mut self.stdin, &request).await.is_err() {
                     self.events
                         .emit(AgentEvent::RewindFailed {
@@ -1976,6 +1979,7 @@ struct PendingBackgroundMove {
 struct PendingRewind {
     checkpoint_id: String,
     mode: RewindMode,
+    last_message: Option<String>,
     step: RewindStep,
     files: Option<RewindFiles>,
     files_failure: Option<RewindFailure>,
@@ -2283,6 +2287,7 @@ impl Mapper {
                 self.usage_message_id = None;
                 self.current_message_id = None;
                 self.latest_usage.used_tokens = None;
+                self.latest_usage.prompt_tokens = None;
                 self.latest_usage.input_tokens = None;
                 self.latest_usage.cached_input_tokens = None;
                 self.latest_usage.output_tokens = None;

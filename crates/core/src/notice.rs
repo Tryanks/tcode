@@ -119,8 +119,15 @@ pub fn control_thread(message: &str) -> Option<ControlThread<'_>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostNotice {
     Orchestrate(Vec<OrchestrateCallback>),
-    PullRequest { number: u64, notice: WatchNotice },
+    PullRequest {
+        number: u64,
+        notice: WatchNotice,
+    },
     ReportReminder,
+    HandOver {
+        to: agent::DualRole,
+        note: Option<String>,
+    },
     Control(Vec<String>),
 }
 
@@ -130,6 +137,12 @@ pub fn host_notice(text: &str) -> Option<HostNotice> {
     }
     if text.trim() == CHILD_REPORT_REMINDER.trim() {
         return Some(HostNotice::ReportReminder);
+    }
+    if let Some((to, note)) = crate::dual::parse_hand_over(text) {
+        return Some(HostNotice::HandOver {
+            to,
+            note: note.map(str::to_owned),
+        });
     }
     if let Some(messages) = parse_control(text) {
         return Some(HostNotice::Control(messages));

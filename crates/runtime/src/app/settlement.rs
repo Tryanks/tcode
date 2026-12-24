@@ -163,6 +163,11 @@ impl AppState {
             next = meta
                 .as_ref()
                 .and_then(|meta| meta.parent_session_id.clone());
+            if let Some(lead) = &next
+                && meta.as_ref().is_some_and(SessionMeta::has_lead)
+            {
+                self.subagent_changed(lead, cx);
+            }
             let now = cx.clock().unix_millis();
             let projection = super::snapshots::ActivityProjection::new(self);
             let due = meta
@@ -254,7 +259,7 @@ impl AppState {
             pending_input: resident
                 .is_some_and(|session| session.timeline.pending_user_input.is_some()),
             live_run: resident.is_some_and(ActiveSession::has_live_run),
-            background_work: resident.is_some_and(|session| session.background_task_count > 0),
+            background_work: resident.is_some_and(|session| session.background_work() > 0),
             unsettled_children: projection.children_hold(&meta.id)
                 || super::machines::running_remote_children(meta)
                     .next()

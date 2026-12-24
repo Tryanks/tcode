@@ -2107,6 +2107,7 @@ fn a_rewind_reverts_the_thread_before_a_finished_turn() {
                 .cmd(SessionCommand::Rewind {
                     checkpoint_id: "T1".into(),
                     mode: RewindMode::Conversation,
+                    last_message: None,
                 })
                 .await;
             let req = sent(actor).await;

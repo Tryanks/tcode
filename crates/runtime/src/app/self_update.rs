@@ -343,7 +343,7 @@ impl AppState {
         self.residents.live.values().any(|session| {
             session.turn_in_flight
                 || session.timeline.turn_running
-                || session.background_task_count > 0
+                || session.background_work() > 0
                 || session.delivery_in_flight.is_some()
                 || session.terminal_workspace.in_use()
         }) || self

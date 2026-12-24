@@ -614,7 +614,7 @@ impl<'a> ActivityProjection<'a> {
             session.has_in_flight_work() || (!session.queue.is_empty() && !session.queue_stranded())
         }) {
             AgentExecution::Working
-        } else if resident.is_some_and(|session| session.background_task_count > 0)
+        } else if resident.is_some_and(|session| session.background_work() > 0)
             || self.children_hold(&meta.id)
         {
             AgentExecution::Background
@@ -653,9 +653,7 @@ impl<'a> ActivityProjection<'a> {
                         .iter()
                         .any(|message| message.origin == MessageOrigin::Human))
         });
-        let tasks = resident.map_or_else(Vec::new, |session| {
-            session.background.statuses(&session.timeline)
-        });
+        let tasks = resident.map_or_else(Vec::new, |session| session.background_statuses());
         let (agents, unsettled) = self.agents_of(&meta.id, &tasks);
         SessionActivity {
             working,
@@ -664,7 +662,7 @@ impl<'a> ActivityProjection<'a> {
             }),
             background: BackgroundActivity {
                 tasks: resident.map_or(0, |session| {
-                    tasks.len().max(session.background_task_count) as u32
+                    tasks.len().max(session.background_work()) as u32
                 }),
                 agents,
             },
@@ -1314,7 +1312,7 @@ impl AppState {
         &'a [agent::ApprovalRequest],
         Option<&'a tcode_core::session::PendingUserInput>,
     ) {
-        if !matches!(session.runtime, Runtime::Live(_)) {
+        if !session.holds_process() {
             return (&[], None);
         }
         (
@@ -1447,12 +1445,13 @@ impl AppState {
             collaboration_id: meta.collaboration_id.clone(),
             acp_agent_id: meta.acp_agent_id.clone(),
             project_id: meta.project_id.clone(),
-            background_tasks: session.background.statuses(&session.timeline),
+            background_tasks: session.background_statuses(),
             native_subagents: native_subagents(&session.timeline),
             workflow_runs: workflow_runs(&session.timeline),
             queued_messages: session
                 .queue
                 .iter()
+                .filter(|message| !message.kind.hands_over())
                 .map(|message| QueuedMessageStatus {
                     delivery_key: message.delivery_key.clone(),
                     id: message.id,
@@ -1497,12 +1496,7 @@ impl AppState {
             manual_compaction: meta.provider.caps().manual_compaction,
             side_questions: meta.provider.caps().side_questions
                 && !session.timeline.turns.is_empty(),
-            background_control: meta.provider.caps().background.map(|control| {
-                agent::BackgroundControl {
-                    move_running: control.move_running && meta.native_subagent.is_none(),
-                    ..control
-                }
-            }),
+            background_control: session.background_control(),
             harness_option_labels: matches!(
                 meta.provider.caps().option_descriptors,
                 OptionDescriptors::Wire
@@ -1550,6 +1544,7 @@ impl AppState {
             options_pending_restart: session.options_changed_while_live(),
             injected_tools: self.injected_tools(session),
             control: self.control_status(meta),
+            dual: session.dual_status(),
         })
     }
 

@@ -1822,6 +1822,8 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
             profile_id: None,
             model: "claude-opus-4-5".into(),
         },
+        lead_effort: None,
+        kind: None,
         lead_mandate: String::new(),
         members: vec![CollaborationMember {
             id: "m1".into(),
@@ -1854,6 +1856,73 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
         sent_texts(&host),
         ["[@GPT-5.4 Mini](tcode-agent://codex/gpt-5.4-mini)"]
     );
+}
+
+#[gpui::test]
+fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme(cx: &mut TestAppContext) {
+    use tcode_protocol::{DualSeat, DualStatus};
+
+    let (host, mut status) = attach(cx);
+    let model = |id: &str| agent::test_support::ev::model_spec(id, false);
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            model_catalogs: [(
+                ProviderKind::Codex,
+                vec![model("strong"), model("fast"), model("third")],
+            )]
+            .into(),
+            ..Default::default()
+        })),
+    );
+    host.seed_settings(tcode_core::settings::Settings {
+        collaborations: vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "pair", "name": "Pair", "kind": "dual",
+                "lead": {"provider": "codex", "model": "strong"},
+                "members": [{"id": "m1", "provider": "codex", "model": "fast"}],
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    });
+    let seat = |model: &str| DualSeat {
+        provider: ProviderKind::Codex,
+        profile_id: None,
+        model: Some(model.into()),
+        effort: None,
+    };
+    status.collaboration_id = Some("pair".into());
+    status.dual = Some(DualStatus {
+        role: agent::DualRole::Lead,
+        lead: seat("strong"),
+        executor: seat("fast"),
+    });
+    status.requested_model = Some("strong".into());
+    status
+        .provider_option_descriptors
+        .push(agent::OptionDescriptor::Select {
+            id: "effort".into(),
+            label: "Effort".into(),
+            options: vec![agent::SelectOption::new("high", "High")],
+            default_value: Some("high".into()),
+            role: agent::OptionRole::Effort,
+            apply: Default::default(),
+            recommended: None,
+            permissive: None,
+            minimum: None,
+        });
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let (_composer, cx) = composer_on(&host, status, cx);
+
+    assert!(cx.debug_bounds("traits-chip").is_none());
+    assert!(cx.debug_bounds("permission-chip").is_some());
+    cx.simulate_input("@third");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_some());
 }
 
 #[gpui::test]
@@ -1967,6 +2036,8 @@ fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch(cx: &m
                 profile_id: None,
                 model: "claude-opus-4-5".into(),
             },
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m1".into(),

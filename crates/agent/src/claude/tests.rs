@@ -914,7 +914,11 @@ fn rewind_preview_interruption_and_files_fallback_behave_as_expected() {
     );
 
     m.start_turn();
-    let interrupt = m.begin_rewind("checkpoint-2".into(), RewindMode::FilesAndConversation);
+    let interrupt = m.begin_rewind(
+        "checkpoint-2".into(),
+        RewindMode::FilesAndConversation,
+        Some("checkpoint-4".into()),
+    );
     assert_eq!(interrupt["request"], j(r#"{"subtype":"interrupt"}"#));
     assert!(
         m.on_message(ctrl_ok(req_id(&interrupt), json!({})))
@@ -931,7 +935,7 @@ fn rewind_preview_interruption_and_files_fallback_behave_as_expected() {
     assert_eq!(
         conv["request"],
         j(
-            r#"{"subtype":"rewind_conversation","target_message_uuid":"checkpoint-2","interrupt_if_running":true,"allow_summarized_target":true}"#
+            r#"{"subtype":"rewind_conversation","target_message_uuid":"checkpoint-2","last_seen_user_message_uuid":"checkpoint-4","interrupt_if_running":true,"allow_summarized_target":true}"#
         )
     );
     let events = m.on_message(ctrl_ok(
@@ -947,7 +951,7 @@ fn rewind_preview_interruption_and_files_fallback_behave_as_expected() {
 
     let mut conv = Mapper::new();
     conv.start_turn();
-    conv.begin_rewind("checkpoint-2".into(), RewindMode::Conversation);
+    conv.begin_rewind("checkpoint-2".into(), RewindMode::Conversation, None);
     let events = feed(
         &mut conv,
         r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"stopped"}"#,

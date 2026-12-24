@@ -104,44 +104,12 @@ pub fn render_relay_transcript(
         if block.is_empty() {
             continue;
         }
-        match timeline.turns[turn].status {
-            Some(agent::TurnStatus::Completed) => {}
-            Some(agent::TurnStatus::Interrupted) => {
-                block.push_str("> This turn was interrupted before it completed.\n\n");
-            }
-            Some(agent::TurnStatus::Failed) => {
-                block.push_str("> This turn failed before it completed.\n\n");
-            }
-            None => {
-                block.push_str(
-                    "> This turn was still running when the conversation was handed over.\n\n",
-                );
-            }
-        }
+        block.extend(turn_ending(timeline, turn));
         turn_blocks.push(block);
     }
 
-    if !timeline.plan_steps.is_empty() {
-        let mut plan = String::from("### Current todo state\n\n");
-        if let Some(explanation) = timeline.plan_explanation.as_deref() {
-            plan.push_str(explanation.trim());
-            plan.push_str("\n\n");
-        }
-        for step in &timeline.plan_steps {
-            let marker = match step.status {
-                PlanStepStatus::Completed => "x",
-                PlanStepStatus::Pending | PlanStepStatus::InProgress => " ",
-            };
-            let suffix = if step.status == PlanStepStatus::InProgress {
-                " (in progress)"
-            } else {
-                ""
-            };
-            plan.push_str(&format!("- [{marker}] {}{suffix}\n", step.step));
-        }
-        if let Some(last) = turn_blocks.last_mut() {
-            last.push_str(&plan);
-        }
+    if let Some(last) = turn_blocks.last_mut() {
+        last.push_str(&render_plan(timeline));
     }
 
     let full = format!("{}\n{}{}", header, turn_blocks.join("\n"), closing);
@@ -150,6 +118,40 @@ pub fn render_relay_transcript(
     }
 
     render_elided(timeline, &header, closing, &turn_blocks, max_chars)
+}
+
+pub(crate) fn turn_ending(timeline: &Timeline, turn: usize) -> Option<String> {
+    let ending = match timeline.turns.get(turn)?.status {
+        Some(agent::TurnStatus::Completed) => return None,
+        Some(agent::TurnStatus::Interrupted) => "was interrupted before it completed",
+        Some(agent::TurnStatus::Failed) => "failed before it completed",
+        None => "was still running when the conversation was handed over",
+    };
+    Some(format!("> This turn {ending}.\n\n"))
+}
+
+pub(crate) fn render_plan(timeline: &Timeline) -> String {
+    if timeline.plan_steps.is_empty() {
+        return String::new();
+    }
+    let mut plan = String::from("### Current todo state\n\n");
+    if let Some(explanation) = timeline.plan_explanation.as_deref() {
+        plan.push_str(explanation.trim());
+        plan.push_str("\n\n");
+    }
+    for step in &timeline.plan_steps {
+        let marker = match step.status {
+            PlanStepStatus::Completed => "x",
+            PlanStepStatus::Pending | PlanStepStatus::InProgress => " ",
+        };
+        let suffix = if step.status == PlanStepStatus::InProgress {
+            " (in progress)"
+        } else {
+            ""
+        };
+        plan.push_str(&format!("- [{marker}] {}{suffix}\n", step.step));
+    }
+    plan
 }
 
 pub fn assemble_relay_prompt(transcript: &str, user_message: &str) -> String {
@@ -208,201 +210,219 @@ fn push_section(body: &mut String, heading: &str, text: &str) {
 fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
     let mut body = String::new();
     for entry in entries {
-        match &entry.content {
-            EntryContent::Item(ItemContent::UserMessage { text, .. })
-            | EntryContent::Steer { text, .. } => {
-                if !text.trim().is_empty() {
-                    push_section(&mut body, "User", text);
-                }
-            }
-            EntryContent::Item(ItemContent::AssistantMessage { text, .. })
-                if !text.trim().is_empty() =>
-            {
-                push_section(&mut body, "Assistant", text);
-            }
-            EntryContent::Item(ItemContent::AssistantMessage { .. }) => {}
-            EntryContent::Feedback { text } if !text.trim().is_empty() => {
-                push_section(&mut body, "User", text);
-            }
-            EntryContent::Item(ItemContent::Plan { markdown }) if !markdown.trim().is_empty() => {
-                push_section(&mut body, "Plan", markdown);
-            }
-            EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
-                let outcome = reason.as_deref().map(one_line).unwrap_or_default();
-                activity(&mut body, "plan_mode", "entered", &outcome);
-            }
-            EntryContent::Feedback { .. } | EntryContent::Item(ItemContent::Plan { .. }) => {}
-            EntryContent::Item(ItemContent::CommandExecution {
-                command,
-                input: _,
-                output,
-                exit_code,
-                status,
-            }) => {
-                let outcome = if let Some(code) = exit_code {
-                    format!("exit {code}: {}", one_line(output))
-                } else {
-                    status_outcome(*status, output)
-                };
-                activity(&mut body, "command", &one_line(command), &outcome);
-            }
-            EntryContent::Item(ItemContent::FileChange { changes, .. }) => {
-                let target = changes
-                    .iter()
-                    .map(|change| change.path.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                activity(
-                    &mut body,
-                    "file_change",
-                    &target,
-                    &format!("{} file(s) changed", changes.len()),
-                );
-            }
-            EntryContent::Item(ItemContent::ToolCall {
-                name,
-                status,
-                workflow: Some(workflow),
-                ..
-            }) => {
-                let outcome = status_outcome(*status, workflow.summary.as_deref().unwrap_or(""));
-                activity(
-                    &mut body,
-                    name,
-                    &one_line(&workflow_title(workflow)),
-                    &outcome,
-                );
-                for phase in run_phase_lines(entry) {
-                    body.push_str(&format!("  - {}\n", one_line(&phase)));
-                }
-            }
-            EntryContent::Item(ItemContent::ToolCall {
-                name,
-                input,
-                output,
-                status,
-                ..
-            }) => {
-                let target = tool_target(input);
-                let outcome = status_outcome(*status, output.as_deref().unwrap_or(""));
-                activity(&mut body, name, &target, &outcome);
-            }
-            EntryContent::Item(ItemContent::Subagent {
-                agent_type,
-                description,
-                status,
-                summary,
-                ..
-            }) => {
-                let outcome = status_outcome(*status, summary.as_deref().unwrap_or(""));
-
-                activity(&mut body, agent_type, &one_line(description), &outcome);
-            }
-            EntryContent::Error { message, .. }
-            | EntryContent::ProviderStartError { error: message } => {
-                activity(&mut body, "error", "provider", &one_line(message));
-            }
-            EntryContent::Warning { message } => {
-                activity(&mut body, "warning", "provider", &one_line(message));
-            }
-            EntryContent::ProviderRelay {
-                from_provider,
-                to_provider,
-                ..
-            } => {
-                body.push_str(&format!(
-                    "> Relayed from {} to {}.\n\n",
-                    from_provider.display_name(),
-                    to_provider.display_name()
-                ));
-            }
-            EntryContent::ContextCompacted(c) => activity(
-                &mut body,
-                "context",
-                "provider",
-                &format!(
-                    "{}; trigger={:?}; pre_tokens={:?}",
-                    if c.in_progress {
-                        "compacting"
-                    } else {
-                        "compacted"
-                    },
-                    c.trigger,
-                    c.pre_tokens
-                ),
-            ),
-            EntryContent::ContextWindowChanged { window } => activity(
-                &mut body,
-                "context",
-                "provider",
-                &format!("window set to {}", agent::context_window::format(*window)),
-            ),
-            EntryContent::SessionMoved { from, to } => activity(
-                &mut body,
-                "move",
-                "thread",
-                &format!("moved from `{}` to `{}`", from.display(), to.display()),
-            ),
-            EntryContent::ThreadMoved {
-                from_machine_name, ..
-            } => activity(
-                &mut body,
-                "move",
-                "thread",
-                &format!("moved to this machine from `{from_machine_name}`"),
-            ),
-            EntryContent::Worktree { request, answer } => activity(
-                &mut body,
-                "worktree",
-                "tcode",
-                &crate::session::worktree_summary(request, answer),
-            ),
-            EntryContent::ModelChanged { .. }
-            | EntryContent::RequestRetry { .. }
-            | EntryContent::SettingsKept
-            | EntryContent::Rewound(_)
-            | EntryContent::RewindFailed { .. }
-            | EntryContent::Unreadable { .. }
-            | EntryContent::Withheld { .. } => {}
-            EntryContent::ControlAction(action)
-                if crate::control::action::is_receipt(&action.action) => {}
-            EntryContent::ControlAction(action) => activity(
-                &mut body,
-                "control",
-                &action.actor_title,
-                &match &action.detail {
-                    Some(detail) => format!("{}: {detail}", action.action),
-                    None => action.action.clone(),
-                },
-            ),
-            EntryContent::Item(ItemContent::ImageRead { path, .. }) => activity(
-                &mut body,
-                "image_view",
-                path,
-                &status_outcome(ItemStatus::Completed, ""),
-            ),
-            EntryContent::Item(ItemContent::WebSearch { query }) => activity(
-                &mut body,
-                "web_search",
-                &tool_target(&serde_json::json!({ "query": query })),
-                &status_outcome(ItemStatus::Completed, ""),
-            ),
-            EntryContent::Item(ItemContent::Other {
-                provider_kind,
-                summary,
-            }) => activity(
-                &mut body,
-                provider_kind,
-                &tool_target(&serde_json::json!({ "summary": summary })),
-                &status_outcome(ItemStatus::Completed, ""),
-            ),
-            EntryContent::Item(ItemContent::Reasoning { .. }) => {}
-        }
+        render_entry(&mut body, entry);
     }
     if body.is_empty() {
         String::new()
     } else {
         format!("## Turn {number}\n\n{body}")
+    }
+}
+
+pub(crate) fn render_entry(body: &mut String, entry: &TimelineEntry) {
+    match &entry.content {
+        EntryContent::Item(ItemContent::UserMessage { text, .. })
+        | EntryContent::Steer { text, .. } => {
+            if !text.trim().is_empty() {
+                push_section(body, "User", text);
+            }
+        }
+        EntryContent::Item(ItemContent::AssistantMessage { text, .. })
+            if !text.trim().is_empty() =>
+        {
+            push_section(body, "Assistant", text);
+        }
+        EntryContent::Item(ItemContent::AssistantMessage { .. }) => {}
+        EntryContent::Feedback { text } if !text.trim().is_empty() => {
+            push_section(body, "User", text);
+        }
+        EntryContent::Item(ItemContent::Plan { markdown }) if !markdown.trim().is_empty() => {
+            push_section(body, "Plan", markdown);
+        }
+        EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
+            let outcome = reason.as_deref().map(one_line).unwrap_or_default();
+            activity(body, "plan_mode", "entered", &outcome);
+        }
+        EntryContent::Feedback { .. } | EntryContent::Item(ItemContent::Plan { .. }) => {}
+        EntryContent::Item(ItemContent::CommandExecution {
+            command,
+            input: _,
+            output,
+            exit_code,
+            status,
+        }) => {
+            let outcome = if let Some(code) = exit_code {
+                format!("exit {code}: {}", one_line(output))
+            } else {
+                status_outcome(*status, output)
+            };
+            activity(body, "command", &one_line(command), &outcome);
+        }
+        EntryContent::Item(ItemContent::FileChange { changes, .. }) => {
+            let target = changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            activity(
+                body,
+                "file_change",
+                &target,
+                &format!("{} file(s) changed", changes.len()),
+            );
+        }
+        EntryContent::Item(ItemContent::ToolCall {
+            name,
+            status,
+            workflow: Some(workflow),
+            ..
+        }) => {
+            let outcome = status_outcome(*status, workflow.summary.as_deref().unwrap_or(""));
+            activity(body, name, &one_line(&workflow_title(workflow)), &outcome);
+            for phase in run_phase_lines(entry) {
+                body.push_str(&format!("  - {}\n", one_line(&phase)));
+            }
+        }
+        EntryContent::Item(ItemContent::ToolCall {
+            name,
+            input,
+            output,
+            status,
+            ..
+        }) => {
+            let target = tool_target(input);
+            let outcome = status_outcome(*status, output.as_deref().unwrap_or(""));
+            activity(body, name, &target, &outcome);
+        }
+        EntryContent::Item(ItemContent::Subagent {
+            agent_type,
+            description,
+            status,
+            summary,
+            ..
+        }) => {
+            let outcome = status_outcome(*status, summary.as_deref().unwrap_or(""));
+
+            activity(body, agent_type, &one_line(description), &outcome);
+        }
+        EntryContent::Error { message, .. }
+        | EntryContent::ProviderStartError { error: message } => {
+            activity(body, "error", "provider", &one_line(message));
+        }
+        EntryContent::Warning { message } => {
+            activity(body, "warning", "provider", &one_line(message));
+        }
+        EntryContent::ProviderRelay {
+            from_provider,
+            from_model,
+            to_provider,
+            to_model,
+            dual: Some(_),
+            ..
+        } => {
+            let name = |provider: &agent::ProviderKind, model: &Option<String>| {
+                model
+                    .clone()
+                    .unwrap_or_else(|| provider.display_name().to_owned())
+            };
+            body.push_str(&format!(
+                "> {} handed over to {}.\n\n",
+                name(from_provider, from_model),
+                name(to_provider, to_model)
+            ));
+        }
+        EntryContent::ProviderRelay {
+            from_provider,
+            to_provider,
+            ..
+        } => {
+            body.push_str(&format!(
+                "> Relayed from {} to {}.\n\n",
+                from_provider.display_name(),
+                to_provider.display_name()
+            ));
+        }
+        EntryContent::ContextCompacted(c) => activity(
+            body,
+            "context",
+            "provider",
+            &format!(
+                "{}; trigger={:?}; pre_tokens={:?}",
+                if c.in_progress {
+                    "compacting"
+                } else {
+                    "compacted"
+                },
+                c.trigger,
+                c.pre_tokens
+            ),
+        ),
+        EntryContent::ContextWindowChanged { window } => activity(
+            body,
+            "context",
+            "provider",
+            &format!("window set to {}", agent::context_window::format(*window)),
+        ),
+        EntryContent::SessionMoved { from, to } => activity(
+            body,
+            "move",
+            "thread",
+            &format!("moved from `{}` to `{}`", from.display(), to.display()),
+        ),
+        EntryContent::ThreadMoved {
+            from_machine_name, ..
+        } => activity(
+            body,
+            "move",
+            "thread",
+            &format!("moved to this machine from `{from_machine_name}`"),
+        ),
+        EntryContent::Worktree { request, answer } => activity(
+            body,
+            "worktree",
+            "tcode",
+            &crate::session::worktree_summary(request, answer),
+        ),
+        EntryContent::ModelChanged { .. }
+        | EntryContent::RequestRetry { .. }
+        | EntryContent::SettingsKept
+        | EntryContent::Rewound(_)
+        | EntryContent::RewindFailed { .. }
+        | EntryContent::Unreadable { .. }
+        | EntryContent::Withheld { .. } => {}
+        EntryContent::ControlAction(action)
+            if crate::control::action::is_receipt(&action.action) => {}
+        EntryContent::ControlAction(action) => activity(
+            body,
+            "control",
+            &action.actor_title,
+            &match &action.detail {
+                Some(detail) => format!("{}: {detail}", action.action),
+                None => action.action.clone(),
+            },
+        ),
+        EntryContent::Item(ItemContent::ImageRead { path, .. }) => activity(
+            body,
+            "image_view",
+            path,
+            &status_outcome(ItemStatus::Completed, ""),
+        ),
+        EntryContent::Item(ItemContent::WebSearch { query }) => activity(
+            body,
+            "web_search",
+            &tool_target(&serde_json::json!({ "query": query })),
+            &status_outcome(ItemStatus::Completed, ""),
+        ),
+        EntryContent::Item(ItemContent::Other {
+            provider_kind,
+            summary,
+        }) => activity(
+            body,
+            provider_kind,
+            &tool_target(&serde_json::json!({ "summary": summary })),
+            &status_outcome(ItemStatus::Completed, ""),
+        ),
+        EntryContent::Item(ItemContent::Reasoning { .. }) => {}
     }
 }
 

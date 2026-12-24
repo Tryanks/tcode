@@ -22,6 +22,10 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             kinds = crate::pull_requests::watch_notice_kinds(notice)
         ),
         HostNotice::ReportReminder => tr_s!("chat.reminded_report"),
+        HostNotice::HandOver { to, .. } => match to {
+            agent::DualRole::Lead => tr_s!("chat.work_returned"),
+            agent::DualRole::Executor => tr_s!("chat.work_handed_over"),
+        },
         HostNotice::Control(messages) => messages
             .iter()
             .map(|message| match super::super::model::control_wake(message) {

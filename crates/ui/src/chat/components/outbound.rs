@@ -218,7 +218,7 @@ pub(crate) fn outbound_row(row: OutboundRow, motion: &crate::motion::owned::Owne
                         .map(|received| received.toggle(&inner, window, cx));
                     let fold = received
                         .as_ref()
-                        .and_then(|received| received.fold_framed(&inner, window, cx));
+                        .and_then(|received| received.fold_framed(None, &inner, window, cx));
                     kids!(
                         v_flex()
                             .w_full()

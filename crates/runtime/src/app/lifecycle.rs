@@ -251,15 +251,18 @@ impl AppState {
                         let pump_commands = handle.commands.clone();
                         let pump_cx = cx.clone();
                         let pump = HostCx::spawn_background(cx, async move {
-                            while let Ok(event) = events.recv().await {
+                            while let Ok(mut event) = events.recv().await {
                                 let event_session = pump_session.clone();
                                 let event_commands = pump_commands.clone();
                                 pump_cx.enqueue(move |state, cx| {
-                                    let current = state.resident(&event_session).is_some_and(
-                                        |session| matches!(&session.runtime, Runtime::Live(live) if live.same_channel(&event_commands)),
-                                    );
-                                    if current {
+                                    let Some(session) = state.resident_mut(&event_session) else {
+                                        return;
+                                    };
+                                    session.note_request(&mut event, &event_commands);
+                                    if matches!(&session.runtime, Runtime::Live(live) if live.same_channel(&event_commands)) {
                                         state.on_event(&event_session, event, cx);
+                                    } else if session.standby_is(&event_commands) {
+                                        state.on_standby_event(&event_session, event, cx);
                                     }
                                 });
                             }
@@ -275,31 +278,8 @@ impl AppState {
                         if let Some(resident) = state.resident_mut(&session_id) {
                             resident.runtime = Runtime::Live(commands.clone());
                             resident._pump = Some(pump);
-                            if let Some(descriptor) = resident.permission_descriptor() {
-                                let id = descriptor.id();
-                                let selected =
-                                    resident.meta.option_selections.iter().find(|s| s.id == id);
-                                let live =
-                                    resident.live_option_selections.iter().find(|s| s.id == id);
-                                if !descriptor.requires_restart(
-                                    ActiveSession::option_value(
-                                        &descriptor,
-                                        &resident.live_option_selections,
-                                    )
-                                    .as_ref(),
-                                    ActiveSession::option_value(
-                                        &descriptor,
-                                        &resident.meta.option_selections,
-                                    )
-                                    .as_ref(),
-                                ) && let Some(selection) = selected
-                                    && Some(selection) != live
-                                {
-                                    let _ = commands.try_send(SessionCommand::SetOption {
-                                        id: selection.id.clone(),
-                                        value: selection.value.clone(),
-                                    });
-                                }
+                            if resident.permission_changed_while_starting() {
+                                resident.send_permission();
                             }
                         }
                         if let Some(resident) = state.resident_mut(&session_id) {
@@ -352,6 +332,7 @@ impl AppState {
                                 error: err.to_string(),
                             };
                             state.record_event(&session_id, &error_event, cx);
+                            state.give_up_hand_over(&session_id, cx);
                             let is_child = state.sessions.iter().any(|meta| {
                                 meta.id == session_id && (meta.parent_session_id.is_some() || meta.remote_parent.is_some())
                             });
@@ -366,6 +347,7 @@ impl AppState {
                                 );
                             }
                             state.evaluate_thread_settlement(&session_id, cx);
+                            state.mark_resident_idle(&session_id, cx);
                             let missing_cwd = state
                                 .find_meta(&session_id)
                                 .filter(|meta| !meta.cwd.is_dir())
@@ -400,6 +382,14 @@ impl AppState {
         pump_commands: &ProviderCommands,
         cx: &mut HostCx,
     ) {
+        let reason = Some("provider event stream ended without a close".into());
+        if self
+            .resident(session_id)
+            .is_some_and(|session| session.standby_is(pump_commands))
+        {
+            self.on_standby_event(session_id, AgentEvent::SessionClosed { reason }, cx);
+            return;
+        }
         let still_owned = self
             .resident(session_id)
             .is_some_and(|session| match &session.runtime {
@@ -412,13 +402,7 @@ impl AppState {
         log::warn!(
             "provider event stream for {session_id} ended without SessionClosed; synthesizing close"
         );
-        self.on_event(
-            session_id,
-            AgentEvent::SessionClosed {
-                reason: Some("provider event stream ended without a close".into()),
-            },
-            cx,
-        );
+        self.on_event(session_id, AgentEvent::SessionClosed { reason }, cx);
     }
 
     pub(super) fn meta_mut(&mut self, session_id: &str) -> Option<&mut SessionMeta> {
@@ -467,10 +451,10 @@ impl AppState {
     pub(super) fn retire_provider_work(&mut self, id: &str, cx: &mut HostCx) {
         let has_open_work = self.resident(id).is_some_and(|session| {
             !session.draft
-                && !matches!(session.runtime, Runtime::Idle)
+                && session.runs()
                 && (session.turn_in_flight
                     || session.delivery_in_flight.is_some()
-                    || session.background_task_count > 0
+                    || session.background_work() > 0
                     || session.timeline.turn_running
                     || !session.timeline.pending_approvals.is_empty()
                     || session.timeline.pending_user_input.is_some())
@@ -549,7 +533,7 @@ impl AppState {
         let has_work = active.turn_in_flight
             || active.delivery_in_flight.is_some()
             || !active.queue.is_empty()
-            || active.background_task_count > 0
+            || active.background_work() > 0
             || native_subagents_running
             || native_rewind_pending;
         let parkable = active.draft
@@ -582,9 +566,7 @@ impl AppState {
         }) else {
             return;
         };
-        let armed = session
-            .idle_since
-            .filter(|_| matches!(session.runtime, Runtime::Live(_)));
+        let armed = session.idle_since.filter(|_| session.holds_process());
         let idle_since = armed.unwrap_or_else(|| cx.clock().now());
         session.idle_since = Some(idle_since);
 
@@ -666,7 +648,7 @@ impl AppState {
         if self.residents.parked.contains_key(session_id) {
             self.drop_background(session_id, cx);
         } else if let Some(viewed) = self.residents.live.get_mut(session_id)
-            && matches!(viewed.runtime, Runtime::Live(_))
+            && viewed.holds_process()
         {
             log::info!("shutting down idle provider of viewed session {session_id}");
             viewed.shutdown_to_idle();
@@ -678,7 +660,7 @@ impl AppState {
             .residents
             .parked
             .get(session_id)
-            .is_some_and(|parked| !matches!(parked.runtime, Runtime::Idle))
+            .is_some_and(ActiveSession::runs)
         {
             self.interrupt_native_subagent_work(session_id, cx);
         }
@@ -696,6 +678,12 @@ impl AppState {
         if self.suspending() {
             return;
         }
+        let other_model_lives = self.resident(parent_id).is_some_and(|active| {
+            active
+                .standby
+                .as_ref()
+                .is_some_and(|standby| standby.is_live())
+        });
         let descendants = descendant_session_ids(&self.sessions, parent_id);
         let child_ids: Vec<_> = self
             .sessions
@@ -704,13 +692,20 @@ impl AppState {
                 meta.parent_session_id.as_deref() == Some(parent_id)
                     || (meta.native_subagent.is_some() && descendants.contains(&meta.id))
             })
+            .filter(|meta| {
+                !other_model_lives
+                    || (meta.native_subagent.is_some()
+                        && self.native_subagent_turns.get(&meta.id) != Some(&true))
+            })
             .map(|meta| meta.id.clone())
             .collect();
         for child_id in child_ids {
             self.drop_background(&child_id, cx);
             self.revoke_mcp_registrations(&child_id, false);
         }
-        self.revoke_mcp_registrations(parent_id, true);
+        if !other_model_lives {
+            self.revoke_mcp_registrations(parent_id, true);
+        }
     }
 
     pub(super) fn report_error(&mut self, error: RuntimeError, cx: &mut HostCx) {

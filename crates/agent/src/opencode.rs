@@ -660,6 +660,7 @@ impl SessionActor for OpenCodeActor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                ..
             } => {
                 let event = match self.rewind(&checkpoint_id, mode).await {
                     Ok(event) => event,
@@ -2817,6 +2818,7 @@ fn step_usage(tokens: &Value) -> Option<TokenUsage> {
                 .saturating_add(cache_read)
                 .saturating_add(cache_write),
         ),
+        prompt_tokens: Some(input.saturating_add(cache_read).saturating_add(cache_write)),
         ..TokenUsage::default()
     })
 }

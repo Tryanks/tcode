@@ -13,6 +13,7 @@ const BODY_MAX_HEIGHT: f32 = 320.;
 pub(crate) struct Capsule {
     pub(crate) glyph: Option<Icon>,
     pub(crate) label: String,
+    pub(crate) role: Option<String>,
     pub(crate) back: Option<(String, ClickHandler)>,
 }
 
@@ -28,7 +29,12 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
     } else {
         theme.foreground
     };
-    let Capsule { glyph, label, back } = capsule;
+    let Capsule {
+        glyph,
+        label,
+        role,
+        back,
+    } = capsule;
     let content = |pill: Div| {
         kids!(
             pill.min_w_0()
@@ -41,7 +47,14 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
                 .text_color(theme.foreground)
                 .font_medium(),
             ..glyph.map(|glyph| glyph.flex_none()),
-            fade_box(label)
+            fade_box(label),
+            ..role.map(|role| {
+                div()
+                    .flex_none()
+                    .font_normal()
+                    .text_color(theme.muted_foreground)
+                    .child(role)
+            })
         )
     };
     match back {
@@ -340,10 +353,17 @@ pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElemen
 }
 
 pub(crate) struct Relay {
-    pub(crate) from: Capsule,
+    pub(crate) from: Option<Capsule>,
     pub(crate) to: Capsule,
-    pub(crate) note: Option<String>,
+    pub(crate) lines: Vec<RelayLine>,
+    pub(crate) brief: Option<super::callback_card::Brief>,
     pub(crate) received: Option<crate::material::event_card::Received>,
+    pub(crate) rest: Option<AnyElement>,
+}
+
+pub(crate) struct RelayLine {
+    pub(crate) text: String,
+    pub(crate) warning: bool,
 }
 
 pub(crate) fn relay_handoff(
@@ -354,8 +374,10 @@ pub(crate) fn relay_handoff(
     let Relay {
         from,
         to,
-        note,
+        lines,
+        brief,
         received,
+        rest,
     } = relay;
     let id = id.to_owned();
     let motion = motion.clone();
@@ -365,24 +387,28 @@ pub(crate) fn relay_handoff(
             .map(|received| received.toggle(&motion, window, cx));
         let body = received
             .as_ref()
-            .and_then(|received| received.fold_framed(&motion, window, cx));
-        let muted = cx.theme().muted_foreground;
-        v_flex()
-            .w_full()
-            .gap_1()
-            .child(capsule_row(
-                ss!("relay-{id}"),
-                Some(from),
-                to,
-                false,
-                toggle,
-                cx,
-            ))
-            .when_some(note, |column, note| {
-                column.child(capsule_note(ss!("relay-note-{id}"), note, muted, cx))
-            })
-            .children(body)
-            .into_any_element()
+            .and_then(|received| received.fold_framed(rest, &motion, window, cx));
+        kids!(
+            v_flex().w_full().gap_1(),
+            capsule_row(ss!("relay-{id}"), from, to, false, toggle, cx),
+            ..lines.into_iter().enumerate().map(|(index, line)| {
+                let tint = if line.warning {
+                    cx.theme().warning_foreground
+                } else {
+                    cx.theme().muted_foreground
+                };
+                capsule_note(ss!("relay-note-{id}-{index}"), line.text, tint, cx)
+            }),
+            ..brief.map(|brief| {
+                div()
+                    .w_full()
+                    .pt_1()
+                    .dbg(format!("relay-brief-{id}"))
+                    .child(super::callback_card::brief_card(brief, cx))
+            }),
+            ..body
+        )
+        .into_any_element()
     })
     .into_any_element()
 }

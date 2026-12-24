@@ -117,6 +117,10 @@ impl BuildVersion {
         self.protocol_version >= 41
     }
 
+    pub fn takes_dual(&self) -> bool {
+        self.protocol_version >= 43
+    }
+
     pub fn checks_tcode_apart(&self) -> bool {
         self.protocol_version >= 42
     }

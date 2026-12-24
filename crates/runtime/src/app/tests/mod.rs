@@ -981,6 +981,7 @@ mod acp_catalog;
 mod background;
 mod cut_off;
 mod drafts;
+mod dual;
 mod handoff;
 mod history;
 mod mirrors;

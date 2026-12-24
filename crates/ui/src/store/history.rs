@@ -62,12 +62,14 @@ impl Attribution {
             agent::AgentEvent::SteerRequested { request_id, .. } => request_id,
             _ => return,
         };
-        self.distinct_authors.insert(
-            record
-                .author
-                .as_ref()
-                .map(|author| author.device_id.clone()),
-        );
+        if matches!(record.origin, None | Some(MessageOrigin::Human)) {
+            self.distinct_authors.insert(
+                record
+                    .author
+                    .as_ref()
+                    .map(|author| author.device_id.clone()),
+            );
+        }
         self.authors
             .entry(entry_id.clone())
             .or_insert_with(|| record.author.clone());
@@ -147,7 +149,9 @@ impl Attribution {
                         machine: thread.machine.map(str::to_owned),
                     })
                 }),
-            HostNotice::PullRequest { .. } | HostNotice::ReportReminder => Some(Sent::Tcode),
+            HostNotice::PullRequest { .. }
+            | HostNotice::ReportReminder
+            | HostNotice::HandOver { .. } => Some(Sent::Tcode),
         }
     }
 }

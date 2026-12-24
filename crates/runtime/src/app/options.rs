@@ -9,6 +9,7 @@ impl AppState {
         profile_id: Option<String>,
         cx: &mut HostCx,
     ) {
+        self.dissolve_pair(target_id, cx);
         let profile_id = profile_id.filter(|id| !Settings::is_builtin_profile_id(id));
         let remembered_effort =
             self.remembered_effort(provider, profile_id.as_deref(), model.as_deref());
@@ -157,27 +158,11 @@ impl AppState {
         if let Some(value) = value {
             active.meta.upsert_option(id.to_string(), value);
         }
-        let is_permission = permission.as_ref().is_some_and(|d| d.id() == id);
-        let permission_restart = is_permission
-            && active
-                .permission_restart_id(&active.live_option_selections)
-                .is_some();
-        let permission_push = is_permission && !permission_restart;
-        if (permission_push
-            || (!permission_restart && active.meta.provider.caps().live_option_push.supports(id)))
-            && let Runtime::Live(commands) = &active.runtime
-            && let Some(selection) = active.meta.option_selections.iter().find(|s| s.id == id)
-        {
-            let _ = commands.try_send(SessionCommand::SetOption {
-                id: selection.id.clone(),
-                value: selection.value.clone(),
-            });
-            if !permission_push {
-                active
-                    .live_option_selections
-                    .retain(|selection| selection.id != id);
-                active.live_option_selections.push(selection.clone());
-            }
+        if permission.as_ref().is_some_and(|d| d.id() == id) {
+            active.send_permission();
+            active.share_permission();
+        } else {
+            active.push_live_option(id);
         }
         self.preview_draft_or_persist_active(target_id, cx);
     }

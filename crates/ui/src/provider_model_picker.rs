@@ -181,7 +181,7 @@ impl ProviderModelPicker {
 
     fn trigger(&self, cx: &Context<Self>) -> Button {
         if let Some(label) = &self.adding {
-            return Button::new(self.trigger_id)
+            return Button::new_dbg(self.trigger_id)
                 .ghost()
                 .outline_xs()
                 .icon(IconName::Plus)
@@ -198,7 +198,7 @@ impl ProviderModelPicker {
             ),
             None => (self.unchosen.to_string(), None),
         };
-        Button::new(self.trigger_id)
+        Button::new_dbg(self.trigger_id)
             .ghost_outline_compact()
             .child(kids!(
                 h_flex()
