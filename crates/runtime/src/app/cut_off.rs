@@ -330,9 +330,7 @@ impl AppState {
             background_only: false,
             unsent,
             continues_natively: !unsent && continues_natively(&meta),
-            continues_on_restart: self.settings.continue_on_restart
-                && runs_without_a_person(&meta)
-                && !meta.continued_on_restart,
+            continues_on_restart: self.settings.continue_on_restart && runs_without_a_person(&meta),
         };
         self.set_cut_off(id, Some(cut_off), cx);
     }
@@ -346,11 +344,7 @@ impl AppState {
             .collect();
         let due: Vec<String> = promised
             .iter()
-            .filter(|meta| {
-                self.settings.continue_on_restart
-                    && runs_without_a_person(meta)
-                    && !meta.continued_on_restart
-            })
+            .filter(|meta| !meta.continued_on_restart)
             .map(|meta| meta.id.clone())
             .collect();
         let mut host = cx.clone();
