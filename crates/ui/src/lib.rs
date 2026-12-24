@@ -91,6 +91,7 @@ mod width_frame;
 mod window_caption;
 pub(crate) mod window_seam;
 mod window_state;
+mod workflow_run;
 mod workspace;
 mod workspace_walk;
 

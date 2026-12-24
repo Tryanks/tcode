@@ -1228,9 +1228,13 @@ impl ChatView {
                     .items_center(),
                 ..back,
                 ..badge,
-                div()
-                    .flex_none()
-                    .child(crate::agents_panel::status_mark(&key, state, window, cx,)),
+                div().flex_none().child(crate::agents_panel::status_mark(
+                    crate::motion::Clock::Element,
+                    &key,
+                    state,
+                    window,
+                    cx,
+                )),
                 div()
                     .dbg("chat-side-title")
                     .grow_clip()

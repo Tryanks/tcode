@@ -315,11 +315,11 @@ impl Composer {
         asker: &tcode_protocol::SubagentAsking,
         cx: &App,
     ) -> impl gpui::IntoElement {
-        let description = asker
-            .description
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let (name, description) = self
+            .workspace_store
+            .read(cx)
+            .asker_named(self.session_id.as_deref(), asker);
+        let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
         kids!(h_flex()
             .dbg("request-asker")
             .w_full()
@@ -336,10 +336,11 @@ impl Composer {
                     .rounded(crate::material::radius_chip(cx))
                     .bg(cx.theme().muted)
                     .text_caption(cx), Icon::new(IconName::Bot).xsmall(), tr!("composer.subagent")), div()
-                    .flex_none()
+                    .min_w_0()
+                    .flex_shrink_1()
                     .font_medium()
                     .fg(cx)
-                    .child(asker.agent_type.clone()), if !description.is_empty() => fade_flex(format!("· {description}")))
+                    .child(fade_text(name.to_owned())), if !description.is_empty() => fade_flex(format!("· {description}")))
     }
 
     pub(in super::super) fn respond(

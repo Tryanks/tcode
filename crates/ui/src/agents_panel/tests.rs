@@ -540,3 +540,103 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     assert_consistent(cx);
     host.link.close();
 }
+
+#[gpui::test]
+fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppContext) {
+    use super::{Listed, RunFolds};
+    use agent::{ItemStatus, RunPlace};
+
+    let lead = thread_meta_p(ProviderKind::ClaudeCode, "lead", None);
+    let host = host_with_index(
+        cx,
+        IndexSnapshot {
+            projects: vec![],
+            sessions: vec![lead],
+            summary: Default::default(),
+        },
+    );
+    let mut driver = crate::store::tests::LocalHostDriver::from_link(host.link.clone());
+    let store = host.store.clone();
+    store.update(cx, |store, cx| store.show_alone("lead".into(), cx));
+    let mut status = crate::store::tests::draft_status();
+    status.session_id = "lead".into();
+    status.draft = false;
+    host.seed_status(status);
+    let in_phase = |phase| RunPlace {
+        phase: Some(phase),
+        ..Default::default()
+    };
+    let records = [
+        ev::turn_started("t1"),
+        ev::started(item::workflow_run("done", &["Dust"], ItemStatus::Completed)),
+        ev::completed(item::run_agent(
+            "done",
+            1,
+            "attic",
+            ItemStatus::Completed,
+            in_phase(1),
+        )),
+        ev::started(item::subagent(
+            "plain",
+            None,
+            "Explore",
+            "find the broom",
+            ItemStatus::InProgress,
+        )),
+        ev::started(item::workflow_run(
+            "live",
+            &["Dust", "Polish"],
+            ItemStatus::InProgress,
+        )),
+        ev::started(item::run_agent(
+            "live",
+            1,
+            "top shelf",
+            ItemStatus::InProgress,
+            in_phase(1),
+        )),
+        ev::started(item::run_agent(
+            "live",
+            2,
+            "low shelf",
+            ItemStatus::InProgress,
+            in_phase(1),
+        )),
+    ];
+    host.push(
+        session_topic("lead"),
+        session_snapshot(records.map(Into::into).to_vec(), 1),
+    );
+    driver.wait_until(cx, "the runs", |cx| {
+        store.read_with(cx, |store, cx| Agents::of(store, "lead", cx).any_listed())
+    });
+
+    store.read_with(cx, |store, cx| {
+        let agents = Agents::of(store, "lead", cx);
+        let listed = |folds: &RunFolds| -> Vec<String> {
+            agents
+                .grouped(folds)
+                .into_iter()
+                .map(|line| match line {
+                    Listed::Agent(agent) => agent.key,
+                    Listed::Run(run, _) => run.key,
+                    Listed::Phase(phase) => phase.key,
+                })
+                .collect()
+        };
+        let mut folds = RunFolds::default();
+        assert_eq!(
+            listed(&folds),
+            [
+                "live", "live/1", "live:1", "live:2", "live/2", "plain", "done"
+            ]
+        );
+        folds.set("live".into(), false);
+        folds.set("done".into(), true);
+        assert_eq!(
+            listed(&folds),
+            ["live", "plain", "done", "done/1", "done:1"]
+        );
+        assert_eq!(agents.count(), 4);
+    });
+}

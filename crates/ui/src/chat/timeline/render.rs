@@ -259,6 +259,9 @@ impl TimelineView {
                 Segment::ThreadCard(entry) => {
                     column = column.child(self.compose_thread_card(index, entry, window, cx));
                 }
+                Segment::WorkflowRun(entry) => {
+                    column = column.child(self.compose_workflow_run(entry, cwd, window, cx));
+                }
                 Segment::Outbound(run) => {
                     column = column.child(self.compose_outbound(index, run, window, cx));
                 }
@@ -2158,7 +2161,13 @@ impl TimelineView {
 
     fn moves_to_background(&self, cx: &App) -> bool {
         let store = self.workspace_store.read(cx);
-        !store.view_only()
+        let in_run = self
+            .session_id
+            .as_deref()
+            .and_then(|id| store.thread_meta(id))
+            .is_some_and(|meta| meta.workflow_run.is_some());
+        !in_run
+            && !store.view_only()
             && store
                 .session_status_for(self.session_id.as_deref(), cx)
                 .is_some_and(|status| {
@@ -2542,6 +2551,7 @@ impl TimelineView {
 }
 
 pub(in crate::chat) mod thread_card;
+mod workflow_card;
 
 #[cfg(test)]
 mod tests;

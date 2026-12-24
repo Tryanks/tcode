@@ -105,6 +105,7 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) highlighted_turn: Option<usize>,
     pub(in crate::chat) located: Option<String>,
     located_unmark: Option<gpui::Task<()>>,
+    pending_locate: Option<String>,
     quote_highlight: Option<quote::QuoteHighlight>,
     pending_quote: Option<(tcode_core::quote::QuoteSource, String)>,
     missing_quote: Option<SharedString>,
@@ -112,6 +113,7 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) capture: Option<CaptureSession>,
     machines: crate::machines::Followed,
     machine_lines: Vec<(String, crate::machines::Standing, Vec<String>, bool)>,
+    asking: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -220,6 +222,7 @@ impl TimelineView {
             copy_when_loaded: None,
             located: None,
             located_unmark: None,
+            pending_locate: None,
             quote_highlight: None,
             pending_quote: None,
             missing_quote: None,
@@ -232,6 +235,7 @@ impl TimelineView {
             capture: None,
             machines: Default::default(),
             machine_lines: Vec::new(),
+            asking: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.sync_markdown_states(cx);
@@ -246,6 +250,7 @@ impl TimelineView {
         self.spine
             .update(cx, |spine, cx| spine.set_session(session_id.clone(), cx));
         self.session_id = session_id;
+        self.pending_locate = None;
         self.timeline_stale = true;
         cx.notify();
     }
@@ -353,9 +358,11 @@ impl Render for TimelineView {
             self.sync_markdown_states(cx);
         }
         self.sync_callback_requests(cx);
+        self.remeasure_asking_runs(cx);
         self.follow_machines(cx);
         self.land_sent_message(cx);
         self.land_quote(window, cx);
+        self.land_located(cx);
         self.inline_diffs.sweep();
         self.tool_texts.sweep(&cx.theme().highlight_theme);
         for key in self.rows_motion.settle(window, cx) {
@@ -1090,6 +1097,38 @@ impl TimelineView {
         true
     }
 
+    fn remeasure_asking_runs(&mut self, cx: &mut Context<Self>) {
+        let store = self.workspace_store.read(cx);
+        let asking: Vec<String> = self
+            .session_id
+            .as_deref()
+            .into_iter()
+            .flat_map(|lead| store.asking(lead))
+            .map(|asker| asker.item_id.clone())
+            .collect();
+        if asking == self.asking {
+            return;
+        }
+        let turns: Vec<usize> = store
+            .with_timeline_for(
+                self.session_id.as_deref(),
+                |timeline| {
+                    timeline
+                        .entries
+                        .iter()
+                        .filter(|entry| crate::workflow_run::workflow(entry).is_some())
+                        .map(|entry| entry.turn)
+                        .collect()
+                },
+                cx,
+            )
+            .unwrap_or_default();
+        self.asking = asking;
+        for turn in turns {
+            self.remeasure_turn(turn);
+        }
+    }
+
     fn remeasure_turn(&self, turn: usize) {
         let rows = rows_of_turn(&self.rows, turn);
         if !rows.is_empty() {
@@ -1171,7 +1210,10 @@ impl TimelineView {
                         timeline
                             .entries
                             .get(start)
-                            .filter(|entry| crate::chat::tools::subagent::card(entry).is_none())
+                            .filter(|entry| {
+                                crate::chat::tools::subagent::card(entry).is_none()
+                                    && crate::workflow_run::workflow(entry).is_none()
+                            })
                             .map(|entry| entry.id.clone())
                     },
                     cx,
@@ -1189,10 +1231,34 @@ impl TimelineView {
     }
 
     pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut Context<Self>) {
-        if !self.reveal(item_id, cx) {
+        self.pending_locate = Some(item_id.to_owned());
+        self.land_located(cx);
+    }
+
+    fn land_located(&mut self, cx: &mut Context<Self>) {
+        let Some(item_id) = self.pending_locate.take() else {
+            return;
+        };
+        if self.reveal(&item_id, cx) {
+            self.point_out(item_id, cx);
             return;
         }
-        let item_id = item_id.to_owned();
+        let store = self.workspace_store.read(cx);
+        let session_id = self.session_id.as_deref();
+        if !store.history_available_for(session_id) || store.history_error_for(session_id).is_some()
+        {
+            return;
+        }
+        self.pending_locate = Some(item_id);
+        if let Some(session_id) = self.session_id.clone() {
+            let store = self.workspace_store.downgrade();
+            cx.defer(move |cx| {
+                let _ = store.update(cx, |store, cx| store.load_earlier_history(&session_id, cx));
+            });
+        }
+    }
+
+    fn point_out(&mut self, item_id: String, cx: &mut Context<Self>) {
         self.located = Some(item_id.clone());
         self.located_unmark = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()

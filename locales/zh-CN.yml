@@ -3138,6 +3138,7 @@ agents:
   state_working: "工作中"
   state_waiting: "等待中"
   state_background: "后台运行"
+  state_queued: "排队中"
   state_finished: "已完成"
   state_failed: "失败"
   state_cancelled: "已取消"
@@ -3175,6 +3176,13 @@ agents:
   activity_tool: "调用 %{tool}"
   activity_tool_target: "调用 %{tool} · %{target}"
   activity_subagent: "委派：%{description}"
+workflow:
+  untitled: "工作流"
+  not_started: "未开始"
+  failed: "%{count} 个失败"
+  reused: "沿用先前的结果"
+  show_launch: "显示脚本和启动输出"
+  hide_launch: "隐藏脚本和启动输出"
 tabs:
   with_count: "%{label}（%{count}）"
 choice:

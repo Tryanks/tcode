@@ -202,10 +202,9 @@ pub(super) fn native_subagent_asking(
 ) -> Option<(StatusKind, SharedString)> {
     let asking = store.asking(session_id);
     let named = |kind: tcode_protocol::AskingKind| {
-        asking
-            .iter()
-            .find(|asker| asker.kind == kind)
-            .map(|asker| SharedString::from(asker.agent_type.clone()))
+        asking.iter().find(|asker| asker.kind == kind).map(|asker| {
+            SharedString::from(store.asker_named(Some(session_id), asker).0.to_owned())
+        })
     };
     named(tcode_protocol::AskingKind::Approval)
         .map(|name| (StatusKind::Approval, name))

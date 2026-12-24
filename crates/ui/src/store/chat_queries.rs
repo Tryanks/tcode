@@ -38,6 +38,7 @@ pub(crate) enum SubThreadState {
     Asking,
     Working,
     Background,
+    Queued,
     Waiting,
     Failed,
     Interrupted,
@@ -61,12 +62,13 @@ struct Facts {
 }
 
 impl SubThreadState {
-    pub(crate) const SUMMARY_ORDER: [Self; 11] = [
+    pub(crate) const SUMMARY_ORDER: [Self; 12] = [
         Self::NeedsApproval,
         Self::Asking,
         Self::Working,
         Self::Background,
         Self::Starting,
+        Self::Queued,
         Self::Waiting,
         Self::Reported,
         Self::Failed,
@@ -186,6 +188,7 @@ impl SubThreadState {
             Self::Asking => "agents.state_asking",
             Self::Working => "agents.state_working",
             Self::Background => "agents.state_background",
+            Self::Queued => "agents.state_queued",
             Self::Waiting => "agents.state_waiting",
             Self::Failed => "agents.state_failed",
             Self::Interrupted => "agents.state_interrupted",
@@ -214,6 +217,7 @@ impl SubThreadState {
             | Self::MachineLeft
             | Self::Cancelled
             | Self::Settled
+            | Self::Queued
             | Self::Waiting
             | Self::Ended
             | Self::Started
