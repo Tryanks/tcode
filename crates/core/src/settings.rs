@@ -423,6 +423,7 @@ crate::serde_types! {
         LiveCommandPanelDisabled(bool),
         ProviderUpdateChecksDisabled(bool),
         TcodeUpdateChecksDisabled(bool),
+        NetworkProxy(Option<String>),
         InactiveFrameThrottleDisabled(bool),
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
@@ -464,6 +465,34 @@ crate::serde_types! {
 }
 
 pub const DEFAULT_NEW_PROJECT_DIR: &str = "~/TcodeProjects";
+
+fn proxy_endpoint(value: Option<String>) -> Result<Option<String>, &'static str> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let (scheme, authority) = match value.split_once("://") {
+        Some((scheme, authority)) => (scheme.to_ascii_lowercase(), authority),
+        None => ("http".to_owned(), value),
+    };
+    let scheme = if scheme == "socks" { "socks5" } else { &scheme };
+    if !matches!(
+        scheme,
+        "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+    ) {
+        return Err(
+            "A proxy must use http://, https://, socks4://, socks4a://, socks5:// or socks5h://.",
+        );
+    }
+    let host = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return Err("A proxy URL needs a host.");
+    }
+    Ok(Some(format!("{scheme}://{authority}")))
+}
 
 fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
     let Some(value) = value.filter(|dir| !dir.trim().is_empty()) else {
@@ -628,6 +657,7 @@ crate::serde_types! {
         = live_command_panel_disabled: bool,
         = provider_update_checks_disabled: bool,
         ? tcode_update_checks_disabled: Option<bool>,
+        ? network_proxy: Option<String>,
         = inactive_frame_throttle_disabled: bool,
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
@@ -719,6 +749,7 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
+            network_proxy
             inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize collaborations model_guides
@@ -754,6 +785,10 @@ impl Settings {
         !self
             .tcode_update_checks_disabled
             .unwrap_or(self.provider_update_checks_disabled)
+    }
+
+    pub fn network_proxy(&self) -> Option<&str> {
+        self.network_proxy.as_deref()
     }
 
     pub fn project_start_dir(&self) -> &str {
@@ -811,6 +846,9 @@ impl Settings {
         ]
             SettingsPatch::TcodeUpdateChecksDisabled(disabled) => {
                 self.tcode_update_checks_disabled = Some(disabled);
+            }
+            SettingsPatch::NetworkProxy(value) => {
+                self.network_proxy = proxy_endpoint(value)?;
             }
             SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
@@ -890,7 +928,7 @@ impl SettingsPatch {
             ];
             restricted_tuple: [
                 SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
-                ResumeOnLimitReset,
+                NetworkProxy, ResumeOnLimitReset,
                 BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
@@ -1651,6 +1689,41 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(written.get("remote_port"), None);
         assert_eq!(written.get("traverse"), None, "the default is not written");
+    }
+
+    #[test]
+    fn network_proxy_trims_normalizes_and_clears() {
+        let mut settings = Settings::default();
+        for (input, expected) in [
+            (" 127.0.0.1:7890 ", Some("http://127.0.0.1:7890")),
+            (" https://proxy.example/ ", Some("https://proxy.example/")),
+            ("socks://127.0.0.1:1080", Some("socks5://127.0.0.1:1080")),
+            (
+                "SOCKS5H://user:pass@proxy.example:1080",
+                Some("socks5h://user:pass@proxy.example:1080"),
+            ),
+        ] {
+            settings
+                .apply(SettingsPatch::NetworkProxy(Some(input.into())))
+                .unwrap();
+            assert_eq!(settings.network_proxy(), expected, "{input}");
+        }
+        for invalid in ["ftp://127.0.0.1:21", "http://", "socks5://   "] {
+            assert!(
+                settings
+                    .apply(SettingsPatch::NetworkProxy(Some(invalid.into())))
+                    .is_err(),
+                "{invalid}"
+            );
+            assert_eq!(
+                settings.network_proxy(),
+                Some("socks5h://user:pass@proxy.example:1080")
+            );
+        }
+        settings
+            .apply(SettingsPatch::NetworkProxy(Some("  ".into())))
+            .unwrap();
+        assert_eq!(settings.network_proxy(), None);
     }
 
     #[test]

@@ -78,13 +78,6 @@ pub fn asset_url(version: &str, name: &str) -> String {
     format!("{DOWNLOADS}/v{version}/{name}")
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
-}
-
 fn get(agent: &ureq::Agent, url: &str, timeout: Duration) -> Result<ureq::Body, String> {
     let response = agent
         .get(url)
@@ -100,11 +93,27 @@ fn get(agent: &ureq::Agent, url: &str, timeout: Duration) -> Result<ureq::Body, 
     }
 }
 
+fn agent(timeout_per_read: Option<Duration>) -> Result<ureq::Agent, String> {
+    let mut config = ureq::Agent::config_builder().http_status_as_error(false);
+    if let Some(timeout) = timeout_per_read {
+        config = config.timeout_per_read(Some(timeout));
+    }
+    if let Some(proxy) = crate::proxy::proxy()? {
+        config = config.proxy(Some(proxy));
+    }
+    Ok(config.build().new_agent())
+}
+
 pub fn fetch_manifest(version: &str) -> Result<Manifest, String> {
-    let agent = agent();
+    let agent = agent(None)?;
+    fetch_manifest_with(version, &agent)
+}
+
+fn fetch_manifest_with(version: &str, agent: &ureq::Agent) -> Result<Manifest, String> {
     let small = |name: &str| {
         let mut bytes = Vec::new();
-        get(&agent, &asset_url(version, name), Duration::from_secs(30))?
+        let url = asset_url(version, name);
+        get(agent, &url, Duration::from_secs(30))?
             .into_reader()
             .take(1 << 20)
             .read_to_end(&mut bytes)
@@ -117,8 +126,9 @@ pub fn fetch_manifest(version: &str) -> Result<Manifest, String> {
 }
 
 pub fn latest_json() -> Result<Vec<u8>, String> {
+    let agent = agent(None)?;
     let mut bytes = Vec::new();
-    get(&agent(), LATEST, Duration::from_secs(30))?
+    get(&agent, LATEST, Duration::from_secs(30))?
         .into_reader()
         .take(1 << 20)
         .read_to_end(&mut bytes)
@@ -132,21 +142,17 @@ pub fn fetch_asset(
     dir: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<std::path::PathBuf, String> {
-    let manifest = fetch_manifest(version)?;
+    let agent = agent(Some(Duration::from_secs(30)))?;
+    let manifest = fetch_manifest_with(version, &agent)?;
     let asset = manifest
         .asset(name)
         .ok_or_else(|| format!("Tcode {version} has no {name}"))?;
     let to = dir.join(&asset.name);
-    download::fetch(
-        &[asset_url(version, &asset.name)],
-        asset.size,
-        &asset.sha256,
-        &to,
-        |done| {
-            progress(done, asset.size);
-            true
-        },
-    )?;
+    let url = asset_url(version, &asset.name);
+    download::fetch(&[url], asset.size, &asset.sha256, &to, |done| {
+        progress(done, asset.size);
+        true
+    })?;
     Ok(to)
 }
 

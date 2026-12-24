@@ -124,6 +124,10 @@ impl BuildVersion {
     pub fn checks_tcode_apart(&self) -> bool {
         self.protocol_version >= 42
     }
+
+    pub fn takes_network_proxy(&self) -> bool {
+        self.protocol_version >= 43
+    }
 }
 
 impl UpdateMode {

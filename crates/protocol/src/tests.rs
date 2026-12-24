@@ -170,6 +170,12 @@ fn tcode_update_checks_have_a_literal_wire() {
             },
             json!({"type": "patch_settings", "content": {"patch": {"type": "tcode_update_checks_disabled", "content": true}}}),
         ),
+        (
+            Command::PatchSettings {
+                patch: SettingsPatch::NetworkProxy(Some("http://127.0.0.1:7890".into())),
+            },
+            json!({"type": "patch_settings", "content": {"patch": {"type": "network_proxy", "content": "http://127.0.0.1:7890"}}}),
+        ),
     ] {
         let message = ClientMessage {
             principal: None,

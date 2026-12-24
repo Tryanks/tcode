@@ -364,6 +364,7 @@ impl SettingsInput {
         if value == self.pushed {
             return false;
         }
+        self.pushed = value.to_owned();
         self.dirty = true;
         true
     }
@@ -406,6 +407,7 @@ pub struct SettingsPage {
     rail_opacity: f32,
     usage_refresh_sent: bool,
     home_url_input: SettingsInput,
+    network_proxy_input: SettingsInput,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
     auto_settle_input: SettingsInput,
@@ -626,6 +628,7 @@ impl SettingsPage {
         #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
         let remote = RemotePanels::new(&store, window, cx);
         let home_url_input = cx.new(|cx| InputState::new(window, cx));
+        let network_proxy_input = cx.new(|cx| InputState::new(window, cx));
         let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
         let project_start_custom_input = cx.new(|cx| InputState::new(window, cx));
         let device_name = DevicePreferences::device_name(cx);
@@ -693,6 +696,7 @@ impl SettingsPage {
             rail_opacity: 1.,
             usage_refresh_sent: false,
             home_url_input: SettingsInput::new(home_url_input.clone()),
+            network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
             new_project_dir_input: SettingsInput::new(new_project_dir_input.clone()),
             project_start_custom_input: SettingsInput::new(project_start_custom_input.clone()),
             auto_settle_input: SettingsInput::new(auto_settle_input.clone()),
@@ -734,6 +738,16 @@ impl SettingsPage {
                     }
                 }
             }));
+        page._subscriptions.push(
+            cx.subscribe(&network_proxy_input, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = input.read(cx).value().to_string();
+                    if this.network_proxy_input.is_user_edit(&value) {
+                        this.commit_network_proxy(cx);
+                    }
+                }
+            }),
+        );
         page._subscriptions.push(
             cx.subscribe(&new_project_dir_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -837,6 +851,10 @@ impl SettingsPage {
             let value = settings.browser.home_url.clone().unwrap_or_default();
             self.home_url_input.push(value, window, cx);
         }
+        if !self.network_proxy_input.dirty {
+            let value = settings.network_proxy().unwrap_or_default().to_owned();
+            self.network_proxy_input.push(value, window, cx);
+        }
         if !self.new_project_dir_input.dirty {
             let value = settings.new_project_dir.clone().unwrap_or_default();
             self.new_project_dir_input.push(value, window, cx);
@@ -858,6 +876,21 @@ impl SettingsPage {
         let home_url = (!value.is_empty()).then_some(value);
         self.dispatch_settings(
             move |store| store.patch_settings(SettingsPatch::BrowserHomeUrl(home_url)),
+            cx,
+        );
+    }
+
+    fn commit_network_proxy(&self, cx: &mut Context<Self>) {
+        let value = self
+            .network_proxy_input
+            .state
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let proxy = (!value.is_empty()).then_some(value);
+        self.dispatch_settings(
+            move |store| store.patch_settings(SettingsPatch::NetworkProxy(proxy)),
             cx,
         );
     }
@@ -1111,6 +1144,9 @@ impl SettingsPage {
                             .clone()
                             .unwrap_or_default();
                         page.home_url_input.push(home_url, window, cx);
+                        let settings = page.store.read(cx).settings();
+                        let proxy = settings.network_proxy().unwrap_or_default().to_owned();
+                        page.network_proxy_input.push(proxy, window, cx);
                         page.new_project_dir_input.push(String::new(), window, cx);
                         page.project_start_custom_input
                             .push(String::new(), window, cx);

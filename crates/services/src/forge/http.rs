@@ -68,11 +68,13 @@ pub(crate) fn send(
         request: ureq::http::Request<impl ureq::AsSendBody>,
         deadline: Duration,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-        let request = agent
+        let mut config = agent
             .configure_request(request)
-            .timeout_global(Some(deadline))
-            .build();
-        agent.run(request)
+            .timeout_global(Some(deadline));
+        if let Some(proxy) = crate::proxy::proxy().map_err(|_| ureq::Error::InvalidProxyUrl)? {
+            config = config.proxy(Some(proxy));
+        }
+        agent.run(config.build())
     }
     let carries = matches!(
         request.method_ref().map(ureq::http::Method::as_str),
@@ -342,6 +344,9 @@ pub(crate) fn run_cli(
     );
     let mut command = crate::process::async_command(program);
     command.args(args).env_clear().envs(environment);
+    for (key, value) in tcode_core::proxy::configured_environment() {
+        command.env(key, value);
+    }
     for name in remove {
         command.env_remove(name);
     }

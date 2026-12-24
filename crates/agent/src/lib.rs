@@ -1740,6 +1740,7 @@ pub struct TurnOptions {
 pub struct CatalogRefresh {
     pub cache_dir: Option<PathBuf>,
     pub account_usage: bool,
+    pub proxy: Option<String>,
 }
 
 #[cfg(feature = "process")]

@@ -284,6 +284,18 @@ impl SettingsPage {
                 |checked| SettingsPatch::TcodeUpdateChecksDisabled(!checked),
             )
         });
+        let network = (apart
+            && self
+                .store
+                .read(cx)
+                .host_takes(tcode_protocol::BuildVersion::takes_network_proxy))
+        .then(|| {
+            crate::settings_rows::settings_group(
+                t!("network_section"),
+                vec![self.network_proxy_row(cx)],
+                cx,
+            )
+        });
         let machine = Updater::Machine(self.store.clone());
         let updates = self.updater_group(machine_caption, machine, automatic, window, cx);
         let throttle_disabled = self
@@ -307,6 +319,7 @@ impl SettingsPage {
         kids!(
             column,
             updates,
+            ..network,
             ..migration,
             ..self.disk_usage_groups(window, cx),
             crate::settings_rows::settings_group(
@@ -343,6 +356,33 @@ impl SettingsPage {
         }
         rows.extend(automatic);
         crate::settings_rows::settings_group(caption, rows, cx)
+    }
+
+    fn network_proxy_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let configured = self.store.read(cx).settings().network_proxy().is_some();
+        let reset = crate::settings_rows::reset_action(
+            "reset-network-proxy",
+            configured,
+            cx.listener(|this, _, window, cx| {
+                this.patch(SettingsPatch::NetworkProxy(None), cx);
+                this.network_proxy_input.push(String::new(), window, cx);
+            }),
+        );
+        self.labeled_row(
+            "network-proxy",
+            (t!("network_proxy.title"), t!("network_proxy.description")),
+            reset,
+            Some("settings-network-proxy-row"),
+            |row, cx| {
+                row.field(
+                    Input::new(&self.network_proxy_input.state)
+                        .placeholder(t!("network_proxy.placeholder")),
+                    cx,
+                )
+                .into_any_element()
+            },
+            cx,
+        )
     }
 
     fn device_version_row(&self, cx: &App) -> AnyElement {

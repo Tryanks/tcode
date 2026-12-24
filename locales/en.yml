@@ -762,6 +762,11 @@ settings:
     automatic:
       title: "Check automatically"
       description: "Look for a new Tcode at launch and every six hours. Where Tcode can install the update itself, it is downloaded ahead and waits for you to restart."
+    network_section: "NETWORK"
+    network_proxy:
+      title: "Network proxy"
+      description: "Tcode uses this proxy for all its network requests (git platforms, updates, models and registries, downloads). Leave empty to use proxy environment variables or connect directly."
+      placeholder: "http://127.0.0.1:7890"
   archived_section: "ARCHIVED THREADS"
   archived_empty: "No archived threads"
   archived_loading: "Loading archived threads…"

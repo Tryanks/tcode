@@ -464,6 +464,44 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
 }
 
 #[test]
+fn harness_launch_environment_keeps_its_own_proxy_and_ignores_the_tcode_proxy() {
+    let mut settings = Settings::default();
+    settings
+        .apply(SettingsPatch::NetworkProxy(Some(
+            "http://127.0.0.1:7890".into(),
+        )))
+        .unwrap();
+    settings
+        .provider_mut(ProviderKind::Codex)
+        .shared_env
+        .push(EnvVar {
+            name: "HTTPS_PROXY".into(),
+            value: "http://127.0.0.1:9999".into(),
+            sensitive: false,
+        });
+    let codex = launch_env_for_profile(
+        &settings,
+        Settings::builtin_profile_id(ProviderKind::Codex),
+        Default::default(),
+        Default::default(),
+    );
+    assert_eq!(
+        codex.env,
+        vec![(
+            "HTTPS_PROXY".to_string(),
+            "http://127.0.0.1:9999".to_string()
+        )]
+    );
+    let pi = launch_env_for_profile(
+        &settings,
+        Settings::builtin_profile_id(ProviderKind::Pi),
+        Default::default(),
+        Default::default(),
+    );
+    assert!(pi.env.is_empty());
+}
+
+#[test]
 fn a_settings_edit_writes_the_field_it_names() {
     let test_store = TestStore::new("tcode-profile-patch-test");
     let mut host = TestClientState::new((*test_store).clone());

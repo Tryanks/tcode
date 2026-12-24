@@ -32,6 +32,7 @@ pub use pull_request::{
     PullRequestStackPushAccess, PullRequestThreadReplies, PullRequestViewedFiles,
     PullRequestViewedState, max_pull_request_media_bytes,
 };
+pub use tcode_core::proxy;
 pub mod terminal;
 mod wire;
 

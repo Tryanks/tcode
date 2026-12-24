@@ -762,6 +762,11 @@ settings:
     automatic:
       title: "自動的に確認"
       description: "起動時と、その後 6 時間ごとに Tcode の新しいバージョンを確認します。Tcode が自分でインストールできる場合は先にダウンロードし、再起動を待ちます。"
+    network_section: "ネットワーク"
+    network_proxy:
+      title: "ネットワークプロキシ"
+      description: "Tcode のすべてのネットワーク通信（Git サービス、更新、モデルとレジストリ、ダウンロードなど）でこのプロキシを優先して使います。空欄なら環境変数のプロキシまたは直接接続を使います。"
+      placeholder: "http://127.0.0.1:7890"
   archived_section: "アーカイブ済みスレッド"
   archived_empty: "アーカイブ済みのスレッドはありません"
   archived_loading: "アーカイブ済みのスレッドを読み込み中…"

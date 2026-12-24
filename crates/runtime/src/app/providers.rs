@@ -445,6 +445,7 @@ impl AppState {
         let catalog = CatalogRefresh {
             cache_dir: Some(store.root().clone()),
             account_usage: reads_usage,
+            proxy: self.settings.network_proxy().map(str::to_owned),
         };
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
@@ -1425,10 +1426,9 @@ impl AppState {
         }
         self.providers.tcode_update.checking = true;
         let current = self.providers.tcode_update.current.clone();
-        let releases = self.releases.clone();
         cx.unblock_then(
             move || {
-                let fetched = releases.latest_json();
+                let fetched = app_releases::release::latest_json();
                 let fetched = match &fetched {
                     Ok(bytes) => Ok(bytes.as_slice()),
                     Err(error) => Err(error.as_str()),

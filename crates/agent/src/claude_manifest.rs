@@ -583,13 +583,18 @@ mod refresh {
         }
     }
 
-    fn fetch(url: &str, now: u64) -> Result<Option<Value>, String> {
+    fn fetch(url: &str, now: u64, proxy: Option<&str>) -> Result<Option<Value>, String> {
         let cached = with_state(|state| state.source_responses.get(url).cloned());
-        let mut request = ureq::get(url)
+        let mut config = ureq::get(url)
             .header("User-Agent", "tcode")
             .config()
-            .timeout_global(Some(FETCH_TIMEOUT))
-            .build();
+            .timeout_global(Some(FETCH_TIMEOUT));
+        if let Some(proxy) = proxy {
+            let parsed = ureq::Proxy::new(proxy)
+                .map_err(|error| format!("could not use network proxy {proxy}: {error}"))?;
+            config = config.proxy(Some(parsed));
+        }
+        let mut request = config.build();
         if let Some((etag, _)) = &cached {
             request = request.header("If-None-Match", etag);
         }
@@ -624,7 +629,7 @@ mod refresh {
         })
     }
 
-    pub(crate) fn refresh(cache_dir: Option<&Path>) {
+    pub(crate) fn refresh(cache_dir: Option<&Path>, proxy: Option<&str>) {
         let cache_path = cache_dir.map(|dir| dir.join(CACHE_FILE));
         let now = now_ms();
         let due = with_state(|state| {
@@ -640,7 +645,7 @@ mod refresh {
         }
         let mut newest = None;
         for (name, url) in MANIFEST_SOURCES {
-            match fetch(url, now) {
+            match fetch(url, now, proxy) {
                 Ok(Some(manifest)) => newest = Some(manifest),
                 Ok(None) => {
                     log::info!("{name} Claude model manifest is older than the current one")

@@ -113,6 +113,12 @@ const DISPLAY_ENV: &[&str] = &[
     "HOME",
     "USERPROFILE",
     "PATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
     "MISE_DATA_DIR",
     "MISE_CONFIG_DIR",
     "MISE_CONFIG_FILE",
@@ -398,9 +404,13 @@ pub(super) fn unread(source: &str) -> String {
 }
 
 fn http_get_string(url: &str) -> Result<String, String> {
-    let response = ureq::get(url)
+    let mut config = ureq::get(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(10)));
+    if let Some(proxy) = crate::proxy::proxy()? {
+        config = config.proxy(Some(proxy));
+    }
+    let response = config
         .build()
         .call()
         .map_err(|error| format!("{url}: {error}"))?;

@@ -762,6 +762,11 @@ settings:
     automatic:
       title: "自动检查更新"
       description: "启动时检查 Tcode 的新版本，之后每六小时再检查一次。Tcode 能自行安装时会提前下载好，等你重启。"
+    network_section: "网络"
+    network_proxy:
+      title: "网络代理"
+      description: "Tcode 的所有网络请求（代码平台、更新、模型与注册表、下载等）优先使用此代理；留空则沿用环境变量代理或直连。"
+      placeholder: "http://127.0.0.1:7890"
   archived_section: "已归档线程"
   archived_empty: "没有已归档的线程"
   archived_loading: "正在加载已归档的线程…"
