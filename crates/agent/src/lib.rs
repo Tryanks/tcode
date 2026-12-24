@@ -814,7 +814,7 @@ pub fn transfer_session(
 #[cfg(feature = "process")]
 fn native_message(error: &AgentError) -> String {
     match error {
-        AgentError::Provider(message) => message.clone(),
+        AgentError::Provider(message) | AgentError::SignedOut(message) => message.clone(),
         other => other.to_string(),
     }
 }
@@ -1792,6 +1792,7 @@ pub enum AgentError {
     BatchLineBreak { program: PathBuf },
     Protocol(String),
     Provider(String),
+    SignedOut(String),
     Io(std::io::Error),
 }
 
@@ -1807,7 +1808,9 @@ impl std::fmt::Display for AgentError {
                 program.display()
             ),
             Self::Protocol(message) => write!(formatter, "protocol error: {message}"),
-            Self::Provider(message) => write!(formatter, "provider reported error: {message}"),
+            Self::Provider(message) | Self::SignedOut(message) => {
+                write!(formatter, "provider reported error: {message}")
+            }
             Self::Io(error) => error.fmt(formatter),
         }
     }
