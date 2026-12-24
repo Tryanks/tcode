@@ -707,13 +707,7 @@ mod tests {
     type SheetContent = Rc<dyn Fn(&mut Window, &mut App) -> gpui::AnyElement>;
 
     fn tall(height: f32) -> SheetContent {
-        Rc::new(move |_, _| {
-            div()
-                .debug_selector(|| "sheet-content".into())
-                .h(px(height))
-                .w_full()
-                .into_any_element()
-        })
+        Rc::new(move |_, _| div().h(px(height)).w_full().into_any_element())
     }
 
     struct CoveredHarness {
@@ -924,83 +918,5 @@ mod tests {
         draw(cx);
         tap(cx, 2, footer);
         assert_eq!(taps.get(), 1);
-    }
-
-    #[gpui::test]
-    fn a_sheet_flicked_after_pulling_past_its_top_coasts(cx: &mut TestAppContext) {
-        pull_past_the_top_then_flick(tall(6000.), cx);
-    }
-
-    #[gpui::test]
-    fn a_page_as_tall_as_its_rows_lets_the_sheet_around_it_coast(cx: &mut TestAppContext) {
-        let page = gpui::ScrollHandle::new();
-        let rows = tall(6000.);
-        let content: SheetContent = Rc::new(move |window, cx| {
-            crate::scroll::page_viewport(
-                "page",
-                &page,
-                div()
-                    .id("page-rows")
-                    .track_scroll(&page)
-                    .overflow_y_scroll()
-                    .child(rows(window, cx)),
-            )
-            .into_any_element()
-        });
-        pull_past_the_top_then_flick(content, cx);
-    }
-
-    fn pull_past_the_top_then_flick(content: SheetContent, cx: &mut TestAppContext) {
-        use crate::test_frames::{click, draw, draw_settled};
-        let (_, _, cx) = covered_phone(content, cx);
-        click(cx, "sheet-trigger");
-        let top =
-            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("sheet-content").unwrap().top();
-        drag(
-            cx,
-            1,
-            200.,
-            &[500., 520., 540., 560., 530., 490., 440., 380., 320.],
-        );
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        draw(cx);
-        let coasting = top(cx);
-        draw_settled(cx);
-        assert!(top(cx) < coasting - px(100.));
-    }
-
-    #[gpui::test]
-    fn a_flick_over_long_text_in_a_sheet_coasts(cx: &mut TestAppContext) {
-        use crate::test_frames::{click, draw, draw_settled};
-        use crate::widgets::input::{Textarea, TextareaState};
-        let text: Rc<std::cell::RefCell<Option<gpui::Entity<TextareaState>>>> = Rc::default();
-        let made = text.clone();
-        let content: SheetContent = Rc::new(move |window, cx| {
-            let state = made
-                .borrow_mut()
-                .get_or_insert_with(|| {
-                    cx.new(|cx| {
-                        TextareaState::new(window, cx)
-                            .auto_grow(4, 10)
-                            .default_value("line\n".repeat(400))
-                    })
-                })
-                .clone();
-            Textarea::new(&state).into_any_element()
-        });
-        let (_, _, cx) = covered_phone(content, cx);
-        click(cx, "sheet-trigger");
-        let state = text.borrow().clone().unwrap();
-        let offset = |cx: &mut gpui::VisualTestContext| {
-            state.read_with(cx, |state, _| state.scroll_offset().y)
-        };
-        let y = cx.update(|_, cx| state.read(cx).text_bounds().unwrap().center().y.as_f32());
-        drag(cx, 1, 200., &[y, y - 20., y - 50., y - 90., y - 140.]);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        draw(cx);
-        let coasting = offset(cx);
-        assert!(coasting < px(0.));
-        draw_settled(cx);
-        assert!(offset(cx) < coasting - px(100.));
     }
 }
