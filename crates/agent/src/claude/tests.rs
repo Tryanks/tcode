@@ -3538,7 +3538,7 @@ fn a_workflow_run_is_its_tool_call_with_one_subagent_per_agent() {
     );
     assert!(subagent_snapshots(&events, RUN).is_empty());
     assert_any_ev!(events, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None } if item_id == RUN);
-    assert_any_ev!(events, AgentEvent::BackgroundTaskList { tasks } if tasks.iter().any(|task| task.kind == crate::BackgroundKind::Agent && task.item_id.as_deref() == Some(RUN)));
+    assert_any_ev!(events, AgentEvent::BackgroundTaskList { tasks } if tasks.iter().any(|task| task.kind == crate::BackgroundKind::Other && task.item_id.as_deref() == Some(RUN)));
 
     let agents = [
         (1, 1, "scout:a", "Acknowledged."),

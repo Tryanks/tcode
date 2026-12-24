@@ -454,11 +454,7 @@ pub fn status_label(status: ItemStatus) -> &'static str {
 }
 
 pub fn workflow_title(workflow: &Workflow) -> String {
-    match (workflow.name.as_str(), workflow.description.as_str()) {
-        (name, "") => name.to_owned(),
-        ("", description) => description.to_owned(),
-        (name, description) => format!("{name}: {description}"),
-    }
+    format!("{}: {}", workflow.name, workflow.description)
 }
 
 pub fn run_phase_lines(run: &TimelineEntry) -> Vec<String> {

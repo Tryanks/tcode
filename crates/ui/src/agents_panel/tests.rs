@@ -546,27 +546,11 @@ fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppCont
     use super::{Listed, RunFolds};
     use agent::{ItemStatus, RunPlace};
 
-    let lead = thread_meta_p(ProviderKind::ClaudeCode, "lead", None);
-    let host = host_with_index(
-        cx,
-        IndexSnapshot {
-            projects: vec![],
-            sessions: vec![lead],
-            summary: Default::default(),
-        },
-    );
-    let mut driver = crate::store::tests::LocalHostDriver::from_link(host.link.clone());
-    let store = host.store.clone();
-    store.update(cx, |store, cx| store.show_alone("lead".into(), cx));
-    let mut status = crate::store::tests::draft_status();
-    status.session_id = "lead".into();
-    status.draft = false;
-    host.seed_status(status);
     let in_phase = |phase| RunPlace {
         phase: Some(phase),
         ..Default::default()
     };
-    let records = [
+    let events = vec![
         ev::turn_started("t1"),
         ev::started(item::workflow_run("done", &["Dust"], ItemStatus::Completed)),
         ev::completed(item::run_agent(
@@ -603,16 +587,14 @@ fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppCont
             in_phase(1),
         )),
     ];
-    host.push(
-        session_topic("lead"),
-        session_snapshot(records.map(Into::into).to_vec(), 1),
-    );
-    driver.wait_until(cx, "the runs", |cx| {
-        store.read_with(cx, |store, cx| Agents::of(store, "lead", cx).any_listed())
-    });
+    let agents = |store: &WorkspaceStore, cx: &gpui::App| {
+        Agents::of(store, &store.sole_thread().expect("the lead is shown"), cx)
+    };
+    let thread =
+        crate::chat::tests::running_thread(cx, events, |store, cx| agents(store, cx).count() == 4);
 
-    store.read_with(cx, |store, cx| {
-        let agents = Agents::of(store, "lead", cx);
+    thread.store.read_with(cx, |store, cx| {
+        let agents = agents(store, cx);
         let listed = |folds: &RunFolds| -> Vec<String> {
             agents
                 .grouped(folds)
@@ -637,6 +619,5 @@ fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppCont
             listed(&folds),
             ["live", "plain", "done", "done/1", "done:1"]
         );
-        assert_eq!(agents.count(), 4);
     });
 }

@@ -1497,7 +1497,12 @@ impl AppState {
             manual_compaction: meta.provider.caps().manual_compaction,
             side_questions: meta.provider.caps().side_questions
                 && !session.timeline.turns.is_empty(),
-            background_control: meta.provider.caps().background,
+            background_control: meta.provider.caps().background.map(|control| {
+                agent::BackgroundControl {
+                    move_running: control.move_running && meta.native_subagent.is_none(),
+                    ..control
+                }
+            }),
             harness_option_labels: matches!(
                 meta.provider.caps().option_descriptors,
                 OptionDescriptors::Wire

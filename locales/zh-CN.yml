@@ -3177,7 +3177,6 @@ agents:
   activity_tool_target: "调用 %{tool} · %{target}"
   activity_subagent: "委派：%{description}"
 workflow:
-  untitled: "工作流"
   not_started: "未开始"
   failed: "%{count} 个失败"
   reused: "沿用先前的结果"

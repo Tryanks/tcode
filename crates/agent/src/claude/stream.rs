@@ -317,8 +317,8 @@ impl Mapper {
             };
             let launched_in_background = msg.pointer("/tool_use_result/backgroundTaskId").is_some();
             self.deferred_background_moves.remove(&tool_use_id);
-            if super::workflow::launched_workflow(msg) {
-                out.extend(self.workflow_launched(&tool_use_id, block, msg));
+            if let Some(launched) = self.workflow_launched(&tool_use_id, block, msg) {
+                out.extend(launched);
                 continue;
             }
             let item = match self.tool_items.remove(&tool_use_id) {

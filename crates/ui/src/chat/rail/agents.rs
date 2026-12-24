@@ -384,54 +384,46 @@ fn row(
         },
     );
     let origin = ss!("rail-agent-{}", line.key);
+    let wash = crate::chat::background::wash(&origin, highlighted, window, cx);
+    let opens = line.open.is_some() || line.elsewhere.is_some();
     let row = kids!(
-        crate::material::accessible_clickable(
-            v_flex(),
-            ss!("rail-agent-{}", line.key),
-            Role::Button,
-            label,
-            cx,
-        )
-        .dbg(format!("rail-agent-{}", line.key))
-        .relative()
-        .full_min()
-        .px_1()
-        .py_1()
-        .rounded(radius)
-        .when_some(
-            crate::chat::background::wash(
-                &format!("rail-agent-{}", line.key),
-                highlighted,
-                window,
-                cx
-            ),
-            |row, wash| row.bg(wash),
-        ),
-        crate::material::row_hover(radius, cx),
+        v_flex()
+            .relative()
+            .full_min()
+            .px_1()
+            .py_1()
+            .rounded(radius)
+            .when_some(wash, |row, wash| row.bg(wash)),
+        if opens => crate::material::row_hover(radius, cx),
         title_line,
         about,
         ..activity,
         ..result
-    )
-    .when_some(line.open.clone(), |row, id| {
-        let store = store.clone();
-        let origin = origin.clone();
-        row.cursor_pointer().on_click(move |_, window, cx| {
-            crate::agents_panel::open_agent(
-                &store,
-                id.clone(),
-                host.clone(),
-                Some(origin.clone()),
-                window,
-                cx,
-            );
+    );
+    if !opens {
+        return row.dbg(origin.to_string()).into_any_element();
+    }
+    let row = crate::material::accessible_clickable(row, origin.clone(), Role::Button, label, cx)
+        .dbg(origin.to_string())
+        .when_some(line.open.clone(), |row, id| {
+            let store = store.clone();
+            let origin = origin.clone();
+            row.cursor_pointer().on_click(move |_, window, cx| {
+                crate::agents_panel::open_agent(
+                    &store,
+                    id.clone(),
+                    host.clone(),
+                    Some(origin.clone()),
+                    window,
+                    cx,
+                );
+            })
         })
-    })
-    .when_some(line.elsewhere.clone(), |row, (machine, thread)| {
-        row.cursor_pointer().on_click(move |_, _, cx| {
-            crate::machines::open_thread(&machine, &thread, None, cx);
-        })
-    });
+        .when_some(line.elsewhere.clone(), |row, (machine, thread)| {
+            row.cursor_pointer().on_click(move |_, _, cx| {
+                crate::machines::open_thread(&machine, &thread, None, cx);
+            })
+        });
     origins.mark(origin, radius, row).into_any_element()
 }
 

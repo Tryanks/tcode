@@ -914,6 +914,29 @@ mod tests {
         late.settle_until(cx, "the rail's command", |cx| {
             cx.debug_bounds("rail-command-call").is_some()
         });
+        assert!(cx.debug_bounds("rail-run-run").is_some());
+        assert!(cx.debug_bounds("rail-agent-run:1").is_some());
+        assert!(cx.debug_bounds("rail-command-run").is_none());
+
+        for event in [
+            ev::updated(item::workflow_run(
+                "run",
+                &["Dust", "Polish"],
+                ItemStatus::InProgress,
+            )),
+            ev::started(item::run_agent(
+                "run",
+                2,
+                "low shelf",
+                ItemStatus::InProgress,
+                agent::RunPlace::default(),
+            )),
+        ] {
+            provider.try_send(event).unwrap();
+        }
+        late.settle_until(cx, "the run's next agent", |cx| {
+            cx.debug_bounds("rail-agent-run:2").is_some()
+        });
         let holds_the_run = store.read_with(cx, |store, cx| {
             store.with_entries_for(
                 Some(&lead),
@@ -922,9 +945,6 @@ mod tests {
             )
         });
         assert_eq!(holds_the_run, Some(false));
-        assert!(cx.debug_bounds("rail-run-run").is_some());
-        assert!(cx.debug_bounds("rail-agent-run:1").is_some());
-        assert!(cx.debug_bounds("rail-command-run").is_none());
 
         cx.simulate_resize(size(px(900.), px(900.)));
         draw_settled(cx);
@@ -933,31 +953,5 @@ mod tests {
         late.settle_until(cx, "the run's card", |cx| {
             cx.debug_bounds("run-card-run").is_some()
         });
-    }
-
-    #[gpui::test]
-    fn an_agent_of_a_run_is_never_offered_the_background(cx: &mut TestAppContext) {
-        let events = vec![
-            ev::turn_started("t1"),
-            user_event("u1", "Dust the top shelf."),
-            ev::started(item::cmd("call_2", "cargo build", ItemStatus::InProgress)),
-        ];
-        let mut thread = ScriptedThread::new(cx, events, 0, true);
-        thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
-        thread.set_running(true);
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::ClaudeCode,
-            std::env::temp_dir(),
-            None,
-        );
-        meta.id = THREAD.into();
-        meta.workflow_run = Some("run".into());
-        thread.host.seed_index(vec![], vec![meta]);
-        let (_view, cx) = thread.open_at(size(px(1_400.), px(900.)), cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-        thread.deliver(cx);
-        draw_settled(cx);
-        assert!(cx.debug_bounds("rail-command-call_2").is_some());
-        assert!(cx.debug_bounds("move-to-background-call_2").is_none());
     }
 }

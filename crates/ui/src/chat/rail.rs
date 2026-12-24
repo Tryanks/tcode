@@ -518,15 +518,20 @@ impl RailView {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
         let store = self.workspace_store.read(cx);
-        let tasks = store
+        let (tasks, runs) = store
             .session_status_for(self.session_id.as_deref(), cx)
-            .map(|status| status.background_tasks.as_slice())
+            .map(|status| {
+                (
+                    status.background_tasks.as_slice(),
+                    status.workflow_runs.as_slice(),
+                )
+            })
             .unwrap_or_default();
         let listed = store.with_entries_for(
             self.session_id.as_deref(),
             |timeline| {
                 screen.sync(&timeline.entries);
-                commands.sync(timeline, tasks);
+                commands.sync(timeline, tasks, runs);
             },
             cx,
         );

@@ -3184,7 +3184,6 @@ agents:
   activity_tool_target: "Calling %{tool} · %{target}"
   activity_subagent: "Subagent: %{description}"
 workflow:
-  untitled: "Workflow"
   not_started: "Not started"
   failed: "%{count} failed"
   reused: "Reuses an earlier result"

@@ -66,11 +66,6 @@ pub(super) fn is_workflow_task(msg: &Value) -> bool {
     msg.str_at("task_type") == Some(WORKFLOW_TASK)
 }
 
-pub(super) fn launched_workflow(msg: &Value) -> bool {
-    msg.str_ptr("/tool_use_result/status") == Some("async_launched")
-        && msg.str_ptr("/tool_use_result/taskType") == Some(WORKFLOW_TASK)
-}
-
 fn agent_state(entry: &Value) -> Option<(ItemStatus, Option<String>)> {
     let text = |key| entry.non_empty_str(key).map(str::to_owned);
     Some(match entry.str_at("state")? {
@@ -84,48 +79,32 @@ fn agent_state(entry: &Value) -> Option<(ItemStatus, Option<String>)> {
 }
 
 impl Mapper {
-    fn begin_workflow_run(
-        &mut self,
-        run_id: &str,
-        name: Option<&str>,
-        description: Option<&str>,
-    ) -> Vec<AgentEvent> {
-        let Some(ToolItem::Tool { name: tool, input }) = self.tool_items.get(run_id) else {
-            return Vec::new();
-        };
-        let run = WorkflowRun {
-            tool: tool.clone(),
-            input: input.clone(),
-            output: None,
-            workflow: Workflow {
-                name: name.unwrap_or_default().to_owned(),
-                description: description.unwrap_or_default().to_owned(),
-                phases: Vec::new(),
-                summary: None,
-            },
-            transcript_dir: None,
-            agents: BTreeMap::new(),
-        };
-        let started = AgentEvent::ItemUpdated(run.item(run_id, ItemStatus::InProgress));
-        self.tool_items.remove(run_id);
-        self.workflow_runs.insert(run_id.to_owned(), run);
-        vec![started]
-    }
-
-    pub(super) fn on_workflow_started(
-        &mut self,
-        msg: &Value,
-        tool_use_id: &str,
-    ) -> Vec<AgentEvent> {
+    pub(super) fn on_workflow_started(&mut self, msg: &Value, run_id: &str) -> Vec<AgentEvent> {
         if let Some(task_id) = msg.str_at("task_id") {
             self.task_tools
-                .insert(task_id.to_owned(), tool_use_id.to_owned());
+                .insert(task_id.to_owned(), run_id.to_owned());
         }
-        let mut events = self.begin_workflow_run(
-            tool_use_id,
-            msg.str_at("workflow_name"),
-            msg.str_at("description"),
-        );
+        let mut events = Vec::new();
+        if let Some(ToolItem::Tool { name: tool, input }) = self.tool_items.remove(run_id) {
+            let said = |key| msg.str_at(key).unwrap_or_default().to_owned();
+            let run = WorkflowRun {
+                tool,
+                input,
+                output: None,
+                workflow: Workflow {
+                    name: said("workflow_name"),
+                    description: said("description"),
+                    phases: Vec::new(),
+                    summary: None,
+                },
+                transcript_dir: None,
+                agents: BTreeMap::new(),
+            };
+            events.push(AgentEvent::ItemUpdated(
+                run.item(run_id, ItemStatus::InProgress),
+            ));
+            self.workflow_runs.insert(run_id.to_owned(), run);
+        }
         events.extend(self.link_background_tasks());
         events
     }
@@ -135,32 +114,20 @@ impl Mapper {
         run_id: &str,
         block: &Value,
         msg: &Value,
-    ) -> Vec<AgentEvent> {
-        let launch = &msg["tool_use_result"];
-        let mut events = self.begin_workflow_run(
-            run_id,
-            launch.str_at("workflowName"),
-            launch.str_at("summary"),
-        );
-        let Some(run) = self.workflow_runs.get_mut(run_id) else {
-            return events;
-        };
+    ) -> Option<[AgentEvent; 2]> {
+        let run = self.workflow_runs.get_mut(run_id)?;
         run.output =
             Some(ToolOutput::from_content(block.get("content").unwrap_or(&Value::Null)).text);
-        run.transcript_dir = launch.non_empty_str("transcriptDir").map(PathBuf::from);
-        events.push(AgentEvent::ItemUpdated(
-            run.item(run_id, ItemStatus::InProgress),
-        ));
-        events.push(AgentEvent::ItemBackgrounded {
-            item_id: run_id.to_owned(),
-            parent_item_id: None,
-        });
-        if let Some(task_id) = launch.str_at("taskId") {
-            self.task_tools
-                .insert(task_id.to_owned(), run_id.to_owned());
-            events.extend(self.link_background_tasks());
-        }
-        events
+        run.transcript_dir = msg["tool_use_result"]
+            .non_empty_str("transcriptDir")
+            .map(PathBuf::from);
+        Some([
+            AgentEvent::ItemUpdated(run.item(run_id, ItemStatus::InProgress)),
+            AgentEvent::ItemBackgrounded {
+                item_id: run_id.to_owned(),
+                parent_item_id: None,
+            },
+        ])
     }
 
     pub(super) fn names_workflow_run(&self, msg: &Value) -> bool {

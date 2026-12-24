@@ -1,5 +1,5 @@
 use crate::ui_prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use agent::{ItemContent, ItemStatus, RunPlace, Workflow};
 use tcode_core::project::SessionMeta;
@@ -236,7 +236,7 @@ impl PhaseHead {
 pub(crate) struct Run {
     pub(crate) key: String,
     pub(crate) title: String,
-    pub(crate) name: Option<String>,
+    pub(crate) name: String,
     pub(crate) state: SubThreadState,
     pub(crate) live: bool,
     pub(crate) started_at: Option<u64>,
@@ -288,18 +288,10 @@ impl Run {
             .filter(|_| live)
             .flat_map(|phase| &phase.agents)
             .find(|agent| agent.asks());
-        let name = one_line(&ran.workflow.name);
-        let title = one_line(&ran.workflow.description);
-        let (title, name) = match (title.is_empty(), name.is_empty()) {
-            (false, false) => (title, Some(name)),
-            (false, true) => (title, None),
-            (true, false) => (name, None),
-            (true, true) => (crate::tr_s!("workflow.untitled"), None),
-        };
         Self {
             key: ran.id.to_owned(),
-            title,
-            name,
+            title: one_line(&ran.workflow.description),
+            name: one_line(&ran.workflow.name),
             state: asking.map_or_else(
                 || SubThreadState::of_item(ran.status, background, None),
                 |agent| agent.state,
@@ -354,18 +346,13 @@ impl Run {
     }
 
     pub(crate) fn listed(
-        status: Option<&SessionStatus>,
+        status: &SessionStatus,
         timeline: Option<&Timeline>,
         mirrors: &Mirrors<'_>,
     ) -> Vec<Self> {
-        let held: Vec<&TimelineEntry> = timeline
+        let summaries: HashMap<&str, &str> = timeline
             .into_iter()
             .flat_map(|timeline| &timeline.entries)
-            .map(|entry| entry.as_ref())
-            .filter(|entry| workflow(entry).is_some())
-            .collect();
-        let summaries: HashMap<&str, &str> = held
-            .iter()
             .flat_map(|entry| &entry.agents)
             .filter_map(|agent| match &agent.content {
                 ItemContent::Subagent { summary, .. } => {
@@ -375,14 +362,15 @@ impl Run {
             })
             .collect();
         let mut members: HashMap<&str, Vec<(&NativeSubagentStatus, &RunPlace)>> = HashMap::new();
-        for agent in status.iter().flat_map(|status| &status.native_subagents) {
+        for agent in &status.native_subagents {
             if let (Some(run), Some(place)) = (agent.run.as_deref(), agent.place.as_ref()) {
                 members.entry(run).or_default().push((agent, place));
             }
         }
-        let told = status.map_or(&[][..], |status| status.workflow_runs.as_slice());
-        let mut runs: Vec<Self> = told
+        status
+            .workflow_runs
             .iter()
+            .rev()
             .map(|run| {
                 let agents = members.remove(run.item_id.as_str()).unwrap_or_default();
                 let agents = agents.into_iter().map(|(agent, place)| Told {
@@ -406,16 +394,7 @@ impl Run {
                 };
                 Self::new(ran, true, agents, mirrors)
             })
-            .collect();
-        let known: HashSet<&str> = told.iter().map(|run| run.item_id.as_str()).collect();
-        runs.extend(
-            held.into_iter()
-                .filter(|entry| !known.contains(entry.id.as_str()))
-                .filter_map(|entry| Self::of_entry(entry, entry.background, mirrors)),
-        );
-        runs.reverse();
-        runs.sort_by_key(|run| !run.live);
-        runs
+            .collect()
     }
 
     pub(crate) fn agents(&self) -> impl Iterator<Item = &RunAgent> {

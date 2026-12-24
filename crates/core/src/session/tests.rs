@@ -1200,7 +1200,7 @@ fn process_death_interrupts_a_run_not_yet_backgrounded_and_its_open_agents() {
 }
 
 #[test]
-fn an_agent_of_a_run_that_was_rewound_is_not_shown() {
+fn a_run_whose_launch_was_rewound_is_not_shown_again() {
     let mut events = checkpointed_turns(1);
     events.extend([
         ev::started(a_run("run", ItemStatus::InProgress)),
@@ -1209,7 +1209,13 @@ fn an_agent_of_a_run_that_was_rewound_is_not_shown() {
     ]);
     let mut timeline = Timeline::fold_events(events);
     let shown = timeline.entries.clone();
-    timeline.apply_at(None, &ev::completed(run_agent(1, ItemStatus::Completed)));
+    for event in [
+        ev::updated(a_run("run", ItemStatus::InProgress)),
+        ev::completed(run_agent(1, ItemStatus::Completed)),
+        ev::completed(a_run("run", ItemStatus::Completed)),
+    ] {
+        timeline.apply_at(None, &event);
+    }
     assert_eq!(timeline.entries, shown);
 }
 

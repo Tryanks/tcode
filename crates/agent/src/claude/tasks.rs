@@ -100,12 +100,9 @@ impl Mapper {
                     name: task.str_at("description").unwrap_or(id).to_owned(),
                     kind: match task.str_at("task_type") {
                         Some("local_bash") => crate::BackgroundKind::Command,
-                        Some(
-                            "local_agent"
-                            | "remote_agent"
-                            | "in_process_teammate"
-                            | "local_workflow",
-                        ) => crate::BackgroundKind::Agent,
+                        Some("local_agent" | "remote_agent" | "in_process_teammate") => {
+                            crate::BackgroundKind::Agent
+                        }
                         _ => crate::BackgroundKind::Other,
                     },
                     item_id: self.task_tools.get(id).cloned(),

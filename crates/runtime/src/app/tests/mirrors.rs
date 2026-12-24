@@ -190,7 +190,7 @@ fn a_run_is_one_background_task_and_its_lead_still_tells_it_after_it_ended() {
     provider.play(background(vec![agent::BackgroundTask {
         id: "task".into(),
         name: "Sweep the shelves".into(),
-        kind: agent::BackgroundKind::Agent,
+        kind: agent::BackgroundKind::Other,
         item_id: Some("run".into()),
         started_at: 1,
         started_reported: false,

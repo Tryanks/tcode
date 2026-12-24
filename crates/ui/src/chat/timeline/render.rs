@@ -2161,13 +2161,7 @@ impl TimelineView {
 
     fn moves_to_background(&self, cx: &App) -> bool {
         let store = self.workspace_store.read(cx);
-        let in_run = self
-            .session_id
-            .as_deref()
-            .and_then(|id| store.thread_meta(id))
-            .is_some_and(|meta| meta.workflow_run.is_some());
-        !in_run
-            && !store.view_only()
+        !store.view_only()
             && store
                 .session_status_for(self.session_id.as_deref(), cx)
                 .is_some_and(|status| {

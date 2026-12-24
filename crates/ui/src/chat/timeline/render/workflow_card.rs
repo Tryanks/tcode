@@ -62,11 +62,10 @@ impl TimelineView {
         };
         let facts = under
             .into_iter()
-            .chain(
-                run.name
-                    .clone()
-                    .map(|name| div().min_w_0().child(fade_text(name)).into_any_element()),
-            )
+            .chain([div()
+                .min_w_0()
+                .child(fade_text(run.name.clone()))
+                .into_any_element()])
             .chain(ran)
             .collect();
         let header = kids!(

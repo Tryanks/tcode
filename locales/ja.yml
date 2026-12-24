@@ -3184,7 +3184,6 @@ agents:
   activity_tool_target: "%{tool} を呼び出し中 · %{target}"
   activity_subagent: "サブエージェント：%{description}"
 workflow:
-  untitled: "ワークフロー"
   not_started: "未開始"
   failed: "%{count} 件失敗"
   reused: "以前の結果を再利用"

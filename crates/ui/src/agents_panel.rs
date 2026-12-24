@@ -386,14 +386,17 @@ impl Agents {
         native.reverse();
         native.sort_by_key(|row| !row.execution.is_some_and(AgentExecution::running));
         settled_native.reverse();
-        let runs = store
-            .with_entries_for(
-                Some(parent_id),
-                |timeline| Run::listed(status, Some(timeline), &mirrors),
-                cx,
-            )
-            .unwrap_or_else(|| Run::listed(status, None, &mirrors))
+        let runs = status
             .into_iter()
+            .flat_map(|status| {
+                store
+                    .with_entries_for(
+                        Some(parent_id),
+                        |timeline| Run::listed(status, Some(timeline), &mirrors),
+                        cx,
+                    )
+                    .unwrap_or_else(|| Run::listed(status, None, &mirrors))
+            })
             .map(|run| {
                 let stop_task = run.live.then(|| stop_task(&run.key)).flatten();
                 run_group(run, stop_task, provider, profile_id.as_deref())

@@ -1420,6 +1420,8 @@ impl Timeline {
                 self.upsert_item(ts, item, ToolLifecycle::Started);
                 self.track_tool_item(ts, item, ToolLifecycle::Started);
             }
+            AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item)
+                if self.run_launch_unheld(item) => {}
             AgentEvent::ItemUpdated(item) => {
                 self.upsert_item(ts, item, ToolLifecycle::Updated);
                 self.track_tool_item(ts, item, ToolLifecycle::Updated);
@@ -1894,6 +1896,16 @@ impl Timeline {
         }
     }
 
+    fn run_launch_unheld(&mut self, item: &ThreadItem) -> bool {
+        matches!(
+            item.content,
+            ItemContent::ToolCall {
+                workflow: Some(_),
+                ..
+            }
+        ) && self.item_entry(&item.id).is_none()
+    }
+
     fn upsert_run_agent(
         &mut self,
         ts: Option<u64>,
@@ -1909,7 +1921,7 @@ impl Timeline {
             id: item.id.clone(),
             content: item.content.clone(),
             ts: None,
-            finished_ts: None,
+            finished_ts: ts.filter(|_| lifecycle == ToolLifecycle::Completed),
         };
         incoming.ts = ts.filter(|_| incoming.place().is_some_and(|place| !place.queued));
         let index = |id: &str| RunPlace::index_of(run_id, id).unwrap_or(u64::MAX);
@@ -1918,7 +1930,7 @@ impl Timeline {
                 let content = std::mem::replace(&mut known.content, incoming.content.clone());
                 known.content = merge_item(content, incoming.content);
                 known.ts = known.ts.or(incoming.ts);
-                known.finished_ts = ts.filter(|_| lifecycle == ToolLifecycle::Completed);
+                known.finished_ts = incoming.finished_ts;
             }
             None => {
                 let at = agents.partition_point(|agent| index(&agent.id) <= index(&incoming.id));
