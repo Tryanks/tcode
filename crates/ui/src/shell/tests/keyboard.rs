@@ -577,15 +577,21 @@ fn the_first_tap_after_a_flick_over_the_composer_sends(cx: &mut TestAppContext) 
     );
 }
 
-#[gpui::test]
-fn tapping_fast_mode_on_a_model_without_it_says_so_in_the_sheet(cx: &mut TestAppContext) {
-    let _g = locale();
+fn phone_with_an_effort_sheet<'a>(
+    turn_running: bool,
+    draft: &str,
+    fast_mode: bool,
+    cx: &'a mut TestAppContext,
+) -> (MountedShell, &'a mut VisualTestContext) {
     cx.update(crate::test_client::init);
     as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
     restore_index(&shell, &host, true, cx);
     let mut status = session_status("thread-a", std::path::Path::new("/project"));
+    status.steering_supported = true;
+    status.activity.turn_running = turn_running;
+    status.options_pending_restart = turn_running;
     status.provider_option_descriptors = vec![agent::OptionDescriptor::Select {
         id: "effort".into(),
         label: "Effort".into(),
@@ -599,6 +605,23 @@ fn tapping_fast_mode_on_a_model_without_it_says_so_in_the_sheet(cx: &mut TestApp
         permissive: None,
         minimum: None,
     }];
+    if fast_mode {
+        status
+            .provider_option_descriptors
+            .push(agent::OptionDescriptor::Boolean {
+                id: "fast".into(),
+                label: "Fast".into(),
+                default_value: false,
+                role: agent::OptionRole::Speed,
+                apply: Default::default(),
+                recommended: None,
+                permissive: None,
+            });
+    }
+    status.provider_option_selections = vec![agent::OptionSelection {
+        id: "effort".into(),
+        value: "high".into(),
+    }];
     host.send([
         ev_status(status),
         ev_settings(Default::default()),
@@ -606,14 +629,95 @@ fn tapping_fast_mode_on_a_model_without_it_says_so_in_the_sheet(cx: &mut TestApp
     ]);
     await_loaded(&shell, "thread-a", cx);
     settle(cx);
+    click("composer-card", cx);
+    cx.simulate_input(draft);
+    settle(cx);
     let chip = bounds("traits-chip", cx).center();
     crate::test_frames::tap(cx, 1, chip);
     settle(cx);
-    assert!(cx.debug_bounds("fast-mode-refused-note").is_none());
+    let _ = sent(&host);
+    (host, cx)
+}
+
+fn commands_after_tapping_fast_mode(
+    host: &MountedShell,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
     let bolt = bounds("traits-fast-mode", cx).center();
     crate::test_frames::tap(cx, 2, bolt);
-    settle(cx);
-    let note = bounds("fast-mode-refused-note", cx);
+    sent(host)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            ClientPayload::Command(Command::SetActiveOption { id, value, .. }) => {
+                Some(format!("{id}={}", value.unwrap_or_default()))
+            }
+            ClientPayload::Command(Command::SendTurn { text, .. }) => Some(format!("send {text}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_tap_on_a_sheet_over_the_queue_button_is_the_sheets(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(true, "not yet", true, cx);
+    let (bolt, queue) = (bounds("traits-fast-mode", cx), bounds("steer-turn", cx));
+    assert!(
+        queue.contains(&bolt.center()),
+        "the sheet's button lies over the composer's: {bolt:?} over {queue:?}"
+    );
+    assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
+}
+
+#[gpui::test]
+fn the_first_tap_after_a_flick_over_a_sheet_reaches_its_button(cx: &mut TestAppContext) {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(false, "", true, cx);
     let sheet = bounds("touch-picker-sheet", cx);
-    assert!(note.size.height > px(0.) && note.intersect(&sheet) == note);
+    let (x, top) = (sheet.center().x.as_f32(), sheet.top().as_f32());
+    for (y, dx, dy) in [
+        (top + 30., 0., 20.),
+        (top + 30., -20., 0.),
+        (top - 200., 0., 20.),
+    ] {
+        touch_drag(
+            cx,
+            1,
+            &[
+                (Started, x, y, 0),
+                (Moved, x + dx, y + dy, 16),
+                (Moved, x + dx * 2., y + dy * 2., 16),
+                (Moved, x + dx * 3., y + dy * 3., 16),
+                (Ended, x + dx * 3., y + dy * 3., 0),
+            ],
+        );
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        draw(cx);
+        assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
+    }
+}
+
+#[gpui::test]
+fn tapping_fast_mode_on_a_model_without_it_says_why_and_then_goes(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(false, "", false, cx);
+    let sheet = bounds("touch-picker-sheet", cx);
+    let bolt = bounds("traits-fast-mode", cx).center();
+    let said = |cx: &mut VisualTestContext| cx.debug_bounds("tooltip-surface").is_some();
+
+    assert!(commands_after_tapping_fast_mode(&host, cx).is_empty());
+    settle(cx);
+    assert!(said(cx));
+    assert_eq!(bounds("touch-picker-sheet", cx), sheet);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    settle(cx);
+    assert!(!said(cx));
+
+    crate::test_frames::tap(cx, 3, bolt);
+    settle(cx);
+    assert!(said(cx));
+    crate::test_frames::touch(cx, 4, gpui::TouchPhase::Started, sheet.origin);
+    settle(cx);
+    assert!(!said(cx));
 }

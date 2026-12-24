@@ -159,6 +159,7 @@ impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
         window: &mut Window,
         cx: &mut App,
     ) {
+        super::gesture::watch_scroller(*hitbox, self.handle.clone(), window);
         if self.page {
             super::gesture::end_flings_at_page_end(*hitbox, self.handle.clone(), window);
         }
