@@ -612,11 +612,13 @@ quit:
   menu_item: "Tcode を終了"
   title: "Tcode を終了しますか？"
   description: "%{count} 件のスレッドがまだ作業中です。終了するとそれらは停止しますが、次に Tcode を開いたときにワンクリックで再開できます。"
+  description_continues: "%{count} 件のスレッドがまだ作業中です。終了するとそれらは停止しますが、次に起動したときに Tcode が続けます。"
   stopping: "%{count} 件のスレッドを停止しています…"
   quit_now: "今すぐ終了"
   confirm: "終了"
   update_title: "再起動して Tcode を更新しますか？"
   update_description: "%{count} 件のスレッドがまだ作業中です。再起動するとそれらは停止しますが、その後ワンクリックで再開できます。"
+  update_description_continues: "%{count} 件のスレッドがまだ作業中です。再起動するとそれらは停止しますが、再起動後に Tcode が続けます。"
   update_confirm: "再起動"
   startup_failed: "Tcode を起動できませんでした"
 cut_off:
@@ -911,6 +913,9 @@ settings:
   resume_on_limit_reset:
     title: "使用量の上限のリセット時に再開"
     description: "使用量の上限に達して Claude Code がターンを停止した場合、上限がリセットされると Tcode がターンを再開します。オフの場合は、エラーカードのボタンから手動で再開を予約できます。"
+  continue_on_restart:
+    title: "Tcode の次回起動時にスレッドを続ける"
+    description: "Tcode の停止（終了、更新再起動、クラッシュ）で中断されたスレッドを、次に起動したときに確認なしで続けます。こうして続けたスレッドが、ターンを終える前にクラッシュで再び中断された場合は、あなたが再開するまでそのままにします。共有スペースから開始されたターンは、常に人が再開するまでそのままにします。"
   title_generation:
     title: "スレッドタイトルのモデル"
     description: "スレッドタイトルの生成と再生成に使用します。推論レベルは常に「低」です。自動では、各スレッドをそのスレッド自身のアカウントで命名し、アカウントに小型モデルがあればそれを使います。"

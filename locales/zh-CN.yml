@@ -612,11 +612,13 @@ quit:
   menu_item: "退出 Tcode"
   title: "退出 Tcode？"
   description: "仍有 %{count} 个线程正在工作。退出会停止它们，下次打开 Tcode 时可以一键恢复。"
+  description_continues: "仍有 %{count} 个线程正在工作。退出会停止它们，下次启动时 Tcode 会自动继续。"
   stopping: "正在停止 %{count} 个线程…"
   quit_now: "立即退出"
   confirm: "退出"
   update_title: "重启以更新 Tcode？"
   update_description: "仍有 %{count} 个线程正在工作。重启会停止它们，之后可以一键恢复。"
+  update_description_continues: "仍有 %{count} 个线程正在工作。重启会停止它们，重启后 Tcode 会自动继续。"
   update_confirm: "重启"
   startup_failed: "Tcode 无法启动"
 cut_off:
@@ -911,6 +913,9 @@ settings:
   resume_on_limit_reset:
     title: "用量上限重置后继续"
     description: "当 Claude Code 因达到用量上限而停止本轮时，Tcode 会在上限重置时自动继续。关闭后，错误卡片上会提供一个按钮供手动安排。"
+  continue_on_restart:
+    title: "Tcode 再次启动时继续线程"
+    description: "Tcode 停止（退出、重启更新或崩溃）时被中断的线程，会在它再次启动时自动继续，不再询问。这样继续的线程如果在完成一轮之前又因崩溃被中断，则留给你来恢复。从共享空间发起的轮次始终留给人来恢复。"
   title_generation:
     title: "线程标题模型"
     description: "用于生成和重新生成线程标题，始终使用 low 推理强度。自动时，每个线程用它自己的账号命名，账号有小模型时用小模型。"

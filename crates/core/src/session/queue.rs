@@ -20,6 +20,7 @@ crate::serde_types! {
         ? steer_when_running: bool,
         kind: QueuedMessageKind,
         ? unconfirmed: bool,
+        ? delivery_key: Option<String>,
     }
 
     pub enum QueuedMessageKind @eq @snake {

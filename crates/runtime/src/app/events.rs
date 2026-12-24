@@ -290,7 +290,9 @@ impl AppState {
                 }
             }
             AgentEvent::TurnCompleted { .. } => {
-                self.mutate_resident_meta(session_id, true, cx, |_| {});
+                self.mutate_resident_meta(session_id, true, cx, |meta| {
+                    meta.continued_on_restart = false;
+                });
                 if let Some((session_id, cwd)) = self
                     .residents
                     .live

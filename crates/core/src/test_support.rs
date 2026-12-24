@@ -53,6 +53,8 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         workflow_run: None,
         cancelled_at: None,
         cut_off: None,
+        continued_on_restart: false,
+        turn_space: None,
         expectation: None,
         follow_up: None,
         parked_at: None,

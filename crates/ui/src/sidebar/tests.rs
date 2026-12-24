@@ -228,6 +228,7 @@ fn a_phone_row_says_whether_its_thread_was_cut_off_works_runs_background_work_or
             background_only: false,
             unsent: false,
             continues_natively: false,
+            continues_on_restart: false,
         }),
         ..meta.clone()
     };
