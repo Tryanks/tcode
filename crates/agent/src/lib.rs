@@ -2275,7 +2275,7 @@ crate::wire::wire_types! {
     }
     pub struct Workflow @eq { name: String, description: String, * phases: WorkflowPhase, ? summary: String }
     pub struct WorkflowPhase @eq { index: u64, title: String }
-    pub struct RunPlace @default @eq { ? phase: u64, ! queued: bool, ? cached_from: String, ? tokens: u64, ? tool_calls: u64 }
+    pub struct RunPlace @default @eq { ? phase: u64, ! queued: bool, ? cached_from: String }
 }
 
 impl RunPlace {

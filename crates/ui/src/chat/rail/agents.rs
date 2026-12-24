@@ -121,21 +121,17 @@ pub(super) fn body(
                 window,
                 cx,
             ),
-            Listed::Phase(phase) => kids!(
-                h_flex()
-                    .full_min()
-                    .px_1()
-                    .py_0p5()
-                    .gap_2()
-                    .items_center()
-                    .text_caption(cx),
-                div()
-                    .grow_min()
-                    .overflow_hidden()
-                    .child(fade_text(phase.title.clone())),
-                phase.counts(cx)
-            )
-            .into_any_element(),
+            Listed::Phase(phase, open) => {
+                let open = *open;
+                let toggle = clone_move!(rail, key = phase.key => move |cx: &mut App| {
+                    let _ = rail.update(cx, |rail, cx| {
+                        rail.run_folds.set(key.clone(), !open);
+                        cx.notify();
+                    });
+                });
+                let line = h_flex().px_1().py_0p5();
+                crate::agents_panel::phase_line("rail-run", line, phase, open, toggle, cx)
+            }
         }
     };
     let leaving = clone_move!(draw => move |key: u64, window: &mut Window, cx: &mut App| {
@@ -161,7 +157,7 @@ fn key(line: &Listed<AgentLine>) -> &str {
     match line {
         Listed::Agent(line) => &line.key,
         Listed::Run(run, _) => &run.key,
-        Listed::Phase(phase) => &phase.key,
+        Listed::Phase(phase, _) => &phase.key,
     }
 }
 

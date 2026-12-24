@@ -13,9 +13,8 @@ use crate::motion::{Clock, ListHover, expand::Origins, owned::Owned};
 use crate::scroll::VirtualList;
 use crate::store::{SubThreadState, WorkspaceStore};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use crate::workflow_run::{Mirrors, Run, RunAgent, RunPhase, elapsed, workflow};
+use crate::workflow_run::{Mirrors, Run, RunAgent, RunPhase, SHOWN_WHOLE, elapsed, workflow};
 
-const SHOWN_WHOLE: usize = 8;
 const MARK: f32 = 13.;
 
 impl TimelineView {
@@ -75,11 +74,11 @@ impl TimelineView {
                 .children(event_card::meta_line(facts, cx)),
             ..beside
         );
-        let opens_itself = run.agents().count() <= SHOWN_WHOLE;
+        let opens_whole = run.opens_whole();
         let live = run.live;
         let mut phases = Vec::new();
         for phase in run.phases {
-            phases.push(self.run_phase(entry, phase, opens_itself, compact, window, cx));
+            phases.push(self.run_phase(entry, phase, opens_whole, compact, window, cx));
         }
         let phases = (!phases.is_empty()).then(|| {
             event_card::section(cx)
@@ -187,7 +186,7 @@ impl TimelineView {
         &mut self,
         entry: &TimelineEntry,
         phase: RunPhase,
-        opens_itself: bool,
+        run_opens_whole: bool,
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -202,16 +201,16 @@ impl TimelineView {
             indented: phase.title.is_some(),
             compact,
         };
-        let Some(head) = phase.head(&entry.id) else {
+        let Some(head) = phase.head(&entry.id, run_opens_whole) else {
             return rows.list(ss!("{key}-rows"), phase.agents, window, cx);
         };
         let turn = entry.turn;
-        let started = !phase.agents.is_empty();
+        let started = head.started();
         let expanded = started
             && self.auto_activity_expanded(
                 (turn, &entry.id),
                 &key,
-                opens_itself || phase.active(),
+                head.opens,
                 AutoActivityRecency::Latest,
                 cx,
             );

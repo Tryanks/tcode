@@ -194,12 +194,20 @@ impl RunGroup {
 pub(crate) struct RunFolds(std::collections::HashMap<String, bool>);
 
 impl RunFolds {
-    pub(crate) fn open(&self, run: &RunHead) -> bool {
-        self.0.get(&run.key).copied().unwrap_or(run.live)
+    fn chosen(&self, key: &str) -> Option<bool> {
+        self.0.get(key).copied()
     }
 
-    pub(crate) fn set(&mut self, run: String, open: bool) {
-        self.0.insert(run, open);
+    fn open(&self, run: &RunHead) -> bool {
+        self.chosen(&run.key).unwrap_or(run.live)
+    }
+
+    fn phase_open(&self, phase: &PhaseHead) -> bool {
+        phase.started() && self.chosen(&phase.key).unwrap_or(phase.opens)
+    }
+
+    pub(crate) fn set(&mut self, key: String, open: bool) {
+        self.0.insert(key, open);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -634,8 +642,9 @@ impl Agents {
                 let open = folds.open(&run.head);
                 into.push(Listed::Run(run.head.clone(), open));
                 for (phase, rows) in run.phases.iter().filter(|_| open) {
-                    into.extend(phase.clone().map(Listed::Phase));
-                    into.extend(rows.iter().map(&row));
+                    let open = phase.as_ref().is_none_or(|phase| folds.phase_open(phase));
+                    into.extend(phase.clone().map(|phase| Listed::Phase(phase, open)));
+                    into.extend(rows.iter().filter(|_| open).map(&row));
                 }
             }
             into.extend(
@@ -779,6 +788,7 @@ fn run_group(
     provider: Option<ProviderKind>,
     profile_id: Option<&str>,
 ) -> RunGroup {
+    let opens_whole = run.opens_whole();
     let head = RunHead {
         done: run.agents().filter(|agent| agent.ended()).count(),
         total: run.agents().count(),
@@ -794,7 +804,7 @@ fn run_group(
         .phases
         .into_iter()
         .map(|phase| {
-            let caption = phase.head(&head.key);
+            let caption = phase.head(&head.key, opens_whole);
             let rows = phase
                 .agents
                 .into_iter()
@@ -947,7 +957,51 @@ pub(crate) struct AgentLine {
 pub(crate) enum Listed<T> {
     Agent(T),
     Run(RunHead, bool),
-    Phase(PhaseHead),
+    Phase(PhaseHead, bool),
+}
+
+pub(crate) fn phase_line(
+    surface: &str,
+    line: gpui::Div,
+    phase: &PhaseHead,
+    open: bool,
+    toggle: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let id = ss!("{surface}-phase-{}", phase.key);
+    let radius = material::radius_card(cx);
+    let started = phase.started();
+    let line = kids!(
+        line.relative()
+            .full_min()
+            .gap_1p5()
+            .items_center()
+            .text_caption(cx),
+        if started && !crate::window_seam::is_mobile(cx) => material::row_hover(radius, cx),
+        crate::widgets::Chevron::new(ss!("{id}-chevron"), open)
+            .when(!started, |chevron| chevron.invisible()),
+        div()
+            .grow_min()
+            .overflow_hidden()
+            .child(fade_text(phase.title.clone())),
+        phase.counts(cx)
+    );
+    if !started {
+        return line.into_any_element();
+    }
+    material::accessible_clickable(
+        line,
+        id.clone(),
+        gpui::Role::Button,
+        phase.title.clone(),
+        cx,
+    )
+    .aria_expanded(open)
+    .dbg(id.to_string())
+    .rounded(radius)
+    .cursor_pointer()
+    .on_click(move |_, _, cx| toggle(cx))
+    .into_any_element()
 }
 
 fn panel_origin(id: String) -> SharedString {
@@ -1368,21 +1422,21 @@ impl Entries {
                 .into_any_element(),
             Entry::Row(row) => self.render_row(row, compact, window, cx),
             Entry::Run(run, open) => self.render_run(run, *open, compact, window, cx),
-            Entry::Phase(phase) => kids!(
-                h_flex()
-                    .full_min()
-                    .h(px(material::bar_height(material::Bar::Section, false)))
-                    .px(inset)
-                    .gap_2()
-                    .items_center()
-                    .text_caption(cx),
-                div()
-                    .grow_min()
-                    .overflow_hidden()
-                    .child(fade_text(phase.title.clone())),
-                phase.counts(cx)
-            )
-            .into_any_element(),
+            Entry::Phase(phase, open) => {
+                let open = *open;
+                let line = h_flex()
+                    .h(px(material::bar_height(material::Bar::Section, compact)))
+                    .px(inset);
+                let toggle = clone_move!(panel = self.panel, key = phase.key => move |cx: &mut App| {
+                    panel
+                        .update(cx, |this, cx| {
+                            this.run_folds.set(key.clone(), !open);
+                            cx.notify();
+                        })
+                        .ok();
+                });
+                phase_line("agent-run", line, phase, open, toggle, cx)
+            }
             Entry::NativeCaption(provider) => material::list_caption(
                 ts!(
                     "provider_subagents",
@@ -1836,7 +1890,7 @@ enum Entry {
     ReadOnly,
     SettledHeader { count: usize, expanded: bool },
     Run(RunHead, bool),
-    Phase(PhaseHead),
+    Phase(PhaseHead, bool),
 }
 
 impl AgentsPanel {
@@ -1875,7 +1929,9 @@ impl AgentsPanel {
             entries.extend(native.into_iter().map(|listed| match listed {
                 Listed::Agent(member) => row(&member),
                 Listed::Run(run, open) => (ss!("run-{}", run.key), Entry::Run(run, open)),
-                Listed::Phase(phase) => (ss!("phase-{}", phase.key), Entry::Phase(phase)),
+                Listed::Phase(phase, open) => {
+                    (ss!("phase-{}", phase.key), Entry::Phase(phase, open))
+                }
             }));
             if harness.is_some() {
                 entries.push(("native-readonly".into(), Entry::ReadOnly));

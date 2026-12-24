@@ -9,6 +9,8 @@ use tcode_protocol::{AskingKind, NativeSubagentStatus, SessionStatus, SubagentAs
 use crate::chat::model::one_line;
 use crate::store::{Attention, SubThreadState, WorkspaceStore};
 
+pub(crate) const SHOWN_WHOLE: usize = 8;
+
 pub(crate) struct Mirrors<'a> {
     store: &'a WorkspaceStore,
     threads: HashMap<&'a str, &'a SessionMeta>,
@@ -185,11 +187,11 @@ impl RunPhase {
         Some(worst.unwrap_or(SubThreadState::Completed))
     }
 
-    pub(crate) fn active(&self) -> bool {
+    fn active(&self) -> bool {
         self.agents.iter().any(|agent| agent.state.running())
     }
 
-    pub(crate) fn head(&self, run: &str) -> Option<PhaseHead> {
+    pub(crate) fn head(&self, run: &str, run_opens_whole: bool) -> Option<PhaseHead> {
         let count = |wanted: fn(&RunAgent) -> bool| {
             self.agents.iter().filter(|agent| wanted(agent)).count()
         };
@@ -199,6 +201,7 @@ impl RunPhase {
             done: count(RunAgent::ended),
             total: self.agents.len(),
             failed: count(|agent| agent.state == SubThreadState::Failed),
+            opens: run_opens_whole || self.active(),
         })
     }
 }
@@ -210,9 +213,14 @@ pub(crate) struct PhaseHead {
     done: usize,
     total: usize,
     failed: usize,
+    pub(crate) opens: bool,
 }
 
 impl PhaseHead {
+    pub(crate) fn started(&self) -> bool {
+        self.total > 0
+    }
+
     pub(crate) fn counts(&self, cx: &App) -> gpui::Div {
         let failed = (self.failed > 0).then(|| {
             div()
@@ -220,10 +228,10 @@ impl PhaseHead {
                 .text_color(cx.theme().danger_foreground)
                 .child(tr_s!("workflow.failed", count = self.failed))
         });
-        let counted = if self.total == 0 {
-            tr_s!("workflow.not_started")
-        } else {
+        let counted = if self.started() {
             format!("{} / {}", self.done, self.total)
+        } else {
+            tr_s!("workflow.not_started")
         };
         kids!(
             h_flex().flex_none().gap_2().whitespace_nowrap(),
@@ -399,6 +407,10 @@ impl Run {
 
     pub(crate) fn agents(&self) -> impl Iterator<Item = &RunAgent> {
         self.phases.iter().flat_map(|phase| &phase.agents)
+    }
+
+    pub(crate) fn opens_whole(&self) -> bool {
+        self.agents().count() <= SHOWN_WHOLE
     }
 
     pub(crate) fn since(&self) -> Option<u64> {

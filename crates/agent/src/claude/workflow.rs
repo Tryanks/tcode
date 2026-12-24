@@ -325,10 +325,7 @@ impl Mapper {
             Some(content)
         });
         let ToolItem::Subagent {
-            status,
-            summary,
-            in_run: Some(place),
-            ..
+            status, summary, ..
         } = tool
         else {
             return events;
@@ -344,14 +341,6 @@ impl Mapper {
         }
         let status = *status;
         let ended = status != ItemStatus::InProgress;
-        if retried || !ended {
-            place.tokens = None;
-            place.tool_calls = None;
-        }
-        if ended {
-            place.tokens = entry.u64_at("tokens").or(place.tokens);
-            place.tool_calls = entry.u64_at("toolCalls").or(place.tool_calls);
-        }
         let changed = tool.subagent_content() != known;
 
         if let Some(agent_id) = new_agent_id {

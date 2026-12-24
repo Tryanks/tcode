@@ -3562,8 +3562,6 @@ fn a_workflow_run_is_its_tool_call_with_one_subagent_per_agent() {
                 "claude-sonnet-5-5",
                 RunPlace {
                     phase: Some(phase),
-                    tokens: Some(15746),
-                    tool_calls: Some(0),
                     ..RunPlace::default()
                 }
             )
@@ -3680,10 +3678,8 @@ fn a_trimmed_end_frame_resets_nothing_and_interrupts_no_agent_it_leaves_out() {
         ),
     );
 
-    let place = |tokens, tool_calls| RunPlace {
+    let dust = RunPlace {
         phase: Some(1),
-        tokens,
-        tool_calls,
         ..RunPlace::default()
     };
     let mut top = run_agent(
@@ -3691,7 +3687,7 @@ fn a_trimmed_end_frame_resets_nothing_and_interrupts_no_agent_it_leaves_out() {
         ItemStatus::Completed,
         Some("Top is clean"),
         "claude-sonnet-5-5",
-        place(Some(120), Some(2)),
+        dust.clone(),
     );
     if let ItemContent::Subagent { agent_type, .. } = &mut top {
         *agent_type = "Explore".into();
@@ -3703,7 +3699,7 @@ fn a_trimmed_end_frame_resets_nothing_and_interrupts_no_agent_it_leaves_out() {
     ] {
         assert_eq!(
             *ended(&events, id),
-            run_agent(label, status, None, "claude-sonnet-5-5", place(None, None))
+            run_agent(label, status, None, "claude-sonnet-5-5", dust.clone())
         );
     }
 }
@@ -3828,7 +3824,7 @@ fn a_retried_workflow_agent_is_read_from_its_new_transcript_after_its_tail_stopp
         }
     }
     assert_eq!(prompts.len(), 2, "both attempts' prompts are shown");
-    assert_any_ev!(events, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::InProgress, summary: Some(cleared), in_run: Some(RunPlace { tokens: None, tool_calls: None, .. }), .. }, .. })
+    assert_any_ev!(events, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::InProgress, summary: Some(cleared), .. }, .. })
         if *id == bad_model && cleared.is_empty());
     assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. })
         if *parent == bad_model && text == "ok on retry");

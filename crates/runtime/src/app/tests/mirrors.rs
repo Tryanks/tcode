@@ -207,12 +207,7 @@ fn a_run_is_one_background_task_and_its_lead_still_tells_it_after_it_ended() {
 
     cx.clock.advance(Duration::from_secs(5));
     let ended = cx.now_millis();
-    let counted = RunPlace {
-        tokens: Some(120),
-        tool_calls: Some(2),
-        ..in_phase(1)
-    };
-    let mut done = run_agent(1, "top shelf", ItemStatus::Completed, counted.clone());
+    let mut done = run_agent(1, "top shelf", ItemStatus::Completed, in_phase(1));
     if let ItemContent::Subagent { summary, .. } = &mut done.content {
         *summary = Some("Clean".into());
     }
@@ -269,7 +264,7 @@ fn a_run_is_one_background_task_and_its_lead_still_tells_it_after_it_ended() {
             (
                 "run:1",
                 ItemStatus::Completed,
-                counted,
+                in_phase(1),
                 Some(started),
                 Some(ended)
             ),
