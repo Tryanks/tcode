@@ -624,7 +624,7 @@ mod refresh {
         })
     }
 
-    pub(crate) fn refresh(cache_dir: Option<&Path>, network: bool) {
+    pub(crate) fn refresh(cache_dir: Option<&Path>) {
         let cache_path = cache_dir.map(|dir| dir.join(CACHE_FILE));
         let now = now_ms();
         let due = with_state(|state| {
@@ -633,7 +633,7 @@ mod refresh {
             {
                 state.load_cache(path);
             }
-            network && state.fetch_due(now)
+            state.fetch_due(now)
         });
         if !due {
             return;

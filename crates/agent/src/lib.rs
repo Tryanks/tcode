@@ -1732,7 +1732,6 @@ pub struct TurnOptions {
 #[derive(Debug, Clone, Default)]
 pub struct CatalogRefresh {
     pub cache_dir: Option<PathBuf>,
-    pub network: bool,
     pub account_usage: bool,
 }
 
