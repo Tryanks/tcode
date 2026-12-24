@@ -55,12 +55,15 @@ pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
 
 const FORCE_FILE_SIGN_IN: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
 
+// upstream: #1319
 async fn under_either_sign_in<T, F: Future<Output = Result<T, AgentError>>>(
     launch_env: LaunchEnv,
     ask: impl Fn(LaunchEnv) -> F,
 ) -> Result<T, AgentError> {
     let answer = ask(launch_env.clone()).await;
-    let chosen = launch_env.child_path(ProviderKind::Antigravity, FORCE_FILE_SIGN_IN);
+    let chosen = launch_env
+        .child_path(ProviderKind::Antigravity, FORCE_FILE_SIGN_IN)
+        .filter(|value| !value.as_os_str().is_empty());
     match file_sign_in_after(&answer, launch_env, chosen) {
         Some(launch_env) => {
             log::info!(
@@ -139,6 +142,7 @@ async fn signed_in_env(
     .await
 }
 
+// upstream: #1319
 async fn other_signed_in_env(
     binary_path: Option<PathBuf>,
     launch_env: &LaunchEnv,
