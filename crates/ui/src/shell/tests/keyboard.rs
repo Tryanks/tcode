@@ -576,3 +576,44 @@ fn the_first_tap_after_a_flick_over_the_composer_sends(cx: &mut TestAppContext) 
         [("thread-a".to_owned(), "ship it".to_owned())]
     );
 }
+
+#[gpui::test]
+fn tapping_fast_mode_on_a_model_without_it_says_so_in_the_sheet(cx: &mut TestAppContext) {
+    let _g = locale();
+    cx.update(crate::test_client::init);
+    as_mobile(cx);
+    let (shell, host, _, cx) =
+        mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
+    restore_index(&shell, &host, true, cx);
+    let mut status = session_status("thread-a", std::path::Path::new("/project"));
+    status.provider_option_descriptors = vec![agent::OptionDescriptor::Select {
+        id: "effort".into(),
+        label: "Effort".into(),
+        options: ["low", "high"]
+            .map(|level| agent::SelectOption::new(level, level))
+            .to_vec(),
+        default_value: None,
+        role: agent::OptionRole::Effort,
+        apply: Default::default(),
+        recommended: None,
+        permissive: None,
+        minimum: None,
+    }];
+    host.send([
+        ev_status(status),
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    let chip = bounds("traits-chip", cx).center();
+    crate::test_frames::tap(cx, 1, chip);
+    settle(cx);
+    assert!(cx.debug_bounds("fast-mode-refused-note").is_none());
+    let bolt = bounds("traits-fast-mode", cx).center();
+    crate::test_frames::tap(cx, 2, bolt);
+    settle(cx);
+    let note = bounds("fast-mode-refused-note", cx);
+    let sheet = bounds("touch-picker-sheet", cx);
+    assert!(note.size.height > px(0.) && note.intersect(&sheet) == note);
+}
