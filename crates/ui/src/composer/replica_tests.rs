@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_client::{LiveHost, ScratchDir, ScriptedHost, draft_status};
+use crate::test_client::{LiveHost, Recognizer, Recorder, ScratchDir, ScriptedHost, draft_status};
 use crate::test_frames::{click_draw, draw, draw_settled, resize_desktop, tap, touch};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use std::time::Duration;
@@ -573,35 +573,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
     }
 }
 
-#[derive(Default)]
-struct Recognizer {
-    events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
-    finished: std::rc::Rc<std::cell::Cell<bool>>,
-}
-
-struct Listening(std::rc::Rc<std::cell::Cell<bool>>);
-
-impl tcode_client::speech::SpeechSession for Listening {
-    fn finish(&mut self) {
-        self.0.set(true);
-    }
-}
-
-impl tcode_client::speech::SpeechRecognizer for Recognizer {
-    fn availability(&self, _: &str) -> Result<(), tcode_client::speech::Unavailable> {
-        Ok(())
-    }
-    fn start(
-        &self,
-        _: &str,
-        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
-    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
-    {
-        *self.events.borrow_mut() = Some(events);
-        Ok(Box::new(Listening(self.finished.clone())))
-    }
-}
-
 #[gpui::test]
 fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestAppContext) {
     use tcode_client::speech::SpeechEvent;
@@ -646,27 +617,6 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
     events.try_send(SpeechEvent::Finished).unwrap();
     cx.run_until_parked();
     assert_eq!(sent_texts(&host), ["Note: fix the bug before lunch"]);
-}
-
-#[derive(Default)]
-struct Recorder {
-    events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
-    stopped: std::rc::Rc<std::cell::Cell<bool>>,
-}
-
-impl tcode_client::speech::VoiceRecorder for Recorder {
-    fn availability(&self) -> Result<(), tcode_client::speech::Unavailable> {
-        Ok(())
-    }
-    fn start(
-        &self,
-        _: u64,
-        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
-    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
-    {
-        *self.events.borrow_mut() = Some(events);
-        Ok(Box::new(Listening(self.stopped.clone())))
-    }
 }
 
 #[gpui::test]
@@ -769,9 +719,73 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         "a row with no room for its other controls still has the one that stops the recording"
     );
     events.try_send(SpeechEvent::Recorded(vec![1])).unwrap();
+    cx.run_until_parked();
+    draw_settled(cx);
+    recorder.events.take();
+    click_draw(cx, "voice-mic");
+    assert!(
+        recorder.events.borrow().is_none(),
+        "no second recording starts while the first is still on its way"
+    );
     assert_eq!(
         sent_after_upload(cx),
         [(String::new(), vec![PathBuf::from("/host/voice.wav")])]
+    );
+
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    click_draw(cx, "voice-discard");
+    let _ = events.try_send(SpeechEvent::Recorded(vec![3]));
+    assert_eq!(
+        sent_after_upload(cx),
+        [],
+        "a discarded recording is not sent"
+    );
+    assert!(
+        cx.debug_bounds("attached-file-0").is_none(),
+        "a discarded recording is not kept in the draft"
+    );
+    cx.simulate_input("typed");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent_after_upload(cx),
+        [("typed".to_string(), Vec::new())],
+        "the field is back where the waveform stood and has the keyboard"
+    );
+
+    cx.simulate_input("kept");
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    cx.simulate_keystrokes("escape");
+    let _ = events.try_send(SpeechEvent::Recorded(vec![4]));
+    assert_eq!(
+        sent_after_upload(cx),
+        [],
+        "Escape discards the recording from the keyboard"
+    );
+    assert!(
+        cx.debug_bounds("attached-file-0").is_none(),
+        "a recording discarded from the keyboard is not kept in the draft"
+    );
+    cx.simulate_input("!");
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    cx.simulate_keystrokes("enter");
+    events.try_send(SpeechEvent::Recorded(vec![5])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [("kept!".to_string(), vec![PathBuf::from("/host/voice.wav")])],
+        "Enter sends the recording with the draft that waited behind the waveform"
+    );
+
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    click_draw(cx, "send-message");
+    events.try_send(SpeechEvent::Recorded(vec![6])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [(String::new(), vec![PathBuf::from("/host/voice.wav")])],
+        "the send button sends a recording that has no text with it"
     );
 
     use_model("deaf", cx);

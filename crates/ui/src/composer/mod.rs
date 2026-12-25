@@ -84,6 +84,7 @@ const PROJECT_MENU_ROW_CAP: usize = 3;
 const SEND_SIZE: f32 = 32.;
 const OFFERED_QUOTE_OPACITY: f32 = 0.5;
 const FIELD_TEXT_SIZE: f32 = 15.;
+const FIELD_LINE_HEIGHT: f32 = 22.;
 const OFFERED_QUOTE_MIN_WIDTH: f32 = 72.;
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
@@ -113,6 +114,11 @@ struct OfferedQuote {
 
 fn auto_grow_rows(compact: bool) -> (usize, usize) {
     if compact { (2, 5) } else { (1, 8) }
+}
+
+fn field_resting_height(compact: bool) -> Pixels {
+    let (rows, _) = auto_grow_rows(compact);
+    px(rows as f32 * FIELD_LINE_HEIGHT + 2. * crate::widgets::input::MULTI_LINE_PADDING_Y)
 }
 
 const DRAFT_SAVE_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
@@ -203,7 +209,8 @@ impl Composer {
             && (self.draft_has_text
                 || !self.pending_images.is_empty()
                 || !self.pending_files.is_empty()
-                || self.dictating(cx))
+                || self.dictating(cx)
+                || self.recording_take(cx))
     }
 
     fn send_awaits_dictation(&self) -> bool {
@@ -250,7 +257,7 @@ impl Composer {
         if crate::window_seam::is_mobile(cx) {
             return;
         }
-        if self.subagent(cx) {
+        if self.field_away(cx) {
             self.focus_handle.focus(window, cx);
         } else if self.interactive(cx) {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -258,18 +265,22 @@ impl Composer {
     }
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        if self.subagent(cx) {
+        if self.field_away(cx) {
             self.focus_handle.is_focused(window)
         } else {
             self.input_focus.is_focused(window)
         }
     }
 
-    fn sync_keyboard(&self, subagent: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn field_away(&self, cx: &App) -> bool {
+        self.subagent(cx) || self.recording_take(cx)
+    }
+
+    fn sync_keyboard(&self, field_away: bool, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.input_focus.clone();
-        let target = if subagent && field.is_focused(window) {
+        let target = if field_away && field.is_focused(window) {
             self.focus_handle.clone()
-        } else if !subagent
+        } else if !field_away
             && self.focus_handle.is_focused(window)
             && !crate::window_seam::is_mobile(cx)
         {
@@ -304,6 +315,7 @@ impl Composer {
             .update(cx, |input, cx| input.set_auto_grow(min_rows, max_rows, cx));
         self.user_input_custom
             .update(cx, |input, cx| input.set_auto_grow(1, max_rows, cx));
+        self.voice.set_compact(compact, cx);
         cx.notify();
     }
 
@@ -381,7 +393,7 @@ impl Composer {
         ];
 
         let link = workspace_store.read(cx).host_link();
-        let voice = Voice::new(link, window, cx, &mut subscriptions);
+        let voice = Voice::new(link, compact, window, cx, &mut subscriptions);
 
         let scene = crate::motion::Epoch::default();
         scene.show(session_id.as_deref());
@@ -1758,7 +1770,7 @@ impl Composer {
         }
         let composer_state = self.composer_state(cx);
         let subagent = composer_state.conversation_read_only;
-        self.sync_keyboard(subagent, window, cx);
+        self.sync_keyboard(subagent || self.recording_take(cx), window, cx);
         let turn_running = composer_state.turn_running;
         let view_only = self.view_only(cx);
         let control_row = self.render_control_row(subagent || view_only, turn_running, window, cx);
@@ -2098,6 +2110,7 @@ impl Composer {
             field.base_dir = base_dir;
         });
 
+        let recording = self.recording_take(cx);
         let composer_focused = !subagent && self.has_keyboard(window, cx);
         let lift = self.motion.transition(
             self.motion_key("lift"),
@@ -2120,19 +2133,37 @@ impl Composer {
                 cx,
             )
             .map(|shown| {
+                let swap = self.motion.swap(
+                    self.motion_key("field-or-take"),
+                    usize::from(recording),
+                    2,
+                    window,
+                    cx,
+                );
+                let mut layers = Vec::with_capacity(2);
+                if swap.shows(0) {
+                    layers.push((
+                        0,
+                        div()
+                            .w_full()
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                let at = this.input.read(cx).cursor();
+                                cx.defer_in(window, move |this, window, cx| {
+                                    this.keep_offered_quote(at, window, cx);
+                                });
+                            }))
+                            .child(self.field.clone())
+                            .children(self.render_offered_quote())
+                            .into_any_element(),
+                    ));
+                }
+                if swap.shows(1) {
+                    layers.push((1, self.render_take_row(cx)));
+                }
                 shown.fold(kids!(
                     v_flex().w_full().pb_1p5(),
                     chip_rows,
-                    div()
-                        .w_full()
-                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            let at = this.input.read(cx).cursor();
-                            cx.defer_in(window, move |this, window, cx| {
-                                this.keep_offered_quote(at, window, cx);
-                            });
-                        }))
-                        .child(self.field.clone())
-                        .children(self.render_offered_quote()),
+                    swap.render(layers),
                     self.render_image_strip(window, cx)
                 ))
             });
@@ -2172,7 +2203,10 @@ impl Composer {
                     }
                     card
                 })
-                .when(subagent, |card| card.track_focus(&self.focus_handle))
+                .when(
+                    subagent || recording || self.focus_handle.is_focused(window),
+                    |card| card.track_focus(&self.focus_handle),
+                )
                 .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                     if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
                         cx.stop_propagation();
@@ -2190,6 +2224,17 @@ impl Composer {
                         return;
                     }
                     if key == "escape" && this.stop_dictation(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    let steer = ev.keystroke.modifiers == gpui::Modifiers::secondary_key(cx);
+                    if key == "enter"
+                        && (steer || !ev.keystroke.modifiers.modified())
+                        && this.focus_handle.is_focused(window)
+                        && this.recording_take(cx)
+                    {
+                        let input = this.input.clone();
+                        this.submit(&input, steer, window, cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -2427,7 +2472,7 @@ impl Render for ComposerField {
                 .disabled(self.disabled)
                 .appearance(false)
                 .text_size(px(FIELD_TEXT_SIZE))
-                .line_height(px(22.))
+                .line_height(px(FIELD_LINE_HEIGHT))
                 .on_token_click({
                     let composer = self.composer.clone();
                     move |click, _, cx| {

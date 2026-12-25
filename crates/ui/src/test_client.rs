@@ -283,6 +283,58 @@ pub(crate) fn dictate_with(recognizer: Rc<dyn SpeechRecognizer>, cx: &mut App) {
     );
 }
 
+#[derive(Default)]
+pub(crate) struct Recognizer {
+    pub(crate) events:
+        std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
+    pub(crate) finished: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+struct Listening(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl tcode_client::speech::SpeechSession for Listening {
+    fn finish(&mut self) {
+        self.0.set(true);
+    }
+}
+
+impl tcode_client::speech::SpeechRecognizer for Recognizer {
+    fn availability(&self, _: &str) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: &str,
+        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
+    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
+    {
+        *self.events.borrow_mut() = Some(events);
+        Ok(Box::new(Listening(self.finished.clone())))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Recorder {
+    pub(crate) events:
+        std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
+    pub(crate) stopped: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl tcode_client::speech::VoiceRecorder for Recorder {
+    fn availability(&self) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: u64,
+        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
+    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
+    {
+        *self.events.borrow_mut() = Some(events);
+        Ok(Box::new(Listening(self.stopped.clone())))
+    }
+}
+
 pub(crate) fn attach(host: Rc<dyn ClientHost>, local: bool, cx: &mut App) {
     cx.set_global(crate::attachment::ClientAttachment::new(
         host,

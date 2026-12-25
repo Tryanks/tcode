@@ -6,7 +6,7 @@ impl Composer {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return false;
         };
-        if self.menu_dismissed {
+        if self.menu_dismissed || self.recording_take(cx) {
             return false;
         }
         trigger.kind == TriggerKind::Path || !self.menu_rows(cx).0.is_empty()
