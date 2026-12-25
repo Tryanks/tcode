@@ -44,14 +44,14 @@ fn deleting_a_project_ends_the_terminal_its_draft_left_running() {
     state.update(cx, |s, cx| s.host.park_active(&draft_id, cx));
     state.read(|s| {
         for &id in &terminals {
-            assert!(!s.terminal_handle(id).unwrap().exited());
+            assert!(!s.terminal_handle(id).unwrap().exit().is_some());
         }
     });
     state.update(cx, |s, cx| s.host.delete_project("doomed", cx).detach());
     cx.run_until(|s| {
         terminals
             .iter()
-            .all(|&id| s.terminal_handle(id).is_none_or(|h| h.exited()))
+            .all(|&id| s.terminal_handle(id).is_none_or(|h| h.exit().is_some()))
     });
 }
 
@@ -101,7 +101,7 @@ fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
     }
     cx.run_until(|s| {
         left.iter()
-            .all(|t| s.terminal_handle(t.id).is_some_and(|h| h.exited()))
+            .all(|t| s.terminal_handle(t.id).is_some_and(|h| h.exit().is_some()))
     });
     leave_status(&state, cx, &id);
     let status = status_of(&state, cx, &id);

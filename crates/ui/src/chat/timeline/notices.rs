@@ -7,7 +7,7 @@ use crate::chat::model::{
     cache_line, dual_role_name, format_local_time, hand_over_key, message_tags,
     standing_rewind_failure,
 };
-use crate::chat::tools::{ElidedOutput, Whole, elided_control};
+use crate::chat::tools::{ElidedOutput, Whole, elided_control, terminal::typed_lines};
 use crate::material::{StatusTone, event_card::Received};
 use crate::provider_card::{profile_glyph, provider_glyph};
 use crate::store::{Arrival, WorkspaceStore};
@@ -218,6 +218,12 @@ impl TimelineView {
         run: &[&TimelineEntry],
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let [entry] = run
+            && let EntryContent::ControlAction(control) = &entry.content
+            && let Some(terminal) = control.terminal
+        {
+            return Some(self.terminal_record_line(turn, entry, control, terminal, cx));
+        }
         let own = self.session_id.as_deref();
         let mut lines = Vec::new();
         let mut shown: Vec<(&TimelineEntry, &agent::ControlAction)> = Vec::new();
@@ -257,6 +263,49 @@ impl TimelineView {
             1 => lines.pop(),
             _ => Some(v_flex().w_full().gap_2().children(lines).into_any_element()),
         }
+    }
+
+    fn terminal_record_line(
+        &self,
+        turn: usize,
+        entry: &TimelineEntry,
+        control: &agent::ControlAction,
+        terminal: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let text = control.text.as_deref();
+        let received = text
+            .filter(|text| {
+                control.cut.is_some() || text.trim_end_matches(['\r', '\n']).contains(['\r', '\n'])
+            })
+            .map(|text| {
+                let label = match control.cut {
+                    Some(bytes) => format!(
+                        "{} · {}",
+                        tr!("chat.terminal.typed_text"),
+                        tr!("chat.terminal.cut", count = bytes)
+                    ),
+                    None => tr_s!("chat.terminal.typed_text"),
+                };
+                self.received(turn, &entry.id, label, &typed_lines(text), cx)
+            });
+        notices::activity_line(
+            Activity {
+                key: entry.id.clone(),
+                icon: IconName::SquareTerminal,
+                tone: None,
+                actor: None,
+                sentence: crate::control::action_label(&control.action),
+                detail: control
+                    .command
+                    .clone()
+                    .or_else(|| text.map(tcode_core::control::typed)),
+                at: entry.ts.map(|at| format_local_time(at).into()),
+                open: self.terminal_link(terminal, None, cx),
+                received,
+            },
+            &self.motion,
+        )
     }
 
     fn lost_line(

@@ -79,6 +79,11 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(blanks);
     cx.bind_keys([
         undo,
+        KeyBinding::new(
+            "escape",
+            NoAction,
+            Some(crate::terminal_drawer::TAKES_ESCAPE),
+        ),
         KeyBinding::new("tab", NoAction, terminal),
         KeyBinding::new("shift-tab", NoAction, terminal),
         #[cfg(target_os = "macos")]

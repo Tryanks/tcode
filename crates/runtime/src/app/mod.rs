@@ -219,7 +219,7 @@ impl TimelineLoad {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum TerminalSpawnAction {
     Open,
     Restart {
@@ -229,6 +229,11 @@ enum TerminalSpawnAction {
     Split {
         first: u64,
         direction: TerminalSplitDirection,
+    },
+    Model {
+        run: Option<tcode_plugins::terminal::ModelRun>,
+        space: Option<String>,
+        reply: async_channel::Sender<Result<String, String>>,
     },
 }
 
@@ -279,6 +284,9 @@ mod speech;
 pub use speech::SpeechHost;
 mod store_write;
 mod subagents;
+mod tcode_plugins;
+pub use tcode_plugins::PluginSlot;
+pub(crate) use tcode_plugins::mount_all;
 mod terminals;
 
 #[cfg(test)]

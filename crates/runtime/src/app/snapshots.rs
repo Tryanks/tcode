@@ -653,7 +653,7 @@ impl<'a> ActivityProjection<'a> {
                         .iter()
                         .any(|message| message.origin == MessageOrigin::Human))
         });
-        let tasks = resident.map_or_else(Vec::new, |session| session.background_statuses());
+        let tasks = resident.map_or_else(Vec::new, |session| self.state.background_rows(session));
         let (agents, unsettled) = self.agents_of(&meta.id, &tasks);
         SessionActivity {
             working,
@@ -715,6 +715,15 @@ impl<'a> ActivityProjection<'a> {
 }
 
 impl AppState {
+    fn background_rows(&self, session: &ActiveSession) -> Vec<BackgroundTaskStatus> {
+        let mut rows = session.background_statuses();
+        rows.extend(super::tcode_plugins::terminal::run_rows(
+            self,
+            &session.meta,
+        ));
+        rows
+    }
+
     fn providers_revisions(&self) -> [u64; 3] {
         [
             self.providers.revision(),
@@ -1188,6 +1197,7 @@ impl AppState {
         );
         self.flag_shared_credentials(&mut status.provider_snapshots);
         status.harnesses = self.harness_descriptions();
+        status.tcode_plugins = self.tcode_plugin_states();
         status
     }
 
@@ -1206,12 +1216,6 @@ impl AppState {
                 .live
                 .values()
                 .map(|session| &session.terminal_workspace)
-                .chain(
-                    self.residents
-                        .parked
-                        .values()
-                        .map(|session| &session.terminal_workspace),
-                )
                 .chain(self.terminal_workspaces.values()),
         );
     }
@@ -1434,6 +1438,26 @@ impl AppState {
             .usage
             .and_then(|usage| usage.context_window)
             .map(|reported| selected_window.map_or(reported, |selected| reported.min(selected)));
+        let workspace = self
+            .terminals_of(session_id)
+            .unwrap_or(&session.terminal_workspace);
+        let [terminals, command_terminals] = [true, false].map(|in_drawer| {
+            let listed = workspace.terminals.iter();
+            listed
+                .filter(|entry| entry.in_drawer() == in_drawer)
+                .map(|entry| {
+                    let exit = entry.terminal.exit();
+                    TerminalStatus {
+                        id: entry.id,
+                        title: entry.title(),
+                        exited: exit.is_some(),
+                        command: entry.command.clone(),
+                        exit_code: exit.flatten(),
+                        used_by_model: entry.used_by_model(),
+                    }
+                })
+                .collect()
+        });
         Some(SessionStatus {
             session_id: session_id.to_string(),
             title: meta.title.clone(),
@@ -1445,7 +1469,7 @@ impl AppState {
             collaboration_id: meta.collaboration_id.clone(),
             acp_agent_id: meta.acp_agent_id.clone(),
             project_id: meta.project_id.clone(),
-            background_tasks: session.background_statuses(),
+            background_tasks: self.background_rows(session),
             native_subagents: native_subagents(&session.timeline),
             workflow_runs: workflow_runs(&session.timeline),
             queued_messages: session
@@ -1474,21 +1498,13 @@ impl AppState {
                 .get(session_id)
                 .cloned()
                 .unwrap_or_default(),
-            terminals: session
-                .terminal_workspace
-                .terminals
-                .iter()
-                .map(|terminal| TerminalStatus {
-                    id: terminal.id,
-                    title: terminal.terminal.label(),
-                    exited: terminal.terminal.exited(),
-                })
-                .collect(),
-            active_terminal_id: session.terminal_workspace.active_id,
-            terminal_splits: session.terminal_workspace.splits.clone(),
-            terminal_contexts: session.terminal_workspace.contexts.clone(),
-            terminal_open: session.terminal_workspace.open,
-            terminal_height: session.terminal_workspace.height.clamp(120., 600.),
+            terminals,
+            command_terminals,
+            active_terminal_id: workspace.active_id,
+            terminal_splits: workspace.splits.clone(),
+            terminal_contexts: workspace.contexts.clone(),
+            terminal_open: workspace.open,
+            terminal_height: workspace.height.clamp(120., 600.),
             delivery_in_flight: session.delivery_in_flight,
             activity: activity.session_activity(meta, Some(session)),
             preparing_turn: session.preparing_turn(),
@@ -1514,8 +1530,8 @@ impl AppState {
             queue_held: session.queue_held && !session.queue.is_empty(),
             checkout_blocked: Self::checkout_blocked(session),
             conversation_read_only: Self::conversation_read_only(meta),
-            terminal_limit_reached: self.terminal_limit_reached(session),
-            terminal_split_available: self.terminal_split_available(session),
+            terminal_limit_reached: self.terminal_limit_reached(session_id),
+            terminal_split_available: self.terminal_split_available(session_id),
             usage: session.timeline.usage,
             context_window,
             running_turn: session

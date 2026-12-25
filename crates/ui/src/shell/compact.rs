@@ -54,7 +54,7 @@ fn nav_bar(
                 window_caption::drag_region(div().flex_1().h_full())
             ),
             kids!(
-                v_flex().min_w_0().items_center().justify_center(),
+                v_flex().min_w_0().px(dense).items_center().justify_center(),
                 div()
                     .max_w_full()
                     .clip_min()
@@ -1079,6 +1079,33 @@ impl AppShell {
             page_surface(window, cx),
             nav_bar(back, title, None, actions, window, cx),
             div().grow_min_h().child(view)
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn render_terminal_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let back = self.back_control(cx);
+        let Some(column) = &self.column else {
+            return crate::empty();
+        };
+        let chat = column.chat(cx);
+        let wanted = chat.read(cx).wants_terminal_page(cx).is_some();
+        let page = chat.update(cx, |chat, cx| chat.terminal_page(window, cx));
+        if !wanted && self.destination(cx) == Destination::Terminal {
+            let window_state = self.window_state.clone();
+            window.defer(cx, move |_, cx| {
+                window_state.update(cx, |state, cx| state.back(cx));
+            });
+        }
+        let (title, body) = page.unwrap_or_else(|| (tr!("terminal.title").into(), crate::empty()));
+        kids!(
+            page_surface(window, cx),
+            nav_bar(back, title, None, vec![], window, cx),
+            div().grow_min_h().child(body)
         )
         .into_any_element()
     }

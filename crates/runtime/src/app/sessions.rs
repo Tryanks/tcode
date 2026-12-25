@@ -158,8 +158,8 @@ impl AppState {
             }
         };
         let terminal_contexts = self
-            .resident(target_id)
-            .map(|active| active.terminal_workspace.contexts.as_slice())
+            .terminals_of(target_id)
+            .map(|workspace| workspace.contexts.as_slice())
             .unwrap_or_default();
         let text = append_terminal_contexts_to_prompt(&text, terminal_contexts);
         let text = append_review_comments_to_prompt(&text, self.review_comments(target_id));
@@ -1121,7 +1121,7 @@ impl AppState {
         if control_changed {
             self.refresh_control_access();
         }
-        self.refresh_visualize_offered();
+        self.refresh_tcode_plugins_offered();
         self.forge
             .configure(self.settings.source_control.hosts.clone());
         if hosts_changed {
@@ -1207,15 +1207,6 @@ impl AppState {
         }
     }
 
-    pub(super) fn thread_terminal_workspace(&self, id: &str) -> Option<&TerminalWorkspace> {
-        self.resident(id)
-            .map(|session| &session.terminal_workspace)
-            .or_else(|| {
-                self.terminal_workspaces
-                    .get(&ConversationDestination::Thread(id.to_owned()))
-            })
-    }
-
     pub(super) fn thread_busy(&self, id: &str) -> bool {
         self.resident(id).is_some_and(|session| {
             session.has_live_run()
@@ -1253,7 +1244,7 @@ impl AppState {
                     .count()
             }),
             terminals_checked: self
-                .thread_terminal_workspace(id)
+                .terminals_of(id)
                 .map_or(0, |workspace| workspace.terminals.len()),
             unpinned: meta.as_ref().is_some_and(|meta| meta.pinned_at.is_some()),
             input_closed: resident
@@ -1492,6 +1483,7 @@ impl AppState {
             .collect();
 
         for id in &ids {
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.retire_provider_work(id, cx);
             self.shutdown_active(id, cx);
             self.terminal_workspaces
@@ -1595,6 +1587,7 @@ impl AppState {
                     .saturating_sub(DELETED_DRAFTS_KEPT);
                 self.deleted_drafts.drain(..over);
             }
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.clear_approvals(id);
             if self.residents.live.contains_key(id) {
                 self.shutdown_active(id, cx);

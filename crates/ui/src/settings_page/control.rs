@@ -224,20 +224,23 @@ impl SettingsPage {
             cx,
             SettingsPatch::ControlMachines,
         );
-        let visualize = self.bool_setting(
-            ("visualize-enabled", "reset-visualize-enabled"),
-            (
-                t!("settings.visualize_enabled"),
-                t_if!(
-                    settings.visualize.enabled,
-                    "settings.visualize_enabled_description",
-                    "settings.visualize_enabled_off_description"
+        let lists_plugins = !self.store.read(cx).tcode_plugins().is_empty();
+        let visualize = (!lists_plugins).then(|| {
+            self.bool_setting(
+                ("visualize-enabled", "reset-visualize-enabled"),
+                (
+                    t!("settings.visualize_enabled"),
+                    t_if!(
+                        settings.visualize.enabled,
+                        "settings.visualize_enabled_description",
+                        "settings.visualize_enabled_off_description"
+                    ),
                 ),
-            ),
-            (settings.visualize.enabled, true),
-            cx,
-            SettingsPatch::VisualizeEnabled,
-        );
+                (settings.visualize.enabled, true),
+                cx,
+                SettingsPatch::VisualizeEnabled,
+            )
+        });
 
         let dim = crate::motion::step(
             "control-dim",
@@ -258,7 +261,7 @@ impl SettingsPage {
                 crate::material::group(cx),
                 enabled,
                 div().opacity(dim).child(machines),
-                visualize
+                ..visualize
             ),
             below.opacity(dim)
         )

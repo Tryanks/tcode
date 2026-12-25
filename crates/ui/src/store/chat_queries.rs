@@ -552,6 +552,31 @@ impl WorkspaceStore {
         Some(read(&workspace))
     }
 
+    pub(crate) fn offers_terminal(
+        &self,
+        session_id: Option<&str>,
+        terminal_id: u64,
+        cx: &App,
+    ) -> bool {
+        self.space_allows(|policy| policy.terminals)
+            && self.thread_status(session_id, cx).is_some_and(|status| {
+                let mut listed = status.terminals.iter().chain(&status.command_terminals);
+                listed.any(|tab| tab.id == terminal_id)
+            })
+    }
+
+    pub(crate) fn runs_a_command(
+        &self,
+        session_id: Option<&str>,
+        terminal_id: u64,
+        cx: &App,
+    ) -> bool {
+        self.thread_status(session_id, cx).is_some_and(|status| {
+            let mut commands = status.command_terminals.iter();
+            commands.any(|tab| tab.id == terminal_id)
+        })
+    }
+
     pub(crate) fn timeline_settled_for(&self, session_id: &str) -> bool {
         self.threads.get(session_id).is_some_and(|thread| {
             thread.timeline.is_some() && thread.status.is_some() && !thread.catching_up

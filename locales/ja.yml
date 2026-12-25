@@ -252,6 +252,17 @@ chat:
     needs_approval: "%{actor} が承認を求めています"
     settled: "%{actor} は完了になりました"
     pr_changed: "%{actor} の PR が変化"
+    terminal_exited_code: "ターミナルのコマンドが終了しました（終了コード %{code}）"
+    terminal_ended: "ターミナルのコマンドが終了コードなしで終了しました"
+    terminal_closed: "コマンドの終了前にターミナルが閉じられました"
+    terminal_stopped: "ターミナルのコマンドが停止されました"
+    terminal_restarted: "コマンドの終了前にターミナルが再起動されました"
+    terminal_deadline: "ターミナルのコマンドが %{seconds} 秒の期限に達したため停止されました"
+  terminal:
+    show: "ターミナルを表示"
+    gone: "すでに閉じられています"
+    typed_text: "入力された内容"
+    cut: "ほか %{count} バイトは記録されていません"
 fork:
   action: "ここからフォーク"
   blocked: "巻き戻しが終わるまでお待ちください。"
@@ -357,6 +368,7 @@ background:
   title: "バックグラウンド"
   pill: "バックグラウンド %{count}"
   running: "%{harness} · %{count} 件実行中"
+  running_terminal: "ターミナル · %{count} 件実行中"
   stop: "停止"
   stop_task: "この作業を停止"
   stop_all: "バックグラウンドを停止"
@@ -1125,6 +1137,11 @@ providers:
   # Native provider plugins (claude plugin …), managed on the host.
   plugins:
     no_providers: "Tcode でプラグインを管理できる有効なハーネスがありません。"
+    tcode_tab: "Tcode"
+    tcode_summary: "%{count} 件中 %{on} 件がオン"
+    tcode_unknown: "このバージョンの Tcode にはこのプラグインの説明がありません。"
+    follows_control_on: "ここで切り替えるまで「設定 → コントロール」に従います（現在オン）。"
+    follows_control_off: "「設定 → コントロール」がオフのためオフです。ここで切り替えると独自の設定になります。"
     refresh: "%{name} のプラグイン一覧を再取得"
     listing: "プラグイン一覧を取得中…"
     stop_listing: "%{name} のプラグイン一覧の取得を停止"
@@ -1683,6 +1700,7 @@ userinput:
   skip: "スキップ"
 terminal:
   title: "ターミナル"
+  by_model: "モデルが使用"
   tabs: "ターミナルのタブ"
   content: "ターミナルの内容"
   key_bar: "ターミナルの特殊キー"
@@ -1702,6 +1720,7 @@ terminal:
   close_tab: "ターミナルタブを閉じる"
   new: "新しいターミナル"
   max_reached: "ターミナルは最大 %{count} 個までです"
+  held_by_commands: "このスレッドにはすでに %{count} 個のターミナルがあります。コマンドを 1 つ閉じると、ここで開けます。"
   split_horizontal: "ターミナルを水平に分割"
   split_vertical: "ターミナルを垂直に分割"
   copy: "コピー"
@@ -3418,6 +3437,9 @@ control:
     visualize_enabled: "スレッドに tcode_visualize の使用を許可"
     visualize_enabled_description: "スレッドのモデルは、グラフや図などのビジュアルをスレッド内に描けるようになります。"
     visualize_enabled_off_description: "スレッドは今ビジュアルを描画できません。"
+    terminal_plugin_enabled: "スレッドに tcode_terminal の使用を許可"
+    terminal_plugin_enabled_description: "スレッドのモデルは、スレッドでターミナルを開き、コマンドを実行し、入力し、内容を読めるようになります。これらは、あなたのアカウントの権限でこのマシン上で動作します。"
+    terminal_plugin_enabled_off_description: "スレッドは今ターミナルのツールを使えません。実行中のコマンドは動き続け、終了はスレッドに伝えられます。"
     automation: "自動完了"
     automation_description: "Tcode がどこまで自動でスレッドを完了にするか。手動で、またはあなたが頼んだスレッドによる完了は常に使えます。"
     automation_off: "オフ"
@@ -3537,6 +3559,30 @@ tools:
       running: "可視化中"
       done: "可視化済み"
       asked: "可視化"
+    terminal_run:
+      running: "ターミナルでコマンドを実行中"
+      done: "ターミナルでコマンドを実行済み"
+      asked: "ターミナルでコマンドを実行"
+    terminal_open:
+      running: "ターミナルを開いています"
+      done: "ターミナルを開きました"
+      asked: "ターミナルを開く"
+    terminal_type:
+      running: "ターミナルに入力中"
+      done: "ターミナルに入力済み"
+      asked: "ターミナルに入力"
+    terminal_read:
+      running: "ターミナルを読み取り中"
+      done: "ターミナルを読み取り済み"
+      asked: "ターミナルを読み取り"
+    terminal_close:
+      running: "ターミナルを閉じています"
+      done: "ターミナルを閉じました"
+      asked: "ターミナルを閉じる"
+    terminal_list:
+      running: "ターミナル一覧を取得中"
+      done: "ターミナル一覧を取得済み"
+      asked: "ターミナル一覧を取得"
     change:
       running: "変更中"
       done: "変更済み"

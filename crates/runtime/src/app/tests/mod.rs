@@ -990,6 +990,8 @@ mod providers;
 mod queue;
 mod settings;
 mod settlement;
+mod tcode_plugins;
+mod terminal_plugin;
 mod terminals;
 mod threads;
 mod turns;

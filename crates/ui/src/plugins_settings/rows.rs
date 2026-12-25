@@ -125,7 +125,7 @@ impl PluginsSettingsPanel {
                         cx,
                     );
                 } else {
-                    this.open(Page::Browse, kind, cx);
+                    this.open(Page::Browse, Tab::Harness(kind), cx);
                 }
             }))
     }

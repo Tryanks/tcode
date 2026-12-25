@@ -252,6 +252,17 @@ chat:
     needs_approval: "%{actor} asks for approval"
     settled: "%{actor} was settled"
     pr_changed: "%{actor}'s pull request changed"
+    terminal_exited_code: "A command in the terminal exited with code %{code}"
+    terminal_ended: "A command in the terminal ended without an exit code"
+    terminal_closed: "The terminal was closed before its command exited"
+    terminal_stopped: "The command in the terminal was stopped"
+    terminal_restarted: "The terminal was restarted before its command exited"
+    terminal_deadline: "The command in the terminal was stopped at its deadline of %{seconds} s"
+  terminal:
+    show: "Show terminal"
+    gone: "No longer open"
+    typed_text: "What was typed"
+    cut: "%{count} more bytes were not recorded"
 fork:
   action: "Fork from here"
   blocked: "Wait for the rewind to finish."
@@ -357,6 +368,7 @@ background:
   title: "Background"
   pill: "Background %{count}"
   running: "%{harness} · %{count} running"
+  running_terminal: "Terminal · %{count} running"
   stop: "Stop"
   stop_task: "Stop this task"
   stop_all: "Stop background"
@@ -1125,6 +1137,11 @@ providers:
   # Native provider plugins (claude plugin …), managed on the host.
   plugins:
     no_providers: "No enabled Harness has plugins Tcode can manage."
+    tcode_tab: "Tcode"
+    tcode_summary: "%{on} of %{count} on"
+    tcode_unknown: "This version of Tcode has no description for this plugin."
+    follows_control_on: "Follows Settings → Control, which is on, until you switch it here."
+    follows_control_off: "Off because Settings → Control is off. Switching it here gives it a setting of its own."
     refresh: "List %{name} plugins again"
     listing: "Listing plugins…"
     stop_listing: "Stop listing %{name} plugins"
@@ -1683,6 +1700,7 @@ userinput:
   skip: "Skip"
 terminal:
   title: "Terminal"
+  by_model: "Used by the model"
   tabs: "Terminal tabs"
   content: "Terminal content"
   key_bar: "Terminal special keys"
@@ -1702,6 +1720,7 @@ terminal:
   close_tab: "Close terminal tab"
   new: "New terminal"
   max_reached: "Maximum %{count} terminals"
+  held_by_commands: "This thread already has %{count} terminals. Close a command to open one here."
   split_horizontal: "Split terminal horizontally"
   split_vertical: "Split terminal vertically"
   copy: "Copy"
@@ -3418,6 +3437,9 @@ control:
     visualize_enabled: "Let threads use tcode_visualize"
     visualize_enabled_description: "A thread's model can then draw a chart, a diagram or another visual in the thread."
     visualize_enabled_off_description: "Threads can't draw visuals now."
+    terminal_plugin_enabled: "Let threads use tcode_terminal"
+    terminal_plugin_enabled_description: "A thread's model can then open terminals in the thread, run commands, type into them and read them. They run on this machine with your account's access."
+    terminal_plugin_enabled_off_description: "Threads get no terminal tools now. Commands already running keep running, and their end is still told."
     automation: "Automatic settlement"
     automation_description: "How far Tcode settles threads on its own. Settling by hand, or by a thread you asked to, always works."
     automation_off: "Off"
@@ -3537,6 +3559,30 @@ tools:
       running: "Visualizing"
       done: "Visualized"
       asked: "Visualize"
+    terminal_run:
+      running: "Running a command in a terminal"
+      done: "Ran a command in a terminal"
+      asked: "Run a command in a terminal"
+    terminal_open:
+      running: "Opening a terminal"
+      done: "Opened a terminal"
+      asked: "Open a terminal"
+    terminal_type:
+      running: "Typing into a terminal"
+      done: "Typed into a terminal"
+      asked: "Type into a terminal"
+    terminal_read:
+      running: "Reading a terminal"
+      done: "Read a terminal"
+      asked: "Read a terminal"
+    terminal_close:
+      running: "Closing a terminal"
+      done: "Closed a terminal"
+      asked: "Close a terminal"
+    terminal_list:
+      running: "Listing terminals"
+      done: "Listed terminals"
+      asked: "List terminals"
     change:
       running: "Changing"
       done: "Changed"

@@ -35,8 +35,14 @@ const MENU_WIDTH: f32 = 28.;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Overview,
-    Harness,
+    Tab,
     Browse,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tab {
+    Tcode,
+    Harness(ProviderKind),
 }
 
 struct InstallDraft {
@@ -62,7 +68,7 @@ pub struct PluginsSettingsPanel {
     window_state: Entity<WindowState>,
     page_scroll: ScrollHandle,
     shown: bool,
-    harness: Option<ProviderKind>,
+    tab: Option<Tab>,
     page: Page,
     project: Option<String>,
     listed: HashSet<(String, Option<PathBuf>)>,
@@ -241,7 +247,7 @@ impl PluginsSettingsPanel {
             window_state,
             page_scroll,
             shown: false,
-            harness: None,
+            tab: None,
             page: Page::Overview,
             project: None,
             listed: HashSet::new(),
@@ -267,8 +273,12 @@ impl PluginsSettingsPanel {
     }
 
     pub fn focus_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
-        self.harness = self.store.read(cx).provider_profile_kind(&profile_id);
-        self.page = Page::Harness;
+        self.tab = self
+            .store
+            .read(cx)
+            .provider_profile_kind(&profile_id)
+            .map(Tab::Harness);
+        self.page = Page::Tab;
         self.column = Some(profile_id);
         self.page_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
@@ -288,11 +298,20 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    fn harness_shown(&self, cx: &App) -> Option<ProviderKind> {
-        let harnesses = self.harnesses(cx);
-        self.harness
-            .filter(|kind| harnesses.contains(kind))
-            .or(harnesses.first().copied())
+    fn available_tabs(&self, cx: &App) -> Vec<Tab> {
+        let lists_plugins = !self.store.read(cx).tcode_plugins().is_empty();
+        lists_plugins
+            .then_some(Tab::Tcode)
+            .into_iter()
+            .chain(self.harnesses(cx).into_iter().map(Tab::Harness))
+            .collect()
+    }
+
+    fn tab_shown(&self, cx: &App) -> Option<Tab> {
+        let tabs = self.available_tabs(cx);
+        self.tab
+            .filter(|tab| tabs.contains(tab))
+            .or(tabs.first().copied())
     }
 
     fn project(&self, cx: &App) -> Option<tcode_core::project::Project> {
@@ -698,16 +717,16 @@ impl PluginsSettingsPanel {
 
     fn back(&mut self, cx: &mut Context<Self>) {
         self.page = match self.page {
-            Page::Browse => Page::Harness,
-            Page::Harness | Page::Overview => Page::Overview,
+            Page::Browse => Page::Tab,
+            Page::Tab | Page::Overview => Page::Overview,
         };
         self.install = None;
         self.page_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
-    fn open(&mut self, page: Page, kind: ProviderKind, cx: &mut Context<Self>) {
-        self.harness = Some(kind);
+    fn open(&mut self, page: Page, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = Some(tab);
         self.page = page;
         self.install = None;
         self.page_scroll.set_offset(point(px(0.), px(0.)));
@@ -746,16 +765,17 @@ impl Render for PluginsSettingsPanel {
         let compact = self.compact(cx);
         self.touch = compact;
         let stacked = compact || window.viewport_size().width < px(STACKED_BELOW);
-        let kind = self.harness_shown(cx);
-        let page = match (self.page, kind) {
+        let tab = self.tab_shown(cx);
+        let page = match (self.page, tab) {
             (_, None) => Page::Overview,
-            (Page::Overview, Some(_)) if !compact => Page::Harness,
+            (Page::Overview, Some(_)) if !compact => Page::Tab,
             (page, Some(_)) => page,
         };
-        let body = match (page, kind) {
+        let body = match (page, tab) {
             (Page::Overview, _) | (_, None) => self.overview(window, cx),
-            (Page::Harness, Some(kind)) => self.harness_page(kind, stacked, window, cx),
-            (Page::Browse, Some(kind)) => self.browse_page(kind, stacked, window, cx),
+            (_, Some(Tab::Tcode)) => self.tcode_page(cx),
+            (Page::Tab, Some(Tab::Harness(kind))) => self.harness_page(kind, stacked, window, cx),
+            (Page::Browse, Some(Tab::Harness(kind))) => self.browse_page(kind, stacked, window, cx),
         };
         v_flex()
             .w_full()

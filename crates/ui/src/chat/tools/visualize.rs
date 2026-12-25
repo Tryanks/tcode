@@ -7,6 +7,26 @@ use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, code_section, copy, output_section};
+use crate::chat::tcode_plugins::{Card, ClientPlugin};
+
+pub(in crate::chat) const PLUGIN: ClientPlugin = ClientPlugin {
+    id: tcode_core::plugin::VISUALIZE,
+    name: || tr!("control.settings.visualize_enabled").into(),
+    summary: |on| {
+        if on {
+            tr!("control.settings.visualize_enabled_description")
+        } else {
+            tr!("control.settings.visualize_enabled_off_description")
+        }
+        .into()
+    },
+    follows_control: false,
+    row: tool_call,
+    card: Card {
+        claims: |entry| card(entry).is_some(),
+        compose: |view, entry, _, cx| view.compose_visualize(entry, cx),
+    },
+};
 
 #[derive(Deserialize)]
 struct Input<'a> {
@@ -53,7 +73,7 @@ pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Visualization<'_>> 
         .flatten()
 }
 
-pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
+fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
     Some(Box::new(VisualizeView(visualization(call)?)))
 }
 

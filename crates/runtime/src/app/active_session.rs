@@ -1,4 +1,5 @@
 use super::*;
+use tcode_core::notice::{CallbackClass, callback_class};
 use tcode_protocol::QueuedPending;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -183,10 +184,6 @@ pub struct ActiveSession {
     pub terminal_workspace: TerminalWorkspace,
     pub(super) standby: Option<Box<super::dual::StandbySeat>>,
     pub(super) _pump: Option<HostTask<()>>,
-}
-
-fn is_control_callback(text: &str) -> bool {
-    text.starts_with(tcode_core::notice::CONTROL_CALLBACK_PREFIX)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -779,7 +776,7 @@ impl ActiveSession {
         let Runtime::Live(commands) = &self.runtime else {
             return Err(());
         };
-        if !is_control_callback(&text) {
+        if callback_class(&text) != CallbackClass::Watch {
             self.turn_woken_by_control = false;
         }
         commands
@@ -956,14 +953,19 @@ impl ActiveSession {
         }
     }
 
-    pub(super) fn push_or_merge_orchestrate_callback(&mut self, text: String) -> u64 {
+    pub(super) fn push_or_merge_orchestrate_callback(
+        &mut self,
+        text: String,
+        space: Option<&str>,
+    ) -> u64 {
         self.idle_since = None;
         let delivery_in_flight = self.delivery_in_flight;
-        let control = is_control_callback;
+        let class = callback_class(&text);
         if let Some(pending) = self.queue.iter_mut().find(|message| {
             message.kind == QueuedMessageKind::OrchestrateCallback
                 && Some(message.id) != delivery_in_flight
-                && control(&message.text) == control(&text)
+                && callback_class(&message.text) == class
+                && (class != CallbackClass::Terminal || message.space.as_deref() == space)
         }) {
             pending.text.push_str("\n\n");
             pending.text.push_str(&text);
@@ -1106,7 +1108,7 @@ impl ActiveSession {
         self.turn_began();
         self.takes_on_work();
         self.turn_woken_by_control = message.kind == QueuedMessageKind::OrchestrateCallback
-            && is_control_callback(&message.text);
+            && callback_class(&message.text) == CallbackClass::Watch;
         Some(message)
     }
 

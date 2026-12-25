@@ -1,12 +1,14 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
+use mcp_host::Offered;
 use rmcp::{
-    ServerHandler,
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    ErrorData, RoleServer, ServerHandler,
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
     tool, tool_handler, tool_router,
     transport::streamable_http_server::{
         StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -34,19 +36,6 @@ pub struct VisualizeInput {
 pub type Service = StreamableHttpService<VisualizeTools, LocalSessionManager>;
 pub type TokenRegistry = mcp_host::TokenRegistry<Service>;
 
-#[derive(Clone)]
-pub struct Offered(Arc<AtomicBool>);
-
-impl Offered {
-    pub fn set(&self, offered: bool) {
-        self.0.store(offered, Ordering::Relaxed);
-    }
-
-    fn get(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
 pub struct VisualizeMcpServer {
     pub url: String,
     pub tokens: TokenRegistry,
@@ -54,13 +43,17 @@ pub struct VisualizeMcpServer {
 }
 
 pub fn start(host: &mut mcp_host::Host) -> VisualizeMcpServer {
-    let offered = Offered(Arc::new(AtomicBool::new(true)));
+    let offered = Offered::new(true);
     let tokens = TokenRegistry::new({
         let offered = offered.clone();
         move |_session_id| {
             let offered = offered.clone();
             StreamableHttpService::new(
-                move || Ok(VisualizeTools::new(offered.clone())),
+                move || {
+                    Ok(VisualizeTools {
+                        offered: offered.clone(),
+                    })
+                },
                 Arc::new(LocalSessionManager::default()),
                 StreamableHttpServerConfig::default(),
             )
@@ -76,22 +69,16 @@ pub fn start(host: &mut mcp_host::Host) -> VisualizeMcpServer {
 
 #[derive(Clone)]
 pub struct VisualizeTools {
-    tool_router: ToolRouter<Self>,
     offered: Offered,
 }
 
 #[tool_router]
 impl VisualizeTools {
-    fn new(offered: Offered) -> Self {
-        let mut tool_router = Self::tool_router();
-        if !offered.get() {
-            for tool in tool_router.list_all() {
-                tool_router.remove_route(&tool.name);
-            }
-        }
-        Self {
-            tool_router,
-            offered,
+    fn listed(&self) -> ToolRouter<Self> {
+        if self.offered.get() {
+            Self::tool_router()
+        } else {
+            ToolRouter::new()
         }
     }
 
@@ -105,7 +92,7 @@ impl VisualizeTools {
     fn answer(&self, input: &VisualizeInput) -> CallToolResult {
         if !self.offered.get() {
             return CallToolResult::error(vec![ContentBlock::text(
-                "tcode_visualize is turned off in Settings → Control",
+                "tcode_visualize is turned off in Tcode's settings",
             )]);
         }
         render_response(input)
@@ -199,8 +186,18 @@ pub fn tool_descriptions() -> Vec<(String, String)> {
 
 pub const INSTRUCTIONS: &str = "Proactively call `tcode_visualize` (`visualize`) whenever a chart, metric dashboard, architecture overview, comparison matrix, timeline, or visual explainer communicates clearer than prose or ASCII art. Prefer Markdown tables for plain tables, Mermaid fences for simple node-edge diagrams and `visualize` for rich static layouts and custom inline SVG. Never announce the tool or repeat the visual. Limit prose to takeaways or decisions. The tool's own description says how to pass a page and how it should look.";
 
-#[tool_handler(router = self.tool_router)]
+#[tool_handler(router = self.listed())]
 impl ServerHandler for VisualizeTools {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        Self::tool_router()
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::from_build_env())
@@ -283,17 +280,6 @@ mod tests {
         for (what, result) in refused {
             assert_eq!(result.is_error, Some(true), "{what} was accepted");
         }
-    }
-
-    #[test]
-    fn a_call_made_once_the_setting_is_off_is_refused() {
-        let offered = Offered(Arc::new(AtomicBool::new(true)));
-        let tools = VisualizeTools::new(offered.clone());
-        let input = input("Overview", Some("<div>hello</div>"), None);
-        assert_ne!(tools.answer(&input).is_error, Some(true));
-
-        offered.set(false);
-        assert_eq!(tools.answer(&input).is_error, Some(true));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

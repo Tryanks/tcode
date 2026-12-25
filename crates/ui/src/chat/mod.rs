@@ -13,6 +13,7 @@ use std::rc::Rc;
 const LIST_WIDTH_STEP: f32 = 256.;
 
 mod background;
+mod command_terminals;
 pub(crate) mod components;
 mod empty;
 mod header;
@@ -20,6 +21,7 @@ pub(crate) mod model;
 mod rail;
 mod side;
 mod side_question;
+pub(crate) mod tcode_plugins;
 pub(crate) use model::{format_elapsed, format_elapsed_seconds};
 pub(crate) use side::{CloseSide, SIDE_CONTEXT};
 mod timeline;

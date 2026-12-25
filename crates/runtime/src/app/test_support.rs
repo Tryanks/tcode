@@ -1105,6 +1105,10 @@ impl McpClient {
         )
     }
 
+    pub(crate) fn without_session(&self) -> Self {
+        Self(self.0.clone(), None)
+    }
+
     pub(crate) fn rpc(&self, body: serde_json::Value) -> serde_json::Value {
         rpc(&self.0.url, &self.0.bearer_token, self.1.as_deref(), body).0
     }
@@ -1177,16 +1181,17 @@ pub(super) fn controlled_host(
 ) -> (TestEntity, Providers) {
     let mut server = mcp_host::Host::bind().unwrap();
     let control = control_mcp::start(&mut server);
+    let plugins = crate::app::mount_all(&mut server);
     server.start().unwrap();
     let providers = Providers::default();
     let mut state = TestClientState::new(store.clone());
     state.set_provider_launcher(providers.launcher());
     state.attach_control_mcp(control);
+    state.attach_tcode_plugins(plugins);
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
         state.pump_control_requests(cx);
-        state.sweep_cut_off_threads(cx);
-        state.resume_scheduled_queues(cx);
+        state.start(cx);
         state.resume_undelivered_reports(cx);
         state.continue_on_restart(cx);
         state.start_activity(cx);
@@ -1218,8 +1223,7 @@ pub(super) fn played_host(
     state.set_provider_launcher(providers.launcher());
     let state = cx.new_entity(state);
     state.update(cx, |state, cx| {
-        state.sweep_cut_off_threads(cx);
-        state.resume_scheduled_queues(cx);
+        state.start(cx);
         state.resume_undelivered_reports(cx);
         state.continue_on_restart(cx);
         state.start_activity(cx);
@@ -1256,7 +1260,7 @@ pub(crate) fn rpc(
     url: &str,
     token: &str,
     session: Option<&str>,
-    body: serde_json::Value,
+    mut body: serde_json::Value,
 ) -> (serde_json::Value, Option<String>) {
     let mut request = ureq::post(url)
         .header("Authorization", format!("Bearer {token}"))
@@ -1269,6 +1273,17 @@ pub(crate) fn rpc(
         request = request
             .header("Mcp-Session-Id", session)
             .header("MCP-Protocol-Version", "2025-11-25");
+    } else if body["method"] != "initialize" {
+        body["params"]["_meta"] = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        request = request
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", body["method"].as_str().unwrap());
+        if let Some(name) = body["params"]["name"].as_str() {
+            request = request.header("Mcp-Name", name);
+        }
     }
     let mut response = request.send(serde_json::to_vec(&body).unwrap()).unwrap();
     let session = response

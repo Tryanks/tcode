@@ -1,0 +1,13 @@
+[package]
+name = "terminal-mcp"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-channel = "2"
+rmcp = { version = "3.4", features = ["macros", "schemars", "server", "transport-streamable-http-server"] }
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
+log = "0.4"
+mcp-host = { path = "../mcp-host" }
+tokio-util = "0.7"

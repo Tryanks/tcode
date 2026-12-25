@@ -3,8 +3,8 @@ use crate::app::next_command;
 use crate::app::test_support::*;
 use agent::test_support::{ev, item};
 use control_mcp::{
-    DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, TerminalOp,
-    TerminalParams, ThreadChange, ThreadOp, UpdateThreadsParams,
+    DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, ThreadChange,
+    ThreadOp, UpdateThreadsParams,
 };
 use serde_json::json;
 use tcode_core::control::WatchEvent;
@@ -206,16 +206,7 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
         target_thread_id: target.into(),
         target_title: target.to_uppercase(),
         at,
-        action: ControlAction {
-            actor_thread_id: actor.into(),
-            actor_title: actor.to_uppercase(),
-            actor_machine: None,
-            action: action.into(),
-            detail: None,
-            message_id: None,
-            due: None,
-            delivery: None,
-        },
+        action: agent::test_support::control_action(actor, &actor.to_uppercase(), action),
     };
     let log = vec![
         entry(3, "a", "b", "send_message"),
@@ -616,41 +607,6 @@ fn respond_input_answers_only_the_pending_question() {
 }
 
 #[test]
-fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-control-terminal");
-    let scene = Scene::new(cx, &store, &["caller", "same", "other"]);
-    scene.turn(cx, "other", "Go");
-    let state = &scene.state;
-    state.cmd_ok(
-        cx,
-        Command::NewTerminal {
-            session_id: "other".into(),
-        },
-    );
-    cx.run_until_seen(|v| !v.status("other").terminals.is_empty());
-    let terminal_id = cx.seen().status("other").terminals[0].id;
-    let input = |thread_id: &str| {
-        ControlOp::Terminal(TerminalParams {
-            thread_id: thread_id.into(),
-            op: TerminalOp::Input {
-                terminal_id,
-                text: "true\n".into(),
-            },
-        })
-    };
-    assert!(state.control_op(cx, "caller", input("same")).is_err());
-    assert!(state.control_op(cx, "caller", input("other")).is_ok());
-    state.cmd_ok(
-        cx,
-        Command::CloseTerminal {
-            session_id: "other".into(),
-            terminal_id,
-        },
-    );
-}
-
-#[test]
 fn delete_threads_previews_then_deletes_the_tree() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-delete");
@@ -710,6 +666,10 @@ fn patch_settings_applies_allowed_patches_only() {
     let before = settings(cx);
     for refused in [
         SettingsPatch::ControlEnabled(false),
+        SettingsPatch::TcodePlugin {
+            id: "terminal".into(),
+            enabled: Some(false),
+        },
         SettingsPatch::SourceControlHost {
             host: "github.com".into(),
             kind: tcode_core::pull_request::HostKind::Github,

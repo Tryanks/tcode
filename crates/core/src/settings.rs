@@ -448,6 +448,7 @@ crate::serde_types! {
         ControlMachines(bool),
         ControlAgents(crate::control::AgentScope),
         VisualizeEnabled(bool),
+        TcodePlugin { id: String, enabled: Option<bool> },
         SaveCollaboration(crate::collaboration::Collaboration),
         RemoveCollaboration { id: String },
         ModelGuide(crate::collaboration::ModelGuide),
@@ -685,6 +686,7 @@ crate::serde_types! {
         #[serde(default, skip_serializing_if = "crate::control::ControlSettings::is_default")]
         control: crate::control::ControlSettings,
         ? visualize: VisualizeSettings,
+        ? tcode_plugins: BTreeMap<String, bool>,
         ? collaborations: Vec<crate::collaboration::Collaboration>,
         ? model_guides: Vec<crate::collaboration::ModelGuide>,
         #[serde(default, skip_serializing_if = "crate::control::SettlementAutomation::is_default")]
@@ -761,7 +763,7 @@ impl Default for Settings {
             network_proxy inactive_frame_throttle_disabled continue_on_restart
             background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
-            subagents computer_use browser control visualize collaborations model_guides
+            subagents computer_use browser control visualize tcode_plugins collaborations model_guides
             settlement_automation title_generation agent_titles collapsed_projects favorite_models
             project_sort sidebar_layout remote_hosting_enabled traverse remote_host_name
             last_visited last_project_id new_project_dir project_start project_start_custom
@@ -788,6 +790,18 @@ impl Settings {
         self.collaborations
             .iter()
             .find(|collaboration| collaboration.id == id)
+    }
+
+    pub fn tcode_plugin_enabled(&self, id: &str) -> bool {
+        match id {
+            crate::plugin::VISUALIZE => self.visualize.enabled,
+            crate::plugin::TERMINAL => self
+                .tcode_plugins
+                .get(id)
+                .copied()
+                .unwrap_or(self.control.enabled),
+            _ => false,
+        }
     }
 
     pub fn tcode_update_checks_enabled(&self) -> bool {
@@ -879,6 +893,18 @@ impl Settings {
             SettingsPatch::RemoveSourceControlHost { host } => {
                 self.source_control.hosts.remove(&host.trim().to_ascii_lowercase());
             }
+            SettingsPatch::TcodePlugin { id, enabled } => match (id.as_str(), enabled) {
+                (crate::plugin::VISUALIZE, enabled) => {
+                    self.visualize.enabled = enabled.unwrap_or(VisualizeSettings::default().enabled);
+                }
+                (crate::plugin::TERMINAL, Some(enabled)) => {
+                    self.tcode_plugins.insert(id, enabled);
+                }
+                (crate::plugin::TERMINAL, None) => {
+                    self.tcode_plugins.remove(&id);
+                }
+                _ => return Err("This version of Tcode has no such plugin."),
+            },
             SettingsPatch::AutoSettleAfterDays(value) => {
                 self.auto_settle_after_days = auto_settle_days(value)?;
             }
@@ -951,7 +977,7 @@ impl SettingsPatch {
             ];
             restricted_struct: [
                 SourceControlHost, RemoveSourceControlHost, ProjectSettlement, ProjectMergeMethod,
-                RemoveCollaboration
+                RemoveCollaboration, TcodePlugin
             ]
         )
     }

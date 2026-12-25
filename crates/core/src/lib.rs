@@ -10,6 +10,7 @@ pub mod git;
 pub mod mention;
 pub mod notice;
 pub mod permissions;
+pub mod plugin;
 pub mod project;
 pub mod provider_colors;
 pub mod provider_models;

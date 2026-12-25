@@ -32,9 +32,12 @@ impl TerminalDrawer {
         let Some((point, side)) = self.grid_point_and_side(terminal_id, event.position) else {
             return;
         };
-        self.workspace_store.update(cx, |store, _cx| {
-            store.activate_terminal_for(self.session_id.clone().unwrap_or_default(), terminal_id)
-        });
+        if self.alone.is_none() {
+            self.workspace_store.update(cx, |store, _cx| {
+                store
+                    .activate_terminal_for(self.session_id.clone().unwrap_or_default(), terminal_id)
+            });
+        }
         let workspace_store = self.workspace_store.clone();
         let mut stop_propagation = false;
         #[cfg(target_os = "linux")]

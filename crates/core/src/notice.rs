@@ -1,6 +1,7 @@
 use crate::pull_request_watch::{self, WatchNotice};
 
 pub const CONTROL_CALLBACK_PREFIX: &str = "[control] ";
+pub const TERMINAL_CALLBACK_PREFIX: &str = "[control] terminal ";
 pub const ORCHESTRATE_CALLBACK_PREFIX: &str = "[orchestrate] thread ";
 pub const ORCHESTRATE_APPROVAL_PHRASE: &str = "is waiting for approval: ";
 pub const ORCHESTRATE_QUESTION_PHRASE: &str = "is asking (";
@@ -114,6 +115,111 @@ pub fn control_thread(message: &str) -> Option<ControlThread<'_>> {
         machine,
         title,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEnding {
+    Exited(i32),
+    Ended,
+    Closed,
+    Stopped,
+    Restarted,
+    Deadline(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalNotice<'a> {
+    pub terminal: u64,
+    pub ending: TerminalEnding,
+    pub label: Option<&'a str>,
+    pub command: &'a str,
+}
+
+const TERMINAL_EXITED_PHRASE: &str = "exited with code ";
+const TERMINAL_DEADLINE_PHRASE: &str = "was stopped at its deadline of ";
+const TERMINAL_LABEL_PHRASE: &str = " (waited for: ";
+const TERMINAL_NOTICE_COMMAND_CHARS: usize = 200;
+
+impl TerminalEnding {
+    fn words(self) -> String {
+        match self {
+            Self::Exited(code) => format!("{TERMINAL_EXITED_PHRASE}{code}"),
+            Self::Ended => "ended without an exit code".into(),
+            Self::Closed => "was closed by the user before its command exited".into(),
+            Self::Stopped => "was stopped by the user".into(),
+            Self::Restarted => "was restarted by the user before its command exited".into(),
+            Self::Deadline(secs) => format!("{TERMINAL_DEADLINE_PHRASE}{secs} s"),
+        }
+    }
+
+    fn read(message: &str) -> Option<(Self, &str)> {
+        if let Some(rest) = message.strip_prefix(TERMINAL_EXITED_PHRASE) {
+            let end = rest.find([' ', ':'])?;
+            return Some((Self::Exited(rest[..end].parse().ok()?), &rest[end..]));
+        }
+        if let Some(rest) = message.strip_prefix(TERMINAL_DEADLINE_PHRASE) {
+            let end = rest.find(" s")?;
+            return Some((Self::Deadline(rest[..end].parse().ok()?), &rest[end + 2..]));
+        }
+        [Self::Ended, Self::Closed, Self::Stopped, Self::Restarted]
+            .into_iter()
+            .find_map(|ending| Some((ending, message.strip_prefix(&ending.words())?)))
+    }
+}
+
+pub fn terminal_notice_text(
+    terminal: u64,
+    ending: TerminalEnding,
+    label: Option<&str>,
+    command: &str,
+) -> String {
+    let line = command.trim_start().lines().next().unwrap_or_default();
+    let (kept, cut) = match line.char_indices().nth(TERMINAL_NOTICE_COMMAND_CHARS) {
+        Some((end, _)) => (&line[..end], "…"),
+        None => (line, ""),
+    };
+    let waited = label
+        .map(|label| format!("{TERMINAL_LABEL_PHRASE}{label})"))
+        .unwrap_or_default();
+    format!(
+        "{TERMINAL_CALLBACK_PREFIX}{terminal} {}{waited}: {kept}{cut}",
+        ending.words()
+    )
+}
+
+pub fn terminal_notice(message: &str) -> Option<TerminalNotice<'_>> {
+    let (terminal, rest) = message.strip_prefix("terminal ")?.split_once(' ')?;
+    let (ending, rest) = TerminalEnding::read(rest)?;
+    let (label, command) = match rest.strip_prefix(TERMINAL_LABEL_PHRASE) {
+        Some(rest) => {
+            let (label, command) = rest.split_once("): ")?;
+            (Some(label), command)
+        }
+        None => (None, rest.strip_prefix(": ")?),
+    };
+    Some(TerminalNotice {
+        terminal: terminal.parse().ok()?,
+        ending,
+        label,
+        command,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackClass {
+    Orchestrate,
+    Watch,
+    Terminal,
+}
+
+pub fn callback_class(text: &str) -> CallbackClass {
+    if text.starts_with(TERMINAL_CALLBACK_PREFIX) {
+        CallbackClass::Terminal
+    } else if text.starts_with(CONTROL_CALLBACK_PREFIX) {
+        CallbackClass::Watch
+    } else {
+        CallbackClass::Orchestrate
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,5 +549,60 @@ mod tests {
             on_machine(&theirs, "kid", "m1"),
             format!("{CONTROL_CALLBACK_PREFIX}{message}")
         );
+    }
+
+    #[test]
+    fn a_stored_terminal_notice_is_read_back() {
+        let stored = [
+            "[control] terminal 1766563201 exited with code 3: exit 3",
+            "[control] terminal 1766563201 ended without an exit code: cat",
+            "[control] terminal 1766563201 was closed by the user before its command exited: cat",
+            "[control] terminal 1766563201 was stopped by the user: cat",
+            "[control] terminal 1766563201 was restarted by the user before its command exited: echo a: b",
+            "[control] terminal 1766563201 exited with code 0 (waited for: CI on #7): gh run watch 9",
+            "[control] terminal 1766563201 was stopped by the user (waited for: CI on #7): cat",
+            "[control] terminal 1766563201 was stopped at its deadline of 600 s: cat",
+            "[control] terminal 1766563201 was stopped at its deadline of 600 s (waited for: CI on #7): echo (a): b",
+        ];
+        let Some(HostNotice::Control(messages)) = host_notice(&stored.join("\n\n")) else {
+            panic!("not a control message");
+        };
+        let read: Vec<_> = messages
+            .iter()
+            .map(|message| terminal_notice(message).unwrap())
+            .collect();
+        let notice = |ending, command| TerminalNotice {
+            terminal: 1766563201,
+            ending,
+            label: None,
+            command,
+        };
+        let waited = |ending, command| TerminalNotice {
+            label: Some("CI on #7"),
+            ..notice(ending, command)
+        };
+        assert_eq!(
+            read,
+            [
+                notice(TerminalEnding::Exited(3), "exit 3"),
+                notice(TerminalEnding::Ended, "cat"),
+                notice(TerminalEnding::Closed, "cat"),
+                notice(TerminalEnding::Stopped, "cat"),
+                notice(TerminalEnding::Restarted, "echo a: b"),
+                waited(TerminalEnding::Exited(0), "gh run watch 9"),
+                waited(TerminalEnding::Stopped, "cat"),
+                notice(TerminalEnding::Deadline(600), "cat"),
+                waited(TerminalEnding::Deadline(600), "echo (a): b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_terminal_notice_names_the_first_200_characters_of_a_command() {
+        let told = |command: &str| terminal_notice_text(7, TerminalEnding::Ended, None, command);
+        let line = "é".repeat(200);
+        let whole = format!("[control] terminal 7 ended without an exit code: {line}");
+        assert_eq!(told(&format!("{line}\nls")), whole);
+        assert_eq!(told(&format!("{line}é")), format!("{whole}…"));
     }
 }

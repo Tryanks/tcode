@@ -10,7 +10,6 @@ pub(super) fn spawn(
     args: Vec<String>,
     environment: Vec<(String, String)>,
     size: WindowSize,
-    shared: Arc<Mutex<Shared>>,
     notifications: async_channel::Sender<PtyEvent>,
 ) -> io::Result<PtyCommandSender> {
     if !cwd.metadata()?.is_dir() {
@@ -113,7 +112,7 @@ pub(super) fn spawn(
                 drop(input);
                 waiter.join().expect("PTY child waiter panicked")
             });
-            record_exit(&shared, &notifications, exit_code);
+            let _ = notifications.try_send(PtyEvent::Exited { exit_code });
         })?;
 
     Ok(PtyCommandSender { sender })
