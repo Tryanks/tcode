@@ -411,7 +411,7 @@ pub struct SettingsPage {
     usage_refresh_sent: bool,
     home_url_input: SettingsInput,
     network_proxy_input: SettingsInput,
-    proxy_check_requested: bool,
+    proxy_test: network::ConnectionTest,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
     auto_settle_input: SettingsInput,
@@ -704,7 +704,7 @@ impl SettingsPage {
             rail_opacity: 1.,
             usage_refresh_sent: false,
             home_url_input: SettingsInput::new(home_url_input.clone()),
-            proxy_check_requested: false,
+            proxy_test: network::ConnectionTest::Idle,
             network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
             new_project_dir_input: SettingsInput::new(new_project_dir_input.clone()),
             project_start_custom_input: SettingsInput::new(project_start_custom_input.clone()),
@@ -752,7 +752,7 @@ impl SettingsPage {
             window,
             |this, _, event, window, cx| match event {
                 InputEvent::Change => {
-                    this.proxy_check_requested = false;
+                    this.proxy_test = network::ConnectionTest::Idle;
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.apply_proxy(window, cx),

@@ -683,10 +683,17 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAp
     host.seed_settings(saved);
     cx.run_until_parked();
     draw_settled(cx);
-    let check = cx.debug_bounds("network-check-updates").unwrap();
+    let check = cx.debug_bounds("network-test-connection").unwrap();
     cx.simulate_click(check.center(), Default::default());
     cx.run_until_parked();
-    assert_eq!(commands(&host), [Command::CheckTcodeUpdate]);
+    let outgoing = host.drain_outgoing();
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(
+        outgoing[0].payload,
+        ClientPayload::Query(Query::TestUpdateConnection)
+    );
+    host.reply_query(outgoing[0].id, Ok(QueryResponse::UpdateConnectionVerified));
+    cx.run_until_parked();
     cx.update(|window, cx| {
         proxy.update(cx, |input, cx| input.replace_all("", window, cx));
     });

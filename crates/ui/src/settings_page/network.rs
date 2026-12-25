@@ -4,7 +4,29 @@ use tcode_core::settings::proxy_endpoint;
 
 crate::tr_scope!("settings.network.");
 
+pub(super) enum ConnectionTest {
+    Idle,
+    Running { _task: gpui::Task<()> },
+    Finished(Result<(), String>),
+}
+
 impl SettingsPage {
+    fn test_update_connection(&mut self, cx: &mut Context<Self>) {
+        let query = self
+            .store
+            .update(cx, |store, cx| store.test_update_connection(cx));
+        self.proxy_test = ConnectionTest::Running {
+            _task: cx.spawn(async move |this, cx| {
+                let result = query.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.proxy_test = ConnectionTest::Finished(result);
+                    cx.notify();
+                });
+            }),
+        };
+        cx.notify();
+    }
+
     pub(super) fn apply_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.network_proxy_input.state.read(cx).value();
         if let Ok(proxy) = proxy_endpoint(Some(&value))
@@ -25,21 +47,16 @@ impl SettingsPage {
         let saved = draft
             .as_ref()
             .is_ok_and(|proxy| proxy.as_deref() == current);
-        let status = self.store.read(cx).tcode_update_status();
-        let message = if !saved {
-            t!("apply_first")
-        } else if status.checking {
-            tr!("settings.about.checking")
-        } else if !self.proxy_check_requested {
-            t!("test")
-        } else if let Some(error) = status.check_error {
-            tr!("settings.about.check_failed", error = error)
-        } else if status.update_available {
-            tr!("settings.about.outdated")
-        } else if status.checked_at.is_some() {
-            tr!("settings.about.current")
+        let running = matches!(self.proxy_test, ConnectionTest::Running { .. });
+        let message = if saved {
+            match &self.proxy_test {
+                ConnectionTest::Idle => t!("description_test"),
+                ConnectionTest::Running { .. } => t!("testing"),
+                ConnectionTest::Finished(Ok(())) => t!("success"),
+                ConnectionTest::Finished(Err(error)) => t!("failure", error = error.clone()),
+            }
         } else {
-            tr!("settings.about.unchecked")
+            t!("apply_first")
         };
         let check = self.labeled_row(
             "network-check",
@@ -47,15 +64,14 @@ impl SettingsPage {
             None,
             None,
             |row, _| {
-                Button::new_dbg("network-check-updates")
+                Button::new_dbg("network-test-connection")
                     .outline_sm()
                     .touch_in_row(row.compact())
-                    .disabled(!saved || status.checking)
-                    .loading(status.checking)
-                    .label(tr!("settings.about.check"))
+                    .disabled(!saved || running)
+                    .loading(running)
+                    .label(t!("test"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.proxy_check_requested = true;
-                        this.store.update(cx, |store, _| store.check_tcode_update());
+                        this.test_update_connection(cx);
                     }))
                     .into_any_element()
             },

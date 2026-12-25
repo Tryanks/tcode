@@ -2168,6 +2168,9 @@ impl WorkspaceStore {
     }
 
     query_intents! {
+        #[guard(Self::can_manage_host)]
+        pub(crate) fn test_update_connection() -> Task<Result<(), String>>
+            => Query::TestUpdateConnection => QueryResponse::UpdateConnectionVerified => (), "update connection";
         pub fn native_mcp_servers(profile_id: String) -> Task<Result<Vec<agent::NativeMcpServer>, String>>
             => Query::NativeMcpServers { profile_id } => QueryResponse::NativeMcpServers(servers) => servers, "MCP server";
         #[guard(Self::has_full_scope)]

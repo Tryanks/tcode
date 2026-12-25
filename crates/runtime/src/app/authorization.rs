@@ -399,7 +399,7 @@ impl AppState {
                     ThreadAnchorTurn ThreadTurnMarks ReadItemImage ReadItemImagePreview
                     BeginUpload WriteUpload DiscardUpload
                 ];
-                deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory];
+                deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory TestUpdateConnection];
                 deny_fields [Hosting ControlActivity NativeMcpServers ProjectMovePreview MovedThread BrowseDirectories];
                 Query::Machine(_) | Query::UpdateTo(_) | Query::UpdateMachine { .. } => Err(refusal("query")),
                 Query::GenerateCommitMessage { session_id, .. } => { session(session_id)?; setup(session_id) }
@@ -518,7 +518,7 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
                 ReadItemImage ReadItemImagePreview SettledSessions FindSettledSessions
                 ThreadFamily ControlActivity NativeMcpServers MovedThread PullRequest
             ];
-            du [ScanExternalHistory];
+            du [ScanExternalHistory TestUpdateConnection];
             df [
                 Hosting BrowseIconImages BrowseDirectories GenerateCommitMessage
                 SaveAttachment RemoveUserFile BeginUpload WriteUpload DiscardUpload
