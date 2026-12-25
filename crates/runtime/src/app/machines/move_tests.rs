@@ -5,7 +5,7 @@ use agent::{AgentEvent, ProviderKind};
 use tcode_core::project::{Project, SessionMeta, WorktreeInfo};
 use tcode_protocol::{
     Command, CommandResponse, EndedProjectMove, GroupAction, MachineRequest, MachineResponse,
-    MoveBlocker, MoveOutcome, MovePart, MovePause, MovePhase, ProjectMoveStatus, ProjectMovesState,
+    MoveBlocker, MoveOutcome, MovePart, MovePause, ProjectMoveStatus, ProjectMovesState,
     ProtocolError, Query, QueryResponse, ServerEvent, SessionStatus, Subscription, Topic,
 };
 use tcode_services::store::SessionStore;
