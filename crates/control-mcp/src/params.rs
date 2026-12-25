@@ -80,7 +80,7 @@ macro_rules! param_types {
     };
 }
 
-const SCOPE: &str = "Project scope: \"project\" (default), {\"projects\": [ids]}, or \"host\".";
+const SCOPE: &str = "\"project\" (yours, default), {\"projects\": [ids]}, or \"host\".";
 const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
 /// A tool's parameters with the machine of the group the call is for.
@@ -97,9 +97,9 @@ param_types! {
     /// A precondition on the target; an item whose target no longer matches is skipped as
     /// `changed_since_preview`.
     struct Expect @default @schema {
-        ? last_activity_at: u64 => "The target's last_activity_at (unix ms) as previously read.",
-        ? max_position: u64 => "The highest entry position previously read in the target.",
-        ? state: String => "The target's state as previously read, for example settled.",
+        ? last_activity_at: u64 => "As last read (unix ms).",
+        ? max_position: u64 => "The as_of position outline or read returned.",
+        ? state: String => "As last read, e.g. settled.",
     }
     enum Outcome @copy @schema @snake { Applied, WouldApply, Skipped, Failed }
     /// One item of a batch answer, in input order.
@@ -111,93 +111,92 @@ param_types! {
     struct ListProjectsParams @default @schema {}
     struct ListThreadsParams @default @schema {
         ? scope: ControlScope => SCOPE,
-        ? states: Vec<ThreadState> => "Only threads in these states; omit for active and settled.",
-        ? follow_up: bool => "Only threads on (true) or off (false) the Follow-up list.",
-        ? active_since: u64 => "Only threads active at or after this unix time in ms.",
-        ? active_before: u64 => "Only threads active before this unix time in ms.",
-        ? title_query: String => "Case-insensitive substring the title must contain.",
+        ? states: Vec<ThreadState> => "Default: active and settled.",
+        ? follow_up: bool => "On (true) or off (false) the Follow-up list.",
+        ? active_since: u64 => "Unix ms, inclusive.",
+        ? active_before: u64 => "Unix ms, exclusive.",
+        ? title_query: String => "Case-insensitive substring.",
         ? include_children: bool => "Include orchestrated child threads and subagent mirrors.",
-        ? include_worktree: bool => "Include each thread's cwd, worktree kind and live dirty state (slower).",
-        ? limit: u32 => "Page size; the host caps it.",
-        ? cursor: String => "The cursor a previous page returned.",
+        ? include_worktree: bool => "Adds cwd, worktree kind and live dirty state (slower).",
+        ? limit: u32 => "Page size.",
+        ? cursor: String => "From the previous page.",
     }
-    struct GetThreadParams @default @schema { thread_id: String => "The thread id." }
+    struct GetThreadParams @default @schema { thread_id: String }
     struct SearchParams @default @schema {
-        query: String => "Substring to find; a paraphrase will not match, so rephrase and filter.",
+        query: String => "Literal substring. Rephrase and filter if unmatched.",
         ? scope: ControlScope => SCOPE,
-        ? thread_ids: Vec<String> => "Only these threads. A thread named here is searched wherever it is, whatever the scope.",
-        ? kinds: Vec<ItemKind> => "Only items of these kinds. subagent, image_read, web_search and other are indexed as one kind, so naming any of them matches all four; reasoning is not indexed.",
-        ? limit: u32 => "Page size; the host caps it.",
-        ? cursor: String => "The cursor a previous page returned.",
+        ? thread_ids: Vec<String> => "Only these threads, whatever the scope.",
+        ? kinds: Vec<ItemKind> => "subagent, image_read, web_search and other are one kind: naming any matches all four.",
+        ? limit: u32 => "Page size.",
+        ? cursor: String => "From the previous page.",
     }
     struct PositionRange @default @schema {
-        from: u64 => "First position, inclusive.",
-        to: u64 => "Last position, exclusive.",
+        from: u64 => "Inclusive.",
+        to: u64 => "Exclusive.",
     }
     enum OutlineLevel @copy @schema @snake {
-        /// Per turn: time, the start of the user message, the first lines and headings of the
-        /// assistant's reply, commits and pull requests, markers.
+        /// User message start, reply head and headings, commits, PRs.
         Coarse,
-        /// Coarse plus the tools, files, commands with exit codes and errors of each turn.
+        /// Coarse plus tools, files, commands and errors.
         Turns,
-        /// Turns plus display segments inside long autonomous turns.
+        /// Turns plus segments inside long turns.
         Segments,
     }
     struct OutlineParams @default @schema {
-        thread_id: String => "The thread id.",
-        ? level: OutlineLevel => "Detail; default turns. A very large thread answers coarser and newest first whatever is asked.",
-        ? range: PositionRange => "Only entries within this position range.",
+        thread_id: String,
+        ? level: OutlineLevel => "Default: turns. Very large threads answer coarser and omit the oldest turns.",
+        ? range: PositionRange => "Only these entry positions.",
     }
     struct ReadParams @default @schema {
-        ? anchors: Vec<String> => "Anchors (\"<thread_id>#<position>\") of the entries to read.",
-        ? from: String => "Instead of anchors: the first anchor of a contiguous range.",
-        ? to: String => "The last anchor of the range, inclusive; same thread as from.",
-        ? cursor: String => "Instead of anchors or a range: the cursor a truncated entry returned, to continue its text.",
-        ? max_bytes: u64 => "Response budget in bytes; default 32 KiB, capped at 64 KiB.",
+        ? anchors: Vec<String> => "Each \"<thread_id>#<position>\".",
+        ? from: String => "Instead of anchors: first anchor of a range.",
+        ? to: String => "Inclusive end anchor, same thread as from.",
+        ? cursor: String => "Continue truncated text with its cursor instead of anchors or range.",
+        ? max_bytes: u64 => "Response budget in bytes: at most 32 KiB, the default.",
     }
     struct SearchInItemParams @default @schema {
-        anchor: String => "The anchor of the tool call or command whose full output to search.",
-        query: String => "Substring to find in the output.",
-        ? context_lines: u32 => "Lines of context around each match; default 2, at most 10.",
+        anchor: String => "Anchor of the tool call or command.",
+        query: String => "Substring to find.",
+        ? context_lines: u32 => "Default 2, at most 10.",
     }
     struct FileHistoryParams @default @schema {
-        thread_id: String => "The thread id.",
-        path: String => "The file path, as the thread's edits name it or relative to the project root.",
+        thread_id: String,
+        path: String => "Path as edited or relative to project root.",
     }
     enum GitWhat @copy @schema @snake { Status, Diff, Branches }
     struct GetGitParams @schema {
-        ? thread_id: String => "The thread whose checkout to read (its worktree when it has one).",
-        ? project_id: String => "Instead of a thread: the project whose root checkout to read.",
-        what: GitWhat => "What to read.",
+        ? thread_id: String => "Reads its worktree when it has one.",
+        ? project_id: String => "Project root checkout instead of thread.",
+        what: GitWhat,
     }
     struct GetPullRequestParams @default @schema {
-        thread_id: String => "The thread the pull request is linked to.",
-        key: String => "The pull request's key as get_thread lists it, or its URL.",
+        thread_id: String,
+        key: String => "PR key from get_thread or URL.",
     }
     struct ListProvidersParams @default @schema {}
-    struct GetSettingsParams @default @schema { ? keys: Vec<String> => "Top-level settings keys to return; omit for all." }
-    struct ReadTerminalParams @default @schema { terminal_id: u64 => "The terminal id, as get_thread lists it." }
+    struct GetSettingsParams @default @schema { ? keys: Vec<String> => "Default: all." }
+    struct ReadTerminalParams @default @schema { terminal_id: u64 => "As get_thread lists it." }
     struct ReviewCandidatesParams @default @schema {
         ? scope: ControlScope => SCOPE,
-        ? since: u64 => "Settled threads are included only when active at or after this unix time in ms; omit for the last seven days.",
+        ? since: u64 => "Unix ms: include settled threads active since then; default: the last seven days.",
     }
     enum ThreadOp @schema @snake { Settle, Unsettle, Archive, Unarchive, Pin, Unpin, Rename { title: String }, MarkRead, MarkUnread, FollowUp { on: bool, note: Option<String> }, Park { on: bool }, Keep { on: bool } }
     struct ThreadChange @schema {
-        thread_id: String => "The thread id.",
+        thread_id: String,
         op: ThreadOp => "One of settle, unsettle, archive, unarchive, pin, unpin, {\"rename\": {\"title\"}}, mark_read, mark_unread, {\"follow_up\": {\"on\", \"note\"?}}, {\"park\": {\"on\"}}, {\"keep\": {\"on\"}}.",
         ? expect: Expect => "Skip this item as changed_since_preview when the thread no longer matches.",
     }
     struct UpdateThreadsParams @schema {
-        changes: Vec<ThreadChange> => "The changes, applied in order; one result per change.",
-        ? dry_run: bool => "Report would_apply and the side effects without changing anything.",
+        changes: Vec<ThreadChange> => "Applied in order; one result per change.",
+        ? dry_run: bool => "Change nothing; lists side effects of settle and unsettle only.",
     }
     struct SettleSelfParams @schema {
-        when: SelfSettleWhen => "end_of_turn, {\"pr_merged\": {\"url\"}} or {\"pr_closed\": {\"url\"}}: when this thread settles.",
+        when: SelfSettleWhen => "end_of_turn, {\"pr_merged\": {\"url\"}} or {\"pr_closed\": {\"url\"}}.",
         consent_quote: String => "The user's words, quoted verbatim, that consent to this thread settling itself.",
     }
     enum Workspace @copy @schema @snake { Local, Worktree }
     struct StartThreadParams @schema {
-        ? project_id: String => "Target project id; omit for this thread's project.",
+        ? project_id: String => "Default: this thread's project.",
         ? cwd: String => "Relative cwd inside the project root.",
         ? workspace: Workspace => "local or worktree (subagents only; defaults to local, or subagent worktree isolation setting).",
         ? subagent: bool => "Start as this thread's subagent (default false).",
@@ -205,12 +204,12 @@ param_types! {
         ? acp_agent: String => "ACP agent id from list_providers; required only for provider=acp.",
         ? model: String => "Model id from list_providers (omit for default; refused for acp).",
         ? profile: String => "Profile id from list_providers; omit for built-in.",
-        ? collaboration: String => "Collaboration id from get_settings; the new thread leads it with the lead's provider, profile and model, and starts its collaborators as subagents. One of kind dual starts none: its two models take turns in that one thread.",
+        ? collaboration: String => "Collaboration id from get_settings; omit provider, model and profile. The new thread runs as its lead and starts its collaborators as subagents; one of kind dual starts none, its two models take turns in that thread.",
         ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (e.g. reasoningEffort; acp:model / acp:cfg:<id> for acp). Permission mode is refused.",
         ? title: String => "Thread title; omit to auto-title.",
-        message: String => "First message text.",
+        message: String,
         ? attachments: Vec<String> => "Image paths already inside a thread's attachments folder.",
-        request_id: String => "Idempotency key for safe retries.",
+        request_id: String => "Same request_id reuses the existing start even across host restarts.",
     }
     struct StartThreadOnMachineParams @schema {
         machine: String => "Target machine id from list_machines.",
@@ -254,73 +253,73 @@ impl StartThreadOnMachineParams {
 param_types! {
     enum SendMode @schema @snake { Queue, Steer, Schedule { at: u64 } }
     struct SendMessageParams @schema {
-        thread_ids: Vec<String> => "The threads to send to; one result per thread.",
-        text: String => "The message text.",
-        ? mode: SendMode => "Omit to deliver now: into the running turn when one is running, otherwise it starts a turn (\"steer\" does the same). \"queue\" waits until the running turn has ended; {\"schedule\": {\"at\": unix_secs}} delivers at that time.",
+        thread_ids: Vec<String>,
+        text: String,
+        ? mode: SendMode => "Default or \"steer\" joins the running turn or starts one. \"queue\" waits for turn end. {\"schedule\": {\"at\": unix_secs}} delivers then.",
         ? attachments: Vec<String> => "Image paths already in a thread's attachments folder.",
-        ? request_id: String => "Idempotency key: a retry with the same key does not send twice.",
+        ? request_id: String => "Idempotency key.",
     }
     enum RunOp @schema @snake { Interrupt, Retry { turn: String }, Compact, SetModel { model: String }, SetOption { id: String, value: serde_json::Value }, Fork, ForkAt { turn: usize }, SteerQueued { id: u64 }, DropQueued { id: u64 }, Cancel }
     struct RunChange @schema {
-        thread_id: String => "The thread id.",
+        thread_id: String,
         op: RunOp => "interrupt, {\"retry\":{\"turn\"}}, compact, {\"set_model\":{\"model\"}}, {\"set_option\":{\"id\",\"value\"}}, fork, {\"fork_at\":{\"turn\"}}, {\"steer_queued\":{\"id\"}}, {\"drop_queued\":{\"id\"}}, or cancel.",
     }
     struct ControlThreadParams @schema {
-        changes: Vec<RunChange> => "The changes, applied in order; one result per change.",
+        changes: Vec<RunChange> => "Applied in order; one result per change.",
         ? request_id: String => "Idempotency key.",
     }
     enum PullRequestOp @schema @snake { Link, Unlink, Watch, Unwatch, Refresh, Comment { body: String }, Reply { review_thread_id: String, body: String }, Resolve { review_thread_id: String } }
     struct PullRequestParams @schema {
-        thread_id: String => "The thread the pull request is or becomes linked to.",
-        ? key: String => "The pull request's key as get_thread lists it.",
-        ? reference: String => "Instead of key: a pull request URL or owner/repo#number, required for link.",
-        op: PullRequestOp => "link, unlink, watch, unwatch, refresh, or a write: {\"comment\": {\"body\"}}, {\"reply\": {\"review_thread_id\", \"body\"}} (a reply in a review comment thread), {\"resolve\": {\"review_thread_id\"}}.",
+        thread_id: String,
+        ? key: String => "As get_thread lists it.",
+        ? reference: String => "Instead of key: PR URL or owner/repo#number; required for link.",
+        op: PullRequestOp => "link, unlink, watch, unwatch, refresh, or a write: {\"comment\": {\"body\"}}, {\"reply\": {\"review_thread_id\", \"body\"}}, {\"resolve\": {\"review_thread_id\"}}.",
     }
     enum GitOp @schema @snake { CheckoutBranch { branch: String }, Commit { message: String, included: Option<Vec<String>> }, Push, Pull, CommitPush { message: String, included: Option<Vec<String>> }, PublishBranch, MergeWorktree }
     struct GitParams @schema {
-        thread_id: String => "The thread whose checkout to act in.",
+        thread_id: String,
         op: GitOp => "{\"checkout_branch\": {\"branch\"}}, {\"commit\": {\"message\", \"included\"?}}, push, pull, {\"commit_push\": {\"message\", \"included\"?}}, publish_branch or merge_worktree.",
     }
-    struct CreateProjectParams @schema { root: String => "Absolute path of an existing directory on the host." }
+    struct CreateProjectParams @schema { root: String => "Absolute path." }
     struct MoveThreadParams @schema {
-        thread_id: String => "The thread to move; your own thread id moves this thread.",
-        project_id: String => "The project to move it into, from list_projects or create_project.",
-        ? cwd: String => "Working directory relative to the project root, which it must stay inside; the root when absent.",
+        thread_id: String,
+        project_id: String => "From list_projects or create_project.",
+        ? cwd: String => "Relative cwd confined to project root (default root).",
         ? request_id: String => "Idempotency key.",
     }
     struct NotifyWhenParams @schema {
-        thread_ids: Vec<String> => "The threads to watch.",
-        events: Vec<WatchEvent> => "Events that wake this thread: idle, turn_completed, needs_input, needs_approval, settled, pr_changed.",
+        thread_ids: Vec<String>,
+        events: Vec<WatchEvent>,
         ? request_id: String => "Idempotency key.",
     }
     struct CancelNotifyParams @schema { ids: Vec<String> => "Watch ids notify_when returned." }
     struct RespondInputParams @schema {
-        thread_id: String => "The thread with the pending user-input request.",
+        thread_id: String,
         ? question_id: String => "The request id as get_thread lists it; omit for the only pending one.",
-        answers: serde_json::Map<String, serde_json::Value> => "Answers keyed by question id, as the request defines them.",
+        answers: serde_json::Map<String, serde_json::Value>,
     }
     struct RespondApprovalParams @schema {
-        thread_id: String => "Your subagent with the pending approval.",
-        ? approval_id: String => "The approval id from the approval message or get_thread; omit when the subagent has exactly one pending approval.",
-        ? option: String => "Exact native option id from the approval message. Supply option or cancel: true, never both.",
-        #[serde(default)] cancel: bool => "Cancel the request the provider's native way. Supply cancel: true or option, never both.",
+        thread_id: String,
+        ? approval_id: String => "From the approval message or get_thread; omit when only one is pending.",
+        ? option: String => "Exact native option id from the approval message.",
+        #[serde(default)] cancel: bool => "Cancel the request the provider's native way.",
     }
-    struct ReportResultParams @schema { text: String => "The complete final report, verbatim. Do not summarize or truncate; this exact text is what the thread that started you receives." }
+    struct ReportResultParams @schema { text: String => "The complete report, not a summary: your lead receives exactly this text." }
     enum TerminalOp @schema @snake { Open, Input { terminal_id: u64, text: String }, Close { terminal_id: u64 } }
     struct TerminalParams @schema {
-        thread_id: String => "The thread whose terminal panel to act in.",
+        thread_id: String,
         op: TerminalOp => "open, {\"input\": {\"terminal_id\", \"text\"}} or {\"close\": {\"terminal_id\"}}.",
     }
     struct DeleteThreadsParams @schema {
-        thread_ids: Vec<String> => "The threads to delete; descendants go with them.",
-        ? remove_worktree: bool => "Also remove each thread's dedicated worktree.",
+        thread_ids: Vec<String>,
+        ? remove_worktree: bool => "Also remove each thread's worktree unless another thread shares it.",
         ? dry_run: bool => "Report what would be deleted and delete nothing.",
     }
     enum RewindScope @copy @schema @snake { Files, Conversation, FilesAndConversation }
     struct RewindParams @schema {
-        thread_id: String => "The thread to rewind.",
-        turn: usize => "The turn number to rewind to, as outline lists it.",
-        mode: RewindScope => "files, conversation or files_and_conversation: what the provider restores.",
+        thread_id: String,
+        turn: usize => "First turn to undo, as outline numbers it.",
+        mode: RewindScope => "files, conversation or files_and_conversation.",
     }
     struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
     struct SetTitleParams @schema { title: String => "At most 40 characters." }
