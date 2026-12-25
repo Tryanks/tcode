@@ -366,6 +366,79 @@ fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling(cx: &mut Test
     }
 }
 
+fn answer_images(host: &ScriptedHost, cx: &mut VisualTestContext) -> (Vec<Vec<u8>>, Vec<PathBuf>) {
+    let (mut saved, mut removed) = (Vec::new(), Vec::new());
+    loop {
+        draw_settled(cx);
+        let before = (saved.len(), removed.len());
+        while let Ok(line) = host.outgoing.try_recv() {
+            let message = tcode_protocol::decode_client_line(&line).unwrap();
+            let answer = match message.payload {
+                tcode_protocol::ClientPayload::Query(Query::SaveAttachment {
+                    dir, bytes, ..
+                }) => {
+                    saved.push(bytes);
+                    QueryResponse::SavedAttachment(dir.join(format!("{}.png", saved.len())))
+                }
+                tcode_protocol::ClientPayload::Query(Query::RemoveUserFile { path }) => {
+                    removed.push(path);
+                    QueryResponse::UserFileRemoved
+                }
+                _ => continue,
+            };
+            host.reply_query(message.id, Ok(answer));
+        }
+        if before == (saved.len(), removed.len()) {
+            return (saved, removed);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed(
+    cx: &mut TestAppContext,
+) {
+    let tall = image::DynamicImage::new_rgb8(100, tcode_core::attachments::MAX_EDGE_PX * 2);
+    let mut original = std::io::Cursor::new(Vec::new());
+    tall.write_to(&mut original, image::ImageFormat::Png)
+        .unwrap();
+    let original = original.into_inner();
+    for lan in [true, false] {
+        let (host, status) = attach_as(remote(), cx);
+        host.link
+            .set_connection_state(tcode_client::ConnectionState::Connected {
+                path: Some(tcode_protocol::PathInfo {
+                    direct: lan,
+                    relay: (!lan).then(|| "https://relay.example.invalid".into()),
+                    lan,
+                    probing_direct: false,
+                }),
+            });
+        let root = ScratchDir::new("composer-long-image");
+        std::fs::create_dir_all(&root.0).unwrap();
+        let path = root.join("long.png");
+        std::fs::write(&path, &original).unwrap();
+        let (_composer, cx) = composer_on(&host, status, cx);
+        drop_paths(vec![path], cx);
+        let (saved, _) = answer_images(&host, cx);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0] == original, lan);
+        if lan {
+            continue;
+        }
+        let scaled = saved;
+        for sent in [std::slice::from_ref(&original), &scaled] {
+            let image = cx.debug_bounds("attached-image-0").unwrap().center();
+            cx.simulate_click(image, Modifiers::none());
+            assert_eq!(answer_images(&host, cx).0, Vec::<Vec<u8>>::new());
+            cx.simulate_keystrokes("enter");
+            let (saved, removed) = answer_images(&host, cx);
+            assert_eq!(saved, sent);
+            assert_eq!(removed.len(), 1, "the size it replaces leaves the host");
+        }
+    }
+}
+
 #[gpui::test]
 fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut TestAppContext) {
     let (host, status) = attach(cx);

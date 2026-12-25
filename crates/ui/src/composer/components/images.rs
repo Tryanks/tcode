@@ -1,19 +1,42 @@
 use super::super::*;
-use crate::attachments::{TransferVerdict, transfer_verdict};
+use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
 use crate::motion::STEP;
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
 use gpui::StyledImage as _;
 use image::GenericImageView as _;
 use std::cell::RefCell;
-use tcode_core::attachments::{AttachError, MAX_EDGE_PX};
+use std::sync::Arc;
+use tcode_core::attachments::{MAX_BYTES, MAX_EDGE_PX};
 
 #[derive(Clone)]
 pub(in super::super) struct PendingImage {
     pub(in super::super) path: PathBuf,
     pub(in super::super) name: String,
-    pub(in super::super) scaled: Option<Scaled>,
+    pub(in super::super) sizes: Option<SentSize>,
     pub(in super::super) order: u64,
+}
+
+#[derive(Clone)]
+pub(in super::super) struct SentSize {
+    fitted: Arc<Fitted>,
+    original: bool,
+}
+
+impl SentSize {
+    fn image(&self) -> &WireImage {
+        match &self.fitted.shrunk {
+            Some((image, _)) if !self.original => image,
+            _ => &self.fitted.original,
+        }
+    }
+
+    fn switched(&self) -> Self {
+        Self {
+            fitted: self.fitted.clone(),
+            original: !self.original,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,10 +46,21 @@ pub(in super::super) struct Scaled {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Fitted {
+struct WireImage {
     mime: String,
     bytes: Vec<u8>,
-    scaled: Option<Scaled>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Fitted {
+    original: WireImage,
+    shrunk: Option<(WireImage, Scaled)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum Sizing {
+    ByLink,
+    AsSent,
 }
 
 #[derive(Clone)]
@@ -42,7 +76,6 @@ pub(in super::super) enum PendingImageSource {
 }
 
 pub(in super::super) enum AddImageError {
-    Attachment(AttachError),
     Read {
         name: String,
         error: std::io::Error,
@@ -54,12 +87,14 @@ pub(in super::super) enum AddImageError {
     Persist(std::io::Error),
 }
 
-struct PreparedImage {
+pub(in super::super) struct ImageUpload {
+    session_id: Option<String>,
+    generation: u64,
     dir: PathBuf,
-    bytes: Vec<u8>,
-    ext: String,
-    scaled: Option<Scaled>,
+    name: String,
+    size: SentSize,
     order: u64,
+    replaces: Option<PathBuf>,
 }
 
 fn image_extension(mime: &str, name: &str) -> String {
@@ -80,6 +115,17 @@ fn image_extension(mime: &str, name: &str) -> String {
         .unwrap_or_else(|| "png".to_string())
 }
 
+fn pixels((width, height): (u32, u32)) -> String {
+    format!("{width}×{height}")
+}
+
+fn no_session() -> AddImageError {
+    AddImageError::Persist(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no active session",
+    ))
+}
+
 fn is_wire_ready_image(mime: &str) -> bool {
     matches!(
         mime,
@@ -87,32 +133,7 @@ fn is_wire_ready_image(mime: &str) -> bool {
     )
 }
 
-pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<Fitted> {
-    let unchanged = |bytes| Fitted {
-        mime: mime.to_string(),
-        bytes,
-        scaled: None,
-    };
-    if mime == "image/gif" {
-        return Ok(unchanged(bytes));
-    }
-    let decoded = image::load_from_memory(&bytes)?;
-    let from = decoded.dimensions();
-    let oversized = from.0.max(from.1) > MAX_EDGE_PX;
-    if is_wire_ready_image(mime) && !oversized {
-        return Ok(unchanged(bytes));
-    }
-    let (image, scaled) = if oversized {
-        let image = decoded.resize(
-            MAX_EDGE_PX,
-            MAX_EDGE_PX,
-            image::imageops::FilterType::Triangle,
-        );
-        let to = image.dimensions();
-        (image, Some(Scaled { from, to }))
-    } else {
-        (decoded, None)
-    };
+fn encoded_as(mime: &str, image: &image::DynamicImage) -> image::ImageResult<WireImage> {
     let mut out = std::io::Cursor::new(Vec::new());
     let mime = if mime == "image/jpeg" {
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
@@ -122,11 +143,43 @@ pub(crate) fn fit_for_upload(mime: &str, bytes: Vec<u8>) -> image::ImageResult<F
         image.write_to(&mut out, image::ImageFormat::Png)?;
         "image/png"
     };
-    Ok(Fitted {
+    Ok(WireImage {
         mime: mime.to_string(),
         bytes: out.into_inner(),
-        scaled,
     })
+}
+
+fn fit_for_upload(mime: &str, bytes: Vec<u8>, shrinks: bool) -> image::ImageResult<Fitted> {
+    let as_given = |bytes| WireImage {
+        mime: mime.to_string(),
+        bytes,
+    };
+    if mime == "image/gif" {
+        return Ok(Fitted {
+            original: as_given(bytes),
+            shrunk: None,
+        });
+    }
+    let decoded = image::load_from_memory(&bytes)?;
+    let original = if is_wire_ready_image(mime) {
+        as_given(bytes)
+    } else {
+        encoded_as(mime, &decoded)?
+    };
+    let from = decoded.dimensions();
+    let oversized = from.0.max(from.1) > MAX_EDGE_PX;
+    let shrunk = if oversized && (shrinks || original.bytes.len() as u64 > MAX_BYTES) {
+        let image = decoded.resize(
+            MAX_EDGE_PX,
+            MAX_EDGE_PX,
+            image::imageops::FilterType::Triangle,
+        );
+        let to = image.dimensions();
+        Some((encoded_as(mime, &image)?, Scaled { from, to }))
+    } else {
+        None
+    };
+    Ok(Fitted { original, shrunk })
 }
 
 pub(super) fn confirm_large_transfer(
@@ -195,6 +248,7 @@ impl Composer {
         name: String,
         mime: String,
         source: PendingImageSource,
+        sizing: Sizing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -206,8 +260,11 @@ impl Composer {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.clone();
         let attachments_dir = self.composer_state(cx).attachments_dir.clone();
-        let link = store.attachment_link();
-        let remote_limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
+        let shrinks = sizing == Sizing::ByLink
+            && !matches!(
+                store.attachment_link(),
+                TransferLink::Local | TransferLink::Lan
+            );
         self.pending_image_loads += 1;
         let order = self.next_image_order();
         cx.notify();
@@ -226,99 +283,190 @@ impl Composer {
                             })?
                         }
                     };
-                    let Fitted {
-                        mime,
-                        bytes,
-                        scaled,
-                    } = fit_for_upload(&mime, bytes).map_err(|error| AddImageError::Decode {
-                        name: name.clone(),
-                        error,
+                    let fitted = fit_for_upload(&mime, bytes, shrinks).map_err(|error| {
+                        AddImageError::Decode {
+                            name: name.clone(),
+                            error,
+                        }
                     })?;
-                    validate_attachment(&name, &mime, bytes.len() as u64)
-                        .map_err(AddImageError::Attachment)?;
-                    let dir = attachments_dir.ok_or_else(|| {
-                        AddImageError::Persist(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "no active session",
-                        ))
-                    })?;
-                    let ext = image_extension(&mime, &name);
-                    Ok::<_, AddImageError>(PreparedImage {
-                        dir,
-                        bytes,
-                        ext,
-                        scaled,
-                        order,
-                    })
+                    let dir = attachments_dir.ok_or_else(no_session)?;
+                    Ok::<_, AddImageError>((dir, fitted))
                 })
                 .await;
             let _ = this.update_in(cx, |composer, window, cx| {
                 if !composer.owns_image_load(generation, &session_id) {
                     return;
                 }
-                let prepared = match prepared {
+                let (dir, fitted) = match prepared {
                     Ok(prepared) => prepared,
                     Err(error) => {
-                        composer.pending_image_loads =
-                            composer.pending_image_loads.saturating_sub(1);
-                        cx.notify();
+                        composer.image_load_ended(cx);
                         composer.notify_add_image_error(error, window, cx);
                         return;
                     }
                 };
-                let size = prepared.bytes.len() as u64;
-                match transfer_verdict(link, size, remote_limit) {
-                    TransferVerdict::Send => composer.persist_image(
-                        session_id,
-                        generation,
-                        result_name,
-                        prepared,
-                        window,
-                        cx,
-                    ),
-                    TransferVerdict::Reject => {
-                        composer.pending_image_loads =
-                            composer.pending_image_loads.saturating_sub(1);
-                        cx.notify();
-                        window.notify_error(
-                            tr!(
-                                "attach.relay_rejected",
-                                name = result_name,
-                                size = format_size(size as u64),
-                                limit = format_size(remote_limit)
-                            ),
-                            cx,
-                        );
-                    }
-                    TransferVerdict::Confirm => {
-                        confirm_large_transfer(
-                            cx.entity(),
-                            result_name.clone(),
-                            size,
-                            window,
-                            cx,
-                            move |composer, window, cx| {
-                                composer.persist_image(
-                                    session_id,
-                                    generation,
-                                    result_name,
-                                    prepared,
-                                    window,
-                                    cx,
-                                )
-                            },
-                            |composer, cx| {
-                                composer.pending_image_loads =
-                                    composer.pending_image_loads.saturating_sub(1);
-                                cx.notify();
-                            },
-                        );
-                    }
-                }
+                let upload = ImageUpload {
+                    session_id,
+                    generation,
+                    dir,
+                    name: result_name,
+                    size: SentSize {
+                        fitted: Arc::new(fitted),
+                        original: false,
+                    },
+                    order,
+                    replaces: None,
+                };
+                composer.admit_image(upload, window, cx);
             });
         })
         .detach();
         true
+    }
+
+    fn offer_size_switch(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(image) = self.pending_images.get(index) else {
+            return;
+        };
+        let Some(size) = &image.sizes else {
+            self.open_image_preview(index, window, cx);
+            return;
+        };
+        let Some((_, scaled)) = &size.fitted.shrunk else {
+            return;
+        };
+        let switched = size.switched();
+        let bytes = format_size(switched.image().bytes.len() as u64);
+        let (from, to) = (pixels(scaled.from), pixels(scaled.to));
+        let name = image.name.clone();
+        let (title, body, confirm) = if switched.original {
+            (
+                tr!("attach.original_title"),
+                tr!(
+                    "attach.original_body",
+                    name = name,
+                    from = from,
+                    to = to,
+                    size = bytes
+                ),
+                tr!("attach.original_confirm"),
+            )
+        } else {
+            (
+                tr!("attach.scaled_title"),
+                tr!(
+                    "attach.scaled_body",
+                    name = name,
+                    from = from,
+                    to = to,
+                    size = bytes
+                ),
+                tr!("attach.scaled_confirm"),
+            )
+        };
+        let composer = cx.entity();
+        let (generation, order) = (self.image_load_generation, image.order);
+        window.confirm_dialog(
+            cx,
+            ConfirmSpec::new(title, body, confirm, move |window, cx| {
+                composer.update(cx, |composer, cx| {
+                    if composer.image_load_generation == generation {
+                        composer.switch_image_size(order, switched.clone(), window, cx);
+                    }
+                });
+                true
+            }),
+        );
+    }
+
+    fn switch_image_size(
+        &mut self,
+        order: u64,
+        size: SentSize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(image) = self
+            .pending_images
+            .iter()
+            .find(|image| image.order == order)
+        else {
+            return;
+        };
+        let Some(dir) = self.composer_state(cx).attachments_dir.clone() else {
+            self.notify_add_image_error(no_session(), window, cx);
+            return;
+        };
+        let upload = ImageUpload {
+            session_id: self.session_id.clone(),
+            generation: self.image_load_generation,
+            dir,
+            name: image.name.clone(),
+            size,
+            order,
+            replaces: Some(image.path.clone()),
+        };
+        if let Some(refusal) = self.image_refusal(&upload, cx) {
+            window.notify_error(refusal, cx);
+            return;
+        }
+        self.pending_image_loads += 1;
+        cx.notify();
+        self.persist_image(upload, window, cx);
+    }
+
+    fn image_load_ended(&mut self, cx: &mut Context<Self>) {
+        self.pending_image_loads = self.pending_image_loads.saturating_sub(1);
+        cx.notify();
+    }
+
+    fn image_verdict(&self, size: u64, cx: &App) -> TransferVerdict {
+        transfer_verdict(
+            self.workspace_store.read(cx).attachment_link(),
+            size,
+            crate::device::DevicePreferences::remote_attachment_limit_bytes(cx),
+        )
+    }
+
+    fn image_refusal(&self, upload: &ImageUpload, cx: &App) -> Option<gpui::SharedString> {
+        let name = &upload.name;
+        let image = upload.size.image();
+        let size = image.bytes.len() as u64;
+        if let Err(error) = validate_attachment(name, &image.mime, size) {
+            return Some(attach_error_message(&error).into());
+        }
+        let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
+        (self.image_verdict(size, cx) == TransferVerdict::Reject).then(|| {
+            tr_s!(
+                "attach.relay_rejected",
+                name = name,
+                size = format_size(size),
+                limit = format_size(limit)
+            )
+            .into()
+        })
+    }
+
+    fn admit_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(refusal) = self.image_refusal(&upload, cx) {
+            self.image_load_ended(cx);
+            window.notify_error(refusal, cx);
+            return;
+        }
+        let size = upload.size.image().bytes.len() as u64;
+        if self.image_verdict(size, cx) == TransferVerdict::Confirm {
+            confirm_large_transfer(
+                cx.entity(),
+                upload.name.clone(),
+                size,
+                window,
+                cx,
+                move |composer, window, cx| composer.persist_image(upload, window, cx),
+                |composer, cx| composer.image_load_ended(cx),
+            );
+        } else {
+            self.persist_image(upload, window, cx);
+        }
     }
 
     pub(in super::super) fn next_image_order(&mut self) -> u64 {
@@ -347,7 +495,6 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let message = match error {
-            AddImageError::Attachment(err) => attach_error_message(&err),
             AddImageError::Read { name, error } => {
                 tr_s!("attach.read_failed", name = name, error = error)
             }
@@ -361,43 +508,82 @@ impl Composer {
         window.notify_error(message, cx);
     }
 
-    fn persist_image(
-        &mut self,
-        session_id: Option<String>,
-        generation: u64,
-        name: String,
-        prepared: PreparedImage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let PreparedImage {
-            dir,
-            bytes,
-            ext,
-            scaled,
-            order,
-        } = prepared;
+    fn persist_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
+        self.image_uploads.push_back(upload);
+        if !self.image_uploading {
+            self.persist_next_image(window, cx);
+        }
+    }
+
+    fn persist_next_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(upload) = self.image_uploads.pop_front() else {
+            return;
+        };
+        if !self.owns_image_load(upload.generation, &upload.session_id) {
+            return self.persist_next_image(window, cx);
+        }
+        self.image_uploading = true;
+        let image = upload.size.image();
+        let (bytes, ext) = (
+            image.bytes.clone(),
+            image_extension(&image.mime, &upload.name),
+        );
+        let dir = upload.dir.clone();
         let task = self.workspace_store.update(cx, |store, cx| {
             store.save_attachment_to_dir(dir, bytes, ext, cx)
         });
         cx.spawn_in_then(window, task, move |composer, result, window, cx| {
-            if !composer.owns_image_load(generation, &session_id) {
-                return;
-            }
-            composer.pending_image_loads = composer.pending_image_loads.saturating_sub(1);
-            cx.notify();
-            match result {
-                Ok(path) => composer.insert_pending_image(PendingImage {
-                    path,
-                    name,
-                    scaled,
-                    order,
-                }),
-                Err(err) => {
-                    composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
+            composer.image_uploading = false;
+            if composer.owns_image_load(upload.generation, &upload.session_id) {
+                composer.image_load_ended(cx);
+                match result {
+                    Ok(path) => composer.place_image(path, upload, cx),
+                    Err(err) => {
+                        composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
+                    }
                 }
             }
+            composer.persist_next_image(window, cx);
         });
+    }
+
+    fn place_image(&mut self, path: PathBuf, upload: ImageUpload, cx: &mut Context<Self>) {
+        let ImageUpload {
+            name,
+            size,
+            order,
+            replaces,
+            ..
+        } = upload;
+        let sizes = size.fitted.shrunk.is_some().then_some(size);
+        let Some(replaced) = replaces else {
+            self.insert_pending_image(PendingImage {
+                path,
+                name,
+                sizes,
+                order,
+            });
+            return;
+        };
+        let unused = match self
+            .pending_images
+            .iter_mut()
+            .find(|image| image.path == replaced)
+        {
+            Some(image) => {
+                image.path = path;
+                image.sizes = sizes;
+                replaced
+            }
+            None => path,
+        };
+        self.discard_image_file(unused, cx);
+    }
+
+    fn discard_image_file(&self, path: PathBuf, cx: &mut Context<Self>) {
+        self.workspace_store
+            .update(cx, |store, cx| store.remove_user_file(path, cx))
+            .detach();
     }
 
     pub(in super::super) fn pick_images_from_library(
@@ -435,7 +621,14 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.add_image(name, mime, PendingImageSource::Bytes(bytes), window, cx)
+        self.add_image(
+            name,
+            mime,
+            PendingImageSource::Bytes(bytes),
+            Sizing::ByLink,
+            window,
+            cx,
+        )
     }
 
     pub(in super::super) fn add_paths(
@@ -471,7 +664,14 @@ impl Composer {
             .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
             .into_owned();
         let mime = mime_from_path(&path);
-        self.add_image(name, mime, PendingImageSource::Path(path), window, cx)
+        self.add_image(
+            name,
+            mime,
+            PendingImageSource::Path(path),
+            Sizing::ByLink,
+            window,
+            cx,
+        )
     }
 
     pub(in super::super) fn paste_clipboard_image(
@@ -516,9 +716,7 @@ impl Composer {
     pub(in super::super) fn remove_image(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.pending_images.len() {
             let removed = self.pending_images.remove(index);
-            self.workspace_store
-                .update(cx, |store, cx| store.remove_user_file(removed.path, cx))
-                .detach();
+            self.discard_image_file(removed.path, cx);
             cx.notify();
         }
     }
@@ -534,7 +732,7 @@ impl Composer {
             .enumerate()
             .map(|(index, image)| {
                 (
-                    image.path.to_string_lossy().into_owned().into(),
+                    format!("image-{}", image.order).into(),
                     StripItem::Image(index, image.clone()),
                 )
             })
@@ -622,25 +820,37 @@ impl Composer {
         );
         let menu_path = path.to_string_lossy().into_owned();
         let name = image.name.clone();
+        let sent_as = image.sizes.as_ref().and_then(|size| {
+            let (_, scaled) = size.fitted.shrunk.as_ref()?;
+            Some(if size.original {
+                (
+                    tr!("attach.original", size = pixels(scaled.from)),
+                    tr!("attach.original_detail"),
+                )
+            } else {
+                (
+                    tr!("attach.scaled", size = pixels(scaled.to)),
+                    tr!(
+                        "attach.scaled_detail",
+                        from = pixels(scaled.from),
+                        to = pixels(scaled.to)
+                    ),
+                )
+            })
+        });
         let id = |part: &'static str| {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
         };
-        let size = |(width, height): (u32, u32)| format!("{width}×{height}");
         kids!(
             Button::new(id("thumb"))
+                .debug_selector(move || format!("attached-image-{index}"))
                 .secondary()
                 .small()
                 .chip()
                 .aria_label(name.clone())
-                .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
+                .max_w(px(if sent_as.is_some() { 360. } else { 220. }))
                 .overflow_hidden()
-                .when_some(image.scaled, |chip, scaled| {
-                    chip.tooltip(tr!(
-                        "attach.scaled_detail",
-                        from = size(scaled.from),
-                        to = size(scaled.to)
-                    ))
-                }),
+                .when_some(sent_as.clone(), |chip, (_, detail)| chip.tooltip(detail)),
             img(preview)
                 .opacity(arrival)
                 .id("attachment-image")
@@ -652,17 +862,17 @@ impl Composer {
                 .text_meta_mono(self.compact, cx)
                 .child(fade_text(name))
         )
-        .when_some(image.scaled, |chip, scaled| {
+        .when_some(sent_as, |chip, (label, _)| {
             chip.child(
                 div()
                     .flex_none()
                     .text_meta_mono(self.compact, cx)
                     .muted_fg(cx)
-                    .child(fade_text(tr!("attach.scaled", size = size(scaled.to)))),
+                    .child(fade_text(label)),
             )
         })
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.open_image_preview(index, window, cx);
+            this.offer_size_switch(index, window, cx);
         }))
         .child(
             Button::new(id("thumb-x"))
@@ -723,70 +933,91 @@ mod tests {
     }
 
     #[test]
-    fn fitting_bounds_the_long_edge_says_so_and_keeps_qualifying_bytes() {
-        let wide = image::DynamicImage::new_rgb8(MAX_EDGE_PX * 2, 100);
-        let fitted = fit_for_upload("image/png", encoded(wide, image::ImageFormat::Png)).unwrap();
-        assert_eq!(fitted.mime, "image/png");
-        assert_eq!(
-            image::load_from_memory(&fitted.bytes).unwrap().dimensions(),
-            (MAX_EDGE_PX, 50)
-        );
-        assert_eq!(
-            fitted.scaled,
-            Some(Scaled {
-                from: (MAX_EDGE_PX * 2, 100),
-                to: (MAX_EDGE_PX, 50)
-            })
-        );
+    fn fitting_bounds_the_long_edge_says_so_and_keeps_the_original_beside_it() {
+        for (mime, format) in [
+            ("image/png", image::ImageFormat::Png),
+            ("image/jpeg", image::ImageFormat::Jpeg),
+        ] {
+            let tall = encoded(image::DynamicImage::new_rgb8(100, MAX_EDGE_PX * 2), format);
+            let fitted = fit_for_upload(mime, tall.clone(), true).unwrap();
+            let (shrunk, scaled) = fitted.shrunk.unwrap();
+            assert_eq!(shrunk.mime, mime);
+            assert_eq!(
+                image::load_from_memory(&shrunk.bytes).unwrap().dimensions(),
+                (50, MAX_EDGE_PX)
+            );
+            assert_eq!(
+                scaled,
+                Scaled {
+                    from: (100, MAX_EDGE_PX * 2),
+                    to: (50, MAX_EDGE_PX)
+                }
+            );
+            assert_eq!(fitted.original.bytes, tall);
+        }
 
-        let photo = encoded(
-            image::DynamicImage::new_rgb8(100, MAX_EDGE_PX * 2),
-            image::ImageFormat::Jpeg,
+        let unchanged = |mime: &str, bytes: Vec<u8>| {
+            assert_eq!(
+                fit_for_upload(mime, bytes.clone(), true).unwrap(),
+                Fitted {
+                    original: WireImage {
+                        mime: mime.to_string(),
+                        bytes
+                    },
+                    shrunk: None
+                }
+            );
+        };
+        unchanged(
+            "image/png",
+            encoded(
+                image::DynamicImage::new_rgba8(10, 10),
+                image::ImageFormat::Png,
+            ),
         );
-        let fitted = fit_for_upload("image/jpeg", photo).unwrap();
-        assert_eq!(fitted.mime, "image/jpeg");
-        assert_eq!(
-            image::load_from_memory(&fitted.bytes).unwrap().dimensions(),
-            (50, MAX_EDGE_PX)
-        );
-
-        let small = encoded(
-            image::DynamicImage::new_rgba8(10, 10),
-            image::ImageFormat::Png,
-        );
-        assert_eq!(
-            fit_for_upload("image/png", small.clone()).unwrap(),
-            Fitted {
-                mime: "image/png".to_string(),
-                bytes: small,
-                scaled: None
-            }
+        unchanged(
+            "image/gif",
+            encoded(
+                image::DynamicImage::new_rgba8(MAX_EDGE_PX * 2, 10),
+                image::ImageFormat::Gif,
+            ),
         );
 
         let bmp = encoded(
             image::DynamicImage::new_rgb8(10, 10),
             image::ImageFormat::Bmp,
         );
-        let fitted = fit_for_upload("image/bmp", bmp).unwrap();
-        assert_eq!((fitted.mime.as_str(), fitted.scaled), ("image/png", None));
+        let fitted = fit_for_upload("image/bmp", bmp, true).unwrap();
         assert_eq!(
-            image::guess_format(&fitted.bytes).unwrap(),
+            (fitted.original.mime.as_str(), fitted.shrunk),
+            ("image/png", None)
+        );
+        assert_eq!(
+            image::guess_format(&fitted.original.bytes).unwrap(),
             image::ImageFormat::Png
         );
 
-        let gif = encoded(
-            image::DynamicImage::new_rgba8(MAX_EDGE_PX * 2, 10),
-            image::ImageFormat::Gif,
-        );
-        assert_eq!(
-            fit_for_upload("image/gif", gif.clone()).unwrap(),
-            Fitted {
-                mime: "image/gif".to_string(),
-                bytes: gif,
-                scaled: None
-            }
-        );
+        assert!(fit_for_upload("image/png", b"not an image".to_vec(), true).is_err());
+    }
 
-        assert!(fit_for_upload("image/png", b"not an image".to_vec()).is_err());
+    #[test]
+    fn an_original_over_the_attachment_limit_is_shrunk_on_any_link() {
+        let edge = MAX_EDGE_PX + 1;
+        let noise = encoded(
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(edge, edge, |x, y| {
+                let mixed = (x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77))
+                    .wrapping_mul(0xC2B2_AE3D);
+                let [_, r, g, b] = (mixed ^ (mixed >> 15)).to_be_bytes();
+                image::Rgb([r, g, b])
+            })),
+            image::ImageFormat::Png,
+        );
+        assert!(noise.len() as u64 > MAX_BYTES);
+        assert!(
+            fit_for_upload("image/png", noise, false)
+                .unwrap()
+                .shrunk
+                .is_some()
+        );
     }
 }

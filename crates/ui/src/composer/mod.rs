@@ -188,6 +188,8 @@ pub struct Composer {
     images_session: Option<String>,
     image_load_generation: u64,
     pending_image_loads: usize,
+    image_uploads: std::collections::VecDeque<components::images::ImageUpload>,
+    image_uploading: bool,
     next_image_order: u64,
     quotes: std::collections::HashMap<String, String>,
     offered_quote: Option<OfferedQuote>,
@@ -443,6 +445,8 @@ impl Composer {
             images_session: None,
             image_load_generation: 0,
             pending_image_loads: 0,
+            image_uploads: Default::default(),
+            image_uploading: false,
             next_image_order: 0,
             quotes: Default::default(),
             offered_quote: None,
@@ -855,7 +859,7 @@ impl Composer {
             self.insert_pending_image(components::images::PendingImage {
                 path,
                 name,
-                scaled: None,
+                sizes: None,
                 order,
             });
         }
@@ -1040,7 +1044,7 @@ impl Composer {
             window.notify_info(t!("no_session"), cx);
             return;
         }
-        if self.files_unsettled() {
+        if self.files_unsettled() || self.pending_image_loads > 0 {
             window.notify_info(tr!("attach.wait_for_files"), cx);
             return;
         }
@@ -1445,7 +1449,14 @@ impl Composer {
                 .unwrap_or_else(|| attachment.media_type.clone());
             match base64::engine::general_purpose::STANDARD.decode(&attachment.data_base64) {
                 Ok(bytes) => {
-                    self.add_image_bytes(name, attachment.media_type, bytes, window, cx);
+                    self.add_image(
+                        name,
+                        attachment.media_type,
+                        components::images::PendingImageSource::Bytes(bytes),
+                        components::images::Sizing::AsSent,
+                        window,
+                        cx,
+                    );
                 }
                 Err(error) => {
                     window.notify_error(tr!("attach.read_failed", name = name, error = error), cx)
