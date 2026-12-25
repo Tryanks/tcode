@@ -231,7 +231,7 @@ enum TerminalSpawnAction {
         direction: TerminalSplitDirection,
     },
     Model {
-        command: Option<String>,
+        run: Option<tcode_plugins::terminal::ModelRun>,
         space: Option<String>,
         reply: async_channel::Sender<Result<String, String>>,
     },

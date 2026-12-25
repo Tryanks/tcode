@@ -257,6 +257,7 @@ chat:
     terminal_closed: "コマンドの終了前にターミナルが閉じられました"
     terminal_stopped: "ターミナルのコマンドが停止されました"
     terminal_restarted: "コマンドの終了前にターミナルが再起動されました"
+    terminal_deadline: "ターミナルのコマンドが %{seconds} 秒の期限に達したため停止されました"
   terminal:
     show: "ターミナルを表示"
     gone: "すでに閉じられています"

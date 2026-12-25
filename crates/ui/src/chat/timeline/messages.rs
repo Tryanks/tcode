@@ -634,7 +634,7 @@ impl TimelineView {
             let (sentence, detail) = match told {
                 Some(told) => (
                     tools::terminal::ending_sentence(told.ending),
-                    Some(told.command.to_owned()),
+                    Some(tools::terminal::told_detail(&told)),
                 ),
                 None => (one_line(message), None),
             };

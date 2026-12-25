@@ -286,6 +286,7 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
         stopping_since: None,
         ended: false,
         terminal: None,
+        label: None,
     };
     let mut wire = json!({
         "task": {"id": "terminal:7", "name": "npm test", "kind": "command", "started_at": 5, "started_reported": true},
@@ -294,6 +295,9 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
     assert_wire(&row, wire.clone(), decode);
     row.terminal = Some(7);
     wire["terminal"] = json!(7);
+    assert_wire(&row, wire.clone(), decode);
+    row.label = Some("CI on #7".into());
+    wire["label"] = json!("CI on #7");
     assert_wire(&row, wire, decode);
 
     let mut action = agent::ControlAction {

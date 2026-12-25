@@ -124,16 +124,20 @@ pub enum TerminalEnding {
     Closed,
     Stopped,
     Restarted,
+    Deadline(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalNotice<'a> {
     pub terminal: u64,
     pub ending: TerminalEnding,
+    pub label: Option<&'a str>,
     pub command: &'a str,
 }
 
 const TERMINAL_EXITED_PHRASE: &str = "exited with code ";
+const TERMINAL_DEADLINE_PHRASE: &str = "was stopped at its deadline of ";
+const TERMINAL_LABEL_PHRASE: &str = " (waited for: ";
 const TERMINAL_NOTICE_COMMAND_CHARS: usize = 200;
 
 impl TerminalEnding {
@@ -144,41 +148,59 @@ impl TerminalEnding {
             Self::Closed => "was closed by the user before its command exited".into(),
             Self::Stopped => "was stopped by the user".into(),
             Self::Restarted => "was restarted by the user before its command exited".into(),
+            Self::Deadline(secs) => format!("{TERMINAL_DEADLINE_PHRASE}{secs} s"),
         }
     }
 
     fn read(message: &str) -> Option<(Self, &str)> {
         if let Some(rest) = message.strip_prefix(TERMINAL_EXITED_PHRASE) {
-            let (code, command) = rest.split_once(": ")?;
-            return Some((Self::Exited(code.parse().ok()?), command));
+            let end = rest.find([' ', ':'])?;
+            return Some((Self::Exited(rest[..end].parse().ok()?), &rest[end..]));
+        }
+        if let Some(rest) = message.strip_prefix(TERMINAL_DEADLINE_PHRASE) {
+            let end = rest.find(" s")?;
+            return Some((Self::Deadline(rest[..end].parse().ok()?), &rest[end + 2..]));
         }
         [Self::Ended, Self::Closed, Self::Stopped, Self::Restarted]
             .into_iter()
-            .find_map(|ending| {
-                let command = message.strip_prefix(&ending.words())?.strip_prefix(": ")?;
-                Some((ending, command))
-            })
+            .find_map(|ending| Some((ending, message.strip_prefix(&ending.words())?)))
     }
 }
 
-pub fn terminal_notice_text(terminal: u64, ending: TerminalEnding, command: &str) -> String {
+pub fn terminal_notice_text(
+    terminal: u64,
+    ending: TerminalEnding,
+    label: Option<&str>,
+    command: &str,
+) -> String {
     let line = command.trim_start().lines().next().unwrap_or_default();
     let (kept, cut) = match line.char_indices().nth(TERMINAL_NOTICE_COMMAND_CHARS) {
         Some((end, _)) => (&line[..end], "…"),
         None => (line, ""),
     };
+    let waited = label
+        .map(|label| format!("{TERMINAL_LABEL_PHRASE}{label})"))
+        .unwrap_or_default();
     format!(
-        "{TERMINAL_CALLBACK_PREFIX}{terminal} {}: {kept}{cut}",
+        "{TERMINAL_CALLBACK_PREFIX}{terminal} {}{waited}: {kept}{cut}",
         ending.words()
     )
 }
 
 pub fn terminal_notice(message: &str) -> Option<TerminalNotice<'_>> {
     let (terminal, rest) = message.strip_prefix("terminal ")?.split_once(' ')?;
-    let (ending, command) = TerminalEnding::read(rest)?;
+    let (ending, rest) = TerminalEnding::read(rest)?;
+    let (label, command) = match rest.strip_prefix(TERMINAL_LABEL_PHRASE) {
+        Some(rest) => {
+            let (label, command) = rest.split_once("): ")?;
+            (Some(label), command)
+        }
+        None => (None, rest.strip_prefix(": ")?),
+    };
     Some(TerminalNotice {
         terminal: terminal.parse().ok()?,
         ending,
+        label,
         command,
     })
 }
@@ -537,6 +559,10 @@ mod tests {
             "[control] terminal 1766563201 was closed by the user before its command exited: cat",
             "[control] terminal 1766563201 was stopped by the user: cat",
             "[control] terminal 1766563201 was restarted by the user before its command exited: echo a: b",
+            "[control] terminal 1766563201 exited with code 0 (waited for: CI on #7): gh run watch 9",
+            "[control] terminal 1766563201 was stopped by the user (waited for: CI on #7): cat",
+            "[control] terminal 1766563201 was stopped at its deadline of 600 s: cat",
+            "[control] terminal 1766563201 was stopped at its deadline of 600 s (waited for: CI on #7): echo (a): b",
         ];
         let Some(HostNotice::Control(messages)) = host_notice(&stored.join("\n\n")) else {
             panic!("not a control message");
@@ -548,7 +574,12 @@ mod tests {
         let notice = |ending, command| TerminalNotice {
             terminal: 1766563201,
             ending,
+            label: None,
             command,
+        };
+        let waited = |ending, command| TerminalNotice {
+            label: Some("CI on #7"),
+            ..notice(ending, command)
         };
         assert_eq!(
             read,
@@ -558,13 +589,17 @@ mod tests {
                 notice(TerminalEnding::Closed, "cat"),
                 notice(TerminalEnding::Stopped, "cat"),
                 notice(TerminalEnding::Restarted, "echo a: b"),
+                waited(TerminalEnding::Exited(0), "gh run watch 9"),
+                waited(TerminalEnding::Stopped, "cat"),
+                notice(TerminalEnding::Deadline(600), "cat"),
+                waited(TerminalEnding::Deadline(600), "echo (a): b"),
             ]
         );
     }
 
     #[test]
     fn a_terminal_notice_names_the_first_200_characters_of_a_command() {
-        let told = |command: &str| terminal_notice_text(7, TerminalEnding::Ended, command);
+        let told = |command: &str| terminal_notice_text(7, TerminalEnding::Ended, None, command);
         let line = "é".repeat(200);
         let whole = format!("[control] terminal 7 ended without an exit code: {line}");
         assert_eq!(told(&format!("{line}\nls")), whole);

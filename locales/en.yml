@@ -257,6 +257,7 @@ chat:
     terminal_closed: "The terminal was closed before its command exited"
     terminal_stopped: "The command in the terminal was stopped"
     terminal_restarted: "The terminal was restarted before its command exited"
+    terminal_deadline: "The command in the terminal was stopped at its deadline of %{seconds} s"
   terminal:
     show: "Show terminal"
     gone: "No longer open"

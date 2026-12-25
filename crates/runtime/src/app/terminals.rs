@@ -294,7 +294,7 @@ impl AppState {
             .expect("terminal spawn id overflow");
         let spawn_id = self.next_terminal_spawn_id;
         let command = match &action {
-            TerminalSpawnAction::Model { command, .. } => command.clone(),
+            TerminalSpawnAction::Model { run, .. } => run.as_ref().map(|run| run.command.clone()),
             TerminalSpawnAction::Restart {
                 terminal_id: Some(id),
             } => self
@@ -329,14 +329,10 @@ impl AppState {
                 }
                 let terminal_id = match pending {
                     None => None,
-                    Some(TerminalSpawnAction::Model {
-                        command,
-                        space,
-                        reply,
-                    }) => {
+                    Some(TerminalSpawnAction::Model { run, space, reply }) => {
                         let id = state.model_terminal_spawned(
                             &session_id,
-                            command,
+                            run,
                             space,
                             result,
                             reply,
@@ -514,8 +510,7 @@ impl AppState {
                 spawns.values().any(|action| {
                     matches!(
                         action,
-                        TerminalSpawnAction::Open
-                            | TerminalSpawnAction::Model { command: None, .. }
+                        TerminalSpawnAction::Open | TerminalSpawnAction::Model { run: None, .. }
                     )
                 })
             });

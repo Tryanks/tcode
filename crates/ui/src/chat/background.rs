@@ -686,6 +686,7 @@ mod tests {
             stopping_since: None,
             ended: false,
             terminal: None,
+            label: None,
         }
     }
 
@@ -846,6 +847,7 @@ mod tests {
     fn host_row() -> BackgroundTaskStatus {
         BackgroundTaskStatus {
             terminal: Some(7),
+            label: None,
             ..task("terminal:7", None, "npm test")
         }
     }

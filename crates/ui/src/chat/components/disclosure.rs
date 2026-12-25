@@ -36,7 +36,10 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
                     Some(told) => format!(
                         "{}{}",
                         super::super::tools::terminal::ending_sentence(told.ending),
-                        tr_s!("chat.detail_suffix", detail = one_line(told.command))
+                        tr_s!(
+                            "chat.detail_suffix",
+                            detail = one_line(&super::super::tools::terminal::told_detail(&told))
+                        )
                     ),
                     None => message.clone(),
                 }

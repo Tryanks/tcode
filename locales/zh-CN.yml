@@ -257,6 +257,7 @@ chat:
     terminal_closed: "终端在命令退出前被关闭"
     terminal_stopped: "终端中的命令已被停止"
     terminal_restarted: "终端在命令退出前被重新启动"
+    terminal_deadline: "终端中的命令到了 %{seconds} 秒的期限，已被停止"
   terminal:
     show: "显示终端"
     gone: "终端已关闭"
