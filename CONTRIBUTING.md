@@ -20,10 +20,13 @@ is derived from it. **Process** is how to build, check and submit work.
    (Principle 3) whose only protocol is standard ACP, which today is
    Antigravity alone. For such a harness Tcode synthesizes the features it
    lacks instead of staying a thin wrapper. An agent that merely connects
-   over ACP gets none of this. Hosts, projects and threads are Tcode's own:
-   operating them, on one host or between the hosts of a group, is not a
-   harness capability, even where a harness has something similar between its
-   own sessions.
+   over ACP gets none of this. Hosts, projects, threads and their terminals
+   are Tcode's own: operating them, on one host or between the hosts of a
+   group, is not a harness capability, even where a harness has something
+   similar between its own sessions. A built-in plugin, a first-party unit
+   shipped in the binary such as the terminal a thread's model shares with
+   the user, is Tcode's own in the same way and is offered to every harness
+   alike.
 
 2. **Host and client.** A Tcode host owns all of its state: providers, threads,
    terminals, projects. A thread belongs to exactly one host at a time. The
