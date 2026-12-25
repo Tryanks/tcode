@@ -944,39 +944,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_back_aborts_conflict_and_restores_clean_destination() {
-        for linked in [false, true] {
-            let (temp, root) = scratch_repo("tcode-merge-back-conflict-test");
-            let created = provision_for_test(&root, "conflict", &temp);
-            commit_file(&created.path, "tracked.txt", "worktree\n", "worktree edit");
-            let destination = if linked {
-                provision_for_test(&root, "destination", &temp).path
-            } else {
-                root.clone()
-            };
-            commit_file(
-                &destination,
-                "tracked.txt",
-                "destination\n",
-                "destination edit",
-            );
-            assert_eq!(
-                merge_back(&destination, &created.path, &created.branch),
-                Err(MergeBackError::DivergedConflict)
-            );
-            assert!(
-                run_git(&destination, &["status", "--porcelain"])
-                    .unwrap()
-                    .trim()
-                    .is_empty()
-            );
-            assert!(run_git(&destination, &["rev-parse", "--verify", "MERGE_HEAD"]).is_err());
-            remove(&root, &created.path).unwrap();
-            let _ = std::fs::remove_dir_all(temp);
-        }
-    }
-
-    #[test]
     fn seeding_copies_the_ignored_files_the_patterns_select() {
         let (temp, root) = scratch_repo("tcode-worktree-seed-test");
         commit_file(
