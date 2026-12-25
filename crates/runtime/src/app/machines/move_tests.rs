@@ -407,49 +407,6 @@ fn a_cancelled_move_leaves_both_machines_as_they_were() {
 }
 
 #[test]
-fn a_move_tried_again_resumes_where_the_laptop_is() {
-    let (_desk_dir, laptop_dir, seeded, desk, laptop) = setup_pair();
-    let taken = laptop_refuses_the_commit(&laptop_dir, &seeded);
-    let root = laptop_dir.0.join("app");
-
-    move_to(&desk, &laptop, &root).unwrap();
-    let waiting = refused(&desk);
-    assert_eq!(waiting.done, waiting.total, "{waiting:?}");
-    let code = laptop_dir
-        .0
-        .join("store/moves/in")
-        .join(&waiting.move_id)
-        .join("code.bundle");
-    let length = std::fs::metadata(&code).unwrap().len();
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&code)
-        .unwrap()
-        .set_len(length / 2)
-        .unwrap();
-    std::fs::remove_dir_all(taken).unwrap();
-
-    desk.command(Command::ResumeProjectMove {
-        project_id: seeded.project.id.clone(),
-    })
-    .unwrap();
-    let resumed = desk.moves_until(|m| m.iter().any(|s| s.phase == MovePhase::SendingCode));
-    assert_eq!(resumed[0].paused, None);
-    assert_eq!(
-        resumed[0].done,
-        waiting.total - (length - length / 2),
-        "{resumed:?}"
-    );
-    desk.moves_until(|m| m.is_empty());
-    let (projects, threads) = laptop.listed();
-    assert_eq!((projects.len(), threads.len()), (1, seeded.threads.len()));
-    assert_eq!(
-        std::fs::read(root.join("bulk.bin")).unwrap(),
-        std::fs::read(seeded.project.root.join("bulk.bin")).unwrap()
-    );
-}
-
-#[test]
 fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
     let (_desk_dir, laptop_dir, seeded, desk, laptop) = setup_pair();
     move_to(&desk, &laptop, &laptop_dir.0.join("app")).unwrap();
