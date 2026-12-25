@@ -1591,6 +1591,7 @@ fn owed_terminal() -> tcode_protocol::BackgroundTaskStatus {
         stopping_since: None,
         ended: false,
         terminal: Some(7),
+        label: None,
     }
 }
 

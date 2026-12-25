@@ -11,6 +11,8 @@ pub enum TerminalOp {
     Open,
     Run {
         command: String,
+        label: Option<String>,
+        deadline: Option<u32>,
     },
     Type {
         terminal: u64,

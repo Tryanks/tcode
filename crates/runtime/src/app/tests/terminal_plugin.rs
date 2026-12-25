@@ -146,7 +146,12 @@ impl Agent {
     }
 
     pub(super) fn run_until_told_to_end(&self, cx: &mut TestAppContext) -> u64 {
-        let id = self.run(cx, shell::READY_THEN_WAIT);
+        self.run_with_until_told_to_end(cx, json!({}))
+    }
+
+    fn run_with_until_told_to_end(&self, cx: &mut TestAppContext, mut args: Value) -> u64 {
+        args["command"] = json!(shell::READY_THEN_WAIT);
+        let id = self.run_with(cx, args);
         cx.run_until(|state| {
             let terminal = state.terminal_handle(id).unwrap();
             terminal.grid().peek_with_history().text().contains("ready")
@@ -229,6 +234,11 @@ impl Agent {
 
     fn run(&self, cx: &mut TestAppContext, command: &str) -> u64 {
         let answered = self.start_running(command);
+        Self::running(cx, &answered)
+    }
+
+    fn run_with(&self, cx: &mut TestAppContext, args: Value) -> u64 {
+        let answered = self.client.call_async("terminal_run", args);
         Self::running(cx, &answered)
     }
 
@@ -732,6 +742,62 @@ fn a_single_command_tells_its_thread_when_it_exits() {
 }
 
 #[test]
+fn a_labelled_command_is_named_on_its_row_and_in_its_exit() {
+    let (agent, _host, cx) = &mut scene_on(ProviderKind::Cursor);
+    let id = agent.run_with_until_told_to_end(cx, json!({"label": "CI on\n#7"}));
+    let rows = &cx.seen().status("thread").background_tasks;
+    let labels: Vec<_> = rows.iter().map(|row| row.label.as_deref()).collect();
+    assert_eq!(labels, [Some("CI on #7")]);
+    agent.end_turn(cx);
+    agent.tell_to_end(cx, id);
+    assert_eq!(
+        agent.begin_turn(cx),
+        format!(
+            "[control] terminal {id} exited with code 3 (waited for: CI on #7): {}",
+            shell::READY_THEN_WAIT
+        )
+    );
+}
+
+#[test]
+fn a_command_still_running_at_its_deadline_is_stopped_and_the_thread_told() {
+    let (agent, _host, cx) = &mut scene_on(ProviderKind::Cursor);
+    let waiting = json!({"command": shell::WAIT, "label": "a deploy", "deadline": 600});
+    let id = agent.run_with(cx, waiting);
+    cx.clock.advance(Duration::from_secs(600));
+    let stopped = format!(
+        "[control] terminal {id} was stopped at its deadline of 600 s (waited for: a deploy): {}",
+        shell::WAIT
+    );
+    agent.wait_for_queued(cx, &stopped);
+    assert_eq!(agent.owed(cx), [0; 0]);
+}
+
+#[test]
+fn a_command_that_exits_before_its_deadline_is_told_its_exit_and_nothing_at_the_deadline() {
+    let (agent, _host, cx) = &mut scene_on(ProviderKind::Cursor);
+    let id = agent.run_with(cx, json!({"command": "exit 3", "deadline": 600}));
+    let exit = exited_3(id, "exit 3");
+    agent.wait_for_queued(cx, &exit);
+    cx.clock.advance(Duration::from_secs(600));
+    cx.run_until_parked();
+    assert_eq!(agent.queued(cx), [exit]);
+}
+
+#[test]
+fn a_deadline_of_no_seconds_is_refused_in_words() {
+    let (agent, _host, cx) = &mut scene();
+    let refused = agent.call(
+        cx,
+        "terminal_run",
+        json!({"command": shell::WAIT, "deadline": 0}),
+    );
+    let words = "refused: deadline is 0; give the seconds to wait as a positive number, or leave \
+                 it out";
+    assert_eq!(refused, Err(words.to_owned()));
+}
+
+#[test]
 fn a_turn_started_by_a_queued_exit_tells_its_watchers() {
     let cx = &mut TestAppContext::default();
     let threads = [("thread", "p"), ("watcher", "p")];
@@ -1108,6 +1174,7 @@ fn a_command_left_by_an_unclean_stop_is_told_as_unexpected() {
         meta.terminal_runs = vec![tcode_core::project::TerminalRun {
             terminal_id: 1_766_563_201,
             space: None,
+            label: None,
         }];
     });
     let (_state, providers) = controlled_host(cx, &store);

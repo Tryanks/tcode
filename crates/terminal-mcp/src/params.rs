@@ -5,6 +5,12 @@ use serde::Deserialize;
 pub(crate) struct RunParams {
     /// The command line, as typed at a shell prompt.
     pub command: String,
+    /// What this thread is waiting for, in a few words; named in the message and on the row.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Seconds after which Tcode stops the command if it is still running, and says so.
+    #[serde(default)]
+    pub deadline: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

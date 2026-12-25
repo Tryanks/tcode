@@ -92,13 +92,17 @@ struct CommandTerminal {
     id: u64,
     command: SharedString,
     line: SharedString,
+    label: Option<SharedString>,
     state: RunState,
 }
 
 fn commands(status: &SessionStatus) -> impl Iterator<Item = CommandTerminal> + '_ {
     status.command_terminals.iter().filter_map(|tab| {
         let command = tab.command.as_deref()?.trim();
+        let mut rows = status.background_tasks.iter();
+        let owed = rows.find(|row| row.terminal == Some(tab.id));
         Some(CommandTerminal {
+            label: owed.and_then(|row| row.label.clone()).map(Into::into),
             id: tab.id,
             command: command.to_owned().into(),
             line: command.lines().next().unwrap_or_default().to_owned().into(),
@@ -271,6 +275,11 @@ fn row(
         cx.theme().muted_foreground
     };
     let whole = terminal.command.clone();
+    let label = terminal.label.clone().map(|label| {
+        div()
+            .font_family(cx.theme().font_family.clone())
+            .child(fade_text(label))
+    });
     let line = kids!(
         h_flex()
             .full_min()
@@ -282,6 +291,7 @@ fn row(
             .grow_clip()
             .text_meta_mono(touch, cx)
             .text_color(color)
+            .children(label)
             .with_tooltip(move |_, _| {
                 let whole = whole.clone();
                 Tooltip::element(move |_, cx| {

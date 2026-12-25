@@ -173,6 +173,7 @@ crate::serde_types! {
     pub struct TerminalRun @eq {
         terminal_id: u64,
         ? space: Option<String>,
+        ? label: Option<String>,
     }
 
     pub struct ChildExpectation @eq {
@@ -752,7 +753,8 @@ mod tests {
         };
         let runs = serde_json::json!([
             {"terminal_id": 1_766_563_201_u64},
-            {"terminal_id": 1_766_563_202_u64, "space": "guests"}
+            {"terminal_id": 1_766_563_202_u64, "space": "guests"},
+            {"terminal_id": 1_766_563_203_u64, "label": "CI on #7"}
         ]);
         let meta: SessionMeta = serde_json::from_value(owing(runs.clone())).unwrap();
         assert_eq!(
@@ -761,10 +763,17 @@ mod tests {
                 TerminalRun {
                     terminal_id: 1_766_563_201,
                     space: None,
+                    label: None,
                 },
                 TerminalRun {
                     terminal_id: 1_766_563_202,
                     space: Some("guests".into()),
+                    label: None,
+                },
+                TerminalRun {
+                    terminal_id: 1_766_563_203,
+                    space: None,
+                    label: Some("CI on #7".into()),
                 },
             ]
         );

@@ -164,7 +164,7 @@ crate::wire::wire_types! {
     pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
     pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace }
     pub struct WorkflowRunStatus { pub item_id: String, pub status: agent::ItemStatus, ? pub started_at: u64, ? pub ended_at: u64, pub workflow: agent::Workflow }
-    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool, ? pub terminal: u64 }
+    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool, ? pub terminal: u64, ? pub label: String }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
     pub struct SessionPlan @part { pub session_id: String, pub steps: Vec<PlanStep>, ? pub explanation: String }
     pub struct SessionStatus @part {

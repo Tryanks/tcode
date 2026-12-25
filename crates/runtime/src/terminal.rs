@@ -25,7 +25,7 @@ pub struct TerminalEntry {
     pub by_model: bool,
     pub typed_by_model: bool,
     pub started_at: u64,
-    pub stopped: bool,
+    pub stopped: Option<tcode_core::notice::TerminalEnding>,
 }
 
 impl TerminalEntry {
@@ -51,7 +51,7 @@ impl TerminalEntry {
         self.terminal = Arc::new(terminal);
         self.typed_by_model = false;
         self.started_at = now_ms;
-        self.stopped = false;
+        self.stopped = None;
     }
 }
 
@@ -164,7 +164,7 @@ impl TerminalWorkspace {
             by_model,
             typed_by_model: false,
             started_at: now_ms,
-            stopped: false,
+            stopped: None,
         });
         id
     }

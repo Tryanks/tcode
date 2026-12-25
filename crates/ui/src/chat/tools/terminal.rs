@@ -5,7 +5,7 @@ use agent::McpRegistration;
 use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use tcode_core::control::{action, typed};
-use tcode_core::notice::TerminalEnding;
+use tcode_core::notice::{TerminalEnding, TerminalNotice};
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::window::{Argument, Header, Verb, first_line};
@@ -164,6 +164,12 @@ fn compose_run(
     let cut = run.cut.map(|bytes| {
         crate::typography::secondary(tr!("chat.terminal.cut", count = bytes), touch, cx)
     });
+    let label = run.detail.clone().map(|label| {
+        div()
+            .full_min()
+            .text_token(&cx.theme().tokens.typography.sm)
+            .child(label)
+    });
     let card = kids!(
         event_card::event_card(cx).dbg(origin.to_string()),
         kids!(
@@ -176,6 +182,7 @@ fn compose_run(
                     .text_token(&cx.theme().tokens.typography.sm)
                     .font_medium()
                     .child(Verb("terminal_run").text(form)),
+                ..label,
                 ..state.and_then(|state| state.chip(id, cx))
             ),
             ..show
@@ -192,6 +199,16 @@ pub(in crate::chat) fn ending_sentence(ending: TerminalEnding) -> String {
         TerminalEnding::Closed => tr!("chat.woke.terminal_closed"),
         TerminalEnding::Stopped => tr!("chat.woke.terminal_stopped"),
         TerminalEnding::Restarted => tr!("chat.woke.terminal_restarted"),
+        TerminalEnding::Deadline(seconds) => {
+            tr!("chat.woke.terminal_deadline", seconds = seconds)
+        }
     }
     .into_owned()
+}
+
+pub(in crate::chat) fn told_detail(told: &TerminalNotice<'_>) -> String {
+    match told.label {
+        Some(label) => format!("{label} · {}", told.command),
+        None => told.command.to_owned(),
+    }
 }

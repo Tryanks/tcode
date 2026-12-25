@@ -7,6 +7,7 @@ use crate::app::{AgentEvent, AppState, MAX_TERMINALS_PER_SESSION, TerminalSpawnA
 use crate::host::HostCx;
 use crate::terminal::TerminalEntry;
 use std::sync::Arc;
+use std::time::Duration;
 use tcode_core::control::{ControlAction, action, recorded};
 use tcode_core::notice::{TerminalEnding, terminal_notice_text};
 use tcode_core::plugin::TERMINAL;
@@ -26,6 +27,21 @@ pub(super) const PLUGIN: HostPlugin = HostPlugin {
 };
 
 const ROW_PREFIX: &str = "terminal:";
+const LABEL_CHARS: usize = 80;
+
+#[derive(Debug)]
+pub(in crate::app) struct ModelRun {
+    pub command: String,
+    pub label: Option<String>,
+    pub deadline: Option<u32>,
+}
+
+fn one_line_label(label: &str) -> Option<String> {
+    let (label, _) = redact(label);
+    let line = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let kept: String = line.chars().take(LABEL_CHARS).collect();
+    Some(kept).filter(|kept| !kept.is_empty())
+}
 
 pub(in crate::app) fn names_a_run(task_id: &str) -> bool {
     task_id.starts_with(ROW_PREFIX)
@@ -37,8 +53,8 @@ pub(in crate::app) fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<Back
     };
     meta.terminal_runs
         .iter()
-        .filter_map(|run| workspace.terminal(run.terminal_id))
-        .filter_map(|entry| {
+        .filter_map(|run| Some((run, workspace.terminal(run.terminal_id)?)))
+        .filter_map(|(run, entry)| {
             Some(BackgroundTaskStatus {
                 task: agent::BackgroundTask {
                     id: format!("{ROW_PREFIX}{}", entry.id),
@@ -52,6 +68,7 @@ pub(in crate::app) fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<Back
                 stopping_since: None,
                 ended: false,
                 terminal: Some(entry.id),
+                label: run.label.clone(),
             })
         })
         .collect()
@@ -77,14 +94,33 @@ pub(in crate::app) fn stop_runs(
     if named.is_empty() {
         return task_id.is_some();
     }
+    stop(state, thread_id, &named, TerminalEnding::Stopped);
+    true
+}
+
+fn stop(state: &mut AppState, thread_id: &str, named: &[u64], told: TerminalEnding) {
     let workspace = state.terminals_of_mut(thread_id);
     for entry in workspace.terminals.iter_mut().filter(|entry| {
         named.contains(&entry.id) && !entry.in_drawer() && entry.terminal.exit().is_none()
     }) {
-        entry.stopped = true;
+        entry.stopped.get_or_insert(told);
         entry.terminal.kill();
     }
-    true
+}
+
+fn stop_at_deadline(thread_id: String, terminal_id: u64, secs: u32, cx: &HostCx) {
+    let due = cx.clock().timer(Duration::from_secs(secs.into()));
+    let host_cx = cx.clone();
+    cx.spawn_detached(async move {
+        due.await;
+        host_cx.enqueue(move |state, _| {
+            let runs = state.terminal_runs_of(&thread_id);
+            if runs.iter().any(|run| run.terminal_id == terminal_id) {
+                let told = TerminalEnding::Deadline(secs);
+                stop(state, &thread_id, &[terminal_id], told);
+            }
+        });
+    });
 }
 
 pub(in crate::app) fn release_runs(state: &mut AppState, thread_id: &str, cx: &mut HostCx) {
@@ -111,13 +147,13 @@ pub(in crate::app) enum RunEnding {
 
 impl RunEnding {
     fn told(self, entry: &TerminalEntry) -> Option<TerminalEnding> {
-        Some(match (self, entry.terminal.exit()) {
-            (Self::Released, _) | (Self::Exit, None) => return None,
-            (_, Some(_)) if entry.stopped => TerminalEnding::Stopped,
-            (_, Some(Some(code))) => TerminalEnding::Exited(code),
-            (_, Some(None)) => TerminalEnding::Ended,
-            (Self::ClosedByUser, None) => TerminalEnding::Closed,
-            (Self::RestartedByUser, None) => TerminalEnding::Restarted,
+        Some(match (self, entry.terminal.exit(), entry.stopped) {
+            (Self::Released, ..) | (Self::Exit, None, _) => return None,
+            (_, Some(_), Some(stopped)) => stopped,
+            (_, Some(Some(code)), None) => TerminalEnding::Exited(code),
+            (_, Some(None), None) => TerminalEnding::Ended,
+            (Self::ClosedByUser, None, _) => TerminalEnding::Closed,
+            (Self::RestartedByUser, None, _) => TerminalEnding::Restarted,
         })
     }
 }
@@ -139,7 +175,7 @@ control_dtos! {
     struct TerminalAnswer { terminal: u64, state: &'static str }
     struct TerminalFacts {
         terminal: u64, title: String, state: &'static str, ?exit_code: i32, ?command: String,
-        by_model: bool,
+        ?label: String, by_model: bool,
     }
     struct ListAnswer { terminals: Vec<TerminalFacts>, limit: usize }
     struct ReadAnswer {
@@ -213,11 +249,25 @@ impl AppState {
                         self.spawn_model_terminal(meta, None, reply.clone(), cx)?;
                         None
                     }
-                    TerminalOp::Run { command } => {
+                    TerminalOp::Run {
+                        command,
+                        label,
+                        deadline,
+                    } => {
                         if command.trim().is_empty() {
                             return Err("refused: command is empty".into());
                         }
-                        self.spawn_model_terminal(meta, Some(command), reply.clone(), cx)?;
+                        if deadline == Some(0) {
+                            return Err("refused: deadline is 0; give the seconds to wait as a \
+                                        positive number, or leave it out"
+                                .into());
+                        }
+                        let run = ModelRun {
+                            command,
+                            label: label.as_deref().and_then(one_line_label),
+                            deadline,
+                        };
+                        self.spawn_model_terminal(meta, Some(run), reply.clone(), cx)?;
                         None
                     }
                     TerminalOp::List => Some(self.list_terminals(&caller)?),
@@ -265,7 +315,7 @@ impl AppState {
     fn spawn_model_terminal(
         &mut self,
         meta: SessionMeta,
-        command: Option<String>,
+        run: Option<ModelRun>,
         reply: Reply,
         cx: &mut HostCx,
     ) -> Result<(), String> {
@@ -280,7 +330,7 @@ impl AppState {
             return Err(project_moving().message);
         }
         let action = TerminalSpawnAction::Model {
-            command,
+            run,
             space: self.turn_space_of(&meta.id),
             reply,
         };
@@ -291,7 +341,7 @@ impl AppState {
     pub(in crate::app) fn model_terminal_spawned(
         &mut self,
         thread_id: &str,
-        command: Option<String>,
+        run: Option<ModelRun>,
         space: Option<String>,
         spawned: std::io::Result<term::Terminal>,
         reply: Reply,
@@ -319,6 +369,10 @@ impl AppState {
             return None;
         }
         let caller = self.caller_of(&meta);
+        let (command, label, deadline) = match run {
+            Some(run) => (Some(run.command), run.label, run.deadline),
+            None => (None, None, None),
+        };
         let id = self.terminals_of_mut(thread_id).push_by_model(
             terminal,
             command.clone(),
@@ -329,9 +383,12 @@ impl AppState {
             None => (action::TERMINAL_OPEN, "shell"),
         };
         if command.is_some() {
-            self.owe_run(meta, id, space, cx);
+            self.owe_run(meta, id, space, label.clone(), cx);
         }
-        self.record_terminal_call(&caller, called, id, None, command.as_deref(), cx);
+        if let Some(secs) = deadline {
+            stop_at_deadline(thread_id.to_owned(), id, secs, cx);
+        }
+        self.record_terminal_call(&caller, called, id, label, command.as_deref(), cx);
         let _ = reply.try_send(json(&TerminalAnswer {
             terminal: id,
             state,
@@ -344,6 +401,7 @@ impl AppState {
         meta: SessionMeta,
         terminal_id: u64,
         space: Option<String>,
+        label: Option<String>,
         cx: &mut HostCx,
     ) {
         let id = meta.id.clone();
@@ -354,7 +412,11 @@ impl AppState {
             session.idle_since = None;
         }
         self.mutate_meta(&id, false, false, cx, |meta| {
-            meta.terminal_runs.push(TerminalRun { terminal_id, space });
+            meta.terminal_runs.push(TerminalRun {
+                terminal_id,
+                space,
+                label,
+            });
             true
         });
     }
@@ -429,6 +491,7 @@ impl AppState {
                 Some(terminal_notice_text(
                     terminal_id,
                     ending.told(entry)?,
+                    run.label.as_deref(),
                     command,
                 ))
             });
@@ -445,19 +508,22 @@ impl AppState {
         caller: &Caller,
         called: &str,
         terminal: u64,
-        text: Option<&str>,
-        command: Option<&str>,
+        label: Option<String>,
+        said: Option<&str>,
         cx: &mut HostCx,
     ) {
         let names_terminal = matches!(called, action::TERMINAL_INPUT | action::TERMINAL_CLOSE);
-        let detail = names_terminal.then(|| terminal.to_string());
-        let (text, text_cut) = text.map(recorded).unzip();
-        let (command, command_cut) = command.map(recorded).unzip();
+        let detail = names_terminal.then(|| terminal.to_string()).or(label);
+        let (said, cut) = said.map(recorded).unzip();
+        let (text, command) = match called {
+            action::TERMINAL_INPUT => (said, None),
+            _ => (None, said),
+        };
         let record = ControlAction {
             terminal: Some(terminal),
             text,
             command,
-            cut: text_cut.or(command_cut).flatten(),
+            cut: cut.flatten(),
             ..self.control_action(caller, called, detail)
         };
         self.record_event(&caller.thread_id, &AgentEvent::ControlAction(record), cx);
@@ -470,6 +536,11 @@ impl AppState {
     }
 
     fn list_terminals(&self, caller: &Caller) -> Result<String, String> {
+        let runs = self.terminal_runs_of(&caller.thread_id);
+        let label = |terminal: u64| {
+            let run = runs.iter().find(|run| run.terminal_id == terminal)?;
+            run.label.clone()
+        };
         let terminals = self
             .terminals_of(&caller.thread_id)
             .into_iter()
@@ -482,6 +553,7 @@ impl AppState {
                     state,
                     exit_code,
                     command: entry.command.clone(),
+                    label: label(entry.id),
                     by_model: entry.by_model,
                 }
             })
@@ -504,14 +576,8 @@ impl AppState {
             return Err(format!("terminal {terminal} has exited; nothing was typed"));
         }
         let (state, _) = state_of(entry);
-        self.record_terminal_call(
-            caller,
-            action::TERMINAL_INPUT,
-            terminal,
-            Some(&text),
-            None,
-            cx,
-        );
+        let typed = action::TERMINAL_INPUT;
+        self.record_terminal_call(caller, typed, terminal, None, Some(&text), cx);
         self.write_terminal_input(terminal, text.into_bytes(), cx);
         let workspace = self.terminals_of_mut(&caller.thread_id);
         if let Some(entry) = workspace
