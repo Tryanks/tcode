@@ -9,12 +9,13 @@ use std::{
 use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use gpui::{
     AbsoluteLength, AvailableSpace, Bounds, Element, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, LayoutId, LineFragment as WrapLineFragment, MouseButton, ObjectFit, Role,
-    SharedUri, Size, StyledImage as _, TextStyle, WhiteSpace, img, point, relative, size,
+    InspectorElementId, LayoutId, LineFragment as WrapLineFragment, ObjectFit, Role, SharedUri,
+    Size, StyledImage as _, TextStyle, WhiteSpace, img, point, relative, size,
 };
 
 use super::{
     inline::{Inline, InlineState, text_runs},
+    menu_target::MenuTarget,
     nodes::LinkMark,
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
@@ -164,9 +165,11 @@ pub(super) fn image_with_actions<E: IntoElement>(
     let has_link = link.is_some();
     let title = title.to_owned();
     let tooltip_title = title.clone();
-    let context_view = view.clone();
-    let context_url = url.clone();
-    let context_title = title.clone();
+    let menu_view = view.clone();
+    let menu_target = PendingContextTarget::Image {
+        url: url.clone(),
+        title: title.clone(),
+    };
     let view = view.clone();
     let label = if !title.trim().is_empty() {
         title.clone()
@@ -180,18 +183,6 @@ pub(super) fn image_with_actions<E: IntoElement>(
         .object_fit(ObjectFit::Contain)
         .with_fallback(crate::image_viewer::unpreviewed(grow_unpreviewed, true, cx))
         .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Right,
-            update_cb!(context_view => |state, cx| {
-                state.set_pending_context(
-                    Some(PendingContextTarget::Image {
-                        url: context_url.clone(),
-                        title: context_title.clone(),
-                    }),
-                    cx,
-                )
-            }),
-        )
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             if let Some(link) = &link {
@@ -200,7 +191,7 @@ pub(super) fn image_with_actions<E: IntoElement>(
                 crate::image_viewer::open(opened.clone(), title.clone(), window, cx);
             }
         });
-    let wrapped = wrap(image, source, cx);
+    let wrapped = MenuTarget::new(wrap(image, source, cx), menu_view, menu_target);
     if has_link {
         tooltip_area(("image-tooltip", ix), wrapped, move |_, _| {
             Tooltip::new(tooltip_title.clone())

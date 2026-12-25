@@ -50,6 +50,10 @@ pub(super) enum PendingContextTarget {
         url: SharedUri,
         title: String,
     },
+    Diagram {
+        code: String,
+        picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    },
     Math {
         path: String,
         latex: String,
@@ -57,7 +61,7 @@ pub(super) enum PendingContextTarget {
     },
 }
 
-pub type ImageSourceFn = Rc<dyn Fn(&str) -> Option<ImageSource>>;
+pub type ImageSourceFn = Rc<dyn Fn(&str) -> Option<crate::store::images::RemoteImage>>;
 pub type ImageStandInFn =
     Rc<dyn Fn(&str, &str, &mut gpui::Window, &mut gpui::App) -> Option<gpui::AnyElement>>;
 
@@ -399,7 +403,7 @@ impl MarkdownState {
         })
     }
 
-    fn resolve_image<T: From<ImageSource>>(
+    fn resolve_image<T: From<crate::store::images::RemoteImage>>(
         &self,
         uri: &SharedUri,
         host_file: impl FnOnce(PathBuf) -> T,

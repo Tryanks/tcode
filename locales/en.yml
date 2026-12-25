@@ -1822,6 +1822,7 @@ errors:
   persist_event: "Failed to persist event: %{error}"
   export_thread: "Failed to export thread: %{error}"
   download_file: "Failed to download %{name}: %{error}"
+  save_file: "Failed to save %{name}: %{error}"
   worktree_add: "Failed to create worktree: %{error}"
   worktree_remove: "Failed to remove worktree: %{error}"
   orphan_sweep_skipped: "Tcode did not look for abandoned worktrees to remove: its threads could not be read: %{error}"
@@ -1893,6 +1894,8 @@ attach:
   scaled_body: "'%{name}' will be scaled down from %{from} to %{to} px (%{size}). It sends faster, but small text may become unreadable."
   scaled_confirm: "Send scaled down"
 image_viewer:
+  save: "Save image"
+  saved_to_photos: "Saved %{name} to your photos"
   cancelled: "Original read cancelled"
   progress: "%{received} / %{total} bytes"
   connecting: "Opening original…"
@@ -2143,6 +2146,7 @@ device:
     busy: "Another scan or picker is still open"
     cannot_open: "The scanner or picker could not be shown"
     unreadable: "A chosen item could not be read"
+    photos_denied: "Tcode may not add to your photos. Allow it in the system settings."
 mobile:
   cancel: "Cancel"
   threads: "Threads"

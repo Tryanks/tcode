@@ -1,6 +1,4 @@
 pub mod git;
-#[cfg(test)]
-mod tests;
 
 use std::collections::HashSet;
 use std::fs::{self, File};

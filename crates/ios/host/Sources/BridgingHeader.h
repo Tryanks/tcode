@@ -39,6 +39,8 @@ void tcode_ios_image_picked(uint64_t request_id, const uint8_t *name_bytes,
 void tcode_ios_image_pick_finished(uint64_t request_id,
                                    const uint8_t *error_bytes,
                                    size_t error_length);
+void tcode_ios_image_saved(uint64_t request_id, const uint8_t *error_bytes,
+                           size_t error_length);
 
 void gpui_ios_init(void);
 uint8_t gpui_ios_attach_view(void *view, float width, float height, float scale,

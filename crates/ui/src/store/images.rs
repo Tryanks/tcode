@@ -690,10 +690,91 @@ pub(crate) fn item_image_preview(
     })
 }
 
-pub(crate) fn remote_image(uri: SharedUri) -> ImageSource {
-    ImageSource::from(move |window: &mut Window, cx: &mut App| {
-        draw(Source::Url(uri.clone()), window, cx)
-    })
+pub(crate) type Encoded = Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteImage(Remote);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Remote {
+    Url(SharedUri),
+    Media(ImageHost, MediaRequest),
+}
+
+impl From<RemoteImage> for ImageSource {
+    fn from(image: RemoteImage) -> Self {
+        ImageSource::from(move |window: &mut Window, cx: &mut App| match &image.0 {
+            Remote::Url(uri) => draw(Source::Url(uri.clone()), window, cx),
+            Remote::Media(host, request) => {
+                match media_answer(*host, request.clone(), window, cx)? {
+                    Answer::Elsewhere => draw(Source::Url(request.url.clone().into()), window, cx),
+                    answer => Some(drawn(answer, window)),
+                }
+            }
+        })
+    }
+}
+
+impl RemoteImage {
+    pub(crate) fn encoded(self, cx: &App) -> Encoded {
+        let client = cx.http_client();
+        match self.0 {
+            Remote::Url(uri) => Box::pin(async move { fetch(client, &uri).await }),
+            Remote::Media(host, request) => {
+                let host = HostImages::link(host, cx);
+                Box::pin(async move {
+                    let host = host.ok_or("the machine is no longer connected")?;
+                    let query = Query::PullRequest {
+                        session_id: request.session_id,
+                        key: request.key,
+                        read: tcode_protocol::PullRequestRead::Media {
+                            url: request.url.clone(),
+                            validator: None,
+                        },
+                    };
+                    use tcode_protocol::{PullRequestMedia, PullRequestReadResponse};
+                    match host.query(query).await.map_err(|error| error.message)? {
+                        QueryResponse::PullRequest { response, .. } => match *response {
+                            PullRequestReadResponse::Media(PullRequestMedia::Image {
+                                bytes,
+                                ..
+                            }) => Ok(bytes),
+                            PullRequestReadResponse::Media(PullRequestMedia::Unsupported) => {
+                                fetch(client, &request.url).await
+                            }
+                            response => Err(format!("unexpected {response:?}")),
+                        },
+                        response => Err(format!("unexpected {response:?}")),
+                    }
+                })
+            }
+        }
+    }
+}
+
+pub(crate) fn remote_image(uri: SharedUri) -> RemoteImage {
+    RemoteImage(Remote::Url(uri))
+}
+
+pub(crate) async fn fetch(
+    client: Arc<dyn gpui::http_client::HttpClient>,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    use futures_lite::AsyncReadExt as _;
+    let mut response = client
+        .get(url, gpui::http_client::AsyncBody::empty(), true)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    if !response.status().is_success() {
+        return Err(response.status().to_string());
+    }
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
 }
 
 pub(crate) enum MediaState {
@@ -706,19 +787,10 @@ pub(crate) enum MediaState {
 
 fn media_answer(
     host: ImageHost,
-    session_id: &str,
-    key: &tcode_core::pull_request::PullRequestKey,
-    account: &str,
-    url: &str,
+    request: MediaRequest,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Answer> {
-    let request = MediaRequest {
-        session_id: session_id.to_owned(),
-        key: key.clone(),
-        account: account.to_owned(),
-        url: url.to_owned(),
-    };
     read_as(host, &request, cx);
     answer(&Source::Media(host, request), window, cx)
 }
@@ -747,7 +819,13 @@ pub(crate) fn pull_request_media_state(
     window: &mut Window,
     cx: &mut App,
 ) -> MediaState {
-    match media_answer(host, session_id, key, account, url, window, cx) {
+    let request = MediaRequest {
+        session_id: session_id.to_owned(),
+        key: key.clone(),
+        account: account.to_owned(),
+        url: url.to_owned(),
+    };
+    match media_answer(host, request, window, cx) {
         None => MediaState::Loading,
         Some(Answer::Image(_) | Answer::Elsewhere) => MediaState::Ready,
         Some(Answer::External(mime)) => MediaState::External(mime),
@@ -763,13 +841,16 @@ pub(crate) fn pull_request_media(
     key: tcode_core::pull_request::PullRequestKey,
     account: String,
     url: String,
-) -> ImageSource {
-    ImageSource::from(move |window: &mut Window, cx: &mut App| {
-        match media_answer(host, &session_id, &key, &account, &url, window, cx)? {
-            Answer::Elsewhere => draw(Source::Url(url.clone().into()), window, cx),
-            answer => Some(drawn(answer, window)),
-        }
-    })
+) -> RemoteImage {
+    RemoteImage(Remote::Media(
+        host,
+        MediaRequest {
+            session_id,
+            key,
+            account,
+            url,
+        },
+    ))
 }
 
 pub(crate) fn retry_failed_pull_request_media(
@@ -935,7 +1016,8 @@ mod tests {
                     pull_request(),
                     "reader".into(),
                     format!("https://github.com/owner/repo/assets/{index}.bmp"),
-                ),
+                )
+                .into(),
             }
         }
     }

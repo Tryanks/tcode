@@ -1,17 +1,24 @@
+use crate::image_save::SavableImage;
 use crate::motion::Instant;
 use crate::motion::STEP;
-use crate::store::{ImageHost, images::HostImages};
+use crate::store::{
+    ImageHost,
+    images::{HostImages, RemoteImage},
+};
 use crate::ui_prelude::*;
 use gpui::{
     Bounds, ClickEvent, FocusHandle, ImageSource, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PinchEvent, Point, ScrollDelta, ScrollEvent, Size, TouchPhase, actions, img,
-    point, size,
+    MouseMoveEvent, PinchEvent, Point, RenderImage, ScrollDelta, ScrollEvent, Size, TouchPhase,
+    actions, img, point, size,
 };
 use gpui_base::motion::{Interpolate, Transition, transition};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 crate::tr_scope!("image_viewer.");
-actions!(image_viewer, [ZoomIn, ZoomOut, ZoomToFit, ActualSize]);
+actions!(
+    image_viewer,
+    [ZoomIn, ZoomOut, ZoomToFit, ActualSize, SaveImage]
+);
 
 const CONTEXT: &str = "ImageViewer";
 const ZOOM_STEP: f32 = 1.25;
@@ -33,11 +40,18 @@ enum Placeholder {
 #[derive(Clone)]
 pub(crate) enum ViewerSource {
     Image(ImageSource),
+    Remote(RemoteImage),
     Original {
         host: ImageHost,
         target: tcode_protocol::OriginalTarget,
         preview: ImageSource,
     },
+}
+
+impl From<RemoteImage> for ViewerSource {
+    fn from(image: RemoteImage) -> Self {
+        Self::Remote(image)
+    }
 }
 
 impl From<ImageSource> for ViewerSource {
@@ -46,6 +60,17 @@ impl From<ImageSource> for ViewerSource {
     }
 }
 impl ViewerSource {
+    pub(crate) fn savable(&self) -> Option<SavableImage> {
+        match self {
+            Self::Image(_) => None,
+            Self::Remote(image) => Some(SavableImage::Remote(image.clone())),
+            Self::Original { host, target, .. } => Some(SavableImage::Original {
+                host: *host,
+                target: target.clone(),
+            }),
+        }
+    }
+
     pub(crate) fn original(
         host: ImageHost,
         target: tcode_protocol::OriginalTarget,
@@ -79,6 +104,7 @@ pub(crate) fn init(cx: &mut App) {
         secondary("secondary-0", ZoomToFit, Some(CONTEXT), cx),
         KeyBinding::new("1", ActualSize, Some(CONTEXT)),
         secondary("secondary-1", ActualSize, Some(CONTEXT), cx),
+        secondary("secondary-s", SaveImage, Some(CONTEXT), cx),
     ];
     cx.bind_keys(bindings);
 }
@@ -91,6 +117,11 @@ pub(crate) fn open(
 ) {
     let viewer = cx.new(|cx| match source.into() {
         ViewerSource::Image(source) => ImageViewer::new(source, title.into(), cx),
+        ViewerSource::Remote(image) => {
+            let mut viewer = ImageViewer::new(image.clone().into(), title.into(), cx);
+            viewer.remote = Some(image);
+            viewer
+        }
         ViewerSource::Original {
             host,
             target,
@@ -206,6 +237,10 @@ pub(crate) struct ImageViewer {
     replaced: Option<(ImageSource, Instant)>,
     original_state: Option<OriginalState>,
     transfer: Option<gpui::Task<()>>,
+    original: Option<Arc<gpui::Image>>,
+    remote: Option<RemoteImage>,
+    decoded: Option<Arc<RenderImage>>,
+    saving: Option<gpui::Task<()>>,
     host_changes: Option<gpui::Subscription>,
 }
 
@@ -229,6 +264,10 @@ impl ImageViewer {
             replaced: None,
             original_state: None,
             transfer: None,
+            original: None,
+            remote: None,
+            decoded: None,
+            saving: None,
             host_changes: None,
         }
     }
@@ -302,8 +341,10 @@ impl ImageViewer {
                     .ok_or_else(|| tcode_client::original::error("unsupported image format"))?;
                 cx.background_executor()
                     .spawn(async move {
-                        gpui::Image::from_bytes(format, bytes)
+                        let encoded = Arc::new(gpui::Image::from_bytes(format, bytes));
+                        encoded
                             .to_image_data(renderer)
+                            .map(|decoded| (decoded, encoded))
                             .map_err(tcode_client::original::error)
                     })
                     .await
@@ -311,7 +352,8 @@ impl ImageViewer {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(original) => {
+                    Ok((original, encoded)) => {
+                        this.original = Some(encoded);
                         let original = crate::store::images::Owned::new(original, cx).source();
                         let preview = std::mem::replace(&mut this.source, original);
                         this.replaced = Some((preview, cx.background_executor().now()));
@@ -324,6 +366,43 @@ impl ImageViewer {
                 cx.notify();
             });
         }));
+    }
+
+    fn can_save(&self) -> bool {
+        self.saving.is_none()
+            && match self.target {
+                Some(_) => self.original.is_some(),
+                None => self.natural.is_some(),
+            }
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_save() || !crate::image_save::supported(cx) {
+            return;
+        }
+        let title = match &self.target {
+            Some((_, target)) => crate::image_save::original_title(target, &self.title),
+            None => self.title.to_string(),
+        };
+        if let Some(original) = &self.original {
+            crate::image_save::deliver(&title, Ok(original.bytes().to_vec()), window, cx);
+            return;
+        }
+        let image = match (&self.remote, &self.decoded) {
+            (Some(remote), _) => SavableImage::Remote(remote.clone()),
+            (None, Some(decoded)) => SavableImage::Drawn(decoded.clone()),
+            (None, None) => return,
+        };
+        let encoded = image.encoded(cx);
+        self.saving = Some(cx.spawn_in(window, async move |this, cx| {
+            let bytes = encoded.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                crate::image_save::deliver(&title, bytes, window, cx);
+                this.saving = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn fit_scale(&self) -> Option<f32> {
@@ -516,6 +595,10 @@ impl ImageViewer {
         let load = crate::motion::image_load(&self.source, window, cx);
         self.failed = load.settled() && load.size().is_none();
         let decoded = load.size();
+        self.decoded = match load {
+            crate::motion::ImageLoad::Loaded(image) => Some(image),
+            _ => None,
+        };
         self.natural = match self.original_state {
             Some(OriginalState::Complete) => decoded,
             _ => decoded.and(self.original_size).or(decoded),
@@ -739,6 +822,7 @@ impl Render for ImageViewer {
                 .child(transfer.fade(panel))
         });
 
+        let savable = crate::image_save::supported(cx);
         let traffic_lights = crate::window_caption::traffic_light_inset(window, cx);
         let bar = kids!(
             crate::material::bar_divider_below(
@@ -775,6 +859,16 @@ impl Render for ImageViewer {
             .disabled(self.placement.zoom >= self.max_zoom())
             .on_click(cx.listener(|this, _, _, cx| this.step(ZOOM_STEP, cx))),
             fit_or_actual,
+            ..savable.then(|| {
+                crate::material::toolbar_icon_button(
+                    "image-viewer-save",
+                    crate::icon::Icon::default().path("icons/download.svg"),
+                    ts!("save"),
+                    compact,
+                )
+                .disabled(!self.can_save())
+                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
+            }),
             crate::material::toolbar_icon_button(
                 "image-viewer-close",
                 IconName::Close,
@@ -807,6 +901,7 @@ impl Render for ImageViewer {
                 .on_action(cx.listener(|this, _: &ZoomToFit, _, cx| {
                     this.set_placement(Placement::FIT, true, cx)
                 }))
+                .on_action(cx.listener(|this, _: &SaveImage, window, cx| this.save(window, cx)))
                 .on_action(cx.listener(|this, _: &ActualSize, _, cx| {
                     let zoom = this.actual_zoom();
                     this.zoom_to(zoom, this.stage.center(), true, cx);
@@ -842,6 +937,20 @@ mod tests {
     fn image(cx: &mut VisualTestContext) -> Bounds<Pixels> {
         cx.debug_bounds("image-viewer-image")
             .expect("the viewer shows its image")
+    }
+
+    fn saved(cx: &mut VisualTestContext) -> Vec<u8> {
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).expect("a directory to save into");
+        let destination = directory.join("saved");
+        cx.dispatch_action(SaveImage);
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_new_path(), "saving asks where to");
+        cx.simulate_new_path_selection(|_| Some(destination.clone()));
+        cx.run_until_parked();
+        let bytes = std::fs::read(&destination).expect("the saved image");
+        std::fs::remove_dir_all(&directory).expect("remove the directory");
+        bytes
     }
 
     #[gpui::test]
@@ -880,16 +989,15 @@ mod tests {
         image::RgbaImage::from_pixel(400, 300, Rgba([0, 0, 255, 255]))
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("encode the original");
+        let png = png.into_inner();
+        let original = png.clone();
         let cx = open_viewer(cx, 10, 10);
         cx.simulate_keystrokes("escape");
         draw(cx);
         let (to_host, _control) = async_channel::unbounded();
         let (_replies, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new_local(
-            to_host,
-            from_host,
-            Some(Arc::new(Delivered(png.into_inner()))),
-        );
+        let link =
+            tcode_client::HostLink::new_local(to_host, from_host, Some(Arc::new(Delivered(png))));
         cx.update(|window, cx| {
             let host = HostImages::open(link, cx);
             let preview = Arc::new(RenderImage::new(vec![Frame::new(ImageBuffer::from_pixel(
@@ -912,6 +1020,39 @@ mod tests {
         });
         draw(cx);
         assert_eq!(image(cx).size, size(px(400.), px(300.)));
+
+        assert_eq!(saved(cx), original);
+    }
+
+    #[gpui::test]
+    fn a_web_image_is_saved_as_it_was_served(cx: &mut TestAppContext) {
+        let mut gif = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut gif)
+            .encode_frames(
+                [0, 255].map(|shade| {
+                    Frame::new(ImageBuffer::from_pixel(40, 30, Rgba([shade, 0, 0, 255])))
+                }),
+            )
+            .expect("encode the animation");
+        let cx = open_viewer(cx, 10, 10);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        let served = gif.clone();
+        cx.update(|window, cx| {
+            cx.set_http_client(gpui::http_client::FakeHttpClient::create(move |_| {
+                let served = served.clone();
+                async move {
+                    Ok(gpui::http_client::Response::builder()
+                        .status(200)
+                        .body(served.into())?)
+                }
+            }));
+            let source = crate::store::remote_image("https://example.com/a/demo.gif?raw=1".into());
+            open(source, "https://example.com/a/demo.gif?raw=1", window, cx);
+        });
+        draw(cx);
+        draw(cx);
+        assert_eq!(saved(cx), gif);
     }
 
     #[gpui::test]

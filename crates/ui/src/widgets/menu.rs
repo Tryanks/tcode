@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 
+use crate::image_save::SavableImage;
 use crate::overlay::OverlayExt as _;
 use crate::typography::TextRole as _;
 use crate::{
@@ -33,6 +34,13 @@ crate::actions!(tcode_menu =>
     }
     pub struct RevealPath(pub String);
 );
+
+#[derive(Action, Clone, PartialEq)]
+#[action(namespace = tcode_menu, no_json)]
+pub(crate) struct SaveImage {
+    image: SavableImage,
+    title: String,
+}
 
 macro_rules! menu_items {
     ($menu:expr $(,)?) => {
@@ -283,6 +291,20 @@ impl PopupMenu {
             self.items.pop();
         }
     }
+    pub(crate) fn save_image(
+        self,
+        image: SavableImage,
+        title: impl Into<String>,
+        cx: &App,
+    ) -> Self {
+        let title = title.into();
+        self.when(crate::image_save::supported(cx), |menu| {
+            menu.menu(
+                crate::tr_s!("image_viewer.save"),
+                SaveImage { image, title },
+            )
+        })
+    }
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
@@ -446,6 +468,9 @@ impl Render for PopupMenu {
         )
         .on_action(|action: &CopyText, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
+        })
+        .on_action(|action: &SaveImage, window, cx| {
+            crate::image_save::save(action.image.clone(), &action.title, window, cx)
         })
         .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
         .on_action(|action: &OpenPath, window, cx| {

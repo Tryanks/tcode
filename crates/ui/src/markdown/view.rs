@@ -2,6 +2,7 @@ use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::image_save::SavableImage;
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
 use gpui::{
@@ -228,6 +229,16 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
                             .menu(ts!("code_copy"), CopyText(code)),
+                        Some(PendingContextTarget::Diagram { code, picture }) => menu
+                            .separator()
+                            .menu(ts!("code_copy"), CopyText(code))
+                            .when_some(picture, |menu, picture| {
+                                menu.save_image(
+                                    SavableImage::Drawn(picture),
+                                    ts!("mermaid_diagram"),
+                                    cx,
+                                )
+                            }),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
@@ -249,13 +260,19 @@ impl Element for MarkdownView {
                                 )
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
-                            let menu = menu.separator().menu(
-                                ts!("open_image"),
-                                OpenImage {
-                                    url: url.to_string(),
-                                    title,
-                                },
-                            );
+                            let savable = state.read(cx).opened_image_source(&url).savable();
+                            let menu = menu
+                                .separator()
+                                .menu(
+                                    ts!("open_image"),
+                                    OpenImage {
+                                        url: url.to_string(),
+                                        title: title.clone(),
+                                    },
+                                )
+                                .when_some(savable, |menu, image| {
+                                    menu.save_image(image, title, cx)
+                                });
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu
                                     .menu(ts!("image_copy_address"), CopyText(address)),
@@ -851,6 +868,66 @@ mod tests {
                 .as_deref(),
             Some("first line")
         );
+    }
+
+    #[gpui::test]
+    fn a_long_press_saves_an_image_to_the_phones_photos(cx: &mut TestAppContext) {
+        let (photos, saved) = async_channel::unbounded();
+        cx.update(crate::test_client::init);
+        cx.update(|cx| {
+            crate::test_client::attach(
+                Rc::new(crate::test_client::TestHost {
+                    photos: Some(photos),
+                    ..Default::default()
+                }),
+                false,
+                cx,
+            )
+        });
+        cx.update(crate::markdown::init);
+        cx.update(crate::widgets::menu::init);
+        cx.update(crate::window_seam::force_mobile_layout);
+        let mut gif = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(200, 100)
+            .write_to(&mut gif, image::ImageFormat::Gif)
+            .expect("encode the picture");
+        let gif = gif.into_inner();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>"#;
+        let served = [("gif", gif.clone()), ("svg", svg.to_vec())];
+        let (view, cx) = right_click_window(cx);
+        cx.update(|_, cx| {
+            cx.set_http_client(gpui::http_client::FakeHttpClient::create(move |request| {
+                let path = request.uri().path().to_owned();
+                let (_, body) = served
+                    .iter()
+                    .find(|(name, _)| path.ends_with(name))
+                    .expect("a served picture");
+                let body = body.clone();
+                async move { Ok(gpui::http_client::Response::new(body.into())) }
+            }));
+        });
+        crate::test_frames::resize_phone(cx);
+        let mut photo = |name: &str| {
+            view.update(cx, |root, cx| {
+                root.markdown.update(cx, |markdown, cx| {
+                    markdown.set_text(&format!("![shot](https://example.com/{name})"), cx)
+                })
+            });
+            crate::test_frames::draw_settled(cx);
+            crate::test_frames::long_press_at(cx, point(px(20.), px(20.)));
+            crate::test_frames::draw_settled(cx);
+            crate::test_frames::click_settled(cx, "menu-item-1");
+            saved.try_recv().expect("the picture reaches the photos")
+        };
+
+        let animated = photo("a.gif");
+        assert_eq!((animated.name.as_str(), animated.bytes), ("shot.gif", gif));
+        let drawn = photo("b.svg");
+        assert_eq!(
+            (drawn.name.as_str(), drawn.mime.as_str()),
+            ("shot.png", "image/png")
+        );
+        image::load_from_memory(&drawn.bytes).expect("a photo library reads no SVG");
     }
 
     #[gpui::test]

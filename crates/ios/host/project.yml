@@ -48,6 +48,8 @@ targets:
           - "-framework"
           - Speech
           - "-framework"
+          - Photos
+          - "-framework"
           - QuartzCore
           - "-framework"
           - Metal

@@ -11988,6 +11988,7 @@ dependencies = [
  "cairo-rs",
  "chrono",
  "computer-use-mcp",
+ "dirs 7.0.0",
  "futures",
  "futures-lite",
  "gdk",
