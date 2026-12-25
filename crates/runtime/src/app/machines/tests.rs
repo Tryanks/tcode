@@ -93,7 +93,7 @@ fn next_command(provider: &ScriptedProvider) -> SessionCommand {
     }
 }
 
-fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
+pub(super) fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
     loop {
         if let SessionCommand::SendTurn {
             delivery_id, text, ..
@@ -111,7 +111,7 @@ fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
     }
 }
 
-fn play(provider: &ScriptedProvider, events: impl IntoIterator<Item = AgentEvent>) {
+pub(super) fn play(provider: &ScriptedProvider, events: impl IntoIterator<Item = AgentEvent>) {
     for ev in events {
         provider.events.try_send(ev).unwrap();
     }

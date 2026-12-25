@@ -213,3 +213,62 @@ fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) 
     assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
     store.read_with(cx, |s, _| assert!(!s.is_thread_open("agent-1")));
 }
+
+fn command_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
+    crate::test_client::terminal_status(7, Some("npm test"), exit_code)
+}
+
+fn serve_terminals(
+    host: &MountedShell,
+    id: &str,
+    terminals: Vec<tcode_protocol::TerminalStatus>,
+    cx: &mut VisualTestContext,
+) {
+    let mut status = session_status(id, std::path::Path::new(PANES_CWD));
+    status.command_terminals = terminals;
+    host.send([ev_status(status)]);
+    settle(cx);
+}
+
+#[gpui::test]
+fn an_ended_command_opens_from_the_pill_as_a_page_of_its_own(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, host, cx) = mount_lead_on_phone(cx);
+    serve_terminals(&host, "thread-1", vec![command_terminal(Some(3))], cx);
+    let open = |cx: &mut VisualTestContext| {
+        click_settle("background-pill", cx);
+        click_settle("terminal-row-7", cx);
+    };
+    open(cx);
+    assert_eq!(dest(&shell, cx), Destination::Terminal);
+    assert!(bound("terminal-page", cx));
+    click_settle("compact-back", cx);
+    assert_eq!(dest(&shell, cx), Destination::Thread);
+    assert!(!bound("terminal-page", cx));
+
+    open(cx);
+    serve_terminals(&host, "thread-1", Vec::new(), cx);
+    assert_eq!(dest(&shell, cx), Destination::Thread);
+    assert!(!bound("background-pill", cx));
+}
+
+#[gpui::test]
+fn a_command_of_an_agent_beside_its_lead_opens_over_the_agent(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, host, cx) = mount_lead_with_agent(cx);
+    let store = store_of(&shell, cx);
+    let lead = store.read_with(cx, |s, cx| {
+        crate::shell::side_host_for(&s.thread_key("thread-1"), cx)
+    });
+    open_agent_in(&store, "agent-1", lead, cx);
+    serve_thread(&host, "agent-1");
+    serve_terminals(&host, "agent-1", vec![command_terminal(None)], cx);
+    assert!(bound("chat-side-header", cx));
+    click_settle("background-pill", cx);
+    click_settle("terminal-row-7", cx);
+    assert!(bound("terminal-window-7", cx));
+    assert!(bound("chat-side-header", cx), "the agent stays beneath it");
+    click_settle("terminal-window-leave", cx);
+    assert!(!bound("terminal-window-7", cx));
+    assert!(bound("chat-side-header", cx));
+}

@@ -284,9 +284,9 @@ impl AppState {
             Command::SetDraftWorkspace { .. } if !active.draft => error("not_a_draft", "Only a draft can change workspace.");
             Command::CheckoutBranch { .. } if Self::checkout_blocked(active) => error("turn_running", "Wait for the running turn before changing branches.");
             Command::CaptureTerminalSelection { selection: None, .. } => error("no_selection", "Select terminal text first.");
-            Command::NewTerminal { .. } | Command::SplitTerminal { .. } if self.terminal_limit_reached(active) =>
+            Command::NewTerminal { .. } | Command::SplitTerminal { .. } if self.terminal_limit_reached(session_id) =>
                 error("terminal_limit", "This thread has reached its terminal limit.");
-            Command::SplitTerminal { .. } if !self.terminal_split_available(active) =>
+            Command::SplitTerminal { .. } if !self.terminal_split_available(session_id) =>
                 error("terminal_split_unavailable", "There is no terminal available to split.");
             Command::RewindTurn { turn, steer, checkpoint_id, mode, .. }
                 | Command::PreviewRewind { turn, steer, checkpoint_id, mode, .. }
@@ -297,8 +297,8 @@ impl AppState {
             Command::OpenRewoundBranch { turn, checkpoint_id, .. } if Self::rewound_branch(active, *turn, checkpoint_id).is_none() =>
                 error("rewind_unavailable", "This rewind left no branch to open now.");
             Command::ActivateTerminal { terminal_id, .. } | Command::CloseTerminal { terminal_id, .. } | Command::CaptureTerminalSelection { terminal_id, .. }
-                if active.terminal_workspace.terminal(*terminal_id).is_none() => unknown_terminal();
-            Command::RemoveTerminalContext { context_id, .. } if !active.terminal_workspace.contexts.iter().any(|c| c.id == *context_id) =>
+                if self.terminals_of(session_id).is_none_or(|workspace| workspace.terminal(*terminal_id).is_none()) => unknown_terminal();
+            Command::RemoveTerminalContext { context_id, .. } if !self.holds_terminal_context(session_id, *context_id) =>
                 error("unknown_terminal_context", "This terminal selection is no longer available.");
             Command::RemoveReviewComment { index, .. } if *index >= self.review_comments(session_id).len() =>
                 error("unknown_review_comment", "This review comment is no longer available.");

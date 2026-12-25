@@ -1289,10 +1289,14 @@ pub fn entry_text(entry: &TimelineEntry) -> (&'static str, String) {
         ),
         EntryContent::ControlAction(action) => (
             "control_action",
-            match &action.detail {
-                Some(detail) => format!("{}: {} ({detail})", action.actor_title, action.action),
-                None => format!("{}: {}", action.actor_title, action.action),
-            },
+            format!(
+                "{}{}",
+                match &action.detail {
+                    Some(detail) => format!("{}: {} ({detail})", action.actor_title, action.action),
+                    None => format!("{}: {}", action.actor_title, action.action),
+                },
+                tcode_core::control::recorded_suffix(action)
+            ),
         ),
         EntryContent::Rewound(rewound) => (
             "rewind",

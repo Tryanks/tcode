@@ -113,7 +113,9 @@ crate::wire::wire_types! {
         ? pub login_shell_unread: String,
         pub plugins: Vec<ProviderPluginCatalog>,
         pub harnesses: Vec<HarnessDescription>,
+        * pub tcode_plugins: TcodePluginStatus,
     }
+    pub struct TcodePluginStatus { pub id: String, pub on: bool }
     pub struct HarnessDescription {
         pub provider: ProviderKind, pub acp_agent_id: Option<String>, pub binary_name: Option<String>, pub launch_summary: Option<String>,
         pub install_command: Option<String>, pub doctor_command: Option<String>, pub sign_in_command: Option<String>,
@@ -162,7 +164,7 @@ crate::wire::wire_types! {
     pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
     pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace }
     pub struct WorkflowRunStatus { pub item_id: String, pub status: agent::ItemStatus, ? pub started_at: u64, ? pub ended_at: u64, pub workflow: agent::Workflow }
-    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool }
+    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool, ? pub terminal: u64 }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
     pub struct SessionPlan @part { pub session_id: String, pub steps: Vec<PlanStep>, ? pub explanation: String }
     pub struct SessionStatus @part {
@@ -172,7 +174,7 @@ crate::wire::wire_types! {
         pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
         * pub native_subagents: NativeSubagentStatus, * pub workflow_runs: WorkflowRunStatus,
         pub review_comment_drafts: Vec<ReviewComment>,
-        pub terminals: Vec<TerminalStatus>, pub active_terminal_id: Option<u64>,
+        pub terminals: Vec<TerminalStatus>, * pub command_terminals: TerminalStatus, pub active_terminal_id: Option<u64>,
         pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
         pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,
         pub activity: SessionActivity, ! pub preparing_turn: bool, pub stopping: bool,
@@ -205,7 +207,7 @@ crate::wire::wire_types! {
     pub struct InjectedServer { pub name: String, pub tools: usize }
     pub struct InjectedInstructions { pub channel: InjectedChannel, pub text: String }
     pub enum InjectedChannel @snake { Linking(agent::InstructionChannel), Collaboration(agent::InstructionChannel), McpServer(String), DeveloperInstructions }
-    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool }
+    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool, ? pub command: String, ? pub exit_code: i32, ! pub used_by_model: bool }
     pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
     pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
     pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending }

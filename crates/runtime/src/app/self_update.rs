@@ -347,14 +347,9 @@ impl AppState {
                 || session.delivery_in_flight.is_some()
                 || session.terminal_workspace.in_use()
         }) || self
-            .residents
-            .parked
+            .terminal_workspaces
             .values()
-            .any(|session| session.terminal_workspace.in_use())
-            || self
-                .terminal_workspaces
-                .values()
-                .any(|workspace| workspace.in_use())
+            .any(|workspace| workspace.in_use())
     }
 
     fn apply_staged_update(&mut self, cx: &mut HostCx) {

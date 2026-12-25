@@ -142,9 +142,11 @@ impl RenderOnce for ResetAction {
         };
         let label = tr_s!("settings.reset_item");
         let on_reset = self.on_reset;
+        let selector = self.id.to_string();
         shown.fade(
             div().pl_1().child(
                 Button::new(self.id)
+                    .dbg(selector)
                     .ghost_xs()
                     .icon(IconName::Undo)
                     .tooltip(label.clone())
@@ -325,6 +327,7 @@ pub struct ToggleRow {
     id: SharedString,
     title: SharedString,
     description: Option<SharedString>,
+    note: Option<SharedString>,
     error: Option<SharedString>,
     checked: bool,
     compact: bool,
@@ -346,6 +349,7 @@ impl ToggleRow {
             id: id.into(),
             title: title.into(),
             description: None,
+            note: None,
             error: None,
             checked,
             compact,
@@ -357,7 +361,7 @@ impl ToggleRow {
     }
 
     crate::builders!(opt_str => pub description);
-    crate::builders!(val => pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
+    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
     crate::builders!(into => pub reset(impl Into<Option<AnyElement>>));
 }
 
@@ -367,6 +371,7 @@ impl RenderOnce for ToggleRow {
             id,
             title,
             description,
+            note,
             error,
             checked,
             compact,
@@ -385,6 +390,7 @@ impl RenderOnce for ToggleRow {
         let key_toggle = on_toggle.clone();
         let error = crate::motion::shown(ss!("{id}-error"), error, window, cx);
         let selector = id.clone();
+        let note_selector = format!("{id}-note");
         kids!(
             crate::material::accessible_clickable(
                 crate::material::group_row(cx),
@@ -417,14 +423,18 @@ impl RenderOnce for ToggleRow {
                     })
                     .on_click(move |_, window, cx| on_toggle(&!checked, window, cx))
             }),
-            row_labels(title, description, reset, compact, cx).children(error.map(|error| {
-                error.fold(
-                    div()
-                        .text_secondary(compact, cx)
-                        .text_color(cx.theme().danger_foreground)
-                        .child(error.value.clone()),
-                )
-            })),
+            row_labels(title, description, reset, compact, cx)
+                .children(note.map(|note| {
+                    crate::typography::secondary(note, compact, cx).dbg(note_selector)
+                }))
+                .children(error.map(|error| {
+                    error.fold(
+                        div()
+                            .text_secondary(compact, cx)
+                            .text_color(cx.theme().danger_foreground)
+                            .child(error.value.clone()),
+                    )
+                })),
             ..accessory.map(|accessory| div().flex_none().child(accessory)),
             Switch::new(id).checked(checked).disabled(disabled)
         )

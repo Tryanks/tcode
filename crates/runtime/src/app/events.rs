@@ -89,30 +89,11 @@ impl AppState {
             AgentEvent::BackgroundTasksChanged { count } => {
                 if let Some(resident) = self.resident_mut(session_id) {
                     resident.background_task_count = *count;
-                }
-                let passed_on = self.pass_quiet_work_on(session_id, cx);
-                let should_mark_idle = self.resident_mut(session_id).is_some_and(|resident| {
                     if *count > 0 {
                         resident.idle_since = None;
                     }
-                    *count == 0
-                        && !resident.turn_in_flight
-                        && resident.delivery_in_flight.is_none()
-                        && resident.queue.is_empty()
-                });
-                if should_mark_idle {
-                    self.mark_resident_idle(session_id, cx);
                 }
-                if *count == 0 {
-                    if self.resident(session_id).is_some_and(|session| {
-                        !session.queue.is_empty() || session.requested_command.is_some()
-                    }) {
-                        self.resume_provider_queue(session_id, cx);
-                    }
-                    if !passed_on {
-                        self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
-                    }
-                }
+                self.background_work_changed(session_id, cx);
                 return;
             }
             AgentEvent::SessionClosed { .. } if self.suspended_thread_closed(session_id, cx) => {
@@ -168,9 +149,9 @@ impl AppState {
                         cx,
                     );
                 } else if !has_queued
-                    && !self
-                        .resident(session_id)
-                        .is_some_and(ActiveSession::holds_process)
+                    && !self.resident(session_id).is_some_and(|resident| {
+                        resident.holds_process() || !resident.meta.terminal_runs.is_empty()
+                    })
                 {
                     if let Some(standby) = self
                         .residents
@@ -579,6 +560,27 @@ impl AppState {
             self.settle_child_expectation(session_id, *status, cx);
             self.tell_watches_of_turn_end(session_id, cx);
             self.settle_self_if_due(session_id, true, cx);
+        }
+    }
+
+    pub(super) fn background_work_changed(&mut self, session_id: &str, cx: &mut HostCx) {
+        let passed_on = self.pass_quiet_work_on(session_id, cx);
+        let Some(resident) = self.resident(session_id) else {
+            return;
+        };
+        let none_left = resident.background_work() == 0;
+        let queued = !resident.queue.is_empty();
+        let resumes =
+            resident.background_task_count == 0 && (queued || resident.requested_command.is_some());
+        if none_left && !queued && !resident.turn_in_flight && resident.delivery_in_flight.is_none()
+        {
+            self.mark_resident_idle(session_id, cx);
+        }
+        if resumes {
+            self.resume_provider_queue(session_id, cx);
+        }
+        if none_left && !passed_on {
+            self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
         }
     }
 

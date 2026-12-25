@@ -159,6 +159,14 @@ impl AppShell {
                 return true;
             }
         }
+        if self.window_state.read(cx).compact
+            && self.destination(cx) == Destination::Terminal
+            && let Some(column) = &self.column
+        {
+            column
+                .chat(cx)
+                .update(cx, |chat, cx| chat.leave_terminal_page(cx));
+        }
         let leaving_thread =
             self.window_state.read(cx).compact && self.destination(cx) == Destination::Thread;
         let consumed = self.window_state.update(cx, |state, cx| state.back(cx));

@@ -56,6 +56,7 @@ pub(super) fn statuses(
             listed: true,
             stopping_since: work.stops.get(&task.id).copied(),
             ended: false,
+            terminal: None,
         })
     });
     let unlisted = timeline
@@ -99,6 +100,7 @@ pub(super) fn statuses(
                 ended: works
                     .iter()
                     .any(|work| work.listed_calls.contains(&entry.id)),
+                terminal: None,
             }
         });
     listed.chain(unlisted).collect()

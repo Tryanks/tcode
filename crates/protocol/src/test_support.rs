@@ -216,6 +216,7 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         workflow_runs: Vec::new(),
         review_comment_drafts: Vec::new(),
         terminals: Vec::new(),
+        command_terminals: Vec::new(),
         active_terminal_id: None,
         terminal_splits: Vec::new(),
         terminal_contexts: Vec::new(),

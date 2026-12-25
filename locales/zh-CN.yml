@@ -252,6 +252,16 @@ chat:
     needs_approval: "%{actor} 请求审批"
     settled: "%{actor} 已收尾"
     pr_changed: "%{actor} 的 PR 有变化"
+    terminal_exited_code: "终端中的命令已退出，退出码 %{code}"
+    terminal_ended: "终端中的命令已结束，没有退出码"
+    terminal_closed: "终端在命令退出前被关闭"
+    terminal_stopped: "终端中的命令已被停止"
+    terminal_restarted: "终端在命令退出前被重新启动"
+  terminal:
+    show: "显示终端"
+    gone: "终端已关闭"
+    typed_text: "输入的内容"
+    cut: "另有 %{count} 字节未记录"
 fork:
   action: "从这里派生"
   blocked: "请等回退完成。"
@@ -357,6 +367,7 @@ background:
   title: "后台"
   pill: "后台 %{count}"
   running: "%{harness} · %{count} 项运行中"
+  running_terminal: "终端 · %{count} 项运行中"
   stop: "停止"
   stop_task: "停止这一项"
   stop_all: "停止后台"
@@ -1118,6 +1129,11 @@ providers:
     name_placeholder: "我的 Harness"
   plugins:
     no_providers: "没有已启用且可由 Tcode 管理插件的 Harness。"
+    tcode_tab: "Tcode"
+    tcode_summary: "已开启 %{on}/%{count}"
+    tcode_unknown: "此版本的 Tcode 没有该插件的说明。"
+    follows_control_on: "跟随“设置 → 控制”（当前已开启）；在此处切换后改用自己的设置。"
+    follows_control_off: "因“设置 → 控制”已关闭而关闭。在此处切换后，它将使用自己的设置。"
     refresh: "重新列出 %{name} 插件"
     listing: "正在列出插件…"
     stop_listing: "停止列出 %{name} 插件"
@@ -1676,6 +1692,7 @@ userinput:
   skip: "跳过"
 terminal:
   title: "终端"
+  by_model: "模型使用过"
   tabs: "终端标签页"
   content: "终端内容"
   key_bar: "终端特殊按键"
@@ -1695,6 +1712,7 @@ terminal:
   close_tab: "关闭终端标签页"
   new: "新建终端"
   max_reached: "最多 %{count} 个终端"
+  held_by_commands: "此线程已有 %{count} 个终端。关闭一条命令后即可在此打开。"
   split_horizontal: "水平拆分终端"
   split_vertical: "垂直拆分终端"
   copy: "复制"
@@ -3409,6 +3427,9 @@ control:
     visualize_enabled: "允许线程使用 tcode_visualize"
     visualize_enabled_description: "线程的模型可以借此把图表、示意图等可视化内容画在线程中。"
     visualize_enabled_off_description: "线程现在不能绘制可视化内容。"
+    terminal_plugin_enabled: "允许线程使用 tcode_terminal"
+    terminal_plugin_enabled_description: "线程的模型可以借此在线程中打开终端、运行命令、输入并读取内容。它们以你的账户权限在本机运行。"
+    terminal_plugin_enabled_off_description: "线程现在没有终端工具。已在运行的命令会继续运行，结束时仍会告知线程。"
     automation: "自动收尾"
     automation_description: "Tcode 自行收尾线程的程度。手动收尾，或由你要求的线程收尾，始终可用。"
     automation_off: "关闭"
@@ -3528,6 +3549,30 @@ tools:
       running: "正在可视化"
       done: "已可视化"
       asked: "可视化"
+    terminal_run:
+      running: "正在终端中运行命令"
+      done: "已在终端中运行命令"
+      asked: "在终端中运行命令"
+    terminal_open:
+      running: "正在打开终端"
+      done: "已打开终端"
+      asked: "打开终端"
+    terminal_type:
+      running: "正在向终端输入"
+      done: "已向终端输入"
+      asked: "向终端输入"
+    terminal_read:
+      running: "正在读取终端"
+      done: "已读取终端"
+      asked: "读取终端"
+    terminal_close:
+      running: "正在关闭终端"
+      done: "已关闭终端"
+      asked: "关闭终端"
+    terminal_list:
+      running: "正在列出终端"
+      done: "已列出终端"
+      asked: "列出终端"
     change:
       running: "更改中"
       done: "已更改"

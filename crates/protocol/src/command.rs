@@ -86,7 +86,7 @@ crate::wire::wire_types! {
         SetTerminalHeight { session_id: String, height: f32 },
         ToggleTerminalPanel { session_id: String },
         CloseTerminalPanel { session_id: String },
-        RestartTerminal { session_id: String },
+        RestartTerminal { session_id: String, ? terminal_id: u64 },
         NewTerminal { session_id: String },
         SplitTerminal { session_id: String, direction: TerminalSplitDirection },
         ActivateTerminal { session_id: String, terminal_id: u64 },

@@ -52,7 +52,7 @@ impl AppState {
     ) -> Option<CutOff> {
         if session.draft
             || session.meta.native_subagent.is_some()
-            || matches!(session.runtime, Runtime::Idle)
+            || (matches!(session.runtime, Runtime::Idle) && session.meta.terminal_runs.is_empty())
             || (session.meta.cut_off.is_some() && !session.turn_in_flight)
         {
             return None;
@@ -285,7 +285,7 @@ impl AppState {
                 .or_else(|| self.thread_activity.get(&id)?.last_run_started_at)
                 .unwrap_or_default();
             self.record_interruption(&id, tail.last_turn_id.unwrap_or_default(), at, cx);
-            self.sweep_cut_off(&id, at, tail.waiting, false, cx);
+            self.sweep_cut_off(&id, at, tail.waiting, false, false, cx);
         }
         let unsent: Vec<String> = self
             .stored_queues
@@ -298,13 +298,21 @@ impl AppState {
             .map(|(id, _)| id.clone())
             .collect();
         for id in unsent {
-            let at = self
-                .thread_activity
-                .get(&id)
-                .and_then(|activity| activity.last_activity_at())
-                .unwrap_or_else(|| cx.clock().unix_millis());
-            self.sweep_cut_off(&id, at, None, true, cx);
+            let at = self.last_active(&id, cx);
+            self.sweep_cut_off(&id, at, None, true, false, cx);
         }
+        for id in self.threads_owing_runs() {
+            let at = self.last_active(&id, cx);
+            self.sweep_cut_off(&id, at, None, false, true, cx);
+            self.forget_terminal_runs(&id, cx);
+        }
+    }
+
+    fn last_active(&self, id: &str, cx: &HostCx) -> u64 {
+        self.thread_activity
+            .get(id)
+            .and_then(|activity| activity.last_activity_at())
+            .unwrap_or_else(|| cx.clock().unix_millis())
     }
 
     fn sweep_cut_off(
@@ -313,6 +321,7 @@ impl AppState {
         at: u64,
         waiting: Option<CutOffWaiting>,
         unsent: bool,
+        background_only: bool,
         cx: &mut HostCx,
     ) {
         let Some(meta) = self.find_meta(id).filter(|meta| {
@@ -327,9 +336,9 @@ impl AppState {
             at,
             cause: CutOffCause::Unclean,
             waiting,
-            background_only: false,
+            background_only,
             unsent,
-            continues_natively: !unsent && continues_natively(&meta),
+            continues_natively: !unsent && !background_only && continues_natively(&meta),
             continues_on_restart: self.settings.continue_on_restart && runs_without_a_person(&meta),
         };
         self.set_cut_off(id, Some(cut_off), cx);

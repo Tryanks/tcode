@@ -32,7 +32,7 @@ use tcode_protocol::{
 };
 pub(crate) mod terminal;
 pub(crate) use terminal::ClientTerminal;
-use terminal::TerminalWorkspace;
+pub(crate) use terminal::TerminalWorkspace;
 
 use crate::conversation_ui::{ConversationUiState, DiffFocus};
 

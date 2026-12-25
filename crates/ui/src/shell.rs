@@ -139,6 +139,7 @@ impl Render for DestinationView {
                     Destination::Thread => shell.render_thread_page(page, window, cx),
                     Destination::Panel => shell.render_panel_page(window, cx),
                     Destination::PullRequest => shell.render_pull_request_page(window, cx),
+                    Destination::Terminal => shell.render_terminal_page(window, cx),
                     Destination::Settings => {
                         shell.render_settings_page(Destination::Settings, window, cx)
                     }

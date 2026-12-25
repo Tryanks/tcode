@@ -16,8 +16,10 @@ mod respond;
 mod tests;
 mod watches;
 
+pub(in crate::app) use observe::tail;
+
 const CONTROL_ACTIVITY_LIMIT: usize = 200;
-const RESPONSE_CAP: usize = 32 * 1024;
+pub(in crate::app) const RESPONSE_CAP: usize = 32 * 1024;
 
 fn json_len<T: serde::Serialize>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(0, |json| json.len())
@@ -487,7 +489,6 @@ impl AppState {
             ControlOp::GetPullRequest(p) => self.op_get_pull_request(caller, p, cx),
             ControlOp::ListProviders(p) => self.op_list_providers(caller, p, cx),
             ControlOp::GetSettings(p) => self.op_get_settings(caller, p, cx),
-            ControlOp::ReadTerminal(p) => self.op_read_terminal(caller, p, cx),
             ControlOp::SettleSelf(p) => self.op_settle_self(caller, p, cx),
             ControlOp::StartThread(p) => return self.op_start_thread(caller, p, cx),
             ControlOp::SendMessage(p) => self.op_send_message(caller, p, cx),
@@ -501,7 +502,6 @@ impl AppState {
             ControlOp::RespondInput(p) => self.op_respond_input(caller, p, cx),
             ControlOp::RespondApproval(p) => self.op_respond_approval(caller, p, cx),
             ControlOp::ReportResult(p) => self.op_report_result(caller, p),
-            ControlOp::Terminal(p) => self.op_terminal(caller, p, cx),
             ControlOp::DeleteThreads(p) => return self.op_delete_threads(caller, p, cx),
             ControlOp::Rewind(p) => return self.op_rewind(caller, p, cx),
             ControlOp::PatchSettings(p) => self.op_patch_settings(caller, p, cx),
@@ -546,6 +546,10 @@ impl AppState {
             message_id: None,
             due: None,
             delivery: None,
+            terminal: None,
+            text: None,
+            command: None,
+            cut: None,
         }
     }
 
@@ -671,7 +675,7 @@ impl AppState {
     fn authorize_space_control(&self, space: &CallerSpace, op: &ControlOp) -> Result<(), String> {
         let policy = &space.policy;
         let name = op.tool_name();
-        let refused = |why: &str| Err(format!("refused: `{name}` {why} in this space"));
+        let refused = |why: &str| Err(super::space_policy::refused_in_space(name, why));
         match op {
             ControlOp::GetSettings(_)
             | ControlOp::PatchSettings(_)
@@ -680,9 +684,6 @@ impl AppState {
             | ControlOp::DeleteThreads(_) => refused("is not available"),
             ControlOp::ListMachines(_) | ControlOp::StartThreadOnMachine(_) => {
                 refused("reaches no other machine")
-            }
-            ControlOp::Terminal(_) | ControlOp::ReadTerminal(_) if !policy.terminals => {
-                refused("needs terminals, which the space does not allow")
             }
             ControlOp::PullRequest(_) | ControlOp::GetPullRequest(_) if !policy.git_remote => {
                 refused("needs pull requests, which the space does not allow")

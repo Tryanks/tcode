@@ -806,6 +806,20 @@ impl WorkspaceStore {
             cx,
         );
     }
+    pub fn show_terminal_for(
+        &mut self,
+        session_id: String,
+        terminal_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .thread_conversation_ui(Some(&session_id))
+            .is_some_and(|ui| ui.terminal_open)
+        {
+            self.toggle_terminal_panel_for(session_id.clone(), cx);
+        }
+        self.activate_terminal_for(session_id, terminal_id);
+    }
     pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
@@ -829,9 +843,9 @@ impl WorkspaceStore {
         terminal_id: u64,
         cx: &mut Context<Self>,
     ) {
-        let closes_drawer = self
-            .thread_status(Some(&session_id), cx)
-            .is_some_and(|status| status.terminals.len() <= 1);
+        let closes_drawer = self.thread_status(Some(&session_id), cx).is_some_and(
+            |status| matches!(status.terminals.as_slice(), [tab] if tab.id == terminal_id),
+        );
         if closes_drawer && let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
@@ -844,7 +858,7 @@ impl WorkspaceStore {
         );
     }
     dispatch_intents! {
-        pub fn restart_terminal_for(session_id: String) => RestartTerminal { session_id };
+        pub fn restart_terminal_for(session_id: String, terminal_id: Option<u64>) => RestartTerminal { session_id, terminal_id };
         pub fn new_terminal_for(session_id: String) => NewTerminal { session_id };
         pub fn split_terminal_for(session_id: String, direction: TerminalSplitDirection) => SplitTerminal { session_id, direction };
         pub fn activate_terminal_for(session_id: String, terminal_id: u64) => ActivateTerminal { session_id, terminal_id };

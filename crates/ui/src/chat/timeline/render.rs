@@ -251,8 +251,8 @@ impl TimelineView {
                     };
                     column = column.child(self.compose_said(index, said, cx));
                 }
-                Segment::Visualize(entry) => {
-                    column = column.child(self.compose_visualize(entry, cx));
+                Segment::Card(compose, entry) => {
+                    column = column.child(compose(self, entry, window, cx));
                 }
                 Segment::PullRequest(entry) => {
                     column = column.child(self.compose_pull_request_record(entry, cx));
@@ -989,6 +989,55 @@ impl TimelineView {
         }
     }
 
+    pub(in crate::chat) fn can_show_terminal(&self, terminal: u64, cx: &App) -> bool {
+        let store = self.workspace_store.read(cx);
+        let session_id = self.session_id.as_deref();
+        store.offers_terminal(session_id, terminal, cx)
+            && (!self.is_side() || store.runs_a_command(session_id, terminal, cx))
+    }
+
+    pub(in crate::chat) fn show_terminal(
+        &mut self,
+        terminal: u64,
+        origin: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.session_id.clone() else {
+            return;
+        };
+        let store = self.workspace_store.read(cx);
+        if store.runs_a_command(Some(&session_id), terminal, cx) {
+            let chat = self.chat.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = chat.update(cx, |chat, cx| {
+                    chat.open_terminal(terminal, origin, window, cx)
+                });
+            });
+            return;
+        }
+        self.workspace_store.update(cx, |store, cx| {
+            store.show_terminal_for(session_id, terminal, cx)
+        });
+        if self.window_state.read(cx).compact {
+            self.window_state
+                .update(cx, |_, cx| cx.emit(OpenPanel(NavigationPanel::Terminal)));
+        }
+    }
+
+    pub(in crate::chat) fn terminal_link(
+        &self,
+        terminal: u64,
+        origin: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Option<components::changed_files::ClickHandler> {
+        self.can_show_terminal(terminal, cx).then(|| {
+            Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.show_terminal(terminal, origin.clone(), window, cx)
+            })) as components::changed_files::ClickHandler
+        })
+    }
+
     pub(in crate::chat) fn on_open_file_diff(
         &mut self,
         action: &OpenFileDiff,
@@ -1145,7 +1194,11 @@ impl TimelineView {
         }
     }
 
-    fn compose_visualize(&mut self, entry: &TimelineEntry, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::chat) fn compose_visualize(
+        &mut self,
+        entry: &TimelineEntry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use components::visualize::{FileRead, Shown};
         let Some(visualization) = tools::visualize::card(entry) else {
             unreachable!();

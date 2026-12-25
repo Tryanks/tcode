@@ -505,3 +505,26 @@ fn get_settings_leaves_out_env_values_unknown_keys_and_tokens() {
         (&json!("BASE_URL"), &json!(1))
     );
 }
+
+#[test]
+fn get_settings_shows_each_plugins_state() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-get-plugins");
+    stored(&store, "caller", "p", None, |_| {});
+    let (state, _providers) = host(cx, &store, &[]);
+    state.patch(cx, SettingsPatch::VisualizeEnabled(false));
+
+    let answer = state
+        .control_op(
+            cx,
+            "caller",
+            ControlOp::GetSettings(GetSettingsParams {
+                keys: Some(vec!["tcode_plugins".into()]),
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        answer["settings"],
+        json!({"tcode_plugins": {"visualize": false, "terminal": true}})
+    );
+}

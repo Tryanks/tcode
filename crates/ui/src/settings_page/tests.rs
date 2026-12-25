@@ -555,16 +555,7 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
             target_thread_id: "target".into(),
             target_title: "Target".into(),
             at: 1,
-            action: agent::ControlAction {
-                actor_thread_id: "actor".into(),
-                actor_title: "Actor".into(),
-                actor_machine: None,
-                action: "send_message".into(),
-                detail: None,
-                message_id: None,
-                due: None,
-                delivery: None,
-            },
+            action: agent::test_support::control_action("actor", "Actor", "send_message"),
         };
         host.reply_query(
             id,

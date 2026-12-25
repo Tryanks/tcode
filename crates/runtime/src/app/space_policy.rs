@@ -5,11 +5,29 @@ pub(crate) fn policy_error(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new("space_policy", message)
 }
 
+pub(super) fn refused_in_space(tool: &str, why: &str) -> String {
+    format!("refused: `{tool}` {why} in this space")
+}
+
 impl AppState {
     pub(super) fn current_meta(&self, session_id: &str) -> Option<&SessionMeta> {
         self.resident(session_id)
             .map(|session| &session.meta)
             .or_else(|| self.sessions.by_id(session_id))
+    }
+
+    pub(super) fn may_use_terminals(&self, principal: &tcode_protocol::Principal) -> bool {
+        match principal {
+            tcode_protocol::Principal::Space {
+                space_id, policy, ..
+            } => {
+                self.space_policies
+                    .get(space_id)
+                    .unwrap_or(policy)
+                    .terminals
+            }
+            _ => true,
+        }
     }
 
     pub(super) fn setup_allowed(

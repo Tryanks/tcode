@@ -301,6 +301,34 @@ impl Duo {
 }
 
 #[test]
+fn a_dual_thread_does_not_hand_over_while_its_command_runs() {
+    let cx = &mut TestAppContext::default();
+    let duo = Duo::new(cx, "tcode-dual-command-test");
+    duo.state.patch(cx, SettingsPatch::ControlEnabled(true));
+    duo.state.send(cx, ID, "build the thing");
+    let lead = duo.providers.started(cx, 0);
+    duo.play_turn(cx, &lead, "plan");
+    duo.hand_over(cx, &lead, "go");
+    lead.play([completed_turn("plan")]);
+    let executor = duo.providers.started(cx, 1);
+    duo.play_turn(cx, &executor, "work");
+    let terminals = super::terminal_plugin::Agent::new(ID, &executor);
+    let command = terminals.run_until_told_to_end(cx);
+    executor.play([completed_turn("work")]);
+    executor.fence(cx, ID);
+    assert!(lead.commands.is_empty());
+
+    let exit = terminals.tell_to_end(cx, command);
+    assert_eq!(duo.play_turn(cx, &executor, "rest"), exit);
+    executor.play([completed_turn("rest")]);
+    has(
+        &duo.play_turn(cx, &lead, "check"),
+        &["answer of work", "answer of rest"],
+        &[],
+    );
+}
+
+#[test]
 fn a_subagents_report_goes_to_the_executor_before_the_work_goes_back() {
     let cx = &mut TestAppContext::default();
     let (duo, lead, executor, child) =

@@ -22,7 +22,7 @@ pub struct HostServices {
     pub pull_requests: Option<pull_request_mcp::PullRequestMcpServer>,
     pub computer_use: Option<computer_use_mcp::ComputerUseMcpServer>,
     pub control: Option<control_mcp::ControlMcpServer>,
-    pub visualize: Option<visualize_mcp::VisualizeMcpServer>,
+    pub plugins: Vec<crate::app::PluginSlot>,
     pub mcp_unavailable: Option<String>,
     pub login_shell_unread: Option<String>,
     pub clock: crate::clock::HostClock,
@@ -39,17 +39,17 @@ impl HostServices {
             let preview = preview_mcp::start(&mut host);
             let pull_requests = pull_request_mcp::start(&mut host);
             let control = control_mcp::start(&mut host);
-            let visualize = visualize_mcp::start(&mut host);
+            let plugins = crate::app::mount_all(&mut host);
             let computer_use = computer_use.then(|| computer_use_mcp::start(&mut host));
             host.start()?;
-            std::io::Result::Ok((preview, pull_requests, control, visualize, computer_use))
+            std::io::Result::Ok((preview, pull_requests, control, plugins, computer_use))
         })();
         match started {
-            Ok((preview, pull_requests, control, visualize, computer_use)) => {
+            Ok((preview, pull_requests, control, plugins, computer_use)) => {
                 self.preview = Some(preview);
                 self.pull_requests = Some(pull_requests);
                 self.control = Some(control);
-                self.visualize = Some(visualize);
+                self.plugins = plugins;
                 self.computer_use = computer_use;
             }
             Err(error) => self.mcp_unavailable = Some(error.to_string()),
@@ -245,9 +245,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             if let Some(server) = services.control.take() {
                 state.attach_control_mcp(server);
             }
-            if let Some(server) = services.visualize.take() {
-                state.attach_visualize_mcp(server);
-            }
+            state.attach_tcode_plugins(std::mem::take(&mut services.plugins));
             state.mcp_unavailable(services.mcp_unavailable.take());
             state.login_shell_unread(services.login_shell_unread.take());
             state.set_provider_launcher(services.provider_launcher);
@@ -255,8 +253,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
             state.attach_speech(services.speech.take(), &mut cx);
-            state.sweep_cut_off_threads(&mut cx);
-            state.resume_scheduled_queues(&mut cx);
+            state.start(&mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
@@ -668,7 +665,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit SetTerminalHeight { session_id height } => app.set_terminal_height(&session_id, height, cx);
         unit ToggleTerminalPanel { session_id } => app.toggle_terminal_panel(&session_id, cx);
         unit CloseTerminalPanel { session_id } => app.close_terminal_panel(&session_id, cx);
-        unit RestartTerminal { session_id } => app.restart_terminal(&session_id, cx);
+        unit RestartTerminal { session_id terminal_id } => app.restart_terminal(&session_id, terminal_id, cx);
         unit NewTerminal { session_id } => app.new_terminal(&session_id, cx);
         unit SplitTerminal { session_id direction } => app.split_terminal(&session_id, direction, cx);
         unit ActivateTerminal { session_id terminal_id } => app.activate_terminal(&session_id, terminal_id, cx);

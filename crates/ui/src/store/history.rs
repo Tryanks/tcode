@@ -139,16 +139,18 @@ impl Attribution {
                     machine: callback.machine.clone(),
                 })
             }),
-            HostNotice::Control(messages) => messages
-                .first()
-                .and_then(|message| tcode_core::notice::control_thread(message))
-                .map(|thread| {
-                    Sent::Thread(ThreadRef {
-                        thread_id: thread.thread_id.to_owned(),
-                        title: thread.title,
-                        machine: thread.machine.map(str::to_owned),
-                    })
-                }),
+            HostNotice::Control(messages) => {
+                let message = messages.first()?;
+                if tcode_core::notice::terminal_notice(message).is_some() {
+                    return Some(Sent::Tcode);
+                }
+                let thread = tcode_core::notice::control_thread(message)?;
+                Some(Sent::Thread(ThreadRef {
+                    thread_id: thread.thread_id.to_owned(),
+                    title: thread.title,
+                    machine: thread.machine.map(str::to_owned),
+                }))
+            }
             HostNotice::PullRequest { .. }
             | HostNotice::ReportReminder
             | HostNotice::HandOver { .. } => Some(Sent::Tcode),

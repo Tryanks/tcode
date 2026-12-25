@@ -410,11 +410,7 @@ mod tests {
         use gpui::Focusable as _;
         use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
-        status.terminals = vec![tcode_protocol::TerminalStatus {
-            id: 7,
-            title: "shell".into(),
-            exited: false,
-        }];
+        status.terminals = vec![crate::test_client::terminal_status(7, None, None)];
         status.active_terminal_id = Some(7);
         status.terminal_open = true;
         let session_id = status.session_id.clone();
@@ -461,7 +457,10 @@ mod tests {
         assert_eq!(
             store.read_with(cx, |store, cx| store.with_terminal_workspace_for(
                 store.sole_thread().as_deref(),
-                |workspace| { workspace.active().map(|entry| entry.id) },
+                |workspace| {
+                    let entry = workspace.terminal(workspace.active_id?)?;
+                    Some(entry.id)
+                },
                 cx,
             )),
             Some(Some(7)),

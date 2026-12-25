@@ -13,6 +13,7 @@ pub enum Destination {
     Thread,
     Panel,
     PullRequest,
+    Terminal,
     Settings,
     SettingsSection,
     SettingsThreadRules,
@@ -91,6 +92,7 @@ impl NavigationSnapshot {
                     | Destination::ArrangeThreads
                     | Destination::Pair
                     | Destination::PullRequest
+                    | Destination::Terminal
             )
         });
         if snapshot.history.first() == Some(&Destination::Hosts) {
@@ -111,7 +113,10 @@ impl NavigationSnapshot {
         if let Some(index) = self.history.iter().position(|destination| {
             matches!(
                 destination,
-                Destination::Thread | Destination::Panel | Destination::PullRequest
+                Destination::Thread
+                    | Destination::Panel
+                    | Destination::PullRequest
+                    | Destination::Terminal
             )
         }) {
             self.history.truncate(index);
@@ -132,6 +137,7 @@ impl Destination {
             | Self::Thread
             | Self::Panel
             | Self::PullRequest
+            | Self::Terminal
             | Self::ArrangeThreads => Route::Chat,
         }
     }
@@ -143,6 +149,7 @@ impl Destination {
             Self::Thread => "mobile.thread",
             Self::Panel => "chat.panels",
             Self::PullRequest => "pull_requests.title",
+            Self::Terminal => "terminal.title",
             Self::Settings
             | Self::SettingsSection
             | Self::SettingsThreadRules
@@ -216,7 +223,10 @@ impl WindowState {
         if let Some(index) = self.history.iter().position(|destination| {
             matches!(
                 destination,
-                Destination::Thread | Destination::Panel | Destination::PullRequest
+                Destination::Thread
+                    | Destination::Panel
+                    | Destination::PullRequest
+                    | Destination::Terminal
             )
         }) {
             self.history.truncate(index);
