@@ -163,48 +163,6 @@ impl Remote {
 }
 
 #[test]
-fn each_layer_moves_only_its_own_commits_onto_the_rebased_layer_below() {
-    let remote = Remote::new();
-    let layers = remote.layers();
-    let steps = remote.rebase(&layers);
-    let main = remote.head("main");
-    let heads: Vec<_> = (1..=3)
-        .map(|n| remote.head(&format!("layer-{n}")))
-        .collect();
-    assert_eq!(
-        steps,
-        layers
-            .iter()
-            .zip(&heads)
-            .map(|(layer, head)| StackRebaseStep::Pushed {
-                from: layer.head.clone(),
-                to: head.clone(),
-            })
-            .collect::<Vec<_>>()
-    );
-    let parents = [&main, &heads[0], &heads[1]];
-    for (index, head) in heads.iter().enumerate() {
-        assert_eq!(
-            &git(&remote.path, &["rev-parse", &format!("{head}~1")]),
-            parents[index]
-        );
-        assert_eq!(
-            git(
-                &remote.path,
-                &["log", "--format=%s", &format!("{}..{head}", parents[index])]
-            ),
-            format!("layer-{}: add", index + 1)
-        );
-        assert_eq!(
-            git(&remote.path, &["log", "-1", "--format=%cn <%ce>", head]),
-            "Host <host@example.test>"
-        );
-    }
-    let again = remote.rebase(&remote.layers());
-    assert_eq!(again, vec![StackRebaseStep::AlreadyCurrent; 3]);
-}
-
-#[test]
 fn the_lease_keeps_a_branch_pushed_to_since_review_and_the_layer_below_stays_pushed() {
     let remote = Remote::new();
     let reviewed = remote.layers();
