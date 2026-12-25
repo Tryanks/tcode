@@ -31,6 +31,7 @@ mod host_permissions;
 pub mod html;
 pub mod i18n;
 pub mod icon;
+mod image_save;
 mod image_viewer;
 #[cfg(all(feature = "local-permissions", target_os = "macos"))]
 mod local_permissions;
@@ -62,6 +63,7 @@ mod recent_cache;
 pub mod remote;
 mod run;
 pub(crate) mod runtime_event;
+mod save_file;
 mod scroll;
 pub mod scroll_capture;
 pub mod settings;

@@ -27,7 +27,7 @@ desktop = [
 ]
 # GPUI's platform file dialogs (`prompt_for_paths` / `prompt_for_new_path`).
 # Guards only the Browse and Save-to-disk actions.
-native-dialogs = []
+native-dialogs = ["dep:dirs"]
 # Embedded webview preview backend. Available on macOS, Windows, Linux, Android and iOS; the panel,
 # its URL field, open-externally and copy-URL are always compiled.
 native-preview = [
@@ -66,6 +66,7 @@ window-attention = ["dep:windows"]
 
 [dependencies]
 url = "2"
+dirs = { version = "7", optional = true }
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4", "js"] }
 agent = { path = "../agent", default-features = false }

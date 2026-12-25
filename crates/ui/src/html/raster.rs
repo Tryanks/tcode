@@ -193,6 +193,10 @@ impl Picture {
         self.0.image.source()
     }
 
+    pub(crate) fn image(&self) -> Arc<RenderImage> {
+        self.0.image.image().clone()
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         let device = self.0.image.image().size(0);
         device.width.0.max(0) as usize * device.height.0.max(0) as usize * 4

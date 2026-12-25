@@ -7,6 +7,7 @@ mod link_target;
 mod math;
 mod math_layout;
 mod math_parse;
+mod menu_target;
 mod mermaid;
 pub(crate) mod nodes;
 pub(crate) mod parse;

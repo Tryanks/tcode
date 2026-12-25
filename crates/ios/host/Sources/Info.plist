@@ -37,6 +37,8 @@
     <string>直接连接同一网络中已配对的 Tcode 执行端。</string>
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code to pair with a Tcode host.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save images from your Tcode threads to your photos.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Dictate text into your Tcode draft, or send what you say as a recording.</string>
     <key>NSSpeechRecognitionUsageDescription</key>

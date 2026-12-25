@@ -210,6 +210,7 @@ pub enum DeviceFailure {
     Busy,
     CannotOpen,
     Unreadable,
+    PhotosDenied,
     Platform(String),
 }
 
@@ -221,6 +222,7 @@ impl DeviceFailure {
             "busy" => Self::Busy,
             "cannot_open" => Self::CannotOpen,
             "unreadable" => Self::Unreadable,
+            "photos_denied" => Self::PhotosDenied,
             _ => Self::Platform(report),
         }
     }
@@ -388,6 +390,19 @@ pub trait ClientHost: 'static {
 
     fn deliver_artifact(&self, _name: &str, _mime: &str, _bytes: &[u8]) -> Result<(), String> {
         Err("this client cannot save files".into())
+    }
+
+    fn supports_image_saving(&self) -> bool {
+        false
+    }
+
+    fn save_image(
+        &self,
+        _name: &str,
+        _mime: &str,
+        _bytes: &[u8],
+    ) -> HostFuture<'static, Result<(), DeviceFailure>> {
+        Box::pin(async { Err(DeviceFailure::Unsupported) })
     }
 
     fn open_in_editor(&self, _path: &std::path::Path) -> Option<Result<(), String>> {

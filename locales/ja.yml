@@ -1822,6 +1822,7 @@ errors:
   persist_event: "イベントを保存できませんでした：%{error}"
   export_thread: "スレッドをエクスポートできませんでした：%{error}"
   download_file: "%{name} をダウンロードできませんでした：%{error}"
+  save_file: "%{name} を保存できませんでした：%{error}"
   worktree_add: "ワークツリーを作成できませんでした：%{error}"
   worktree_remove: "ワークツリーを削除できませんでした：%{error}"
   orphan_sweep_skipped: "スレッドを読み込めなかったため、放置されたワークツリーを整理しませんでした：%{error}"
@@ -1885,6 +1886,8 @@ attach:
   scaled: "%{size} に縮小"
   scaled_detail: "モデル提供元が受け付けるサイズに収めるため、%{from} から %{to} px に縮小して送信します。"
 image_viewer:
+  save: "画像を保存"
+  saved_to_photos: "%{name} を写真に保存しました"
   cancelled: "元画像の読み込みをキャンセルしました"
   progress: "%{received} / %{total} バイト"
   connecting: "元画像を開いています…"
@@ -2135,6 +2138,7 @@ device:
     busy: "別のスキャンまたは選択がまだ開いています"
     cannot_open: "スキャナーまたは選択画面を表示できませんでした"
     unreadable: "選んだ項目を読み込めませんでした"
+    photos_denied: "写真への追加が許可されていません。システム設定で許可してください。"
 mobile:
   cancel: "キャンセル"
   threads: "スレッド"

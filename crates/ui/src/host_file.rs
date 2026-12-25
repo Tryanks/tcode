@@ -29,14 +29,7 @@ pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut A
     cx.spawn(async move |cx| {
         let read = async {
             let mime = transfer.metadata().await?.mime.clone();
-            let mut bytes = Vec::new();
-            while let Some(block) = transfer.read().await? {
-                bytes
-                    .try_reserve(block.len())
-                    .map_err(tcode_client::original::error)?;
-                bytes.extend_from_slice(&block);
-            }
-            Ok::<_, ProtocolError>((bytes, mime))
+            Ok::<_, ProtocolError>((transfer.read_to_end().await?, mime))
         }
         .await;
         let _ = handle.update(cx, |_, window, cx| {
