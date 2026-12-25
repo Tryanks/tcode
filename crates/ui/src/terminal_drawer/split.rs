@@ -76,14 +76,33 @@ impl TerminalDrawer {
         };
         let starting =
             crate::motion::CrossFade::binary("terminal-starting", first.is_some(), window, cx);
+        let full = self
+            .workspace_store
+            .read(cx)
+            .session_status_for(self.session_id.as_deref(), cx)
+            .is_some_and(|status| status.terminals.len() >= MAX_TERMINALS_PER_SESSION);
         let mut layers = Vec::new();
         if starting.shows(0) {
             layers.push((
                 0,
-                div()
-                    .p(cx.theme().tokens.spacing.md)
-                    .child(crate::tr!("terminal.starting"))
-                    .into_any_element(),
+                if full {
+                    let count = MAX_TERMINALS_PER_SESSION;
+                    v_flex()
+                        .size_full()
+                        .font_family(cx.theme().font_family.clone())
+                        .child(material::empty_state(
+                            Icon::new(IconName::SquareTerminal),
+                            t!("max_reached", count = count),
+                            t!("held_by_commands", count = count),
+                            cx,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .p(cx.theme().tokens.spacing.md)
+                        .child(t!("starting"))
+                        .into_any_element()
+                },
             ));
         }
         if let Some(id) = first {

@@ -12,6 +12,7 @@ pub(crate) enum SideTarget {
     Thread(String),
     Question(u64),
     NewQuestion,
+    Terminal(u64),
 }
 
 #[derive(Debug, Clone)]

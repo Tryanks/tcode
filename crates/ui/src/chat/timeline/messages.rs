@@ -632,7 +632,7 @@ impl TimelineView {
             let told = crate::chat::tcode_plugins::notice(message);
             let open = told
                 .as_ref()
-                .and_then(|told| self.terminal_link(told.terminal?, cx));
+                .and_then(|told| self.terminal_link(told.terminal?, None, cx));
             let (sentence, detail) = match told {
                 Some(told) => (told.sentence.into(), told.detail.map(String::from)),
                 None => (one_line(message), None),

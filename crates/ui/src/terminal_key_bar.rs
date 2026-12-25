@@ -464,7 +464,10 @@ mod tests {
         assert_eq!(
             store.read_with(cx, |store, cx| store.with_terminal_workspace_for(
                 store.sole_thread().as_deref(),
-                |workspace| { workspace.active().map(|entry| entry.id) },
+                |workspace| {
+                    let entry = workspace.terminal(workspace.active_id?)?;
+                    Some(entry.id)
+                },
                 cx,
             )),
             Some(Some(7)),

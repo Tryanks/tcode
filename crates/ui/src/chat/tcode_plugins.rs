@@ -1,8 +1,11 @@
 use crate::ui_prelude::*;
 use tcode_core::session::TimelineEntry;
 
+use super::background::Place;
 use super::timeline::TimelineView;
 use super::tools::{self, Call, Matcher, ToolView};
+use crate::motion::expand::Origins;
+use crate::store::WorkspaceStore;
 
 pub(in crate::chat) struct ClientPlugin {
     pub(in crate::chat) id: &'static str,
@@ -11,6 +14,15 @@ pub(in crate::chat) struct ClientPlugin {
     pub(in crate::chat) row: Matcher,
     pub(in crate::chat) card: Card,
     pub(in crate::chat) notice: Option<fn(&str) -> Option<Notice>>,
+    pub(in crate::chat) rail: Option<RailSection>,
+}
+
+pub(in crate::chat) struct RailSection {
+    pub(in crate::chat) title: fn() -> SharedString,
+    pub(in crate::chat) icon: IconName,
+    pub(in crate::chat) present: fn(&WorkspaceStore, &str, &App) -> bool,
+    pub(in crate::chat) summary: fn(&WorkspaceStore, &str, &App) -> Option<SharedString>,
+    pub(in crate::chat) rows: fn(&Place, Option<&Origins>, &mut Window, &mut App) -> AnyElement,
 }
 
 pub(in crate::chat) struct Card {
@@ -29,7 +41,7 @@ pub(in crate::chat) struct Notice {
     pub(in crate::chat) terminal: Option<u64>,
 }
 
-const PLUGINS: [ClientPlugin; 2] = [tools::visualize::PLUGIN, tools::terminal::PLUGIN];
+static PLUGINS: [ClientPlugin; 2] = [tools::visualize::PLUGIN, tools::terminal::PLUGIN];
 
 pub(crate) fn words(id: &str, on: bool) -> Option<(SharedString, SharedString)> {
     let plugin = PLUGINS.iter().find(|plugin| plugin.id == id)?;
@@ -59,6 +71,19 @@ pub(in crate::chat) fn compose_card(
         .find(|plugin| plugin.id == id)
         .expect("a card is claimed by a listed plugin");
     (plugin.card.compose)(view, entry, window, cx)
+}
+
+pub(in crate::chat) fn rail_sections() -> impl Iterator<Item = (&'static str, &'static RailSection)>
+{
+    PLUGINS
+        .iter()
+        .filter_map(|plugin| Some((plugin.id, plugin.rail.as_ref()?)))
+}
+
+pub(in crate::chat) fn rail_section(id: &str) -> &'static RailSection {
+    rail_sections()
+        .find_map(|(plugin, section)| (plugin == id).then_some(section))
+        .expect("a rail card is of a listed plugin")
 }
 
 pub(in crate::chat) fn notice(message: &str) -> Option<Notice> {

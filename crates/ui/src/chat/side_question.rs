@@ -90,7 +90,7 @@ impl ChatView {
         self.workspace_store
             .read(cx)
             .side_target_for(lead)
-            .filter(|target| !matches!(target, SideTarget::Thread(_)))
+            .filter(|target| matches!(target, SideTarget::Question(_) | SideTarget::NewQuestion))
     }
 
     fn show_side_target(
@@ -299,7 +299,7 @@ impl ChatView {
             .chain(self.side_targets().cloned())
             .filter_map(|target| match target {
                 SideTarget::Question(id) => Some(id),
-                SideTarget::Thread(_) | SideTarget::NewQuestion => None,
+                SideTarget::Thread(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => None,
             })
             .collect();
         self.side_questions.shown.retain(|id, _| ids.contains(id));
@@ -398,12 +398,14 @@ impl ChatView {
         let body = self.side_question_body(&place, target, window, cx);
         let panel: ElementId = match target {
             SideTarget::Question(id) => ("side-question", *id as usize).into(),
-            SideTarget::Thread(_) | SideTarget::NewQuestion => "side-question-new".into(),
+            SideTarget::Thread(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => {
+                "side-question-new".into()
+            }
         };
         v_flex()
             .id(panel)
             .size_full()
-            .track_focus(&self.side.question_focus)
+            .track_focus(&self.side.panel_focus)
             .dbg("side-question-panel")
             .child(header)
             .child(
@@ -451,7 +453,7 @@ impl ChatView {
                     cx,
                 )
             }
-            SideTarget::Thread(_) => crate::empty(),
+            SideTarget::Thread(_) | SideTarget::Terminal(_) => crate::empty(),
         }
     }
 

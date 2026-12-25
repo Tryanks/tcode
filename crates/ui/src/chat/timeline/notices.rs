@@ -307,7 +307,7 @@ impl TimelineView {
                     }
                 }),
                 at: entry.ts.map(|at| format_local_time(at).into()),
-                open: self.terminal_link(terminal, cx),
+                open: self.terminal_link(terminal, None, cx),
                 received,
             },
             &self.motion,

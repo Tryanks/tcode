@@ -182,6 +182,8 @@ impl SelectionDrag {
 }
 
 pub(crate) const CONTEXT: &str = "Terminal";
+const RUNNING_CONTEXT: &str = "Terminal running";
+pub(crate) const TAKES_ESCAPE: &str = "Terminal && running";
 
 crate::actions!(tcode_terminal =>
     struct TerminalCopy(u64);
@@ -330,6 +332,8 @@ struct TerminalGridCache {
 pub struct TerminalDrawer {
     workspace_store: Entity<WorkspaceStore>,
     session_id: Option<String>,
+    alone: Option<u64>,
+    alone_last: Option<Rc<crate::store::ClientTerminal>>,
     focus_handle: FocusHandle,
     key_bar: Entity<TerminalKeyBar>,
     grid_bounds: Rc<RefCell<HashMap<u64, GridGeometry>>>,
@@ -353,7 +357,7 @@ pub struct TerminalDrawer {
     caret_blink: Entity<CaretBlink>,
     terminal_focused: bool,
     current_size: Option<(f32, f32)>,
-    _store_subscriptions: Vec<gpui::Subscription>,
+    _notices: Option<gpui::Subscription>,
 }
 
 impl TerminalDrawer {
@@ -363,7 +367,7 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let notice_observer = cx.subscribe_in(
+        let drains_notices = cx.subscribe_in(
             &workspace_store,
             window,
             |this, store, change: &TerminalChange, window, cx| {
@@ -382,42 +386,22 @@ impl TerminalDrawer {
         );
         let focus_handle = cx.focus_handle().tab_index(0).tab_stop(true);
         let key_bar = cx.new(|_| TerminalKeyBar::new(focus_handle.clone()));
-        let focus_store = workspace_store.clone();
-        let drawer = cx.entity().downgrade();
-        let focus_in = window.on_focus_in(&focus_handle, cx, move |_, cx| {
-            let Ok(session_id) = drawer.read_with(cx, |drawer, _| drawer.session_id.clone()) else {
-                return;
-            };
-            focus_store.read(cx).with_terminal_workspace_for(
-                session_id.as_deref(),
-                |workspace| {
-                    if let Some(entry) = workspace.active()
-                        && entry.terminal.mode().contains(Mode::FOCUS_IN_OUT)
-                    {
-                        entry.terminal.write_raw(b"\x1b[I".to_vec());
-                    }
-                },
-                cx,
-            );
-        });
-        let focus_store = workspace_store.clone();
-        let drawer = cx.entity().downgrade();
-        let focus_out = window.on_focus_out(&focus_handle, cx, move |_, _, cx| {
-            let Ok(session_id) = drawer.read_with(cx, |drawer, _| drawer.session_id.clone()) else {
-                return;
-            };
-            focus_store.read(cx).with_terminal_workspace_for(
-                session_id.as_deref(),
-                |workspace| {
-                    if let Some(entry) = workspace.active()
-                        && entry.terminal.mode().contains(Mode::FOCUS_IN_OUT)
-                    {
-                        entry.terminal.write_raw(b"\x1b[O".to_vec());
-                    }
-                },
-                cx,
-            );
-        });
+        let tell_focus = |report: &'static [u8], cx: &mut Context<Self>| {
+            let drawer = cx.entity().downgrade();
+            move |cx: &mut App| {
+                let Ok(Some(terminal)) = drawer.read_with(cx, |drawer, cx| drawer.current(cx))
+                else {
+                    return;
+                };
+                if terminal.mode().contains(Mode::FOCUS_IN_OUT) {
+                    terminal.write_raw(report.to_vec());
+                }
+            }
+        };
+        let told_in = tell_focus(b"\x1b[I", cx);
+        let focus_in = window.on_focus_in(&focus_handle, cx, move |_, cx| told_in(cx));
+        let told_out = tell_focus(b"\x1b[O", cx);
+        let focus_out = window.on_focus_out(&focus_handle, cx, move |_, _, cx| told_out(cx));
         let key_bar_subscription = cx.subscribe_in(
             &key_bar,
             window,
@@ -432,6 +416,8 @@ impl TerminalDrawer {
         scene.show(session_id.as_deref());
         Self {
             session_id,
+            alone: None,
+            alone_last: None,
             workspace_store,
             focus_handle,
             key_bar,
@@ -459,8 +445,40 @@ impl TerminalDrawer {
             caret_blink,
             terminal_focused: false,
             current_size: None,
-            _store_subscriptions: vec![notice_observer],
+            _notices: Some(drains_notices),
         }
+    }
+
+    pub(crate) fn alone(
+        workspace_store: Entity<WorkspaceStore>,
+        session_id: String,
+        terminal_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            alone: Some(terminal_id),
+            _notices: None,
+            ..Self::new(workspace_store, Some(session_id), window, cx)
+        }
+    }
+
+    fn current_id(&self, workspace: &crate::store::TerminalWorkspace) -> Option<u64> {
+        self.alone.or(workspace.active_id)
+    }
+
+    fn current(&self, cx: &App) -> Option<Rc<crate::store::ClientTerminal>> {
+        self.workspace_store
+            .read(cx)
+            .with_terminal_workspace_for(
+                self.session_id.as_deref(),
+                |workspace| {
+                    let entry = workspace.terminal(self.current_id(workspace)?)?;
+                    Some(entry.terminal.clone())
+                },
+                cx,
+            )
+            .flatten()
     }
 
     pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
@@ -500,18 +518,6 @@ impl TerminalDrawer {
         }
     }
 
-    fn with_terminal(&self, cx: &mut Context<Self>, f: impl FnOnce(&crate::store::ClientTerminal)) {
-        self.workspace_store.read(cx).with_terminal_workspace_for(
-            self.session_id.as_deref(),
-            |workspace| {
-                if let Some(entry) = workspace.active() {
-                    f(&entry.terminal);
-                }
-            },
-            cx,
-        );
-    }
-
     fn with_terminal_id(
         &self,
         terminal_id: u64,
@@ -538,16 +544,7 @@ impl TerminalDrawer {
     }
 
     fn send_key_bar_key(&mut self, key: TerminalKey, cx: &mut Context<Self>) {
-        let terminal = self
-            .workspace_store
-            .read(cx)
-            .with_terminal_workspace_for(
-                self.session_id.as_deref(),
-                |workspace| workspace.active().map(|entry| entry.terminal.clone()),
-                cx,
-            )
-            .flatten();
-        let Some(terminal) = terminal else {
+        let Some(terminal) = self.current(cx) else {
             return;
         };
         let bytes = self.key_bar.update(cx, |bar, _| {
@@ -680,7 +677,7 @@ impl TerminalDrawer {
                 TerminalSplitDirection::Vertical,
             ),
             TerminalOverflow::Restart => {
-                store.restart_terminal_for(self.session_id.clone().unwrap_or_default())
+                store.restart_active_terminal_for(self.session_id.clone().unwrap_or_default(), cx)
             }
             TerminalOverflow::Close => {
                 store.close_terminal_panel_for(self.session_id.clone().unwrap_or_default(), cx)
@@ -692,8 +689,7 @@ impl TerminalDrawer {
         let TerminalTabMenu { id, kind } = *action;
         self.workspace_store.update(cx, |store, cx| match kind {
             TerminalTabMenuKind::Restart => {
-                store.activate_terminal_for(self.session_id.clone().unwrap_or_default(), id);
-                store.restart_terminal_for(self.session_id.clone().unwrap_or_default());
+                store.restart_terminal_for(self.session_id.clone().unwrap_or_default(), id)
             }
             TerminalTabMenuKind::SplitHorizontal => {
                 store.activate_terminal_for(self.session_id.clone().unwrap_or_default(), id);
@@ -753,22 +749,11 @@ impl TerminalDrawer {
         ) {
             match shortcut {
                 ClipboardShortcut::Copy => {
-                    if let Some(text) = self
-                        .workspace_store
-                        .read(cx)
-                        .with_terminal_workspace_for(
-                            self.session_id.as_deref(),
-                            |workspace| {
-                                workspace
-                                    .active()
-                                    .and_then(|entry| entry.terminal.selected_text())
-                                    .map(|selection| selection.text)
-                            },
-                            cx,
-                        )
-                        .flatten()
+                    if let Some(selection) = self
+                        .current(cx)
+                        .and_then(|terminal| terminal.selected_text())
                     {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
                     }
                 }
                 ClipboardShortcut::Paste if cfg!(target_family = "wasm") => return,
@@ -779,7 +764,7 @@ impl TerminalDrawer {
                             .read(cx)
                             .with_terminal_workspace_for(
                                 self.session_id.as_deref(),
-                                |workspace| workspace.active_id,
+                                |workspace| self.current_id(workspace),
                                 cx,
                             )
                             .flatten()
@@ -791,19 +776,15 @@ impl TerminalDrawer {
             cx.stop_propagation();
             return;
         }
-        let mut handled = false;
-        self.with_terminal(cx, |terminal| {
-            if let Some(bytes) = terminal_key_bytes(
+        if let Some(terminal) = self.current(cx)
+            && let Some(bytes) = terminal_key_bytes(
                 keystroke,
                 terminal.mode(),
                 terminal.keyboard_mode(),
                 terminal.modify_other_keys(),
-            ) {
-                terminal.write_input(bytes);
-                handled = true;
-            }
-        });
-        if handled {
+            )
+        {
+            terminal.write_input(bytes);
             cx.stop_propagation();
         }
     }
@@ -815,7 +796,7 @@ impl TerminalDrawer {
             .read(cx)
             .with_terminal_workspace_for(
                 self.session_id.as_deref(),
-                |workspace| workspace.active_id,
+                |workspace| self.current_id(workspace),
                 cx,
             )
             .flatten()
@@ -1057,7 +1038,7 @@ impl TerminalDrawer {
         let mut grid = v_flex().child(self.render_grid(terminal_id, &model, register_input, cx));
         drop(model);
         terminal.model_mut().clear_damage();
-        let status = exited.then(|| {
+        let status = (exited && self.alone.is_none()).then(|| {
             exit_code
                 .map(|code| ts!("exited_code", code = code))
                 .unwrap_or_else(|| ts!("exited"))
@@ -1241,7 +1222,7 @@ impl Render for TerminalDrawer {
         self.cell_height = f32::from(shaped_cell.ascent + shaped_cell.descent)
             .ceil()
             .max(TERMINAL_FONT_SIZE + 2.);
-        let (terminals, active_id, active_split) = self
+        let (mut terminals, active_id, active_split) = self
             .workspace_store
             .read(cx)
             .with_terminal_workspace_for(
@@ -1251,38 +1232,28 @@ impl Render for TerminalDrawer {
                         workspace
                             .terminals
                             .iter()
+                            .filter(|entry| {
+                                self.alone
+                                    .map_or(entry.in_drawer, |alone| alone == entry.id)
+                            })
                             .map(|entry| (entry.id, entry.terminal.clone()))
                             .collect::<Vec<_>>(),
-                        workspace.active_id,
-                        workspace.active_id.and_then(|id| workspace.split_for(id)),
+                        self.current_id(workspace),
+                        workspace
+                            .active_id
+                            .filter(|_| self.alone.is_none())
+                            .and_then(|id| workspace.split_for(id)),
                     )
                 },
                 cx,
             )
             .unwrap_or_default();
-        let status = self
-            .workspace_store
-            .read(cx)
-            .session_status_for(self.session_id.as_deref(), cx);
-        let tabs = terminals
-            .iter()
-            .map(|(id, terminal)| {
-                terminal.watch_label(cx);
-                let told =
-                    status.and_then(|status| status.terminals.iter().find(|tab| tab.id == *id));
-                let command = told
-                    .and_then(|told| told.command.as_deref())
-                    .and_then(|command| command.trim_start().lines().next());
-                toolbar::TerminalTab {
-                    id: *id,
-                    label: command.map_or_else(|| terminal.label(), str::to_owned),
-                    exited: terminal.exited(),
-                    exit_code: told.and_then(|told| told.exit_code),
-                    by_model: told.is_some_and(|told| told.by_model),
-                    bell: self.bell_tabs.contains(id),
-                }
-            })
-            .collect::<Vec<_>>();
+        if let Some(id) = self.alone {
+            match terminals.first() {
+                Some((_, terminal)) => self.alone_last = Some(terminal.clone()),
+                None => terminals.extend(self.alone_last.clone().map(|last| (id, last))),
+            }
+        }
 
         if self
             .marked_text
@@ -1292,9 +1263,13 @@ impl Render for TerminalDrawer {
             self.marked_text = None;
         }
 
-        let compact = crate::window_seam::window_is_compact(window, cx);
-        let tab_strip = self.render_tab_strip(&tabs, active_id, compact, cx);
-        let header = self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx);
+        let header = self
+            .alone
+            .is_none()
+            .then(|| self.render_header(&terminals, active_id, window, cx));
+        let running = terminals
+            .iter()
+            .any(|(id, terminal)| Some(*id) == active_id && !terminal.exited());
         let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
         kids!(
@@ -1313,7 +1288,7 @@ impl Render for TerminalDrawer {
                 Self::on_overflow,
                 Self::on_tab_menu,
             ),
-            header,
+            ..header,
             crate::material::accessible_clickable(
                 div(),
                 "terminal-content",
@@ -1321,10 +1296,14 @@ impl Render for TerminalDrawer {
                 t!("content"),
                 cx,
             )
-            .key_context(CONTEXT)
+            .key_context(if running { RUNNING_CONTEXT } else { CONTEXT })
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .bg(cx.theme().popover)
+            .when(
+                self.alone.is_some() && !crate::window_seam::window_is_compact(window, cx),
+                |content| content.rounded_b(material::radius_card(cx)),
+            )
             .grow_min_h()
             .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
             .child(body),

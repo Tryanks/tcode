@@ -1692,22 +1692,22 @@ fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn show_terminal_opens_the_panel_on_that_tab(cx: &mut TestAppContext) {
+fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppContext) {
     use crate::window_state::{NavigationPanel, OpenPanel};
     use tcode_protocol::Command;
+    let shell = tcode_protocol::TerminalStatus {
+        title: "zsh".into(),
+        command: None,
+        ..listed_terminal(None)
+    };
     let (mut thread, view, cx) = open_terminal_thread(
-        vec![terminal_record(
-            "terminal_run",
-            Some("npm test"),
-            Some(7),
-            None,
-        )],
-        vec![listed_terminal(Some(0))],
+        vec![terminal_record("terminal_open", None, Some(7), None)],
+        vec![shell],
         Vec::new(),
         cx,
     );
     let id = control_records(&thread, cx).remove(0);
-    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    let show: &'static str = format!("activity-open-{id}").leak();
     let terminal_commands = |thread: &ScriptedThread| {
         thread
             .commands()
@@ -1753,11 +1753,45 @@ fn show_terminal_opens_the_panel_on_that_tab(cx: &mut TestAppContext) {
 
     thread.status.terminals.clear();
     replace_status(&thread, cx);
-    assert!(drawn(cx, format!("terminal-run-{id}")));
+    assert!(drawn(cx, format!("activity-{id}")));
     assert!(
         cx.debug_bounds(show).is_none(),
         "a closed terminal offers no link"
     );
+}
+
+#[gpui::test]
+fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAppContext) {
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![terminal_record(
+            "terminal_run",
+            Some("npm test"),
+            Some(7),
+            None,
+        )],
+        vec![listed_terminal(Some(0))],
+        Vec::new(),
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    click_settled(cx, show);
+    assert!(drawn(cx, "terminal-window-7".into()));
+    assert!(
+        thread.store.read_with(cx, |store, _| !store
+            .panel_state_for(Some(THREAD))
+            .terminal_open),
+        "the drawer stays shut"
+    );
+
+    thread.status.terminals.clear();
+    replace_status(&thread, cx);
+    assert!(
+        !drawn(cx, "terminal-window-7".into()),
+        "the window leaves with its terminal"
+    );
+    assert!(drawn(cx, format!("terminal-run-{id}")));
+    assert!(cx.debug_bounds(show).is_none());
 }
 
 #[gpui::test]
@@ -1807,10 +1841,7 @@ fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppCon
     );
     let link = "activity-open-control-wake-told-0";
     click_settled(cx, link);
-    assert!(thread.commands().iter().any(|command| matches!(
-        command,
-        tcode_protocol::Command::ActivateTerminal { terminal_id: 7, .. }
-    )));
+    assert!(drawn(cx, "terminal-window-7".into()));
 
     thread.status.terminals.clear();
     replace_status(&thread, cx);

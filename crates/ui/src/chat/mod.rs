@@ -13,6 +13,7 @@ use std::rc::Rc;
 const LIST_WIDTH_STEP: f32 = 256.;
 
 mod background;
+mod command_terminals;
 pub(crate) mod components;
 mod empty;
 mod header;
@@ -169,6 +170,7 @@ pub struct ChatView {
     composer_layout: (bool, gpui::Pixels),
     composer_below_card: Rc<Cell<gpui::Pixels>>,
     terminal_drawer: Entity<TerminalDrawer>,
+    terminal_pane: Option<(u64, Entity<TerminalDrawer>)>,
     terminal_split: Entity<gpui_base::ResizableState>,
     terminal_glide: crate::motion::resize_glide::ResizeGlide,
     terminal_glide_compact: bool,
@@ -409,6 +411,7 @@ impl ChatView {
             background_highlight: None,
             background_unmark: None,
             terminal_was_open,
+            terminal_pane: None,
             terminal_split: cx.new(|_| gpui_base::ResizableState::default()),
             terminal_glide: crate::motion::resize_glide::ResizeGlide::new(
                 "chat-terminal-panels",
@@ -557,6 +560,7 @@ impl ChatView {
             .update(cx, |rail, cx| rail.set_session(session_id.clone(), cx));
         self.session_id = session_id;
         self.forget_side_questions();
+        self.terminal_pane = None;
         self.background_open = false;
         self.background_highlight = None;
         self.background_unmark = None;

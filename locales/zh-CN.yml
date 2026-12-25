@@ -1677,7 +1677,7 @@ userinput:
   skip: "跳过"
 terminal:
   title: "终端"
-  by_model: "由模型启动"
+  by_model: "模型也在使用"
   tabs: "终端标签页"
   content: "终端内容"
   key_bar: "终端特殊按键"
@@ -1697,6 +1697,7 @@ terminal:
   close_tab: "关闭终端标签页"
   new: "新建终端"
   max_reached: "最多 %{count} 个终端"
+  held_by_commands: "此线程已有 %{count} 个终端。关闭右侧的一条命令后即可在此打开。"
   split_horizontal: "水平拆分终端"
   split_vertical: "垂直拆分终端"
   copy: "复制"

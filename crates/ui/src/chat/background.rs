@@ -8,6 +8,7 @@ use std::time::Duration;
 use tcode_protocol::BackgroundTaskStatus;
 
 use super::ChatView;
+use super::tcode_plugins::rail_sections;
 use crate::overlay::ConfirmSpec;
 use crate::store::WorkspaceStore;
 use crate::widgets::spinner::Spinner;
@@ -20,13 +21,16 @@ pub(in crate::chat) struct Background {
     operates: bool,
     stops_terminals: bool,
     pub(in crate::chat) rows: Vec<BackgroundTaskStatus>,
+    commands: usize,
     stops_seen: HashMap<String, Instant>,
 }
 
 impl Background {
     pub(in crate::chat) fn of(store: &WorkspaceStore, session_id: &str, cx: &App) -> Option<Self> {
         let status = store.session_status_for(Some(session_id), cx)?;
-        if status.background_tasks.is_empty() {
+        if status.background_tasks.is_empty()
+            && !rail_sections().any(|(_, section)| (section.present)(store, session_id, cx))
+        {
             return None;
         }
         Some(Self {
@@ -37,6 +41,7 @@ impl Background {
             operates: !store.view_only(),
             stops_terminals: store.space_allows(|policy| policy.terminals),
             rows: status.background_tasks.clone(),
+            commands: super::command_terminals::running(status),
             stops_seen: status
                 .background_tasks
                 .iter()
@@ -58,19 +63,28 @@ impl Background {
     }
 
     pub(in crate::chat) fn summary(&self) -> SharedString {
-        let (host, harness): (Vec<_>, Vec<_>) =
-            self.rows.iter().partition(|row| row.terminal.is_some());
-        let running = |rows: &[&BackgroundTaskStatus]| rows.iter().filter(|row| !row.ended).count();
-        let harness = (!harness.is_empty()).then(|| {
+        let harness = self.harness_rows().next().is_some().then(|| {
             tr_s!(
                 "background.running",
                 harness = self.harness.as_str(),
-                count = running(&harness)
+                count = self.harness_running()
             )
         });
-        let host = (!host.is_empty())
-            .then(|| tr_s!("background.running_terminal", count = running(&host)));
+        let host = (self.commands > 0)
+            .then(|| tr_s!("background.running_terminal", count = self.commands));
         crate::i18n::join_list(harness.into_iter().chain(host)).into()
+    }
+
+    fn harness_rows(&self) -> impl Iterator<Item = &BackgroundTaskStatus> {
+        self.rows.iter().filter(|row| row.terminal.is_none())
+    }
+
+    fn harness_running(&self) -> usize {
+        self.harness_rows().filter(|row| !row.ended).count()
+    }
+
+    pub(in crate::chat) fn running(&self) -> usize {
+        self.harness_running() + self.commands
     }
 
     fn stops(&self, row: &BackgroundTaskStatus) -> bool {
@@ -106,13 +120,12 @@ pub(in crate::chat) struct Place {
     pub(in crate::chat) key: &'static str,
     pub(in crate::chat) highlight: Option<String>,
     pub(in crate::chat) touch: bool,
-    pub(in crate::chat) side: bool,
     pub(in crate::chat) leave: Option<Leave>,
     pub(in crate::chat) redraw: Rc<dyn Fn(&mut App)>,
 }
 
 impl Place {
-    fn go(
+    pub(in crate::chat) fn go(
         &self,
         window: &mut Window,
         cx: &mut App,
@@ -212,8 +225,7 @@ pub(in crate::chat) fn body(
     cx: &mut App,
 ) -> AnyElement {
     let rows = background
-        .rows
-        .iter()
+        .harness_rows()
         .map(|row| (ss!("{}-bg-{}", place.key, row.task.id), row.clone()));
     let rows = crate::motion::keyed(
         ss!("{}-background-rows", place.key),
@@ -223,7 +235,7 @@ pub(in crate::chat) fn body(
         |_, row, window, cx| self::row(background, row, place, window, cx),
     )
     .render(v_flex().full_min());
-    let harness_rows = background.rows.iter().any(|row| row.terminal.is_none());
+    let harness_rows = background.harness_rows().next().is_some();
     let no_stop = (harness_rows && !background.stop.stops()).then(|| {
         div()
             .dbg("background-no-stop")
@@ -237,7 +249,21 @@ pub(in crate::chat) fn body(
                 harness = background.harness.as_str()
             ))
     });
-    kids!(v_flex().full_min(), rows, ..no_stop).into_any_element()
+    let store = place.store.read(cx);
+    let sections: Vec<_> = rail_sections()
+        .filter(|(_, section)| (section.present)(store, &place.session_id, cx))
+        .collect();
+    let sections = sections.into_iter().map(|(_, section)| {
+        let rows = (section.rows)(place, None, window, cx);
+        let title = div()
+            .px_1()
+            .pt_1()
+            .text_secondary(place.touch, cx)
+            .muted_fg(cx)
+            .child(fade_text((section.title)()));
+        kids!(v_flex().full_min(), if harness_rows => title, rows)
+    });
+    kids!(v_flex().full_min(), rows, ..no_stop, ..sections).into_any_element()
 }
 
 fn kind_icon(kind: BackgroundKind) -> IconName {
@@ -304,6 +330,26 @@ pub(in crate::chat) fn wash(
         .map(|shown| accent.opacity(shown.progress()))
 }
 
+pub(in crate::chat) fn stop_button(place: &Place, key: &str, task_id: String) -> Button {
+    let (store, session_id) = (place.store.clone(), place.session_id.clone());
+    let button = Button::new(ss!("{key}-stop"))
+        .dbg(format!("background-stop-{task_id}"))
+        .ghost_xs()
+        .touch(place.touch)
+        .tooltip(tr!("background.stop_task"));
+    let button = if place.touch {
+        button.label(tr!("background.stop"))
+    } else {
+        button.icon(IconName::Square)
+    };
+    button.on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        store.update(cx, |store, _| {
+            store.stop_background_task(session_id.clone(), Some(task_id.clone()))
+        });
+    })
+}
+
 pub(in crate::chat) fn controls(
     background: &Background,
     row: &BackgroundTaskStatus,
@@ -317,7 +363,6 @@ pub(in crate::chat) fn controls(
     let standing = Standing::of(row, waited);
     wake_when_unanswered(row, place, waited, window, cx);
     let task = &row.task;
-    let id = task.id.clone();
     let elapsed = (elapsed && standing != Standing::Ended).then(|| {
         let first_seen = !task.started_reported;
         let clock = crate::widgets::clock::Clock::since(
@@ -363,56 +408,8 @@ pub(in crate::chat) fn controls(
             }
         },
     );
-    let show = row
-        .terminal
-        .filter(|terminal| {
-            !place.side
-                && place
-                    .store
-                    .read(cx)
-                    .offers_terminal(Some(&place.session_id), *terminal, cx)
-        })
-        .map(|terminal| {
-            let button = Button::new(ss!("{key}-show-terminal"))
-                .dbg(format!("background-show-{id}"))
-                .ghost_xs()
-                .touch(place.touch)
-                .aria_tooltip(tr!("chat.terminal.show"));
-            let button = if place.touch {
-                button.label(tr!("chat.terminal.show"))
-            } else {
-                button.icon(IconName::SquareTerminal)
-            };
-            let place = place.clone();
-            button.on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                place.go(window, cx, move |chat, _, cx| {
-                    chat.timeline
-                        .update(cx, |timeline, cx| timeline.show_terminal(terminal, cx));
-                });
-            })
-        });
-    let stop = (standing == Standing::Running && background.stops(row)).then(|| {
-        let (store, session_id, task_id) =
-            (place.store.clone(), place.session_id.clone(), id.clone());
-        let selector = format!("background-stop-{id}");
-        let button = Button::new(ss!("{key}-stop"))
-            .dbg(selector)
-            .ghost_xs()
-            .touch(place.touch)
-            .tooltip(tr!("background.stop_task"));
-        let button = if place.touch {
-            button.label(tr!("background.stop"))
-        } else {
-            button.icon(IconName::Square)
-        };
-        button.on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            store.update(cx, |store, _| {
-                store.stop_background_task(session_id.clone(), Some(task_id.clone()))
-            });
-        })
-    });
+    let stop = (standing == Standing::Running && background.stops(row))
+        .then(|| stop_button(place, key, task.id.clone()));
     let force = (standing == Standing::Unanswered && background.operates).then(|| {
         let (store, session_id, harness) = (
             place.store.clone(),
@@ -449,7 +446,6 @@ pub(in crate::chat) fn controls(
             .muted_fg(cx),
         ..elapsed,
         state,
-        ..show,
         ..stop,
         ..force
     )
@@ -589,7 +585,6 @@ impl ChatView {
             key,
             highlight: self.background_highlight.clone(),
             touch: self.window_state.read(cx).compact,
-            side: self.is_side(),
             leave: Some(Rc::new(clone_move!(view => move |_, cx| {
                 let _ = view.update(cx, |chat, cx| chat.set_background_open(false, cx));
             }))),
@@ -869,7 +864,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_host_command_row_offers_stop_on_a_harness_that_cannot_stop(cx: &mut TestAppContext) {
+    fn a_command_terminal_offers_stop_on_a_harness_that_cannot_stop(cx: &mut TestAppContext) {
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
         list_terminal(&mut thread, vec![watcher.clone(), host_row()]);
@@ -886,6 +881,10 @@ mod tests {
         click(cx, "background-pill");
         assert!(cx.debug_bounds("background-no-stop").is_some());
         assert!(cx.debug_bounds("background-stop-98413").is_none());
+        assert!(
+            cx.debug_bounds("background-row-terminal:7").is_none(),
+            "a command terminal is listed once"
+        );
 
         list_terminal(&mut thread, vec![host_row()]);
         draw_settled(cx);
@@ -893,16 +892,14 @@ mod tests {
         click(cx, "background-stop-terminal:7");
         assert_eq!(stops(&thread), [Some("terminal:7".to_owned())]);
 
-        click(cx, "background-show-terminal:7");
+        click(cx, "terminal-row-7");
         assert!(
-            cx.debug_bounds("background-row-terminal:7").is_none(),
+            cx.debug_bounds("terminal-row-7").is_none(),
             "the sheet gives way to the terminal"
         );
-        assert!(
-            thread
-                .commands()
-                .iter()
-                .any(|command| matches!(command, Command::ActivateTerminal { terminal_id: 7, .. }))
+        assert_eq!(
+            window_state.read_with(cx, |state, _| state.destination()),
+            crate::window_state::Destination::Terminal
         );
 
         window_state.update(cx, |state, cx| state.set_compact(false, cx));
@@ -959,7 +956,9 @@ mod tests {
         draw_settled(cx);
         assert!(cx.debug_bounds("background-stop-98413").is_some());
         assert!(cx.debug_bounds("background-stop-all").is_some());
-        assert!(cx.debug_bounds("rail-command-terminal:7").is_some());
+        assert!(cx.debug_bounds("rail-command-terminal:7").is_none());
+        assert!(cx.debug_bounds("terminal-row-7").is_some());
+        assert!(cx.debug_bounds("terminal-row-close-7").is_none());
         assert!(
             cx.debug_bounds("background-stop-terminal:7").is_none(),
             "a space without terminals is offered no stop its host refuses"
@@ -967,7 +966,7 @@ mod tests {
         thread.status.background_tasks = vec![host_row()];
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
-        assert!(cx.debug_bounds("rail-command-terminal:7").is_some());
+        assert!(cx.debug_bounds("terminal-row-7").is_some());
         assert!(cx.debug_bounds("background-stop-all").is_none());
     }
 

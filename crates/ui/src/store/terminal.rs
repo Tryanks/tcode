@@ -171,6 +171,7 @@ impl ClientTerminal {
 pub struct TerminalEntry {
     pub id: u64,
     pub terminal: Rc<ClientTerminal>,
+    pub in_drawer: bool,
 }
 
 pub struct TerminalWorkspace {
@@ -192,6 +193,7 @@ impl TerminalWorkspace {
                     terminal(entry.id).map(|terminal| TerminalEntry {
                         id: entry.id,
                         terminal,
+                        in_drawer: entry.command.is_none(),
                     })
                 })
                 .collect(),
@@ -201,9 +203,6 @@ impl TerminalWorkspace {
     }
     pub fn terminal(&self, id: u64) -> Option<&TerminalEntry> {
         self.terminals.iter().find(|entry| entry.id == id)
-    }
-    pub fn active(&self) -> Option<&TerminalEntry> {
-        self.terminal(self.active_id?)
     }
     pub fn split_for(&self, id: u64) -> Option<TerminalSplitStatus> {
         self.splits

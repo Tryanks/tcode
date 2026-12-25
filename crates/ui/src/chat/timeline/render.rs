@@ -992,18 +992,32 @@ impl TimelineView {
     }
 
     pub(in crate::chat) fn can_show_terminal(&self, terminal: u64, cx: &App) -> bool {
-        !self.is_side()
-            && self.workspace_store.read(cx).offers_terminal(
-                self.session_id.as_deref(),
-                terminal,
-                cx,
-            )
+        let store = self.workspace_store.read(cx);
+        let session_id = self.session_id.as_deref();
+        store.offers_terminal(session_id, terminal, cx)
+            && (!self.is_side() || store.runs_a_command(session_id, terminal, cx))
     }
 
-    pub(in crate::chat) fn show_terminal(&mut self, terminal: u64, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn show_terminal(
+        &mut self,
+        terminal: u64,
+        origin: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
+        let store = self.workspace_store.read(cx);
+        if store.runs_a_command(Some(&session_id), terminal, cx) {
+            let chat = self.chat.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = chat.update(cx, |chat, cx| {
+                    chat.open_terminal(terminal, origin, window, cx)
+                });
+            });
+            return;
+        }
         self.workspace_store.update(cx, |store, cx| {
             store.show_terminal_for(session_id, terminal, cx)
         });
@@ -1016,12 +1030,13 @@ impl TimelineView {
     pub(in crate::chat) fn terminal_link(
         &self,
         terminal: u64,
+        origin: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Option<components::changed_files::ClickHandler> {
         self.can_show_terminal(terminal, cx).then(|| {
-            Box::new(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.show_terminal(terminal, cx)),
-            ) as components::changed_files::ClickHandler
+            Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.show_terminal(terminal, origin.clone(), window, cx)
+            })) as components::changed_files::ClickHandler
         })
     }
 

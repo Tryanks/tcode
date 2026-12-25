@@ -1684,7 +1684,7 @@ userinput:
   skip: "スキップ"
 terminal:
   title: "ターミナル"
-  by_model: "モデルが開始"
+  by_model: "モデルも使用中"
   tabs: "ターミナルのタブ"
   content: "ターミナルの内容"
   key_bar: "ターミナルの特殊キー"
@@ -1704,6 +1704,7 @@ terminal:
   close_tab: "ターミナルタブを閉じる"
   new: "新しいターミナル"
   max_reached: "ターミナルは最大 %{count} 個までです"
+  held_by_commands: "このスレッドにはすでに %{count} 個のターミナルがあります。右側のコマンドを閉じると、ここで開けます。"
   split_horizontal: "ターミナルを水平に分割"
   split_vertical: "ターミナルを垂直に分割"
   copy: "コピー"

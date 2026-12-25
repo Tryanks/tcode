@@ -407,6 +407,141 @@ fn a_models_terminal_does_not_take_the_users_tab_or_open_the_drawer() {
     assert!(!status.terminal_open);
 }
 
+fn toggle_drawer(host: &Host, cx: &mut TestAppContext) {
+    let session_id = "thread".into();
+    host.state
+        .cmd_ok(cx, Command::ToggleTerminalPanel { session_id });
+}
+
+fn shells(view: &ClientView) -> Vec<u64> {
+    let terminals = &view.status("thread").terminals;
+    let shells = terminals.iter().filter(|tab| tab.command.is_none());
+    shells.map(|tab| tab.id).collect()
+}
+
+#[test]
+fn a_drawer_opened_beside_a_command_starts_the_users_shell_and_stays_on_it() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::new(cx, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let command = agent.run(cx, shell::WAIT);
+    assert_eq!(cx.seen().status("thread").active_terminal_id, None);
+    toggle_drawer(&host, cx);
+    cx.run_until_seen(|view| !shells(view).is_empty());
+    let shell = shells(cx.seen());
+    assert_eq!(
+        cx.seen().status("thread").active_terminal_id,
+        Some(shell[0])
+    );
+    agent.activate(&host.state, cx, command);
+    let status = cx.seen().status("thread");
+    assert_eq!(status.active_terminal_id, Some(shell[0]));
+    host.state.cmd_ok(
+        cx,
+        Command::CloseTerminal {
+            session_id: "thread".into(),
+            terminal_id: shell[0],
+        },
+    );
+    let status = cx.seen().status("thread");
+    assert_eq!(status.active_terminal_id, None);
+    assert!(!status.terminal_open);
+}
+
+#[test]
+fn a_drawer_opened_at_the_limit_gets_its_shell_when_a_command_leaves() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::new(cx, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let commands: Vec<_> = (0..6).map(|_| agent.run(cx, shell::WAIT)).collect();
+    toggle_drawer(&host, cx);
+    cx.run_until_parked();
+    assert_eq!(shells(cx.seen()), [0; 0]);
+    agent
+        .call(cx, "terminal_close", json!({"terminal": commands[0]}))
+        .unwrap();
+    cx.run_until_seen(|view| shells(view).len() == 1);
+}
+
+#[test]
+fn a_drawer_opened_at_the_limit_gets_its_shell_when_the_user_closes_a_row() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::new(cx, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let commands: Vec<_> = (0..6).map(|_| agent.run(cx, shell::WAIT)).collect();
+    toggle_drawer(&host, cx);
+    cx.run_until_parked();
+    assert_eq!(shells(cx.seen()), [0; 0]);
+    host.state.cmd_ok(
+        cx,
+        Command::CloseTerminal {
+            session_id: "thread".into(),
+            terminal_id: commands[0],
+        },
+    );
+    cx.run_until_seen(|view| shells(view).len() == 1);
+}
+
+#[test]
+fn a_restart_is_of_the_drawers_shell_unless_the_same_client_just_named_a_command() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::new(cx, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let shell = host.users_tab(cx, "thread");
+    let command = agent.run(cx, shell::WAIT);
+    let handles =
+        |state: &TestClientState| [shell, command].map(|id| state.terminal_handle(id).unwrap());
+    let replaced = |cx: &mut TestAppContext, before: &[Arc<term::Terminal>; 2]| {
+        let fresh = |state: &TestClientState| {
+            let now = handles(state);
+            [0, 1].map(|at| !Arc::ptr_eq(&now[at], &before[at]))
+        };
+        cx.run_until(|state| fresh(state) != [false; 2]);
+        host.state.read(fresh)
+    };
+    let restart = || Command::RestartTerminal {
+        session_id: "thread".into(),
+    };
+
+    let before = host.state.read(handles);
+    agent.restart(&host.state, cx, command);
+    assert_eq!(replaced(cx, &before), [false, true]);
+
+    let before = host.state.read(handles);
+    host.state.cmd_ok(cx, restart());
+    assert_eq!(replaced(cx, &before), [true, false]);
+
+    let named_by_another = Command::ActivateTerminal {
+        session_id: "thread".into(),
+        terminal_id: command,
+    };
+    let device = member("s", SpacePolicy::unrestricted());
+    host.state.command_as(cx, device, named_by_another).unwrap();
+    let before = host.state.read(handles);
+    host.state.cmd_ok(cx, restart());
+    assert_eq!(replaced(cx, &before), [true, false]);
+}
+
+#[test]
+fn a_users_terminal_the_model_types_into_is_used_by_it_and_still_the_users() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::new(cx, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let users = host.users_tab(cx, "thread");
+    assert!(!cx.seen().status("thread").terminals[0].by_model);
+    agent
+        .call(cx, "terminal_type", json!({"terminal": users, "text": " "}))
+        .unwrap();
+    cx.run_until_seen(|view| view.status("thread").terminals[0].by_model);
+    let listed = agent.call(cx, "terminal_list", json!({})).unwrap();
+    assert_eq!(listed["terminals"][0]["by_model"], json!(false));
+    assert!(
+        agent
+            .call(cx, "terminal_close", json!({"terminal": users}))
+            .is_err()
+    );
+}
+
 #[test]
 fn a_command_that_exited_is_read_after_its_thread_left_the_screen() {
     let cx = &mut TestAppContext::default();
@@ -1028,6 +1163,31 @@ fn a_restarted_command_tab_runs_the_same_command_and_owes_nothing() {
     let second = exited_3(agent.run(cx, "exit 3"), "exit 3");
     agent.wait_for_queued(cx, &second);
     assert_eq!(agent.queued(cx), [format!("{first}\n\n{second}")]);
+}
+
+#[test]
+fn a_restarted_command_is_stopped_like_any_other_and_tells_nothing() {
+    let cx = &mut TestAppContext::default();
+    let host = Host::of(cx, ProviderKind::Cursor, &[("thread", "p")]);
+    let agent = host.agent(cx, "thread");
+    let shell = host.users_tab(cx, "thread");
+    let id = agent.run(cx, shell::WAIT);
+    let before = host.state.read(|state| state.terminal_handle(id).unwrap());
+    agent.restart(&host.state, cx, id);
+    cx.run_until(|state| !Arc::ptr_eq(&state.terminal_handle(id).unwrap(), &before));
+    assert_eq!(agent.owed(cx), [0; 0]);
+    let told = agent.queued(cx);
+    for terminal in [shell, id] {
+        let task_id = Some(format!("terminal:{terminal}"));
+        host.state.cmd_ok(cx, stop_background("thread", task_id));
+    }
+    agent.ended(cx, id);
+    let exited = |state: &TestClientState| state.terminal_handle(shell).unwrap().exited();
+    assert!(
+        !host.state.read(exited),
+        "the user's shell is not a command"
+    );
+    assert_eq!(agent.queued(cx), told);
 }
 
 #[test]

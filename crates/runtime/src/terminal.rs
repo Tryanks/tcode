@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use tcode_protocol::Principal;
+
 pub use tcode_core::ui::TerminalSplitDirection;
 pub use tcode_protocol::{
     TerminalContextStatus as TerminalContext, TerminalSplitStatus as TerminalSplit,
@@ -23,11 +25,20 @@ pub struct TerminalEntry {
     pub terminal: Arc<term::Terminal>,
     pub command: Option<String>,
     pub by_model: bool,
+    pub typed_by_model: bool,
     pub started_at: u64,
     pub stopped: bool,
 }
 
 impl TerminalEntry {
+    pub fn in_drawer(&self) -> bool {
+        self.command.is_none()
+    }
+
+    pub fn used_by_model(&self) -> bool {
+        self.by_model || self.typed_by_model
+    }
+
     pub fn title(&self) -> String {
         match &self.command {
             Some(command) => {
@@ -40,6 +51,7 @@ impl TerminalEntry {
 
     pub(crate) fn restart(&mut self, terminal: term::Terminal, now_ms: u64) {
         self.terminal = Arc::new(terminal);
+        self.typed_by_model = false;
         self.started_at = now_ms;
         self.stopped = false;
     }
@@ -48,6 +60,7 @@ impl TerminalEntry {
 pub struct TerminalWorkspace {
     pub terminals: Vec<TerminalEntry>,
     pub active_id: Option<u64>,
+    restart_next: Option<(Principal, u64)>,
     pub splits: Vec<TerminalSplit>,
     pub contexts: Vec<TerminalContext>,
     pub open: bool,
@@ -84,6 +97,7 @@ impl Default for TerminalWorkspace {
         Self {
             terminals: Vec::new(),
             active_id: None,
+            restart_next: None,
             splits: Vec::new(),
             contexts: Vec::new(),
             open: false,
@@ -103,6 +117,25 @@ impl TerminalWorkspace {
         self.terminals.iter().find(|entry| entry.id == id)
     }
 
+    pub(crate) fn activate(&mut self, id: u64, by: &Principal) {
+        let Some(in_drawer) = self.terminal(id).map(TerminalEntry::in_drawer) else {
+            return;
+        };
+        if in_drawer {
+            self.active_id = Some(id);
+            self.restart_next = None;
+        } else {
+            self.restart_next = Some((by.clone(), id));
+        }
+    }
+
+    pub(crate) fn take_restart(&mut self, by: &Principal) -> Option<u64> {
+        self.restart_next
+            .take_if(|(activated_by, _)| activated_by == by)
+            .map(|(_, id)| id)
+            .or(self.active_id)
+    }
+
     pub fn in_use(&self) -> bool {
         self.terminals.iter().any(|entry| !entry.terminal.exited())
     }
@@ -114,6 +147,7 @@ impl TerminalWorkspace {
     pub(crate) fn push(&mut self, terminal: term::Terminal, now_ms: u64) -> u64 {
         let id = self.add(terminal, None, false, now_ms);
         self.active_id = Some(id);
+        self.restart_next = None;
         id
     }
 
@@ -123,8 +157,11 @@ impl TerminalWorkspace {
         command: Option<String>,
         now_ms: u64,
     ) -> u64 {
+        let in_drawer = command.is_none();
         let id = self.add(terminal, command, true, now_ms);
-        self.active_id.get_or_insert(id);
+        if in_drawer {
+            self.active_id.get_or_insert(id);
+        }
         id
     }
 
@@ -141,6 +178,7 @@ impl TerminalWorkspace {
             terminal: Arc::new(terminal),
             command,
             by_model,
+            typed_by_model: false,
             started_at: now_ms,
             stopped: false,
         });
@@ -148,13 +186,19 @@ impl TerminalWorkspace {
     }
 
     pub(crate) fn remove(&mut self, id: u64) {
+        let in_drawer = self.terminal(id).is_some_and(TerminalEntry::in_drawer);
         self.terminals.retain(|entry| entry.id != id);
+        self.restart_next.take_if(|(_, next)| *next == id);
+        if !in_drawer {
+            return;
+        }
         self.splits
             .retain(|split| split.first != id && split.second != id);
         if self.active_id == Some(id) {
-            self.active_id = self.terminals.last().map(|entry| entry.id);
+            let last = self.terminals.iter().rfind(|entry| entry.in_drawer());
+            self.active_id = last.map(|entry| entry.id);
         }
-        if self.terminals.is_empty() {
+        if self.active_id.is_none() {
             self.open = false;
             self.height = tcode_protocol::terminal::DEFAULT_TERMINAL_HEIGHT;
         }

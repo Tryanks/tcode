@@ -40,6 +40,8 @@ pub struct TabItem {
     selected: bool,
     count: Option<usize>,
     marks: Option<ElementBuilder>,
+    outline: Option<Hsla>,
+    tooltip: Option<SharedString>,
     trailing: Option<ElementBuilder>,
     on_click: Option<ClickHandler>,
     context_menu: Option<MenuBuilder>,
@@ -55,6 +57,8 @@ impl TabItem {
             selected: false,
             count: None,
             marks: None,
+            outline: None,
+            tooltip: None,
             trailing: None,
             on_click: None,
             context_menu: None,
@@ -62,7 +66,7 @@ impl TabItem {
     }
     crate::builders!(into into => pub icon(impl Into<Icon>));
     crate::builders!(val => pub selected(bool), pub aria_label(Option<SharedString>));
-    crate::builders!(some => pub count(usize));
+    crate::builders!(some => pub count(usize), pub outline(Hsla), pub tooltip(SharedString));
     crate::builders!(rc =>
         pub marks(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
         pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
@@ -446,7 +450,11 @@ impl RenderOnce for TabBar {
                 item.selected &= position.is_some();
                 insets.borrow_mut().insert(
                     key.clone(),
-                    underline_inset(&m, compact, icon_only, item.trailing.is_some()),
+                    if item.outline.is_some() {
+                        (0., 0.)
+                    } else {
+                        underline_inset(&m, compact, icon_only, item.trailing.is_some())
+                    },
                 );
                 render_item(
                     key,
@@ -567,6 +575,8 @@ fn render_item(
         selected,
         count: tally,
         marks,
+        outline,
+        tooltip,
         trailing,
         on_click,
         context_menu,
@@ -602,6 +612,17 @@ fn render_item(
     let trailing = trailing
         .filter(|_| !icon_only)
         .map(|build| build(window, cx));
+    let outline = crate::motion::shown((id.clone(), "outline"), outline, window, cx).map(|shown| {
+        let (selector, radius) = (format!("{id}-outline"), surface_radius(form, cx));
+        div()
+            .debug_selector(move || selector)
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .border_1()
+            .border_color(shown.value)
+            .opacity(shown.progress())
+    });
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let theme = cx.theme();
     let accessible = aria_label.unwrap_or_else(|| label.clone());
@@ -668,12 +689,13 @@ fn render_item(
             })
         })
         .children(marks)
+        .when_some(tooltip, |this, tooltip| this.with_text_tooltip(tooltip))
         .when(icon_only, |this| this.with_text_tooltip(label))
         .when_some(on_click, |tab, handler| {
             tab.on_click(move |event, window, cx| handler(event, window, cx))
         });
     let Some(trailing) = trailing else {
-        let mut tab = glide.measure(key.clone(), tab);
+        let mut tab = glide.measure(key.clone(), tab.children(outline));
         let corners = tab.style().corner_radii.clone();
         let tab = match context_menu {
             Some(builder) => tab
@@ -706,7 +728,8 @@ fn render_item(
             let corners = tab.style().corner_radii.clone();
             crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
         },
-        div().flex_none().flex().items_center().child(trailing)
+        div().flex_none().flex().items_center().child(trailing),
+        ..outline
     );
     let row = glide.measure(key.clone(), row);
     match context_menu {

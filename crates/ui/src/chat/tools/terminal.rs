@@ -7,10 +7,10 @@ use serde::Deserialize;
 use tcode_core::control::{action, typed};
 use tcode_core::notice::TerminalEnding;
 use tcode_core::session::{EntryContent, TimelineEntry};
-use tcode_protocol::SessionStatus;
 
 use super::window::{Argument, Header, Verb, first_line};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
+use crate::chat::command_terminals::RunState;
 use crate::chat::tcode_plugins::{Card, ClientPlugin, Notice};
 use crate::chat::timeline::TimelineView;
 use crate::material::{TOUCH_TARGET, event_card};
@@ -32,6 +32,7 @@ pub(in crate::chat) const PLUGIN: ClientPlugin = ClientPlugin {
         compose: compose_run,
     },
     notice: Some(notice),
+    rail: Some(crate::chat::command_terminals::RAIL),
 };
 
 const TOOLS: [&str; 6] = [
@@ -114,48 +115,6 @@ fn run_record(entry: &TimelineEntry) -> Option<(&agent::ControlAction, u64)> {
     }
 }
 
-enum Standing {
-    Running,
-    Exited(i32),
-    Ended,
-    Gone,
-}
-
-impl Standing {
-    fn of(status: &SessionStatus, terminal: u64) -> Option<Self> {
-        if status
-            .background_tasks
-            .iter()
-            .any(|row| row.terminal == Some(terminal))
-        {
-            return Some(Self::Running);
-        }
-        let Some(listed) = status.terminals.iter().find(|tab| tab.id == terminal) else {
-            return Some(Self::Gone);
-        };
-        listed
-            .exited
-            .then(|| listed.exit_code.map_or(Self::Ended, Self::Exited))
-    }
-
-    fn chip(&self, id: &str, cx: &App) -> AnyElement {
-        let (key, label) = match self {
-            Self::Running => ("running".to_owned(), tr!("tools.status.background")),
-            Self::Exited(code) => (format!("exit-{code}"), tr!("tools.exit_code", code = code)),
-            Self::Ended => ("ended".to_owned(), tr!("background.ended")),
-            Self::Gone => ("gone".to_owned(), tr!("chat.terminal.gone")),
-        };
-        let chip = match self {
-            Self::Running => {
-                crate::material::marked_status_chip(cx.theme().primary, label.into_owned(), cx)
-            }
-            _ => crate::material::quiet_status_chip(label.into_owned(), cx),
-        };
-        chip.dbg(format!("terminal-run-{key}-{id}"))
-            .into_any_element()
-    }
-}
-
 fn compose_run(
     view: &mut TimelineView,
     entry: &TimelineEntry,
@@ -171,22 +130,25 @@ fn compose_run(
         .read(cx)
         .session_status_for(view.session_id.as_deref(), cx);
     let cwd = status.map(|status| status.cwd.clone()).unwrap_or_default();
-    let standing = status.and_then(|status| Standing::of(status, terminal));
-    let form = if matches!(standing, Some(Standing::Running)) {
+    let state = status.map(|status| RunState::of(status, terminal));
+    let form = if matches!(state, Some(RunState::Owed { .. })) {
         agent::ItemStatus::InProgress
     } else {
         agent::ItemStatus::Completed
     };
     let touch = view.window_state.read(cx).compact;
-    let show = view.terminal_link(terminal, cx).map(|on_click| {
-        Button::new(ss!("terminal-run-show-{id}"))
-            .dbg(format!("terminal-run-show-{id}"))
-            .ghost_sm()
-            .touch(touch)
-            .flex_none()
-            .label(tr!("chat.terminal.show"))
-            .on_click(move |event, window, cx| on_click(event, window, cx))
-    });
+    let origin = ss!("terminal-run-{id}");
+    let show = view
+        .terminal_link(terminal, Some(origin.clone()), cx)
+        .map(|on_click| {
+            Button::new(ss!("terminal-run-show-{id}"))
+                .dbg(format!("terminal-run-show-{id}"))
+                .ghost_sm()
+                .touch(touch)
+                .flex_none()
+                .label(tr!("chat.terminal.show"))
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+        });
     let command = bounded_text(
         entry,
         "command",
@@ -203,8 +165,8 @@ fn compose_run(
     let cut = run.cut.map(|bytes| {
         crate::typography::secondary(tr!("chat.terminal.cut", count = bytes), touch, cx)
     });
-    kids!(
-        event_card::event_card(cx).dbg(format!("terminal-run-{id}")),
+    let card = kids!(
+        event_card::event_card(cx).dbg(origin.to_string()),
         kids!(
             event_card::header(true, cx).min_h(px(CARD_HEADER_HEIGHT)),
             event_card::icon_tile(IconName::SquareTerminal, cx),
@@ -215,13 +177,13 @@ fn compose_run(
                     .text_token(&cx.theme().tokens.typography.sm)
                     .font_medium()
                     .child(Verb("terminal_run").text(form)),
-                ..standing.map(|standing| standing.chip(id, cx))
+                ..state.and_then(|state| state.chip(id, cx))
             ),
             ..show
         ),
         kids!(event_card::section(cx), command, ..cut)
-    )
-    .into_any_element()
+    );
+    view.side_origins.mark(origin, px(event_card::RADIUS), card)
 }
 
 fn notice(message: &str) -> Option<Notice> {

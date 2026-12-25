@@ -1489,7 +1489,7 @@ impl AppState {
                         exited: exit.is_some(),
                         command: entry.command.clone(),
                         exit_code: exit.flatten(),
-                        by_model: entry.by_model,
+                        by_model: entry.used_by_model(),
                     }
                 })
                 .collect(),

@@ -1684,7 +1684,7 @@ userinput:
   skip: "Skip"
 terminal:
   title: "Terminal"
-  by_model: "Started by the model"
+  by_model: "Used by the model"
   tabs: "Terminal tabs"
   content: "Terminal content"
   key_bar: "Terminal special keys"
@@ -1704,6 +1704,7 @@ terminal:
   close_tab: "Close terminal tab"
   new: "New terminal"
   max_reached: "Maximum %{count} terminals"
+  held_by_commands: "This thread already has %{count} terminals. Close a command on the right to open one here."
   split_horizontal: "Split terminal horizontally"
   split_vertical: "Split terminal vertically"
   copy: "Copy"

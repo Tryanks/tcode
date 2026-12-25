@@ -68,7 +68,8 @@ impl Commands {
         let mut background = Vec::new();
         for row in tasks.iter().rev() {
             let task = &row.task;
-            if task.kind == BackgroundKind::Agent
+            if row.terminal.is_some()
+                || task.kind == BackgroundKind::Agent
                 || runs
                     .iter()
                     .any(|run| task.item_id.as_ref() == Some(&run.item_id))

@@ -64,27 +64,28 @@ fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<BackgroundTaskStatus> {
 }
 
 fn stop_runs(state: &mut AppState, thread_id: &str, task_id: Option<&str>, cx: &HostCx) -> bool {
-    let taken = match task_id {
-        Some(id) => names_a_run(id),
-        None => state.may_use_terminals(&cx.principal),
-    };
-    if !taken {
-        return false;
-    }
-    let mut runs = state.terminal_runs_of(thread_id);
-    runs.retain(|run| task_id.is_none_or(|id| id == format!("{ROW_PREFIX}{}", run.terminal_id)));
-    for run in &runs {
-        let workspace = state.terminals_of_mut(thread_id);
-        if let Some(entry) = workspace
-            .terminals
-            .iter_mut()
-            .find(|entry| entry.id == run.terminal_id && entry.terminal.exit().is_none())
-        {
-            entry.stopped = true;
-            entry.terminal.kill();
+    let named: Vec<u64> = match task_id {
+        Some(id) => match id.strip_prefix(ROW_PREFIX) {
+            Some(terminal) => terminal.parse().into_iter().collect(),
+            None => return false,
+        },
+        None if !state.may_use_terminals(&cx.principal) => return false,
+        None => {
+            let runs = state.terminal_runs_of(thread_id);
+            runs.iter().map(|run| run.terminal_id).collect()
         }
+    };
+    if named.is_empty() {
+        return task_id.is_some();
     }
-    task_id.is_some() || !runs.is_empty()
+    let workspace = state.terminals_of_mut(thread_id);
+    for entry in workspace.terminals.iter_mut().filter(|entry| {
+        named.contains(&entry.id) && !entry.in_drawer() && entry.terminal.exit().is_none()
+    }) {
+        entry.stopped = true;
+        entry.terminal.kill();
+    }
+    true
 }
 
 fn release_runs(state: &mut AppState, thread_id: &str, cx: &mut HostCx) {
@@ -510,6 +511,14 @@ impl AppState {
         let (state, _) = state_of(entry);
         let record = self.terminal_call_on(caller, action::TERMINAL_INPUT, terminal, Some(&text));
         self.write_terminal_input(terminal, text.into_bytes(), cx);
+        let workspace = self.terminals_of_mut(&caller.thread_id);
+        if let Some(entry) = workspace
+            .terminals
+            .iter_mut()
+            .find(|entry| entry.id == terminal)
+        {
+            entry.typed_by_model = true;
+        }
         self.record_terminal_call(caller, terminal, record, cx);
         json(&TerminalAnswer { terminal, state })
     }
@@ -535,6 +544,7 @@ impl AppState {
         );
         self.end_run(&caller.thread_id, terminal, RunEnding::Released, cx);
         self.terminals_of_mut(&caller.thread_id).remove(terminal);
+        self.fill_open_drawer(&caller.thread_id, cx);
         self.record_terminal_call(caller, terminal, record, cx);
         json(&ClosedAnswer {
             terminal,

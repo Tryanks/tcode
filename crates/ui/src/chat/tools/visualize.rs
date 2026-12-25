@@ -26,6 +26,7 @@ pub(in crate::chat) const PLUGIN: ClientPlugin = ClientPlugin {
         compose: |view, entry, _, cx| view.compose_visualize(entry, cx),
     },
     notice: None,
+    rail: None,
 };
 
 #[derive(Deserialize)]

@@ -76,6 +76,7 @@ struct SideHost {
     target: SideTarget,
     lead: String,
     thread: Option<SideThread>,
+    terminal: Option<Entity<crate::terminal_drawer::TerminalDrawer>>,
     origin: Option<SharedString>,
 }
 
@@ -89,7 +90,7 @@ impl SideHost {
     fn session_id(&self) -> Option<&str> {
         match &self.target {
             SideTarget::Thread(id) => Some(id),
-            SideTarget::Question(_) | SideTarget::NewQuestion => None,
+            SideTarget::Question(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => None,
         }
     }
 }
@@ -224,14 +225,14 @@ pub(super) struct Side {
     sync_pending: bool,
     expand: Option<Expand>,
     sheet_trap: gpui::FocusHandle,
-    pub(super) question_focus: gpui::FocusHandle,
+    pub(super) panel_focus: gpui::FocusHandle,
 }
 
 impl Side {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             sheet_trap: cx.focus_handle(),
-            question_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
             host: None,
             leaving: None,
             share: SIDE_SHARE,
@@ -361,14 +362,16 @@ impl ChatView {
     }
 
     fn wanted_side(&self, cx: &App) -> Option<SideTarget> {
-        if self.side_of.is_some() || self.window_state.read(cx).compact {
+        if self.window_state.read(cx).compact {
             return None;
         }
         let lead = self.session_id.as_deref()?;
-        self.workspace_store
-            .read(cx)
-            .side_target_for(lead)
-            .filter(|side| !matches!(side, SideTarget::Thread(id) if id == lead))
+        let store = self.workspace_store.read(cx);
+        store.side_target_for(lead).filter(|side| match side {
+            SideTarget::Terminal(id) => store.offers_terminal(Some(lead), *id, cx),
+            SideTarget::Thread(id) => self.side_of.is_none() && id != lead,
+            SideTarget::Question(_) | SideTarget::NewQuestion => self.side_of.is_none(),
+        })
     }
 
     fn side_in_sync(&self, cx: &App) -> bool {
@@ -382,7 +385,7 @@ impl ChatView {
     }
 
     pub(super) fn request_side_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side_of.is_some() || self.side.sync_pending || self.side_in_sync(cx) {
+        if self.side.sync_pending || self.side_in_sync(cx) {
             return;
         }
         self.side.sync_pending = true;
@@ -398,6 +401,9 @@ impl ChatView {
         }
         let wanted = self.wanted_side(cx);
         let store = self.workspace_store.clone();
+        let orphans_keyboard = wanted.is_none()
+            && matches!(&self.side.host, Some(host) if host.terminal.is_some())
+            && self.side_has_keyboard(window, cx);
         if let Some(host) = self.side.host.take() {
             if let Some(session_id) = host.session_id()
                 && self.drawer_agent.as_deref() == Some(session_id)
@@ -453,7 +459,13 @@ impl ChatView {
                             opened: false,
                         })
                     }
-                    SideTarget::Question(_) | SideTarget::NewQuestion => None,
+                    SideTarget::Question(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => {
+                        None
+                    }
+                },
+                terminal: match &target {
+                    SideTarget::Terminal(id) => self.terminal_pane(*id, window, cx),
+                    _ => None,
                 },
                 target: target.clone(),
                 lead: lead.clone(),
@@ -471,6 +483,9 @@ impl ChatView {
             self.side.host = Some(host);
         }
         self.drop_unshown_side_draft();
+        if orphans_keyboard {
+            self.focus_composer(window, cx);
+        }
         cx.notify();
     }
 
@@ -570,6 +585,10 @@ impl ChatView {
         let Some(host) = &self.side.host else {
             return;
         };
+        if let Some(pane) = &host.terminal {
+            self.focus_terminal_window(pane, window, cx);
+            return;
+        }
         match (&host.thread, &self.side_questions.draft) {
             (Some(thread), _) => {
                 let focus = thread.chat.read(cx).focus_handle.clone();
@@ -578,7 +597,7 @@ impl ChatView {
             (None, Some(draft)) if host.target == SideTarget::NewQuestion => {
                 draft.input.update(cx, |input, cx| input.focus(window, cx));
             }
-            (None, _) => self.side.question_focus.focus(window, cx),
+            (None, _) => self.side.panel_focus.focus(window, cx),
         }
     }
 
@@ -592,7 +611,7 @@ impl ChatView {
                     .read(cx)
                     .focus_handle
                     .contains_focused(window, cx),
-                None => self.side.question_focus.contains_focused(window, cx),
+                None => self.side.panel_focus.contains_focused(window, cx),
             })
     }
 
@@ -643,9 +662,6 @@ impl ChatView {
     }
 
     pub(super) fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SideFrame {
-        if self.side_of.is_some() {
-            return SideFrame::default();
-        }
         let compact = self.window_state.read(cx).compact;
         let mode = if self.body.side() {
             SideMode::Slot
@@ -1049,9 +1065,6 @@ impl ChatView {
     }
 
     pub(super) fn cover_with_side(&self, main: AnyElement, side: SideFrame) -> AnyElement {
-        if self.side_of.is_some() {
-            return main;
-        }
         let SideFrame {
             sheet,
             slide,
@@ -1100,9 +1113,12 @@ impl ChatView {
             .as_ref()
             .and(self.side.leaving.as_ref())
             .filter(|_| swap < 1.);
-        let mut content = |host: &SideHost| match &host.thread {
-            Some(thread) => thread.frame.clone().into_any_element(),
-            None => self.render_side_question_panel(&host.target, window, cx),
+        let mut content = |host: &SideHost| match (&host.thread, &host.target, &host.terminal) {
+            (Some(thread), ..) => thread.frame.clone().into_any_element(),
+            (None, SideTarget::Terminal(id), Some(pane)) => {
+                self.render_terminal_window(*id, pane, window, cx)
+            }
+            (None, target, _) => self.render_side_question_panel(target, window, cx),
         };
         let (under, current) = (under.map(&mut content), current.map(&mut content));
         let crossing = under.is_some();

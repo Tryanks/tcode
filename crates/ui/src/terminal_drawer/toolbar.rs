@@ -1,16 +1,48 @@
 use super::*;
 
-pub(super) struct TerminalTab {
-    pub(super) id: u64,
-    pub(super) label: String,
-    pub(super) exited: bool,
-    pub(super) exit_code: Option<i32>,
-    pub(super) by_model: bool,
-    pub(super) bell: bool,
+struct TerminalTab {
+    id: u64,
+    label: String,
+    exited: bool,
+    exit_code: Option<i32>,
+    by_model: bool,
+    bell: bool,
 }
 
 impl TerminalDrawer {
-    pub(super) fn render_tab_strip(
+    pub(super) fn render_header(
+        &self,
+        terminals: &[(u64, Rc<crate::store::ClientTerminal>)],
+        active_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_base::Toolbar {
+        let status = self
+            .workspace_store
+            .read(cx)
+            .session_status_for(self.session_id.as_deref(), cx);
+        let tabs = terminals
+            .iter()
+            .map(|(id, terminal)| {
+                terminal.watch_label(cx);
+                let told =
+                    status.and_then(|status| status.terminals.iter().find(|tab| tab.id == *id));
+                TerminalTab {
+                    id: *id,
+                    label: terminal.label(),
+                    exited: terminal.exited(),
+                    exit_code: told.and_then(|told| told.exit_code),
+                    by_model: told.is_some_and(|told| told.by_model),
+                    bell: self.bell_tabs.contains(id),
+                }
+            })
+            .collect::<Vec<_>>();
+        let compact = crate::window_seam::window_is_compact(window, cx);
+        let tab_strip = self.render_tab_strip(&tabs, active_id, compact, cx);
+        self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx)
+    }
+
+    fn render_tab_strip(
         &self,
         tabs: &[TerminalTab],
         active_id: Option<u64>,
@@ -42,27 +74,20 @@ impl TerminalDrawer {
                             )
                         });
                     }))
-                    .when(exit_code.is_some() || by_model, |item| {
+                    .when_some(exit_code, |item, code| {
                         item.marks(move |_, cx| {
-                            kids!(
-                                h_flex().flex_none().gap(cx.theme().tokens.spacing.xs),
-                                ..exit_code.map(|code| {
-                                    div()
-                                        .dbg(format!("terminal-tab-exit-{id}"))
-                                        .text_token(&cx.theme().tokens.typography.xs)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(tr!("tools.exit_code", code = code))
-                                }),
-                                ..by_model.then(|| {
-                                    div()
-                                        .id(("terminal-tab-by-model", id))
-                                        .dbg(format!("terminal-tab-by-model-{id}"))
-                                        .child(crate::muted_icon(IconName::Bot, cx).xsmall())
-                                        .with_text_tooltip(t!("by_model"))
-                                })
-                            )
-                            .into_any_element()
+                            div()
+                                .dbg(format!("terminal-tab-exit-{id}"))
+                                .flex_none()
+                                .text_token(&cx.theme().tokens.typography.xs)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr!("tools.exit_code", code = code))
+                                .into_any_element()
                         })
+                    })
+                    .when(by_model, |item| {
+                        item.outline(crate::material::StatusTone::Info.mark(cx))
+                            .tooltip(t!("by_model").into())
                     })
                     .trailing({
                         let drawer = cx.entity().downgrade();
@@ -132,7 +157,7 @@ impl TerminalDrawer {
         tab_strip
     }
 
-    pub(super) fn render_toolbar(
+    fn render_toolbar(
         &self,
         tab_strip: TabBar,
         tabs: &[TerminalTab],
@@ -212,9 +237,10 @@ impl TerminalDrawer {
                                 .ghost_sm()
                                 .label(t!("restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.workspace_store.update(cx, |store, _cx| {
-                                        store.restart_terminal_for(
+                                    this.workspace_store.update(cx, |store, cx| {
+                                        store.restart_active_terminal_for(
                                             this.session_id.clone().unwrap_or_default(),
+                                            cx,
                                         )
                                     });
                                 })),

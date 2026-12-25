@@ -211,7 +211,17 @@ impl AppState {
         let pending = self
             .pending_terminal_spawns
             .get(thread_id)
-            .map_or(0, HashMap::len);
+            .into_iter()
+            .flat_map(HashMap::values)
+            .filter(|action| {
+                !matches!(
+                    action,
+                    TerminalSpawnAction::Restart {
+                        terminal_id: Some(_)
+                    }
+                )
+            })
+            .count();
         open + pending >= MAX_TERMINALS_PER_SESSION
     }
 
@@ -324,7 +334,18 @@ impl AppState {
                         space,
                         reply,
                     }) => {
-                        state.model_terminal_spawned(&session_id, command, space, result, reply, cx)
+                        let id = state.model_terminal_spawned(
+                            &session_id,
+                            command,
+                            space,
+                            result,
+                            reply,
+                            cx,
+                        );
+                        if id.is_none() {
+                            state.fill_open_drawer(&session_id, cx);
+                        }
+                        id
                     }
                     Some(action) => state.user_terminal_spawned(&session_id, action, result, cx),
                 };
@@ -377,7 +398,7 @@ impl AppState {
                     entry.restart(terminal, now_ms);
                     Some(entry.id)
                 } else {
-                    (terminal_id.is_none() && workspace.terminals.is_empty() && !full)
+                    (terminal_id.is_none() && workspace.active_id.is_none() && !full)
                         .then(|| workspace.push(terminal, now_ms))
                 }
             }
@@ -455,8 +476,21 @@ impl AppState {
     }
 
     pub(super) fn cancel_pending_terminal_spawns(&mut self, session_id: &str) {
+        let commands: Vec<_> = self
+            .terminals_of(session_id)
+            .into_iter()
+            .flat_map(|workspace| &workspace.terminals)
+            .filter(|entry| !entry.in_drawer())
+            .map(|entry| entry.id)
+            .collect();
         if let Some(spawns) = self.pending_terminal_spawns.get_mut(session_id) {
-            spawns.retain(|_, action| matches!(action, TerminalSpawnAction::Model { .. }));
+            spawns.retain(|_, action| match action {
+                TerminalSpawnAction::Model { .. } => true,
+                TerminalSpawnAction::Restart {
+                    terminal_id: Some(id),
+                } => commands.contains(id),
+                _ => false,
+            });
             if spawns.is_empty() {
                 self.pending_terminal_spawns.remove(session_id);
             }
@@ -470,7 +504,7 @@ impl AppState {
         let cwd = active.meta.cwd.clone();
         let workspace = self.terminals_of_mut(target_id);
         workspace.open = true;
-        if !workspace.terminals.is_empty() {
+        if workspace.active_id.is_some() {
             return;
         }
         let already_pending = self
@@ -480,12 +514,19 @@ impl AppState {
                 spawns.values().any(|action| {
                     matches!(
                         action,
-                        TerminalSpawnAction::Open | TerminalSpawnAction::Model { .. }
+                        TerminalSpawnAction::Open
+                            | TerminalSpawnAction::Model { command: None, .. }
                     )
                 })
             });
         if !already_pending && !self.terminal_limit_reached(target_id) {
             self.schedule_terminal_spawn(target_id.to_owned(), cwd, TerminalSpawnAction::Open, cx);
+        }
+    }
+
+    pub(super) fn fill_open_drawer(&mut self, target_id: &str, cx: &mut HostCx) {
+        if self.terminal_panel_open(target_id) {
+            self.open_terminal_panel(target_id, cx);
         }
     }
 
@@ -502,11 +543,11 @@ impl AppState {
             return;
         };
         let cwd = active.meta.cwd.clone();
-        let terminal_id = self
-            .terminals_of(target_id)
-            .and_then(|workspace| workspace.active_id);
+        let terminal_id = self.terminals_of_mut(target_id).take_restart(&cx.principal);
         if let Some(spawns) = self.pending_terminal_spawns.get_mut(target_id) {
-            spawns.retain(|_, action| !matches!(action, TerminalSpawnAction::Restart { .. }));
+            spawns.retain(|_, action| {
+                !matches!(action, TerminalSpawnAction::Restart { terminal_id: pending } if *pending == terminal_id)
+            });
         }
         self.schedule_terminal_spawn(
             target_id.to_owned(),
@@ -550,14 +591,12 @@ impl AppState {
             .unwrap_or_else(|| active.meta.cwd.clone())
     }
 
-    pub fn activate_terminal(&mut self, target_id: &str, terminal_id: u64, _cx: &mut HostCx) {
+    pub fn activate_terminal(&mut self, target_id: &str, terminal_id: u64, cx: &mut HostCx) {
         if self.resident(target_id).is_none() {
             return;
         }
-        let workspace = self.terminals_of_mut(target_id);
-        if workspace.terminal(terminal_id).is_some() {
-            workspace.active_id = Some(terminal_id);
-        }
+        self.terminals_of_mut(target_id)
+            .activate(terminal_id, &cx.principal);
     }
 
     pub fn close_terminal(&mut self, target_id: &str, terminal_id: u64, cx: &mut HostCx) {
@@ -565,8 +604,16 @@ impl AppState {
             return;
         }
         self.end_run(target_id, terminal_id, RunEnding::ClosedByUser, cx);
+        let in_drawer = self
+            .terminals_of(target_id)
+            .and_then(|workspace| workspace.terminal(terminal_id))
+            .is_some_and(TerminalEntry::in_drawer);
         self.terminals_of_mut(target_id).remove(terminal_id);
-        self.cancel_pending_terminal_spawns(target_id);
+        if in_drawer {
+            self.cancel_pending_terminal_spawns(target_id);
+        } else {
+            self.fill_open_drawer(target_id, cx);
+        }
     }
 
     pub fn split_terminal(
