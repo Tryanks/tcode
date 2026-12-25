@@ -144,6 +144,15 @@ impl OriginalTransfer {
         Ok(block)
     }
 
+    pub async fn read_to_end(mut self) -> Result<Vec<u8>, ProtocolError> {
+        let mut bytes = Vec::new();
+        while let Some(block) = self.read().await? {
+            bytes.try_reserve(block.len()).map_err(error)?;
+            bytes.extend_from_slice(&block);
+        }
+        Ok(bytes)
+    }
+
     pub fn received(&self) -> u64 {
         self.received
     }

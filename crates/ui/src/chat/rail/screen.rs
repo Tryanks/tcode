@@ -10,6 +10,7 @@ use tcode_core::session::TimelineEntry;
 use super::RailView;
 use crate::chat::tools::{Call, desktop};
 use crate::material::{CARD_INSET, CHAT_RAIL_WIDEST};
+use crate::widgets::menu::ContextMenuExt as _;
 
 const MIN_PICTURE: f32 = 80.;
 const ASPECT: f32 = 10. / 16.;
@@ -204,24 +205,19 @@ pub(super) fn body(
         .label()
         .unwrap_or_else(|| tr_s!("chat.rail_screen"))
         .into();
+    let original = crate::chat::components::images::item_original(
+        host,
+        &session_id,
+        &current.entry_id,
+        current.index,
+        preview(&current),
+    );
+    let savable = original.savable();
+    let menu_name = name.clone();
     let open = {
-        let session_id = session_id.clone();
-        let preview = preview(&current);
         let name = name.clone();
-        let shot = current;
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            crate::image_viewer::open(
-                crate::chat::components::images::item_original(
-                    host,
-                    &session_id,
-                    &shot.entry_id,
-                    shot.index,
-                    preview.clone(),
-                ),
-                name.clone(),
-                window,
-                cx,
-            );
+            crate::image_viewer::open(original.clone(), name.clone(), window, cx);
         }
     };
     let picture = crate::material::accessible_clickable(
@@ -240,7 +236,12 @@ pub(super) fn body(
         cx,
     )
     .dbg("rail-screen-picture")
-    .on_click(open);
+    .on_click(open)
+    .context_menu(move |menu, _, cx| {
+        menu.when_some(savable.clone(), |menu, image| {
+            menu.save_image(image, menu_name.to_string(), cx)
+        })
+    });
 
     let stepper = rail
         .motion

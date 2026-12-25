@@ -621,6 +621,7 @@ impl Composer {
             cx,
         );
         let menu_path = path.to_string_lossy().into_owned();
+        let image_host = self.workspace_store.read(cx).image_host();
         let name = image.name.clone();
         let id = |part: &'static str| {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
@@ -674,8 +675,13 @@ impl Composer {
                     this.remove_image(index, cx);
                 })),
         )
-        .context_menu(move |menu, _, _| {
+        .context_menu(move |menu, _, cx| {
             menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
+                .save_image(
+                    crate::image_save::SavableImage::file(image_host, &menu_path),
+                    menu_path.clone(),
+                    cx,
+                )
                 .separator()
                 .path_items(&menu_path, None)
                 .separator()

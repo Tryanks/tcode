@@ -123,7 +123,7 @@ pub(crate) fn fetch_locale_font(cx: &mut gpui::App) {
     let (_, url) = cx.global_mut::<LocaleFonts>().0.swap_remove(index);
     let client = cx.http_client();
     cx.spawn(async move |cx| {
-        let font = read_font(client, &url).await;
+        let font = crate::store::images::fetch(client, &url).await;
         cx.update(|cx| match font {
             Ok(font) => {
                 if let Err(error) = cx.text_system().add_fonts(vec![font.into()]) {
@@ -135,27 +135,6 @@ pub(crate) fn fetch_locale_font(cx: &mut gpui::App) {
         })
     })
     .detach();
-}
-
-async fn read_font(
-    client: std::sync::Arc<dyn gpui::http_client::HttpClient>,
-    url: &str,
-) -> Result<Vec<u8>, String> {
-    use futures_lite::AsyncReadExt as _;
-    let mut response = client
-        .get(url, gpui::http_client::AsyncBody::empty(), true)
-        .await
-        .map_err(|error| format!("{error:#}"))?;
-    if !response.status().is_success() {
-        return Err(response.status().to_string());
-    }
-    let mut font = Vec::new();
-    response
-        .body_mut()
-        .read_to_end(&mut font)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(font)
 }
 
 pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {

@@ -1796,6 +1796,7 @@ errors:
   persist_event: "保存事件失败：%{error}"
   export_thread: "导出线程失败：%{error}"
   download_file: "下载 %{name} 失败：%{error}"
+  save_file: "保存 %{name} 失败：%{error}"
   worktree_add: "创建 worktree 失败：%{error}"
   worktree_remove: "移除 worktree 失败：%{error}"
   orphan_sweep_skipped: "Tcode 未清理废弃的 worktree：无法读取线程：%{error}"
@@ -1859,6 +1860,7 @@ attach:
   scaled: "已缩至 %{size}"
   scaled_detail: "已从 %{from} 缩小到 %{to} 像素再发送，以符合模型服务商接受的图片尺寸。"
 image_viewer:
+  save: "保存图片"
   cancelled: "已取消读取原图"
   progress: "%{received} / %{total} 字节"
   connecting: "正在打开原图…"

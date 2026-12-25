@@ -5,7 +5,8 @@ use gpui::ClipboardItem;
 use tcode_protocol::ThreadExportFormat;
 
 use crate::overlay::{DialogActions, Notification};
-use crate::store::{ThreadExportArtifact, WorkspaceStore};
+use crate::save_file::NATIVE_SAVE_PANEL;
+use crate::store::{Artifact, WorkspaceStore};
 
 pub(crate) fn prompt_thread_export<V: 'static>(
     store: Entity<WorkspaceStore>,
@@ -35,7 +36,7 @@ pub(crate) fn prompt_thread_export<V: 'static>(
 
 fn open_delivery_dialog(
     store: Entity<WorkspaceStore>,
-    artifact: ThreadExportArtifact,
+    artifact: Artifact,
     directory: PathBuf,
     window: &mut Window,
     cx: &mut App,
@@ -122,65 +123,19 @@ fn open_delivery_dialog(
                                 .label(tr!("export.save"))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
-                                    save_to_disk(artifact.clone(), directory.clone(), window, cx);
+                                    crate::save_file::to_disk(
+                                        artifact.clone(),
+                                        directory.clone(),
+                                        |error| tr_s!("errors.export_thread", error = error),
+                                        window,
+                                        cx,
+                                    );
                                 }),
                         )
                     })
                     .into_any_element(),
             )
     });
-}
-
-const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
-
-#[cfg(feature = "native-dialogs")]
-fn save_to_disk(
-    artifact: ThreadExportArtifact,
-    directory: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let receiver = cx.prompt_for_new_path(&directory, Some(&artifact.suggested_name));
-    let handle = window.window_handle();
-    cx.spawn(async move |cx| {
-        let Ok(result) = receiver.await else {
-            return;
-        };
-        let outcome = match result {
-            Ok(Some(destination)) => match std::fs::write(&destination, &artifact.bytes) {
-                Ok(()) => Some(Ok(destination)),
-                Err(error) => Some(Err(error.to_string())),
-            },
-            Ok(None) => None,
-            Err(error) => Some(Err(error.to_string())),
-        };
-        let Some(outcome) = outcome else {
-            return;
-        };
-        let _ = handle.update(cx, |_, window, cx| match outcome {
-            Ok(destination) => window.push_notification(
-                Notification::success(tr!(
-                    "export.saved",
-                    name = destination
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| destination.display().to_string())
-                )),
-                cx,
-            ),
-            Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
-        });
-    })
-    .detach();
-}
-
-#[cfg(not(feature = "native-dialogs"))]
-fn save_to_disk(
-    _artifact: ThreadExportArtifact,
-    _directory: PathBuf,
-    _window: &mut Window,
-    _cx: &mut App,
-) {
 }
 
 pub fn format_size(bytes: u64) -> String {

@@ -672,6 +672,9 @@ pub(super) fn block(
         actions
     );
     let context_view = view.clone();
+    let context_picture = (layer == Layer::Diagram)
+        .then(|| shown.as_ref().map(Picture::image))
+        .flatten();
     let block = div()
         .id(SharedString::from(path.to_string()))
         .on_hover(hover.on_hover(hover_key))
@@ -681,7 +684,10 @@ pub(super) fn block(
             MouseButton::Right,
             update_cb!(context_view => |state, cx| {
                 state.set_pending_context(
-                    Some(PendingContextTarget::CodeBlock(whole_code.clone())),
+                    Some(PendingContextTarget::Diagram {
+                        code: whole_code.clone(),
+                        picture: context_picture.clone(),
+                    }),
                     cx,
                 )
             }),

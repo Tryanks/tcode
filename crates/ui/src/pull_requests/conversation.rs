@@ -578,13 +578,16 @@ impl PullRequestView {
     pub(super) fn avatar_source(&self, url: Option<&str>) -> Option<gpui::ImageSource> {
         let ((session, key), url) = self.current.as_ref().zip(url)?;
         let account = self.page()?.conversation.data.as_ref()?.account.clone();
-        Some(pull_request_media(
-            self.image_host,
-            session.clone(),
-            key.clone(),
-            account,
-            url.to_owned(),
-        ))
+        Some(
+            pull_request_media(
+                self.image_host,
+                session.clone(),
+                key.clone(),
+                account,
+                url.to_owned(),
+            )
+            .into(),
+        )
     }
 
     fn comment_head(

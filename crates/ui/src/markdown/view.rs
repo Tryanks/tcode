@@ -2,6 +2,7 @@ use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::image_save::SavableImage;
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
 use gpui::{
@@ -228,6 +229,16 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
                             .menu(ts!("code_copy"), CopyText(code)),
+                        Some(PendingContextTarget::Diagram { code, picture }) => menu
+                            .separator()
+                            .menu(ts!("code_copy"), CopyText(code))
+                            .when_some(picture, |menu, picture| {
+                                menu.save_image(
+                                    SavableImage::Drawn(picture),
+                                    ts!("mermaid_diagram"),
+                                    cx,
+                                )
+                            }),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
@@ -249,13 +260,19 @@ impl Element for MarkdownView {
                                 )
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
-                            let menu = menu.separator().menu(
-                                ts!("open_image"),
-                                OpenImage {
-                                    url: url.to_string(),
-                                    title,
-                                },
-                            );
+                            let savable = state.read(cx).opened_image_source(&url).savable();
+                            let menu = menu
+                                .separator()
+                                .menu(
+                                    ts!("open_image"),
+                                    OpenImage {
+                                        url: url.to_string(),
+                                        title: title.clone(),
+                                    },
+                                )
+                                .when_some(savable, |menu, image| {
+                                    menu.save_image(image, title, cx)
+                                });
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu
                                     .menu(ts!("image_copy_address"), CopyText(address)),

@@ -410,7 +410,7 @@ pub struct RewindPrefill {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadExportArtifact {
+pub struct Artifact {
     pub bytes: Vec<u8>,
     pub suggested_name: String,
     pub mime: String,
@@ -2104,8 +2104,8 @@ impl WorkspaceStore {
     }
 
     query_intents! {
-        pub fn render_thread_export(session_id: String, format: tcode_protocol::ThreadExportFormat) -> Task<Result<ThreadExportArtifact, String>>
-            => Query::RenderThreadExport { session_id, format } => QueryResponse::ThreadExport { bytes, suggested_name, mime } => ThreadExportArtifact { bytes, suggested_name, mime }, "thread-export";
+        pub fn render_thread_export(session_id: String, format: tcode_protocol::ThreadExportFormat) -> Task<Result<Artifact, String>>
+            => Query::RenderThreadExport { session_id, format } => QueryResponse::ThreadExport { bytes, suggested_name, mime } => Artifact { bytes, suggested_name, mime }, "thread-export";
         pub fn read_item_output(session_id: String, item_id: String) -> Task<Result<String, String>>
             => Query::ReadItemOutput { session_id, item_id } => QueryResponse::ItemOutput(output) => output, "item-output";
         #[guard(Self::has_full_scope)]

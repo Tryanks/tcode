@@ -160,7 +160,7 @@ pub(crate) fn item_tile(
             80.,
         )
     };
-    let viewer_preview = preview();
+    let original = item_original(host, session_id, &entry_id, index, preview());
     crate::material::accessible_clickable(
         gpui::div()
             .w(px(120.))
@@ -200,18 +200,15 @@ pub(crate) fn item_tile(
     )
     .dbg(format!("image-read-{entry_id}-{index}"))
     .on_click({
-        let session_id = session_id.to_owned();
-        let entry_id = entry_id.clone();
+        let (original, title) = (original.clone(), title.clone());
         move |_, window, cx| {
-            crate::image_viewer::open(
-                item_original(host, &session_id, &entry_id, index, viewer_preview.clone()),
-                title.clone(),
-                window,
-                cx,
-            );
+            crate::image_viewer::open(original.clone(), title.clone(), window, cx);
         }
     })
-    .context_menu(move |mut menu, _, _| {
+    .context_menu(move |mut menu, _, cx| {
+        if let Some(image) = original.savable() {
+            menu = menu.save_image(image, title.to_string(), cx).separator();
+        }
         if let Some(path) = &path {
             menu = menu.path_items(&path.to_string_lossy(), None);
         }

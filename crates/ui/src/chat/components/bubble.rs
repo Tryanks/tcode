@@ -161,7 +161,15 @@ pub(crate) fn attachment_strip(
                             }
                         }))
                         .on_click(on_click)
-                        .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
+                        .context_menu(move |menu, _, cx| {
+                            menu.save_image(
+                                crate::image_save::SavableImage::file(image_host, &menu_path),
+                                menu_path.clone(),
+                                cx,
+                            )
+                            .separator()
+                            .path_items(&menu_path, None)
+                        })
                     })
                     .collect::<Vec<_>>(),
             )
