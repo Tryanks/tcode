@@ -303,6 +303,10 @@ impl ActiveSession {
     }
 
     pub(super) fn background_work(&self) -> usize {
+        self.harness_background() + self.held_work()
+    }
+
+    pub(super) fn harness_background(&self) -> usize {
         self.background_task_count
             + self
                 .standby
@@ -331,16 +335,23 @@ impl ActiveSession {
     }
 
     pub(super) fn background_control(&self) -> Option<agent::BackgroundControl> {
-        let stop = self
+        let own = self.meta.provider.caps().background;
+        let harness = self
             .seats_running(None)
             .into_iter()
-            .find_map(|role| self.seat(role).provider.caps().background)?
-            .stop;
-        let own = self.meta.provider.caps().background;
+            .find_map(|role| self.seat(role).provider.caps().background)
+            .map(|running| agent::BackgroundControl {
+                stop: running.stop,
+                move_running: own.is_some_and(|own| own.move_running)
+                    && self.meta.native_subagent.is_none(),
+            });
+        let only_held_rows = self.held_work() > 0 && self.background_statuses().is_empty();
+        if !only_held_rows || harness.is_some_and(|control| control.stop.stops()) {
+            return harness;
+        }
         Some(agent::BackgroundControl {
-            stop,
-            move_running: own.is_some_and(|own| own.move_running)
-                && self.meta.native_subagent.is_none(),
+            stop: agent::BackgroundStop::Each,
+            move_running: harness.is_some_and(|control| control.move_running),
         })
     }
 
@@ -930,6 +941,7 @@ impl AppState {
             && !active.hand_over_waits()
             && active.background_task_count == 0
             && active.background.is_empty()
+            && active.held_work() == 0
             && !subagents_running
             && !(active.meta.provider.caps().background.is_some()
                 && active.timeline.last_turn_runs_a_command())

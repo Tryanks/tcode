@@ -377,6 +377,9 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
             message_id: message_id.map(str::to_owned),
             due: None,
             delivery: None,
+            terminal: None,
+            text: None,
+            cut: None,
         })
     };
     let sent = done(
@@ -509,6 +512,9 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
         message_id: Some("m1".into()),
         due: None,
         delivery: Some(DeliveryHow::AfterTurn),
+        terminal: None,
+        text: None,
+        cut: None,
     });
     let log = [turn_of("sending", vec![sent]), vec![delivered]].concat();
     let id = thread.id.clone();
@@ -1552,5 +1558,285 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     assert!(
         cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
         "completing the command clears the folded work log spinner"
+    );
+}
+
+fn terminal_record(
+    action: &str,
+    detail: Option<&str>,
+    terminal: Option<u64>,
+    text: Option<&str>,
+) -> agent::AgentEvent {
+    agent::AgentEvent::ControlAction(agent::ControlAction {
+        actor_thread_id: THREAD.into(),
+        actor_title: "Build".into(),
+        actor_machine: None,
+        action: action.into(),
+        detail: detail.map(str::to_owned),
+        message_id: None,
+        due: None,
+        delivery: None,
+        terminal,
+        text: text.map(str::to_owned),
+        cut: None,
+    })
+}
+
+fn listed_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
+    tcode_protocol::TerminalStatus {
+        id: 7,
+        title: "npm test".into(),
+        exited: exit_code.is_some(),
+        command: Some("npm test".into()),
+        exit_code,
+        by_model: true,
+    }
+}
+
+fn owed_terminal() -> tcode_protocol::BackgroundTaskStatus {
+    tcode_protocol::BackgroundTaskStatus {
+        task: agent::BackgroundTask {
+            id: "terminal:7".into(),
+            name: "npm test".into(),
+            kind: agent::BackgroundKind::Command,
+            item_id: None,
+            started_at: 1,
+            started_reported: true,
+        },
+        listed: true,
+        stopping_since: None,
+        ended: false,
+        terminal: Some(7),
+    }
+}
+
+fn control_records(thread: &ScriptedThread, cx: &gpui::VisualTestContext) -> Vec<String> {
+    thread.store.read_with(cx, |store, cx| {
+        store
+            .with_timeline_for(
+                Some(THREAD),
+                |timeline| {
+                    timeline
+                        .entries
+                        .iter()
+                        .filter(|entry| matches!(entry.content, EntryContent::ControlAction(_)))
+                        .map(|entry| entry.id.clone())
+                        .collect()
+                },
+                cx,
+            )
+            .unwrap_or_default()
+    })
+}
+
+fn drawn(cx: &mut gpui::VisualTestContext, selector: String) -> bool {
+    cx.debug_bounds(selector.leak()).is_some()
+}
+
+fn replace_status(thread: &ScriptedThread, cx: &mut gpui::VisualTestContext) {
+    thread.host.seed_status(thread.status.clone());
+    draw_settled(cx);
+}
+
+fn open_terminal_thread(
+    items: Vec<agent::AgentEvent>,
+    terminals: Vec<tcode_protocol::TerminalStatus>,
+    owed: Vec<tcode_protocol::BackgroundTaskStatus>,
+    cx: &mut TestAppContext,
+) -> (
+    ScriptedThread,
+    gpui::Entity<ChatView>,
+    &mut gpui::VisualTestContext,
+) {
+    let mut thread = ScriptedThread::new(cx, turn_of("turn", items), 0, false);
+    thread.status.terminals = terminals;
+    thread.status.background_tasks = owed;
+    thread.host.seed_status(thread.status.clone());
+    let (view, cx) = thread.open(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw_settled(cx);
+    thread.clear_outgoing();
+    (thread, view, cx)
+}
+
+#[gpui::test]
+fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppContext) {
+    let command = ["npm test"; 20].join("\n");
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![terminal_record(
+            "terminal_run",
+            Some(&command),
+            Some(7),
+            None,
+        )],
+        vec![listed_terminal(None)],
+        vec![owed_terminal()],
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    assert!(
+        drawn(cx, format!("tool-text-{id}-command-more")),
+        "the card holds the recorded command"
+    );
+    assert!(drawn(cx, format!("terminal-run-running-{id}")));
+
+    thread.status.terminals = vec![listed_terminal(Some(3))];
+    thread.status.background_tasks.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("terminal-run-exit-3-{id}")));
+    assert!(!drawn(cx, format!("terminal-run-running-{id}")));
+
+    thread.status.terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("terminal-run-gone-{id}")));
+}
+
+#[gpui::test]
+fn show_terminal_opens_the_panel_on_that_tab(cx: &mut TestAppContext) {
+    use crate::window_state::{NavigationPanel, OpenPanel};
+    use tcode_protocol::Command;
+    let (mut thread, view, cx) = open_terminal_thread(
+        vec![terminal_record(
+            "terminal_run",
+            Some("npm test"),
+            Some(7),
+            None,
+        )],
+        vec![listed_terminal(Some(0))],
+        Vec::new(),
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    let terminal_commands = |thread: &ScriptedThread| {
+        thread
+            .commands()
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::ToggleTerminalPanel { .. }
+                        | Command::CloseTerminalPanel { .. }
+                        | Command::ActivateTerminal { .. }
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let activate = Command::ActivateTerminal {
+        session_id: THREAD.into(),
+        terminal_id: 7,
+    };
+    let toggle = Command::ToggleTerminalPanel {
+        session_id: THREAD.into(),
+    };
+    click_settled(cx, show);
+    assert_eq!(terminal_commands(&thread), [toggle, activate.clone()]);
+    click_settled(cx, show);
+    assert_eq!(
+        terminal_commands(&thread),
+        [activate],
+        "an open panel stays open"
+    );
+
+    let window_state = view.read_with(cx, |chat, _| chat.window_state.clone());
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&window_state, move |_, event: &OpenPanel, _| {
+            opened.borrow_mut().push(event.0)
+        })
+    });
+    window_state.update(cx, |state, cx| state.set_compact(true, cx));
+    draw_settled(cx);
+    click_settled(cx, show);
+    assert_eq!(*opened.borrow(), [NavigationPanel::Terminal]);
+
+    thread.status.terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("terminal-run-{id}")));
+    assert!(
+        cx.debug_bounds(show).is_none(),
+        "a closed terminal offers no link"
+    );
+}
+
+#[gpui::test]
+fn a_typed_record_is_a_line_of_its_own_with_its_text(cx: &mut TestAppContext) {
+    let (thread, _, cx) = open_terminal_thread(
+        vec![
+            terminal_record("terminal_input", Some("7"), Some(7), Some("y\r")),
+            terminal_record("terminal_input", Some("7"), Some(7), Some("cd src\rls\r")),
+        ],
+        vec![listed_terminal(None)],
+        Vec::new(),
+        cx,
+    );
+    let ids = control_records(&thread, cx);
+    let [short, long] = ids.as_slice() else {
+        panic!("two records: {ids:?}");
+    };
+    for id in [short, long] {
+        assert!(drawn(cx, format!("activity-{id}")), "{id} has its line");
+        assert!(drawn(cx, format!("activity-detail-{id}")));
+    }
+    click_settled(cx, format!("activity-{long}").leak());
+    click_settled(cx, format!("received-{long}-copy").leak());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("cd src\\r\nls\\r")
+    );
+}
+
+#[gpui::test]
+fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppContext) {
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![user_event(
+            "told",
+            "[control] terminal 7 exited with code 3: npm test",
+        )],
+        vec![listed_terminal(Some(3))],
+        Vec::new(),
+        cx,
+    );
+    assert!(drawn(cx, "activity-control-wake-told-0".into()));
+    assert!(
+        drawn(cx, "activity-detail-control-wake-told-0".into()),
+        "the command stands apart from the sentence"
+    );
+    let link = "activity-open-control-wake-told-0";
+    click_settled(cx, link);
+    assert!(thread.commands().iter().any(|command| matches!(
+        command,
+        tcode_protocol::Command::ActivateTerminal { terminal_id: 7, .. }
+    )));
+
+    thread.status.terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, "activity-control-wake-told-0".into()));
+    assert!(cx.debug_bounds(link).is_none());
+}
+
+#[gpui::test]
+fn a_terminal_input_record_from_0_6_draws_as_before(cx: &mut TestAppContext) {
+    let (thread, _, cx) = open_terminal_thread(
+        vec![
+            terminal_record("terminal_input", Some("7"), None, None),
+            terminal_record("terminal_input", Some("7"), None, None),
+        ],
+        vec![listed_terminal(None)],
+        Vec::new(),
+        cx,
+    );
+    let ids = control_records(&thread, cx);
+    let [first, second] = ids.as_slice() else {
+        panic!("two records: {ids:?}");
+    };
+    assert!(drawn(cx, format!("activity-{first}")));
+    assert!(!drawn(cx, format!("activity-{second}")));
+    assert!(
+        !drawn(cx, format!("activity-detail-{first}")),
+        "the id stays hidden"
     );
 }

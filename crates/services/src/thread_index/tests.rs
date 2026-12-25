@@ -345,3 +345,27 @@ fn redact_masks_each_listed_format_and_counts() {
         ("摘要… 密钥 [redacted] 结束 🙂".to_owned(), 1)
     );
 }
+
+#[test]
+fn an_indexed_thread_carries_what_was_typed() {
+    let mut thread = Thread::new();
+    let position = thread.record(AgentEvent::ControlAction(agent::ControlAction {
+        actor_thread_id: "self".into(),
+        actor_title: "Setup".into(),
+        actor_machine: None,
+        action: "terminal_input".into(),
+        detail: Some("1766563201".into()),
+        message_id: None,
+        due: None,
+        delivery: None,
+        terminal: Some(1766563201),
+        text: Some("y\r".into()),
+        cut: Some(12),
+    }));
+    let log = thread.index();
+    let (_, entry) = log.at(position).next().unwrap();
+    assert_eq!(
+        entry_text(entry).1,
+        r#"Setup: terminal_input (1766563201) "y\r" (+12 bytes)"#
+    );
+}

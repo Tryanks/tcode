@@ -143,36 +143,52 @@ impl TermSnapshot {
     }
 
     pub fn cell_text(&self, row: usize, col: usize) -> Option<String> {
-        let square = *self.cell(row, col)?;
+        self.cell(row, col).map(|square| self.square_text(*square))
+    }
+
+    fn square_text(&self, square: Square) -> String {
         if square.content_tag() != ContentTag::Codepoint {
-            return Some(" ".to_string());
+            return " ".to_string();
         }
         let mut text = String::new();
         text.push(display_char(square.c()));
         if let Some(extra) = square.extras_id().and_then(|id| self.zero_width.get(&id)) {
             text.extend(extra.iter().copied().map(display_char));
         }
-        Some(text)
+        text
     }
 
     pub fn text(&self) -> String {
         self.visible_rows
             .iter()
-            .enumerate()
-            .map(|row| {
-                let (row_index, row) = row;
-                let text = row
-                    .inner
-                    .iter()
-                    .take(self.cols)
-                    .enumerate()
-                    .filter(|(_, square)| square.wide() != Wide::Spacer)
-                    .filter_map(|(col, _)| self.cell_text(row_index, col))
-                    .collect::<String>();
-                text.trim_end().to_string()
-            })
+            .map(|row| self.row_text(row))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    pub fn text_with_history(&self) -> String {
+        let written = self
+            .visible_rows
+            .iter()
+            .rposition(|row| !self.row_text(row).is_empty())
+            .map_or(0, |last| last + 1);
+        self.history_rows
+            .iter()
+            .chain(&self.visible_rows[..written])
+            .map(|row| self.row_text(row))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn row_text(&self, row: &Row<Square>) -> String {
+        let text = row
+            .inner
+            .iter()
+            .take(self.cols)
+            .filter(|square| square.wide() != Wide::Spacer)
+            .map(|square| self.square_text(*square))
+            .collect::<String>();
+        text.trim_end().to_string()
     }
 }
 
@@ -191,6 +207,12 @@ pub struct Terminal {
 impl Terminal {
     pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
         Self::from_pty(PtyHandle::spawn(cwd)?)
+    }
+
+    pub fn spawn_shell_command(cwd: impl AsRef<Path>, command: &str) -> io::Result<Self> {
+        let (shell, args) = pty::shell_command(command);
+        let label = pty::shell_label(&shell);
+        Self::from_pty(PtyHandle::spawn_command(cwd, shell, args, label)?)
     }
 
     #[cfg(test)]
@@ -317,14 +339,12 @@ impl Terminal {
         self.pty.exited()
     }
 
-    pub fn snapshot_since(&self, scrolled_before: u64, budget: usize) -> TermSnapshot {
-        let mut snapshot = self.emulator.snapshot_since(scrolled_before, budget);
-        snapshot.title = self.label();
-        snapshot
+    pub fn exit(&self) -> Option<Option<i32>> {
+        self.emulator.exit()
     }
 
-    pub fn peek_snapshot(&self) -> TermSnapshot {
-        let mut snapshot = self.emulator.peek_snapshot();
+    pub fn snapshot_since(&self, scrolled_before: u64, budget: usize) -> TermSnapshot {
+        let mut snapshot = self.emulator.snapshot_since(scrolled_before, budget);
         snapshot.title = self.label();
         snapshot
     }
@@ -358,7 +378,7 @@ mod tests {
     fn wait_until(terminal: &Terminal, predicate: impl Fn(&TermSnapshot) -> bool) -> TermSnapshot {
         let events = terminal.events();
         loop {
-            let state = terminal.peek_snapshot();
+            let state = terminal.grid().peek_with_history(0);
             if predicate(&state) {
                 return state;
             }
@@ -446,7 +466,7 @@ mod tests {
                 Err(_) => panic!("compatibility event stream closed: {emitted:?}"),
             }
         }
-        let state = terminal.peek_snapshot();
+        let state = terminal.grid().peek_with_history(0);
         assert_eq!(state.title, "wire-title");
         assert!(state.exited);
     }

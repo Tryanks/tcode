@@ -499,6 +499,7 @@ impl RailView {
             key: "rail",
             highlight: self.background_highlight.clone(),
             touch: false,
+            side: self.lead.is_some(),
             leave: None,
             redraw: Rc::new(move |cx| {
                 let _ = rail.update(cx, |_, cx| cx.notify());

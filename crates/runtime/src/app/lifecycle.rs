@@ -15,6 +15,13 @@ impl AppState {
         session.requested_command.take()
     }
 
+    pub(crate) fn start(&mut self, cx: &mut HostCx) {
+        crate::terminal::start_ids_at(cx.clock().unix_secs());
+        self.start_tcode_plugin_calls(cx);
+        self.sweep_cut_off_threads(cx);
+        self.resume_scheduled_queues(cx);
+    }
+
     pub(super) fn ensure_started(&mut self, target_id: &str, cx: &mut HostCx) {
         let Some(session_id) = self
             .resident(target_id)
@@ -134,14 +141,7 @@ impl AppState {
             None
         };
         let control_registration = self.control_registration_for(&meta);
-        let visualize_registration = self
-            .visualize_offered(&meta)
-            .then(|| {
-                self.mcp
-                    .visualize
-                    .register(agent::McpRegistration::SERVER_NAME_VISUALIZE, &meta.id)
-            })
-            .flatten();
+        let plugin_registrations = self.register_tcode_plugins(&meta);
         let server_instructions = (!meta.provider.caps().mcp_server_instructions)
             .then(|| self.mcp_server_instructions(&meta))
             .filter(|servers| !servers.is_empty())
@@ -207,7 +207,7 @@ impl AppState {
                         preview: preview_registration,
                         computer_use: computer_use_registration,
                         control: control_registration,
-                        visualize: visualize_registration,
+                        plugins: plugin_registrations,
                     },
                 )
                 .map_err(agent::AgentError::Spawn)?;
@@ -454,7 +454,7 @@ impl AppState {
                 && session.runs()
                 && (session.turn_in_flight
                     || session.delivery_in_flight.is_some()
-                    || session.background_work() > 0
+                    || session.harness_background() > 0
                     || session.timeline.turn_running
                     || !session.timeline.pending_approvals.is_empty()
                     || session.timeline.pending_user_input.is_some())
@@ -495,6 +495,7 @@ impl AppState {
     pub fn shutdown_all(&mut self, cx: &mut HostCx) {
         if !self.store_failed {
             self.cut_off_working_threads(cx);
+            self.forget_all_terminal_runs(cx);
         }
         self.stop_storage_pass();
         self.stop_pull_request_workers();
@@ -515,6 +516,7 @@ impl AppState {
             parked.stop_provider();
         }
         self.terminal_workspaces.clear();
+        self.pending_terminal_spawns.clear();
         self.rewind_requests.clear();
         self.rewind_previews.clear();
         self.threads_stopped();
@@ -667,7 +669,15 @@ impl AppState {
         self.mcp.computer_use.revoke(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);
-        if let Some(parked) = self.residents.take_parked(session_id) {
+        let owes = |parked: &ActiveSession| parked.held_work() > 0;
+        if self.residents.parked.get(session_id).is_some_and(owes) {
+            self.requeue_unconfirmed_steers(session_id, cx);
+            if let Some(parked) = self.residents.parked.get_mut(session_id) {
+                parked.timeline.mark_idle();
+                parked.shutdown_to_idle();
+            }
+            self.repair_orphaned_turn(session_id, cx);
+        } else if let Some(parked) = self.residents.take_parked(session_id) {
             parked.stop_provider();
         }
         self.release_stale_session_logs(cx);

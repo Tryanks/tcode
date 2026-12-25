@@ -14,6 +14,7 @@ pub(in crate::chat) mod script;
 pub(in crate::chat) mod search;
 pub(in crate::chat) mod shell;
 pub(in crate::chat) mod subagent;
+pub(in crate::chat) mod terminal;
 pub(in crate::chat) mod threads;
 pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
@@ -116,7 +117,7 @@ pub(in crate::chat) trait ToolView {
     }
 }
 
-type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
+pub(in crate::chat) type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
 
 const FAMILIES: &[Matcher] = &[
     read::tool_call,
@@ -128,7 +129,7 @@ const FAMILIES: &[Matcher] = &[
     threads::tool_call,
     harness::tool_call,
     question::tool_call,
-    visualize::tool_call,
+    super::tcode_plugins::row,
     other::tool_call,
 ];
 

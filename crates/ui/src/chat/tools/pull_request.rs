@@ -171,6 +171,9 @@ mod tests {
                 message_id: None,
                 due: None,
                 delivery: None,
+                terminal: None,
+                text: None,
+                cut: None,
             }),
         )
     }

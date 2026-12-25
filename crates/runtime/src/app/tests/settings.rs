@@ -82,6 +82,8 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
         ..Settings::default()
     };
     settings.browser.home_url = Some("https://example.com".into());
+    settings.visualize.enabled = false;
+    settings.tcode_plugins.insert("terminal".into(), false);
     settings.provider_mut(ProviderKind::Codex).env.push(EnvVar {
         name: "OPENAI_API_KEY".into(),
         value: "secret".into(),
@@ -133,6 +135,7 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
             ),
             (ThemeMode::System, &None, false, &None)
         );
+        assert!(r.tcode_plugin_enabled("visualize") && r.tcode_plugin_enabled("terminal"));
         assert_eq!(r.provider(ProviderKind::Codex).env[0].value, "secret");
         assert!(
             r.profiles.contains_key("work-claude")

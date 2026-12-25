@@ -1632,6 +1632,9 @@ fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppCont
                 message_id: message_id.map(str::to_owned),
                 due: None,
                 delivery: None,
+                terminal: None,
+                text: None,
+                cut: None,
             }),
         )
     };
@@ -2368,6 +2371,9 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
                 id: 1,
                 title: "sh".into(),
                 exited,
+                command: None,
+                exit_code: None,
+                by_model: false,
             }];
         }
         status_envelope(&status)

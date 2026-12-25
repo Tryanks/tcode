@@ -113,10 +113,6 @@ fn a_provider_that_keeps_server_instructions_from_its_model_is_given_them() {
     );
 }
 
-/// A host started the way every composition root starts one discloses the tools to each client,
-/// for the providers that receive them, and a provider it starts is given their servers.
-/// `tcode_visualize` and `tcode_preview` follow their settings: turned off, their tools are
-/// no longer disclosed, and a provider started after that is not given their servers.
 #[test]
 fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting() {
     let store = TestStore::new("tcode-pr-tools-disclosed");
@@ -143,29 +139,30 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
         (*store).clone(),
         services,
     );
-    let mut disclosed_tools: HashMap<String, Option<Vec<(String, String)>>> = HashMap::new();
-    let mut disclosed_once = |id: &str, withdrawn: Option<&(String, String)>| loop {
-        if let Some(tools) = disclosed_tools.get(id)
-            && !withdrawn.is_some_and(|t| tools.as_deref().unwrap_or_default().contains(t))
-        {
-            break tools.clone();
-        }
-        let event = pipe.events.recv_blocking().unwrap();
-        if let Topic::SessionStatus { session_id } = event.topic
-            && let tcode_protocol::ServerEvent::SessionStatusReplaced(status) = event.event
-        {
-            disclosed_tools.insert(session_id, status.injected_tools.map(|t| t.tools));
+    let mut disclosed: HashMap<String, tcode_protocol::InjectedTools> = HashMap::new();
+    let mut disclosed_once = |id: &str, ready: &dyn Fn(&tcode_protocol::InjectedTools) -> bool| {
+        loop {
+            if let Some(injected) = disclosed.get(id).filter(|injected| ready(injected)) {
+                break injected.clone();
+            }
+            let event = pipe.events.recv_blocking().unwrap();
+            if let Topic::SessionStatus { session_id } = event.topic
+                && let tcode_protocol::ServerEvent::SessionStatusReplaced(status) = event.event
+            {
+                disclosed.insert(session_id, status.injected_tools.expect("disclosed tools"));
+            }
         }
     };
     let preview = preview_mcp::tool_descriptions().remove(0);
     let visualize = visualize_mcp::tool_descriptions().remove(0);
-    for (provider, id) in &threads {
+    let terminal = terminal_mcp::tool_descriptions();
+    for (_, id) in &threads {
         pipe.sub(Topic::SessionStatus {
             session_id: id.clone(),
         });
-        let tools =
-            disclosed_once(id, None).unwrap_or_else(|| panic!("{provider:?}: expected tools"));
+        let tools = disclosed_once(id, &|_| true).tools;
         assert!(tools.contains(&preview) && tools.contains(&visualize));
+        assert!(terminal.iter().all(|tool| tools.contains(tool)));
     }
 
     let given = |id: &str| {
@@ -180,37 +177,85 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
             .collect::<Vec<_>>()
     };
     let [(_, first), _, (_, later), (_, without_preview)] = &threads;
-    let servers = given(first);
-    assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_PREVIEW.to_owned()));
-    assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_VISUALIZE.to_owned()));
+    assert_eq!(
+        given(first),
+        [
+            "tcode_preview",
+            "tcode_control",
+            "tcode_visualize",
+            "tcode_terminal",
+            "tcode_pull_requests",
+        ]
+    );
+    let instructed = |injected: &tcode_protocol::InjectedTools| {
+        injected
+            .instructions
+            .iter()
+            .filter_map(|entry| match &entry.channel {
+                tcode_protocol::InjectedChannel::McpServer(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let started = disclosed_once(first, &|injected| !instructed(injected).is_empty());
+    assert_eq!(
+        instructed(&started),
+        [
+            "tcode_pull_requests",
+            "tcode_preview",
+            "tcode_visualize",
+            "tcode_terminal",
+            "tcode_control",
+        ]
+    );
+    assert_eq!(
+        started
+            .servers
+            .iter()
+            .map(|server| server.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "tcode_pull_requests",
+            "tcode_preview",
+            "tcode_control",
+            "tcode_visualize",
+            "tcode_terminal",
+        ]
+    );
 
     pipe.cmd(tcode_protocol::test_support::cmd::patch(
         tcode_protocol::SettingsPatch::VisualizeEnabled(false),
     ));
     for id in [first, later, without_preview] {
-        assert!(
-            disclosed_once(id, Some(&visualize))
-                .unwrap()
-                .contains(&preview)
-        );
+        let tools = disclosed_once(id, &|injected| !injected.tools.contains(&visualize)).tools;
+        assert!(tools.contains(&preview) && tools.contains(&terminal[0]));
     }
-    let servers = given(later);
-    assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_PREVIEW.to_owned()));
-    assert!(!servers.contains(&agent::McpRegistration::SERVER_NAME_VISUALIZE.to_owned()));
+    pipe.cmd(tcode_protocol::test_support::cmd::patch(
+        tcode_protocol::SettingsPatch::TcodePlugin {
+            id: "terminal".into(),
+            enabled: Some(false),
+        },
+    ));
+    for id in [first, later, without_preview] {
+        let tools = disclosed_once(id, &|injected| !injected.tools.contains(&terminal[0])).tools;
+        assert!(tools.contains(&preview));
+        assert!(terminal.iter().all(|tool| !tools.contains(tool)));
+    }
+    assert_eq!(
+        given(later),
+        ["tcode_preview", "tcode_control", "tcode_pull_requests"]
+    );
 
     pipe.cmd(tcode_protocol::test_support::cmd::patch(
         tcode_protocol::SettingsPatch::BrowserEnabled(false),
     ));
     for id in [first, later, without_preview] {
-        assert!(
-            !disclosed_once(id, Some(&preview))
-                .unwrap()
-                .contains(&preview)
-        );
+        disclosed_once(id, &|injected| !injected.tools.contains(&preview));
     }
-    let servers = given(without_preview);
-    assert!(!servers.contains(&agent::McpRegistration::SERVER_NAME_PREVIEW.to_owned()));
-    assert!(!servers.contains(&agent::McpRegistration::SERVER_NAME_VISUALIZE.to_owned()));
+    assert_eq!(
+        given(without_preview),
+        ["tcode_control", "tcode_pull_requests"]
+    );
     pipe.shutdown();
 }
 

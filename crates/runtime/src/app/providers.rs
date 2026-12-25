@@ -350,6 +350,7 @@ impl ProviderCatalog {
             login_shell_unread: self.login_shell_unread.clone(),
             plugins,
             harnesses: Vec::new(),
+            tcode_plugins: Vec::new(),
         }
     }
 }
@@ -2010,7 +2011,7 @@ pub(super) struct McpServers {
     pub(super) preview: Option<agent::McpRegistration>,
     pub(super) computer_use: Option<agent::McpRegistration>,
     pub(super) control: Option<agent::McpRegistration>,
-    pub(super) visualize: Option<agent::McpRegistration>,
+    pub(super) plugins: Vec<agent::McpRegistration>,
 }
 
 pub(super) fn session_options(
@@ -2076,14 +2077,15 @@ pub(super) fn session_options(
                 .mcp_servers
                 .then_some(servers.control)
                 .flatten(),
-            meta.provider
-                .caps()
-                .mcp_servers
-                .then_some(servers.visualize)
-                .flatten(),
         ]
         .into_iter()
         .flatten()
+        .chain(
+            servers
+                .plugins
+                .into_iter()
+                .filter(|_| meta.provider.caps().mcp_servers),
+        )
         .collect(),
         launch_env,
         extra_args,

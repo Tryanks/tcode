@@ -1,6 +1,6 @@
 use agent::{PluginInstallation, PluginSource};
 use gpui::{TestAppContext, VisualTestContext};
-use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings};
+use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings, SettingsPatch};
 use tcode_protocol::{Command, CommandResponse, ProvidersStatus, ServerEvent, Topic};
 
 use super::*;
@@ -185,31 +185,81 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
     ]
 }
 
-fn open_plugins(
-    settings: Settings,
-    catalogs: Vec<ProviderPluginCatalog>,
-    cx: &mut TestAppContext,
-) -> (ScriptedHost, &mut VisualTestContext) {
+fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestAppContext) -> ScriptedHost {
     let host = ScriptedHost::remote("studio", "Studio", cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.seed_index(
         vec![project_at("tcode", std::path::Path::new(ROOT))],
         Vec::new(),
     );
-    host.push(Topic::Providers, providers(catalogs));
+    host.push(Topic::Providers, providers);
+    host
+}
+
+fn open_plugins(
+    settings: Settings,
+    catalogs: Vec<ProviderPluginCatalog>,
+    cx: &mut TestAppContext,
+) -> (ScriptedHost, &mut VisualTestContext) {
+    let (host, _, cx) = open_settings("plugins", settings, providers(catalogs), cx);
+    (host, cx)
+}
+
+fn open_settings<'a>(
+    section: &'static str,
+    settings: Settings,
+    providers: ServerEvent,
+    cx: &'a mut TestAppContext,
+) -> (
+    ScriptedHost,
+    Entity<SettingsPage>,
+    &'a mut VisualTestContext,
+) {
+    let host = studio(settings, providers, cx);
     let window_state = cx.new(|_| WindowState::default());
     let page_store = host.store.clone();
-    let (_, cx) = crate::test_client::add_root_view(cx, |window, cx| {
+    let (page, cx) = crate::test_client::add_root_view(cx, |window, cx| {
         cx.new(|cx| {
             let mut page = SettingsPage::new(page_store, window_state, window, cx);
-            page.open_section("plugins", cx);
+            page.open_section(section, cx);
             page
         })
     });
     resize(cx, 1400., 1600.);
     cx.run_until_parked();
     draw(cx);
-    (host, cx)
+    (host, page, cx)
+}
+
+fn listing(on: &[(&str, bool)]) -> ServerEvent {
+    let ServerEvent::ProvidersReplaced(mut status) = providers(catalogs()) else {
+        unreachable!();
+    };
+    status.tcode_plugins = on
+        .iter()
+        .map(|(id, on)| tcode_protocol::TcodePluginStatus {
+            id: (*id).into(),
+            on: *on,
+        })
+        .collect();
+    ServerEvent::ProvidersReplaced(status)
+}
+
+fn patches(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<SettingsPatch> {
+    take_commands(host, cx)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::PatchSettings { patch } => Some(patch),
+            _ => None,
+        })
+        .collect()
+}
+
+fn switched(id: &str, enabled: Option<bool>) -> SettingsPatch {
+    SettingsPatch::TcodePlugin {
+        id: id.into(),
+        enabled,
+    }
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -366,4 +416,126 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
     );
     replicate(&host, pending, cx);
     assert!(cx.debug_bounds("plugin-challenge-accept").is_none());
+}
+
+#[gpui::test]
+fn an_older_host_keeps_the_visualize_row_in_control(cx: &mut TestAppContext) {
+    let (host, page, cx) = open_settings("control", settings(), providers(catalogs()), cx);
+    click("visualize-enabled", cx);
+    assert_eq!(patches(&host, cx), [SettingsPatch::VisualizeEnabled(false)]);
+
+    page.update(cx, |page, cx| page.open_section("plugins", cx));
+    draw(cx);
+    assert!(cx.debug_bounds("plugins-tab-claude").is_some());
+    assert!(cx.debug_bounds("plugins-tab-tcode").is_none());
+    assert!(
+        cx.debug_bounds("plugins-refresh").is_some(),
+        "the first harness's page is shown"
+    );
+}
+
+#[gpui::test]
+fn the_tcode_tab_is_first_when_the_host_lists_plugins(cx: &mut TestAppContext) {
+    let (_host, page, cx) = open_settings(
+        "plugins",
+        settings(),
+        listing(&[("visualize", true), ("terminal", true)]),
+        cx,
+    );
+    let tcode = cx.debug_bounds("plugins-tab-tcode").expect("the Tcode tab");
+    let harness = cx
+        .debug_bounds("plugins-tab-claude")
+        .expect("a harness tab");
+    assert!(tcode.left() < harness.left());
+    assert!(
+        cx.debug_bounds("tcode-plugin-visualize").is_some(),
+        "the first tab is the one shown"
+    );
+    click("plugins-tab-claude", cx);
+    assert!(cx.debug_bounds("plugins-refresh").is_some());
+    assert!(cx.debug_bounds("tcode-plugin-visualize").is_none());
+
+    page.update(cx, |page, cx| page.open_section("control", cx));
+    draw(cx);
+    assert!(cx.debug_bounds("control-enabled").is_some());
+    assert!(cx.debug_bounds("visualize-enabled").is_none());
+}
+
+#[gpui::test]
+fn the_tcode_row_opens_its_page(cx: &mut TestAppContext) {
+    let host = studio(settings(), listing(&[("terminal", true)]), cx);
+    let store = host.store.clone();
+    let window_state = cx.new(|_| WindowState::default().with_compact(true));
+    let (_, cx) = crate::test_client::add_root_view(cx, |window, cx| {
+        cx.new(|cx| PluginsSettingsPanel::new(store, window_state, ScrollHandle::new(), window, cx))
+    });
+    crate::test_frames::resize_phone(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("tcode-plugin-terminal").is_none());
+    click("plugins-tcode", cx);
+    assert!(cx.debug_bounds("tcode-plugin-terminal").is_some());
+    click("plugins-back", cx);
+    assert!(cx.debug_bounds("plugins-tcode").is_some());
+}
+
+#[gpui::test]
+fn a_plugin_switch_sends_its_patch(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_settings(
+        "plugins",
+        settings(),
+        listing(&[("visualize", true), ("terminal", true)]),
+        cx,
+    );
+    assert!(cx.debug_bounds("reset-tcode-plugin-visualize").is_none());
+    click("tcode-plugin-visualize", cx);
+    click("tcode-plugin-terminal", cx);
+    assert_eq!(
+        patches(&host, cx),
+        [
+            switched("visualize", Some(false)),
+            switched("terminal", Some(false))
+        ]
+    );
+
+    let mut stored = settings();
+    stored.visualize.enabled = false;
+    stored.tcode_plugins.insert("terminal".into(), false);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(stored));
+    host.push(
+        Topic::Providers,
+        listing(&[("visualize", false), ("terminal", false)]),
+    );
+    draw_settled(cx);
+    click("reset-tcode-plugin-visualize", cx);
+    click("reset-tcode-plugin-terminal", cx);
+    assert_eq!(
+        patches(&host, cx),
+        [switched("visualize", None), switched("terminal", None)]
+    );
+}
+
+#[gpui::test]
+fn a_plugin_this_client_does_not_know_can_still_be_switched(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_settings("plugins", settings(), listing(&[("later", true)]), cx);
+    click("tcode-plugin-later", cx);
+    assert_eq!(patches(&host, cx), [switched("later", Some(false))]);
+}
+
+#[gpui::test]
+fn the_terminal_row_says_when_it_follows_control(cx: &mut TestAppContext) {
+    let (host, _, cx) = open_settings(
+        "plugins",
+        settings(),
+        listing(&[("visualize", true), ("terminal", true)]),
+        cx,
+    );
+    assert!(cx.debug_bounds("tcode-plugin-terminal-note").is_some());
+    assert!(cx.debug_bounds("tcode-plugin-visualize-note").is_none());
+
+    let mut stored = settings();
+    stored.tcode_plugins.insert("terminal".into(), true);
+    host.push(Topic::Settings, ServerEvent::SettingsSnapshot(stored));
+    draw(cx);
+    assert!(cx.debug_bounds("tcode-plugin-terminal").is_some());
+    assert!(cx.debug_bounds("tcode-plugin-terminal-note").is_none());
 }

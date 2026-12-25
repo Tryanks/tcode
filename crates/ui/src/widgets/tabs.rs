@@ -35,9 +35,11 @@ enum Form {
 pub struct TabItem {
     id: ElementId,
     label: SharedString,
+    aria_label: Option<SharedString>,
     icon: Option<Icon>,
     selected: bool,
     count: Option<usize>,
+    marks: Option<ElementBuilder>,
     trailing: Option<ElementBuilder>,
     on_click: Option<ClickHandler>,
     context_menu: Option<MenuBuilder>,
@@ -48,23 +50,28 @@ impl TabItem {
         Self {
             id: id.into(),
             label: label.into(),
+            aria_label: None,
             icon: None,
             selected: false,
             count: None,
+            marks: None,
             trailing: None,
             on_click: None,
             context_menu: None,
         }
     }
     crate::builders!(into into => pub icon(impl Into<Icon>));
-    crate::builders!(val => pub selected(bool));
+    crate::builders!(val => pub selected(bool), pub aria_label(Option<SharedString>));
     crate::builders!(some => pub count(usize));
     crate::builders!(rc =>
+        pub marks(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
         pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
         pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
         pub context_menu(impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static),
     );
 }
+
+impl FluentBuilder for TabItem {}
 
 #[derive(IntoElement)]
 pub struct TabBar {
@@ -555,9 +562,11 @@ fn render_item(
     let TabItem {
         id,
         label,
+        aria_label,
         icon,
         selected,
         count: tally,
+        marks,
         trailing,
         on_click,
         context_menu,
@@ -589,14 +598,16 @@ fn render_item(
         cx,
     );
     let on_hover = Rc::new(on_hover);
+    let marks = marks.filter(|_| !icon_only).map(|build| build(window, cx));
     let trailing = trailing
         .filter(|_| !icon_only)
         .map(|build| build(window, cx));
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let theme = cx.theme();
+    let accessible = aria_label.unwrap_or_else(|| label.clone());
     let accessible = match tally {
-        Some(tally) => crate::tr_s!("tabs.with_count", label = label.clone(), count = tally).into(),
-        None => label.clone(),
+        Some(tally) => crate::tr_s!("tabs.with_count", label = accessible, count = tally).into(),
+        None => accessible,
     };
     let gap = px(if compact { 8. } else { 6. });
     let selector = id.to_string();
@@ -656,6 +667,7 @@ fn render_item(
                 )
             })
         })
+        .children(marks)
         .when(icon_only, |this| this.with_text_tooltip(label))
         .when_some(on_click, |tab, handler| {
             tab.on_click(move |event, window, cx| handler(event, window, cx))
@@ -831,6 +843,14 @@ mod tests {
             TabBar::new("bar").item(
                 TabItem::new("tab", "Terminal")
                     .on_click(move |_, _, _| select.set((select.get().0 + 1, select.get().1)))
+                    .marks(|_, _| {
+                        div()
+                            .id("mark")
+                            .debug_selector(|| "mark".into())
+                            .child("exit 3")
+                            .with_text_tooltip("Exited")
+                            .into_any_element()
+                    })
                     .trailing(move |_, _| {
                         let close = close.clone();
                         crate::widgets::Button::new("close")
@@ -844,7 +864,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_trailing_control_does_not_activate_its_tab(cx: &mut TestAppContext) {
+    fn a_mark_activates_its_tab_and_a_trailing_control_does_not(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
         let clicks = Rc::new(Cell::new((0, 0)));
         let (_, cx) = cx.add_window_view({
@@ -858,5 +878,8 @@ mod tests {
         let tab = bounds(cx, "tab");
         cx.simulate_click(tab.center(), Modifiers::default());
         assert_eq!(clicks.get(), (1, 1));
+        let mark = bounds(cx, "mark");
+        cx.simulate_click(mark.center(), Modifiers::default());
+        assert_eq!(clicks.get(), (2, 1));
     }
 }

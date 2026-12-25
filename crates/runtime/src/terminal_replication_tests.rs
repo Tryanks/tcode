@@ -92,7 +92,7 @@ impl Replica {
 }
 
 fn host_frame(terminal: &term::Terminal) -> TerminalFrame {
-    let snapshot = terminal.peek_snapshot();
+    let snapshot = terminal.grid().peek_with_history(0);
     let mut projector = term::Projector::default();
     let visible = (0..snapshot.screen_lines)
         .map(|r| projector.visible_row(&snapshot, r))
@@ -105,7 +105,7 @@ fn host_frame(terminal: &term::Terminal) -> TerminalFrame {
         styles: projector.into_styles(),
         visible,
         lines_evicted: snapshot.lines_evicted,
-        title: snapshot.title.clone(),
+        title: terminal.label(),
         exited: snapshot.exited,
         exit_code: snapshot.exit_code,
         ..TerminalFrame::default()

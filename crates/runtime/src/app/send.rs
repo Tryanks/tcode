@@ -905,6 +905,9 @@ impl AppState {
             message_id: Some(message_id.to_owned()),
             due: None,
             delivery: how,
+            terminal: None,
+            text: None,
+            cut: None,
         };
         let sender = sender.to_owned();
         self.record_event(&sender, &AgentEvent::ControlAction(receipt), cx);
@@ -1386,18 +1389,28 @@ impl AppState {
         task_id: Option<String>,
         cx: &HostCx,
     ) -> Result<(), tcode_protocol::ProtocolError> {
+        if self.resident(target_id).is_none() {
+            return Err(provider_command_error("The thread is not open."));
+        }
+        let held_stopped = self.stop_held_work(target_id, task_id.as_deref(), cx);
+        if held_stopped && task_id.is_some() {
+            return Ok(());
+        }
         let active = self
             .resident_mut(target_id)
             .ok_or_else(|| provider_command_error("The thread is not open."))?;
         for role in active.seats_running(task_id.as_deref()) {
             active.in_seat(role, |active| {
-                if !active
+                let stops = active
                     .meta
                     .provider
                     .caps()
                     .background
-                    .is_some_and(|control| control.stop.stops())
-                {
+                    .is_some_and(|control| control.stop.stops());
+                if held_stopped && !(stops && active.background_task_count > 0) {
+                    return Ok(());
+                }
+                if !stops {
                     return Err(provider_command_error(
                         "This provider cannot stop background work.",
                     ));

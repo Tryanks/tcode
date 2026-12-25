@@ -9,8 +9,7 @@ use control_mcp::{
     CreateProjectResponse, GitOp, GitParams, MoveThreadParams, MoveThreadResponse, Outcome,
     PatchSettingsParams, PullRequestOp, PullRequestParams, RewindParams, RewindScope, RunChange,
     RunOp, RunResult, SendDelivery, SendMessageParams, SendMode, SendResponse, SendResult,
-    SetModelGuideParams, StartThreadParams, StartThreadResponse, TerminalOp, TerminalParams,
-    Workspace,
+    SetModelGuideParams, StartThreadParams, StartThreadResponse, Workspace,
 };
 use tcode_core::control::{StartedBy, action};
 use tcode_core::mention::{AgentTarget, MentionRef};
@@ -103,10 +102,6 @@ fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
 
 pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
     !patch.is_display_preference()
-}
-
-control_dtos! {
-    struct TerminalAnswer { thread_id: String, ?terminal_id: u64, status: &'static str, ?note: &'static str }
 }
 
 fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
@@ -1511,95 +1506,6 @@ impl AppState {
                 })
             },
         )
-    }
-
-    pub(super) fn op_terminal(
-        &mut self,
-        caller: &Caller,
-        params: TerminalParams,
-        cx: &mut HostCx,
-    ) -> Result<serde_json::Value, String> {
-        let target = params.thread_id;
-        let answer = match params.op {
-            TerminalOp::Open => {
-                if self.resident(&target).is_none() {
-                    let meta = self
-                        .find_meta(&target)
-                        .filter(|meta| meta.archived_at.is_none())
-                        .ok_or_else(|| format!("refused: thread {target} is archived"))?;
-                    self.load_background_session(meta, cx);
-                }
-                self.validate_command_target(&Command::NewTerminal {
-                    session_id: target.clone(),
-                })
-                .map_err(refusal)?;
-                self.new_terminal(&target, cx);
-                self.audit(caller, &target, action::TERMINAL_OPEN, None, cx);
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: None,
-                    status: "opening",
-                    note: Some(
-                        "the shell starts in the background; get_thread lists its terminal id",
-                    ),
-                }
-            }
-            TerminalOp::Input { terminal_id, text } => {
-                self.terminal_in_thread(terminal_id, &target)?;
-                self.validate_command_target(&Command::TerminalInput {
-                    terminal_id,
-                    bytes: text.clone().into_bytes(),
-                })
-                .map_err(refusal)?;
-                self.write_terminal_input(terminal_id, text.into_bytes(), cx);
-                self.audit(
-                    caller,
-                    &target,
-                    action::TERMINAL_INPUT,
-                    Some(terminal_id.to_string()),
-                    cx,
-                );
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: Some(terminal_id),
-                    status: "written",
-                    note: None,
-                }
-            }
-            TerminalOp::Close { terminal_id } => {
-                self.terminal_in_thread(terminal_id, &target)?;
-                self.validate_command_target(&Command::CloseTerminal {
-                    session_id: target.clone(),
-                    terminal_id,
-                })
-                .map_err(refusal)?;
-                self.close_terminal(&target, terminal_id, cx);
-                self.audit(
-                    caller,
-                    &target,
-                    action::TERMINAL_CLOSE,
-                    Some(terminal_id.to_string()),
-                    cx,
-                );
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: Some(terminal_id),
-                    status: "closed",
-                    note: None,
-                }
-            }
-        };
-        Ok(serde_json::json!(answer))
-    }
-
-    fn terminal_in_thread(&self, terminal_id: u64, thread_id: &str) -> Result<(), String> {
-        if self.terminal_owner(terminal_id) == Some(thread_id) {
-            Ok(())
-        } else {
-            Err(format!(
-                "refused: terminal {terminal_id} is not one of thread {thread_id}'s terminals"
-            ))
-        }
     }
 
     pub(super) fn op_rewind(

@@ -246,7 +246,7 @@ impl AppState {
             _ => None,
         };
         if project.is_some_and(|project| self.project_moving(project)) {
-            return Some(moving());
+            return Some(project_moving());
         }
         let id = command.session_id()?;
         if matches!(
@@ -261,7 +261,7 @@ impl AppState {
             return None;
         }
         if self.thread_moving(id) {
-            return Some(moving());
+            return Some(project_moving());
         }
         if self.current_meta(id).is_none()
             && let Some(machine) = self.moved_thread_machine(id)
@@ -287,10 +287,14 @@ impl AppState {
         let parked = |destination: ConversationDestination| {
             self.terminal_workspaces
                 .get(&destination)
-                .map_or(0, |workspace| workspace.terminals.len())
+                .into_iter()
+                .flat_map(|workspace| &workspace.terminals)
+                .filter(|entry| entry.terminal.exit().is_none())
+                .count()
         };
         for meta in threads {
             terminals += parked(ConversationDestination::Thread(meta.id.clone()));
+            terminals += self.model_terminals_starting(&meta.id);
             pending += self.approval_requests(&meta.id).len();
             let Some(active) = self.resident(&meta.id) else {
                 continue;
@@ -433,6 +437,8 @@ impl AppState {
     fn stop_moving_providers(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
             self.stop_resident(id, cx);
+            self.terminal_workspaces
+                .remove(&ConversationDestination::Thread(id.clone()));
         }
     }
 
@@ -793,7 +799,7 @@ impl AppState {
     }
 }
 
-fn moving() -> ProtocolError {
+pub(in crate::app) fn project_moving() -> ProtocolError {
     refusal(
         PROJECT_MOVING,
         "This project is moving to another machine; wait for the move to end or cancel it.",

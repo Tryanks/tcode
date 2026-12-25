@@ -806,6 +806,20 @@ impl WorkspaceStore {
             cx,
         );
     }
+    pub fn show_terminal_for(
+        &mut self,
+        session_id: String,
+        terminal_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .thread_conversation_ui(Some(&session_id))
+            .is_some_and(|ui| ui.terminal_open)
+        {
+            self.toggle_terminal_panel_for(session_id.clone(), cx);
+        }
+        self.activate_terminal_for(session_id, terminal_id);
+    }
     pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;

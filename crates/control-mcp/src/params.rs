@@ -176,7 +176,6 @@ param_types! {
     }
     struct ListProvidersParams @default @schema {}
     struct GetSettingsParams @default @schema { ? keys: Vec<String> => "Top-level settings keys to return; omit for all." }
-    struct ReadTerminalParams @default @schema { terminal_id: u64 => "The terminal id, as get_thread lists it." }
     struct ReviewCandidatesParams @default @schema {
         ? scope: ControlScope => SCOPE,
         ? since: u64 => "Settled threads are included only when active at or after this unix time in ms; omit for the last seven days.",
@@ -306,11 +305,6 @@ param_types! {
         #[serde(default)] cancel: bool => "Cancel the request the provider's native way. Supply cancel: true or option, never both.",
     }
     struct ReportResultParams @schema { text: String => "The complete final report, verbatim. Do not summarize or truncate; this exact text is what the thread that started you receives." }
-    enum TerminalOp @schema @snake { Open, Input { terminal_id: u64, text: String }, Close { terminal_id: u64 } }
-    struct TerminalParams @schema {
-        thread_id: String => "The thread whose terminal panel to act in.",
-        op: TerminalOp => "open, {\"input\": {\"terminal_id\", \"text\"}} or {\"close\": {\"terminal_id\"}}.",
-    }
     struct DeleteThreadsParams @schema {
         thread_ids: Vec<String> => "The threads to delete; descendants go with them.",
         ? remove_worktree: bool => "Also remove each thread's dedicated worktree.",

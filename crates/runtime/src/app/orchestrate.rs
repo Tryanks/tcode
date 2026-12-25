@@ -1,4 +1,5 @@
 use super::active_session::{Envelope, QueuedMessageKind};
+use super::tcode_plugins::PluginSlot;
 use super::*;
 use tcode_core::control::RemoteParent;
 use tcode_core::notice::{
@@ -48,6 +49,16 @@ macro_rules! impl_token_registry {
 impl_token_registry! {
     preview_mcp::TokenRegistry visualize_mcp::TokenRegistry
     control_mcp::TokenRegistry pull_request_mcp::TokenRegistry
+    terminal_mcp::TokenRegistry
+}
+
+impl TokenRegistry for Box<dyn TokenRegistry + Send + Sync> {
+    fn register_token(&self, id: &str) -> String {
+        (**self).register_token(id)
+    }
+    fn revoke_token(&self, id: &str, token: &str) {
+        (**self).revoke_token(id, token);
+    }
 }
 
 impl TokenRegistry for computer_use_mcp::TokenRegistry {
@@ -126,8 +137,7 @@ pub(super) struct McpWiring {
     pub(super) control_thread_access:
         Arc<std::sync::Mutex<HashMap<String, control_mcp::ThreadAccess>>>,
     pub(super) control_source: Option<control_mcp::AccessSource>,
-    pub(super) visualize: McpSlot<visualize_mcp::TokenRegistry>,
-    pub(super) visualize_offered: Option<visualize_mcp::Offered>,
+    pub(super) plugins: Vec<PluginSlot>,
     pub(super) unavailable: Option<String>,
 }
 
@@ -162,24 +172,6 @@ impl AppState {
         self.mcp.computer_use.attach(url, tokens);
     }
 
-    pub fn attach_visualize_mcp(&mut self, server: visualize_mcp::VisualizeMcpServer) {
-        server.offered.set(self.settings.visualize.enabled);
-        self.mcp.visualize.attach(server.url, server.tokens);
-        self.mcp.visualize_offered = Some(server.offered);
-    }
-
-    pub(super) fn visualize_offered(&self, meta: &SessionMeta) -> bool {
-        self.settings.visualize.enabled
-            && self.mcp.visualize.url.is_some()
-            && meta.provider.caps().mcp_servers
-    }
-
-    pub(super) fn refresh_visualize_offered(&self) {
-        if let Some(offered) = &self.mcp.visualize_offered {
-            offered.set(self.settings.visualize.enabled);
-        }
-    }
-
     pub(super) fn revoke_mcp_registrations(
         &mut self,
         session_id: &str,
@@ -201,7 +193,7 @@ impl AppState {
         if let Some(source) = &self.mcp.control_source {
             source.forget(session_id);
         }
-        self.mcp.visualize.revoke(session_id);
+        self.revoke_tcode_plugins(session_id);
     }
 
     pub(super) fn mcp_server_instructions(
@@ -225,11 +217,6 @@ impl AppState {
                 computer_use_mcp::tools::INSTRUCTIONS,
                 self.mcp.computer_use.registrations.contains_key(id),
             ),
-            (
-                agent::McpRegistration::SERVER_NAME_VISUALIZE,
-                visualize_mcp::INSTRUCTIONS,
-                self.mcp.visualize.registrations.contains_key(id),
-            ),
         ];
         let control_instructions = self
             .mcp
@@ -241,7 +228,9 @@ impl AppState {
         servers
             .into_iter()
             .filter(|(_, _, registered)| *registered)
-            .map(|(name, text, _)| (name, text.to_owned()))
+            .map(|(name, text, _)| (name, text))
+            .chain(self.registered_tcode_plugin_instructions(id))
+            .map(|(name, text)| (name, text.to_owned()))
             .chain(
                 control_instructions
                     .map(|text| (agent::McpRegistration::SERVER_NAME_CONTROL, text)),
@@ -264,8 +253,8 @@ impl AppState {
         let computer_use =
             computer_use_attaches(provider, &self.settings) && self.mcp.computer_use.url.is_some();
         let control = self.control_server_offered(meta);
-        let visualize = self.visualize_offered(meta);
-        if !(pull_requests || preview || computer_use || control || visualize) {
+        let plugins = self.offered_tcode_plugin_tools(meta);
+        if !(pull_requests || preview || computer_use || control || !plugins.is_empty()) {
             return None;
         }
         let id = meta.id.as_str();
@@ -329,8 +318,8 @@ impl AppState {
                 self.control_offering(meta).tools,
             );
         }
-        if let Some(list) = visualize.then(visualize_mcp::tool_descriptions) {
-            offer(agent::McpRegistration::SERVER_NAME_VISUALIZE, list);
+        for (_, plugin) in plugins {
+            offer(plugin.server, (plugin.descriptions)());
         }
         Some(tcode_protocol::InjectedTools {
             tools,
@@ -405,6 +394,7 @@ impl AppState {
 
     pub(crate) fn cancel_child(&mut self, thread_id: &str, cx: &mut HostCx) {
         self.clear_approvals(thread_id);
+        self.end_held_work(thread_id, cx);
         if self.residents.live.contains_key(thread_id) {
             if let Some(child) = self.resident_mut(thread_id) {
                 child.queue.clear();
@@ -1012,7 +1002,7 @@ impl AppState {
         self.queue_automatic_turn(
             parent_id,
             |parent| {
-                let id = parent.push_or_merge_orchestrate_callback(text);
+                let id = parent.push_or_merge_orchestrate_callback(text, space.as_deref());
                 if let Some(message) = parent.queue.iter_mut().find(|message| message.id == id) {
                     message.reports.extend(reports);
                     message.space = space.or(message.space.take());

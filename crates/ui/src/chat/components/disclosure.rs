@@ -28,9 +28,20 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
         },
         HostNotice::Control(messages) => messages
             .iter()
-            .map(|message| match super::super::model::control_wake(message) {
-                Some(wake) => wake.label(),
-                None => message.clone(),
+            .map(|message| {
+                if let Some(wake) = super::super::model::control_wake(message) {
+                    return wake.label();
+                }
+                match super::super::tcode_plugins::notice(message) {
+                    Some(told) => {
+                        let detail = told
+                            .detail
+                            .map(|detail| tr_s!("chat.detail_suffix", detail = one_line(&detail)))
+                            .unwrap_or_default();
+                        format!("{}{detail}", told.sentence)
+                    }
+                    None => message.clone(),
+                }
             })
             .collect::<Vec<_>>()
             .join(" · "),

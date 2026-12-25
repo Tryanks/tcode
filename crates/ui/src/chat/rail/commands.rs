@@ -549,6 +549,7 @@ mod tests {
             listed: true,
             stopping_since: None,
             ended: false,
+            terminal: None,
         };
         let mut commands = Commands::default();
         commands.sync(

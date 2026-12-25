@@ -355,8 +355,8 @@ impl GridEmulator {
         self.read(scrolled_before, budget, true)
     }
 
-    pub fn peek_snapshot(&self) -> TermSnapshot {
-        self.read(0, 0, false)
+    pub fn peek_with_history(&self, rows: usize) -> TermSnapshot {
+        self.read(0, rows, false)
     }
 
     fn read(&self, scrolled_before: u64, budget: usize, consume: bool) -> TermSnapshot {
@@ -479,6 +479,12 @@ impl GridEmulator {
         self.core.osc_title.lock_recover().clone()
     }
 
+    #[cfg(feature = "pty")]
+    pub(crate) fn exit(&self) -> Option<Option<i32>> {
+        let lifecycle = self.core.lifecycle.lock_recover();
+        lifecycle.exited.then_some(lifecycle.exit_code)
+    }
+
     pub fn set_exited(&self, exit_code: Option<i32>) {
         let mut lifecycle = self.core.lifecycle.lock_recover();
         lifecycle.exited = true;
@@ -553,7 +559,7 @@ mod tests {
         let emulator = emulator();
         emulator.snapshot_since(0, 0);
         emulator.feed(b"written");
-        assert!(emulator.peek_snapshot().row_damage[0]);
+        assert!(emulator.peek_with_history(0).row_damage[0]);
 
         let snapshot = emulator.snapshot_since(0, 0);
         assert!(snapshot.row_damage[0]);

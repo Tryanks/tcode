@@ -292,6 +292,7 @@ pub mod action {
     pub const RESPOND_INPUT: &str = "respond_input";
     /// Detail: the approval id.
     pub const RESPOND_APPROVAL: &str = "respond_approval";
+    pub const TERMINAL_RUN: &str = "terminal_run";
     pub const TERMINAL_OPEN: &str = "terminal_open";
     /// Detail: the terminal id.
     pub const TERMINAL_INPUT: &str = "terminal_input";
@@ -362,5 +363,39 @@ crate::serde_types! {
         /// Unix milliseconds.
         at: u64,
         action: ControlAction,
+    }
+}
+
+const RECORDED_BYTES: usize = 4096;
+
+pub fn recorded(text: &str) -> (String, Option<u64>) {
+    let kept = &text[..text.floor_char_boundary(RECORDED_BYTES)];
+    let cut = text.len() - kept.len();
+    (kept.to_owned(), (cut > 0).then_some(cut as u64))
+}
+
+pub fn typed(text: &str) -> String {
+    let quoted = serde_json::Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_owned()
+}
+
+pub fn recorded_suffix(action: &ControlAction) -> String {
+    let text = action
+        .text
+        .as_deref()
+        .map(|text| format!(" \"{}\"", typed(text)));
+    let cut = action.cut.map(|bytes| format!(" (+{bytes} bytes)"));
+    text.into_iter().chain(cut).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_keeps_whole_characters_within_4096_bytes_and_counts_the_rest() {
+        let start = "a".repeat(4095);
+        assert_eq!(recorded(&format!("{start}éb")), (start.clone(), Some(3)));
+        assert_eq!(recorded(&format!("{start}b")), (format!("{start}b"), None));
     }
 }

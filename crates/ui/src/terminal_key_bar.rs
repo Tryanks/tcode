@@ -414,6 +414,9 @@ mod tests {
             id: 7,
             title: "shell".into(),
             exited: false,
+            command: None,
+            exit_code: None,
+            by_model: false,
         }];
         status.active_terminal_id = Some(7);
         status.terminal_open = true;

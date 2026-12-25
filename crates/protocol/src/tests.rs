@@ -194,6 +194,100 @@ fn tcode_update_checks_have_a_literal_wire() {
 }
 
 #[test]
+fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
+    fn decode<T: DeserializeOwned>(line: &str) -> Result<T, ProtocolError> {
+        serde_json::from_str(line).map_err(|error| ProtocolError::decode(error.to_string()))
+    }
+    for (enabled, wire) in [(Some(false), json!(false)), (None, json!(null))] {
+        assert_wire(
+            &SettingsPatch::TcodePlugin {
+                id: "terminal".into(),
+                enabled,
+            },
+            json!({"type": "tcode_plugin", "content": {"id": "terminal", "enabled": wire}}),
+            decode,
+        );
+    }
+    assert_wire(
+        &TcodePluginStatus {
+            id: "terminal".into(),
+            on: true,
+        },
+        json!({"id": "terminal", "on": true}),
+        decode,
+    );
+
+    let mut terminal = TerminalStatus {
+        id: 7,
+        title: "zsh".into(),
+        exited: false,
+        command: None,
+        exit_code: None,
+        by_model: false,
+    };
+    assert_wire(
+        &terminal,
+        json!({"id": 7, "title": "zsh", "exited": false}),
+        decode,
+    );
+    terminal.exited = true;
+    terminal.command = Some("npm test".into());
+    terminal.exit_code = Some(3);
+    terminal.by_model = true;
+    assert_wire(
+        &terminal,
+        json!({"id": 7, "title": "zsh", "exited": true, "command": "npm test", "exit_code": 3, "by_model": true}),
+        decode,
+    );
+
+    let mut row = BackgroundTaskStatus {
+        task: agent::BackgroundTask {
+            id: "terminal:7".into(),
+            name: "npm test".into(),
+            kind: agent::BackgroundKind::Command,
+            item_id: None,
+            started_at: 5,
+            started_reported: true,
+        },
+        listed: true,
+        stopping_since: None,
+        ended: false,
+        terminal: None,
+    };
+    let mut wire = json!({
+        "task": {"id": "terminal:7", "name": "npm test", "kind": "command", "started_at": 5, "started_reported": true},
+        "listed": true,
+    });
+    assert_wire(&row, wire.clone(), decode);
+    row.terminal = Some(7);
+    wire["terminal"] = json!(7);
+    assert_wire(&row, wire, decode);
+
+    let mut action = agent::ControlAction {
+        actor_thread_id: "a".into(),
+        actor_title: "A".into(),
+        actor_machine: None,
+        action: "terminal_input".into(),
+        detail: Some("7".into()),
+        message_id: None,
+        due: None,
+        delivery: None,
+        terminal: None,
+        text: None,
+        cut: None,
+    };
+    let mut wire = json!({"actor_thread_id": "a", "actor_title": "A", "action": "terminal_input", "detail": "7"});
+    assert_wire(&action, wire.clone(), decode);
+    action.terminal = Some(7);
+    action.text = Some("y\r".into());
+    action.cut = Some(12);
+    wire["terminal"] = json!(7);
+    wire["text"] = json!("y\r");
+    wire["cut"] = json!(12);
+    assert_wire(&action, wire, decode);
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{
@@ -227,6 +321,7 @@ fn v40_acp_snapshots_show_all_models() {
         panic!()
     };
     assert_eq!(status.acp_models["demo"][0].id, "pro");
+    assert!(status.tcode_plugins.is_empty());
 }
 
 #[test]

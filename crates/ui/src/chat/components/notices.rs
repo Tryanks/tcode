@@ -219,6 +219,8 @@ pub(crate) fn activity_line(
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let tint = tone.map_or(muted, |tone| tone.foreground(cx));
+        let detail = detail.filter(|detail| !detail.trim().is_empty());
+        let whole = actor.is_none() && detail.is_some();
         let (before, after) = sentence.split_once(ACTOR).unwrap_or(("", &sentence));
         let mut said = h_flex()
             .min_w_0()
@@ -243,20 +245,23 @@ pub(crate) fn activity_line(
                 .min_w_0()
                 .flex_shrink_1()
                 .when(tone.is_some(), |text| text.text_color(tint))
-                .child(fade_text(after))
+                .child(if whole {
+                    after.into_any_element()
+                } else {
+                    fade_text(after).into_any_element()
+                })
         });
-        let detail = detail
-            .filter(|detail| !detail.trim().is_empty())
-            .map(|detail| {
-                div()
-                    .min_w_0()
-                    .flex_shrink_1()
-                    .dbg(format!("activity-detail-{key}"))
-                    .child(fade_text(tr_s!(
-                        "chat.detail_suffix",
-                        detail = one_line(&detail)
-                    )))
-            });
+        let detail = detail.map(|detail| {
+            div()
+                .min_w_0()
+                .flex_shrink_1()
+                .when(whole, |text| text.flex_1())
+                .dbg(format!("activity-detail-{key}"))
+                .child(fade_text(tr_s!(
+                    "chat.detail_suffix",
+                    detail = one_line(&detail)
+                )))
+        });
         let chevron = received.as_ref().map(|received| {
             crate::widgets::Chevron::owned_icon(
                 &motion,
@@ -296,8 +301,11 @@ pub(crate) fn activity_line(
                 .text_xs_tok(cx)
                 .text_color(muted),
             Icon::new(icon).flex_none().size(px(13.)).text_color(tint),
-            said,
-            ..detail,
+            kids!(
+                h_flex().min_w_0().flex_shrink_1().items_center(),
+                said,
+                ..detail
+            ),
             ..chevron,
             div().flex_1(),
             ..open,

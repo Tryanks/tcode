@@ -561,6 +561,21 @@ pub(crate) fn default_shell() -> (String, Vec<String>) {
     }
 }
 
+pub(crate) fn shell_command(command: &str) -> (String, Vec<String>) {
+    #[cfg(windows)]
+    let (shell, flags) = match std::env::var("COMSPEC") {
+        Ok(shell) => (shell, vec!["/c"]),
+        Err(_) => ("powershell.exe".to_string(), vec!["-Command"]),
+    };
+    #[cfg(not(windows))]
+    let (shell, flags) = (
+        unix_shell(std::env::var("SHELL").ok().as_deref()),
+        vec!["-l", "-i", "-c"],
+    );
+    let args = flags.into_iter().chain([command]);
+    (shell, args.map(str::to_owned).collect())
+}
+
 #[cfg(not(windows))]
 pub(crate) fn unix_shell(configured_shell: Option<&str>) -> String {
     configured_shell
@@ -598,4 +613,18 @@ pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
     create()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_line_goes_to_the_shell_as_an_interactive_login_shell() {
+        let (_, args) = shell_command("echo hi");
+        #[cfg(windows)]
+        assert_eq!(args, ["/c", "echo hi"]);
+        #[cfg(not(windows))]
+        assert_eq!(args, ["-l", "-i", "-c", "echo hi"]);
+    }
 }

@@ -629,16 +629,24 @@ impl TimelineView {
     ) -> AnyElement {
         let at: Option<SharedString> = entry.ts.map(|at| format_local_time(at).into());
         let Some(wake) = control_wake(message) else {
+            let told = crate::chat::tcode_plugins::notice(message);
+            let open = told
+                .as_ref()
+                .and_then(|told| self.terminal_link(told.terminal?, cx));
+            let (sentence, detail) = match told {
+                Some(told) => (told.sentence.into(), told.detail.map(String::from)),
+                None => (one_line(message), None),
+            };
             return notices::activity_line(
                 Activity {
                     key,
                     icon: IconName::Bell,
                     tone: None,
                     actor: None,
-                    sentence: one_line(message),
-                    detail: None,
+                    sentence,
+                    detail,
                     at,
-                    open: None,
+                    open,
                     received,
                 },
                 &self.motion,

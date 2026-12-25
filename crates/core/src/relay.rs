@@ -396,10 +396,14 @@ pub(crate) fn render_entry(body: &mut String, entry: &TimelineEntry) {
             body,
             "control",
             &action.actor_title,
-            &match &action.detail {
-                Some(detail) => format!("{}: {detail}", action.action),
-                None => action.action.clone(),
-            },
+            &format!(
+                "{}{}",
+                match &action.detail {
+                    Some(detail) => format!("{}: {detail}", action.action),
+                    None => action.action.clone(),
+                },
+                crate::control::recorded_suffix(action)
+            ),
         ),
         EntryContent::Item(ItemContent::ImageRead { path, .. }) => activity(
             body,
@@ -675,5 +679,32 @@ mod tests {
         let opening =
             Timeline::fold_events([ev::turn_started("t1"), ev::user("u1", "compare them")]);
         assert!(!has_meaningful_history(&opening) && render(&opening, 60_000).is_empty());
+    }
+
+    #[test]
+    fn a_relayed_thread_carries_what_was_typed() {
+        let tl = Timeline::fold_events([
+            ev::user("u1", "answer the prompt"),
+            agent::AgentEvent::ControlAction(agent::ControlAction {
+                actor_thread_id: "self".into(),
+                actor_title: "Setup".into(),
+                actor_machine: None,
+                action: "terminal_input".into(),
+                detail: Some("1766563201".into()),
+                message_id: None,
+                due: None,
+                delivery: None,
+                terminal: Some(1766563201),
+                text: Some("y\r".into()),
+                cut: Some(12),
+            }),
+            ev::assistant("a1", "Answered."),
+            ev::turn_done("t1"),
+        ]);
+        let relayed = render(&tl, 60_000);
+        assert!(
+            relayed.contains(r#"terminal_input: 1766563201 "y\r" (+12 bytes)"#),
+            "{relayed}"
+        );
     }
 }

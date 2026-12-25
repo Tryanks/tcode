@@ -14,9 +14,35 @@ pub(crate) use projection::{FRAME_INTERVAL, TerminalProjection, TerminalUpdate};
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) fn start_ids_at(secs: u64) {
+    NEXT_TERMINAL_ID.fetch_max(secs, Ordering::Relaxed);
+}
+
 pub struct TerminalEntry {
     pub id: u64,
     pub terminal: Arc<term::Terminal>,
+    pub command: Option<String>,
+    pub by_model: bool,
+    pub started_at: u64,
+    pub stopped: bool,
+}
+
+impl TerminalEntry {
+    pub fn title(&self) -> String {
+        match &self.command {
+            Some(command) => {
+                let line = command.trim_start().lines().next();
+                line.unwrap_or_default().to_owned()
+            }
+            None => self.terminal.label(),
+        }
+    }
+
+    pub(crate) fn restart(&mut self, terminal: term::Terminal, now_ms: u64) {
+        self.terminal = Arc::new(terminal);
+        self.started_at = now_ms;
+        self.stopped = false;
+    }
 }
 
 pub struct TerminalWorkspace {
@@ -81,14 +107,57 @@ impl TerminalWorkspace {
         self.terminals.iter().any(|entry| !entry.terminal.exited())
     }
 
-    pub fn push(&mut self, terminal: term::Terminal) -> u64 {
+    pub(crate) fn kept(&self) -> bool {
+        self.in_use() || self.terminals.iter().any(|entry| entry.by_model)
+    }
+
+    pub(crate) fn push(&mut self, terminal: term::Terminal, now_ms: u64) -> u64 {
+        let id = self.add(terminal, None, false, now_ms);
+        self.active_id = Some(id);
+        id
+    }
+
+    pub(crate) fn push_by_model(
+        &mut self,
+        terminal: term::Terminal,
+        command: Option<String>,
+        now_ms: u64,
+    ) -> u64 {
+        let id = self.add(terminal, command, true, now_ms);
+        self.active_id.get_or_insert(id);
+        id
+    }
+
+    fn add(
+        &mut self,
+        terminal: term::Terminal,
+        command: Option<String>,
+        by_model: bool,
+        now_ms: u64,
+    ) -> u64 {
         let id = NEXT_TERMINAL_ID.fetch_add(1, Ordering::Relaxed);
         self.terminals.push(TerminalEntry {
             id,
             terminal: Arc::new(terminal),
+            command,
+            by_model,
+            started_at: now_ms,
+            stopped: false,
         });
-        self.active_id = Some(id);
         id
+    }
+
+    pub(crate) fn remove(&mut self, id: u64) {
+        self.terminals.retain(|entry| entry.id != id);
+        self.splits
+            .retain(|split| split.first != id && split.second != id);
+        if self.active_id == Some(id) {
+            self.active_id = self.terminals.last().map(|entry| entry.id);
+        }
+        if self.terminals.is_empty() {
+            self.open = false;
+            self.height = tcode_protocol::terminal::DEFAULT_TERMINAL_HEIGHT;
+        }
     }
 
     pub fn split_for(&self, terminal_id: u64) -> Option<TerminalSplit> {

@@ -1050,6 +1050,7 @@ impl McpRegistration {
     pub const SERVER_NAME_PULL_REQUESTS: &'static str = "tcode_pull_requests";
     pub const SERVER_NAME_CONTROL: &'static str = "tcode_control";
     pub const SERVER_NAME_VISUALIZE: &'static str = "tcode_visualize";
+    pub const SERVER_NAME_TERMINAL: &'static str = "tcode_terminal";
     pub const VISUALIZE_MAX_HTML_BYTES: usize = 512 * 1024;
 
     pub fn codex_config_override(&self) -> String {
@@ -2581,7 +2582,7 @@ crate::wire::wire_types! {
     pub enum ApprovalDecision @eq @snake { Cancel, Option(String), Feedback(String) }
     pub enum ContextFreshness @copy @default @eq @snake { #[default] Unknown, Current, LastKnown, Compacting, AwaitingObservation }
     pub enum ChildRequestAnswer @eq @tag_kind { Approval { decision: ApprovalDecision, ? label: String }, Input { answers: serde_json::Map<String, serde_json::Value> } }
-    pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String, ? message_id: String, ? due: u64, ? delivery: DeliveryHow }
+    pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String, ? message_id: String, ? due: u64, ? delivery: DeliveryHow, ? terminal: u64, ? text: String, ? cut: u64 }
     pub enum DeliveryHow @copy @eq @snake { Steered, Started, AfterTurn, Scheduled }
     pub struct Compaction @default @eq @sdefault { in_progress: bool, trigger: Option<String>, pre_tokens: Option<u64>, post_tokens: Option<u64>, dropped_tokens: Option<u64>, duration_ms: Option<u64> }
     pub struct TokenUsage @copy @default @sdefault { freshness: ContextFreshness, turn_processed_tokens: Option<u64>, input_tokens: Option<u64>, cached_input_tokens: Option<u64>, output_tokens: Option<u64>, used_tokens: Option<u64>, ? prompt_tokens: u64, context_window: Option<u64>, total_processed_tokens: Option<u64>, cost_usd: Option<f64>, duration_ms: Option<u64> }

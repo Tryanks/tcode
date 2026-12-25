@@ -65,6 +65,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         remote_parent: None,
         remote_children: Vec::new(),
         remote_watches: Vec::new(),
+        terminal_runs: Vec::new(),
         created_at: 0,
         updated_at: 0,
     }

@@ -1260,16 +1260,27 @@ impl Render for TerminalDrawer {
                 cx,
             )
             .unwrap_or_default();
+        let status = self
+            .workspace_store
+            .read(cx)
+            .session_status_for(self.session_id.as_deref(), cx);
         let tabs = terminals
             .iter()
             .map(|(id, terminal)| {
                 terminal.watch_label(cx);
-                (
-                    *id,
-                    terminal.label(),
-                    terminal.exited(),
-                    self.bell_tabs.contains(id),
-                )
+                let told =
+                    status.and_then(|status| status.terminals.iter().find(|tab| tab.id == *id));
+                let command = told
+                    .and_then(|told| told.command.as_deref())
+                    .and_then(|command| command.trim_start().lines().next());
+                toolbar::TerminalTab {
+                    id: *id,
+                    label: command.map_or_else(|| terminal.label(), str::to_owned),
+                    exited: terminal.exited(),
+                    exit_code: told.and_then(|told| told.exit_code),
+                    by_model: told.is_some_and(|told| told.by_model),
+                    bell: self.bell_tabs.contains(id),
+                }
             })
             .collect::<Vec<_>>();
 
