@@ -215,14 +215,7 @@ fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) 
 }
 
 fn command_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
-    tcode_protocol::TerminalStatus {
-        id: 7,
-        title: "npm test".into(),
-        exited: exit_code.is_some(),
-        command: Some("npm test".into()),
-        exit_code,
-        used_by_model: true,
-    }
+    crate::test_client::terminal_status(7, Some("npm test"), exit_code)
 }
 
 fn serve_terminals(

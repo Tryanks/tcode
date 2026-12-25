@@ -206,20 +206,7 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
         target_thread_id: target.into(),
         target_title: target.to_uppercase(),
         at,
-        action: ControlAction {
-            actor_thread_id: actor.into(),
-            actor_title: actor.to_uppercase(),
-            actor_machine: None,
-            action: action.into(),
-            detail: None,
-            message_id: None,
-            due: None,
-            delivery: None,
-            terminal: None,
-            text: None,
-            command: None,
-            cut: None,
-        },
+        action: agent::test_support::control_action(actor, &actor.to_uppercase(), action),
     };
     let log = vec![
         entry(3, "a", "b", "send_message"),

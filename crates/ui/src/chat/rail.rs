@@ -19,8 +19,7 @@ use gpui::WeakEntity;
 use gpui_base::StyledExt as _;
 use tcode_core::ui::RightTab;
 
-use super::tcode_plugins::{rail_section, rail_sections};
-use super::{ChatView, TimelineView};
+use super::{ChatView, TimelineView, command_terminals};
 use crate::material::{
     CARD_INSET, CHAT_CONTENT_MAX_WIDTH, CHAT_CONTENT_MIN_PADDING, CHAT_RAIL_EDGE, CHAT_RAIL_GAP,
     CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST, CHAT_SIDE_GRIP, PANEL_CONTENT_MIN_WIDTH,
@@ -264,27 +263,27 @@ pub(super) enum RailCard {
     Plan,
     Agents,
     SideQuestions,
+    Terminals,
     Commands,
     Screen,
     Changes,
     PullRequests,
     Thread,
-    Plugin(&'static str),
 }
 
 impl RailCard {
-    fn all() -> impl Iterator<Item = Self> {
-        [Self::Goal, Self::Plan, Self::Agents, Self::SideQuestions]
-            .into_iter()
-            .chain(rail_sections().map(|(id, _)| Self::Plugin(id)))
-            .chain([
-                Self::Commands,
-                Self::Screen,
-                Self::Changes,
-                Self::PullRequests,
-                Self::Thread,
-            ])
-    }
+    const ALL: [Self; 10] = [
+        Self::Goal,
+        Self::Plan,
+        Self::Agents,
+        Self::SideQuestions,
+        Self::Terminals,
+        Self::Commands,
+        Self::Screen,
+        Self::Changes,
+        Self::PullRequests,
+        Self::Thread,
+    ];
 
     fn key(self) -> &'static str {
         match self {
@@ -297,7 +296,7 @@ impl RailCard {
             Self::Changes => "changes",
             Self::PullRequests => "pull-requests",
             Self::Thread => "thread",
-            Self::Plugin(id) => id,
+            Self::Terminals => "terminal",
         }
     }
 
@@ -312,7 +311,7 @@ impl RailCard {
             Self::Changes => tr!("chat.rail_changes"),
             Self::PullRequests => tr!("chat.rail_pull_requests"),
             Self::Thread => tr!("chat.rail_thread"),
-            Self::Plugin(id) => String::from((rail_section(id).title)()).into(),
+            Self::Terminals => tr!("terminal.title"),
         }
     }
 
@@ -335,7 +334,7 @@ impl RailCard {
             Self::Changes => IconName::Files,
             Self::PullRequests => IconName::GitPullRequest,
             Self::Thread => IconName::Info,
-            Self::Plugin(id) => rail_section(id).icon.clone(),
+            Self::Terminals => IconName::SquareTerminal,
         }
     }
 
@@ -343,10 +342,10 @@ impl RailCard {
         match self {
             Self::Goal
             | Self::SideQuestions
+            | Self::Terminals
             | Self::Commands
             | Self::Screen
-            | Self::Thread
-            | Self::Plugin(_) => None,
+            | Self::Thread => None,
             Self::Plan => Some(RightTab::Plan),
             Self::Agents => Some(RightTab::Agents),
             Self::Changes => Some(RightTab::Diff),
@@ -365,8 +364,8 @@ impl RailCard {
             Self::Changes => changes::present(rail, cx),
             Self::PullRequests => pull_requests::present(rail, cx),
             Self::Thread => thread::present(rail, cx),
-            Self::Plugin(id) => rail.session_id.as_deref().is_some_and(|session_id| {
-                (rail_section(id).present)(rail.workspace_store.read(cx), session_id, cx)
+            Self::Terminals => rail.session_id.as_deref().is_some_and(|session_id| {
+                command_terminals::present(rail.workspace_store.read(cx), session_id, cx)
             }),
         }
     }
@@ -380,7 +379,7 @@ impl RailCard {
             Self::Commands => commands::summary(rail, cx),
             Self::Changes => changes::summary(rail, cx),
             Self::Screen | Self::PullRequests | Self::Thread => None,
-            Self::Plugin(id) => (rail_section(id).summary)(
+            Self::Terminals => command_terminals::summary(
                 rail.workspace_store.read(cx),
                 rail.session_id.as_deref()?,
                 cx,
@@ -407,7 +406,7 @@ impl RailCard {
             | Self::Changes
             | Self::PullRequests
             | Self::Thread
-            | Self::Plugin(_) => None,
+            | Self::Terminals => None,
         }
     }
 
@@ -427,9 +426,9 @@ impl RailCard {
             Self::Changes => changes::body(rail, window, cx),
             Self::PullRequests => pull_requests::body(rail, window, cx),
             Self::Thread => thread::body(rail, window, cx),
-            Self::Plugin(id) => {
+            Self::Terminals => {
                 let place = rail.background_place(cx)?;
-                Some((rail_section(id).rows)(
+                Some(command_terminals::rows(
                     &place,
                     Some(&rail.origins),
                     window,
@@ -597,7 +596,8 @@ impl RailView {
         let store = self.workspace_store.read(cx);
         let panel = Some(store.panel_state_for(self.session_id.as_deref()))
             .filter(|panel| panel.right_panel_open);
-        RailCard::all()
+        RailCard::ALL
+            .into_iter()
             .filter(|card| {
                 panel
                     .as_ref()
@@ -613,7 +613,8 @@ impl RailView {
         if (presence <= 0. && !body.rail) || self.window_state.read(cx).compact {
             return None;
         }
-        let cards = RailCard::all()
+        let cards = RailCard::ALL
+            .into_iter()
             .filter_map(|card| {
                 let shown = self.motion.shown(
                     format!("rail-card-{}", card.key()),

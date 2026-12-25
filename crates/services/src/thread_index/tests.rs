@@ -350,18 +350,11 @@ fn redact_masks_each_listed_format_and_counts() {
 fn an_indexed_thread_carries_what_was_typed() {
     let mut thread = Thread::new();
     let position = thread.record(AgentEvent::ControlAction(agent::ControlAction {
-        actor_thread_id: "self".into(),
-        actor_title: "Setup".into(),
-        actor_machine: None,
-        action: "terminal_input".into(),
         detail: Some("1766563201".into()),
-        message_id: None,
-        due: None,
-        delivery: None,
         terminal: Some(1766563201),
         text: Some("y\r".into()),
-        command: None,
         cut: Some(12),
+        ..agent::test_support::control_action("self", "Setup", "terminal_input")
     }));
     let log = thread.index();
     let (_, entry) = log.at(position).next().unwrap();

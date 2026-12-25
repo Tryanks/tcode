@@ -32,14 +32,12 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
                 if let Some(wake) = super::super::model::control_wake(message) {
                     return wake.label();
                 }
-                match super::super::tcode_plugins::notice(message) {
-                    Some(told) => {
-                        let detail = told
-                            .detail
-                            .map(|detail| tr_s!("chat.detail_suffix", detail = one_line(&detail)))
-                            .unwrap_or_default();
-                        format!("{}{detail}", told.sentence)
-                    }
+                match tcode_core::notice::terminal_notice(message) {
+                    Some(told) => format!(
+                        "{}{}",
+                        super::super::tools::terminal::ending_sentence(told.ending),
+                        tr_s!("chat.detail_suffix", detail = one_line(told.command))
+                    ),
                     None => message.clone(),
                 }
             })

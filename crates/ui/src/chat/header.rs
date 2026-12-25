@@ -179,7 +179,7 @@ impl ChatView {
         let background = self
             .background(cx)
             .filter(|_| compact || !self.body.rail())
-            .map(|background| background.running());
+            .map(|background| (background.running(), background.kind()));
         let links = self
             .active_pull_requests(cx)
             .filter(|links| shows(RailCard::PullRequests) && !links.is_empty());
@@ -406,7 +406,7 @@ impl ChatView {
 
     fn render_background_pill(
         &self,
-        count: usize,
+        (count, kind): (usize, agent::BackgroundKind),
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -427,7 +427,7 @@ impl ChatView {
                 if count > 0 => crate::widgets::breathing::BreathingDot::new(
                     cx.theme().muted_foreground
                 ),
-                if count == 0 => Icon::new(IconName::SquareTerminal).small().muted_fg(cx),
+                if count == 0 => Icon::new(super::background::kind_icon(kind)).small().muted_fg(cx),
                 fade_text(label)
             ));
         Some(

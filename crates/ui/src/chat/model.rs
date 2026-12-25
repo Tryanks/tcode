@@ -44,7 +44,7 @@ pub(crate) enum Segment<'a> {
     Assistant(&'a TimelineEntry),
     Plan(&'a TimelineEntry),
     PlanModeEntered(&'a TimelineEntry),
-    Card(&'static str, &'a TimelineEntry),
+    Card(super::tcode_plugins::ComposeCard, &'a TimelineEntry),
     PullRequest(&'a TimelineEntry),
     ThreadCard(&'a TimelineEntry),
     WorkflowRun(&'a TimelineEntry),
@@ -179,8 +179,8 @@ pub(crate) fn segment_entries<'a>(
             segments.push(segment);
             ranges.push(index..index + 1);
         };
-        if let Some(plugin) = super::tcode_plugins::card_of(entry) {
-            single(&mut segments, &mut ranges, Segment::Card(plugin, entry));
+        if let Some(compose) = super::tcode_plugins::card_of(entry) {
+            single(&mut segments, &mut ranges, Segment::Card(compose, entry));
             continue;
         }
         match &entry.content {
@@ -1375,18 +1375,8 @@ pub(in crate::chat) mod tests {
             entry(
                 id,
                 EntryContent::ControlAction(agent::ControlAction {
-                    actor_thread_id: "lead".into(),
-                    actor_title: "Lead".into(),
-                    actor_machine: None,
-                    action: action.into(),
                     detail: detail.map(str::to_owned),
-                    message_id: None,
-                    due: None,
-                    delivery: None,
-                    terminal: None,
-                    text: None,
-                    command: None,
-                    cut: None,
+                    ..agent::test_support::control_action("lead", "Lead", action)
                 }),
             )
         };
@@ -1457,18 +1447,8 @@ pub(in crate::chat) mod tests {
             entry(
                 id,
                 EntryContent::ControlAction(agent::ControlAction {
-                    actor_thread_id: "peer".into(),
-                    actor_title: "Peer".into(),
-                    actor_machine: None,
-                    action: action.into(),
-                    detail: None,
                     message_id: Some("m1".into()),
-                    due: None,
-                    delivery: None,
-                    terminal: None,
-                    text: None,
-                    command: None,
-                    cut: None,
+                    ..agent::test_support::control_action("peer", "Peer", action)
                 }),
             )
         };
@@ -1747,7 +1727,7 @@ pub(in crate::chat) mod tests {
         let segmented = segment_entries(&vis_entries, false);
         assert!(matches!(
             segmented.flow.as_slice(),
-            [Segment::ActivityRun(run), Segment::Card("visualize", drawn), Segment::Card("visualize", drawing), Segment::Assistant(_)]
+            [Segment::ActivityRun(run), Segment::Card(_, drawn), Segment::Card(_, drawing), Segment::Assistant(_)]
                 if entry_ids(run) == ["cmd", "refused", "foreign"] && drawn.id == "drawn" && drawing.id == "drawing"
         ));
         assert_eq!(segmented.ranges, vec![0..3, 3..4, 4..5, 5..6]);

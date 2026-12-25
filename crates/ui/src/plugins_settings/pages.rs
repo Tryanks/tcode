@@ -96,15 +96,15 @@ impl PluginsSettingsPanel {
         plugin: tcode_protocol::TcodePluginStatus,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use tcode_core::plugin as ids;
         let tcode_protocol::TcodePluginStatus { id, on } = plugin;
         let settings = self.store.read(cx).settings_ref();
         let stored = settings.tcode_plugins.contains_key(&id);
-        let overridden = match id.as_str() {
-            ids::VISUALIZE => !on,
-            _ => stored,
+        let follows_control = crate::chat::tcode_plugins::follows_control(&id);
+        let overridden = match follows_control {
+            Some(false) => !on,
+            Some(true) | None => stored,
         };
-        let follows = (id == ids::TERMINAL && !stored).then(|| {
+        let follows = (follows_control == Some(true) && !stored).then(|| {
             if settings.control.enabled {
                 ts!("follows_control_on")
             } else {

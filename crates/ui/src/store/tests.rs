@@ -1624,18 +1624,8 @@ fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppCont
         stored(
             1,
             AgentEvent::ControlAction(agent::ControlAction {
-                actor_thread_id: actor.into(),
-                actor_title: format!("{actor} title"),
-                actor_machine: None,
-                action: key.into(),
-                detail: None,
                 message_id: message_id.map(str::to_owned),
-                due: None,
-                delivery: None,
-                terminal: None,
-                text: None,
-                command: None,
-                cut: None,
+                ..agent::test_support::control_action(actor, &format!("{actor} title"), key)
             }),
         )
     };
@@ -2369,12 +2359,8 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
         status.terminal_open = open;
         if let Some(exited) = exited {
             status.terminals = vec![tcode_protocol::TerminalStatus {
-                id: 1,
-                title: "sh".into(),
                 exited,
-                command: None,
-                exit_code: None,
-                used_by_model: false,
+                ..crate::test_client::terminal_status(1, None, None)
             }];
         }
         status_envelope(&status)

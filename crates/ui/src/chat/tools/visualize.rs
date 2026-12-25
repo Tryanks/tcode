@@ -20,13 +20,12 @@ pub(in crate::chat) const PLUGIN: ClientPlugin = ClientPlugin {
         }
         .into()
     },
+    follows_control: false,
     row: tool_call,
     card: Card {
         claims: |entry| card(entry).is_some(),
         compose: |view, entry, _, cx| view.compose_visualize(entry, cx),
     },
-    notice: None,
-    rail: None,
 };
 
 #[derive(Deserialize)]

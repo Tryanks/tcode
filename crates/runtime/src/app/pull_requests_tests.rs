@@ -165,62 +165,41 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
         assert!(terminal.iter().all(|tool| tools.contains(tool)));
     }
 
+    let sorted = |mut servers: Vec<String>| {
+        servers.sort();
+        servers
+    };
     let given = |id: &str| {
         pipe.cmd(tcode_protocol::test_support::cmd::send(id, "Go"));
-        scripted
-            .launches
-            .recv_blocking()
-            .unwrap()
-            .mcp_servers
-            .into_iter()
-            .map(|s| s.name)
-            .collect::<Vec<_>>()
+        let launch = scripted.launches.recv_blocking().unwrap();
+        sorted(launch.mcp_servers.into_iter().map(|s| s.name).collect())
     };
     let [(_, first), _, (_, later), (_, without_preview)] = &threads;
-    assert_eq!(
-        given(first),
-        [
-            "tcode_preview",
-            "tcode_control",
-            "tcode_visualize",
-            "tcode_terminal",
-            "tcode_pull_requests",
-        ]
-    );
+    let all = [
+        "tcode_control",
+        "tcode_preview",
+        "tcode_pull_requests",
+        "tcode_terminal",
+        "tcode_visualize",
+    ];
+    assert_eq!(given(first), all);
     let instructed = |injected: &tcode_protocol::InjectedTools| {
-        injected
-            .instructions
-            .iter()
-            .filter_map(|entry| match &entry.channel {
-                tcode_protocol::InjectedChannel::McpServer(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
+        let instructions = injected.instructions.iter();
+        sorted(
+            instructions
+                .filter_map(|entry| match &entry.channel {
+                    tcode_protocol::InjectedChannel::McpServer(name) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+        )
     };
     let started = disclosed_once(first, &|injected| !instructed(injected).is_empty());
+    assert_eq!(instructed(&started), all);
+    let servers = started.servers.iter();
     assert_eq!(
-        instructed(&started),
-        [
-            "tcode_pull_requests",
-            "tcode_preview",
-            "tcode_visualize",
-            "tcode_terminal",
-            "tcode_control",
-        ]
-    );
-    assert_eq!(
-        started
-            .servers
-            .iter()
-            .map(|server| server.name.as_str())
-            .collect::<Vec<_>>(),
-        [
-            "tcode_pull_requests",
-            "tcode_preview",
-            "tcode_control",
-            "tcode_visualize",
-            "tcode_terminal",
-        ]
+        sorted(servers.map(|server| server.name.clone()).collect()),
+        all
     );
 
     pipe.cmd(tcode_protocol::test_support::cmd::patch(
@@ -243,7 +222,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     }
     assert_eq!(
         given(later),
-        ["tcode_preview", "tcode_control", "tcode_pull_requests"]
+        ["tcode_control", "tcode_preview", "tcode_pull_requests"]
     );
 
     pipe.cmd(tcode_protocol::test_support::cmd::patch(

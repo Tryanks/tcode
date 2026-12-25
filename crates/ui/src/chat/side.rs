@@ -464,7 +464,7 @@ impl ChatView {
                     }
                 },
                 terminal: match &target {
-                    SideTarget::Terminal(id) => self.terminal_pane(*id, window, cx),
+                    SideTarget::Terminal(id) => self.new_terminal_pane(*id, window, cx),
                     _ => None,
                 },
                 target: target.clone(),
@@ -1127,9 +1127,17 @@ impl ChatView {
                 .size_full()
                 .relative()
                 .key_context(SIDE_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &CloseSide, window, cx| this.close_side(window, cx))
-                ),
+                .on_action(cx.listener(|this, _: &CloseSide, window, cx| {
+                    let hosted = this.side.host.as_ref();
+                    let inner = hosted
+                        .and_then(|host| host.thread.as_ref())
+                        .map(|thread| thread.chat.clone())
+                        .filter(|chat| chat.read(cx).side.host.is_some());
+                    match inner {
+                        Some(chat) => chat.update(cx, |chat, cx| chat.close_side(window, cx)),
+                        None => this.close_side(window, cx),
+                    }
+                })),
             ..under.map(|under| div().fill_abs().child(under)),
             ..current.map(|current| {
                 div()

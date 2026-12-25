@@ -410,14 +410,7 @@ mod tests {
         use gpui::Focusable as _;
         use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
-        status.terminals = vec![tcode_protocol::TerminalStatus {
-            id: 7,
-            title: "shell".into(),
-            exited: false,
-            command: None,
-            exit_code: None,
-            used_by_model: false,
-        }];
+        status.terminals = vec![crate::test_client::terminal_status(7, None, None)];
         status.active_terminal_id = Some(7);
         status.terminal_open = true;
         let session_id = status.session_id.clone();

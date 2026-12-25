@@ -4,7 +4,6 @@ struct TerminalTab {
     id: u64,
     label: String,
     exited: bool,
-    exit_code: Option<i32>,
     by_model: bool,
     bell: bool,
 }
@@ -25,14 +24,14 @@ impl TerminalDrawer {
             .iter()
             .map(|(id, terminal)| {
                 terminal.watch_label(cx);
-                let told =
-                    status.and_then(|status| status.terminals.iter().find(|tab| tab.id == *id));
                 TerminalTab {
                     id: *id,
                     label: terminal.label(),
                     exited: terminal.exited(),
-                    exit_code: told.and_then(|told| told.exit_code),
-                    by_model: told.is_some_and(|told| told.used_by_model),
+                    by_model: status.is_some_and(|status| {
+                        let mut tabs = status.terminals.iter();
+                        tabs.any(|tab| tab.id == *id && tab.used_by_model)
+                    }),
                     bell: self.bell_tabs.contains(id),
                 }
             })
@@ -58,13 +57,11 @@ impl TerminalDrawer {
             .grow_min()
             .mb(px(-1.));
         for tab in tabs {
-            let (id, label) = (tab.id, &tab.label);
-            let (exit_code, by_model) = (tab.exit_code, tab.by_model);
+            let (id, label, by_model) = (tab.id, &tab.label, tab.by_model);
             let selected = active_id == Some(id);
             let close_id = id;
             tab_strip = tab_strip.item(
                 TabItem::new(("terminal-tab", id), label.clone())
-                    .aria_label(by_model.then(|| ss!("{label} · {}", t!("by_model"))))
                     .selected(selected)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
@@ -74,17 +71,6 @@ impl TerminalDrawer {
                             )
                         });
                     }))
-                    .when_some(exit_code, |item, code| {
-                        item.marks(move |_, cx| {
-                            div()
-                                .dbg(format!("terminal-tab-exit-{id}"))
-                                .flex_none()
-                                .text_token(&cx.theme().tokens.typography.xs)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(tr!("tools.exit_code", code = code))
-                                .into_any_element()
-                        })
-                    })
                     .when(by_model, |item| {
                         item.outline(crate::material::StatusTone::Info.mark(cx))
                             .tooltip(t!("by_model").into())

@@ -369,18 +369,8 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
     let thread = thread_meta(None);
     let action = |actor: &str, key: &str, message_id: Option<&str>| {
         agent::AgentEvent::ControlAction(agent::ControlAction {
-            actor_thread_id: actor.into(),
-            actor_title: format!("{actor} title"),
-            actor_machine: None,
-            action: key.into(),
-            detail: None,
             message_id: message_id.map(str::to_owned),
-            due: None,
-            delivery: None,
-            terminal: None,
-            text: None,
-            command: None,
-            cut: None,
+            ..agent::test_support::control_action(actor, &format!("{actor} title"), key)
         })
     };
     let sent = done(
@@ -505,18 +495,13 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
         },
     );
     let delivered = agent::AgentEvent::ControlAction(agent::ControlAction {
-        actor_thread_id: "peer".into(),
-        actor_title: "peer title".into(),
-        actor_machine: None,
-        action: tcode_core::control::action::MESSAGE_DELIVERED.into(),
-        detail: None,
         message_id: Some("m1".into()),
-        due: None,
         delivery: Some(DeliveryHow::AfterTurn),
-        terminal: None,
-        text: None,
-        command: None,
-        cut: None,
+        ..agent::test_support::control_action(
+            "peer",
+            "peer title",
+            tcode_core::control::action::MESSAGE_DELIVERED,
+        )
     });
     let log = [turn_of("sending", vec![sent]), vec![delivered]].concat();
     let id = thread.id.clone();
@@ -1570,18 +1555,10 @@ fn terminal_record(
     text: Option<&str>,
 ) -> agent::AgentEvent {
     agent::AgentEvent::ControlAction(agent::ControlAction {
-        actor_thread_id: THREAD.into(),
-        actor_title: "Build".into(),
-        actor_machine: None,
-        action: action.into(),
         detail: detail.map(str::to_owned),
-        message_id: None,
-        due: None,
-        delivery: None,
         terminal,
         text: text.map(str::to_owned),
-        command: None,
-        cut: None,
+        ..agent::test_support::control_action(THREAD, "Build", action)
     })
 }
 
@@ -1597,14 +1574,7 @@ fn run_record(command: &str) -> agent::AgentEvent {
 }
 
 fn listed_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
-    tcode_protocol::TerminalStatus {
-        id: 7,
-        title: "npm test".into(),
-        exited: exit_code.is_some(),
-        command: Some("npm test".into()),
-        exit_code,
-        used_by_model: true,
-    }
+    crate::test_client::terminal_status(7, Some("npm test"), exit_code)
 }
 
 fn owed_terminal() -> tcode_protocol::BackgroundTaskStatus {
@@ -1707,9 +1677,8 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
     use crate::window_state::{NavigationPanel, OpenPanel};
     use tcode_protocol::Command;
     let shell = tcode_protocol::TerminalStatus {
-        title: "zsh".into(),
-        command: None,
-        ..listed_terminal(None)
+        used_by_model: true,
+        ..crate::test_client::terminal_status(7, None, None)
     };
     let (mut thread, view, cx) = open_terminal_thread(
         vec![terminal_record("terminal_open", None, Some(7), None)],

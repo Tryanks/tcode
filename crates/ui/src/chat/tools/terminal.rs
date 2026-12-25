@@ -11,7 +11,7 @@ use tcode_core::session::{EntryContent, TimelineEntry};
 use super::window::{Argument, Header, Verb, first_line};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::command_terminals::RunState;
-use crate::chat::tcode_plugins::{Card, ClientPlugin, Notice};
+use crate::chat::tcode_plugins::{Card, ClientPlugin};
 use crate::chat::timeline::TimelineView;
 use crate::material::{TOUCH_TARGET, event_card};
 
@@ -26,13 +26,12 @@ pub(in crate::chat) const PLUGIN: ClientPlugin = ClientPlugin {
         }
         .into()
     },
+    follows_control: true,
     row: tool_call,
     card: Card {
         claims: |entry| run_record(entry).is_some(),
         compose: compose_run,
     },
-    notice: Some(notice),
-    rail: Some(crate::chat::command_terminals::RAIL),
 };
 
 const TOOLS: [&str; 6] = [
@@ -186,18 +185,13 @@ fn compose_run(
     view.side_origins.mark(origin, px(event_card::RADIUS), card)
 }
 
-fn notice(message: &str) -> Option<Notice> {
-    let notice = tcode_core::notice::terminal_notice(message)?;
-    let sentence = match notice.ending {
+pub(in crate::chat) fn ending_sentence(ending: TerminalEnding) -> String {
+    match ending {
         TerminalEnding::Exited(code) => tr!("chat.woke.terminal_exited_code", code = code),
         TerminalEnding::Ended => tr!("chat.woke.terminal_ended"),
         TerminalEnding::Closed => tr!("chat.woke.terminal_closed"),
         TerminalEnding::Stopped => tr!("chat.woke.terminal_stopped"),
         TerminalEnding::Restarted => tr!("chat.woke.terminal_restarted"),
-    };
-    Some(Notice {
-        sentence: sentence.into_owned().into(),
-        detail: Some(notice.command.to_owned().into()),
-        terminal: Some(notice.terminal),
-    })
+    }
+    .into_owned()
 }

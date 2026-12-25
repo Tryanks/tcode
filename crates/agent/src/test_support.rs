@@ -72,6 +72,27 @@ impl Drop for TempDir {
     }
 }
 
+pub fn control_action(
+    actor_thread_id: &str,
+    actor_title: &str,
+    action: &str,
+) -> crate::ControlAction {
+    crate::ControlAction {
+        actor_thread_id: actor_thread_id.into(),
+        actor_title: actor_title.into(),
+        actor_machine: None,
+        action: action.into(),
+        detail: None,
+        message_id: None,
+        due: None,
+        delivery: None,
+        terminal: None,
+        text: None,
+        command: None,
+        cut: None,
+    }
+}
+
 pub mod item {
     use serde_json::Value;
 

@@ -7,8 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use tcode_protocol::BackgroundTaskStatus;
 
-use super::ChatView;
-use super::tcode_plugins::rail_sections;
+use super::{ChatView, command_terminals};
 use crate::overlay::ConfirmSpec;
 use crate::store::WorkspaceStore;
 use crate::widgets::spinner::Spinner;
@@ -28,8 +27,7 @@ pub(in crate::chat) struct Background {
 impl Background {
     pub(in crate::chat) fn of(store: &WorkspaceStore, session_id: &str, cx: &App) -> Option<Self> {
         let status = store.session_status_for(Some(session_id), cx)?;
-        if status.background_tasks.is_empty()
-            && !rail_sections().any(|(_, section)| (section.present)(store, session_id, cx))
+        if status.background_tasks.is_empty() && !command_terminals::present(store, session_id, cx)
         {
             return None;
         }
@@ -41,7 +39,7 @@ impl Background {
             operates: !store.view_only(),
             stops_terminals: store.space_allows(|policy| policy.terminals),
             rows: status.background_tasks.clone(),
-            commands: super::command_terminals::running(status),
+            commands: command_terminals::running(status),
             stops_seen: status
                 .background_tasks
                 .iter()
@@ -73,6 +71,12 @@ impl Background {
         let host = (self.commands > 0)
             .then(|| tr_s!("background.running_terminal", count = self.commands));
         crate::i18n::join_list(harness.into_iter().chain(host)).into()
+    }
+
+    pub(in crate::chat) fn kind(&self) -> BackgroundKind {
+        let mut rows = self.harness_rows();
+        rows.next()
+            .map_or(BackgroundKind::Command, |row| row.task.kind)
     }
 
     fn harness_rows(&self) -> impl Iterator<Item = &BackgroundTaskStatus> {
@@ -249,24 +253,21 @@ pub(in crate::chat) fn body(
                 harness = background.harness.as_str()
             ))
     });
-    let store = place.store.read(cx);
-    let sections: Vec<_> = rail_sections()
-        .filter(|(_, section)| (section.present)(store, &place.session_id, cx))
-        .collect();
-    let sections = sections.into_iter().map(|(_, section)| {
-        let rows = (section.rows)(place, None, window, cx);
-        let title = div()
-            .px_1()
-            .pt_1()
-            .text_secondary(place.touch, cx)
-            .muted_fg(cx)
-            .child(fade_text((section.title)()));
-        kids!(v_flex().full_min(), if harness_rows => title, rows)
-    });
-    kids!(v_flex().full_min(), rows, ..no_stop, ..sections).into_any_element()
+    let terminals =
+        command_terminals::present(place.store.read(cx), &place.session_id, cx).then(|| {
+            let title = div()
+                .px_1()
+                .pt_1()
+                .text_secondary(place.touch, cx)
+                .muted_fg(cx)
+                .child(fade_text(tr!("terminal.title")));
+            let rows = command_terminals::rows(place, None, window, cx);
+            kids!(v_flex().full_min(), if harness_rows => title, rows)
+        });
+    kids!(v_flex().full_min(), rows, ..no_stop, ..terminals).into_any_element()
 }
 
-fn kind_icon(kind: BackgroundKind) -> IconName {
+pub(in crate::chat) fn kind_icon(kind: BackgroundKind) -> IconName {
     match kind {
         BackgroundKind::Command => IconName::SquareTerminal,
         BackgroundKind::Agent => IconName::Bot,
@@ -850,14 +851,11 @@ mod tests {
     }
 
     fn list_terminal(thread: &mut ScriptedThread, tasks: Vec<BackgroundTaskStatus>) {
-        thread.status.command_terminals = vec![tcode_protocol::TerminalStatus {
-            id: 7,
-            title: "npm test".into(),
-            exited: false,
-            command: Some("npm test".into()),
-            exit_code: None,
-            used_by_model: true,
-        }];
+        thread.status.command_terminals = vec![crate::test_client::terminal_status(
+            7,
+            Some("npm test"),
+            None,
+        )];
         thread.status.background_tasks = tasks;
         thread.status.background_control = None;
         thread.host.seed_status(thread.status.clone());
@@ -867,7 +865,7 @@ mod tests {
     fn a_command_terminal_offers_stop_on_a_harness_that_cannot_stop(cx: &mut TestAppContext) {
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
-        list_terminal(&mut thread, vec![watcher.clone(), host_row()]);
+        list_terminal(&mut thread, vec![watcher, host_row()]);
         draw_settled(cx);
         assert!(cx.debug_bounds("rail-command-98413").is_some());
         assert!(cx.debug_bounds("background-stop-98413").is_none());
@@ -901,9 +899,14 @@ mod tests {
             window_state.read_with(cx, |state, _| state.destination()),
             crate::window_state::Destination::Terminal
         );
+    }
 
-        window_state.update(cx, |state, cx| state.set_compact(false, cx));
-        cx.simulate_resize(size(px(1_400.), px(900.)));
+    #[gpui::test]
+    fn a_space_without_terminals_is_offered_no_stop_for_a_command_terminal(
+        cx: &mut TestAppContext,
+    ) {
+        let (mut thread, _chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
+        let watcher = task("98413", None, "cargo watch -x test");
         let link = thread.host.link.clone();
         link.subscribe(tcode_protocol::Subscription {
             topic: Topic::Scope,

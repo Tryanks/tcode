@@ -102,3 +102,26 @@ fn switched_off_is_refused_in_words_and_lists_no_tools() {
         }
     }
 }
+
+#[test]
+fn a_plugin_this_tcode_does_not_have_is_refused_in_words_and_switches_nothing() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-plugin-unknown");
+    let (state, _providers) = controlled_host(cx, &store);
+    state.subscribe(cx, Topic::Providers);
+    let patch = SettingsPatch::TcodePlugin {
+        id: "later".into(),
+        enabled: Some(true),
+    };
+    let refused = state
+        .command(cx, Command::PatchSettings { patch })
+        .unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        (
+            "invalid_settings",
+            "This version of Tcode has no such plugin."
+        )
+    );
+    assert_eq!(plugins(cx), [("visualize", true), ("terminal", true)]);
+}

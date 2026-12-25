@@ -4,7 +4,6 @@ use tcode_protocol::SessionStatus;
 
 use super::ChatView;
 use super::background::{Place, stop_button};
-use super::tcode_plugins::RailSection;
 use crate::conversation_ui::SideTarget;
 use crate::material::StatusTone;
 use crate::motion::expand::Origins;
@@ -14,17 +13,6 @@ use crate::widgets::breathing::BreathingDot;
 use crate::widgets::clock::Clock;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
 use crate::window_state::Destination;
-
-pub(in crate::chat) const RAIL: RailSection = RailSection {
-    title: || tr!("terminal.title").into(),
-    icon: IconName::SquareTerminal,
-    present: |store, session_id, cx| !listed(store, session_id, cx).is_empty(),
-    summary: |store, session_id, cx| {
-        let running = running(store.session_status_for(Some(session_id), cx)?);
-        (running > 0).then(|| tr!("rail.commands_running", count = running).into())
-    },
-    rows,
-};
 
 const COMMAND_TIP_WIDTH: f32 = 420.;
 
@@ -125,6 +113,21 @@ pub(in crate::chat) fn running(status: &SessionStatus) -> usize {
         .count()
 }
 
+pub(in crate::chat) fn present(store: &WorkspaceStore, session_id: &str, cx: &App) -> bool {
+    store
+        .session_status_for(Some(session_id), cx)
+        .is_some_and(|status| commands(status).next().is_some())
+}
+
+pub(in crate::chat) fn summary(
+    store: &WorkspaceStore,
+    session_id: &str,
+    cx: &App,
+) -> Option<SharedString> {
+    let running = running(store.session_status_for(Some(session_id), cx)?);
+    (running > 0).then(|| tr!("rail.commands_running", count = running).into())
+}
+
 fn listed(store: &WorkspaceStore, session_id: &str, cx: &App) -> Vec<CommandTerminal> {
     let Some(status) = store.session_status_for(Some(session_id), cx) else {
         return Vec::new();
@@ -205,15 +208,17 @@ fn elapsed(
     )
 }
 
-fn stop(terminal: &CommandTerminal, place: &Place, key: &str, cx: &App) -> Option<Button> {
-    let id = terminal.id;
-    let store = place.store.read(cx);
-    let offered = store.offers_terminal(Some(&place.session_id), id, cx);
+fn stop(terminal: &CommandTerminal, place: &Place, key: &str, offered: bool) -> Option<Button> {
     (offered && terminal.state.is_running())
-        .then(|| stop_button(place, key, format!("terminal:{id}")))
+        .then(|| stop_button(place, key, format!("terminal:{}", terminal.id)))
 }
 
-fn rows(place: &Place, origins: Option<&Origins>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(in crate::chat) fn rows(
+    place: &Place,
+    origins: Option<&Origins>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let rows = listed(place.store.read(cx), &place.session_id, cx)
         .into_iter()
         .map(|terminal| (ss!("{}-terminal-{}", place.key, terminal.id), terminal));
@@ -244,7 +249,7 @@ fn row(
         .offers_terminal(Some(&place.session_id), id, cx);
     let state = state_mark(terminal, key, touch, window, cx);
     let elapsed = elapsed(terminal, place, key, cx);
-    let stop = stop(terminal, place, key, cx).map(|stop| stop.text_secondary(touch, cx));
+    let stop = stop(terminal, place, key, offered).map(|stop| stop.text_secondary(touch, cx));
     let close = offered.then(|| {
         let (store, session_id) = (place.store.clone(), place.session_id.clone());
         Button::new(ss!("{key}-close"))
@@ -292,41 +297,35 @@ fn row(
         ..stop,
         ..close
     );
+    let frame = div()
+        .dbg(format!("terminal-row-{id}"))
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .rounded(radius);
     let row = if offered {
         let label = format!("{} · {}", terminal.line, terminal.state.label());
         let place = place.clone();
         let origin = origins.is_some().then(|| key.clone());
-        framed(
-            crate::material::accessible_clickable(div(), key.clone(), Role::Button, label, cx),
-            id,
-            radius,
-        )
-        .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            let origin = origin.clone();
-            place.go(window, cx, move |chat, window, cx| {
-                chat.open_terminal(id, origin, window, cx)
-            });
-        })
-        .child(crate::material::row_hover(radius, cx))
-        .child(line)
-        .into_any_element()
+        crate::material::accessible_clickable(frame, key.clone(), Role::Button, label, cx)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                let origin = origin.clone();
+                place.go(window, cx, move |chat, window, cx| {
+                    chat.open_terminal(id, origin, window, cx)
+                });
+            })
+            .child(crate::material::row_hover(radius, cx))
+            .child(line)
+            .into_any_element()
     } else {
-        framed(div(), id, radius).child(line).into_any_element()
+        frame.child(line).into_any_element()
     };
     match origins {
         Some(origins) => origins.mark(key.clone(), radius, row),
         None => row,
     }
-}
-
-fn framed<E: Styled + InteractiveElement>(row: E, id: u64, radius: gpui::Pixels) -> E {
-    row.dbg(format!("terminal-row-{id}"))
-        .relative()
-        .full_min()
-        .px_1()
-        .py_1()
-        .rounded(radius)
 }
 
 impl ChatView {
@@ -357,22 +356,15 @@ impl ChatView {
         self.focus_side(window, cx);
     }
 
-    pub(in crate::chat) fn terminal_pane(
-        &mut self,
+    pub(in crate::chat) fn new_terminal_pane(
+        &self,
         id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalDrawer>> {
         let session_id = self.session_id.clone()?;
-        if let Some((held, pane)) = &self.terminal_pane
-            && *held == id
-        {
-            return Some(pane.clone());
-        }
         let store = self.workspace_store.clone();
-        let pane = cx.new(|cx| TerminalDrawer::alone(store, session_id, id, window, cx));
-        self.terminal_pane = Some((id, pane.clone()));
-        Some(pane)
+        Some(cx.new(|cx| TerminalDrawer::alone(store, session_id, id, window, cx)))
     }
 
     pub(crate) fn leave_terminal_page(&mut self, cx: &mut Context<Self>) {
@@ -398,57 +390,53 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, AnyElement)> {
-        let last = self.terminal_pane.as_ref().map(|(id, _)| *id);
-        let id = self.wants_terminal_page(cx).or(last)?;
-        let terminal = self.shown_command_terminal(id, cx)?;
-        let place = self.background_place("terminal-page", cx)?;
-        let pane = self.terminal_pane(id, window, cx)?;
-        let controls = self.terminal_controls(&terminal, &place, cx);
-        let bar = kids!(
-            crate::material::bar("terminal-page-bar", crate::material::Bar::Toolbar, true, cx)
-                .items_center(),
-            state_mark(&terminal, "terminal-page", true, window, cx),
-            div().flex_1(),
-            controls
-        );
+        let wanted = self.wants_terminal_page(cx);
+        let key = format!("terminal-page-{}", self.session_id.as_deref()?);
+        let held: Option<(u64, Entity<TerminalDrawer>)> = self.motion.keep_last(key.clone(), None);
+        let (id, pane) = match held.filter(|(held, _)| wanted.is_none_or(|id| id == *held)) {
+            Some(held) => held,
+            None => {
+                let id = wanted?;
+                let pane = self.new_terminal_pane(id, window, cx)?;
+                self.motion.keep_last(key, Some((id, pane)))?
+            }
+        };
+        let (line, header) = self.terminal_header(id, window, cx)?;
         let body = kids!(
             v_flex().size_full().dbg("terminal-page"),
-            crate::material::bar_divider_below(bar, cx),
+            header,
             div().grow_min_h().child(pane)
         );
-        Some((terminal.line, body.into_any_element()))
+        Some((line, body.into_any_element()))
     }
 
-    fn shown_command_terminal(&self, id: u64, cx: &App) -> Option<CommandTerminal> {
+    fn terminal_header(
+        &self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, gpui_base::Toolbar)> {
         let session_id = self.session_id.as_deref()?;
         let current = listed(self.workspace_store.read(cx), session_id, cx)
             .into_iter()
             .find(|terminal| terminal.id == id);
-        self.motion
-            .keep_last(format!("terminal-window-{id}"), current)
-    }
-
-    fn terminal_controls(
-        &self,
-        terminal: &CommandTerminal,
-        place: &Place,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = terminal.id;
+        let terminal = self
+            .motion
+            .keep_last(format!("terminal-window-{id}"), current)?;
+        let place = self.background_place("terminal-window", cx)?;
+        let touch = place.touch;
         let offered = place
             .store
             .read(cx)
             .offers_terminal(Some(&place.session_id), id, cx);
         let button = |name: &'static str, icon: IconName, label: SharedString| {
-            let button = Button::new(name).dbg(name).ghost_xs().touch(place.touch);
-            if place.touch {
+            let button = Button::new(name).dbg(name).ghost_xs().touch(touch);
+            if touch {
                 button.label(label)
             } else {
                 button.icon_aria_tip(icon, label)
             }
         };
-        let elapsed = elapsed(terminal, place, "terminal-window", cx);
-        let stop = stop(terminal, place, "terminal-window", cx);
         let restart = offered.then(|| {
             button(
                 "terminal-window-restart",
@@ -477,14 +465,46 @@ impl ChatView {
                     .update(cx, |store, cx| store.close_terminal_for(session_id, id, cx));
             }))
         });
-        kids!(
-            h_flex().flex_none().gap_1().items_center(),
-            ..elapsed,
-            ..stop,
-            ..restart,
-            ..close
-        )
-        .into_any_element()
+        let title = if touch {
+            div().flex_1()
+        } else {
+            div()
+                .grow_clip()
+                .text_meta_mono(false, cx)
+                .child(fade_text(terminal.line.clone()))
+        };
+        let leave = (!touch).then(|| {
+            Button::new("terminal-window-leave")
+                .motion(&self.motion)
+                .dbg("terminal-window-leave")
+                .ghost_xs()
+                .icon_aria_tip(IconName::Close, tr!("side_question.close"))
+                .on_click(cx.listener(|this, _, window, cx| this.close_side(window, cx)))
+        });
+        let header = kids!(
+            crate::material::bar(
+                "terminal-window-header",
+                crate::material::Bar::Toolbar,
+                touch,
+                cx
+            )
+            .dbg("terminal-window-header")
+            .items_center(),
+            state_mark(&terminal, "terminal-window", touch, window, cx),
+            title,
+            kids!(
+                h_flex().flex_none().gap_1().items_center(),
+                ..elapsed(&terminal, &place, "terminal-window", cx),
+                ..stop(&terminal, &place, "terminal-window", offered),
+                ..restart,
+                ..close
+            ),
+            ..leave
+        );
+        Some((
+            terminal.line,
+            crate::material::bar_divider_below(header, cx),
+        ))
     }
 
     pub(super) fn render_terminal_window(
@@ -494,42 +514,16 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some((terminal, place)) = self
-            .shown_command_terminal(id, cx)
-            .zip(self.background_place("terminal-window", cx))
-        else {
+        let Some((_, header)) = self.terminal_header(id, window, cx) else {
             return crate::empty();
         };
-        let controls = self.terminal_controls(&terminal, &place, cx);
-        let header = kids!(
-            crate::material::bar(
-                "terminal-window-header",
-                crate::material::Bar::Toolbar,
-                false,
-                cx
-            )
-            .dbg("terminal-window-header")
-            .items_center(),
-            state_mark(&terminal, "terminal-window", false, window, cx),
-            div()
-                .grow_clip()
-                .text_meta_mono(false, cx)
-                .child(fade_text(terminal.line.clone())),
-            controls,
-            Button::new("terminal-window-leave")
-                .motion(&self.motion)
-                .dbg("terminal-window-leave")
-                .ghost_xs()
-                .icon_aria_tip(IconName::Close, tr!("side_question.close"))
-                .on_click(cx.listener(|this, _, window, cx| this.close_side(window, cx)))
-        );
         kids!(
             v_flex()
                 .id(("terminal-window", id))
                 .dbg(format!("terminal-window-{id}"))
                 .size_full()
                 .track_focus(&self.side.panel_focus),
-            crate::material::bar_divider_below(header, cx),
+            header,
             div().grow_min_h().child(pane.clone())
         )
         .into_any_element()
@@ -556,18 +550,8 @@ mod tests {
 
     use crate::chat::background::Background;
     use crate::chat::tests::*;
+    use crate::test_client::terminal_status as tab;
     use crate::test_frames::{click, draw_settled};
-
-    fn tab(id: u64, command: Option<&str>, exited: Option<i32>) -> TerminalStatus {
-        TerminalStatus {
-            id,
-            title: "zsh".into(),
-            exited: exited.is_some(),
-            command: command.map(str::to_owned),
-            exit_code: exited,
-            used_by_model: false,
-        }
-    }
 
     fn list(thread: &mut ScriptedThread, tabs: Vec<TerminalStatus>, cx: &mut VisualTestContext) {
         let (commands, tabs) = tabs.into_iter().partition(|tab| tab.command.is_some());

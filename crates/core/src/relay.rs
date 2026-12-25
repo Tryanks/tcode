@@ -528,7 +528,7 @@ pub(crate) fn truncate_chars(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent::test_support::{ev, item};
+    use agent::test_support::{control_action, ev, item};
     use agent::{ItemStatus, RunPlace, TurnStatus};
     use std::path::Path;
 
@@ -686,18 +686,11 @@ mod tests {
         let tl = Timeline::fold_events([
             ev::user("u1", "answer the prompt"),
             agent::AgentEvent::ControlAction(agent::ControlAction {
-                actor_thread_id: "self".into(),
-                actor_title: "Setup".into(),
-                actor_machine: None,
-                action: "terminal_input".into(),
                 detail: Some("1766563201".into()),
-                message_id: None,
-                due: None,
-                delivery: None,
                 terminal: Some(1766563201),
                 text: Some("y\r".into()),
-                command: None,
                 cut: Some(12),
+                ..control_action("self", "Setup", "terminal_input")
             }),
             ev::assistant("a1", "Answered."),
             ev::turn_done("t1"),

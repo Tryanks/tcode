@@ -170,7 +170,6 @@ impl PtyHandle {
             args,
             environment,
             size,
-            shared.clone(),
             notifications.clone(),
         )?;
 

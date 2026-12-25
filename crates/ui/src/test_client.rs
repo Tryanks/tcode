@@ -1077,6 +1077,21 @@ pub(crate) fn archived(cx: &TestAppContext, workspace: &Entity<WorkspaceStore>, 
     workspace.read_with(cx, |store, _| store.is_archived_in_replica(id))
 }
 
+pub(crate) fn terminal_status(
+    id: u64,
+    command: Option<&str>,
+    exit_code: Option<i32>,
+) -> tcode_protocol::TerminalStatus {
+    tcode_protocol::TerminalStatus {
+        id,
+        title: command.unwrap_or("zsh").into(),
+        exited: exit_code.is_some(),
+        command: command.map(str::to_owned),
+        exit_code,
+        used_by_model: command.is_some(),
+    }
+}
+
 pub(crate) fn draft_status() -> SessionStatus {
     let mut status =
         tcode_protocol::test_support::session_status("draft-session", ProviderKind::Codex);

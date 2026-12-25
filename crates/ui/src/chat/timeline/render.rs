@@ -251,10 +251,8 @@ impl TimelineView {
                     };
                     column = column.child(self.compose_said(index, said, cx));
                 }
-                Segment::Card(plugin, entry) => {
-                    column = column.child(crate::chat::tcode_plugins::compose_card(
-                        self, plugin, entry, window, cx,
-                    ));
+                Segment::Card(compose, entry) => {
+                    column = column.child(compose(self, entry, window, cx));
                 }
                 Segment::PullRequest(entry) => {
                     column = column.child(self.compose_pull_request_record(entry, cx));
