@@ -818,6 +818,13 @@ fn dispatch_query(
         SessionHistoryPage { session_id before limit } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx);
         ComputerUsePermissions => query_value(cx, Ok(QueryResponse::ComputerUsePermissions(computer_use_mcp::permissions::host_status())));
         Ping => query_value(cx, Ok(QueryResponse::Pong));
+        TestUpdateConnection => {
+            let task = cx.unblock(tcode_services::version_check::release::test_connection);
+            cx.spawn_background(async move {
+                task.await.map(|()| QueryResponse::UpdateConnectionVerified)
+                    .map_err(|message| ProtocolError::new("update_connection_failed", message))
+            })
+        };
         ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx);
         ScanExternalHistory => { let task = app.scan_external_history(cx); cx.spawn_background(async move { Ok(QueryResponse::ExternalHistory(task.await)) }) };
         GenerateCommitMessage { session_id included } => { let task = app.generate_commit_message(&session_id, included, cx); cx.spawn_background(async move { task.await.map(QueryResponse::CommitMessage).map_err(|message| ProtocolError::new("commit_message_failed", message)) }) };

@@ -445,6 +445,7 @@ impl AppState {
         let catalog = CatalogRefresh {
             cache_dir: Some(store.root().clone()),
             account_usage: reads_usage,
+            proxy: self.settings.network_proxy().map(str::to_owned),
         };
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {

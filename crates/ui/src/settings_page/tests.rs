@@ -618,6 +618,99 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn network_settings_are_shown_only_to_hosts_that_understand_them(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    for (protocol, shown) in [(42, false), (43, true)] {
+        let host = ScriptedHost::remote_at(protocol, cx);
+        host.seed_settings(tcode_core::settings::Settings::default());
+        let (page, cx) = mount_page(host.store.clone(), cx);
+        page.update(cx, |page, cx| page.select_section(Section::Network, cx));
+        cx.run_until_parked();
+        draw_settled(cx);
+        assert_eq!(
+            cx.debug_bounds("settings-network-proxy-row").is_some(),
+            shown,
+            "{protocol}"
+        );
+    }
+}
+
+#[gpui::test]
+fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let host = ScriptedHost::local(cx);
+    host.seed_settings(tcode_core::settings::Settings::default());
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.select_section(Section::Network, cx));
+    cx.run_until_parked();
+    draw_settled(cx);
+    let commands = |host: &ScriptedHost| {
+        host.commands()
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect::<Vec<_>>()
+    };
+    let proxy = page.read_with(cx, |page, cx| {
+        assert_eq!(page.network_proxy_input.state.read(cx).value(), "");
+        page.network_proxy_input.state.clone()
+    });
+    cx.update(|window, cx| {
+        proxy.update(cx, |input, cx| {
+            input.replace_all("http://127.0.0.1:7890", window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(commands(&host).is_empty());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        commands(&host),
+        [Command::PatchSettings {
+            patch: tcode_protocol::SettingsPatch::NetworkProxy(Some(
+                "http://127.0.0.1:7890".into()
+            )),
+        }]
+    );
+    let mut saved = tcode_core::settings::Settings::default();
+    saved
+        .apply(SettingsPatch::NetworkProxy(Some(
+            "http://127.0.0.1:7890".into(),
+        )))
+        .unwrap();
+    host.seed_settings(saved);
+    cx.run_until_parked();
+    draw_settled(cx);
+    let check = cx.debug_bounds("network-test-connection").unwrap();
+    cx.simulate_click(check.center(), Default::default());
+    cx.run_until_parked();
+    let outgoing = host.drain_outgoing();
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(
+        outgoing[0].payload,
+        ClientPayload::Query(Query::TestUpdateConnection)
+    );
+    host.reply_query(outgoing[0].id, Ok(QueryResponse::UpdateConnectionVerified));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        proxy.update(cx, |input, cx| input.replace_all("", window, cx));
+    });
+    cx.run_until_parked();
+    assert!(commands(&host).is_empty());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        commands(&host),
+        [Command::PatchSettings {
+            patch: tcode_protocol::SettingsPatch::NetworkProxy(None),
+        }]
+    );
+}
+
+#[gpui::test]
 fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut TestAppContext) {
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();

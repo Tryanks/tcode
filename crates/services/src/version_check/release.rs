@@ -78,11 +78,12 @@ pub fn asset_url(version: &str, name: &str) -> String {
     format!("{DOWNLOADS}/v{version}/{name}")
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+fn agent() -> Result<ureq::Agent, String> {
+    let mut config = ureq::Agent::config_builder().http_status_as_error(false);
+    if let Some(proxy) = crate::proxy::proxy()? {
+        config = config.proxy(Some(proxy));
+    }
+    Ok(config.build().new_agent())
 }
 
 fn get(agent: &ureq::Agent, url: &str, timeout: Duration) -> Result<ureq::Body, String> {
@@ -101,7 +102,7 @@ fn get(agent: &ureq::Agent, url: &str, timeout: Duration) -> Result<ureq::Body, 
 }
 
 pub fn fetch_manifest(version: &str) -> Result<Manifest, String> {
-    let agent = agent();
+    let agent = agent()?;
     let small = |name: &str| {
         let mut bytes = Vec::new();
         get(&agent, &asset_url(version, name), Duration::from_secs(30))?
@@ -116,9 +117,25 @@ pub fn fetch_manifest(version: &str) -> Result<Manifest, String> {
     verify(version, &manifest, &signature)
 }
 
+pub fn test_connection() -> Result<(), String> {
+    let response = agent()?
+        .head(LATEST)
+        .header("User-Agent", "tcode")
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .call()
+        .map_err(|error| error.to_string())?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(response.status().to_string())
+    }
+}
+
 pub fn latest_json() -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    get(&agent(), LATEST, Duration::from_secs(30))?
+    get(&agent()?, LATEST, Duration::from_secs(30))?
         .into_reader()
         .take(1 << 20)
         .read_to_end(&mut bytes)

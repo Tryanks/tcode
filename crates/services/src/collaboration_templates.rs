@@ -25,13 +25,14 @@ pub fn stored(data_dir: &Path) -> Templates {
 
 pub fn fetch() -> Result<(String, Templates), String> {
     let failed = |error: &dyn std::fmt::Display| format!("{TEMPLATES_URL}: {error}");
-    let response = ureq::get(TEMPLATES_URL)
+    let mut config = ureq::get(TEMPLATES_URL)
         .header("User-Agent", "tcode")
         .config()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .call()
-        .map_err(|error| failed(&error))?;
+        .timeout_global(Some(Duration::from_secs(30)));
+    if let Some(proxy) = crate::proxy::proxy().map_err(|error| failed(&error))? {
+        config = config.proxy(Some(proxy));
+    }
+    let response = config.build().call().map_err(|error| failed(&error))?;
     let mut text = String::new();
     response
         .into_body()

@@ -515,6 +515,7 @@ impl AppState {
         }
         let settings_store = SettingsStore::new(store.root().clone());
         let (settings, settings_unreadable) = UnreadableFile::read(settings_store.try_load());
+        tcode_services::proxy::configure(settings.network_proxy());
         let (control_activity, activity_unreadable) =
             UnreadableFile::read(settings_store.load_control_activity());
         let forge = tcode_services::forge::connect(settings_store.clone(), std::env::vars());

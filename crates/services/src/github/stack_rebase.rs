@@ -59,6 +59,7 @@ fn git(dir: &Path, env: &[(String, String)], args: &[&str], stop: &Stop) -> Run 
         .env("LC_ALL", "C")
         .env("LANGUAGE", "")
         .envs(env.iter().map(|(key, value)| (key, value)));
+    crate::proxy::apply_to_command(&mut command);
     smol::block_on(smol::future::or(
         async {
             match agent::tree_output(command).await {
