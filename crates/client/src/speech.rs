@@ -94,6 +94,8 @@ pub trait VoiceRecorder {
 }
 
 pub const SAMPLE_RATE: u32 = 16_000;
+pub const LEVEL_PERIOD: std::time::Duration = std::time::Duration::from_millis(80);
+const LEVELS_KEPT: usize = 256;
 const WAV_HEADER_BYTES: u64 = 44;
 const PCM_BYTES_PER_SECOND: u64 = SAMPLE_RATE as u64 * 2;
 
@@ -225,11 +227,35 @@ pub struct Revision {
 }
 
 #[derive(Default)]
+pub struct Levels {
+    recent: std::collections::VecDeque<f32>,
+    heard: u64,
+}
+
+impl Levels {
+    fn push(&mut self, level: f32) {
+        if self.recent.len() == LEVELS_KEPT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(level);
+        self.heard += 1;
+    }
+
+    pub fn heard(&self) -> u64 {
+        self.heard
+    }
+
+    pub fn recent(&self) -> impl ExactSizeIterator<Item = f32> + '_ {
+        self.recent.iter().copied()
+    }
+}
+
+#[derive(Default)]
 pub struct Dictation {
     next_session: u64,
     session: Option<u64>,
     status: SpeechStatus,
-    level: f32,
+    levels: Levels,
 }
 
 impl Dictation {
@@ -237,7 +263,7 @@ impl Dictation {
         self.next_session += 1;
         self.session = Some(self.next_session);
         self.status = SpeechStatus::Connecting;
-        self.level = 0.;
+        self.levels = Levels::default();
         self.next_session
     }
 
@@ -245,7 +271,12 @@ impl Dictation {
         self.status
     }
     pub fn level(&self) -> f32 {
-        self.level
+        self.session
+            .and(self.levels.recent.back().copied())
+            .unwrap_or(0.)
+    }
+    pub fn levels(&self) -> &Levels {
+        &self.levels
     }
     pub fn is_session(&self, id: u64) -> bool {
         self.session == Some(id)
@@ -288,7 +319,7 @@ impl Dictation {
                     continue;
                 }
                 SpeechEvent::Level(level) => {
-                    self.level = level;
+                    self.levels.push(level);
                     continue;
                 }
                 SpeechEvent::Hypothesis(text) => {
@@ -323,7 +354,6 @@ impl Dictation {
     fn end(&mut self) {
         self.session = None;
         self.status = SpeechStatus::Idle;
-        self.level = 0.;
     }
 }
 
@@ -409,5 +439,30 @@ mod tests {
             assert_eq!(state.status(), SpeechStatus::Idle);
             assert_eq!(state.apply(current, [SpeechEvent::Finished]), []);
         }
+    }
+
+    #[test]
+    fn every_level_of_a_batch_is_kept_in_order_and_a_new_session_starts_without_them() {
+        let mut state = Dictation::default();
+        let id = state.start();
+        state.apply(id, [SpeechEvent::Ready, SpeechEvent::Level(0.5)]);
+        state.apply(id, [SpeechEvent::Level(0.25), SpeechEvent::Level(0.75)]);
+        assert_eq!(
+            state.levels().recent().collect::<Vec<_>>(),
+            [0.5, 0.25, 0.75]
+        );
+        assert_eq!(state.levels().heard(), 3);
+
+        state.apply(id, (0..LEVELS_KEPT).map(|_| SpeechEvent::Level(1.)));
+        assert_eq!(state.levels().heard(), 3 + LEVELS_KEPT as u64);
+        assert_eq!(
+            state.levels().recent().collect::<Vec<_>>(),
+            [1.; LEVELS_KEPT]
+        );
+
+        state.cancel();
+        state.start();
+        assert_eq!(state.levels().heard(), 0);
+        assert_eq!(state.levels().recent().len(), 0);
     }
 }

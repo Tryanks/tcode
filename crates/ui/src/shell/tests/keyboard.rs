@@ -306,6 +306,93 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_discarded(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let recorder = Rc::new(crate::test_client::Recorder::default());
+    let client = TestHost {
+        speech: Some(Rc::new(crate::test_client::Recognizer::default())),
+        recorder: Some(recorder.clone()),
+        ..Default::default()
+    };
+    let (shell, host, cx) = mount_with(cx, Some(Rc::new(client)));
+    cx.update(|w, cx| {
+        w.activate_window();
+        crate::device::DevicePreferences::set_send_recordings(true, cx);
+    });
+    let session = "thread-1";
+    let cwd = std::path::Path::new("/tmp/tcode-take-selection");
+    let records = vec![
+        turn_start("turn-1"),
+        msg_done("answer", "Selectable answer alpha beta gamma"),
+        turn_done("turn-1"),
+    ];
+    let provider = agent::ProviderKind::ClaudeCode;
+    let meta = meta_for(provider, &cwd.to_string_lossy(), None, session, 0);
+    let hears = agent::ModelSpec {
+        id: "hears".into(),
+        display_name: "hears".into(),
+        is_default: false,
+        options: Vec::new(),
+        hears: true,
+    };
+    let providers = tcode_protocol::ProvidersStatus {
+        model_catalogs: [(provider, vec![hears])].into(),
+        ..Default::default()
+    };
+    let mut status = session_status(session, cwd);
+    status.requested_model = Some("hears".into());
+    host.send([
+        ev_settings(Default::default()),
+        (
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(providers)),
+        ),
+        ev_index(vec![meta], Vec::new()),
+        ev_status(status),
+        ev_snap(session, 0, records),
+    ]);
+    store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
+    await_loaded(&shell, session, cx);
+    resize(cx, 1200.);
+    let text = bounds("markdown-block-0", cx);
+    let at = |dx: f32| gpui::point(text.left() + px(dx), text.center().y);
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_down(at(1.), MouseButton::Left, none);
+    draw(cx);
+    for step in [at(6.), at(120.)] {
+        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
+        draw(cx);
+    }
+    cx.simulate_mouse_up(at(120.), MouseButton::Left, none);
+    settle(cx);
+    assert!(
+        bound("edit-menu-quote", cx),
+        "the selected passage has its bar over it"
+    );
+
+    click("voice-mic", cx);
+    let heard = recorder.events.borrow().clone().expect("a recording");
+    heard
+        .try_send(tcode_client::speech::SpeechEvent::Ready)
+        .unwrap();
+    settle(cx);
+    assert!(
+        bound("voice-discard", cx),
+        "the recording stands where the field was"
+    );
+    keys("escape", cx);
+    settle(cx);
+    assert!(!bound("voice-discard", cx), "Escape discards the recording");
+    assert!(
+        bound("edit-menu-quote", cx),
+        "discarding the recording deselected the passage"
+    );
+}
+
+#[gpui::test]
 fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx: &mut TestAppContext,
 ) {
