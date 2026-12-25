@@ -17,6 +17,7 @@ use crate::{
 type QrScanner = dyn Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>>;
 type ImagePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>>;
 type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>>;
+type ImageSaver = dyn Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>>;
 type EditorOpener = dyn Fn(&Path) -> Result<(), String>;
 type MulticastLock = dyn Fn(bool) + Send + Sync;
 
@@ -56,6 +57,7 @@ pub struct NativeClientHost {
     qr_scanner: Option<Box<QrScanner>>,
     image_picker: Option<Box<ImagePicker>>,
     file_picker: Option<Box<FilePicker>>,
+    image_saver: Option<Box<ImageSaver>>,
     editor: Option<Box<EditorOpener>>,
     machine_editor: Option<std::rc::Rc<dyn tcode_client::host::MachineEditor>>,
     multicast_lock: Option<Arc<MulticastLock>>,
@@ -79,6 +81,7 @@ impl NativeClientHost {
             qr_scanner: None,
             image_picker: None,
             file_picker: None,
+            image_saver: None,
             editor: None,
             machine_editor: None,
             multicast_lock: None,
@@ -141,6 +144,7 @@ impl NativeClientHost {
         with_voice_recorder(recorder: impl tcode_client::speech::VoiceRecorder + 'static) => voice_recorder = std::rc::Rc::new(recorder);
         with_image_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => image_picker = Box::new(picker);
         with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
+        with_image_saver(save: impl Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>> + 'static) => image_saver = Box::new(save);
         with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
         with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
@@ -405,6 +409,22 @@ impl ClientHost for NativeClientHost {
 
     fn launch_at_login(&self) -> Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>> {
         self.launch_at_login.clone()
+    }
+
+    fn supports_image_saving(&self) -> bool {
+        self.image_saver.is_some()
+    }
+
+    fn save_image(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> HostFuture<'static, Result<(), DeviceFailure>> {
+        match &self.image_saver {
+            Some(save) => save(name, mime, bytes),
+            None => Box::pin(async { Err(DeviceFailure::Unsupported) }),
+        }
     }
 
     option_caps! {

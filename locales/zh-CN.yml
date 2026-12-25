@@ -1880,6 +1880,7 @@ attach:
   scaled_detail: "已从 %{from} 缩小到 %{to} 像素再发送，以符合模型服务商接受的图片尺寸。"
 image_viewer:
   save: "保存图片"
+  saved_to_photos: "已将 %{name} 保存到相册"
   cancelled: "已取消读取原图"
   progress: "%{received} / %{total} 字节"
   connecting: "正在打开原图…"
@@ -2130,6 +2131,7 @@ device:
     busy: "另一个扫描或选择仍在进行"
     cannot_open: "无法显示扫描或选择界面"
     unreadable: "无法读取所选内容"
+    photos_denied: "没有写入相册的权限，请在系统设置中允许"
 mobile:
   cancel: "取消"
   threads: "线程"

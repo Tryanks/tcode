@@ -241,7 +241,8 @@ pub(super) fn body(
         menu.when_some(savable.clone(), |menu, image| {
             menu.save_image(image, menu_name.to_string(), cx)
         })
-    });
+    })
+    .touch(crate::window_seam::is_mobile(cx));
 
     let stepper = rail
         .motion

@@ -9,7 +9,9 @@ use agent::ProviderKind;
 use gpui::{Task, TestAppContext, VisualTestContext};
 use tcode_client::{
     ConnectionState, HostLink,
-    host::{ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, Transport},
+    host::{
+        ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, PickedFile, Transport,
+    },
     outbox::Storage,
     pairing::{PairError, PairInvite, PairedHost},
     speech::SpeechRecognizer,
@@ -42,6 +44,7 @@ pub(crate) struct TestHost {
     pub recorder: Option<Rc<dyn tcode_client::speech::VoiceRecorder>>,
     pub outbox: Option<Arc<dyn Storage>>,
     pub drops: Option<async_channel::Receiver<DroppedFiles>>,
+    pub photos: Option<async_channel::Sender<PickedFile>>,
     pub hosts: RefCell<Vec<PairedHost>>,
     pub preferences: RefCell<ClientPreferences>,
     pub last_host_id: RefCell<Option<String>>,
@@ -85,6 +88,7 @@ impl Default for TestHost {
             recorder: None,
             outbox: None,
             drops: None,
+            photos: None,
             hosts: RefCell::new(Vec::new()),
             preferences: RefCell::new(ClientPreferences::default()),
             last_host_id: RefCell::new(None),
@@ -186,6 +190,26 @@ impl ClientHost for TestHost {
     }
     fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
         self.drops.clone()
+    }
+    fn supports_image_saving(&self) -> bool {
+        self.photos.is_some()
+    }
+    fn save_image(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> HostFuture<'static, Result<(), tcode_client::host::DeviceFailure>> {
+        let photos = self.photos.clone().expect("a photo library");
+        let image = PickedFile {
+            name: name.into(),
+            mime: mime.into(),
+            bytes: bytes.into(),
+        };
+        Box::pin(async move {
+            photos.try_send(image).expect("the test reads the photos");
+            Ok(())
+        })
     }
     fn device_name(&self) -> String {
         self.name.clone()

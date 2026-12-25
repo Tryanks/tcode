@@ -1887,6 +1887,7 @@ attach:
   scaled_detail: "Scaled down from %{from} to %{to} px before sending, to stay within what model providers accept."
 image_viewer:
   save: "Save image"
+  saved_to_photos: "Saved %{name} to your photos"
   cancelled: "Original read cancelled"
   progress: "%{received} / %{total} bytes"
   connecting: "Opening original…"
@@ -2137,6 +2138,7 @@ device:
     busy: "Another scan or picker is still open"
     cannot_open: "The scanner or picker could not be shown"
     unreadable: "A chosen item could not be read"
+    photos_denied: "Tcode may not add to your photos. Allow it in the system settings."
 mobile:
   cancel: "Cancel"
   threads: "Threads"

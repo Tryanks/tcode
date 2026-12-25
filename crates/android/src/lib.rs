@@ -321,6 +321,13 @@ mod jni_exports {
             let error = optional_string(env, error)?;
             crate::host::deliver_images_picked(request_id as u64, status, error);
         }
+        fn Java_com_tryanks_tcode_GpuiActivity_nativeImageSaved<'local>(
+            |env| request_id: jlong,
+            error: JObject<'local>
+        ) {
+            let error = optional_string(env, error)?;
+            crate::host::deliver_image_saved(request_id as u64, error);
+        }
         fn Java_com_tryanks_tcode_GpuiActivity_nativeQrScanCompleted<'local>(
             |env| request_id: jlong,
             status: jint,

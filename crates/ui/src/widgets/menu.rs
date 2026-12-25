@@ -298,7 +298,7 @@ impl PopupMenu {
         cx: &App,
     ) -> Self {
         let title = title.into();
-        self.when(crate::save_file::supported(cx), |menu| {
+        self.when(crate::image_save::supported(cx), |menu| {
             menu.menu(
                 crate::tr_s!("image_viewer.save"),
                 SaveImage { image, title },

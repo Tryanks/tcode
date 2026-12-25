@@ -10,8 +10,8 @@ use std::{
 use crate::motion::Instant;
 
 use gpui::{
-    AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
-    ObjectFit, RenderImage, Role, Style, StyledImage as _, SvgRenderer, Task, img, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, ObjectFit,
+    RenderImage, Role, Style, StyledImage as _, SvgRenderer, Task, img, relative, size,
 };
 use mermaid_rs_renderer::{
     LayoutConfig, Theme, compute_layout, measure_svg_dimensions, parse_mermaid_strict, render_svg,
@@ -19,6 +19,7 @@ use mermaid_rs_renderer::{
 
 use super::{
     fitted_image::{MAX_HEIGHT, fit},
+    menu_target::MenuTarget,
     nodes::{BlockNode, CodeBlock},
     state::{MarkdownState, PendingContextTarget},
 };
@@ -671,29 +672,26 @@ pub(super) fn block(
         SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress),
         actions
     );
-    let context_view = view.clone();
-    let context_picture = (layer == Layer::Diagram)
+    let picture = (layer == Layer::Diagram)
         .then(|| shown.as_ref().map(Picture::image))
         .flatten();
+    let drawn = picture.is_some();
     let block = div()
         .id(SharedString::from(path.to_string()))
         .on_hover(hover.on_hover(hover_key))
         .w_full()
         .when(!is_last, |block| block.pb(super::render::BLOCK_GAP))
-        .on_mouse_down(
-            MouseButton::Right,
-            update_cb!(context_view => |state, cx| {
-                state.set_pending_context(
-                    Some(PendingContextTarget::Diagram {
-                        code: whole_code.clone(),
-                        picture: context_picture.clone(),
-                    }),
-                    cx,
-                )
-            }),
-        )
         .child(card);
-    block.into_any_element()
+    MenuTarget::new(
+        block,
+        view.clone(),
+        PendingContextTarget::Diagram {
+            code: whole_code,
+            picture,
+        },
+    )
+    .long_press(drawn)
+    .into_any_element()
 }
 
 fn picture(

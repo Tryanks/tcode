@@ -158,6 +158,7 @@ pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> Str
         DeviceFailure::Busy => crate::tr!("device.failure.busy"),
         DeviceFailure::CannotOpen => crate::tr!("device.failure.cannot_open"),
         DeviceFailure::Unreadable => crate::tr!("device.failure.unreadable"),
+        DeviceFailure::PhotosDenied => crate::tr!("device.failure.photos_denied"),
         DeviceFailure::Platform(text) => return text.clone(),
     }
     .into_owned()

@@ -1,15 +1,19 @@
 use crate::ui_prelude::*;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::RenderImage;
+use tcode_client::host::ClientHost;
 use tcode_protocol::OriginalTarget;
 
+use crate::overlay::Notification;
+use crate::remote::ClientAttachment;
 use crate::store::{
     Artifact, ImageHost,
     images::{Encoded, HostImages, RemoteImage},
 };
 
 const MAX_NAME_BYTES: usize = 200;
+const SVG: &str = "image/svg+xml";
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum SavableImage {
@@ -60,6 +64,14 @@ pub(crate) fn original_title(target: &OriginalTarget, shown: &str) -> String {
     }
 }
 
+pub(crate) fn supported(cx: &App) -> bool {
+    crate::save_file::supported(cx)
+        || cx
+            .global::<ClientAttachment>()
+            .host()
+            .supports_image_saving()
+}
+
 pub(crate) fn save(image: SavableImage, title: &str, window: &mut Window, cx: &mut App) {
     let title = match &image {
         SavableImage::Original { target, .. } => original_title(target, title),
@@ -81,7 +93,15 @@ pub(crate) fn deliver(
     cx: &mut App,
 ) {
     match bytes {
-        Ok(bytes) => crate::save_file::save(artifact(title, bytes), window, cx),
+        Ok(bytes) => {
+            let artifact = artifact(title, bytes);
+            let host = cx.global::<ClientAttachment>().host();
+            if host.supports_image_saving() {
+                to_photos(artifact, host, window, cx);
+            } else {
+                crate::save_file::save(artifact, window, cx);
+            }
+        }
         Err(error) => window.notify_error(
             tr!("errors.save_file", name = file_name(title), error = error),
             cx,
@@ -89,10 +109,53 @@ pub(crate) fn deliver(
     }
 }
 
+fn to_photos(artifact: Artifact, host: Rc<dyn ClientHost>, window: &mut Window, cx: &mut App) {
+    let name = artifact.suggested_name.clone();
+    let picture = (artifact.mime == SVG).then(|| {
+        let (renderer, scale) = (cx.svg_renderer(), window.scale_factor());
+        let paper = cx.theme().background.to_rgb();
+        let title = std::path::Path::new(&name)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let svg = artifact.bytes.clone();
+        cx.background_executor().spawn(async move {
+            let picture = renderer
+                .render_single_frame(&svg, scale)
+                .map_err(|error| error.to_string())?;
+            Ok::<_, String>(self::artifact(&title, png(&picture, paper)?))
+        })
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let saved = async {
+                let artifact = match picture {
+                    Some(picture) => picture.await?,
+                    None => artifact,
+                };
+                host.save_image(&artifact.suggested_name, &artifact.mime, &artifact.bytes)
+                    .await
+                    .map_err(|failure| crate::i18n::device_failure(&failure))?;
+                Ok::<_, String>(artifact.suggested_name)
+            }
+            .await;
+            let _ = cx.update(|window, cx| match saved {
+                Ok(name) => window.push_notification(
+                    Notification::success(tr!("image_viewer.saved_to_photos", name = name)),
+                    cx,
+                ),
+                Err(error) => {
+                    window.notify_error(tr!("errors.save_file", name = name, error = error), cx)
+                }
+            });
+        })
+        .detach();
+}
+
 fn artifact(title: &str, bytes: Vec<u8>) -> Artifact {
     let (extension, mime) = match image::guess_format(&bytes) {
         Ok(format) => (format.extensions_str()[0], format.to_mime_type()),
-        Err(_) => ("svg", "image/svg+xml"),
+        Err(_) => ("svg", SVG),
     };
     let mut name = file_name(title);
     let named = std::path::Path::new(&name)

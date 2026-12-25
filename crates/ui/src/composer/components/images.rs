@@ -690,6 +690,7 @@ impl Composer {
                     ComposerMenu::ImageRemove(index),
                 )
         })
+        .touch(crate::window_seam::is_mobile(cx))
         .into_any_element()
     }
 

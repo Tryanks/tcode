@@ -217,6 +217,7 @@ pub(crate) fn item_tile(
             .cloned()
             .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
     })
+    .touch(crate::window_seam::is_mobile(cx))
     .into_any_element()
 }
 

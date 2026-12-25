@@ -377,7 +377,7 @@ impl ImageViewer {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_save() || !crate::save_file::supported(cx) {
+        if !self.can_save() || !crate::image_save::supported(cx) {
             return;
         }
         let title = match &self.target {
@@ -822,7 +822,7 @@ impl Render for ImageViewer {
                 .child(transfer.fade(panel))
         });
 
-        let savable = crate::save_file::supported(cx);
+        let savable = crate::image_save::supported(cx);
         let traffic_lights = crate::window_caption::traffic_light_inset(window, cx);
         let bar = kids!(
             crate::material::bar_divider_below(

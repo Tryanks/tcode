@@ -170,6 +170,7 @@ pub(crate) fn attachment_strip(
                             .separator()
                             .path_items(&menu_path, None)
                         })
+                        .touch(crate::window_seam::is_mobile(cx))
                     })
                     .collect::<Vec<_>>(),
             )

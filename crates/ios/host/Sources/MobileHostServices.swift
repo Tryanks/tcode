@@ -1,4 +1,5 @@
 import AVFoundation
+import Photos
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -241,6 +242,47 @@ private func finishImagePick(_ requestId: UInt64, error: String?) {
         }
     } else {
         tcode_ios_image_pick_finished(requestId, nil, 0)
+    }
+}
+
+@_cdecl("tcode_ios_host_save_image")
+public func tcodeIosHostSaveImage(
+    _ requestId: UInt64,
+    _ nameBytes: UnsafePointer<UInt8>?,
+    _ nameLength: Int,
+    _ dataBytes: UnsafePointer<UInt8>?,
+    _ dataLength: Int
+) {
+    let name = borrowedString(nameBytes, nameLength)
+    let data = dataBytes.map { Data(bytes: $0, count: dataLength) } ?? Data()
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+            finishImageSave(requestId, error: "photos_denied")
+            return
+        }
+        PHPhotoLibrary.shared().performChanges({
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = name
+            PHAssetCreationRequest.forAsset()
+                .addResource(with: .photo, data: data, options: options)
+        }) { saved, error in
+            finishImageSave(
+                requestId,
+                error: saved ? nil : error?.localizedDescription ?? "PHPhotoLibrary"
+            )
+        }
+    }
+}
+
+private func finishImageSave(_ requestId: UInt64, error: String?) {
+    DispatchQueue.main.async {
+        guard let error else {
+            tcode_ios_image_saved(requestId, nil, 0)
+            return
+        }
+        withUTF8(error) { bytes, length in
+            tcode_ios_image_saved(requestId, bytes, length)
+        }
     }
 }
 

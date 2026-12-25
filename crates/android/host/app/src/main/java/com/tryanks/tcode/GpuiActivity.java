@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -31,6 +32,8 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -270,6 +273,7 @@ public final class GpuiActivity extends NativeActivity {
     private native void nativeQrScanCompleted(long requestId, int status, String value);
     private native void nativeImagePicked(long requestId, String name, String mime, byte[] bytes);
     private native void nativeImagePickFinished(long requestId, int status, String error);
+    private native void nativeImageSaved(long requestId, String error);
     private native void nativeNetworkChanged();
     private native void nativeMicrophoneAnswered(long requestId, boolean allowed);
     private native void nativeScrollCaptureSearch(long request);
@@ -751,6 +755,35 @@ public final class GpuiActivity extends NativeActivity {
                 nativeImagePickFinished(request, HOST_ERROR, errorMessage(error));
             }
         }, "tcode-image-pick").start();
+    }
+
+    public void gpuiSaveImage(long requestId, String name, String mime, byte[] bytes) {
+        new Thread(() -> {
+            Uri image = null;
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/Tcode");
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                image = getContentResolver().insert(
+                        MediaStore.Images.Media.getContentUri(
+                                MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+                if (image == null) throw new IOException("MediaStore");
+                try (OutputStream out = getContentResolver().openOutputStream(image)) {
+                    if (out == null) throw new IOException("cannot open " + image);
+                    out.write(bytes);
+                }
+                values.clear();
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(image, values, null, null);
+                nativeImageSaved(requestId, null);
+            } catch (IOException | RuntimeException error) {
+                if (image != null) getContentResolver().delete(image, null, null);
+                nativeImageSaved(requestId, errorMessage(error));
+            }
+        }, "tcode-image-save").start();
     }
 
     private byte[] readAll(Uri uri) throws java.io.IOException {
