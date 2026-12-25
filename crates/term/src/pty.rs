@@ -64,7 +64,6 @@ pub(crate) enum PtyEvent {
 struct Shared {
     process_name: Option<String>,
     working_directory: Option<PathBuf>,
-    exited: bool,
     activity: u64,
 }
 
@@ -138,7 +137,6 @@ impl PtyHandle {
         let shared = Arc::new(Mutex::new(Shared {
             process_name: None,
             working_directory: Some(cwd.clone()),
-            exited: false,
             activity: 0,
         }));
         let (notifications, events) = async_channel::unbounded();
@@ -215,10 +213,6 @@ impl PtyHandle {
 
     pub fn idle_shell(&self) -> Option<bool> {
         self.pty_info.idle_shell(&self.shell_name)
-    }
-
-    pub fn exited(&self) -> bool {
-        self.shared.lock_recover().exited
     }
 
     pub(crate) fn write_input(&self, bytes: Vec<u8>) -> io::Result<()> {
@@ -335,7 +329,7 @@ impl RawPtyEventLoop {
                         let _ = self.read_output(&mut buffer);
                         let exit_code = exit_code
                             .and_then(|status| std::process::ExitStatus::from_raw(status).code());
-                        record_exit(&self.shared, &self.notifications, exit_code);
+                        let _ = self.notifications.try_send(PtyEvent::Exited { exit_code });
                         break 'event_loop;
                     }
                 } else if token == self.pty.read_token() || token == self.pty.write_token() {
@@ -463,15 +457,6 @@ impl RawPtyEventLoop {
     }
 }
 
-fn record_exit(
-    shared: &Mutex<Shared>,
-    notifications: &async_channel::Sender<PtyEvent>,
-    exit_code: Option<i32>,
-) {
-    shared.lock_recover().exited = true;
-    let _ = notifications.try_send(PtyEvent::Exited { exit_code });
-}
-
 #[cfg(unix)]
 struct PendingWrite {
     bytes: Vec<u8>,
@@ -562,18 +547,17 @@ pub(crate) fn default_shell() -> (String, Vec<String>) {
 }
 
 pub(crate) fn shell_command(command: &str) -> (String, Vec<String>) {
+    let (shell, mut args) = default_shell();
     #[cfg(windows)]
-    let (shell, flags) = match std::env::var("COMSPEC") {
-        Ok(shell) => (shell, vec!["/c"]),
-        Err(_) => ("powershell.exe".to_string(), vec!["-Command"]),
-    };
+    let flags = [if std::env::var("COMSPEC").is_ok() {
+        "/c"
+    } else {
+        "-Command"
+    }];
     #[cfg(not(windows))]
-    let (shell, flags) = (
-        unix_shell(std::env::var("SHELL").ok().as_deref()),
-        vec!["-l", "-i", "-c"],
-    );
-    let args = flags.into_iter().chain([command]);
-    (shell, args.map(str::to_owned).collect())
+    let flags = ["-i", "-c"];
+    args.extend(flags.into_iter().chain([command]).map(str::to_owned));
+    (shell, args)
 }
 
 #[cfg(not(windows))]

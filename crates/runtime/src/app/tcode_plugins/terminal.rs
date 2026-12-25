@@ -1,4 +1,4 @@
-use super::{Held, HostPlugin, Mounted, Tools};
+use super::{HostPlugin, Mounted, Tools};
 use crate::app::control::{Caller, RESPONSE_CAP, control_dtos, tail};
 use crate::app::machines::moves::project_moving;
 use crate::app::orchestrate::pump_channel;
@@ -17,18 +17,12 @@ use terminal_mcp::TerminalOp;
 
 pub(super) const PLUGIN: HostPlugin = HostPlugin {
     id: TERMINAL,
-    tools: Some(Tools {
+    tools: Tools {
         server: agent::McpRegistration::SERVER_NAME_TERMINAL,
         instructions: terminal_mcp::INSTRUCTIONS,
         descriptions: terminal_mcp::tool_descriptions,
         mount,
-    }),
-    held: Some(Held {
-        count: |meta| meta.terminal_runs.len(),
-        rows: run_rows,
-        stop: stop_runs,
-    }),
-    thread_ended: Some(release_runs),
+    },
 };
 
 const ROW_PREFIX: &str = "terminal:";
@@ -37,7 +31,7 @@ pub(in crate::app) fn names_a_run(task_id: &str) -> bool {
     task_id.starts_with(ROW_PREFIX)
 }
 
-fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<BackgroundTaskStatus> {
+pub(in crate::app) fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<BackgroundTaskStatus> {
     let Some(workspace) = state.terminals_of(&meta.id) else {
         return Vec::new();
     };
@@ -63,7 +57,12 @@ fn run_rows(state: &AppState, meta: &SessionMeta) -> Vec<BackgroundTaskStatus> {
         .collect()
 }
 
-fn stop_runs(state: &mut AppState, thread_id: &str, task_id: Option<&str>, cx: &HostCx) -> bool {
+pub(in crate::app) fn stop_runs(
+    state: &mut AppState,
+    thread_id: &str,
+    task_id: Option<&str>,
+    cx: &HostCx,
+) -> bool {
     let named: Vec<u64> = match task_id {
         Some(id) => match id.strip_prefix(ROW_PREFIX) {
             Some(terminal) => terminal.parse().into_iter().collect(),
@@ -88,7 +87,7 @@ fn stop_runs(state: &mut AppState, thread_id: &str, task_id: Option<&str>, cx: &
     true
 }
 
-fn release_runs(state: &mut AppState, thread_id: &str, cx: &mut HostCx) {
+pub(in crate::app) fn release_runs(state: &mut AppState, thread_id: &str, cx: &mut HostCx) {
     let runs = state.terminal_runs_of(thread_id);
     state.forget_terminal_runs(thread_id, cx);
     let Some(workspace) = state.terminals_of(thread_id) else {
@@ -113,10 +112,10 @@ pub(in crate::app) enum RunEnding {
 impl RunEnding {
     fn told(self, entry: &TerminalEntry) -> Option<TerminalEnding> {
         Some(match (self, entry.terminal.exit()) {
-            (Self::Released, _) => return None,
+            (Self::Released, _) | (Self::Exit, None) => return None,
             (_, Some(_)) if entry.stopped => TerminalEnding::Stopped,
             (_, Some(Some(code))) => TerminalEnding::Exited(code),
-            (_, Some(None)) | (Self::Exit, None) => TerminalEnding::Ended,
+            (_, Some(None)) => TerminalEnding::Ended,
             (Self::ClosedByUser, None) => TerminalEnding::Closed,
             (Self::RestartedByUser, None) => TerminalEnding::Restarted,
         })
@@ -127,7 +126,6 @@ fn mount(host: &mut mcp_host::Host) -> Mounted {
     let server = terminal_mcp::start(host);
     let requests = server.requests;
     Mounted {
-        id: TERMINAL,
         url: server.url,
         tokens: Box::new(server.tokens),
         offered: server.offered,
@@ -139,7 +137,6 @@ fn mount(host: &mut mcp_host::Host) -> Mounted {
 
 control_dtos! {
     struct TerminalAnswer { terminal: u64, state: &'static str }
-    struct ClosedAnswer { terminal: u64, closed: bool }
     struct TerminalFacts {
         terminal: u64, title: String, state: &'static str, ?exit_code: i32, ?command: String,
         by_model: bool,
@@ -167,6 +164,14 @@ fn state_of(entry: &TerminalEntry) -> (&'static str, Option<i32>) {
 
 fn not_in_thread(terminal: u64) -> String {
     format!("no terminal {terminal} in this thread; terminal_list lists them")
+}
+
+fn not_readable(terminal: u64) -> String {
+    format!(
+        "no terminal {terminal} that this thread may read: terminal_list lists this thread's, \
+         and another thread's is read only where tcode_control is on for you and that thread is \
+         open to you"
+    )
 }
 
 struct Excerpt {
@@ -200,42 +205,45 @@ impl AppState {
             op,
             reply,
         } = request;
-        let answer = self.terminal_caller(&thread_id, &op).and_then(|caller| {
-            Ok(match op {
-                TerminalOp::Open => {
-                    self.spawn_model_terminal(&caller, None, reply.clone(), cx)?;
-                    None
-                }
-                TerminalOp::Run { command } => {
-                    if command.trim().is_empty() {
-                        return Err("refused: command is empty".into());
+        let answer = self
+            .terminal_caller(&thread_id, &op)
+            .and_then(|(meta, caller)| {
+                Ok(match op {
+                    TerminalOp::Open => {
+                        self.spawn_model_terminal(meta, None, reply.clone(), cx)?;
+                        None
                     }
-                    self.spawn_model_terminal(&caller, Some(command), reply.clone(), cx)?;
-                    None
-                }
-                TerminalOp::List => Some(self.list_terminals(&caller)?),
-                TerminalOp::Type { terminal, text } => {
-                    Some(self.type_into_terminal(&caller, terminal, text, cx)?)
-                }
-                TerminalOp::Read {
-                    terminal,
-                    lines,
-                    skip,
-                } => Some(self.read_terminal(&caller, terminal, lines, skip.unwrap_or(0))?),
-                TerminalOp::Close { terminal } => {
-                    Some(self.close_model_terminal(&caller, terminal, cx)?)
-                }
-            })
-        });
+                    TerminalOp::Run { command } => {
+                        if command.trim().is_empty() {
+                            return Err("refused: command is empty".into());
+                        }
+                        self.spawn_model_terminal(meta, Some(command), reply.clone(), cx)?;
+                        None
+                    }
+                    TerminalOp::List => Some(self.list_terminals(&caller)?),
+                    TerminalOp::Type { terminal, text } => {
+                        Some(self.type_into_terminal(&caller, terminal, text, cx)?)
+                    }
+                    TerminalOp::Read {
+                        terminal,
+                        lines,
+                        skip,
+                    } => Some(self.read_terminal(&caller, terminal, lines, skip.unwrap_or(0))?),
+                    TerminalOp::Close { terminal } => {
+                        Some(self.close_model_terminal(&caller, terminal, cx)?)
+                    }
+                })
+            });
         if let Some(answer) = answer.transpose() {
             let _ = reply.try_send(answer);
         }
     }
 
-    fn terminal_caller(&self, thread_id: &str, op: &TerminalOp) -> Result<Caller, String> {
-        if !self.settings.tcode_plugin_enabled(TERMINAL) {
-            return Err(terminal_mcp::TURNED_OFF.into());
-        }
+    fn terminal_caller(
+        &self,
+        thread_id: &str,
+        op: &TerminalOp,
+    ) -> Result<(SessionMeta, Caller), String> {
         let meta = self.find_meta(thread_id).ok_or("unknown thread")?;
         if meta.archived_at.is_some() {
             return Err("this thread is archived".into());
@@ -251,17 +259,16 @@ impl AppState {
                 "needs terminals, which the space does not allow",
             ));
         }
-        Ok(caller)
+        Ok((meta, caller))
     }
 
     fn spawn_model_terminal(
         &mut self,
-        caller: &Caller,
+        meta: SessionMeta,
         command: Option<String>,
         reply: Reply,
         cx: &mut HostCx,
     ) -> Result<(), String> {
-        let meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
         if self.terminal_limit_reached(&meta.id) {
             return Err(format!(
                 "refused: this thread already has {MAX_TERMINALS_PER_SESSION} terminals, the \
@@ -308,7 +315,7 @@ impl AppState {
                 return None;
             }
         };
-        if command.is_none() && reply.is_closed() {
+        if reply.is_closed() {
             return None;
         }
         let caller = self.caller_of(&meta);
@@ -317,20 +324,14 @@ impl AppState {
             command.clone(),
             cx.clock().unix_millis(),
         );
-        let (record, state) = match command {
-            Some(command) => {
-                self.owe_run(meta, id, space, cx);
-                let (detail, cut) = recorded(&command);
-                let mut record = self.control_action(&caller, action::TERMINAL_RUN, Some(detail));
-                record.cut = cut;
-                (record, "running")
-            }
-            None => (
-                self.control_action(&caller, action::TERMINAL_OPEN, None),
-                "shell",
-            ),
+        let (called, state) = match &command {
+            Some(_) => (action::TERMINAL_RUN, "running"),
+            None => (action::TERMINAL_OPEN, "shell"),
         };
-        self.record_terminal_call(&caller, id, record, cx);
+        if command.is_some() {
+            self.owe_run(meta, id, space, cx);
+        }
+        self.record_terminal_call(&caller, called, id, None, command.as_deref(), cx);
         let _ = reply.try_send(json(&TerminalAnswer {
             terminal: id,
             state,
@@ -364,7 +365,7 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    fn forget_terminal_runs(&mut self, thread_id: &str, cx: &mut HostCx) {
+    pub(in crate::app) fn forget_terminal_runs(&mut self, thread_id: &str, cx: &mut HostCx) {
         self.mutate_meta(thread_id, false, false, cx, |meta| {
             !std::mem::take(&mut meta.terminal_runs).is_empty()
         });
@@ -442,30 +443,24 @@ impl AppState {
     fn record_terminal_call(
         &mut self,
         caller: &Caller,
-        terminal: u64,
-        record: ControlAction,
-        cx: &mut HostCx,
-    ) {
-        let record = ControlAction {
-            terminal: Some(terminal),
-            ..record
-        };
-        self.record_event(&caller.thread_id, &AgentEvent::ControlAction(record), cx);
-    }
-
-    fn terminal_call_on(
-        &self,
-        caller: &Caller,
-        action: &str,
+        called: &str,
         terminal: u64,
         text: Option<&str>,
-    ) -> ControlAction {
-        let (text, cut) = text.map(recorded).unzip();
-        ControlAction {
+        command: Option<&str>,
+        cx: &mut HostCx,
+    ) {
+        let names_terminal = matches!(called, action::TERMINAL_INPUT | action::TERMINAL_CLOSE);
+        let detail = names_terminal.then(|| terminal.to_string());
+        let (text, text_cut) = text.map(recorded).unzip();
+        let (command, command_cut) = command.map(recorded).unzip();
+        let record = ControlAction {
+            terminal: Some(terminal),
             text,
-            cut: cut.flatten(),
-            ..self.control_action(caller, action, Some(terminal.to_string()))
-        }
+            command,
+            cut: text_cut.or(command_cut).flatten(),
+            ..self.control_action(caller, called, detail)
+        };
+        self.record_event(&caller.thread_id, &AgentEvent::ControlAction(record), cx);
     }
 
     fn own_terminal(&self, caller: &Caller, terminal: u64) -> Result<&TerminalEntry, String> {
@@ -509,7 +504,14 @@ impl AppState {
             return Err(format!("terminal {terminal} has exited; nothing was typed"));
         }
         let (state, _) = state_of(entry);
-        let record = self.terminal_call_on(caller, action::TERMINAL_INPUT, terminal, Some(&text));
+        self.record_terminal_call(
+            caller,
+            action::TERMINAL_INPUT,
+            terminal,
+            Some(&text),
+            None,
+            cx,
+        );
         self.write_terminal_input(terminal, text.into_bytes(), cx);
         let workspace = self.terminals_of_mut(&caller.thread_id);
         if let Some(entry) = workspace
@@ -519,7 +521,6 @@ impl AppState {
         {
             entry.typed_by_model = true;
         }
-        self.record_terminal_call(caller, terminal, record, cx);
         json(&TerminalAnswer { terminal, state })
     }
 
@@ -536,20 +537,13 @@ impl AppState {
                  only terminals a model started in this thread"
             ));
         }
-        let record = self.terminal_call_on(
-            caller,
-            action::TERMINAL_CLOSE,
-            terminal,
-            entry.command.as_deref(),
-        );
+        let command = entry.command.clone();
         self.end_run(&caller.thread_id, terminal, RunEnding::Released, cx);
         self.terminals_of_mut(&caller.thread_id).remove(terminal);
         self.fill_open_drawer(&caller.thread_id, cx);
-        self.record_terminal_call(caller, terminal, record, cx);
-        json(&ClosedAnswer {
-            terminal,
-            closed: true,
-        })
+        let closed = action::TERMINAL_CLOSE;
+        self.record_terminal_call(caller, closed, terminal, None, command.as_deref(), cx);
+        Ok(serde_json::json!({"terminal": terminal, "closed": true}).to_string())
     }
 
     fn read_terminal(
@@ -559,11 +553,15 @@ impl AppState {
         lines: Option<u32>,
         skip: u32,
     ) -> Result<String, String> {
+        let reads_others = || {
+            let meta = self.find_meta(&caller.thread_id);
+            meta.is_some_and(|meta| self.control_offered(&meta))
+        };
         let owner = self
             .terminal_owner(terminal)
-            .filter(|owner| *owner == caller.thread_id || self.reads_other_threads(caller))
+            .filter(|owner| *owner == caller.thread_id || reads_others())
             .and_then(|owner| self.find_meta(owner))
-            .ok_or_else(|| not_in_thread(terminal))?;
+            .ok_or_else(|| not_readable(terminal))?;
         let elsewhere = owner.id != caller.thread_id;
         if elsewhere && !self.open_to(caller, &owner) {
             return Err(format!(
@@ -574,9 +572,9 @@ impl AppState {
         let entry = self
             .terminals_of(&owner.id)
             .and_then(|workspace| workspace.terminal(terminal))
-            .ok_or_else(|| not_in_thread(terminal))?;
+            .ok_or_else(|| not_readable(terminal))?;
         let (state, exit_code) = state_of(entry);
-        let snapshot = entry.terminal.grid().peek_with_history(usize::MAX);
+        let snapshot = entry.terminal.grid().peek_with_history();
         let (held, redacted) = redact(&snapshot.text_with_history());
         let excerpt = excerpt(&held, lines, skip);
         json(&ReadAnswer {
@@ -591,10 +589,5 @@ impl AppState {
             lost_lines: snapshot.lines_evicted,
             text: fence(&format!("terminal {terminal}"), &excerpt.text),
         })
-    }
-
-    fn reads_other_threads(&self, caller: &Caller) -> bool {
-        self.find_meta(&caller.thread_id)
-            .is_some_and(|meta| self.control_offered(&meta))
     }
 }

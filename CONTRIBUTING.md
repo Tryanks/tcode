@@ -438,8 +438,7 @@ crates/mcp-host          shared authenticated loopback host for in-process MCP s
 crates/preview-mcp       MCP server exposing the preview browser to the agent
 crates/control-mcp       MCP server through which a thread observes and operates Tcode,
                          subagents included
-crates/terminal-mcp      MCP server through which a thread's model uses the terminals of
-                         its panel
+crates/terminal-mcp      MCP server through which a thread's model uses its terminals
 crates/computer-use-mcp  MCP server for desktop automation (macOS, Windows)
 ```
 

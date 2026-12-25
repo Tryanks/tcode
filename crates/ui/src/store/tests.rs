@@ -1634,6 +1634,7 @@ fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppCont
                 delivery: None,
                 terminal: None,
                 text: None,
+                command: None,
                 cut: None,
             }),
         )
@@ -2373,7 +2374,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
                 exited,
                 command: None,
                 exit_code: None,
-                by_model: false,
+                used_by_model: false,
             }];
         }
         status_envelope(&status)

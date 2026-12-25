@@ -221,7 +221,7 @@ fn command_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
         exited: exit_code.is_some(),
         command: Some("npm test".into()),
         exit_code,
-        by_model: true,
+        used_by_model: true,
     }
 }
 
@@ -232,7 +232,7 @@ fn serve_terminals(
     cx: &mut VisualTestContext,
 ) {
     let mut status = session_status(id, std::path::Path::new(PANES_CWD));
-    status.terminals = terminals;
+    status.command_terminals = terminals;
     host.send([ev_status(status)]);
     settle(cx);
 }

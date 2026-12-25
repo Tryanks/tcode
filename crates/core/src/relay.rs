@@ -696,6 +696,7 @@ mod tests {
                 delivery: None,
                 terminal: Some(1766563201),
                 text: Some("y\r".into()),
+                command: None,
                 cut: Some(12),
             }),
             ev::assistant("a1", "Answered."),

@@ -335,10 +335,6 @@ impl Terminal {
         self.pty.idle_shell()
     }
 
-    pub fn exited(&self) -> bool {
-        self.pty.exited()
-    }
-
     pub fn exit(&self) -> Option<Option<i32>> {
         self.emulator.exit()
     }
@@ -378,7 +374,7 @@ mod tests {
     fn wait_until(terminal: &Terminal, predicate: impl Fn(&TermSnapshot) -> bool) -> TermSnapshot {
         let events = terminal.events();
         loop {
-            let state = terminal.grid().peek_with_history(0);
+            let state = terminal.grid().peek_with_history();
             if predicate(&state) {
                 return state;
             }
@@ -444,7 +440,6 @@ mod tests {
                 Err(_) => panic!("PTY event stream closed before kill exit"),
             }
         }
-        assert!(pty.exited());
     }
 
     #[cfg(unix)]
@@ -466,7 +461,7 @@ mod tests {
                 Err(_) => panic!("compatibility event stream closed: {emitted:?}"),
             }
         }
-        let state = terminal.grid().peek_with_history(0);
+        let state = terminal.grid().peek_with_history();
         assert_eq!(state.title, "wire-title");
         assert!(state.exited);
     }

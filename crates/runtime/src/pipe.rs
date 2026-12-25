@@ -22,7 +22,7 @@ pub struct HostServices {
     pub pull_requests: Option<pull_request_mcp::PullRequestMcpServer>,
     pub computer_use: Option<computer_use_mcp::ComputerUseMcpServer>,
     pub control: Option<control_mcp::ControlMcpServer>,
-    pub plugins: Vec<crate::app::Mounted>,
+    pub plugins: Vec<crate::app::PluginSlot>,
     pub mcp_unavailable: Option<String>,
     pub login_shell_unread: Option<String>,
     pub clock: crate::clock::HostClock,
@@ -665,7 +665,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit SetTerminalHeight { session_id height } => app.set_terminal_height(&session_id, height, cx);
         unit ToggleTerminalPanel { session_id } => app.toggle_terminal_panel(&session_id, cx);
         unit CloseTerminalPanel { session_id } => app.close_terminal_panel(&session_id, cx);
-        unit RestartTerminal { session_id } => app.restart_terminal(&session_id, cx);
+        unit RestartTerminal { session_id terminal_id } => app.restart_terminal(&session_id, terminal_id, cx);
         unit NewTerminal { session_id } => app.new_terminal(&session_id, cx);
         unit SplitTerminal { session_id direction } => app.split_terminal(&session_id, direction, cx);
         unit ActivateTerminal { session_id terminal_id } => app.activate_terminal(&session_id, terminal_id, cx);

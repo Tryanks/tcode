@@ -174,7 +174,7 @@ crate::wire::wire_types! {
         pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
         * pub native_subagents: NativeSubagentStatus, * pub workflow_runs: WorkflowRunStatus,
         pub review_comment_drafts: Vec<ReviewComment>,
-        pub terminals: Vec<TerminalStatus>, pub active_terminal_id: Option<u64>,
+        pub terminals: Vec<TerminalStatus>, * pub command_terminals: TerminalStatus, pub active_terminal_id: Option<u64>,
         pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
         pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,
         pub activity: SessionActivity, ! pub preparing_turn: bool, pub stopping: bool,
@@ -207,7 +207,7 @@ crate::wire::wire_types! {
     pub struct InjectedServer { pub name: String, pub tools: usize }
     pub struct InjectedInstructions { pub channel: InjectedChannel, pub text: String }
     pub enum InjectedChannel @snake { Linking(agent::InstructionChannel), Collaboration(agent::InstructionChannel), McpServer(String), DeveloperInstructions }
-    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool, ? pub command: String, ? pub exit_code: i32, ! pub by_model: bool }
+    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool, ? pub command: String, ? pub exit_code: i32, ! pub used_by_model: bool }
     pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
     pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
     pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending }

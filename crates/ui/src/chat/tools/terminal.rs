@@ -152,7 +152,7 @@ fn compose_run(
     let command = bounded_text(
         entry,
         "command",
-        run.detail.as_deref().unwrap_or_default(),
+        run.command.as_deref().unwrap_or_default(),
         true,
         Bound::OUTPUT,
         &mut ToolCtx {

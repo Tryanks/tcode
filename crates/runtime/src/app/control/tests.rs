@@ -217,6 +217,7 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
             delivery: None,
             terminal: None,
             text: None,
+            command: None,
             cut: None,
         },
     };

@@ -669,7 +669,7 @@ impl AppState {
         self.mcp.computer_use.revoke(session_id);
         self.clear_approvals(session_id);
         self.drop_rewind_requests(session_id);
-        let owes = |parked: &ActiveSession| parked.held_work() > 0;
+        let owes = |parked: &ActiveSession| !parked.meta.terminal_runs.is_empty();
         if self.residents.parked.get(session_id).is_some_and(owes) {
             self.requeue_unconfirmed_steers(session_id, cx);
             if let Some(parked) = self.residents.parked.get_mut(session_id) {

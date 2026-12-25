@@ -677,7 +677,7 @@ impl TerminalDrawer {
                 TerminalSplitDirection::Vertical,
             ),
             TerminalOverflow::Restart => {
-                store.restart_active_terminal_for(self.session_id.clone().unwrap_or_default(), cx)
+                store.restart_terminal_for(self.session_id.clone().unwrap_or_default(), None)
             }
             TerminalOverflow::Close => {
                 store.close_terminal_panel_for(self.session_id.clone().unwrap_or_default(), cx)
@@ -689,7 +689,8 @@ impl TerminalDrawer {
         let TerminalTabMenu { id, kind } = *action;
         self.workspace_store.update(cx, |store, cx| match kind {
             TerminalTabMenuKind::Restart => {
-                store.restart_terminal_for(self.session_id.clone().unwrap_or_default(), id)
+                store.activate_terminal_for(self.session_id.clone().unwrap_or_default(), id);
+                store.restart_terminal_for(self.session_id.clone().unwrap_or_default(), Some(id));
             }
             TerminalTabMenuKind::SplitHorizontal => {
                 store.activate_terminal_for(self.session_id.clone().unwrap_or_default(), id);

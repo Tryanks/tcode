@@ -820,18 +820,6 @@ impl WorkspaceStore {
         }
         self.activate_terminal_for(session_id, terminal_id);
     }
-    pub fn restart_terminal_for(&mut self, session_id: String, terminal_id: u64) {
-        self.activate_terminal_for(session_id.clone(), terminal_id);
-        self.dispatch(Command::RestartTerminal { session_id });
-    }
-    pub fn restart_active_terminal_for(&mut self, session_id: String, cx: &App) {
-        let active = self
-            .thread_status(Some(&session_id), cx)
-            .and_then(|status| status.active_terminal_id);
-        if let Some(terminal_id) = active {
-            self.restart_terminal_for(session_id, terminal_id);
-        }
-    }
     pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
@@ -855,12 +843,9 @@ impl WorkspaceStore {
         terminal_id: u64,
         cx: &mut Context<Self>,
     ) {
-        let closes_drawer = self
-            .thread_status(Some(&session_id), cx)
-            .is_some_and(|status| {
-                let mut tabs = status.terminals.iter().filter(|tab| tab.command.is_none());
-                tabs.next().is_some_and(|tab| tab.id == terminal_id) && tabs.next().is_none()
-            });
+        let closes_drawer = self.thread_status(Some(&session_id), cx).is_some_and(
+            |status| matches!(status.terminals.as_slice(), [tab] if tab.id == terminal_id),
+        );
         if closes_drawer && let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
@@ -873,6 +858,7 @@ impl WorkspaceStore {
         );
     }
     dispatch_intents! {
+        pub fn restart_terminal_for(session_id: String, terminal_id: Option<u64>) => RestartTerminal { session_id, terminal_id };
         pub fn new_terminal_for(session_id: String) => NewTerminal { session_id };
         pub fn split_terminal_for(session_id: String, direction: TerminalSplitDirection) => SplitTerminal { session_id, direction };
         pub fn activate_terminal_for(session_id: String, terminal_id: u64) => ActivateTerminal { session_id, terminal_id };

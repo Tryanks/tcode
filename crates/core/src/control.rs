@@ -380,10 +380,8 @@ pub fn typed(text: &str) -> String {
 }
 
 pub fn recorded_suffix(action: &ControlAction) -> String {
-    let text = action
-        .text
-        .as_deref()
-        .map(|text| format!(" \"{}\"", typed(text)));
+    let said = action.text.as_deref().or(action.command.as_deref());
+    let text = said.map(|text| format!(" \"{}\"", typed(text)));
     let cut = action.cut.map(|bytes| format!(" (+{bytes} bytes)"));
     text.into_iter().chain(cut).collect()
 }

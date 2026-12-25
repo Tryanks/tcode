@@ -2,8 +2,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use tcode_protocol::Principal;
-
 pub use tcode_core::ui::TerminalSplitDirection;
 pub use tcode_protocol::{
     TerminalContextStatus as TerminalContext, TerminalSplitStatus as TerminalSplit,
@@ -60,7 +58,6 @@ impl TerminalEntry {
 pub struct TerminalWorkspace {
     pub terminals: Vec<TerminalEntry>,
     pub active_id: Option<u64>,
-    restart_next: Option<(Principal, u64)>,
     pub splits: Vec<TerminalSplit>,
     pub contexts: Vec<TerminalContext>,
     pub open: bool,
@@ -97,7 +94,6 @@ impl Default for TerminalWorkspace {
         Self {
             terminals: Vec::new(),
             active_id: None,
-            restart_next: None,
             splits: Vec::new(),
             contexts: Vec::new(),
             open: false,
@@ -117,27 +113,16 @@ impl TerminalWorkspace {
         self.terminals.iter().find(|entry| entry.id == id)
     }
 
-    pub(crate) fn activate(&mut self, id: u64, by: &Principal) {
-        let Some(in_drawer) = self.terminal(id).map(TerminalEntry::in_drawer) else {
-            return;
-        };
-        if in_drawer {
+    pub(crate) fn activate(&mut self, id: u64) {
+        if self.terminal(id).is_some_and(TerminalEntry::in_drawer) {
             self.active_id = Some(id);
-            self.restart_next = None;
-        } else {
-            self.restart_next = Some((by.clone(), id));
         }
     }
 
-    pub(crate) fn take_restart(&mut self, by: &Principal) -> Option<u64> {
-        self.restart_next
-            .take_if(|(activated_by, _)| activated_by == by)
-            .map(|(_, id)| id)
-            .or(self.active_id)
-    }
-
     pub fn in_use(&self) -> bool {
-        self.terminals.iter().any(|entry| !entry.terminal.exited())
+        self.terminals
+            .iter()
+            .any(|entry| entry.terminal.exit().is_none())
     }
 
     pub(crate) fn kept(&self) -> bool {
@@ -147,7 +132,6 @@ impl TerminalWorkspace {
     pub(crate) fn push(&mut self, terminal: term::Terminal, now_ms: u64) -> u64 {
         let id = self.add(terminal, None, false, now_ms);
         self.active_id = Some(id);
-        self.restart_next = None;
         id
     }
 
@@ -188,7 +172,6 @@ impl TerminalWorkspace {
     pub(crate) fn remove(&mut self, id: u64) {
         let in_drawer = self.terminal(id).is_some_and(TerminalEntry::in_drawer);
         self.terminals.retain(|entry| entry.id != id);
-        self.restart_next.take_if(|(_, next)| *next == id);
         if !in_drawer {
             return;
         }

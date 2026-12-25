@@ -284,13 +284,14 @@ impl AppState {
             blockers.push(MoveBlocker::QuickChat);
         }
         let (mut running, mut pending, mut queued, mut terminals) = (0, 0, 0, 0);
-        let parked = |destination: ConversationDestination| {
-            self.terminal_workspaces
-                .get(&destination)
-                .into_iter()
-                .flat_map(|workspace| &workspace.terminals)
+        let live = |workspace: &TerminalWorkspace| {
+            let terminals = workspace.terminals.iter();
+            terminals
                 .filter(|entry| entry.terminal.exit().is_none())
                 .count()
+        };
+        let parked = |destination: ConversationDestination| {
+            self.terminal_workspaces.get(&destination).map_or(0, live)
         };
         for meta in threads {
             terminals += parked(ConversationDestination::Thread(meta.id.clone()));
@@ -313,7 +314,7 @@ impl AppState {
             if !active.queue.is_empty() {
                 queued += 1;
             }
-            terminals += active.terminal_workspace.terminals.len();
+            terminals += live(&active.terminal_workspace);
         }
         terminals += parked(ConversationDestination::ProjectDraft(project.id.clone()));
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);

@@ -355,8 +355,8 @@ impl GridEmulator {
         self.read(scrolled_before, budget, true)
     }
 
-    pub fn peek_with_history(&self, rows: usize) -> TermSnapshot {
-        self.read(0, rows, false)
+    pub fn peek_with_history(&self) -> TermSnapshot {
+        self.read(0, usize::MAX, false)
     }
 
     fn read(&self, scrolled_before: u64, budget: usize, consume: bool) -> TermSnapshot {
@@ -559,7 +559,7 @@ mod tests {
         let emulator = emulator();
         emulator.snapshot_since(0, 0);
         emulator.feed(b"written");
-        assert!(emulator.peek_with_history(0).row_damage[0]);
+        assert!(emulator.peek_with_history().row_damage[0]);
 
         let snapshot = emulator.snapshot_since(0, 0);
         assert!(snapshot.row_damage[0]);

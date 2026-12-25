@@ -150,7 +150,7 @@ impl AppState {
                     );
                 } else if !has_queued
                     && !self.resident(session_id).is_some_and(|resident| {
-                        resident.holds_process() || resident.held_work() > 0
+                        resident.holds_process() || !resident.meta.terminal_runs.is_empty()
                     })
                 {
                     if let Some(standby) = self

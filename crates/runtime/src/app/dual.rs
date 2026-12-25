@@ -303,7 +303,7 @@ impl ActiveSession {
     }
 
     pub(super) fn background_work(&self) -> usize {
-        self.harness_background() + self.held_work()
+        self.harness_background() + self.meta.terminal_runs.len()
     }
 
     pub(super) fn harness_background(&self) -> usize {
@@ -345,7 +345,8 @@ impl ActiveSession {
                 move_running: own.is_some_and(|own| own.move_running)
                     && self.meta.native_subagent.is_none(),
             });
-        let only_held_rows = self.held_work() > 0 && self.background_statuses().is_empty();
+        let only_held_rows =
+            !self.meta.terminal_runs.is_empty() && self.background_statuses().is_empty();
         if !only_held_rows || harness.is_some_and(|control| control.stop.stops()) {
             return harness;
         }
@@ -941,7 +942,7 @@ impl AppState {
             && !active.hand_over_waits()
             && active.background_task_count == 0
             && active.background.is_empty()
-            && active.held_work() == 0
+            && active.meta.terminal_runs.is_empty()
             && !subagents_running
             && !(active.meta.provider.caps().background.is_some()
                 && active.timeline.last_turn_runs_a_command())

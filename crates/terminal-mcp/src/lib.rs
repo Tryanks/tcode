@@ -3,7 +3,7 @@ use mcp_host::Offered;
 mod params;
 mod tools;
 
-pub use tools::{INSTRUCTIONS, TURNED_OFF, tool_descriptions};
+pub use tools::{INSTRUCTIONS, tool_descriptions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalOp {

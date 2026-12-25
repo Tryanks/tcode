@@ -566,6 +566,7 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
                 delivery: None,
                 terminal: None,
                 text: None,
+                command: None,
                 cut: None,
             },
         };

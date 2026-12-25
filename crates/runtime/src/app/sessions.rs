@@ -1482,7 +1482,7 @@ impl AppState {
             .collect();
 
         for id in &ids {
-            self.end_held_work(id, cx);
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.retire_provider_work(id, cx);
             self.shutdown_active(id, cx);
             self.terminal_workspaces
@@ -1586,7 +1586,7 @@ impl AppState {
                     .saturating_sub(DELETED_DRAFTS_KEPT);
                 self.deleted_drafts.drain(..over);
             }
-            self.end_held_work(id, cx);
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.clear_approvals(id);
             if self.residents.live.contains_key(id) {
                 self.shutdown_active(id, cx);

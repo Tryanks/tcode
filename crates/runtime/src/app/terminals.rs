@@ -538,12 +538,18 @@ impl AppState {
         self.cancel_pending_terminal_spawns(target_id);
     }
 
-    pub fn restart_terminal(&mut self, target_id: &str, cx: &mut HostCx) {
+    pub fn restart_terminal(&mut self, target_id: &str, named: Option<u64>, cx: &mut HostCx) {
         let Some(active) = self.resident(target_id) else {
             return;
         };
         let cwd = active.meta.cwd.clone();
-        let terminal_id = self.terminals_of_mut(target_id).take_restart(&cx.principal);
+        let workspace = self.terminals_of(target_id);
+        if named
+            .is_some_and(|id| workspace.is_none_or(|workspace| workspace.terminal(id).is_none()))
+        {
+            return;
+        }
+        let terminal_id = named.or(workspace.and_then(|workspace| workspace.active_id));
         if let Some(spawns) = self.pending_terminal_spawns.get_mut(target_id) {
             spawns.retain(|_, action| {
                 !matches!(action, TerminalSpawnAction::Restart { terminal_id: pending } if *pending == terminal_id)
@@ -591,12 +597,10 @@ impl AppState {
             .unwrap_or_else(|| active.meta.cwd.clone())
     }
 
-    pub fn activate_terminal(&mut self, target_id: &str, terminal_id: u64, cx: &mut HostCx) {
-        if self.resident(target_id).is_none() {
-            return;
+    pub fn activate_terminal(&mut self, target_id: &str, terminal_id: u64, _cx: &mut HostCx) {
+        if self.resident(target_id).is_some() {
+            self.terminals_of_mut(target_id).activate(terminal_id);
         }
-        self.terminals_of_mut(target_id)
-            .activate(terminal_id, &cx.principal);
     }
 
     pub fn close_terminal(&mut self, target_id: &str, terminal_id: u64, cx: &mut HostCx) {

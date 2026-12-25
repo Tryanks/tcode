@@ -548,6 +548,7 @@ impl AppState {
             delivery: None,
             terminal: None,
             text: None,
+            command: None,
             cut: None,
         }
     }

@@ -394,7 +394,7 @@ impl AppState {
 
     pub(crate) fn cancel_child(&mut self, thread_id: &str, cx: &mut HostCx) {
         self.clear_approvals(thread_id);
-        self.end_held_work(thread_id, cx);
+        super::tcode_plugins::terminal::release_runs(self, thread_id, cx);
         if self.residents.live.contains_key(thread_id) {
             if let Some(child) = self.resident_mut(thread_id) {
                 child.queue.clear();

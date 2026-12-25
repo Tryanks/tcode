@@ -907,6 +907,7 @@ impl AppState {
             delivery: how,
             terminal: None,
             text: None,
+            command: None,
             cut: None,
         };
         let sender = sender.to_owned();
@@ -1389,10 +1390,8 @@ impl AppState {
         task_id: Option<String>,
         cx: &HostCx,
     ) -> Result<(), tcode_protocol::ProtocolError> {
-        if self.resident(target_id).is_none() {
-            return Err(provider_command_error("The thread is not open."));
-        }
-        let held_stopped = self.stop_held_work(target_id, task_id.as_deref(), cx);
+        let held_stopped = self.resident(target_id).is_some()
+            && super::tcode_plugins::terminal::stop_runs(self, target_id, task_id.as_deref(), cx);
         if held_stopped && task_id.is_some() {
             return Ok(());
         }

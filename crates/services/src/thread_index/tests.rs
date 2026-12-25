@@ -360,6 +360,7 @@ fn an_indexed_thread_carries_what_was_typed() {
         delivery: None,
         terminal: Some(1766563201),
         text: Some("y\r".into()),
+        command: None,
         cut: Some(12),
     }));
     let log = thread.index();

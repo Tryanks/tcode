@@ -379,6 +379,7 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
             delivery: None,
             terminal: None,
             text: None,
+            command: None,
             cut: None,
         })
     };
@@ -514,6 +515,7 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
         delivery: Some(DeliveryHow::AfterTurn),
         terminal: None,
         text: None,
+        command: None,
         cut: None,
     });
     let log = [turn_of("sending", vec![sent]), vec![delivered]].concat();
@@ -1578,7 +1580,19 @@ fn terminal_record(
         delivery: None,
         terminal,
         text: text.map(str::to_owned),
+        command: None,
         cut: None,
+    })
+}
+
+fn run_record(command: &str) -> agent::AgentEvent {
+    let record = terminal_record("terminal_run", None, Some(7), None);
+    let agent::AgentEvent::ControlAction(record) = record else {
+        unreachable!()
+    };
+    agent::AgentEvent::ControlAction(agent::ControlAction {
+        command: Some(command.into()),
+        ..record
     })
 }
 
@@ -1589,7 +1603,7 @@ fn listed_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
         exited: exit_code.is_some(),
         command: Some("npm test".into()),
         exit_code,
-        by_model: true,
+        used_by_model: true,
     }
 }
 
@@ -1649,7 +1663,9 @@ fn open_terminal_thread(
     &mut gpui::VisualTestContext,
 ) {
     let mut thread = ScriptedThread::new(cx, turn_of("turn", items), 0, false);
-    thread.status.terminals = terminals;
+    let (commands, tabs) = terminals.into_iter().partition(|tab| tab.command.is_some());
+    thread.status.terminals = tabs;
+    thread.status.command_terminals = commands;
     thread.status.background_tasks = owed;
     thread.host.seed_status(thread.status.clone());
     let (view, cx) = thread.open(cx);
@@ -1663,12 +1679,7 @@ fn open_terminal_thread(
 fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppContext) {
     let command = ["npm test"; 20].join("\n");
     let (mut thread, _, cx) = open_terminal_thread(
-        vec![terminal_record(
-            "terminal_run",
-            Some(&command),
-            Some(7),
-            None,
-        )],
+        vec![run_record(&command)],
         vec![listed_terminal(None)],
         vec![owed_terminal()],
         cx,
@@ -1680,13 +1691,13 @@ fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppCon
     );
     assert!(drawn(cx, format!("terminal-run-running-{id}")));
 
-    thread.status.terminals = vec![listed_terminal(Some(3))];
+    thread.status.command_terminals = vec![listed_terminal(Some(3))];
     thread.status.background_tasks.clear();
     replace_status(&thread, cx);
     assert!(drawn(cx, format!("terminal-run-exit-3-{id}")));
     assert!(!drawn(cx, format!("terminal-run-running-{id}")));
 
-    thread.status.terminals.clear();
+    thread.status.command_terminals.clear();
     replace_status(&thread, cx);
     assert!(drawn(cx, format!("terminal-run-gone-{id}")));
 }
@@ -1763,12 +1774,7 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
 #[gpui::test]
 fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAppContext) {
     let (mut thread, _, cx) = open_terminal_thread(
-        vec![terminal_record(
-            "terminal_run",
-            Some("npm test"),
-            Some(7),
-            None,
-        )],
+        vec![run_record("npm test")],
         vec![listed_terminal(Some(0))],
         Vec::new(),
         cx,
@@ -1784,7 +1790,7 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAp
         "the drawer stays shut"
     );
 
-    thread.status.terminals.clear();
+    thread.status.command_terminals.clear();
     replace_status(&thread, cx);
     assert!(
         !drawn(cx, "terminal-window-7".into()),
@@ -1843,7 +1849,7 @@ fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppCon
     click_settled(cx, link);
     assert!(drawn(cx, "terminal-window-7".into()));
 
-    thread.status.terminals.clear();
+    thread.status.command_terminals.clear();
     replace_status(&thread, cx);
     assert!(drawn(cx, "activity-control-wake-told-0".into()));
     assert!(cx.debug_bounds(link).is_none());

@@ -274,12 +274,9 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text = control.text.as_deref();
-        let closed = control.action == action::TERMINAL_CLOSE;
         let received = text
             .filter(|text| {
-                !closed
-                    && (control.cut.is_some()
-                        || text.trim_end_matches(['\r', '\n']).contains(['\r', '\n']))
+                control.cut.is_some() || text.trim_end_matches(['\r', '\n']).contains(['\r', '\n'])
             })
             .map(|text| {
                 let label = match control.cut {
@@ -299,13 +296,10 @@ impl TimelineView {
                 tone: None,
                 actor: None,
                 sentence: crate::control::action_label(&control.action),
-                detail: text.map(|text| {
-                    if closed {
-                        text.to_owned()
-                    } else {
-                        tcode_core::control::typed(text)
-                    }
-                }),
+                detail: control
+                    .command
+                    .clone()
+                    .or_else(|| text.map(tcode_core::control::typed)),
                 at: entry.ts.map(|at| format_local_time(at).into()),
                 open: self.terminal_link(terminal, None, cx),
                 received,

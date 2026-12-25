@@ -717,7 +717,10 @@ impl<'a> ActivityProjection<'a> {
 impl AppState {
     fn background_rows(&self, session: &ActiveSession) -> Vec<BackgroundTaskStatus> {
         let mut rows = session.background_statuses();
-        rows.extend(self.held_rows(&session.meta));
+        rows.extend(super::tcode_plugins::terminal::run_rows(
+            self,
+            &session.meta,
+        ));
         rows
     }
 
@@ -1438,6 +1441,23 @@ impl AppState {
         let workspace = self
             .terminals_of(session_id)
             .unwrap_or(&session.terminal_workspace);
+        let [terminals, command_terminals] = [true, false].map(|in_drawer| {
+            let listed = workspace.terminals.iter();
+            listed
+                .filter(|entry| entry.in_drawer() == in_drawer)
+                .map(|entry| {
+                    let exit = entry.terminal.exit();
+                    TerminalStatus {
+                        id: entry.id,
+                        title: entry.title(),
+                        exited: exit.is_some(),
+                        command: entry.command.clone(),
+                        exit_code: exit.flatten(),
+                        used_by_model: entry.used_by_model(),
+                    }
+                })
+                .collect()
+        });
         Some(SessionStatus {
             session_id: session_id.to_string(),
             title: meta.title.clone(),
@@ -1478,21 +1498,8 @@ impl AppState {
                 .get(session_id)
                 .cloned()
                 .unwrap_or_default(),
-            terminals: workspace
-                .terminals
-                .iter()
-                .map(|entry| {
-                    let exit = entry.terminal.exit();
-                    TerminalStatus {
-                        id: entry.id,
-                        title: entry.title(),
-                        exited: exit.is_some(),
-                        command: entry.command.clone(),
-                        exit_code: exit.flatten(),
-                        by_model: entry.used_by_model(),
-                    }
-                })
-                .collect(),
+            terminals,
+            command_terminals,
             active_terminal_id: workspace.active_id,
             terminal_splits: workspace.splits.clone(),
             terminal_contexts: workspace.contexts.clone(),

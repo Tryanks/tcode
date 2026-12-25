@@ -850,13 +850,13 @@ mod tests {
     }
 
     fn list_terminal(thread: &mut ScriptedThread, tasks: Vec<BackgroundTaskStatus>) {
-        thread.status.terminals = vec![tcode_protocol::TerminalStatus {
+        thread.status.command_terminals = vec![tcode_protocol::TerminalStatus {
             id: 7,
             title: "npm test".into(),
             exited: false,
             command: Some("npm test".into()),
             exit_code: None,
-            by_model: true,
+            used_by_model: true,
         }];
         thread.status.background_tasks = tasks;
         thread.status.background_control = None;

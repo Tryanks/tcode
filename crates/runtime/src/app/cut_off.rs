@@ -52,7 +52,7 @@ impl AppState {
     ) -> Option<CutOff> {
         if session.draft
             || session.meta.native_subagent.is_some()
-            || (matches!(session.runtime, Runtime::Idle) && session.held_work() == 0)
+            || (matches!(session.runtime, Runtime::Idle) && session.meta.terminal_runs.is_empty())
             || (session.meta.cut_off.is_some() && !session.turn_in_flight)
         {
             return None;
@@ -304,8 +304,8 @@ impl AppState {
         for id in self.threads_owing_runs() {
             let at = self.last_active(&id, cx);
             self.sweep_cut_off(&id, at, None, false, true, cx);
+            self.forget_terminal_runs(&id, cx);
         }
-        self.forget_all_terminal_runs(cx);
     }
 
     fn last_active(&self, id: &str, cx: &HostCx) -> u64 {

@@ -285,7 +285,7 @@ pub use speech::SpeechHost;
 mod store_write;
 mod subagents;
 mod tcode_plugins;
-pub use tcode_plugins::Mounted;
+pub use tcode_plugins::PluginSlot;
 pub(crate) use tcode_plugins::mount_all;
 mod terminals;
 

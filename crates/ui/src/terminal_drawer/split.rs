@@ -80,7 +80,9 @@ impl TerminalDrawer {
             .workspace_store
             .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)
-            .is_some_and(|status| status.terminals.len() >= MAX_TERMINALS_PER_SESSION);
+            .is_some_and(|status| {
+                status.terminals.len() + status.command_terminals.len() >= MAX_TERMINALS_PER_SESSION
+            });
         let mut layers = Vec::new();
         if starting.shows(0) {
             layers.push((

@@ -185,15 +185,16 @@ impl TerminalWorkspace {
         status: &SessionStatus,
         terminal: impl Fn(u64) -> Option<Rc<ClientTerminal>>,
     ) -> Self {
+        let drawer = status.terminals.iter().map(|entry| (entry.id, true));
+        let commands = status.command_terminals.iter();
         Self {
-            terminals: status
-                .terminals
-                .iter()
-                .filter_map(|entry| {
-                    terminal(entry.id).map(|terminal| TerminalEntry {
-                        id: entry.id,
+            terminals: drawer
+                .chain(commands.map(|entry| (entry.id, false)))
+                .filter_map(|(id, in_drawer)| {
+                    terminal(id).map(|terminal| TerminalEntry {
+                        id,
                         terminal,
-                        in_drawer: entry.command.is_none(),
+                        in_drawer,
                     })
                 })
                 .collect(),
@@ -241,7 +242,7 @@ impl WorkspaceStore {
             .values()
             .filter(|thread| thread.open)
             .filter_map(|thread| thread.status.as_ref())
-            .flat_map(|status| status.terminals.iter())
+            .flat_map(|status| status.terminals.iter().chain(&status.command_terminals))
             .map(|entry| (entry.id, entry.title.clone()))
             .collect();
         let ids: Vec<_> = entries.iter().map(|(id, _)| *id).collect();

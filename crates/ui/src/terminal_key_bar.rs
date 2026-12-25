@@ -416,7 +416,7 @@ mod tests {
             exited: false,
             command: None,
             exit_code: None,
-            by_model: false,
+            used_by_model: false,
         }];
         status.active_terminal_id = Some(7);
         status.terminal_open = true;

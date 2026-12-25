@@ -39,7 +39,8 @@ pub(in crate::chat) enum RunState {
 
 impl RunState {
     pub(in crate::chat) fn of(status: &SessionStatus, terminal: u64) -> Self {
-        let Some(tab) = status.terminals.iter().find(|tab| tab.id == terminal) else {
+        let mut commands = status.command_terminals.iter();
+        let Some(tab) = commands.find(|tab| tab.id == terminal) else {
             return Self::Gone;
         };
         let owed = || {
@@ -107,7 +108,7 @@ struct CommandTerminal {
 }
 
 fn commands(status: &SessionStatus) -> impl Iterator<Item = CommandTerminal> + '_ {
-    status.terminals.iter().filter_map(|tab| {
+    status.command_terminals.iter().filter_map(|tab| {
         let command = tab.command.as_deref()?.trim();
         Some(CommandTerminal {
             id: tab.id,
@@ -456,8 +457,9 @@ impl ChatView {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let session_id = this.session_id.clone().unwrap_or_default();
-                this.workspace_store
-                    .update(cx, |store, _| store.restart_terminal_for(session_id, id));
+                this.workspace_store.update(cx, |store, _| {
+                    store.restart_terminal_for(session_id, Some(id))
+                });
             }))
         });
         let close = offered.then(|| {
@@ -563,12 +565,14 @@ mod tests {
             exited: exited.is_some(),
             command: command.map(str::to_owned),
             exit_code: exited,
-            by_model: false,
+            used_by_model: false,
         }
     }
 
     fn list(thread: &mut ScriptedThread, tabs: Vec<TerminalStatus>, cx: &mut VisualTestContext) {
+        let (commands, tabs) = tabs.into_iter().partition(|tab| tab.command.is_some());
         thread.status.terminals = tabs;
+        thread.status.command_terminals = commands;
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
     }
@@ -632,7 +636,7 @@ mod tests {
         let (mut thread, cx) = opened(cx);
         thread.status.active_terminal_id = Some(3);
         let used = TerminalStatus {
-            by_model: true,
+            used_by_model: true,
             ..tab(4, None, None)
         };
         list(&mut thread, vec![tab(3, None, None), used], cx);
@@ -719,13 +723,10 @@ mod tests {
         let session_id = THREAD.to_owned();
         assert_eq!(
             asked,
-            [
-                Command::ActivateTerminal {
-                    session_id: session_id.clone(),
-                    terminal_id: 7
-                },
-                Command::RestartTerminal { session_id }
-            ]
+            [Command::RestartTerminal {
+                session_id,
+                terminal_id: Some(7)
+            }]
         );
         cx.simulate_keystrokes("escape");
         draw_settled(cx);

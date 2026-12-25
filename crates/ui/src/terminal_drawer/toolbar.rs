@@ -32,7 +32,7 @@ impl TerminalDrawer {
                     label: terminal.label(),
                     exited: terminal.exited(),
                     exit_code: told.and_then(|told| told.exit_code),
-                    by_model: told.is_some_and(|told| told.by_model),
+                    by_model: told.is_some_and(|told| told.used_by_model),
                     bell: self.bell_tabs.contains(id),
                 }
             })
@@ -237,10 +237,10 @@ impl TerminalDrawer {
                                 .ghost_sm()
                                 .label(t!("restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.workspace_store.update(cx, |store, cx| {
-                                        store.restart_active_terminal_for(
+                                    this.workspace_store.update(cx, |store, _| {
+                                        store.restart_terminal_for(
                                             this.session_id.clone().unwrap_or_default(),
-                                            cx,
+                                            None,
                                         )
                                     });
                                 })),

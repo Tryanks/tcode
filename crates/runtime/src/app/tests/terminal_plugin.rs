@@ -141,11 +141,7 @@ impl Agent {
         let id = self.run(cx, shell::READY_THEN_WAIT);
         cx.run_until(|state| {
             let terminal = state.terminal_handle(id).unwrap();
-            terminal
-                .grid()
-                .peek_with_history(0)
-                .text()
-                .contains("ready")
+            terminal.grid().peek_with_history().text().contains("ready")
         });
         id
     }
@@ -204,9 +200,11 @@ impl Agent {
     }
 
     fn restart(&self, state: &TestEntity, cx: &mut TestAppContext, terminal_id: u64) {
-        self.activate(state, cx, terminal_id);
-        let session_id = self.thread.clone();
-        state.cmd_ok(cx, Command::RestartTerminal { session_id });
+        let restart = Command::RestartTerminal {
+            session_id: self.thread.clone(),
+            terminal_id: Some(terminal_id),
+        };
+        state.cmd_ok(cx, restart);
     }
 
     fn call(&self, cx: &mut TestAppContext, tool: &str, args: Value) -> Result<Value, String> {
@@ -237,8 +235,9 @@ impl Agent {
 
     fn ended(&self, cx: &mut TestAppContext, id: u64) -> Option<i32> {
         let tab = |view: &ClientView| {
-            let terminals = &view.status(&self.thread).terminals;
-            terminals.iter().find(|tab| tab.id == id).cloned()
+            let status = view.status(&self.thread);
+            let mut listed = status.terminals.iter().chain(&status.command_terminals);
+            listed.find(|tab| tab.id == id).cloned()
         };
         cx.run_until_seen(|view| tab(view).is_some_and(|tab| tab.exited));
         tab(cx.seen()).unwrap().exit_code
@@ -399,7 +398,7 @@ fn a_models_terminal_does_not_take_the_users_tab_or_open_the_drawer() {
         status
             .terminals
             .iter()
-            .map(|tab| (tab.id, tab.by_model))
+            .map(|tab| (tab.id, tab.used_by_model))
             .collect::<Vec<_>>(),
         [(users, false), (models, true)]
     );
@@ -414,8 +413,7 @@ fn toggle_drawer(host: &Host, cx: &mut TestAppContext) {
 }
 
 fn shells(view: &ClientView) -> Vec<u64> {
-    let terminals = &view.status("thread").terminals;
-    let shells = terminals.iter().filter(|tab| tab.command.is_none());
+    let shells = view.status("thread").terminals.iter();
     shells.map(|tab| tab.id).collect()
 }
 
@@ -483,7 +481,7 @@ fn a_drawer_opened_at_the_limit_gets_its_shell_when_the_user_closes_a_row() {
 }
 
 #[test]
-fn a_restart_is_of_the_drawers_shell_unless_the_same_client_just_named_a_command() {
+fn a_restart_is_of_the_terminal_it_names_or_else_of_the_drawers_active_tab() {
     let cx = &mut TestAppContext::default();
     let host = Host::new(cx, &[("thread", "p")]);
     let agent = host.agent(cx, "thread");
@@ -499,26 +497,17 @@ fn a_restart_is_of_the_drawers_shell_unless_the_same_client_just_named_a_command
         cx.run_until(|state| fresh(state) != [false; 2]);
         host.state.read(fresh)
     };
-    let restart = || Command::RestartTerminal {
-        session_id: "thread".into(),
-    };
-
     let before = host.state.read(handles);
     agent.restart(&host.state, cx, command);
     assert_eq!(replaced(cx, &before), [false, true]);
 
+    agent.activate(&host.state, cx, command);
     let before = host.state.read(handles);
-    host.state.cmd_ok(cx, restart());
-    assert_eq!(replaced(cx, &before), [true, false]);
-
-    let named_by_another = Command::ActivateTerminal {
+    let bare = Command::RestartTerminal {
         session_id: "thread".into(),
-        terminal_id: command,
+        terminal_id: None,
     };
-    let device = member("s", SpacePolicy::unrestricted());
-    host.state.command_as(cx, device, named_by_another).unwrap();
-    let before = host.state.read(handles);
-    host.state.cmd_ok(cx, restart());
+    host.state.cmd_ok(cx, bare);
     assert_eq!(replaced(cx, &before), [true, false]);
 }
 
@@ -528,11 +517,11 @@ fn a_users_terminal_the_model_types_into_is_used_by_it_and_still_the_users() {
     let host = Host::new(cx, &[("thread", "p")]);
     let agent = host.agent(cx, "thread");
     let users = host.users_tab(cx, "thread");
-    assert!(!cx.seen().status("thread").terminals[0].by_model);
+    assert!(!cx.seen().status("thread").terminals[0].used_by_model);
     agent
         .call(cx, "terminal_type", json!({"terminal": users, "text": " "}))
         .unwrap();
-    cx.run_until_seen(|view| view.status("thread").terminals[0].by_model);
+    cx.run_until_seen(|view| view.status("thread").terminals[0].used_by_model);
     let listed = agent.call(cx, "terminal_list", json!({})).unwrap();
     assert_eq!(listed["terminals"][0]["by_model"], json!(false));
     assert!(
@@ -619,7 +608,14 @@ fn another_threads_terminal_is_read_only_where_control_opens_it() {
         },
     );
     host.state.patch(cx, SettingsPatch::ControlEnabled(false));
-    assert_eq!(caller.last_lines(cx, id, 1), Err(not_here(id)));
+    assert_eq!(
+        caller.last_lines(cx, id, 1),
+        Err(format!(
+            "no terminal {id} that this thread may read: terminal_list lists this thread's, and \
+             another thread's is read only where tcode_control is on for you and that thread is \
+             open to you"
+        ))
+    );
 }
 
 #[test]
@@ -673,7 +669,8 @@ fn each_terminal_call_is_recorded_in_its_thread() {
     }
     cx.run_until_parked();
 
-    let record = |action: &str, terminal: u64, detail: Option<&str>, text: Option<&str>| {
+    type Said<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+    let record = |action: &str, terminal: u64, (detail, text, command): Said| {
         AgentEvent::ControlAction(ControlAction {
             actor_thread_id: "thread".into(),
             actor_title: "Thread thread".into(),
@@ -685,6 +682,7 @@ fn each_terminal_call_is_recorded_in_its_thread() {
             delivery: None,
             terminal: Some(terminal),
             text: text.map(str::to_owned),
+            command: command.map(str::to_owned),
             cut: None,
         })
     };
@@ -700,11 +698,15 @@ fn each_terminal_call_is_recorded_in_its_thread() {
     assert_eq!(
         recorded,
         [
-            record("terminal_open", shell, None, None),
-            record("terminal_run", command, wait, None),
-            record("terminal_input", shell, Some(&shell_id), Some("true\r")),
-            record("terminal_close", command, Some(&command_id), wait),
-            record("terminal_close", shell, Some(&shell_id), None),
+            record("terminal_open", shell, (None, None, None)),
+            record("terminal_run", command, (None, None, wait)),
+            record(
+                "terminal_input",
+                shell,
+                (Some(&shell_id), Some("true\r"), None)
+            ),
+            record("terminal_close", command, (Some(&command_id), None, wait)),
+            record("terminal_close", shell, (Some(&shell_id), None, None)),
         ]
     );
     let activity = host.state.query(
@@ -998,7 +1000,8 @@ fn stop_in_the_background_list_ends_the_command_and_keeps_its_tab() {
     );
     agent.wait_for_queued(cx, &stopped);
     let status = cx.seen().status("thread");
-    let tabs = status.terminals.iter().map(|tab| (tab.id, tab.exited));
+    let tabs = status.command_terminals.iter();
+    let tabs = tabs.map(|tab| (tab.id, tab.exited));
     assert_eq!(tabs.collect::<Vec<_>>(), [(id, true)]);
 }
 
@@ -1182,7 +1185,7 @@ fn a_restarted_command_is_stopped_like_any_other_and_tells_nothing() {
         host.state.cmd_ok(cx, stop_background("thread", task_id));
     }
     agent.ended(cx, id);
-    let exited = |state: &TestClientState| state.terminal_handle(shell).unwrap().exited();
+    let exited = |state: &TestClientState| state.terminal_handle(shell).unwrap().exit().is_some();
     assert!(
         !host.state.read(exited),
         "the user's shell is not a command"

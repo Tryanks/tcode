@@ -559,9 +559,10 @@ impl WorkspaceStore {
         cx: &App,
     ) -> bool {
         self.space_allows(|policy| policy.terminals)
-            && self
-                .thread_status(session_id, cx)
-                .is_some_and(|status| status.terminals.iter().any(|tab| tab.id == terminal_id))
+            && self.thread_status(session_id, cx).is_some_and(|status| {
+                let mut listed = status.terminals.iter().chain(&status.command_terminals);
+                listed.any(|tab| tab.id == terminal_id)
+            })
     }
 
     pub(crate) fn runs_a_command(
@@ -571,7 +572,7 @@ impl WorkspaceStore {
         cx: &App,
     ) -> bool {
         self.thread_status(session_id, cx).is_some_and(|status| {
-            let mut commands = status.terminals.iter().filter(|tab| tab.command.is_some());
+            let mut commands = status.command_terminals.iter();
             commands.any(|tab| tab.id == terminal_id)
         })
     }
