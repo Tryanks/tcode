@@ -15,7 +15,7 @@ use crate::{Broker, PREVIEW_PRESETS, PreviewOp, PreviewReply};
 /// Optional-URL argument for `preview_open`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OpenParams {
-    /// URL to load. When omitted, the tool just shows the current webview.
+    /// Omit for the user's home page if set, else the current page.
     #[serde(default)]
     pub url: Option<String>,
 }
@@ -23,7 +23,7 @@ pub struct OpenParams {
 /// Required-URL argument for `preview_navigate`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NavigateParams {
-    /// Absolute URL (or `localhost:PORT`) to navigate the preview to.
+    /// Absolute URL or `localhost:PORT`.
     pub url: String,
 }
 
@@ -40,7 +40,7 @@ pub struct ClickParams {
     /// The element's ref from preview_snapshot, such as `e7`.
     #[serde(default, rename = "ref")]
     pub reference: Option<String>,
-    /// A CSS selector, whose first match is used, instead of a ref.
+    /// Instead of ref; the first match is used.
     #[serde(default)]
     pub selector: Option<String>,
 }
@@ -51,7 +51,7 @@ pub struct TypeParams {
     /// The field's ref from preview_snapshot, such as `e7`.
     #[serde(default, rename = "ref")]
     pub reference: Option<String>,
-    /// A CSS selector, whose first match is used, instead of a ref.
+    /// Instead of ref; the first match is used.
     #[serde(default)]
     pub selector: Option<String>,
     /// Text to set as the field's value.
@@ -61,15 +61,15 @@ pub struct TypeParams {
 /// Fixed-canvas dimensions or a named device preset.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ResizeParams {
-    /// Canvas mode: `fill` uses the whole panel; `fixed` uses a device-sized canvas.
+    /// `fill` (whole panel) or `fixed` (device-sized).
     pub mode: String,
-    /// Fixed canvas width in CSS pixels.
+    /// CSS pixels.
     #[serde(default)]
     pub width: Option<u32>,
-    /// Fixed canvas height in CSS pixels.
+    /// CSS pixels.
     #[serde(default)]
     pub height: Option<u32>,
-    /// Named device preset, as an alternative to width and height.
+    /// Instead of width and height.
     #[serde(default)]
     pub preset: Option<String>,
     /// `portrait` (default) or `landscape`.
@@ -91,17 +91,16 @@ pub struct PressParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrollParams {
-    /// Horizontal scroll delta in CSS pixels.
+    /// CSS pixels.
     #[serde(default)]
     pub delta_x: Option<f64>,
-    /// Vertical scroll delta in CSS pixels.
+    /// CSS pixels.
     #[serde(default)]
     pub delta_y: Option<f64>,
-    /// A scroll container's ref from preview_snapshot; with neither ref nor
-    /// selector the window scrolls.
+    /// Container ref from preview_snapshot. Omit both ref and selector to scroll the window.
     #[serde(default, rename = "ref")]
     pub reference: Option<String>,
-    /// A scroll container's CSS selector.
+    /// A container's CSS selector.
     #[serde(default)]
     pub selector: Option<String>,
 }
@@ -113,7 +112,7 @@ pub struct ScreenshotParams {
     /// An element's ref from preview_snapshot, to capture only it.
     #[serde(default, rename = "ref")]
     pub reference: Option<String>,
-    /// Capture the whole document, beyond what is on screen.
+    /// The whole document.
     #[serde(default)]
     pub full_page: Option<bool>,
 }
@@ -202,9 +201,7 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Open the Tcode preview browser, optionally at a URL, and return its status. \
-                       For browser work, call preview_status first and call preview_open if no automation-capable preview is attached before concluding the browser is unavailable. \
-                       Do not fall back to Chrome, Playwright, or another browser merely because the preview is initially closed or a first call fails; fall back only when preview_open explicitly reports unsupported or unavailable."
+        description = "Open the Tcode preview browser, optionally at a URL, and return its status. Do not switch to Chrome, Playwright or another browser because the preview is closed or a first call fails; only when preview_open explicitly reports unsupported or unavailable."
     )]
     async fn preview_open(
         &self,
@@ -214,7 +211,7 @@ impl PreviewTools {
         self.run(&ct, PreviewOp::Open { url: params.url }).await
     }
 
-    #[tool(description = "Navigate the Tcode preview browser to a URL and return its status.")]
+    #[tool(description = "Navigate the preview and return its status.")]
     async fn preview_navigate(
         &self,
         ct: CancellationToken,
@@ -224,19 +221,13 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Report the preview browser's current URL, title, and loading state; call this first for browser work. \
-                       If no automation-capable preview is attached, call preview_open before concluding the browser is unavailable. \
-                       Do not fall back to Chrome, Playwright, or another browser merely because the preview is initially closed or a first call fails; fall back only when preview_open explicitly reports unsupported or unavailable. \
-                       Includes load_error with the platform error when the last navigation failed, e.g. an untrusted certificate, \
-                       and the console messages since the page last navigated: counts, with the latest errors, each marked engine or script by where it was recorded."
+        description = "Report the preview browser's current URL, title, and loading state; call this first for browser work. If no automation-capable preview is attached, call preview_open. Includes load_error on failure, plus console counts and recent errors since navigation."
     )]
     async fn preview_status(&self, ct: CancellationToken) -> CallToolResult {
         self.run(&ct, PreviewOp::Status).await
     }
 
-    #[tool(
-        description = "Evaluate a JavaScript expression in the preview page and return its value."
-    )]
+    #[tool(description = "Evaluate JavaScript in the preview page.")]
     async fn preview_evaluate(
         &self,
         ct: CancellationToken,
@@ -245,9 +236,7 @@ impl PreviewTools {
         self.run(&ct, PreviewOp::Evaluate { js: params.js }).await
     }
 
-    #[tool(
-        description = "Click an element in the preview page: its ref from preview_snapshot, or the first match of a CSS selector."
-    )]
+    #[tool(description = "Click an element by ref or CSS selector.")]
     async fn preview_click(
         &self,
         ct: CancellationToken,
@@ -263,9 +252,7 @@ impl PreviewTools {
         .await
     }
 
-    #[tool(
-        description = "Type text into a field in the preview page: its ref from preview_snapshot, or the first match of a CSS selector."
-    )]
+    #[tool(description = "Set a field's text by ref or CSS selector.")]
     async fn preview_type(
         &self,
         ct: CancellationToken,
@@ -283,7 +270,7 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Resize the preview canvas. mode is fill or fixed. Fixed mode accepts width/height or one preset: iphone-se, iphone-xr, iphone-12-pro, iphone-14-pro-max, pixel-7, galaxy-s20-ultra, ipad-mini, ipad-air, ipad-pro-12-9, surface-pro-7."
+        description = "Resize the preview canvas. Fixed mode takes width and height, or one preset: iphone-se, iphone-xr, iphone-12-pro, iphone-14-pro-max, pixel-7, galaxy-s20-ultra, ipad-mini, ipad-air, ipad-pro-12-9, surface-pro-7."
     )]
     async fn preview_resize(
         &self,
@@ -296,9 +283,7 @@ impl PreviewTools {
         }
     }
 
-    #[tool(
-        description = "Press a key in the preview page, optionally with Alt, Control, Meta, or Shift modifiers."
-    )]
+    #[tool(description = "Press a key in the preview page.")]
     async fn preview_press(
         &self,
         ct: CancellationToken,
@@ -323,9 +308,7 @@ impl PreviewTools {
         .await
     }
 
-    #[tool(
-        description = "Scroll the preview window, or a container by its ref from preview_snapshot or a CSS selector, by deltaX and deltaY."
-    )]
+    #[tool(description = "Scroll the preview window, or a container by ref or CSS selector.")]
     async fn preview_scroll(
         &self,
         ct: CancellationToken,
@@ -347,7 +330,7 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Wait for a selector, document-text substring, and/or URL substring in the preview page; the wait follows the page across navigations and ends early when a load fails."
+        description = "Wait until every given condition holds, across navigations; ends early when a load fails."
     )]
     async fn preview_wait_for(
         &self,
@@ -377,9 +360,7 @@ impl PreviewTools {
         self.run(&ct, PreviewOp::Snapshot).await
     }
 
-    #[tool(
-        description = "Capture a PNG of the preview page: what is on screen, one element by its ref from preview_snapshot, or with fullPage the whole document. A kind of picture this client's browser cannot take is refused with the reason."
-    )]
+    #[tool(description = "Capture a PNG of the preview page: by default what is on screen.")]
     async fn preview_screenshot(
         &self,
         ct: CancellationToken,
@@ -435,11 +416,7 @@ pub fn tool_descriptions() -> Vec<(String, String)> {
         .collect()
 }
 
-pub const INSTRUCTIONS: &str = "Drive the Tcode embedded preview browser: open/navigate URLs, inspect and \
-                 automate the page, resize its canvas, press keys, scroll, wait for page \
-                 conditions, and capture screenshots. For browser work, call preview_status first \
-                 and preview_open when no automation-capable preview is attached; use another \
-                 browser only if preview_open explicitly reports unsupported or unavailable.";
+pub const INSTRUCTIONS: &str = "Drive Tcode's embedded preview browser: open URLs, inspect, automate and screenshot pages. For browser work, call preview_status first and preview_open when no automation-capable preview is attached; use another browser only if preview_open explicitly reports unsupported or unavailable.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for PreviewTools {

@@ -20,17 +20,15 @@ const MAX_HTML_BYTES: usize = agent::McpRegistration::VISUALIZE_MAX_HTML_BYTES;
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct VisualizeInput {
-    /// Short name of the visual. It is not drawn with the page; it names the call where the
-    /// page cannot be shown.
+    /// Short name of the visual. Not drawn with the page.
     pub title: String,
     /// Self-contained static HTML fragment with optional `<style>` and inline `<svg>`: the
-    /// way to pass a page. JavaScript and external URLs are not executed or fetched.
+    /// way to pass a page.
     #[serde(default)]
     pub html: Option<String>,
-    /// Absolute path of an HTML file on the host, only for a page a script has already
-    /// written and that is too large to repeat inline (over about 100 KB). Each device reads
-    /// the file from the host every time it shows the visual, so leave the file in place; its
-    /// contents are not returned to you. Ignored when `html` is given.
+    /// Absolute host path of an HTML file a script already wrote, too large to repeat inline (over
+    /// about 100 KB). Leave the file in place: it is read each time the visual is shown. Ignored
+    /// when `html` is given.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -85,7 +83,7 @@ impl VisualizeTools {
     }
 
     #[tool(
-        description = "Show a self-contained static HTML + CSS + inline SVG visual directly in this conversation thread. It is drawn straight into the reply column, on the thread's own background, with no frame, title bar or padding around it. Pass the page inline as `html`; that is how a visual is shown. `path` is only for a page a script has already written to a file and that is too large to repeat in the call, over about 100 KB; never write a file just to pass its path. Every device showing the thread then reads that file from the host each time it shows the visual, which is slower than an inline page and fails once the file is moved or deleted, so the file must stay in place. Do not announce the tool or restate everything shown in the visual; keep prose focused on what it helps the user see or decide. Use Markdown tables for simple tables and Mermaid for simple node-edge graphs; use `visualize` for richer charts, metric dashboards, architecture overviews, comparison matrices, timelines, and visual explainers. Layout: fluid width (roughly 360px on phone to 720px on desktop), let content determine height (avoid `vh` and `height: 100%`). Leave the outermost element with no background, border, banner title, margin or padding: start with the content. Look: flat and quiet, like the app around it. Do not draw cards: no box with its own background, border or shadow around a group of content, at any level, and no padding or margin added to make one. Set groups apart with whitespace, a small heading, or a 1px `var(--border)` rule between them, and let numbers, tables and charts sit directly on the thread's background. Colour is for data (a chart series, a status), not decoration: no decorative gradients, glows or heavy shadows, and text stays `var(--foreground)` or `var(--muted-foreground)`. Prefer few sizes and weights, generous spacing, and alignment over boxes inside boxes. Styling: Flexbox, CSS Grid (including `repeat(auto-fit, minmax(..., 1fr))`), tables, `light-dark()`, `color-mix()`, `@media (prefers-color-scheme)`, theme CSS variables (`--background`, `--foreground`, `--card`, `--muted`, `--muted-foreground`, `--border`, `--primary`, `--accent`, `--destructive`, `--success`, `--warning`, `--info`, `--chart-1`..`--chart-6`, `--font-sans`, `--font-mono`, `--radius`), and inline `<svg viewBox=\"...\">` (which also resolves `var(--...)` and `currentColor`). Static only: no JavaScript and no external URLs."
+        description = "Show a self-contained static HTML + CSS + inline SVG visual directly in this conversation thread. It is drawn in the reply column on the thread's own background, unframed. Pass the page inline as `html`. `path` is only for a page a script has already written to a file and that is too large to repeat in the call, over about 100 KB; never write a file just to pass its path. Layout: fluid width (roughly 360px on phone to 720px on desktop), let content determine height (avoid `vh` and `height: 100%`). Leave the outermost element with no background, border, banner title, margin or padding: start with the content. Look: flat and quiet, like the app around it. No cards at any level: no background, border, shadow, padding or margin boxing a group of content. Separate groups with whitespace, a small heading, or a 1px `var(--border)` rule. Place numbers, tables and charts directly on the thread background. Colour is for data (a series, a status), not decoration: no decorative gradients, glows or heavy shadows; text stays `var(--foreground)` or `var(--muted-foreground)`. Prefer few sizes and weights, generous spacing and alignment. Styling: Flexbox, Grid, `light-dark()`, `color-mix()`, `@media (prefers-color-scheme)`, theme variables (`--background`, `--foreground`, `--card`, `--muted`, `--muted-foreground`, `--border`, `--primary`, `--accent`, `--destructive`, `--success`, `--warning`, `--info`, `--chart-1`..`--chart-6`, `--font-sans`, `--font-mono`, `--radius`), and inline `<svg viewBox=\"...\">` (which also resolves `var(--...)` and `currentColor`). Static only: no JavaScript and no external URLs."
     )]
     async fn visualize(&self, Parameters(input): Parameters<VisualizeInput>) -> CallToolResult {
         self.answer(&input)
@@ -186,14 +184,7 @@ pub fn tool_descriptions() -> Vec<(String, String)> {
         .collect()
 }
 
-pub const INSTRUCTIONS: &str = "\
-Proactively call `tcode_visualize` (`visualize`) whenever a chart, metric dashboard, \
-architecture overview, comparison matrix, timeline, or visual explainer communicates \
-clearer than prose or ASCII art. Prefer standard Markdown tables for plain tables and \
-Mermaid fences for simple node-edge diagrams; use `visualize` for rich static layouts \
-and custom inline SVG graphics. Do not announce the tool or restate the visual in prose: \
-focus text only on key takeaways or decisions. The tool's own description says how to \
-pass a page and how it should look.";
+pub const INSTRUCTIONS: &str = "Proactively call `tcode_visualize` (`visualize`) whenever a chart, metric dashboard, architecture overview, comparison matrix, timeline, or visual explainer communicates clearer than prose or ASCII art. Prefer Markdown tables for plain tables, Mermaid fences for simple node-edge diagrams and `visualize` for rich static layouts and custom inline SVG. Never announce the tool or repeat the visual. Limit prose to takeaways or decisions. The tool's own description says how to pass a page and how it should look.";
 
 #[tool_handler(router = self.listed())]
 impl ServerHandler for VisualizeTools {

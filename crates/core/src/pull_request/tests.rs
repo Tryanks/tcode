@@ -53,7 +53,7 @@ fn the_model_reads_the_hosts_settings_configure() {
     ] {
         let hosts = hosts_in(kinds.iter().copied());
         assert_eq!(host_names(&hosts), names);
-        assert!(linking_instructions(&hosts).contains(&format!("This applies to {cli}")));
+        assert!(linking_instructions(&hosts).contains(&format!("{cli} and host APIs do not link")));
     }
     assert!(merges_or_closes("tea pr merge 3"));
     assert!(merges_or_closes("glab mr close 3"));
