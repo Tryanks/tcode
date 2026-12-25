@@ -178,7 +178,6 @@ pub struct SettlementBlockers {
     pub background_work: bool,
     pub unsettled_children: bool,
     pub pull_request_watches: bool,
-    pub condition_watches: bool,
     pub pending_human_message: bool,
     pub scheduled_wake: bool,
     pub pending_agent_message: bool,
@@ -192,7 +191,6 @@ impl SettlementBlockers {
             || self.background_work
             || self.unsettled_children
             || self.pull_request_watches
-            || self.condition_watches
             || self.pending_human_message
             || self.scheduled_wake
             || self.pending_agent_message
@@ -455,7 +453,6 @@ mod tests {
             "background",
             "children",
             "watches",
-            "condition watches",
             "human",
             "wake",
             "agent message",
@@ -488,7 +485,6 @@ mod tests {
                 background_work: blocker == "background",
                 unsettled_children: blocker == "children",
                 pull_request_watches: blocker == "watches",
-                condition_watches: blocker == "condition watches",
                 pending_human_message: blocker == "human",
                 scheduled_wake: blocker == "wake",
                 pending_agent_message: blocker == "agent message",

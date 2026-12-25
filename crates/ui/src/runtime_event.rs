@@ -505,10 +505,8 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                 None,
             )
         }
-        RuntimeToast::PullRequestWatch { .. }
-        | RuntimeToast::PullRequestStack { .. }
-        | RuntimeToast::ConditionWatch { .. } => {
-            unreachable!("the shell presents watch toasts")
+        RuntimeToast::PullRequestWatch { .. } | RuntimeToast::PullRequestStack { .. } => {
+            unreachable!("the shell presents pull request toasts")
         }
     };
 

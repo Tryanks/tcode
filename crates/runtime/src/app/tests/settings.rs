@@ -82,6 +82,8 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
         ..Settings::default()
     };
     settings.browser.home_url = Some("https://example.com".into());
+    settings.visualize.enabled = false;
+    settings.tcode_plugins.insert("terminal".into(), false);
     settings.provider_mut(ProviderKind::Codex).env.push(EnvVar {
         name: "OPENAI_API_KEY".into(),
         value: "secret".into(),
@@ -133,6 +135,7 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
             ),
             (ThemeMode::System, &None, false, &None)
         );
+        assert!(r.tcode_plugin_enabled("visualize") && r.tcode_plugin_enabled("terminal"));
         assert_eq!(r.provider(ProviderKind::Codex).env[0].value, "secret");
         assert!(
             r.profiles.contains_key("work-claude")
@@ -461,6 +464,44 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
     for kept in ["auth.json", "sessions"] {
         assert!(!home.join(kept).exists(), "{kept}");
     }
+}
+
+#[test]
+fn harness_launch_environment_keeps_its_own_proxy_and_ignores_the_tcode_proxy() {
+    let mut settings = Settings::default();
+    settings
+        .apply(SettingsPatch::NetworkProxy(Some(
+            "http://127.0.0.1:7890".into(),
+        )))
+        .unwrap();
+    settings
+        .provider_mut(ProviderKind::Codex)
+        .shared_env
+        .push(EnvVar {
+            name: "HTTPS_PROXY".into(),
+            value: "http://127.0.0.1:9999".into(),
+            sensitive: false,
+        });
+    let codex = launch_env_for_profile(
+        &settings,
+        Settings::builtin_profile_id(ProviderKind::Codex),
+        Default::default(),
+        Default::default(),
+    );
+    assert_eq!(
+        codex.env,
+        vec![(
+            "HTTPS_PROXY".to_string(),
+            "http://127.0.0.1:9999".to_string()
+        )]
+    );
+    let pi = launch_env_for_profile(
+        &settings,
+        Settings::builtin_profile_id(ProviderKind::Pi),
+        Default::default(),
+        Default::default(),
+    );
+    assert!(pi.env.is_empty());
 }
 
 #[test]

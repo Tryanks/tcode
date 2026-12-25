@@ -1291,6 +1291,7 @@ impl SessionActor for Actor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
+                ..
             } => {
                 let params = json!({
                     "threadId": self.thread_id,
@@ -1888,6 +1889,7 @@ impl Actor {
                 output: (!rationale.is_empty()).then(|| rationale.to_owned()),
                 status: item_status,
                 family: Some(Box::new(family)),
+                workflow: None,
             },
         );
         self.events

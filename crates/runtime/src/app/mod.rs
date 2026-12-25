@@ -219,7 +219,7 @@ impl TimelineLoad {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum TerminalSpawnAction {
     Open,
     Restart {
@@ -229,6 +229,11 @@ enum TerminalSpawnAction {
     Split {
         first: u64,
         direction: TerminalSplitDirection,
+    },
+    Model {
+        command: Option<String>,
+        space: Option<String>,
+        reply: async_channel::Sender<Result<String, String>>,
     },
 }
 
@@ -244,6 +249,7 @@ mod control;
 mod cut_off;
 mod dev_servers;
 mod disk_usage;
+mod dual;
 mod events;
 mod git;
 mod harness_worktrees;
@@ -258,7 +264,6 @@ mod options;
 mod orchestrate;
 mod plugins;
 pub(crate) use plugins::plugin_command_op;
-mod condition_watch;
 mod preview;
 mod providers;
 mod pull_request_stacks;
@@ -279,6 +284,9 @@ mod speech;
 pub use speech::SpeechHost;
 mod store_write;
 mod subagents;
+mod tcode_plugins;
+pub use tcode_plugins::PluginSlot;
+pub(crate) use tcode_plugins::mount_all;
 mod terminals;
 
 #[cfg(test)]
@@ -332,7 +340,6 @@ pub struct AppState {
     host_generation: u64,
     pull_requests: pull_requests::PullRequestRuntime,
     pull_request_watches: pull_request_watch::WatchRuntime,
-    condition_watches: condition_watch::ConditionWatchRuntime,
     store_writes: smol::channel::Sender<StoreWrite>,
     store_write_receiver: Option<smol::channel::Receiver<StoreWrite>>,
     store_write_failures: smol::channel::Sender<StoreWriteFailure>,
@@ -516,6 +523,7 @@ impl AppState {
         }
         let settings_store = SettingsStore::new(store.root().clone());
         let (settings, settings_unreadable) = UnreadableFile::read(settings_store.try_load());
+        tcode_services::proxy::configure(settings.network_proxy());
         let (control_activity, activity_unreadable) =
             UnreadableFile::read(settings_store.load_control_activity());
         let forge = tcode_services::forge::connect(settings_store.clone(), std::env::vars());
@@ -605,7 +613,6 @@ impl AppState {
             ]
             [
                 host_generation store_writer store_failed archived_revision activity_priority
-                condition_watches
                 activity_in_flight activity_deferred settlement_deadlines settlement_timer
                 decision_revisions space_scopes space_policies space_policy_revisions machine_link
                 moves machine_work space_archives_revision space_archives space_archive_revisions

@@ -1,8 +1,9 @@
 use super::*;
 use crate::chat::components::callback_card::{
-    Body, CallbackRequest, Fold, MessageCard, Overflow, Sender, Tile, callback_body, message_card,
+    Body, Brief, CallbackRequest, Fold, MessageCard, Overflow, Sender, Tile, callback_body,
+    message_card,
 };
-use crate::chat::components::disclosure::callback_kind;
+use crate::chat::components::disclosure::{callback_kind, notice_label};
 use crate::chat::components::notices::{self, ACTOR, Activity, Actor};
 use crate::chat::model::{
     ControlWake, control_wake, format_local_time, notice_keys, one_line, received_key,
@@ -150,6 +151,28 @@ impl TimelineView {
             key,
             label: label.into(),
             text: text.to_owned().into(),
+            on_copy: None,
+        }
+    }
+
+    pub(super) fn hand_over_brief(
+        &self,
+        (turn, key, cwd): (usize, &str, &Path),
+        note: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Brief {
+        Brief {
+            body: Body::Markdown {
+                state: self.keyed_markdown(format!("{key}-markdown"), note, window, cx),
+                image_host: self.workspace_store.read(cx).image_host(),
+                cwd: cwd.to_path_buf(),
+                text: note.to_owned(),
+            },
+            expanded: self.expanded.contains(key),
+            on_expand: toggle(turn, key.to_owned(), cx),
+            overflow: self.overflow(turn, key, cx),
+            key: key.to_owned(),
         }
     }
 
@@ -214,9 +237,14 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::markdown::MarkdownState> {
+        let mut created = false;
         let state = window.use_keyed_state(SharedString::from(key), cx, |_, cx| {
+            created = true;
             crate::markdown::MarkdownState::new(text, cx)
         });
+        if created {
+            self.watch_quotes(&state, cx).detach();
+        }
         state.update(cx, |state, cx| state.set_text(text, cx));
         state
     }
@@ -262,7 +290,7 @@ impl TimelineView {
     ) -> AnyElement {
         let (text, steering, attachments) = user_content(&entry.content).expect("a user entry");
         if let Some(notice) = user_notice(&entry.content) {
-            return self.compose_notice(turn, entry, (text, steering), &notice, window, cx);
+            return self.compose_notice(turn, entry, (text, steering, cwd), &notice, window, cx);
         }
         let source = self.workspace_store.read(cx).message_source_for(
             self.session_id.as_deref(),
@@ -290,7 +318,7 @@ impl TimelineView {
         &self,
         turn: usize,
         entry: &TimelineEntry,
-        (text, steering): (&str, Option<SteeringStatus>),
+        (text, steering, cwd): (&str, Option<SteeringStatus>, &Path),
         notice: &HostNotice,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -326,20 +354,27 @@ impl TimelineView {
                 text,
                 cx,
             ),
-            HostNotice::ConditionWatch(notice) => {
+            HostNotice::HandOver { note, .. } => {
                 let key = keys[0].clone();
                 let received = self.received(turn, &key, tr_s!("chat.received_text"), text, cx);
-                let title = one_line(&notice.label);
-                let title = if steering == Some(SteeringStatus::Pending) {
-                    format!("{title} · {}", tr_s!("chat.steering"))
-                } else {
-                    title
-                };
-                components::disclosure::condition_watch_card(
-                    key,
-                    title.into(),
-                    notice.outcome,
-                    received,
+                let brief = note
+                    .as_deref()
+                    .map(|note| self.hand_over_brief((turn, &key, cwd), note, window, cx));
+                notices::relay_handoff(
+                    &entry.id,
+                    notices::Relay {
+                        from: None,
+                        to: notices::Capsule {
+                            glyph: Some(Icon::new(IconName::ArrowRightLeft)),
+                            label: notice_label(notice),
+                            role: None,
+                            back: None,
+                        },
+                        lines: Vec::new(),
+                        brief,
+                        received: Some(received),
+                        rest: None,
+                    },
                     &self.motion,
                 )
             }
@@ -352,7 +387,7 @@ impl TimelineView {
                         icon: IconName::Bell,
                         tone: None,
                         actor: None,
-                        sentence: tr_s!("chat.reminded_report"),
+                        sentence: notice_label(notice),
                         detail: None,
                         at: entry.ts.map(|at| format_local_time(at).into()),
                         open: None,
@@ -594,16 +629,25 @@ impl TimelineView {
     ) -> AnyElement {
         let at: Option<SharedString> = entry.ts.map(|at| format_local_time(at).into());
         let Some(wake) = control_wake(message) else {
+            let told = tcode_core::notice::terminal_notice(message);
+            let open = told.and_then(|told| self.terminal_link(told.terminal, None, cx));
+            let (sentence, detail) = match told {
+                Some(told) => (
+                    tools::terminal::ending_sentence(told.ending),
+                    Some(told.command.to_owned()),
+                ),
+                None => (one_line(message), None),
+            };
             return notices::activity_line(
                 Activity {
                     key,
                     icon: IconName::Bell,
                     tone: None,
                     actor: None,
-                    sentence: one_line(message),
-                    detail: None,
+                    sentence,
+                    detail,
                     at,
-                    open: None,
+                    open,
                     received,
                 },
                 &self.motion,

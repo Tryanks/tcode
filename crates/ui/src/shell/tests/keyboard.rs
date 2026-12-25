@@ -306,6 +306,93 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_discarded(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let recorder = Rc::new(crate::test_client::Recorder::default());
+    let client = TestHost {
+        speech: Some(Rc::new(crate::test_client::Recognizer::default())),
+        recorder: Some(recorder.clone()),
+        ..Default::default()
+    };
+    let (shell, host, cx) = mount_with(cx, Some(Rc::new(client)));
+    cx.update(|w, cx| {
+        w.activate_window();
+        crate::device::DevicePreferences::set_send_recordings(true, cx);
+    });
+    let session = "thread-1";
+    let cwd = std::path::Path::new("/tmp/tcode-take-selection");
+    let records = vec![
+        turn_start("turn-1"),
+        msg_done("answer", "Selectable answer alpha beta gamma"),
+        turn_done("turn-1"),
+    ];
+    let provider = agent::ProviderKind::ClaudeCode;
+    let meta = meta_for(provider, &cwd.to_string_lossy(), None, session, 0);
+    let hears = agent::ModelSpec {
+        id: "hears".into(),
+        display_name: "hears".into(),
+        is_default: false,
+        options: Vec::new(),
+        hears: true,
+    };
+    let providers = tcode_protocol::ProvidersStatus {
+        model_catalogs: [(provider, vec![hears])].into(),
+        ..Default::default()
+    };
+    let mut status = session_status(session, cwd);
+    status.requested_model = Some("hears".into());
+    host.send([
+        ev_settings(Default::default()),
+        (
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(providers)),
+        ),
+        ev_index(vec![meta], Vec::new()),
+        ev_status(status),
+        ev_snap(session, 0, records),
+    ]);
+    store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
+    await_loaded(&shell, session, cx);
+    resize(cx, 1200.);
+    let text = bounds("markdown-block-0", cx);
+    let at = |dx: f32| gpui::point(text.left() + px(dx), text.center().y);
+    let none = gpui::Modifiers::default();
+    cx.simulate_mouse_down(at(1.), MouseButton::Left, none);
+    draw(cx);
+    for step in [at(6.), at(120.)] {
+        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
+        draw(cx);
+    }
+    cx.simulate_mouse_up(at(120.), MouseButton::Left, none);
+    settle(cx);
+    assert!(
+        bound("edit-menu-quote", cx),
+        "the selected passage has its bar over it"
+    );
+
+    click("voice-mic", cx);
+    let heard = recorder.events.borrow().clone().expect("a recording");
+    heard
+        .try_send(tcode_client::speech::SpeechEvent::Ready)
+        .unwrap();
+    settle(cx);
+    assert!(
+        bound("voice-discard", cx),
+        "the recording stands where the field was"
+    );
+    keys("escape", cx);
+    settle(cx);
+    assert!(!bound("voice-discard", cx), "Escape discards the recording");
+    assert!(
+        bound("edit-menu-quote", cx),
+        "discarding the recording deselected the passage"
+    );
+}
+
+#[gpui::test]
 fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx: &mut TestAppContext,
 ) {
@@ -575,4 +662,149 @@ fn the_first_tap_after_a_flick_over_the_composer_sends(cx: &mut TestAppContext) 
         turns_sent(&host),
         [("thread-a".to_owned(), "ship it".to_owned())]
     );
+}
+
+fn phone_with_an_effort_sheet<'a>(
+    turn_running: bool,
+    draft: &str,
+    fast_mode: bool,
+    cx: &'a mut TestAppContext,
+) -> (MountedShell, &'a mut VisualTestContext) {
+    cx.update(crate::test_client::init);
+    as_mobile(cx);
+    let (shell, host, _, cx) =
+        mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
+    restore_index(&shell, &host, true, cx);
+    let mut status = session_status("thread-a", std::path::Path::new("/project"));
+    status.steering_supported = true;
+    status.activity.turn_running = turn_running;
+    status.options_pending_restart = turn_running;
+    status.provider_option_descriptors = vec![agent::OptionDescriptor::Select {
+        id: "effort".into(),
+        label: "Effort".into(),
+        options: ["low", "high"]
+            .map(|level| agent::SelectOption::new(level, level))
+            .to_vec(),
+        default_value: None,
+        role: agent::OptionRole::Effort,
+        apply: Default::default(),
+        recommended: None,
+        permissive: None,
+        minimum: None,
+    }];
+    if fast_mode {
+        status
+            .provider_option_descriptors
+            .push(agent::OptionDescriptor::Boolean {
+                id: "fast".into(),
+                label: "Fast".into(),
+                default_value: false,
+                role: agent::OptionRole::Speed,
+                apply: Default::default(),
+                recommended: None,
+                permissive: None,
+            });
+    }
+    status.provider_option_selections = vec![agent::OptionSelection {
+        id: "effort".into(),
+        value: "high".into(),
+    }];
+    host.send([
+        ev_status(status),
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    click("composer-card", cx);
+    cx.simulate_input(draft);
+    settle(cx);
+    let chip = bounds("traits-chip", cx).center();
+    crate::test_frames::tap(cx, 1, chip);
+    settle(cx);
+    let _ = sent(&host);
+    (host, cx)
+}
+
+fn commands_after_tapping_fast_mode(
+    host: &MountedShell,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    let bolt = bounds("traits-fast-mode", cx).center();
+    crate::test_frames::tap(cx, 2, bolt);
+    sent(host)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            ClientPayload::Command(Command::SetActiveOption { id, value, .. }) => {
+                Some(format!("{id}={}", value.unwrap_or_default()))
+            }
+            ClientPayload::Command(Command::SendTurn { text, .. }) => Some(format!("send {text}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_tap_on_a_sheet_over_the_queue_button_is_the_sheets(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(true, "not yet", true, cx);
+    let (bolt, queue) = (bounds("traits-fast-mode", cx), bounds("steer-turn", cx));
+    assert!(
+        queue.contains(&bolt.center()),
+        "the sheet's button lies over the composer's: {bolt:?} over {queue:?}"
+    );
+    assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
+}
+
+#[gpui::test]
+fn the_first_tap_after_a_flick_over_a_sheet_reaches_its_button(cx: &mut TestAppContext) {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(false, "", true, cx);
+    let sheet = bounds("touch-picker-sheet", cx);
+    let (x, top) = (sheet.center().x.as_f32(), sheet.top().as_f32());
+    for (y, dx, dy) in [
+        (top + 30., 0., 20.),
+        (top + 30., -20., 0.),
+        (top - 200., 0., 20.),
+    ] {
+        touch_drag(
+            cx,
+            1,
+            &[
+                (Started, x, y, 0),
+                (Moved, x + dx, y + dy, 16),
+                (Moved, x + dx * 2., y + dy * 2., 16),
+                (Moved, x + dx * 3., y + dy * 3., 16),
+                (Ended, x + dx * 3., y + dy * 3., 0),
+            ],
+        );
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        draw(cx);
+        assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
+    }
+}
+
+#[gpui::test]
+fn tapping_fast_mode_on_a_model_without_it_says_why_and_then_goes(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (host, cx) = phone_with_an_effort_sheet(false, "", false, cx);
+    let sheet = bounds("touch-picker-sheet", cx);
+    let bolt = bounds("traits-fast-mode", cx).center();
+    let said = |cx: &mut VisualTestContext| cx.debug_bounds("tooltip-surface").is_some();
+
+    assert!(commands_after_tapping_fast_mode(&host, cx).is_empty());
+    settle(cx);
+    assert!(said(cx));
+    assert_eq!(bounds("touch-picker-sheet", cx), sheet);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    settle(cx);
+    assert!(!said(cx));
+
+    crate::test_frames::tap(cx, 3, bolt);
+    settle(cx);
+    assert!(said(cx));
+    crate::test_frames::touch(cx, 4, gpui::TouchPhase::Started, sheet.origin);
+    settle(cx);
+    assert!(!said(cx));
 }

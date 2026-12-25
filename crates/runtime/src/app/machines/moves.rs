@@ -246,7 +246,7 @@ impl AppState {
             _ => None,
         };
         if project.is_some_and(|project| self.project_moving(project)) {
-            return Some(moving());
+            return Some(project_moving());
         }
         let id = command.session_id()?;
         if matches!(
@@ -261,7 +261,7 @@ impl AppState {
             return None;
         }
         if self.thread_moving(id) {
-            return Some(moving());
+            return Some(project_moving());
         }
         if self.current_meta(id).is_none()
             && let Some(machine) = self.moved_thread_machine(id)
@@ -284,20 +284,25 @@ impl AppState {
             blockers.push(MoveBlocker::QuickChat);
         }
         let (mut running, mut pending, mut queued, mut terminals) = (0, 0, 0, 0);
+        let live = |workspace: &TerminalWorkspace| {
+            let terminals = workspace.terminals.iter();
+            terminals
+                .filter(|entry| entry.terminal.exit().is_none())
+                .count()
+        };
         let parked = |destination: ConversationDestination| {
-            self.terminal_workspaces
-                .get(&destination)
-                .map_or(0, |workspace| workspace.terminals.len())
+            self.terminal_workspaces.get(&destination).map_or(0, live)
         };
         for meta in threads {
             terminals += parked(ConversationDestination::Thread(meta.id.clone()));
+            terminals += self.model_terminals_starting(&meta.id);
             pending += self.approval_requests(&meta.id).len();
             let Some(active) = self.resident(&meta.id) else {
                 continue;
             };
             if active.turn_in_flight
                 || active.delivery_in_flight.is_some()
-                || active.background_task_count > 0
+                || active.background_work() > 0
                 || active.preparing_turn()
                 || active.timeline.turn_running
             {
@@ -309,7 +314,7 @@ impl AppState {
             if !active.queue.is_empty() {
                 queued += 1;
             }
-            terminals += active.terminal_workspace.terminals.len();
+            terminals += live(&active.terminal_workspace);
         }
         terminals += parked(ConversationDestination::ProjectDraft(project.id.clone()));
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -433,6 +438,8 @@ impl AppState {
     fn stop_moving_providers(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
             self.stop_resident(id, cx);
+            self.terminal_workspaces
+                .remove(&ConversationDestination::Thread(id.clone()));
         }
     }
 
@@ -793,7 +800,7 @@ impl AppState {
     }
 }
 
-fn moving() -> ProtocolError {
+pub(in crate::app) fn project_moving() -> ProtocolError {
     refusal(
         PROJECT_MOVING,
         "This project is moving to another machine; wait for the move to end or cancel it.",

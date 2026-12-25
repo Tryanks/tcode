@@ -185,6 +185,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     }
     let host =
         spawn_host(store, services).map_err(|error| format!("machine startup failed: {error}"))?;
+    let host_watch = HostWatch::start(host.stopped.clone());
     let mux = HostMux::new(host.attachments.clone(), host.from_host.clone())
         .with_original_backend(std::sync::Arc::new(host.clone()))
         .with_machine_link(machines);
@@ -295,6 +296,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     if let Ok(traverse_host) = Arc::try_unwrap(traverse_host) {
         traverse_host.shutdown();
     }
+    drop(host_watch);
     host.to_host.close();
     let _ = host.stopped.recv_blocking();
     if let Some(path) = RESTART.lock().unwrap().take() {
@@ -328,6 +330,38 @@ fn run_on_host(
             }
         }
     })
+}
+
+struct HostWatch {
+    stopping: Arc<AtomicBool>,
+}
+
+impl HostWatch {
+    fn start(stopped: smol::channel::Receiver<()>) -> Self {
+        let watch = Self {
+            stopping: Arc::new(AtomicBool::new(false)),
+        };
+        let stopping = watch.stopping.clone();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let _ = stopped.recv_blocking();
+            if !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "tcode-headless: the host stopped unexpectedly"
+                );
+                std::process::exit(1);
+            }
+        });
+        watch
+    }
+}
+
+impl Drop for HostWatch {
+    fn drop(&mut self) {
+        self.stopping
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 async fn interrupted_again() {

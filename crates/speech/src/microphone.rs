@@ -62,8 +62,10 @@ fn record(
     audio: Audio,
 ) -> Result<Stream<(pulseaudio::Client, pulseaudio::RecordStream)>, SpeechError> {
     use pulseaudio::protocol;
-    use tcode_client::speech::SAMPLE_RATE;
+    use tcode_client::speech::{LEVEL_PERIOD, SAMPLE_RATE};
 
+    let fragment =
+        (f64::from(SAMPLE_RATE) * LEVEL_PERIOD.as_secs_f64()) as u32 * size_of::<f32>() as u32;
     let client = pulseaudio::Client::from_env(c"Tcode").map_err(input_error)?;
     let recording = client.create_record_stream(
         protocol::RecordStreamParams {
@@ -74,6 +76,14 @@ fn record(
             },
             channel_map: protocol::ChannelMap::mono(),
             source_name: Some(protocol::DEFAULT_SOURCE.to_owned()),
+            buffer_attr: protocol::stream::BufferAttr {
+                fragment_size: fragment,
+                ..Default::default()
+            },
+            flags: protocol::stream::StreamFlags {
+                adjust_latency: true,
+                ..Default::default()
+            },
             ..Default::default()
         },
         move |bytes: &[u8]| {

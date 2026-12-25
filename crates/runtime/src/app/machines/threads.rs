@@ -139,12 +139,12 @@ impl AppState {
                 }
                 Ok(ControlOp::UpdateThreads(params))
             }
-            ControlOp::Search(_)
+            ControlOp::HandOver(_)
+            | ControlOp::Search(_)
             | ControlOp::FileHistory(_)
             | ControlOp::GetGit(_)
             | ControlOp::GetPullRequest(_)
             | ControlOp::GetSettings(_)
-            | ControlOp::ReadTerminal(_)
             | ControlOp::ReviewCandidates(_)
             | ControlOp::SettleSelf(_)
             | ControlOp::SetTitle(_)
@@ -153,16 +153,12 @@ impl AppState {
             | ControlOp::CreateProject(_)
             | ControlOp::MoveThread(_)
             | ControlOp::ReportResult(_)
-            | ControlOp::Terminal(_)
             | ControlOp::DeleteThreads(_)
             | ControlOp::Rewind(_)
             | ControlOp::PatchSettings(_)
             | ControlOp::SetModelGuide(_)
             | ControlOp::ListMachines(_)
-            | ControlOp::StartThreadOnMachine(_)
-            | ControlOp::WatchCondition(_)
-            | ControlOp::ListConditionWatches(_)
-            | ControlOp::CancelConditionWatch(_) => not_for_machines(),
+            | ControlOp::StartThreadOnMachine(_) => not_for_machines(),
         }
     }
 

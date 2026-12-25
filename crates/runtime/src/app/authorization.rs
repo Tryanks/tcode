@@ -67,27 +67,6 @@ impl AppState {
             })
     }
 
-    pub(super) fn terminal_owner(&self, terminal_id: u64) -> Option<&str> {
-        self.residents
-            .ids()
-            .find(|id| {
-                self.resident(id).is_some_and(|session| {
-                    session.terminal_workspace.terminal(terminal_id).is_some()
-                })
-            })
-            .or_else(|| {
-                self.terminal_workspaces
-                    .iter()
-                    .find_map(|(destination, workspace)| {
-                        workspace.terminal(terminal_id)?;
-                        match destination {
-                            ConversationDestination::Thread(id) => Some(id.as_str()),
-                            ConversationDestination::ProjectDraft(_) => None,
-                        }
-                    })
-            })
-    }
-
     pub(crate) fn authorize(
         &self,
         principal: &Principal,
@@ -247,7 +226,7 @@ impl AppState {
                     RefreshCollaborationTemplates ResetSettings CycleProjectSort ReloadProvider
                     RefreshHostCredentials RefreshProviderStatus RefreshProviderUsage
                     CheckProviderVersions MeasureDiskUsage CancelProviderUpdate RefreshAcpRegistry
-                    DownloadTcodeUpdate OpenTcodeDownload DownloadSpeechModel
+                    CheckTcodeUpdate DownloadTcodeUpdate OpenTcodeDownload DownloadSpeechModel
                     CancelSpeechModelDownload DeleteSpeechModel
                 ];
                 fields_deny [
@@ -268,10 +247,10 @@ impl AppState {
                     SuspendThreads
                 ];
                 session [
-                    Interrupt StopBackgroundTask MoveToBackground ForceTerminate RenameSession
+                    Interrupt MoveToBackground ForceTerminate RenameSession
                     CancelTitleGeneration ArchiveSession UnarchiveSession SettleChildren
                     SettleSession SetFollowUp SetParked DismissSettleSuggestion RevokeSelfSettle
-                    StopWatchingThreads CancelConditionWatches SetConditionWatchesPaused CancelAgent UnsettleSession SetAutoSettle PinSession
+                    StopWatchingThreads CancelAgent UnsettleSession SetAutoSettle PinSession
                     UnpinSession ReorderPinned RewindTurn PreviewRewind UndoRewind
                     OpenRewoundBranch AddReviewComment RemoveReviewComment LoadBranches
                     CheckoutBranch MergeWorktree SetDraftWorkspace SetDraftText
@@ -300,6 +279,12 @@ impl AppState {
                     terminals()?;
                     session(session_id)?;
                     (terminal(*terminal_id)? == session_id).then_some(()).ok_or_else(|| refusal("terminal"))
+                }
+                Command::StopBackgroundTask { session_id, task_id } => {
+                    if task_id.as_deref().is_some_and(super::tcode_plugins::terminal::names_a_run) {
+                        terminals()?;
+                    }
+                    session(session_id)
                 }
                 Command::RespondApproval { session_id, request_id, .. } => {
                     session(session_id)?;
@@ -333,7 +318,7 @@ impl AppState {
                 }
                 Command::RemoveTerminalContext { session_id, context_id } => {
                     session(session_id)?;
-                    self.resident(session_id).is_some_and(|s| s.terminal_workspace.contexts.iter().any(|c| c.id == *context_id)).then_some(()).ok_or_else(|| refusal("terminal context"))
+                    self.holds_terminal_context(session_id, *context_id).then_some(()).ok_or_else(|| refusal("terminal context"))
                 }
                 Command::SendTurn { session_id, attachment_paths, .. } | Command::ScheduleTurn { session_id, attachment_paths, .. } | Command::ConfirmRelayAndSend { session_id, attachment_paths, .. } | Command::Steer { session_id, attachment_paths, .. } => {
                     session(session_id)?;
@@ -358,7 +343,7 @@ impl AppState {
                 Command::SetActiveCollaboration { session_id, collaboration_id } => {
                     session(session_id)?;
                     match self.settings.collaboration(collaboration_id) {
-                        Some(c) => self.model_allowed(policy, c.lead.provider, c.lead.profile_id.as_deref(), Some(&c.lead.model)),
+                        Some(c) => self.collaboration_allowed(policy, c),
                         None => Err(refusal("collaboration")),
                     }
                 }
@@ -399,7 +384,7 @@ impl AppState {
                     ThreadAnchorTurn ThreadTurnMarks ReadItemImage ReadItemImagePreview
                     BeginUpload WriteUpload DiscardUpload
                 ];
-                deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory];
+                deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory TestUpdateConnection];
                 deny_fields [Hosting ControlActivity NativeMcpServers ProjectMovePreview MovedThread BrowseDirectories];
                 Query::Machine(_) | Query::UpdateTo(_) | Query::UpdateMachine { .. } => Err(refusal("query")),
                 Query::GenerateCommitMessage { session_id, .. } => { session(session_id)?; setup(session_id) }
@@ -518,7 +503,7 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
                 ReadItemImage ReadItemImagePreview SettledSessions FindSettledSessions
                 ThreadFamily ControlActivity NativeMcpServers MovedThread PullRequest
             ];
-            du [ScanExternalHistory];
+            du [ScanExternalHistory TestUpdateConnection];
             df [
                 Hosting BrowseIconImages BrowseDirectories GenerateCommitMessage
                 SaveAttachment RemoveUserFile BeginUpload WriteUpload DiscardUpload

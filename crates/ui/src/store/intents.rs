@@ -233,8 +233,6 @@ impl WorkspaceStore {
         pub fn set_parked(session_id: String, parked: bool) => SetParked { session_id, parked };
         pub fn revoke_self_settle(session_id: String) => RevokeSelfSettle { session_id };
         pub fn stop_watching_threads(session_id: String, thread_ids: Vec<String>) => StopWatchingThreads { session_id, thread_ids };
-        pub fn cancel_condition_watches(session_id: String, ids: Vec<String>) => CancelConditionWatches { session_id, ids };
-        pub fn set_condition_watches_paused(session_id: String, watch_id: Option<String>, paused: bool) => SetConditionWatchesPaused { session_id, watch_id, paused };
         pub fn make_session_active(session_id: String) => UnsettleSession { session_id };
         pub fn archive_session(session_id: String) => ArchiveSession { session_id };
         pub fn unarchive_session(session_id: String) => UnarchiveSession { session_id };
@@ -307,17 +305,17 @@ impl WorkspaceStore {
         self.dispatch(Command::MarkSessionUnread { session_id });
         self.local_settings_changed(cx);
     }
-    pub(crate) fn side_thread_for(&self, lead: &str) -> Option<String> {
+    pub(crate) fn side_target_for(&self, lead: &str) -> Option<crate::conversation_ui::SideTarget> {
         self.conversation_ui
             .get(&self.side_destination(lead))?
-            .side_thread
+            .side
             .clone()
     }
 
-    pub(crate) fn set_side_thread(
+    pub(crate) fn set_side_target(
         &mut self,
         lead: &str,
-        side: Option<String>,
+        side: Option<crate::conversation_ui::SideTarget>,
         cx: &mut Context<Self>,
     ) {
         let destination = self.side_destination(lead);
@@ -326,8 +324,8 @@ impl WorkspaceStore {
             .conversation_ui
             .entry(destination)
             .or_insert_with(|| crate::conversation_ui::ConversationUiState::new(wrap, false, 240.));
-        if ui.side_thread != side {
-            ui.side_thread = side;
+        if ui.side != side {
+            ui.side = side;
             cx.notify();
         }
     }
@@ -808,6 +806,20 @@ impl WorkspaceStore {
             cx,
         );
     }
+    pub fn show_terminal_for(
+        &mut self,
+        session_id: String,
+        terminal_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .thread_conversation_ui(Some(&session_id))
+            .is_some_and(|ui| ui.terminal_open)
+        {
+            self.toggle_terminal_panel_for(session_id.clone(), cx);
+        }
+        self.activate_terminal_for(session_id, terminal_id);
+    }
     pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
@@ -831,9 +843,9 @@ impl WorkspaceStore {
         terminal_id: u64,
         cx: &mut Context<Self>,
     ) {
-        let closes_drawer = self
-            .thread_status(Some(&session_id), cx)
-            .is_some_and(|status| status.terminals.len() <= 1);
+        let closes_drawer = self.thread_status(Some(&session_id), cx).is_some_and(
+            |status| matches!(status.terminals.as_slice(), [tab] if tab.id == terminal_id),
+        );
         if closes_drawer && let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
@@ -846,7 +858,7 @@ impl WorkspaceStore {
         );
     }
     dispatch_intents! {
-        pub fn restart_terminal_for(session_id: String) => RestartTerminal { session_id };
+        pub fn restart_terminal_for(session_id: String, terminal_id: Option<u64>) => RestartTerminal { session_id, terminal_id };
         pub fn new_terminal_for(session_id: String) => NewTerminal { session_id };
         pub fn split_terminal_for(session_id: String, direction: TerminalSplitDirection) => SplitTerminal { session_id, direction };
         pub fn activate_terminal_for(session_id: String, terminal_id: u64) => ActivateTerminal { session_id, terminal_id };
@@ -896,6 +908,15 @@ impl WorkspaceStore {
     command_intents! {
         pub fn verify_host_token(host: String, token: String, email: Option<String>) => VerifyHostToken { host, token, email };
         pub fn create_account_profile(provider: ProviderKind, name: String, inherit_config: bool) => CreateAccountProfile { provider, name, inherit_config };
+    }
+    pub fn check_tcode_update(&mut self) {
+        self.dispatch(
+            if self.host_takes(tcode_protocol::BuildVersion::checks_tcode_apart) {
+                Command::CheckTcodeUpdate
+            } else {
+                Command::CheckProviderVersions
+            },
+        );
     }
     pub fn update_profile_settings(&mut self, profile_id: String, patch: ProfileSettingsPatch) {
         match patch {

@@ -52,6 +52,7 @@ impl WorkspaceStore {
         self.sidebar_sessions()
             .iter()
             .filter_map(|meta| self.cut_off_thread(meta))
+            .filter(|thread| !thread.cut_off.continues_on_restart)
             .collect()
     }
 

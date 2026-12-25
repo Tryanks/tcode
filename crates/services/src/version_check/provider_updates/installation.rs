@@ -398,9 +398,13 @@ pub(super) fn unread(source: &str) -> String {
 }
 
 fn http_get_string(url: &str) -> Result<String, String> {
-    let response = ureq::get(url)
+    let mut config = ureq::get(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(10)));
+    if let Some(proxy) = crate::proxy::proxy()? {
+        config = config.proxy(Some(proxy));
+    }
+    let response = config
         .build()
         .call()
         .map_err(|error| format!("{url}: {error}"))?;

@@ -556,6 +556,7 @@ fn a_codex_rollout_imports_as_codex_recorded_it() {
                 output: Some("calendar/list_events".into()),
                 status: ItemStatus::Completed,
                 family: Some(Box::new(agent::ToolFamily::LoadTools { query: "calendar".into(), tools: Some(vec!["calendar/list_events".into()]) })),
+                workflow: None,
             }),
             Some(ItemContent::CommandExecution {
                 command: "python3 -i".into(),
@@ -670,6 +671,7 @@ fn a_claude_transcript_imports_as_claude_recorded_it() {
                     first_line: Some(1),
                     note: None
                 })),
+                workflow: None,
             }),
             command(
                 "make",

@@ -25,6 +25,7 @@ use tcode_ui::{assets, settings};
 
 mod editor;
 mod local_threads;
+mod login;
 mod migration;
 mod tray;
 #[cfg(target_os = "linux")]
@@ -72,11 +73,14 @@ fn request_quit(cx: &mut App) {
         return;
     }
     if let Some(shell) = MainWindow::shell(cx) {
-        let threads = shell
-            .read(cx)
-            .local_store()
-            .map_or(0, |store| store.read(cx).threads_at_work());
-        cx.defer(move |cx| stop(Stop::Quit, threads, cx));
+        let (threads, continues) = shell.read(cx).local_store().map_or((0, false), |store| {
+            let store = store.read(cx);
+            (
+                store.threads_at_work(),
+                store.settings().continue_on_restart,
+            )
+        });
+        cx.defer(move |cx| stop(Stop::Quit, threads, continues, cx));
         return;
     }
     let Some(mux) = MainWindow::local_mux(cx) else {
@@ -84,11 +88,15 @@ fn request_quit(cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx| {
-        let threads = local_threads::current(&mux)
-            .await
-            .unwrap_or_default()
-            .at_work();
-        cx.update(|cx| stop(Stop::Quit, threads, cx));
+        let threads = local_threads::current(&mux).await.unwrap_or_default();
+        cx.update(|cx| {
+            stop(
+                Stop::Quit,
+                threads.at_work(),
+                threads.continues_on_restart(),
+                cx,
+            )
+        });
     })
     .detach();
 }
@@ -108,14 +116,14 @@ impl Stop {
     }
 }
 
-fn stop(stop: Stop, threads: usize, cx: &mut App) {
+fn stop(stop: Stop, threads: usize, continues: bool, cx: &mut App) {
     if threads == 0 {
         stop.proceed(threads, cx);
         return;
     }
     MainWindow::show(cx);
     match MainWindow::shell(cx) {
-        Some(shell) => confirm_stop(stop, threads, &shell, cx),
+        Some(shell) => confirm_stop(stop, threads, continues, &shell, cx),
         None => stop.proceed(threads, cx),
     }
 }
@@ -144,18 +152,38 @@ fn stop_threads(threads: usize, cx: &mut App) {
     MainWindow::show_stopping(threads, cx);
 }
 
-fn confirm_stop(stop: Stop, threads: usize, shell: &Entity<AppShell>, cx: &mut App) {
+fn confirm_stop(
+    stop: Stop,
+    threads: usize,
+    continues: bool,
+    shell: &Entity<AppShell>,
+    cx: &mut App,
+) {
     use tcode_ui::tr;
     let (title, confirm, description) = match stop {
         Stop::Quit => (
             tr!("quit.title"),
             tr!("quit.confirm"),
-            tr!("quit.description", count = threads),
+            tr!(
+                if continues {
+                    "quit.description_continues"
+                } else {
+                    "quit.description"
+                },
+                count = threads
+            ),
         ),
         Stop::Update => (
             tr!("quit.update_title"),
             tr!("quit.update_confirm"),
-            tr!("quit.update_description", count = threads),
+            tr!(
+                if continues {
+                    "quit.update_description_continues"
+                } else {
+                    "quit.update_description"
+                },
+                count = threads
+            ),
         ),
     };
 
@@ -842,7 +870,8 @@ fn main() {
             ))
             .with_voice_recorder(tcode_client::speech::MicrophoneRecorder::new(
                 tcode_speech::DeviceMicrophone,
-            )),
+            ))
+            .with_launch_at_login(login::Registration::new()),
     );
 
     if let Some(index) = args.iter().position(|arg| arg == "--pair") {
@@ -899,6 +928,7 @@ fn main() {
     let application = gpui_platform::application();
     application.on_reopen(MainWindow::show);
     application.with_assets(assets::Assets).run(move |cx| {
+        let at_login = login::launched();
         cx.set_app_identity("com.tryanks.tcode", "Tcode");
         let updating = native_client.clone();
         cx.spawn(async move |cx| {
@@ -1001,6 +1031,14 @@ fn main() {
                 !local_settings.inactive_frame_throttle_disabled,
                 cx,
             );
+            if at_login
+                && kernel.is_some()
+                && tcode_ui::starts_in_tray(native_client.clone(), cx)
+                && tray::start(cx)
+            {
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+                return;
+            }
             let shell = main_window.open(
                 ShellSetup {
                     local_failure: failure,

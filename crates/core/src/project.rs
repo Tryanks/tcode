@@ -146,11 +146,15 @@ crate::serde_types! {
         = option_selections: Vec<OptionSelection>,
         ? acp_agent_id: Option<String>,
         ? collaboration_id: Option<String>,
+        ? dual: Option<crate::dual::Dual>,
         ? guide_for: Option<crate::collaboration::ModelRef>,
         ? parent_session_id: Option<String>,
         ? native_subagent: Option<String>,
+        ? workflow_run: Option<String>,
         ? cancelled_at: Option<u64>,
         ? cut_off: Option<CutOff>,
+        ? continued_on_restart: bool,
+        ? turn_space: Option<String>,
         ? expectation: Option<ChildExpectation>,
         ? follow_up: Option<crate::control::FollowUp>,
         ? parked_at: Option<u64>,
@@ -158,13 +162,17 @@ crate::serde_types! {
         ? self_settle: Option<crate::control::SelfSettleGrant>,
         ? started_by: Option<crate::control::StartedBy>,
         ? control_watches: Vec<crate::control::ControlWatch>,
-        ? condition_watches: Vec<crate::condition_watch::ConditionWatch>,
-        ? condition_watches_paused: bool,
         ? remote_parent: Option<crate::control::RemoteParent>,
         ? remote_children: Vec<crate::control::RemoteChild>,
         ? remote_watches: Vec<crate::control::RemoteWatch>,
+        ? terminal_runs: Vec<TerminalRun>,
         created_at: u64,
         updated_at: u64,
+    }
+
+    pub struct TerminalRun @eq {
+        terminal_id: u64,
+        ? space: Option<String>,
     }
 
     pub struct ChildExpectation @eq {
@@ -183,6 +191,7 @@ crate::serde_types! {
         ? background_only: bool,
         ? unsent: bool,
         ? continues_natively: bool,
+        ? continues_on_restart: bool,
     }
 
     pub enum CutOffCause @copy @eq @snake {
@@ -357,10 +366,10 @@ impl SessionMeta {
                 settled_override unsettled_at auto_settle_disabled_at pinned_at pin_order
                 draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
-                acp_agent_id collaboration_id guide_for parent_session_id native_subagent
-                cancelled_at cut_off expectation follow_up parked_at settle_suggestion_dismissed_at
-                self_settle started_by control_watches condition_watches condition_watches_paused
-                remote_parent remote_children remote_watches
+                acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
+                cancelled_at cut_off continued_on_restart turn_space expectation follow_up parked_at
+                settle_suggestion_dismissed_at
+                self_settle started_by control_watches remote_parent remote_children remote_watches terminal_runs
             ]
         }
     }
@@ -663,6 +672,7 @@ mod tests {
         assert_eq!(meta.parent_session_id, None);
         assert_eq!(meta.remote_parent, None);
         assert!(meta.remote_children.is_empty());
+        assert!(meta.terminal_runs.is_empty());
         assert_eq!(meta.started_by.as_ref().unwrap().machine, None);
         assert_eq!(meta.native_subagent, None);
         assert_eq!(meta.archived_at, None);
@@ -680,6 +690,7 @@ mod tests {
             "worktree",
             "remote_parent",
             "remote_children",
+            "terminal_runs",
             "cut_off",
         ] {
             assert!(json.get(omitted).is_none(), "unexpected field: {omitted}");
@@ -720,6 +731,7 @@ mod tests {
             background_only: false,
             unsent: false,
             continues_natively: true,
+            continues_on_restart: true,
         });
         let json = serde_json::to_value(&meta).unwrap();
         assert!(json.get("forked_from").is_none());
@@ -728,8 +740,34 @@ mod tests {
             json["cut_off"],
             serde_json::json!({
                 "at": 1_700_000_000_000_u64, "cause": "unclean", "waiting": "approval",
-                "continues_natively": true,
+                "continues_natively": true, "continues_on_restart": true,
             })
         );
+
+        let owing = |terminal_runs: serde_json::Value| {
+            serde_json::json!({
+                "id": "owing", "title": "Owing", "provider": "codex", "cwd": "/work",
+                "created_at": 1, "updated_at": 2, "terminal_runs": terminal_runs,
+            })
+        };
+        let runs = serde_json::json!([
+            {"terminal_id": 1_766_563_201_u64},
+            {"terminal_id": 1_766_563_202_u64, "space": "guests"}
+        ]);
+        let meta: SessionMeta = serde_json::from_value(owing(runs.clone())).unwrap();
+        assert_eq!(
+            meta.terminal_runs,
+            [
+                TerminalRun {
+                    terminal_id: 1_766_563_201,
+                    space: None,
+                },
+                TerminalRun {
+                    terminal_id: 1_766_563_202,
+                    space: Some("guests".into()),
+                },
+            ]
+        );
+        assert_eq!(serde_json::to_value(&meta).unwrap()["terminal_runs"], runs);
     }
 }

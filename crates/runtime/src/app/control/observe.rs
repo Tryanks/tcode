@@ -2,8 +2,8 @@ use super::*;
 use crate::app::snapshots::ActivityProjection;
 use control_mcp::{
     GetGitParams, GetPullRequestParams, GetSettingsParams, GetThreadParams, GitWhat, ItemKind,
-    ListProjectsParams, ListProvidersParams, ListThreadsParams, ReadTerminalParams,
-    ReviewCandidatesParams, SearchParams, ThreadState, settlement_reason as reason,
+    ListProjectsParams, ListProvidersParams, ListThreadsParams, ReviewCandidatesParams,
+    SearchParams, ThreadState, settlement_reason as reason,
 };
 use tcode_core::control::{
     AgentAccess, AgentGrant, FollowUp, ModelGrant, SettlementAutomation, StartedBy,
@@ -49,7 +49,7 @@ control_dtos! {
     struct PendingInput @debug { request_id: String, questions: usize }
     struct Lineage @debug {
         parent_session_id: Option<String>, children: Vec<String>, pending_fork: bool,
-        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool,
+        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool, ?workflow_run: String,
         ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
     }
     struct TerminalRow @debug { id: u64, label: String }
@@ -95,10 +95,6 @@ control_dtos! {
         kind: &'static str, caps: CapsFacts, version: Option<ProtocolProviderVersionStatus>,
         models: Vec<ModelRow>, models_loading: bool, ?models_error: String,
         profiles: Vec<ProfileRow>, *acp_agents: AcpAgentRow,
-    }
-    struct TerminalAnswer @debug {
-        terminal_id: u64, thread_id: String, title: String, exited: bool,
-        exit_code: Option<i32>, text: String, redacted: usize, omitted: Vec<String>,
     }
     struct LastTurn @debug @clone { status: Option<TurnStatus>, assistant_message: Option<String> }
     struct ReviewCandidate @debug {
@@ -262,7 +258,7 @@ fn parse_cursor(cursor: &str) -> Result<(u64, &str), String> {
         .ok_or_else(|| format!("invalid cursor: {cursor}"))
 }
 
-fn tail(text: &str, max: usize) -> (&str, bool) {
+pub(in crate::app) fn tail(text: &str, max: usize) -> (&str, bool) {
     if text.len() <= max {
         return (text, false);
     }
@@ -454,7 +450,6 @@ impl AppState {
             background_work,
             unsettled_children,
             pull_request_watches,
-            condition_watches,
             pending_human_message,
             scheduled_wake,
             pending_agent_message,
@@ -496,7 +491,6 @@ impl AppState {
             (background_work, reason::BACKGROUND_WORK),
             (unsettled_children, reason::UNSETTLED_CHILDREN),
             (pull_request_watches, reason::PULL_REQUEST_WATCHES),
-            (condition_watches, reason::CONDITION_WATCHES),
             (pending_human_message, reason::PENDING_HUMAN_MESSAGE),
             (scheduled_wake, reason::SCHEDULED_WAKE),
         ]
@@ -648,17 +642,13 @@ impl AppState {
                 queue.scheduled += 1;
             }
         }
-        let terminals = resident
-            .map(|session| &session.terminal_workspace)
-            .or_else(|| {
-                self.terminal_workspaces
-                    .get(&ConversationDestination::Thread(meta.id.clone()))
-            })
+        let terminals = self
+            .terminals_of(&meta.id)
             .into_iter()
             .flat_map(|workspace| &workspace.terminals)
             .map(|entry| TerminalRow {
                 id: entry.id,
-                label: entry.terminal.label(),
+                label: entry.title(),
             })
             .collect();
         let mut thread = self.thread_row(&meta);
@@ -701,6 +691,7 @@ impl AppState {
                     .map(|origin| origin.thread_id.clone()),
                 imported_from: meta.imported_from.clone(),
                 native_subagent: meta.native_subagent.is_some(),
+                workflow_run: meta.workflow_run.clone(),
                 remote_parent: meta.remote_parent.clone(),
                 remote_children: meta.remote_children.clone(),
             },
@@ -1078,6 +1069,12 @@ impl AppState {
         let mut settings = self.settings.clone();
         settings.unknown.clear();
         let mut settings = to_json(&settings)?;
+        settings["tcode_plugins"] = self
+            .tcode_plugin_states()
+            .into_iter()
+            .map(|plugin| (plugin.id, serde_json::Value::Bool(plugin.on)))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
         strip_env_values(&mut settings);
         if let Some(keys) = params.keys
             && let serde_json::Value::Object(fields) = &mut settings
@@ -1098,50 +1095,6 @@ impl AppState {
             "redacted": redacted,
             "omitted": ["environment variable values", "settings keys this build does not know"],
         }))
-    }
-
-    pub(super) fn op_read_terminal(
-        &mut self,
-        caller: &Caller,
-        params: ReadTerminalParams,
-        _cx: &mut HostCx,
-    ) -> Result<serde_json::Value, String> {
-        let id = params.terminal_id;
-        let owner = self
-            .terminal_owner(id)
-            .map(str::to_owned)
-            .ok_or_else(|| format!("unknown terminal: {id}"))?;
-        let meta = self
-            .find_meta(&owner)
-            .ok_or_else(|| format!("unknown terminal: {id}"))?;
-        if !self.open_to(caller, &meta) {
-            return Err(format!(
-                "refused: terminal {id} belongs to thread {owner}, which is closed to this thread"
-            ));
-        }
-        let terminal = self
-            .terminal_handle(id)
-            .ok_or_else(|| format!("terminal {id} is not running"))?;
-        let snapshot = terminal.peek_snapshot();
-        let screen = snapshot.text();
-        let (shown, cut) = tail(&screen, RESPONSE_CAP);
-        let (text, redacted) = redact(shown);
-        let mut omitted = vec!["scrollback above the visible screen is not included".to_owned()];
-        if cut {
-            omitted.push(format!(
-                "the screen was cut to its last {RESPONSE_CAP} bytes"
-            ));
-        }
-        to_json(&TerminalAnswer {
-            terminal_id: id,
-            thread_id: owner,
-            title: meta.title,
-            exited: snapshot.exited,
-            exit_code: snapshot.exit_code,
-            text: fence(&format!("terminal {id}"), &text),
-            redacted,
-            omitted,
-        })
     }
 
     pub(super) fn op_review_candidates(

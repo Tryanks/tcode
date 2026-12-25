@@ -45,6 +45,7 @@ pub(super) struct Inline {
     text_layout: TextLayout,
     origin: Option<RunOrigin>,
     selected: Option<Range<usize>>,
+    highlighted: Option<Range<usize>>,
     link_rows: Rc<Vec<LinkRow>>,
     faded: Option<super::fade::Faded>,
 }
@@ -80,6 +81,7 @@ impl Inline {
             text_layout,
             origin: None,
             selected: None,
+            highlighted: None,
             link_rows: Rc::default(),
             faded: None,
         }
@@ -265,6 +267,9 @@ impl Element for Inline {
                 .collect(),
         );
         let view = self.view.read(cx);
+        if let Some(origin) = &self.origin {
+            self.highlighted = view.highlighted_range(origin, self.text.len());
+        }
         if let (Some(origin), Some(_)) = (&self.origin, &view.selection) {
             self.selected = view.selected_range(origin, self.text.len(), cx);
             view.register_run(PaintedRun {
@@ -294,6 +299,15 @@ impl Element for Inline {
         }
         let (math_glyph, interactive_text, selected) =
             (self.math_glyph, &mut self.interactive_text, &self.selected);
+        if let Some(highlighted) = &self.highlighted {
+            super::selection::paint_span(
+                highlighted,
+                cx.theme().warning.opacity(0.35),
+                &text_layout,
+                bounds,
+                window,
+            );
+        }
         super::fade::paint(self.faded.as_mut(), window, cx, |window, cx| {
             match math_glyph {
                 Some((glyph, baseline)) => paint_math_glyph(bounds, glyph, baseline, window),

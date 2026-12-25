@@ -46,7 +46,7 @@ pub(super) struct Record {
 
 enum Reading {
     AtWork,
-    Answered(record::ProactiveEnd, Option<String>),
+    Answered(Box<record::ProactiveEnd>, Option<String>),
     Nothing,
 }
 
@@ -59,7 +59,7 @@ fn read(record: &Record, prompted: bool, seen: Option<i64>, usage: Option<TokenU
             let said = (end.status == TurnStatus::Failed)
                 .then(|| record::error_text(&record.transcript, seen))
                 .flatten();
-            Reading::Answered(end, said)
+            Reading::Answered(Box::new(end), said)
         }
         None => Reading::Nothing,
     }
@@ -117,7 +117,7 @@ pub(super) async fn run(
                 watchdog.hear(clock.now());
                 continue;
             }
-            Reading::Answered(end, said) => Some((end, said)),
+            Reading::Answered(end, said) => Some((*end, said)),
             Reading::Nothing => None,
         };
         let ended = {

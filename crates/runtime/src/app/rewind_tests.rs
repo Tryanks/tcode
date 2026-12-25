@@ -155,7 +155,7 @@ fn a_cold_rewind_answers_the_client_that_asked_and_lets_the_provider_go() {
     state.dispatch_command(cx, 2, rewind_cmd("phone"));
     assert!(matches!(
         cx.run_until_command(&commands),
-        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation } if checkpoint_id == "checkpoint-2"
+        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation, .. } if checkpoint_id == "checkpoint-2"
     ));
     let pending = state
         .read(|s| s.session_status_snapshot(THREAD).unwrap())

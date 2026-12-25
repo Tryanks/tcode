@@ -831,6 +831,43 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
     );
 }
 
+#[gpui::test]
+fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_shows(
+    cx: &mut TestAppContext,
+) {
+    use tcode_protocol::{RuntimeNotice, RuntimeNotification};
+    let _g = locale();
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
+    crate::set_locale(crate::LANGUAGE_ENGLISH);
+    let (key_a, key_b) = two_host_keys();
+    let says = |host: &HostKey, version: &str, cx: &mut VisualTestContext| {
+        hosts[host].host.send1(
+            Topic::RuntimeEvents,
+            ServerEvent::Runtime(RuntimeNotification::Notice(
+                RuntimeNotice::TcodeUpdateAvailable {
+                    version: version.into(),
+                },
+            )),
+        );
+        settle(cx);
+        cx.debug_bounds(
+            format!(
+                "toast-says-{}: Tcode {version} available",
+                if host == &key_a { "host-a" } else { "host-b" }
+            )
+            .leak(),
+        )
+        .is_some()
+    };
+    assert!(says(&key_b, "9.0.0", cx));
+    click("toast-action", cx);
+    settle(cx);
+    assert_eq!(dest(&shell, cx), Destination::Settings);
+    assert!(bound("tcode-check-machine", cx));
+    assert!(!says(&key_b, "9.0.1", cx), "B's About page is on screen");
+    assert!(says(&key_a, "9.0.2", cx), "A's is not");
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut TestAppContext) {

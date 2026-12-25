@@ -52,6 +52,7 @@ pub(crate) struct TestHost {
     pub pair_error: Option<&'static str>,
     pub watchers: RefCell<Vec<async_channel::Sender<()>>>,
     pub latest_tcode: Option<&'static str>,
+    pub launch_at_login: Option<Rc<dyn tcode_client::host::LaunchAtLogin>>,
     pub update_requests: RefCell<Vec<(String, tcode_protocol::UpdateRequest)>>,
     pub update_reply: tcode_protocol::UpdateReply,
 }
@@ -94,6 +95,7 @@ impl Default for TestHost {
             pair_error: None,
             watchers: RefCell::new(Vec::new()),
             latest_tcode: None,
+            launch_at_login: None,
             update_requests: RefCell::new(Vec::new()),
             update_reply: Default::default(),
         }
@@ -151,6 +153,9 @@ impl TestHost {
 }
 
 impl ClientHost for TestHost {
+    fn launch_at_login(&self) -> Option<Rc<dyn tcode_client::host::LaunchAtLogin>> {
+        self.launch_at_login.clone()
+    }
     fn app_update(&self) -> Option<Rc<dyn tcode_client::host::AppUpdate>> {
         let latest = self.latest_tcode?;
         Some(Rc::new(KnownRelease(latest)))
@@ -276,6 +281,58 @@ pub(crate) fn dictate_with(recognizer: Rc<dyn SpeechRecognizer>, cx: &mut App) {
         true,
         cx,
     );
+}
+
+#[derive(Default)]
+pub(crate) struct Recognizer {
+    pub(crate) events:
+        std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
+    pub(crate) finished: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+struct Listening(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl tcode_client::speech::SpeechSession for Listening {
+    fn finish(&mut self) {
+        self.0.set(true);
+    }
+}
+
+impl tcode_client::speech::SpeechRecognizer for Recognizer {
+    fn availability(&self, _: &str) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: &str,
+        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
+    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
+    {
+        *self.events.borrow_mut() = Some(events);
+        Ok(Box::new(Listening(self.finished.clone())))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Recorder {
+    pub(crate) events:
+        std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
+    pub(crate) stopped: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl tcode_client::speech::VoiceRecorder for Recorder {
+    fn availability(&self) -> Result<(), tcode_client::speech::Unavailable> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: u64,
+        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
+    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
+    {
+        *self.events.borrow_mut() = Some(events);
+        Ok(Box::new(Listening(self.stopped.clone())))
+    }
 }
 
 pub(crate) fn attach(host: Rc<dyn ClientHost>, local: bool, cx: &mut App) {
@@ -1018,6 +1075,21 @@ pub(crate) fn thread(
 
 pub(crate) fn archived(cx: &TestAppContext, workspace: &Entity<WorkspaceStore>, id: &str) -> bool {
     workspace.read_with(cx, |store, _| store.is_archived_in_replica(id))
+}
+
+pub(crate) fn terminal_status(
+    id: u64,
+    command: Option<&str>,
+    exit_code: Option<i32>,
+) -> tcode_protocol::TerminalStatus {
+    tcode_protocol::TerminalStatus {
+        id,
+        title: command.unwrap_or("zsh").into(),
+        exited: exit_code.is_some(),
+        command: command.map(str::to_owned),
+        exit_code,
+        used_by_model: command.is_some(),
+    }
 }
 
 pub(crate) fn draft_status() -> SessionStatus {

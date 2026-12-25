@@ -444,12 +444,12 @@ pub fn linking_instructions(hosts: &[&HostTerms]) -> String {
         }
     }
     let mut text = format!(
-        "{LINKING_OPEN}When the tcode_pull_requests MCP server exposes link_pull_request, use it to register every pull request you create or work on for this thread. Call link_pull_request with the full PR URL immediately after creating a PR or starting work on an existing PR. For a stack, link every layer, not just the current branch or top PR. This applies to {}, other CLIs and host APIs: they do not register PRs with this thread. Linking an already-linked PR is safe. Before finishing PR work, call list_thread_pull_requests and link anything missing. Do not link unrelated PRs mentioned only as background. If linking fails, report that failure instead of claiming the PR is linked.\nWhen asked to monitor, watch, or babysit a PR and watch_pull_request is available, call it and end your turn: Tcode wakes you when checks finish, someone else comments, or the branch conflicts, so do not poll or run your own watcher. Tcode also wakes you once when the pull request merges or closes, then the watch ends. A wake is news, not a merge decision: check readiness yourself before merging. When you hand the work back to the user, call unwatch_pull_request first.",
+        "{LINKING_OPEN}When link_pull_request is available, call it with the full URL of every PR you create or work on, immediately after creating it or starting work on it. For a stack, link every layer, not just the top PR. {}, other CLIs and host APIs do not link PRs for you. Before finishing PR work, call list_thread_pull_requests and link anything missing. Do not link PRs mentioned only as background. If linking fails, say so; do not claim the PR is linked.\nWhen asked to monitor, watch, or babysit a PR and watch_pull_request is available, call it and end your turn: Tcode wakes you when checks finish, someone else comments, the branch conflicts, or the PR merges or closes, so do not poll or run your own watcher. A wake is news, not a merge decision: check readiness yourself before merging. Before handing the work back to the user, call unwatch_pull_request.",
         clis.join(", ")
     );
     for (stacks, docs) in hosts.iter().filter_map(|terms| terms.stacks) {
         text.push_str(&format!(
-            "\nFor dependent changes, {stacks} preserve the full bottom-to-top topology and merge scope; see {docs} ."
+            "\nFor dependent changes, {stacks} keep the bottom-to-top order and merge scope; see {docs} ."
         ));
     }
     text.push_str(LINKING_CLOSE);

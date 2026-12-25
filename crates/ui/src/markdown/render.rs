@@ -772,6 +772,7 @@ fn render_paragraph(
     let has_inline_badge = paragraph.children.iter().any(|child| {
         super::image_link::for_node(child).is_some()
             || super::link_target::mention_for_node(child).is_some()
+            || super::link_target::quote_for_node(child).is_some()
     });
     if (has_image && has_text)
         || has_inline_badge
@@ -988,6 +989,14 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
             acc.items.push(InlineFlowItem::Mention {
                 url: url.into(),
                 label: label.into(),
+            });
+            continue;
+        }
+        if let Some(quote) = super::link_target::quote_for_node(child) {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Quote {
+                source: quote.source,
+                text: quote.text.into(),
             });
             continue;
         }

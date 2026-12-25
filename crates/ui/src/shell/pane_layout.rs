@@ -868,6 +868,7 @@ impl AppShell {
             .iter()
             .filter(|meta| {
                 meta.parent_session_id.as_deref() == Some(parent)
+                    && meta.workflow_run.is_none()
                     && meta.archived_at.is_none()
                     && !meta.is_settled()
             })

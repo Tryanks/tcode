@@ -24,7 +24,6 @@ struct ListingInputs {
     home_path: Option<PathBuf>,
     env: Vec<EnvVar>,
     shared_env: Vec<EnvVar>,
-    network: bool,
 }
 
 #[derive(Default)]
@@ -345,13 +344,13 @@ impl ProviderCatalog {
                 || self
                     .provider_versions
                     .values()
-                    .any(|status| status.checking)
-                || self.tcode_update.checking,
+                    .any(|status| status.checking),
             secret_names: self.provider_secret_names.clone(),
             secrets_unreadable: self.secrets_unreadable.clone(),
             login_shell_unread: self.login_shell_unread.clone(),
             plugins,
             harnesses: Vec::new(),
+            tcode_plugins: Vec::new(),
         }
     }
 }
@@ -379,7 +378,6 @@ impl AppState {
             home_path: settings.home_path,
             env: settings.env,
             shared_env: settings.shared_env,
-            network: provider == ProviderKind::ClaudeCode && self.provider_update_checks_enabled(),
         }
     }
 
@@ -447,8 +445,8 @@ impl AppState {
         let store = self.store.clone();
         let catalog = CatalogRefresh {
             cache_dir: Some(store.root().clone()),
-            network: inputs.network,
             account_usage: reads_usage,
+            proxy: self.settings.network_proxy().map(str::to_owned),
         };
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
@@ -1415,10 +1413,15 @@ impl AppState {
         if self.providers.version_rounds[&round].pending == 0 {
             self.providers.version_rounds.remove(&round);
         }
-        self.check_tcode_release(cx);
     }
 
-    pub(super) fn check_tcode_release(&mut self, cx: &mut HostCx) {
+    pub(crate) fn check_tcode_release_if_enabled(&mut self, cx: &mut HostCx) {
+        if self.settings.tcode_update_checks_enabled() {
+            self.check_tcode_release(cx);
+        }
+    }
+
+    pub(crate) fn check_tcode_release(&mut self, cx: &mut HostCx) {
         if self.providers.tcode_update.checking {
             return;
         }
@@ -1449,6 +1452,7 @@ impl AppState {
         if status.check_error.is_some() {
             return;
         }
+        status.checked_at = Some(tcode_core::project::now_secs());
         let told = status
             .update_available
             .then(|| status.latest.take())
@@ -2008,7 +2012,7 @@ pub(super) struct McpServers {
     pub(super) preview: Option<agent::McpRegistration>,
     pub(super) computer_use: Option<agent::McpRegistration>,
     pub(super) control: Option<agent::McpRegistration>,
-    pub(super) visualize: Option<agent::McpRegistration>,
+    pub(super) plugins: Vec<agent::McpRegistration>,
 }
 
 pub(super) fn session_options(
@@ -2074,14 +2078,15 @@ pub(super) fn session_options(
                 .mcp_servers
                 .then_some(servers.control)
                 .flatten(),
-            meta.provider
-                .caps()
-                .mcp_servers
-                .then_some(servers.visualize)
-                .flatten(),
         ]
         .into_iter()
         .flatten()
+        .chain(
+            servers
+                .plugins
+                .into_iter()
+                .filter(|_| meta.provider.caps().mcp_servers),
+        )
         .collect(),
         launch_env,
         extra_args,

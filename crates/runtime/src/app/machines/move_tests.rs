@@ -6,11 +6,16 @@ use tcode_core::project::{Project, SessionMeta, WorktreeInfo};
 use tcode_protocol::{
     Command, CommandResponse, EndedProjectMove, GroupAction, MachineRequest, MachineResponse,
     MoveBlocker, MoveOutcome, MovePart, MovePause, MovePhase, ProjectMoveStatus, ProjectMovesState,
-    ProtocolError, Query, QueryResponse, ServerEvent, Subscription, Topic,
+    ProtocolError, Query, QueryResponse, ServerEvent, SessionStatus, Subscription, Topic,
 };
 use tcode_services::store::SessionStore;
 
 use super::real_group::{Machine, TestDir};
+use super::tests::{begin_turn, play};
+use crate::app::scripted_provider;
+use crate::app::test_support::McpClient;
+use crate::pipe::HostServices;
+use serde_json::json;
 
 impl Machine {
     fn moves_until(&self, wanted: impl Fn(&[ProjectMoveStatus]) -> bool) -> Vec<ProjectMoveStatus> {
@@ -23,6 +28,17 @@ impl Machine {
                 && wanted(&state.moving)
             {
                 return state.moving;
+            }
+        }
+    }
+
+    fn status_until(&self, wanted: impl Fn(&SessionStatus) -> bool) -> SessionStatus {
+        loop {
+            let env = self.events.recv_blocking().expect("the host stopped");
+            if let ServerEvent::SessionStatusReplaced(status) = env.event
+                && wanted(&status)
+            {
+                return *status;
             }
         }
     }
@@ -188,11 +204,15 @@ fn desk_and_laptop(desk_dir: &TestDir, laptop_dir: &TestDir) -> (Machine, Machin
         Machine::start(&desk_dir.0, "Desk"),
         Machine::start(&laptop_dir.0, "Laptop"),
     );
-    super::real_group::pair_group(&desk, &laptop);
+    pair_for_moves(&desk, &laptop);
+    (desk, laptop)
+}
+
+fn pair_for_moves(desk: &Machine, laptop: &Machine) {
+    super::real_group::pair_group(desk, laptop);
     laptop.group(GroupAction::SetAcceptProjects(true));
     desk.subscribe(Topic::ProjectMoves);
     desk.moves_until(|m| m.is_empty());
-    (desk, laptop)
 }
 
 fn move_to(
@@ -482,4 +502,54 @@ fn a_thread_whose_worktree_is_gone_blocks_the_move_before_anything_is_sent() {
     assert_eq!(refused.message, serde_json::to_string(&expected).unwrap());
     assert!(!laptop_dir.0.join("store/moves").exists());
     desk.command(rename(&seeded.threads[0].id)).unwrap();
+}
+
+#[test]
+fn a_project_move_drops_the_exited_tabs_of_moved_threads() {
+    let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
+    let seeded = seed(&desk_dir.0, 1024);
+    let harness = scripted_provider(ProviderKind::Codex);
+    let mut services = HostServices {
+        provider_launcher: harness.launcher.clone(),
+        ..Default::default()
+    };
+    services.start_mcp_servers(false);
+    let desk = Machine::start_with(&desk_dir.0, "Desk", services);
+    let laptop = Machine::start(&laptop_dir.0, "Laptop");
+    pair_for_moves(&desk, &laptop);
+    laptop_refuses_the_commit(&laptop_dir, &seeded);
+
+    let session_id = seeded.threads[0].id.clone();
+    let status = Topic::SessionStatus {
+        session_id: session_id.clone(),
+    };
+    desk.subscribe(status.clone());
+    desk.command(Command::SendTurn {
+        session_id,
+        text: "Open a terminal".into(),
+        attachment_paths: Vec::new(),
+    })
+    .unwrap();
+    let options = harness.launches.recv_blocking().unwrap();
+    begin_turn(&harness, "turn-2");
+    let tools = McpClient::connect_server(&options, agent::McpRegistration::SERVER_NAME_TERMINAL);
+    let opened = tools.call("terminal_open", json!({})).unwrap();
+    let end_it = json!({"terminal": opened["terminal"], "text": "exit\r"});
+    tools.call("terminal_type", end_it).unwrap();
+    desk.status_until(|status| status.terminals.iter().any(|tab| tab.exited));
+    play(&harness, [ev::turn_done("turn-2")]);
+    desk.status_until(|status| status.running_turn.is_none());
+    desk.client
+        .unsubscribe(Subscription::new(status.clone()))
+        .unwrap();
+
+    move_to(&desk, &laptop, &laptop_dir.0.join("app")).unwrap();
+    refused(&desk);
+    desk.command(Command::CancelProjectMove {
+        project_id: seeded.project.id,
+        force: false,
+    })
+    .unwrap();
+    desk.subscribe(status);
+    assert_eq!(desk.status_until(|_| true).terminals, []);
 }

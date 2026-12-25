@@ -300,6 +300,7 @@ impl AppState {
                     }
                 }
             });
+            self.subagent_changed(&lead, cx);
         }
         let children: Vec<String> = self
             .sessions

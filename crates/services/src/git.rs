@@ -39,6 +39,7 @@ struct ParsedFileChange {
 pub(crate) fn git_command(cwd: &Path) -> std::process::Command {
     let mut command = crate::process::command("git");
     command.env("GIT_OPTIONAL_LOCKS", "0").current_dir(cwd);
+    crate::proxy::apply_to_command(&mut command);
     command
 }
 

@@ -220,6 +220,10 @@ impl Element for MarkdownView {
                                     ts!("link_copy_text"),
                                     CopyText(pending.text.to_string()),
                                 ),
+                            LinkTarget::Quote(_) => menu.separator().menu(
+                                ts!("link_copy_text"),
+                                CopyText(pending.text.to_string()),
+                            ),
                         },
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
@@ -261,7 +265,8 @@ impl Element for MarkdownView {
                                 LinkTarget::Thread(_)
                                 | LinkTarget::MachineThread(_)
                                 | LinkTarget::Agent { .. }
-                                | LinkTarget::Project { .. } => menu,
+                                | LinkTarget::Project { .. }
+                                | LinkTarget::Quote(_) => menu,
                             }
                         }
                     };

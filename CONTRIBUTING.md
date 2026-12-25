@@ -319,7 +319,10 @@ on a copy of real data.
 **Launch flags**: `--open-latest` reopens the most recent thread,
 `--connect <host_id>` starts attached to a paired host, `--pair <invite-url>`
 pairs from the command line with the `tcode://pair?…` link a machine shows, and `--cu-smoke` runs the
-computer-use smoke phase against the live desktop.
+computer-use smoke phase against the live desktop. `--at-login` is what the
+Windows and Linux login registrations start Tcode with (macOS marks a login
+launch in its Apple event instead); with **Open at login**, the tray and
+**Start in the system tray** all on, such a start opens no window.
 
 **Phone geometry without pairing**:
 `TCODE_DATA_DIR=$(mktemp -d) cargo run -p tcode-ui --example phone -- --local`
@@ -435,6 +438,7 @@ crates/mcp-host          shared authenticated loopback host for in-process MCP s
 crates/preview-mcp       MCP server exposing the preview browser to the agent
 crates/control-mcp       MCP server through which a thread observes and operates Tcode,
                          subagents included
+crates/terminal-mcp      MCP server through which a thread's model uses its terminals
 crates/computer-use-mcp  MCP server for desktop automation (macOS, Windows)
 ```
 

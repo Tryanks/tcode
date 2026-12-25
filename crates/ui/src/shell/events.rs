@@ -1,7 +1,6 @@
 use super::*;
 
 struct PullRequestWatchNotice;
-struct ConditionWatchToast;
 
 impl AppShell {
     pub(super) fn present_app_event(
@@ -31,6 +30,15 @@ impl AppShell {
                 );
                 return;
             }
+            RuntimeEvent::Notice(RuntimeNotice::TcodeUpdateAvailable { .. })
+                if store.read(cx).may_operate() =>
+            {
+                if self.shows_about(store, cx) {
+                    return;
+                }
+                self.present_tcode_update(store, event, window, cx);
+                return;
+            }
             RuntimeEvent::Error(_) | RuntimeEvent::Notice(_) => {
                 let presented = present_runtime_event(event);
                 let message = self.said_by(store, presented.message, cx);
@@ -48,21 +56,6 @@ impl AppShell {
                 notice,
             }) => {
                 self.present_pull_request_watch(store, session_id, *number, notice, window, cx);
-                return;
-            }
-            RuntimeEvent::Toast(RuntimeToast::ConditionWatch {
-                session_id,
-                watch_id,
-                label,
-                outcome,
-            }) => {
-                self.present_condition_watch(
-                    store,
-                    session_id,
-                    (watch_id, label, *outcome),
-                    window,
-                    cx,
-                );
                 return;
             }
             RuntimeEvent::Toast(RuntimeToast::PullRequestStack {
@@ -147,6 +140,39 @@ impl AppShell {
         );
     }
 
+    fn shows_about(&self, store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+        self.settings_link(cx)
+            .is_some_and(|link| link.store == *store && link.settings_page.read(cx).shows_about(cx))
+    }
+
+    fn present_tcode_update(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        event: &RuntimeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let toast_id = self.take_toast_id();
+        let title = self.said_by(store, present_runtime_event(event).message, cx);
+        let host = store.read(cx).host_key();
+        let window_state = self.window_state.clone();
+        let action = ToastAction {
+            label: tr!("settings.about.view").into(),
+            handler: Rc::new(move |window, cx| {
+                window.remove_notification1::<RuntimeToastNotification>(toast_id as usize, cx);
+                window_state.update(cx, |state, cx| {
+                    state.pending_settings_section = Some("about".into());
+                    state.open_settings_on(host.clone(), cx);
+                });
+            }),
+        };
+        window.push_notification(
+            crate::toast::notification(toast_id, ToastKind::Info, title, None, Some(action), None)
+                .autohide(true),
+            cx,
+        );
+    }
+
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
         if self.links.len() > 1 {
             tr_s!(
@@ -226,75 +252,6 @@ impl AppShell {
                         .label(tr!("pull_requests.open_thread"))
                         .on_click(move |_, window, cx| {
                             window.remove_notification1::<PullRequestWatchNotice>(slot.clone(), cx);
-                            store.update(cx, |store, cx| store.show_thread(id.clone(), cx));
-                        })
-                })
-                .autohide(true),
-            cx,
-        );
-    }
-
-    pub(super) fn present_condition_watch(
-        &mut self,
-        store: &Entity<WorkspaceStore>,
-        session_id: &str,
-        (watch_id, label, outcome): (
-            &str,
-            &str,
-            tcode_core::condition_watch::ConditionWatchOutcome,
-        ),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if window.is_window_active()
-            && self
-                .pane_showing(&store.read(cx).thread_key(session_id), cx)
-                .is_some()
-        {
-            return;
-        }
-        let store = store.clone();
-        let title = store
-            .read(cx)
-            .thread_meta(session_id)
-            .map(|meta| meta.title.clone())
-            .unwrap_or_default();
-        let title = self.said_by(&store, title, cx);
-        let (kind, key) = match outcome {
-            tcode_core::condition_watch::ConditionWatchOutcome::Matched => (
-                crate::overlay::NotificationType::Success,
-                "chat.condition_watch_matched",
-            ),
-            tcode_core::condition_watch::ConditionWatchOutcome::Failed => (
-                crate::overlay::NotificationType::Error,
-                "chat.condition_watch_failed",
-            ),
-            tcode_core::condition_watch::ConditionWatchOutcome::TimedOut => (
-                crate::overlay::NotificationType::Warning,
-                "chat.condition_watch_timed_out",
-            ),
-        };
-        let message = tr_s!(key, label = label);
-        let id = session_id.to_owned();
-        let slot = ss!("{}/{id}/{watch_id}", store.read(cx).host_key().name());
-        window.push_notification(
-            Notification::new()
-                .id1::<ConditionWatchToast>(slot.clone())
-                .title(title)
-                .message(message)
-                .with_type(kind)
-                .action(move |_, _, _| {
-                    use crate::sizing::Sizable as _;
-                    let store = store.clone();
-                    let id = id.clone();
-                    let slot = slot.clone();
-                    let button_id = ss!("condition-watch-open-thread-{slot}");
-                    crate::widgets::button::Button::new(button_id)
-                        .small()
-                        .outline()
-                        .label(tr!("pull_requests.open_thread"))
-                        .on_click(move |_, window, cx| {
-                            window.remove_notification1::<ConditionWatchToast>(slot.clone(), cx);
                             store.update(cx, |store, cx| store.show_thread(id.clone(), cx));
                         })
                 })

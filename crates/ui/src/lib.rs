@@ -57,6 +57,7 @@ mod provider_login_dialog;
 mod provider_model_picker;
 pub(crate) mod provider_models;
 pub(crate) mod provider_status;
+mod quote_chip;
 mod recent_cache;
 pub mod remote;
 mod run;
@@ -90,6 +91,7 @@ mod width_frame;
 mod window_caption;
 pub(crate) mod window_seam;
 mod window_state;
+mod workflow_run;
 mod workspace;
 mod workspace_walk;
 
@@ -122,6 +124,14 @@ pub fn remember_window(
 
 pub fn tray_enabled(cx: &gpui::App) -> bool {
     device::DevicePreferences::tray(cx)
+}
+
+pub fn starts_in_tray(
+    client: std::rc::Rc<dyn tcode_client::host::ClientHost>,
+    cx: &mut gpui::App,
+) -> bool {
+    device::DevicePreferences::install(client, cx);
+    device::DevicePreferences::tray(cx) && device::DevicePreferences::start_in_tray(cx)
 }
 
 pub fn observe_device_preferences(

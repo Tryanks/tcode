@@ -380,6 +380,7 @@ impl TimelineView {
             key: received_key,
             label: tr!("chat.call_text").into_owned().into(),
             text: raw_text(call).into(),
+            on_copy: None,
         };
         match call.kind {
             OutboundKind::Send => {

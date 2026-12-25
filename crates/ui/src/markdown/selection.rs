@@ -10,10 +10,10 @@ use gpui::{
 use gpui_base::{GlobalState, SelectionEdge};
 
 use super::{
-    nodes::{BlockNode, TextPosition},
+    nodes::{BlockNode, TextPosition, VisibleText},
     state::MarkdownState,
 };
-use crate::touch_selection::{EditMenuItem, TouchSelectionLayout, TouchSelectionOverlay};
+use crate::touch_selection::{EditMenu, EditMenuItem, TouchSelectionLayout, TouchSelectionOverlay};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DocPoint {
@@ -68,6 +68,9 @@ pub(crate) trait EntryText {
     fn text_between(&self, start: &TextPosition, end: &TextPosition) -> String;
     fn extent(&self) -> Option<(TextPosition, TextPosition)>;
     fn segment_text(&self, path: &[u32], line: u32) -> Option<String>;
+    fn visible_text(&self) -> Option<VisibleText> {
+        None
+    }
 }
 
 impl EntryText for BlockNode {
@@ -81,6 +84,10 @@ impl EntryText for BlockNode {
 
     fn segment_text(&self, path: &[u32], line: u32) -> Option<String> {
         BlockNode::segment_text(self, path, line)
+    }
+
+    fn visible_text(&self) -> Option<VisibleText> {
+        Some(BlockNode::visible_text(self))
     }
 }
 
@@ -170,6 +177,7 @@ pub struct SelectionDocument {
     entries: EntryNodes,
     frame: Rc<RefCell<Frame>>,
     touch: Touch,
+    scrolled: bool,
     auto_scroll: gpui_base::AutoScroll,
 }
 
@@ -200,6 +208,7 @@ impl SelectionDocument {
             entries,
             frame: Rc::default(),
             touch: Touch::default(),
+            scrolled: false,
             auto_scroll: Default::default(),
         }
     }
@@ -215,6 +224,20 @@ impl SelectionDocument {
 
     pub fn has_selection(&self) -> bool {
         self.span().is_some()
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.gesture.is_none()
+    }
+
+    fn pointer_anchor(&self) -> Option<Bounds<Pixels>> {
+        if self.touch.active || self.scrolled || !self.settled() || !self.has_selection() {
+            return None;
+        }
+        match self.frame.borrow().edges {
+            (Some(start), Some(end)) => Some(start.union(&end)),
+            (edge, None) | (None, edge) => edge,
+        }
     }
 
     pub fn selected_text(&self, cx: &App) -> String {
@@ -239,6 +262,25 @@ impl SelectionDocument {
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    pub(crate) fn selected_span(&self, cx: &App) -> Option<(u64, std::ops::Range<usize>, String)> {
+        let (start, end) = self.span()?;
+        if start.entry != end.entry {
+            return None;
+        }
+        let (_, node) = (self.entries)(start.entry..=start.entry, cx)
+            .into_iter()
+            .next()?;
+        let visible = node.visible_text()?;
+        let from = visible.offset_of(&start.position);
+        let selected = visible.text.get(from..visible.offset_of(&end.position))?;
+        let passage = selected.trim();
+        if passage.is_empty() {
+            return None;
+        }
+        let from = from + selected.len() - selected.trim_start().len();
+        Some((start.entry, from..from + passage.len(), passage.to_owned()))
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -316,29 +358,19 @@ impl SelectionDocument {
         len: usize,
     ) -> Option<std::ops::Range<usize>> {
         let (start, end) = self.span()?;
-        let run_start = DocPoint {
-            entry,
-            position: origin.position(0),
+        let within = |point: &DocPoint, outside: TextPosition| match point.entry.cmp(&entry) {
+            std::cmp::Ordering::Equal => point.position.clone(),
+            _ => outside,
         };
-        let run_end = DocPoint {
-            entry,
-            position: origin.position(len),
-        };
-        if *end <= run_start || *start >= run_end {
+        if start.entry > entry || end.entry < entry {
             return None;
         }
-        let local = |point: &DocPoint, default: usize| {
-            if point.entry == entry
-                && *point.position.path == *origin.path
-                && point.position.line == origin.line
-            {
-                point.position.offset.saturating_sub(origin.base).min(len)
-            } else {
-                default
-            }
-        };
-        let range = local(start, 0)..local(end, len);
-        (range.start < range.end).then_some(range)
+        span_in_run(
+            &within(start, TextPosition::start()),
+            &within(end, TextPosition::end()),
+            origin,
+            len,
+        )
     }
 
     fn changed(&self, cx: &mut Context<Self>) {
@@ -362,6 +394,7 @@ impl SelectionDocument {
         }
         self.anchor = Some(anchor);
         self.focus = Some(focus);
+        self.scrolled = false;
         self.changed(cx);
     }
 
@@ -512,6 +545,7 @@ impl SelectionDocument {
             } else {
                 SelectionGesture::Ended
             });
+            self.changed(cx);
         }
     }
 
@@ -550,7 +584,7 @@ impl SelectionDocument {
         layout: &TextLayout,
         visible: Bounds<Pixels>,
     ) {
-        if !self.touch.active {
+        if !self.touch.active && self.scrolled {
             return;
         }
         let Some((start, end)) = self.span() else {
@@ -719,6 +753,7 @@ pub struct SelectionArea {
     document: Entity<SelectionDocument>,
     child: AnyElement,
     base: gpui::Div,
+    items: Vec<EditMenuItem>,
 }
 
 impl SelectionArea {
@@ -727,7 +762,13 @@ impl SelectionArea {
             document: document.clone(),
             child: child.into_any_element(),
             base: div(),
+            items: Vec::new(),
         }
+    }
+
+    pub(crate) fn items(mut self, items: Vec<EditMenuItem>) -> Self {
+        self.items = items;
+        self
     }
 }
 
@@ -791,7 +832,33 @@ impl RenderOnce for SelectionArea {
                     });
                 }),
             ])
+            .items(self.items.clone())
             .into_elements(window, cx)
+        };
+        let anchor = document.read(cx).pointer_anchor();
+        let pointer = anchor.filter(|_| !self.items.is_empty()).map(|anchor| {
+            EditMenu::new(
+                (
+                    "document-pointer-selection",
+                    document.entity_id().as_u64() as usize,
+                ),
+                anchor,
+            )
+            .pointer()
+            .items(self.items)
+        });
+        let follow = {
+            let document = document.clone();
+            let view = window.current_view();
+            canvas(
+                |_, _, _| (),
+                move |_, _, _, cx| {
+                    if document.read(cx).pointer_anchor() != anchor {
+                        cx.notify(view);
+                    }
+                },
+            )
+            .absolute()
         };
         kids!(
             self.base.relative().on_action(
@@ -806,7 +873,9 @@ impl RenderOnce for SelectionArea {
             ),
             listener,
             self.child,
-            ..touch
+            follow,
+            ..touch,
+            ..pointer
         )
     }
 }
@@ -814,7 +883,16 @@ impl RenderOnce for SelectionArea {
 fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Window) {
     window.on_mouse_event(
         clone_move!(document => move |event: &ScrollEvent, phase, _, cx| {
-            if !phase.capture() || !document.read(cx).touch.active {
+            if !phase.capture() {
+                return;
+            }
+            if !document.read(cx).touch.active {
+                if document.read(cx).pointer_anchor().is_some() {
+                    document.update(cx, |document, cx| {
+                        document.scrolled = true;
+                        document.changed(cx);
+                    });
+                }
                 return;
             }
             let panning = matches!(event.touch_phase, TouchPhase::Started | TouchPhase::Moved);
@@ -1082,6 +1160,26 @@ impl Membership {
     }
 }
 
+pub(crate) fn span_in_run(
+    start: &TextPosition,
+    end: &TextPosition,
+    origin: &RunOrigin,
+    len: usize,
+) -> Option<std::ops::Range<usize>> {
+    if *end <= origin.position(0) || *start >= origin.position(len) {
+        return None;
+    }
+    let local = |point: &TextPosition, default: usize| {
+        if *point.path == *origin.path && point.line == origin.line {
+            point.offset.saturating_sub(origin.base).min(len)
+        } else {
+            default
+        }
+    };
+    let range = local(start, 0)..local(end, len);
+    (range.start < range.end).then_some(range)
+}
+
 pub(crate) fn paint_selected(
     selected: &std::ops::Range<usize>,
     text_layout: &TextLayout,
@@ -1089,14 +1187,23 @@ pub(crate) fn paint_selected(
     window: &mut Window,
     cx: &mut App,
 ) {
+    paint_span(selected, cx.theme().selection, text_layout, bounds, window);
+}
+
+pub(crate) fn paint_span(
+    span: &std::ops::Range<usize>,
+    color: gpui::Hsla,
+    text_layout: &TextLayout,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let (Some(start_position), Some(end_position)) = (
-        text_layout.position_for_index(selected.start),
-        text_layout.position_for_index(selected.end),
+        text_layout.position_for_index(span.start),
+        text_layout.position_for_index(span.end),
     ) else {
         return;
     };
     let line_height = text_layout.line_height();
-    let color = cx.theme().selection;
     let paint = |bounds, window: &mut Window| {
         window.paint_quad(quad(
             bounds,

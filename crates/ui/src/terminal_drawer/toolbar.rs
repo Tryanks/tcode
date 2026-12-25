@@ -1,8 +1,49 @@
 use super::*;
+
+struct TerminalTab {
+    id: u64,
+    label: String,
+    exited: bool,
+    by_model: bool,
+    bell: bool,
+}
+
 impl TerminalDrawer {
-    pub(super) fn render_tab_strip(
+    pub(super) fn render_header(
         &self,
-        tabs: &[(u64, String, bool, bool)],
+        terminals: &[(u64, Rc<crate::store::ClientTerminal>)],
+        active_id: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_base::Toolbar {
+        let status = self
+            .workspace_store
+            .read(cx)
+            .session_status_for(self.session_id.as_deref(), cx);
+        let tabs = terminals
+            .iter()
+            .map(|(id, terminal)| {
+                terminal.watch_label(cx);
+                TerminalTab {
+                    id: *id,
+                    label: terminal.label(),
+                    exited: terminal.exited(),
+                    by_model: status.is_some_and(|status| {
+                        let mut tabs = status.terminals.iter();
+                        tabs.any(|tab| tab.id == *id && tab.used_by_model)
+                    }),
+                    bell: self.bell_tabs.contains(id),
+                }
+            })
+            .collect::<Vec<_>>();
+        let compact = crate::window_seam::window_is_compact(window, cx);
+        let tab_strip = self.render_tab_strip(&tabs, active_id, compact, cx);
+        self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx)
+    }
+
+    fn render_tab_strip(
+        &self,
+        tabs: &[TerminalTab],
         active_id: Option<u64>,
         compact: bool,
         cx: &mut Context<Self>,
@@ -15,8 +56,8 @@ impl TerminalDrawer {
             .aria_label(t!("tabs"))
             .grow_min()
             .mb(px(-1.));
-        for (id, label, _, bell) in tabs {
-            let id = *id;
+        for tab in tabs {
+            let (id, label, by_model) = (tab.id, &tab.label, tab.by_model);
             let selected = active_id == Some(id);
             let close_id = id;
             tab_strip = tab_strip.item(
@@ -30,9 +71,13 @@ impl TerminalDrawer {
                             )
                         });
                     }))
+                    .when(by_model, |item| {
+                        item.outline(crate::material::StatusTone::Info.mark(cx))
+                            .tooltip(t!("by_model").into())
+                    })
                     .trailing({
                         let drawer = cx.entity().downgrade();
-                        let bell = *bell;
+                        let bell = tab.bell;
                         move |window, cx| {
                             let drawer = drawer.clone();
                             kids!(
@@ -77,7 +122,8 @@ impl TerminalDrawer {
                             .is_some_and(|status| status.terminal_split_available);
                         move |menu, _, _| {
                             let item = |kind| TerminalTabMenu { id, kind };
-                            menu.menu(ts!("restart"), item(TerminalTabMenuKind::Restart))
+                            menu.when(by_model, |menu| menu.label(ts!("by_model")).separator())
+                                .menu(ts!("restart"), item(TerminalTabMenuKind::Restart))
                                 .menu_with_enable(
                                     ts!("split_horizontal"),
                                     item(TerminalTabMenuKind::SplitHorizontal),
@@ -97,10 +143,10 @@ impl TerminalDrawer {
         tab_strip
     }
 
-    pub(super) fn render_toolbar(
+    fn render_toolbar(
         &self,
         tab_strip: TabBar,
-        tabs: &[(u64, String, bool, bool)],
+        tabs: &[TerminalTab],
         active_id: Option<u64>,
         compact: bool,
         window: &mut Window,
@@ -118,7 +164,7 @@ impl TerminalDrawer {
             .is_some_and(|status| status.terminal_split_available);
         let active_exited = tabs
             .iter()
-            .any(|(id, _, exited, _)| Some(*id) == active_id && *exited);
+            .any(|tab| Some(tab.id) == active_id && tab.exited);
         let new_tooltip = if at_limit {
             t!("max_reached", count = MAX_TERMINALS_PER_SESSION)
         } else {
@@ -177,9 +223,10 @@ impl TerminalDrawer {
                                 .ghost_sm()
                                 .label(t!("restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.workspace_store.update(cx, |store, _cx| {
+                                    this.workspace_store.update(cx, |store, _| {
                                         store.restart_terminal_for(
                                             this.session_id.clone().unwrap_or_default(),
+                                            None,
                                         )
                                     });
                                 })),

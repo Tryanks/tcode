@@ -341,6 +341,7 @@ pub fn mentions(text: &str) -> Vec<Mention> {
 }
 
 pub fn strip_mentions(text: &str) -> String {
+    let text = &crate::quote::strip_quotes(text);
     let found = mentions(text);
     if found.is_empty() {
         return text.to_owned();
@@ -438,7 +439,7 @@ fn encode_path(path: &str) -> String {
     out
 }
 
-fn percent_encode(input: &str, keep_slash: bool) -> String {
+pub(crate) fn percent_encode(input: &str, keep_slash: bool) -> String {
     let mut out = String::with_capacity(input.len());
     for &b in input.as_bytes() {
         let keep = b.is_ascii_alphanumeric()
@@ -462,7 +463,7 @@ fn hex(byte: u8) -> String {
     out
 }
 
-fn percent_decode(input: &str) -> Option<String> {
+pub(crate) fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

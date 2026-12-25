@@ -1054,8 +1054,11 @@ impl SessionActor for ClaudeActor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                last_message,
             } => {
-                let request = self.mapper.begin_rewind(checkpoint_id.clone(), mode);
+                let request = self
+                    .mapper
+                    .begin_rewind(checkpoint_id.clone(), mode, last_message);
                 if write_line(&mut self.stdin, &request).await.is_err() {
                     self.events
                         .emit(AgentEvent::RewindFailed {
@@ -1683,7 +1686,7 @@ fn user_message(text: &str, attachments: &[Attachment]) -> Value {
 pub(crate) enum ToolItem {
     Command {
         command: String,
-        output: String,
+        stage: CommandStage,
     },
     File {
         changes: Vec<FileChange>,
@@ -1705,8 +1708,15 @@ pub(crate) enum ToolItem {
         summary: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        in_run: Option<crate::RunPlace>,
         parent_item_id: Option<String>,
     },
+}
+
+pub(crate) enum CommandStage {
+    Called,
+    EndedBeforeResult(ItemStatus),
+    Backgrounded { output: String },
 }
 
 impl ToolItem {
@@ -1729,7 +1739,7 @@ impl ToolItem {
             (
                 ToolItem::Command {
                     command: command.clone(),
-                    output: String::new(),
+                    stage: CommandStage::Called,
                 },
                 ItemContent::CommandExecution {
                     command,
@@ -1766,6 +1776,7 @@ impl ToolItem {
                     output: None,
                     status: ItemStatus::InProgress,
                     family: family.map(Box::new),
+                    workflow: None,
                 },
             )
         }
@@ -1823,6 +1834,7 @@ impl ToolItem {
                     output,
                     status,
                     family: family.map(Box::new),
+                    workflow: None,
                 }
             }
             ToolItem::Plan { markdown } => ItemContent::Plan { markdown },
@@ -1835,6 +1847,7 @@ impl ToolItem {
                         output: (!text.is_empty()).then_some(text),
                         status,
                         family: None,
+                        workflow: None,
                     }
                 } else {
                     ItemContent::PlanModeEntered { reason: None }
@@ -1846,6 +1859,7 @@ impl ToolItem {
                 summary,
                 model,
                 effort,
+                in_run,
                 ..
             } => ItemContent::Subagent {
                 agent_type,
@@ -1854,6 +1868,7 @@ impl ToolItem {
                 summary,
                 model,
                 effort,
+                in_run,
             },
         }
     }
@@ -1866,6 +1881,7 @@ impl ToolItem {
             summary,
             model,
             effort,
+            in_run,
         } = content
         else {
             return None;
@@ -1877,7 +1893,33 @@ impl ToolItem {
             summary: summary.clone(),
             model: model.clone(),
             effort: effort.clone(),
+            in_run: in_run.clone(),
             parent_item_id,
+        })
+    }
+
+    fn subagent_content(&self) -> Option<ItemContent> {
+        let ToolItem::Subagent {
+            agent_type,
+            description,
+            status,
+            summary,
+            model,
+            effort,
+            in_run,
+            parent_item_id: _,
+        } = self
+        else {
+            return None;
+        };
+        Some(ItemContent::Subagent {
+            agent_type: agent_type.clone(),
+            description: description.clone(),
+            status: *status,
+            summary: summary.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            in_run: in_run.clone(),
         })
     }
 }
@@ -1925,7 +1967,7 @@ struct PendingApproval {
 
 enum ChildItemStage {
     Started,
-    Updated(ItemContent),
+    Updated(Box<ItemContent>),
     Completed,
 }
 
@@ -1937,6 +1979,7 @@ struct PendingBackgroundMove {
 struct PendingRewind {
     checkpoint_id: String,
     mode: RewindMode,
+    last_message: Option<String>,
     step: RewindStep,
     files: Option<RewindFiles>,
     files_failure: Option<RewindFailure>,
@@ -2059,6 +2102,7 @@ impl Mapper {
         });
         let session_id = self.frame_session_id(&msg);
         if let Some(task_id) = task_id
+            && !self.names_workflow_run(&msg)
             && self.task_tools.get(task_id).is_none_or(|id| {
                 !matches!(self.tool_items.get(id), Some(ToolItem::Subagent { .. }))
             })
@@ -2243,6 +2287,7 @@ impl Mapper {
                 self.usage_message_id = None;
                 self.current_message_id = None;
                 self.latest_usage.used_tokens = None;
+                self.latest_usage.prompt_tokens = None;
                 self.latest_usage.input_tokens = None;
                 self.latest_usage.cached_input_tokens = None;
                 self.latest_usage.output_tokens = None;
@@ -2891,7 +2936,7 @@ pub async fn list_models(
     processes: &crate::SessionProcesses,
 ) -> Result<crate::ModelListing, AgentError> {
     crate::process::unblock(move || {
-        crate::claude_manifest::refresh(refresh.cache_dir.as_deref(), refresh.network)
+        crate::claude_manifest::refresh(refresh.cache_dir.as_deref(), refresh.proxy.as_deref())
     })
     .await;
     let version = claude_version(binary_path.as_deref(), &launch_env, processes).await;

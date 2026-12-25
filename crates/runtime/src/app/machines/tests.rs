@@ -1,5 +1,5 @@
-use agent::test_support::{ev, item};
-use agent::{ItemStatus, SessionCommand, SessionOptions};
+use agent::test_support::ev;
+use agent::{SessionCommand, SessionOptions};
 use serde_json::{Value, json};
 use tcode_client::machines::MACHINE_REFUSES;
 use tcode_core::control::RemoteChildOp;
@@ -93,7 +93,7 @@ fn next_command(provider: &ScriptedProvider) -> SessionCommand {
     }
 }
 
-fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
+pub(super) fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
     loop {
         if let SessionCommand::SendTurn {
             delivery_id, text, ..
@@ -111,21 +111,10 @@ fn begin_turn(provider: &ScriptedProvider, turn_id: &str) -> String {
     }
 }
 
-fn play(provider: &ScriptedProvider, events: impl IntoIterator<Item = AgentEvent>) {
+pub(super) fn play(provider: &ScriptedProvider, events: impl IntoIterator<Item = AgentEvent>) {
     for ev in events {
         provider.events.try_send(ev).unwrap();
     }
-}
-
-fn reported(id: &str, text: &str) -> AgentEvent {
-    let tool = item::tool(
-        id,
-        "mcp__tcode_control__report_result",
-        json!({ "text": text }),
-        Some("{\"ok\":true}"),
-        ItemStatus::Completed,
-    );
-    ev::completed(tool)
 }
 
 struct Site {
@@ -321,52 +310,6 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
             .unwrap_err()
             .starts_with("refused")
     );
-}
-
-#[test]
-fn a_report_made_while_the_lead_s_machine_is_unreachable_reaches_the_lead_when_it_returns() {
-    let mut pair = pair("report");
-    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        begin_turn(&pair.laptop.harness, "child-1")
-            .starts_with("Build it here and report what fails.")
-    );
-    pair.desk.machine.stop_hosting();
-
-    play(
-        &pair.laptop.harness,
-        [
-            reported("report-1", "Two tests fail on the laptop."),
-            ev::turn_done("child-1"),
-        ],
-    );
-    pair.laptop.index.thread(&child, |m| {
-        m.expectation
-            .as_ref()
-            .is_some_and(|e| e.undelivered.is_some())
-    });
-
-    pair.desk.machine.start_hosting();
-    let taken = begin_turn(&pair.desk.harness, "lead-2");
-    assert!(taken.contains("Two tests fail on the laptop."), "{taken}");
-    assert!(
-        taken.contains(&format!("thread {child}@{} (", pair.laptop_id)),
-        "{taken}"
-    );
-    pair.laptop.index.thread(&child, |m| {
-        m.expectation
-            .as_ref()
-            .is_some_and(|e| e.undelivered.is_none())
-    });
-    let lead = pair.desk.index.thread("lead", |m| {
-        m.remote_children
-            .iter()
-            .any(|k| k.report_taken.is_some() && !k.report_taken_unsent)
-    });
-    assert_eq!(lead.remote_children[0].state, RemoteChildState::Reported);
 }
 
 #[test]

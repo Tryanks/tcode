@@ -22,6 +22,7 @@ pub(crate) fn spawned_subagent(input: &Value) -> ItemContent {
         summary: None,
         model: input.non_empty_owned("model"),
         effort: None,
+        in_run: None,
     }
 }
 

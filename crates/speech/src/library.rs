@@ -148,8 +148,12 @@ impl Library {
         let library = load(&dir.join(libloading::library_filename("transcribe")))?;
         // SAFETY: the library was unpacked from an archive whose sha256 Tcode pins, a build of
         // the release VERSION names; `start` checks that version before calling anything else.
-        let api = unsafe { Api::load(&library) }
-            .map_err(|error| format!("the speech engine lacks a function Tcode calls: {error}"))?;
+        let api = unsafe { Api::load(&library) }.map_err(|error| {
+            format!(
+                "the speech engine lacks a function Tcode calls: {}",
+                reason(&error)
+            )
+        })?;
         std::mem::forget(library);
         Self::start(api, Some(&c_path(dir)?), gpu)
     }
@@ -380,7 +384,7 @@ fn load(path: &Path) -> Result<libloading::Library, String> {
     }
     .map(Into::into)
     .map_err(|error| {
-        let missing = RUNTIME.into_iter().find(|runtime| {
+        let missing = RUNTIME.into_iter().find(|&runtime| {
             // SAFETY: loading a Visual C++ runtime library runs only its own initializers.
             unsafe { Library::load_with_flags(runtime, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) }.is_err()
         });
@@ -388,7 +392,11 @@ fn load(path: &Path) -> Result<libloading::Library, String> {
             Some(runtime) => format!(
                 "the speech engine needs the Microsoft Visual C++ Redistributable, and {runtime} is missing: install it from https://aka.ms/vc14/vc_redist.x64.exe and dictate again"
             ),
-            None => format!("could not load the speech engine {}: {error}", path.display()),
+            None => format!(
+                "could not load the speech engine {}: {}",
+                path.display(),
+                reason(&error)
+            ),
         }
     })
 }
@@ -398,8 +406,17 @@ fn load(path: &Path) -> Result<libloading::Library, String> {
     // SAFETY: loading the engine runs its initializers, which is what it was downloaded for.
     unsafe { libloading::Library::new(path) }.map_err(|error| {
         format!(
-            "could not load the speech engine {}: {error}",
-            path.display()
+            "could not load the speech engine {}: {}",
+            path.display(),
+            reason(&error)
         )
     })
+}
+
+#[cfg(not(linked_engine))]
+fn reason(error: &libloading::Error) -> String {
+    match std::error::Error::source(error) {
+        Some(system) => format!("{error}: {system}"),
+        None => error.to_string(),
+    }
 }

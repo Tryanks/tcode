@@ -353,6 +353,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                 input,
                                 output: None,
                                 status: ItemStatus::InProgress,
+                                workflow: None,
                             },
                         };
                         let index = entries.len();
@@ -446,6 +447,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                 output,
                                 status,
                                 family,
+                                ..
                             } => {
                                 if let Some(asked) =
                                     agent::codex::question_family(name, input, Some(&result.text))
@@ -526,6 +528,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                                 input: payload.get("arguments").cloned().unwrap_or(Value::Null),
                                 output: None,
                                 status: ItemStatus::InProgress,
+                                workflow: None,
                             },
                             Some(&call_id),
                         );

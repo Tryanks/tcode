@@ -140,6 +140,7 @@ mod tests {
             finished_ts: None,
             background: false,
             turn: 0,
+            agents: Vec::new(),
         })
     }
 
@@ -153,6 +154,7 @@ mod tests {
                 status: ItemStatus::Completed,
                 image_reads: Vec::new(),
                 family: None,
+                workflow: None,
             }),
         )
     }
@@ -161,14 +163,12 @@ mod tests {
         entry(
             id,
             EntryContent::ControlAction(agent::ControlAction {
-                actor_thread_id: actor.into(),
-                actor_title: String::new(),
-                actor_machine: None,
-                action: tcode_core::control::action::PR_LINK.into(),
                 detail: Some(detail.into()),
-                message_id: None,
-                due: None,
-                delivery: None,
+                ..agent::test_support::control_action(
+                    actor,
+                    "",
+                    tcode_core::control::action::PR_LINK,
+                )
             }),
         )
     }

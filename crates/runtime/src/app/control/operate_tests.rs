@@ -1239,6 +1239,8 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
             id: "delivery".into(),
             name: "Delivery".into(),
             lead: model(ProviderKind::ClaudeCode, "decider"),
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m".into(),
@@ -1384,6 +1386,8 @@ fn starting_a_collaboration_leads_it_with_the_preset_lead_and_nothing_the_caller
             id: "delivery".into(),
             name: "Delivery".into(),
             lead: model(ProviderKind::ClaudeCode, "decider"),
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m".into(),
@@ -1407,9 +1411,11 @@ fn starting_a_collaboration_leads_it_with_the_preset_lead_and_nothing_the_caller
     let started = state
         .control_op(cx, "caller", dispatch("lead-it", |_| {}))
         .unwrap();
-    let thread_id = started["thread_id"].as_str().unwrap();
-    cx.run_until_seen(|view| view.session(thread_id).is_some());
-    let meta = cx.seen().session(thread_id).unwrap();
+    let meta = cx
+        .seen()
+        .session(started["thread_id"].as_str().unwrap())
+        .unwrap()
+        .clone();
     assert_eq!(meta.collaboration_id.as_deref(), Some("delivery"));
     assert_eq!(meta.provider, ProviderKind::ClaudeCode);
     assert_eq!(meta.model.as_deref(), Some("decider"));

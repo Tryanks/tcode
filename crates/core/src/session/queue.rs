@@ -20,13 +20,20 @@ crate::serde_types! {
         ? steer_when_running: bool,
         kind: QueuedMessageKind,
         ? unconfirmed: bool,
+        ? delivery_key: Option<String>,
     }
 
     pub enum QueuedMessageKind @eq @snake {
         User,
         OrchestrateCallback,
         Continuation,
+        HandOver { to: agent::DualRole },
         PullRequestWake { key: PullRequestKey, id: String },
-        ConditionWatchWake { watch_id: String, id: String },
+    }
+}
+
+impl QueuedMessageKind {
+    pub fn hands_over(&self) -> bool {
+        matches!(self, Self::HandOver { .. })
     }
 }

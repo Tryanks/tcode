@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use agent::{
-    ApprovalRequest, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderKind,
-    RewindMode, TokenUsage,
+    ApprovalRequest, DualRole, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand,
+    ProviderKind, RewindMode, TokenUsage,
 };
 use tcode_core::{
     git::{GitAction, GitStatus},
@@ -113,7 +113,9 @@ crate::wire::wire_types! {
         ? pub login_shell_unread: String,
         pub plugins: Vec<ProviderPluginCatalog>,
         pub harnesses: Vec<HarnessDescription>,
+        * pub tcode_plugins: TcodePluginStatus,
     }
+    pub struct TcodePluginStatus { pub id: String, pub on: bool }
     pub struct HarnessDescription {
         pub provider: ProviderKind, pub acp_agent_id: Option<String>, pub binary_name: Option<String>, pub launch_summary: Option<String>,
         pub install_command: Option<String>, pub doctor_command: Option<String>, pub sign_in_command: Option<String>,
@@ -142,7 +144,7 @@ crate::wire::wire_types! {
     pub struct ProviderUpdateRun { pub total: usize, pub completed: usize, pub current: Option<ProviderKind>, pub failed: Vec<ProviderKind> }
     pub struct ProviderUpdateAvailable { pub provider: ProviderKind, pub version: String, pub automatic: bool }
     pub struct ProviderVersionStatus @default { pub installed: Option<String>, pub latest: Option<String>, pub update_available: bool, ? pub latest_error: String, pub checking: bool, pub updating: bool, pub update_command: Option<String>, ? pub update_command_summary: String, pub update_requires_terminal: bool }
-    pub struct TcodeUpdateStatus @default { pub current: String, pub latest: Option<String>, pub release_url: Option<String>, pub update_available: bool, ? pub check_error: String, pub checking: bool, pub way: crate::UpdateWay, pub progress: Option<crate::UpdateProgress>, pub download: Option<String> }
+    pub struct TcodeUpdateStatus @default { pub current: String, pub latest: Option<String>, pub release_url: Option<String>, pub update_available: bool, ? pub check_error: String, pub checking: bool, ? pub checked_at: u64, pub way: crate::UpdateWay, pub progress: Option<crate::UpdateProgress>, pub download: Option<String> }
     pub struct AcpMarketplaceItem { pub id: String, pub name: String, pub version: String, pub description: String, pub installed: bool, pub installing: bool, pub supported: bool }
     pub struct GitStatusStatus @default { pub status: Option<GitStatus>, ? pub error: String, pub busy: bool }
     pub enum ForkAvailability @copy @snake { Available, Unsupported, Empty, Running }
@@ -156,12 +158,13 @@ crate::wire::wire_types! {
         pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
         ~ pub held_messages: u32,
     }
-    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
+    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind, ? pub run: String }
     pub enum AskingKind @copy @snake { Approval, Question }
     pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
-    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32, ~ pub conditions: u32 }
-    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64 }
-    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool }
+    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
+    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace }
+    pub struct WorkflowRunStatus { pub item_id: String, pub status: agent::ItemStatus, ? pub started_at: u64, ? pub ended_at: u64, pub workflow: agent::Workflow }
+    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool, ? pub terminal: u64 }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
     pub struct SessionPlan @part { pub session_id: String, pub steps: Vec<PlanStep>, ? pub explanation: String }
     pub struct SessionStatus @part {
@@ -169,8 +172,9 @@ crate::wire::wire_types! {
         pub provider: ProviderKind, pub requested_model: Option<String>, pub requested_profile_id: Option<String>,
         pub acp_agent_id: Option<String>, ? pub collaboration_id: String, pub project_id: Option<String>,
         pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
-        * pub native_subagents: NativeSubagentStatus, pub review_comment_drafts: Vec<ReviewComment>,
-        pub terminals: Vec<TerminalStatus>, pub active_terminal_id: Option<u64>,
+        * pub native_subagents: NativeSubagentStatus, * pub workflow_runs: WorkflowRunStatus,
+        pub review_comment_drafts: Vec<ReviewComment>,
+        pub terminals: Vec<TerminalStatus>, * pub command_terminals: TerminalStatus, pub active_terminal_id: Option<u64>,
         pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
         pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,
         pub activity: SessionActivity, ! pub preparing_turn: bool, pub stopping: bool,
@@ -189,11 +193,13 @@ crate::wire::wire_types! {
         pub git_branch: Option<String>, pub branches: Vec<String>, pub draft: bool, pub draft_workspace: WorkspaceMode,
         pub worktree: Option<WorktreeInfo>, pub preparing_worktree: bool, pub relay_confirmation: Option<(String, String)>,
         pub model_pending_restart: bool, pub options_pending_restart: bool,
-        ? pub injected_tools: InjectedTools, ? pub control: ControlStatus,
+        ? pub injected_tools: InjectedTools, ? pub control: ControlStatus, ? pub dual: DualStatus,
     }
+    pub struct DualStatus { pub role: DualRole, pub lead: DualSeat, pub executor: DualSeat }
+    pub struct DualSeat { pub provider: ProviderKind, ? pub profile_id: String, ? pub model: String, ? pub effort: String }
     pub struct ChildRequests @part { pub child_id: String, * pub approvals: ApprovalRequest, ? pub user_input: PendingUserInput }
     pub struct ForkStatus @copy { ! pub blocked: bool, ! pub left_only: bool }
-    pub struct RewindStatus { pub modes: Vec<RewindMode>, pub first_turn_conversation: bool, pub steer_targets: bool, pub later_history: agent::LaterHistory, pub preview: agent::RewindPreviewKind, pub restores_command_edits: bool, ? pub blocked: RewindBlocked, ? pub pending: PendingRewind }
+    pub struct RewindStatus { pub modes: Vec<RewindMode>, pub first_turn_conversation: bool, pub steer_targets: bool, pub later_history: agent::LaterHistory, pub preview: agent::RewindPreviewKind, pub restores_command_edits: bool, ? pub last_hand_over: usize, ? pub blocked: RewindBlocked, ? pub pending: PendingRewind }
     pub enum RewindBlocked @copy @snake { InProgress, Delivering }
     pub struct PendingRewind { pub checkpoint_id: String, pub mode: RewindMode, ! pub undo: bool }
     pub struct ControlStatus { pub self_settle: Option<tcode_core::control::SelfSettleGrant>, pub tools_offered: bool }
@@ -201,7 +207,7 @@ crate::wire::wire_types! {
     pub struct InjectedServer { pub name: String, pub tools: usize }
     pub struct InjectedInstructions { pub channel: InjectedChannel, pub text: String }
     pub enum InjectedChannel @snake { Linking(agent::InstructionChannel), Collaboration(agent::InstructionChannel), McpServer(String), DeveloperInstructions }
-    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool }
+    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool, ? pub command: String, ? pub exit_code: i32, ! pub used_by_model: bool }
     pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
     pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
     pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending }
@@ -219,7 +225,6 @@ crate::wire::wire_types! {
     pub enum MergeWorktreeFailure @copy @snake { Missing, DirtyWorktree, DestinationDetached, DirtyDestination, DivergedConflict, Git }
     pub enum RuntimeToast @tagged {
         PullRequestWatch { session_id: String, number: u64, notice: tcode_core::pull_request_watch::WatchNotice },
-        ConditionWatch { session_id: String, watch_id: String, label: String, outcome: tcode_core::condition_watch::ConditionWatchOutcome },
         PullRequestStack { session_id: String, target: tcode_core::pull_request::PullRequestKey, stack: u64, layers: Vec<u64>, base: String, result: crate::PullRequestActionResult, late: bool },
         ProviderUpdatesAvailable { updates: Vec<ProviderUpdateAvailable> },
         ProviderUpdateStarted { operation: RuntimeOperationId, run: ProviderUpdateRun },
@@ -401,10 +406,7 @@ impl BackgroundActivity {
 
 impl ThreadWakes {
     pub fn is_empty(&self) -> bool {
-        self.pull_requests.is_empty()
-            && self.scheduled_at.is_none()
-            && self.notify == 0
-            && self.conditions == 0
+        self.pull_requests.is_empty() && self.scheduled_at.is_none() && self.notify == 0
     }
 }
 
@@ -413,6 +415,12 @@ impl RewindStatus {
         self.modes.contains(&mode)
             && (!steer || (self.steer_targets && mode == RewindMode::Conversation))
             && (turn > 0 || steer || self.first_turn_conversation || !mode.includes_conversation())
+            && (!self.undoes_hand_over(turn, steer) || (!steer && mode == RewindMode::Conversation))
+    }
+
+    pub fn undoes_hand_over(&self, turn: usize, steer: bool) -> bool {
+        self.last_hand_over
+            .is_some_and(|opened| turn < opened || (turn == opened && !steer))
     }
 }
 

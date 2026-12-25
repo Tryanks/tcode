@@ -1,4 +1,5 @@
 use crate::ui_prelude::*;
+pub(crate) mod about;
 mod archived;
 mod browser;
 mod computer_use;
@@ -6,6 +7,7 @@ mod control;
 mod disk_usage;
 mod general;
 mod nav;
+mod network;
 mod providers;
 pub(crate) mod thread_behavior;
 mod usage;
@@ -80,6 +82,7 @@ impl gpui::RenderOnce for AdvancedToggle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     General,
+    Network,
     Threads,
     ProjectThreadRules,
     Providers,
@@ -104,7 +107,7 @@ enum Section {
     Traverse,
     Voice,
     Archived,
-    Maintenance,
+    About,
 }
 
 const SECTIONS: &[Section] = &[
@@ -125,12 +128,13 @@ const SECTIONS: &[Section] = &[
     Section::Collaboration,
     Section::Providers,
     Section::SourceControl,
+    Section::Network,
     Section::Usage,
     Section::Plugins,
     Section::Archived,
     Section::ComputerUse,
     Section::Browser,
-    Section::Maintenance,
+    Section::About,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +267,7 @@ impl Section {
             }
             Self::Providers => m!("providers", Bot, "settings.providers", G::Machine),
             Self::Harness => m!("harness", Bot, "settings.providers", G::Machine),
+            Self::Network => m!("network", Network, "settings.network.title", G::Machine),
             Self::Usage => m!("usage", ChartPie, "settings.usage", G::Machine),
             Self::Browser => m!("browser", Globe, "settings.browser", G::Machine, true),
             Self::ComputerUse => {
@@ -294,13 +299,7 @@ impl Section {
             Self::Traverse => m!("traverse", Link, "settings.traverse", device_or_machine()),
             Self::Voice => m!("voice", Mic, "settings.voice.title", device_or_machine()),
             Self::Archived => m!("archived", Inbox, "settings.archived", G::Machine),
-            Self::Maintenance => m!(
-                "maintenance",
-                Settings2,
-                "settings.maintenance",
-                G::Machine,
-                true
-            ),
+            Self::About => m!("about", Info, "settings.about.title", G::Machine),
         }
     }
 
@@ -329,7 +328,7 @@ impl Section {
     fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
         self.applies(cx)
             && (full_scope
-                || matches!(self, Self::General | Self::Archived)
+                || matches!(self, Self::General | Self::Archived | Self::About)
                 || (self == Self::Voice && self.group() == SectionGroup::Device))
     }
 
@@ -403,7 +402,7 @@ pub struct SettingsPage {
     device_name_input: SettingsInput,
     section: Section,
     archived_held: bool,
-    maintenance_held: bool,
+    about_held: bool,
     providers_shown: bool,
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
@@ -411,6 +410,8 @@ pub struct SettingsPage {
     rail_opacity: f32,
     usage_refresh_sent: bool,
     home_url_input: SettingsInput,
+    network_proxy_input: SettingsInput,
+    proxy_test: network::ConnectionTest,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
     auto_settle_input: SettingsInput,
@@ -419,7 +420,9 @@ pub struct SettingsPage {
     control: control::ControlSection,
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
-    app_update_watch: Option<gpui::Task<()>>,
+    copied: crate::widgets::copy::CopiedMark,
+    _device_update_changes: Option<gpui::Task<()>>,
+    launch_at_login: Option<general::LaunchAtLogin>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
     records_voice: bool,
@@ -460,8 +463,22 @@ impl SettingsPage {
     }
 
     fn section_applies(&self, section: &Section, cx: &App) -> bool {
-        section.available(&self.capabilities, self.store.read(cx).may_operate())
+        let store = self.store.read(cx);
+        section.available(&self.capabilities, store.may_operate())
+            && (*section != Section::Network
+                || store.host_takes(tcode_protocol::BuildVersion::takes_network_proxy))
     }
+
+    pub(crate) fn shows_about(&self, cx: &App) -> bool {
+        let state = self.window_state.read(cx);
+        self.section == Section::About
+            && match state.destination() {
+                crate::window_state::Destination::SettingsSection => true,
+                crate::window_state::Destination::Settings => !state.compact,
+                _ => false,
+            }
+    }
+
     pub(crate) fn open_section(&mut self, name: &str, cx: &mut Context<Self>) {
         let section = match name {
             "providers" => Section::Providers,
@@ -483,7 +500,8 @@ impl SettingsPage {
             "voice" => Section::Voice,
             "archived" => Section::Archived,
             "thread_behavior" | "threads" => Section::Threads,
-            "maintenance" => Section::Maintenance,
+            "network" => Section::Network,
+            "about" => Section::About,
             _ => Section::General,
         };
         self.select_section(section, cx);
@@ -532,6 +550,10 @@ impl SettingsPage {
             use crate::ContextSpawnExt as _;
             cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.notify())
         });
+        let device_update_changes = about::device_update(cx).map(|update| {
+            use crate::ContextSpawnExt as _;
+            cx.spawn_recv(update.changes(), |_, (), cx| cx.notify())
+        });
         let records_voice = cx
             .try_global::<crate::attachment::ClientAttachment>()
             .is_some_and(|attachment| attachment.host().voice_recorder().is_some());
@@ -562,8 +584,17 @@ impl SettingsPage {
                 cx.notify();
             }),
             cx.observe(&window_state, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active()
+                    && let Some(launch) = &mut this.launch_at_login
+                    && launch.reread()
+                {
+                    cx.notify();
+                }
+            }),
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.hydrate_inputs(window, cx);
+                this.sync_holds(cx);
             }),
             cx.observe_in(&device, window, |this, _, window, cx| {
                 let name = DevicePreferences::device_name(cx);
@@ -605,6 +636,7 @@ impl SettingsPage {
         #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
         let remote = RemotePanels::new(&store, window, cx);
         let home_url_input = cx.new(|cx| InputState::new(window, cx));
+        let network_proxy_input = cx.new(|cx| InputState::new(window, cx));
         let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
         let project_start_custom_input = cx.new(|cx| InputState::new(window, cx));
         let device_name = DevicePreferences::device_name(cx);
@@ -664,7 +696,7 @@ impl SettingsPage {
             },
             section: Section::General,
             archived_held: false,
-            maintenance_held: false,
+            about_held: false,
             providers_shown: false,
             disk_usage_open: Default::default(),
             capabilities,
@@ -672,6 +704,8 @@ impl SettingsPage {
             rail_opacity: 1.,
             usage_refresh_sent: false,
             home_url_input: SettingsInput::new(home_url_input.clone()),
+            proxy_test: network::ConnectionTest::Idle,
+            network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
             new_project_dir_input: SettingsInput::new(new_project_dir_input.clone()),
             project_start_custom_input: SettingsInput::new(project_start_custom_input.clone()),
             auto_settle_input: SettingsInput::new(auto_settle_input.clone()),
@@ -684,7 +718,9 @@ impl SettingsPage {
                 pushed: remote_attachment_limit,
                 dirty: false,
             },
-            app_update_watch: None,
+            copied: Default::default(),
+            _device_update_changes: device_update_changes,
+            launch_at_login: general::LaunchAtLogin::of(cx),
             speech,
             _speech_changes: speech_changes,
             records_voice,
@@ -711,6 +747,18 @@ impl SettingsPage {
                     }
                 }
             }));
+        page._subscriptions.push(cx.subscribe_in(
+            &network_proxy_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::Change => {
+                    this.proxy_test = network::ConnectionTest::Idle;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.apply_proxy(window, cx),
+                _ => {}
+            },
+        ));
         page._subscriptions.push(
             cx.subscribe(&new_project_dir_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -784,7 +832,7 @@ impl SettingsPage {
                 if this.archived_held {
                     store.release_archived_sessions();
                 }
-                if this.maintenance_held {
+                if this.about_held {
                     store.release_storage_migration();
                     store.release_disk_usage();
                 }
@@ -795,6 +843,17 @@ impl SettingsPage {
     }
 
     fn hydrate_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let proxy = self
+            .store
+            .read(cx)
+            .settings_ref()
+            .network_proxy()
+            .unwrap_or_default();
+        if self.network_proxy_input.pushed != proxy
+            && self.network_proxy_input.state.read(cx).value() == self.network_proxy_input.pushed
+        {
+            self.network_proxy_input.push(proxy.to_owned(), window, cx);
+        }
         if self.hydrated || !self.store.read(cx).settings_hydrated() {
             return;
         }
@@ -1004,11 +1063,11 @@ impl SettingsPage {
                 }
             });
         }
-        let maintenance = self.section == Section::Maintenance;
-        if maintenance != self.maintenance_held {
-            self.maintenance_held = maintenance;
+        let about = self.section == Section::About && self.store.read(cx).may_operate();
+        if about != self.about_held {
+            self.about_held = about;
             self.store.update(cx, |store, _| {
-                if maintenance {
+                if about {
                     store.hold_storage_migration();
                     store.hold_disk_usage();
                 } else {
@@ -1088,6 +1147,9 @@ impl SettingsPage {
                             .clone()
                             .unwrap_or_default();
                         page.home_url_input.push(home_url, window, cx);
+                        let settings = page.store.read(cx).settings();
+                        let proxy = settings.network_proxy().unwrap_or_default().to_owned();
+                        page.network_proxy_input.push(proxy, window, cx);
                         page.new_project_dir_input.push(String::new(), window, cx);
                         page.project_start_custom_input
                             .push(String::new(), window, cx);
@@ -1136,7 +1198,7 @@ impl SettingsPage {
                 .update(cx, |panel, _| panel.hide());
         }
         let column = match self.section {
-            Section::General => self.render_general(cx),
+            Section::General => self.render_general(window, cx),
             Section::Threads => self.render_threads(window, cx),
             Section::ProjectThreadRules => v_flex().children(self.project_rules_editor.clone()),
             Section::SourceControl => self.render_source_control(cx),
@@ -1161,7 +1223,8 @@ impl SettingsPage {
             Section::Traverse => v_flex().children(self.remote.traverse.clone()),
             Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
-            Section::Maintenance => self.render_maintenance(window, cx),
+            Section::Network => self.render_network(cx),
+            Section::About => self.render_about(window, cx),
         };
         let entering = self.motion.entered("section", self.section, window, cx);
         let column = if self.window_state.read(cx).compact {

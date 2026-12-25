@@ -179,11 +179,18 @@ impl ChatView {
         let background = self
             .background(cx)
             .filter(|_| compact || !self.body.rail())
-            .map(|background| background.rows.len());
+            .map(|background| (background.running(), background.kind()));
         let links = self
             .active_pull_requests(cx)
             .filter(|links| shows(RailCard::PullRequests) && !links.is_empty());
         let fork = shows(RailCard::Thread) && self.fork_source(cx).is_some();
+        let questions = Some(
+            self.workspace_store
+                .read(cx)
+                .side_questions_for(self.session_id.as_deref())
+                .len(),
+        )
+        .filter(|count| *count > 0 && (compact || self.is_side() || !self.body.rail()));
         let subagent = self
             .workspace_store
             .read(cx)
@@ -200,6 +207,7 @@ impl ChatView {
             (background.is_some()
                 || agents.is_some()
                 || !started.is_empty()
+                || questions.is_some()
                 || links.is_some()
                 || fork)
                 .then_some(()),
@@ -274,6 +282,7 @@ impl ChatView {
                         .child(kids!(
                             h_flex().min_w_0().gap_1p5().items_center(),
                             crate::agents_panel::status_mark(
+                                crate::motion::Clock::Element,
                                 &format!("chip-{key}"),
                                 Some(line.state),
                                 window,
@@ -302,6 +311,14 @@ impl ChatView {
             )
             .render(h_flex().flex_none().items_center().ml(-gap))
         });
+        let questions = self
+            .motion
+            .shown("phone-side-questions-pill-fold", questions, window, cx)
+            .and_then(|pill| {
+                let chip = floating_backing(radius, cx)
+                    .child(self.render_side_questions_pill(pill.value, compact, cx)?);
+                Some(finish_fold(pill, chip, whole, Some(gap)))
+            });
         let pull_requests = self
             .motion
             .shown("phone-pr-pill-fold", links, window, cx)
@@ -335,7 +352,7 @@ impl ChatView {
                         .items_center()
                         .gap(gap)
                         .children(
-                            [background, agents, started, pull_requests, fork]
+                            [background, agents, started, questions, pull_requests, fork]
                                 .into_iter()
                                 .flatten()
                                 .map(|pill| div().flex_none().child(pill)),
@@ -366,7 +383,7 @@ impl ChatView {
         ))
     }
 
-    fn header_pill(&self, id: &'static str) -> Button {
+    pub(super) fn header_pill(&self, id: &'static str) -> Button {
         Button::new(id)
             .motion(&self.motion)
             .dbg(id)
@@ -389,11 +406,16 @@ impl ChatView {
 
     fn render_background_pill(
         &self,
-        count: usize,
+        (count, kind): (usize, agent::BackgroundKind),
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let label: SharedString = tr_s!("background.pill", count = count).into();
+        let label: SharedString = if count > 0 {
+            tr_s!("background.pill", count = count)
+        } else {
+            tr_s!("background.title")
+        }
+        .into();
         let place = self.background_place("popover", cx)?;
         let view = cx.entity().downgrade();
         let pill = self
@@ -402,7 +424,10 @@ impl ChatView {
             .aria_label(label.clone())
             .child(kids!(
                 h_flex().gap_1p5().items_center(),
-                crate::widgets::breathing::BreathingDot::new(cx.theme().muted_foreground,),
+                if count > 0 => crate::widgets::breathing::BreathingDot::new(
+                    cx.theme().muted_foreground
+                ),
+                if count == 0 => Icon::new(super::background::kind_icon(kind)).small().muted_fg(cx),
                 fade_text(label)
             ));
         Some(

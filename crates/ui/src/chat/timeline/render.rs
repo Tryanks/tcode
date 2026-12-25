@@ -1,3 +1,4 @@
+use super::notices::provider_at;
 use super::*;
 use crate::chat::tools;
 use crate::widgets::input::{InputEvent, TextareaState};
@@ -58,7 +59,7 @@ impl TimelineView {
         for segment in segments.iter() {
             match segment {
                 Segment::Relay(entry) => {
-                    column = column.child(self.compose_relay(index, entry, cx));
+                    column = column.child(self.compose_relay((index, cwd), entry, window, cx));
                 }
                 Segment::ModelChange(entry) => {
                     column = column.child(self.compose_model_change(entry, cx));
@@ -208,6 +209,10 @@ impl TimelineView {
                             pinned,
                             actions,
                             fork,
+                            quote: self.quotable(cx).then(|| components::assistant::QuoteMenu {
+                                timeline: cx.weak_entity(),
+                                ask: self.asks_side_questions(cx),
+                            }),
                             copied,
                             hover: self.hover.clone(),
                             motion: self.motion.clone(),
@@ -246,14 +251,17 @@ impl TimelineView {
                     };
                     column = column.child(self.compose_said(index, said, cx));
                 }
-                Segment::Visualize(entry) => {
-                    column = column.child(self.compose_visualize(entry, cx));
+                Segment::Card(compose, entry) => {
+                    column = column.child(compose(self, entry, window, cx));
                 }
                 Segment::PullRequest(entry) => {
                     column = column.child(self.compose_pull_request_record(entry, cx));
                 }
                 Segment::ThreadCard(entry) => {
                     column = column.child(self.compose_thread_card(index, entry, window, cx));
+                }
+                Segment::WorkflowRun(entry) => {
+                    column = column.child(self.compose_workflow_run(entry, cwd, window, cx));
                 }
                 Segment::Outbound(run) => {
                     column = column.child(self.compose_outbound(index, run, window, cx));
@@ -536,13 +544,18 @@ impl TimelineView {
                 cx,
             );
         if turn.running || finished_at.is_some() || ending.is_some() || stops_background {
-            let requested_model = self
-                .workspace_store
-                .read(cx)
-                .chat_requested_model_for(self.session_id.as_deref(), cx);
+            let requested_model = match self.turn_index_cache.model_before_next_hand_over(index) {
+                Some(model) => model.map(str::to_owned),
+                None => self.workspace_store.read(cx).chat_requested_model_for(
+                    self.session_id.as_deref(),
+                    index,
+                    cx,
+                ),
+            };
             let served_model =
                 divergent_served_model(turn.served_model.as_deref(), requested_model.as_deref())
                     .map(|served| self.model_name(served, cx));
+            let worker = turn.running.then(|| self.dual_worker(cx)).flatten();
             let stopping = self
                 .workspace_store
                 .read(cx)
@@ -628,6 +641,7 @@ impl TimelineView {
                                     number,
                                     started_here,
                                     stopping,
+                                    worker.clone(),
                                     served_model.clone(),
                                     &running_activities,
                                     &indicator_motion,
@@ -852,6 +866,15 @@ impl TimelineView {
             .and_then(|_| self.rewind_failure_label(&rewound.checkpoint_id, true, cx));
         let store = self.workspace_store.read(cx);
         let harness = store.harness_name_for(self.session_id.as_deref(), cx);
+        let writer = provider_at(&rewound.removed, 0)
+            .or_else(|| {
+                let held_by = |timeline: &Timeline| {
+                    let at = timeline.entries.iter().rposition(|e| e.id == entry.id)?;
+                    provider_at(&timeline.entries, at)
+                };
+                store.with_timeline_for(self.session_id.as_deref(), held_by, cx)?
+            })
+            .map_or_else(|| harness.clone(), |held| held.display_name().to_owned());
         let status = store
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.rewind.as_ref())
@@ -921,7 +944,7 @@ impl TimelineView {
             expanded,
             on_toggle,
             undo,
-            harness,
+            (harness, writer),
             &self.motion,
             cx,
         )
@@ -964,6 +987,55 @@ impl TimelineView {
             self.window_state
                 .update(cx, |_, cx| cx.emit(OpenPanel(NavigationPanel::Diff)));
         }
+    }
+
+    pub(in crate::chat) fn can_show_terminal(&self, terminal: u64, cx: &App) -> bool {
+        let store = self.workspace_store.read(cx);
+        let session_id = self.session_id.as_deref();
+        store.offers_terminal(session_id, terminal, cx)
+            && (!self.is_side() || store.runs_a_command(session_id, terminal, cx))
+    }
+
+    pub(in crate::chat) fn show_terminal(
+        &mut self,
+        terminal: u64,
+        origin: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.session_id.clone() else {
+            return;
+        };
+        let store = self.workspace_store.read(cx);
+        if store.runs_a_command(Some(&session_id), terminal, cx) {
+            let chat = self.chat.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = chat.update(cx, |chat, cx| {
+                    chat.open_terminal(terminal, origin, window, cx)
+                });
+            });
+            return;
+        }
+        self.workspace_store.update(cx, |store, cx| {
+            store.show_terminal_for(session_id, terminal, cx)
+        });
+        if self.window_state.read(cx).compact {
+            self.window_state
+                .update(cx, |_, cx| cx.emit(OpenPanel(NavigationPanel::Terminal)));
+        }
+    }
+
+    pub(in crate::chat) fn terminal_link(
+        &self,
+        terminal: u64,
+        origin: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Option<components::changed_files::ClickHandler> {
+        self.can_show_terminal(terminal, cx).then(|| {
+            Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.show_terminal(terminal, origin.clone(), window, cx)
+            })) as components::changed_files::ClickHandler
+        })
     }
 
     pub(in crate::chat) fn on_open_file_diff(
@@ -1122,7 +1194,11 @@ impl TimelineView {
         }
     }
 
-    fn compose_visualize(&mut self, entry: &TimelineEntry, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::chat) fn compose_visualize(
+        &mut self,
+        entry: &TimelineEntry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         use components::visualize::{FileRead, Shown};
         let Some(visualization) = tools::visualize::card(entry) else {
             unreachable!();
@@ -2538,6 +2614,7 @@ impl TimelineView {
 }
 
 pub(in crate::chat) mod thread_card;
+mod workflow_card;
 
 #[cfg(test)]
 mod tests;

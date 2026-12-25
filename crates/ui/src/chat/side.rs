@@ -9,6 +9,7 @@ use gpui_base::{
 };
 
 use super::ChatView;
+use crate::conversation_ui::SideTarget;
 use crate::material::CHAT_SIDE_GRIP;
 use crate::motion::Colour;
 use crate::motion::owned::Owned;
@@ -72,12 +73,26 @@ pub(super) enum SideMode {
 }
 
 struct SideHost {
-    session_id: String,
+    target: SideTarget,
     lead: String,
+    thread: Option<SideThread>,
+    terminal: Option<Entity<crate::terminal_drawer::TerminalDrawer>>,
+    origin: Option<SharedString>,
+}
+
+struct SideThread {
     chat: Entity<ChatView>,
     frame: Entity<super::ChatFrame>,
     opened: bool,
-    origin: Option<SharedString>,
+}
+
+impl SideHost {
+    fn session_id(&self) -> Option<&str> {
+        match &self.target {
+            SideTarget::Thread(id) => Some(id),
+            SideTarget::Question(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => None,
+        }
+    }
 }
 
 struct Expand {
@@ -210,12 +225,14 @@ pub(super) struct Side {
     sync_pending: bool,
     expand: Option<Expand>,
     sheet_trap: gpui::FocusHandle,
+    pub(super) panel_focus: gpui::FocusHandle,
 }
 
 impl Side {
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             sheet_trap: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
             host: None,
             leaving: None,
             share: SIDE_SHARE,
@@ -330,22 +347,31 @@ impl ChatView {
     }
 
     pub(crate) fn side_session_id(&self) -> Option<&str> {
-        self.side.host.as_ref().map(|host| host.session_id.as_str())
+        self.side.host.as_ref().and_then(SideHost::session_id)
+    }
+
+    pub(super) fn side_targets(&self) -> impl Iterator<Item = &SideTarget> {
+        [&self.side.host, &self.side.leaving]
+            .into_iter()
+            .flatten()
+            .map(|host| &host.target)
     }
 
     pub(super) fn side_share(&self, cx: &App) -> Option<f32> {
         (self.side.host.is_some() && !self.window_state.read(cx).compact).then_some(self.side.share)
     }
 
-    fn wanted_side(&self, cx: &App) -> Option<String> {
-        if self.side_of.is_some() || self.window_state.read(cx).compact {
+    fn wanted_side(&self, cx: &App) -> Option<SideTarget> {
+        if self.window_state.read(cx).compact {
             return None;
         }
         let lead = self.session_id.as_deref()?;
-        self.workspace_store
-            .read(cx)
-            .side_thread_for(lead)
-            .filter(|side| side != lead)
+        let store = self.workspace_store.read(cx);
+        store.side_target_for(lead).filter(|side| match side {
+            SideTarget::Terminal(id) => store.offers_terminal(Some(lead), *id, cx),
+            SideTarget::Thread(id) => self.side_of.is_none() && id != lead,
+            SideTarget::Question(_) | SideTarget::NewQuestion => self.side_of.is_none(),
+        })
     }
 
     fn side_in_sync(&self, cx: &App) -> bool {
@@ -353,13 +379,13 @@ impl ChatView {
             .side
             .host
             .as_ref()
-            .map(|host| (host.lead.as_str(), host.session_id.as_str()));
+            .map(|host| (host.lead.as_str(), &host.target));
         let wanted = self.wanted_side(cx);
-        hosted == self.session_id.as_deref().zip(wanted.as_deref())
+        hosted == self.session_id.as_deref().zip(wanted.as_ref())
     }
 
     pub(super) fn request_side_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side_of.is_some() || self.side.sync_pending || self.side_in_sync(cx) {
+        if self.side.sync_pending || self.side_in_sync(cx) {
             return;
         }
         self.side.sync_pending = true;
@@ -375,13 +401,18 @@ impl ChatView {
         }
         let wanted = self.wanted_side(cx);
         let store = self.workspace_store.clone();
+        let orphans_keyboard = wanted.is_none()
+            && matches!(&self.side.host, Some(host) if host.terminal.is_some())
+            && self.side_has_keyboard(window, cx);
         if let Some(host) = self.side.host.take() {
-            if self.drawer_agent.as_ref() == Some(&host.session_id) {
+            if let Some(session_id) = host.session_id()
+                && self.drawer_agent.as_deref() == Some(session_id)
+            {
                 if self.window_state.read(cx).compact {
                     self.close_drawer_agent(cx);
                 } else {
                     store.update(cx, |store, cx| {
-                        store.close_right_panel_for(Some(&host.session_id), cx)
+                        store.close_right_panel_for(Some(session_id), cx)
                     });
                 }
             }
@@ -397,47 +428,75 @@ impl ChatView {
                 self.side.expand = None;
             }
         }
-        if let (Some(id), Some(lead)) = (wanted, self.session_id.clone()) {
+        if let (Some(target), Some(lead)) = (wanted, self.session_id.clone()) {
             let host = match self.side.leaving.take() {
-                Some(host) if host.session_id == id && host.lead == lead => Some(host),
+                Some(host) if host.target == target && host.lead == lead => Some(host),
                 other => {
                     self.side.leaving = other;
                     None
                 }
             };
-            let mut host = host.unwrap_or_else(|| {
-                let (window_state, me) = (self.window_state.clone(), cx.entity().downgrade());
-                let chat = cx.new(|cx| {
-                    ChatView::new_side(
-                        store.clone(),
-                        window_state,
-                        me,
-                        lead.clone(),
-                        id.clone(),
-                        window,
-                        cx,
-                    )
+            let mut host = host.unwrap_or_else(|| SideHost {
+                thread: match &target {
+                    SideTarget::Thread(id) => {
+                        let (window_state, me) =
+                            (self.window_state.clone(), cx.entity().downgrade());
+                        let chat = cx.new(|cx| {
+                            ChatView::new_side(
+                                store.clone(),
+                                window_state,
+                                me,
+                                lead.clone(),
+                                id.clone(),
+                                window,
+                                cx,
+                            )
+                        });
+                        store.update(cx, |store, _| store.lease_timeline(id));
+                        Some(SideThread {
+                            frame: chat.read(cx).frame(),
+                            chat,
+                            opened: false,
+                        })
+                    }
+                    SideTarget::Question(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => {
+                        None
+                    }
+                },
+                terminal: match &target {
+                    SideTarget::Terminal(id) => self.new_terminal_pane(*id, window, cx),
+                    _ => None,
+                },
+                target: target.clone(),
+                lead: lead.clone(),
+                origin: None,
+            });
+            if let (SideTarget::Thread(id), Some(thread)) = (&target, &mut host.thread) {
+                thread.opened = store.update(cx, |store, cx| {
+                    let opens = !store.is_thread_open(id);
+                    if opens {
+                        store.open_thread(id, cx);
+                    }
+                    opens
                 });
-                store.update(cx, |store, _| store.lease_timeline(&id));
-                SideHost {
-                    session_id: id.clone(),
-                    lead: lead.clone(),
-                    frame: chat.read(cx).frame(),
-                    chat,
-                    opened: false,
-                    origin: None,
-                }
-            });
-            host.opened = store.update(cx, |store, cx| {
-                let opens = !store.is_thread_open(&id);
-                if opens {
-                    store.open_thread(&id, cx);
-                }
-                opens
-            });
+            }
             self.side.host = Some(host);
         }
+        self.drop_unshown_side_draft();
+        if orphans_keyboard {
+            self.focus_composer(window, cx);
+        }
         cx.notify();
+    }
+
+    fn drop_unshown_side_draft(&mut self) {
+        let shown = [&self.side.host, &self.side.leaving]
+            .into_iter()
+            .flatten()
+            .any(|host| host.target == SideTarget::NewQuestion);
+        if !shown {
+            self.side_questions.draft = None;
+        }
     }
 
     pub(super) fn release_side(&mut self, cx: &mut App) {
@@ -469,12 +528,24 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_side_target(SideTarget::Thread(id), origin, window, cx);
+        self.focus_side(window, cx);
+    }
+
+    pub(super) fn open_side_target(
+        &mut self,
+        target: SideTarget,
+        origin: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(lead) = self.session_id.clone() else {
             return;
         };
         let shown = self.side.host.is_some();
-        self.workspace_store
-            .update(cx, |store, cx| store.set_side_thread(&lead, Some(id), cx));
+        self.workspace_store.update(cx, |store, cx| {
+            store.set_side_target(&lead, Some(target), cx)
+        });
         self.sync_side(window, cx);
         if let Some(host) = &mut self.side.host {
             host.origin = origin.clone();
@@ -508,27 +579,49 @@ impl ChatView {
                 _ => self.side.expand = None,
             }
         }
-        self.focus_side(window, cx);
     }
 
     pub(crate) fn focus_side(&self, window: &mut Window, cx: &mut App) {
-        if let Some(host) = &self.side.host {
-            let focus = host.chat.read(cx).focus_handle.clone();
-            focus.focus(window, cx);
+        let Some(host) = &self.side.host else {
+            return;
+        };
+        if let Some(pane) = &host.terminal {
+            self.focus_terminal_window(pane, window, cx);
+            return;
+        }
+        match (&host.thread, &self.side_questions.draft) {
+            (Some(thread), _) => {
+                let focus = thread.chat.read(cx).focus_handle.clone();
+                focus.focus(window, cx);
+            }
+            (None, Some(draft)) if host.target == SideTarget::NewQuestion => {
+                draft.input.update(cx, |input, cx| input.focus(window, cx));
+            }
+            (None, _) => self.side.panel_focus.focus(window, cx),
         }
     }
 
-    fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn side_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.side
+            .host
+            .as_ref()
+            .is_some_and(|host| match &host.thread {
+                Some(thread) => thread
+                    .chat
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx),
+                None => self.side.panel_focus.contains_focused(window, cx),
+            })
+    }
+
+    pub(super) fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lead) = self.session_id.clone() else {
             return;
         };
-        let had_keyboard = self
-            .side
-            .host
-            .as_ref()
-            .is_some_and(|host| host.chat.read(cx).focus_handle.contains_focused(window, cx));
+        let had_keyboard = self.side_has_keyboard(window, cx);
         self.workspace_store
-            .update(cx, |store, cx| store.set_side_thread(&lead, None, cx));
+            .update(cx, |store, cx| store.set_side_target(&lead, None, cx));
         self.sync_side(window, cx);
         let origin = self
             .side
@@ -569,9 +662,6 @@ impl ChatView {
     }
 
     pub(super) fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SideFrame {
-        if self.side_of.is_some() {
-            return SideFrame::default();
-        }
         let compact = self.window_state.read(cx).compact;
         let mode = if self.body.side() {
             SideMode::Slot
@@ -609,7 +699,7 @@ impl ChatView {
         );
         let swap = self.side.host.as_ref().map_or(1., |host| {
             self.motion
-                .entered("side-swap", host.session_id.clone(), window, cx)
+                .entered("side-swap", host.target.clone(), window, cx)
         });
         let settled = match self.side.host {
             Some(_) => swap >= 1.,
@@ -620,10 +710,16 @@ impl ChatView {
         {
             let store = self.workspace_store.clone();
             cx.defer(move |cx| release_side_host(&store, left, cx));
+            self.drop_unshown_side_draft();
         }
 
-        if let Some(host) = &self.side.host {
-            host.chat.update(cx, |chat, _| {
+        if let Some(thread) = self
+            .side
+            .host
+            .as_ref()
+            .and_then(|host| host.thread.as_ref())
+        {
+            thread.chat.update(cx, |chat, _| {
                 if let Some(of) = &mut chat.side_of {
                     of.mode = slot;
                 }
@@ -633,7 +729,7 @@ impl ChatView {
             div()
                 .size_full()
                 .opacity(expand.content)
-                .child(self.render_side_surface(swap, cx))
+                .child(self.render_side_surface(swap, window, cx))
                 .into_any_element(),
         );
         let empty = || div().size_full().into_any_element();
@@ -969,9 +1065,6 @@ impl ChatView {
     }
 
     pub(super) fn cover_with_side(&self, main: AnyElement, side: SideFrame) -> AnyElement {
-        if self.side_of.is_some() {
-            return main;
-        }
         let SideFrame {
             sheet,
             slide,
@@ -1007,7 +1100,12 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn render_side_surface(&self, swap: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_side_surface(
+        &self,
+        swap: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let current = self.side.host.as_ref().or(self.side.leaving.as_ref());
         let under = self
             .side
@@ -1015,20 +1113,37 @@ impl ChatView {
             .as_ref()
             .and(self.side.leaving.as_ref())
             .filter(|_| swap < 1.);
+        let mut content = |host: &SideHost| match (&host.thread, &host.target, &host.terminal) {
+            (Some(thread), ..) => thread.frame.clone().into_any_element(),
+            (None, SideTarget::Terminal(id), Some(pane)) => {
+                self.render_terminal_window(*id, pane, window, cx)
+            }
+            (None, target, _) => self.render_side_question_panel(target, window, cx),
+        };
+        let (under, current) = (under.map(&mut content), current.map(&mut content));
+        let crossing = under.is_some();
         kids!(
             div()
                 .size_full()
                 .relative()
                 .key_context(SIDE_CONTEXT)
-                .on_action(
-                    cx.listener(|this, _: &CloseSide, window, cx| this.close_side(window, cx))
-                ),
-            ..under.map(|under| div().fill_abs().child(under.frame.clone())),
+                .on_action(cx.listener(|this, _: &CloseSide, window, cx| {
+                    let hosted = this.side.host.as_ref();
+                    let inner = hosted
+                        .and_then(|host| host.thread.as_ref())
+                        .map(|thread| thread.chat.clone())
+                        .filter(|chat| chat.read(cx).side.host.is_some());
+                    match inner {
+                        Some(chat) => chat.update(cx, |chat, cx| chat.close_side(window, cx)),
+                        None => this.close_side(window, cx),
+                    }
+                })),
+            ..under.map(|under| div().fill_abs().child(under)),
             ..current.map(|current| {
                 div()
                     .fill_abs()
-                    .when(under.is_some(), |layer| layer.opacity(swap))
-                    .child(current.frame.clone())
+                    .when(crossing, |layer| layer.opacity(swap))
+                    .child(current)
             })
         )
     }
@@ -1137,9 +1252,13 @@ impl ChatView {
                     .items_center(),
                 ..back,
                 ..badge,
-                div()
-                    .flex_none()
-                    .child(crate::agents_panel::status_mark(&key, state, window, cx,)),
+                div().flex_none().child(crate::agents_panel::status_mark(
+                    crate::motion::Clock::Element,
+                    &key,
+                    state,
+                    window,
+                    cx,
+                )),
                 div()
                     .dbg("chat-side-title")
                     .grow_clip()
@@ -1182,14 +1301,19 @@ fn side_grip(
 }
 
 fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut App) {
-    if host.opened
-        && store.read(cx).is_thread_open(&host.session_id)
-        && !crate::shell::shown_in_pane(&store.read(cx).thread_key(&host.session_id), cx)
+    let (Some(session_id), Some(thread)) = (host.session_id(), &host.thread) else {
+        return;
+    };
+    if thread.opened
+        && store.read(cx).is_thread_open(session_id)
+        && !crate::shell::shown_in_pane(&store.read(cx).thread_key(session_id), cx)
     {
-        store.update(cx, |store, cx| store.close_thread(&host.session_id, cx));
+        store.update(cx, |store, cx| store.close_thread(session_id, cx));
     }
 }
 
 fn release_side_host(store: &Entity<WorkspaceStore>, host: SideHost, cx: &mut App) {
-    store.update(cx, |store, cx| store.release_timeline(&host.session_id, cx));
+    if let Some(session_id) = host.session_id() {
+        store.update(cx, |store, cx| store.release_timeline(session_id, cx));
+    }
 }

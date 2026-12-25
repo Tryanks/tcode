@@ -1782,6 +1782,7 @@ fn sleeps_and_image_generations_arrive_as_their_calls() {
         family: Some(Box::new(ToolFamily::Wait {
             duration_ms: 20_000,
         })),
+        workflow: None,
     };
     assert_eq!(
         (
@@ -1816,6 +1817,7 @@ fn sleeps_and_image_generations_arrive_as_their_calls() {
                         .into()
                 )
             })),
+            workflow: None,
         }
     );
 }
@@ -2105,6 +2107,7 @@ fn a_rewind_reverts_the_thread_before_a_finished_turn() {
                 .cmd(SessionCommand::Rewind {
                     checkpoint_id: "T1".into(),
                     mode: RewindMode::Conversation,
+                    last_message: None,
                 })
                 .await;
             let req = sent(actor).await;

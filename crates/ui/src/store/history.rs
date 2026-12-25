@@ -62,12 +62,14 @@ impl Attribution {
             agent::AgentEvent::SteerRequested { request_id, .. } => request_id,
             _ => return,
         };
-        self.distinct_authors.insert(
-            record
-                .author
-                .as_ref()
-                .map(|author| author.device_id.clone()),
-        );
+        if matches!(record.origin, None | Some(MessageOrigin::Human)) {
+            self.distinct_authors.insert(
+                record
+                    .author
+                    .as_ref()
+                    .map(|author| author.device_id.clone()),
+            );
+        }
         self.authors
             .entry(entry_id.clone())
             .or_insert_with(|| record.author.clone());
@@ -137,19 +139,21 @@ impl Attribution {
                     machine: callback.machine.clone(),
                 })
             }),
-            HostNotice::Control(messages) => messages
-                .first()
-                .and_then(|message| tcode_core::notice::control_thread(message))
-                .map(|thread| {
-                    Sent::Thread(ThreadRef {
-                        thread_id: thread.thread_id.to_owned(),
-                        title: thread.title,
-                        machine: thread.machine.map(str::to_owned),
-                    })
-                }),
+            HostNotice::Control(messages) => {
+                let message = messages.first()?;
+                if tcode_core::notice::terminal_notice(message).is_some() {
+                    return Some(Sent::Tcode);
+                }
+                let thread = tcode_core::notice::control_thread(message)?;
+                Some(Sent::Thread(ThreadRef {
+                    thread_id: thread.thread_id.to_owned(),
+                    title: thread.title,
+                    machine: thread.machine.map(str::to_owned),
+                }))
+            }
             HostNotice::PullRequest { .. }
-            | HostNotice::ConditionWatch(_)
-            | HostNotice::ReportReminder => Some(Sent::Tcode),
+            | HostNotice::ReportReminder
+            | HostNotice::HandOver { .. } => Some(Sent::Tcode),
         }
     }
 }
@@ -293,6 +297,10 @@ impl WorkspaceStore {
 
     pub(crate) fn history_error_for(&self, session_id: Option<&str>) -> Option<&str> {
         self.thread(session_id)?.history_error.as_deref()
+    }
+
+    pub(crate) fn load_earlier_history(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        self.load_history_pages(session_id, false, cx);
     }
 
     pub(super) fn load_pending_chat_history(&mut self, cx: &mut Context<Self>) {

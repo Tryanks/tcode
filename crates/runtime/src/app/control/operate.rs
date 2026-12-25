@@ -9,8 +9,7 @@ use control_mcp::{
     CreateProjectResponse, GitOp, GitParams, MoveThreadParams, MoveThreadResponse, Outcome,
     PatchSettingsParams, PullRequestOp, PullRequestParams, RewindParams, RewindScope, RunChange,
     RunOp, RunResult, SendDelivery, SendMessageParams, SendMode, SendResponse, SendResult,
-    SetModelGuideParams, StartThreadParams, StartThreadResponse, TerminalOp, TerminalParams,
-    Workspace,
+    SetModelGuideParams, StartThreadParams, StartThreadResponse, Workspace,
 };
 use tcode_core::control::{StartedBy, action};
 use tcode_core::mention::{AgentTarget, MentionRef};
@@ -103,10 +102,6 @@ fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
 
 pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
     !patch.is_display_preference()
-}
-
-control_dtos! {
-    struct TerminalAnswer { thread_id: String, ?terminal_id: u64, status: &'static str, ?note: &'static str }
 }
 
 fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
@@ -317,13 +312,14 @@ impl AppState {
         if let Some(id) = &collaboration {
             if subagent {
                 return Err(
-                    "refused: a collaboration is led by an ordinary thread, which then starts its \
-                     collaborators as subagents; pass subagent: false"
+                    "refused: a collaboration runs in an ordinary thread, not in a subagent; pass \
+                     subagent: false"
                         .into(),
                 );
             }
             if let Some(name) = self
                 .current_meta(&caller.thread_id)
+                .filter(|meta| meta.dual.is_none())
                 .and_then(|meta| meta.collaboration_id.as_deref())
                 .map(|under| self.collaboration_name(under))
             {
@@ -337,6 +333,25 @@ impl AppState {
                     "unknown collaboration: {id}; get_settings lists them under collaborations"
                 ));
             };
+            if let Some((_, executor)) = collaboration.dual_models() {
+                let effort_given = params
+                    .options
+                    .as_ref()
+                    .is_some_and(|options| options.contains_key(agent::EFFORT_OPTION_ID));
+                if effort_given {
+                    return Err(format!(
+                        "refused: the collaboration \"{}\" is of kind dual; its two models and their \
+                         effort are set in Settings → Collaboration",
+                        collaboration.name
+                    ));
+                }
+                self.control_agents_allow(
+                    executor.provider,
+                    executor.profile_id.as_deref(),
+                    None,
+                    Some(&executor.model),
+                )?;
+            }
             let lead = collaboration.lead.clone();
             if params.provider.is_some() || params.model.is_some() || params.profile.is_some() {
                 return Err(format!(
@@ -497,6 +512,14 @@ impl AppState {
             meta.option_selections
                 .extend(self.initial_permission_selection(Some(&project.id), provider, None));
         }
+        if let Some(collaboration) = meta
+            .collaboration_id
+            .as_deref()
+            .and_then(|id| self.settings.collaboration(id))
+            .cloned()
+        {
+            self.form_pair(&mut meta, &collaboration);
+        }
         if let Some(space) = &caller.space {
             self.fit_to_policy(&space.policy, &mut meta)
                 .map_err(refusal)?;
@@ -524,6 +547,7 @@ impl AppState {
     ) -> Result<(), String> {
         let Some(collaboration) = self
             .current_meta(&caller.thread_id)
+            .filter(|meta| meta.dual.is_none())
             .and_then(|meta| meta.collaboration_id.as_deref())
             .and_then(|id| self.settings.collaboration(id))
         else {
@@ -939,6 +963,16 @@ impl AppState {
         let meta = self
             .find_meta(target)
             .ok_or_else(|| skipped("unknown thread".into()))?;
+        let of_the_scheme = match &op {
+            RunOp::SetModel { .. } => true,
+            RunOp::SetOption { id, .. } => id == agent::EFFORT_OPTION_ID,
+            _ => false,
+        };
+        if of_the_scheme && meta.dual.is_some() {
+            return Err(failed(
+                "this thread runs a Dual collaboration; its two models and their effort are set in Settings → Collaboration".into(),
+            ));
+        }
         let session_id = target.to_owned();
         if let RunOp::Cancel = op {
             if !self.own_subagent(caller, &meta) {
@@ -1474,95 +1508,6 @@ impl AppState {
         )
     }
 
-    pub(super) fn op_terminal(
-        &mut self,
-        caller: &Caller,
-        params: TerminalParams,
-        cx: &mut HostCx,
-    ) -> Result<serde_json::Value, String> {
-        let target = params.thread_id;
-        let answer = match params.op {
-            TerminalOp::Open => {
-                if self.resident(&target).is_none() {
-                    let meta = self
-                        .find_meta(&target)
-                        .filter(|meta| meta.archived_at.is_none())
-                        .ok_or_else(|| format!("refused: thread {target} is archived"))?;
-                    self.load_background_session(meta, cx);
-                }
-                self.validate_command_target(&Command::NewTerminal {
-                    session_id: target.clone(),
-                })
-                .map_err(refusal)?;
-                self.new_terminal(&target, cx);
-                self.audit(caller, &target, action::TERMINAL_OPEN, None, cx);
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: None,
-                    status: "opening",
-                    note: Some(
-                        "the shell starts in the background; get_thread lists its terminal id",
-                    ),
-                }
-            }
-            TerminalOp::Input { terminal_id, text } => {
-                self.terminal_in_thread(terminal_id, &target)?;
-                self.validate_command_target(&Command::TerminalInput {
-                    terminal_id,
-                    bytes: text.clone().into_bytes(),
-                })
-                .map_err(refusal)?;
-                self.write_terminal_input(terminal_id, text.into_bytes(), cx);
-                self.audit(
-                    caller,
-                    &target,
-                    action::TERMINAL_INPUT,
-                    Some(terminal_id.to_string()),
-                    cx,
-                );
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: Some(terminal_id),
-                    status: "written",
-                    note: None,
-                }
-            }
-            TerminalOp::Close { terminal_id } => {
-                self.terminal_in_thread(terminal_id, &target)?;
-                self.validate_command_target(&Command::CloseTerminal {
-                    session_id: target.clone(),
-                    terminal_id,
-                })
-                .map_err(refusal)?;
-                self.close_terminal(&target, terminal_id, cx);
-                self.audit(
-                    caller,
-                    &target,
-                    action::TERMINAL_CLOSE,
-                    Some(terminal_id.to_string()),
-                    cx,
-                );
-                TerminalAnswer {
-                    thread_id: target,
-                    terminal_id: Some(terminal_id),
-                    status: "closed",
-                    note: None,
-                }
-            }
-        };
-        Ok(serde_json::json!(answer))
-    }
-
-    fn terminal_in_thread(&self, terminal_id: u64, thread_id: &str) -> Result<(), String> {
-        if self.terminal_owner(terminal_id) == Some(thread_id) {
-            Ok(())
-        } else {
-            Err(format!(
-                "refused: terminal {terminal_id} is not one of thread {thread_id}'s terminals"
-            ))
-        }
-    }
-
     pub(super) fn op_rewind(
         &mut self,
         caller: &Caller,
@@ -1572,7 +1517,7 @@ impl AppState {
         let target = params.thread_id;
         if self
             .find_meta(&target)
-            .is_some_and(|meta| meta.provider.caps().rewind.is_none())
+            .is_some_and(|meta| meta.provider.caps().rewind.is_none() && meta.dual.is_none())
             && !self
                 .resident(&target)
                 .is_some_and(|active| active.timeline.has_relays())

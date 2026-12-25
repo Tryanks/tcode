@@ -517,6 +517,7 @@ impl SessionActor for PiActor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode: RewindMode::Conversation,
+                ..
             } => {
                 let stops_turn =
                     self.mapper.current_turn.is_some() && !self.mapper.interrupt_pending;
@@ -1583,6 +1584,7 @@ fn tool_item(id: &str, tool: &PiTool, status: ItemStatus) -> ThreadItem {
                 output: text,
                 status,
                 family: family.map(Box::new),
+                workflow: None,
             }
         }
     };
@@ -1855,6 +1857,11 @@ fn map_usage(usage: Option<&Value>) -> Option<TokenUsage> {
         cached_input_tokens: cache_read,
         output_tokens: output,
         used_tokens: crate::json_u64(usage.get("totalTokens")),
+        prompt_tokens: input.map(|input| {
+            input
+                .saturating_add(cache_read.unwrap_or(0))
+                .saturating_add(crate::json_u64(usage.get("cacheWrite")).unwrap_or(0))
+        }),
         cost_usd: message_cost(Some(usage)),
         ..TokenUsage::default()
     })

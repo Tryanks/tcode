@@ -39,6 +39,7 @@ impl AppState {
 
         self.observe_pull_request_event(session_id, &event, cx);
         if self.reroute_native_subagent_event(session_id, &event, cx) {
+            self.pass_ended_work_on(session_id, &event, cx);
             return;
         }
 
@@ -86,27 +87,13 @@ impl AppState {
                 return;
             }
             AgentEvent::BackgroundTasksChanged { count } => {
-                let should_mark_idle = self.resident_mut(session_id).is_some_and(|resident| {
+                if let Some(resident) = self.resident_mut(session_id) {
                     resident.background_task_count = *count;
                     if *count > 0 {
                         resident.idle_since = None;
                     }
-                    *count == 0
-                        && !resident.turn_in_flight
-                        && resident.delivery_in_flight.is_none()
-                        && resident.queue.is_empty()
-                });
-                if should_mark_idle {
-                    self.mark_resident_idle(session_id, cx);
                 }
-                if *count == 0 {
-                    if self.resident(session_id).is_some_and(|session| {
-                        !session.queue.is_empty() || session.requested_command.is_some()
-                    }) {
-                        self.resume_provider_queue(session_id, cx);
-                    }
-                    self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
-                }
+                self.background_work_changed(session_id, cx);
                 return;
             }
             AgentEvent::SessionClosed { .. } if self.suspended_thread_closed(session_id, cx) => {
@@ -125,18 +112,21 @@ impl AppState {
                     cx,
                 );
                 self.requeue_unconfirmed_steers(session_id, cx);
-                self.clear_approvals(session_id);
-                self.interrupt_native_subagent_work(session_id, cx);
+                self.clear_closed_approvals(session_id);
+                self.interrupt_closed_seat(session_id, cx);
                 self.close_orchestrator_children(session_id, cx);
                 let is_active = self.residents.live.contains_key(session_id);
                 if !is_active && self.resident(session_id).is_none() {
                     return;
                 }
                 self.record_event(session_id, &event, cx);
-                let has_queued = self.resident_mut(session_id).is_some_and(|resident| {
+                if let Some(resident) = self.resident_mut(session_id) {
                     resident.mark_dead();
-                    !resident.queue.is_empty()
-                });
+                }
+                self.give_up_hand_over(session_id, cx);
+                let has_queued = self
+                    .resident(session_id)
+                    .is_some_and(|resident| !resident.queue.is_empty());
                 let is_child = self.sessions.iter().any(|meta| {
                     meta.id == session_id
                         && (meta.parent_session_id.is_some() || meta.remote_parent.is_some())
@@ -149,6 +139,7 @@ impl AppState {
                     );
                 }
                 self.repair_orphaned_turn(session_id, cx);
+                self.mark_resident_idle(session_id, cx);
                 if is_active {
                     self.report_error(
                         RuntimeError::ProviderClosed {
@@ -157,8 +148,18 @@ impl AppState {
                         },
                         cx,
                     );
-                } else if !has_queued {
-                    self.residents.take_parked(session_id);
+                } else if !has_queued
+                    && !self.resident(session_id).is_some_and(|resident| {
+                        resident.holds_process() || !resident.meta.terminal_runs.is_empty()
+                    })
+                {
+                    if let Some(standby) = self
+                        .residents
+                        .take_parked(session_id)
+                        .and_then(|parked| parked.standby)
+                    {
+                        standby.stop();
+                    }
                     self.release_stale_session_logs(cx);
                 }
                 return;
@@ -201,64 +202,8 @@ impl AppState {
                 descriptors,
                 selections,
             } => {
-                let apply = |active: &mut ActiveSession| {
-                    let wire = matches!(
-                        active.meta.provider.caps().option_descriptors,
-                        OptionDescriptors::Wire
-                    );
-                    if wire {
-                        let current_ids: HashSet<_> =
-                            descriptors.iter().map(OptionDescriptor::id).collect();
-                        let retired_ids: HashSet<_> = active
-                            .provider_options
-                            .iter()
-                            .map(OptionDescriptor::id)
-                            .filter(|id| !current_ids.contains(id))
-                            .map(str::to_owned)
-                            .collect();
-                        for list in [
-                            &mut active.meta.option_selections,
-                            &mut active.live_option_selections,
-                            &mut active.confirmed_option_selections,
-                        ] {
-                            list.retain(|s| !retired_ids.contains(&s.id));
-                        }
-                        active.provider_options = descriptors.clone();
-                    } else {
-                        for descriptor in descriptors {
-                            let id = descriptor.id();
-                            active.provider_options.retain(|e| e.id() != id);
-                            active.provider_options.push(descriptor.clone());
-                        }
-                    }
-                    // Keep a pending restart-only permission change on the thread
-                    // until the restart applies it, instead of letting the running
-                    // process's wire options overwrite it. When no change is
-                    // pending (for example, a process launched via extra CLI args
-                    // such as `--dangerously-skip-permissions`), adopt what the
-                    // live process actually started with.
-                    let launch_permission_id = active
-                        .permission_restart_pending()
-                        .then(|| active.permission_descriptor())
-                        .flatten()
-                        .map(|descriptor| descriptor.id().to_owned());
-                    let upsert = |list: &mut Vec<OptionSelection>, selection: &OptionSelection| {
-                        list.retain(|value| value.id != selection.id);
-                        list.push(selection.clone());
-                    };
-                    for selection in selections {
-                        upsert(&mut active.confirmed_option_selections, selection);
-                        if !wire || selection.value.is_null() {
-                            continue;
-                        }
-                        upsert(&mut active.live_option_selections, selection);
-                        if launch_permission_id.as_deref() != Some(selection.id.as_str()) {
-                            upsert(&mut active.meta.option_selections, selection);
-                        }
-                    }
-                };
                 let meta = self.resident_mut(session_id).map(|resident| {
-                    apply(resident);
+                    resident.adopt_provider_options(descriptors, selections);
                     resident.meta.clone()
                 });
                 if let Some(meta) = meta.filter(|meta| {
@@ -326,7 +271,9 @@ impl AppState {
                 }
             }
             AgentEvent::TurnCompleted { .. } => {
-                self.mutate_resident_meta(session_id, true, cx, |_| {});
+                self.mutate_resident_meta(session_id, true, cx, |meta| {
+                    meta.continued_on_restart = false;
+                });
                 if let Some((session_id, cwd)) = self
                     .residents
                     .live
@@ -389,13 +336,6 @@ impl AppState {
                         .position(|steer| steer.request_id == *request_id)?;
                     Some(resident.pending_steers.remove(position))
                 }) {
-                    if let tcode_core::session::QueuedMessageKind::ConditionWatchWake {
-                        watch_id,
-                        id,
-                    } = &steer.kind
-                    {
-                        self.acknowledge_condition_watch_wake(session_id, watch_id, id, cx);
-                    }
                     handed_over = steer.reports;
                     accepted_envelope = Some(steer.envelope);
                 }
@@ -526,6 +466,7 @@ impl AppState {
         if let AgentEvent::ItemStarted(item) = &event {
             self.background_command_under_steer(session_id, item);
         }
+        self.pass_ended_work_on(session_id, &event, cx);
 
         let retry_pending = self.resident(session_id).is_some_and(|resident| {
             resident
@@ -544,6 +485,7 @@ impl AppState {
             let _ = self.dispatch_next_queued(session_id, cx);
         }
         if let AgentEvent::ApprovalRequested(request) = &event
+            && !self.allow_hand_over(session_id, request)
             && !self.decline_for_space(session_id, request)
         {
             self.deliver_child_approval_callback(session_id, &request.id, cx);
@@ -559,10 +501,17 @@ impl AppState {
                 return;
             }
             self.cancel_computer_use_feedback(session_id);
-            if let Some(resident) = self.resident_mut(session_id) {
-                resident.interrupt_requested = false;
+            let interrupted = self.resident_mut(session_id).is_some_and(|resident| {
+                resident.turn_in_flight = false;
                 resident.interrupt_requested_at = None;
-            }
+                std::mem::take(&mut resident.interrupt_requested)
+            });
+            let passed_on = self.pass_work_on(
+                session_id,
+                *status == TurnStatus::Completed && !interrupted,
+                cx,
+            );
+            self.take_seat(session_id, cx);
             self.refresh_session_usage_if_stale(session_id, cx);
             let mut restart = false;
             let rewinding = self.rewind_requests.contains_key(session_id);
@@ -573,7 +522,6 @@ impl AppState {
                 .get_mut(session_id)
                 .filter(|active| active.meta.id == session_id)
             {
-                active.turn_in_flight = false;
                 let restartable = active.background_task_count == 0
                     && !native_subagents_running
                     && !rewinding
@@ -606,15 +554,43 @@ impl AppState {
             {
                 self.resume_provider_queue(session_id, cx);
             }
-            self.settle_child_expectation(session_id, *status, cx);
-            let woken_by_control = self
-                .resident_mut(session_id)
-                .is_some_and(|session| std::mem::take(&mut session.turn_woken_by_control));
-            if !woken_by_control {
-                self.fire_control_watches(session_id, WatchEvent::TurnCompleted, cx);
-                self.fire_control_watches(session_id, WatchEvent::Idle, cx);
+            if passed_on {
+                return;
             }
+            self.settle_child_expectation(session_id, *status, cx);
+            self.tell_watches_of_turn_end(session_id, cx);
             self.settle_self_if_due(session_id, true, cx);
+        }
+    }
+
+    pub(super) fn background_work_changed(&mut self, session_id: &str, cx: &mut HostCx) {
+        let passed_on = self.pass_quiet_work_on(session_id, cx);
+        let Some(resident) = self.resident(session_id) else {
+            return;
+        };
+        let none_left = resident.background_work() == 0;
+        let queued = !resident.queue.is_empty();
+        let resumes =
+            resident.background_task_count == 0 && (queued || resident.requested_command.is_some());
+        if none_left && !queued && !resident.turn_in_flight && resident.delivery_in_flight.is_none()
+        {
+            self.mark_resident_idle(session_id, cx);
+        }
+        if resumes {
+            self.resume_provider_queue(session_id, cx);
+        }
+        if none_left && !passed_on {
+            self.settle_child_expectation(session_id, TurnStatus::Completed, cx);
+        }
+    }
+
+    pub(super) fn tell_watches_of_turn_end(&mut self, session_id: &str, cx: &mut HostCx) {
+        let woken_by_control = self
+            .resident_mut(session_id)
+            .is_some_and(|session| std::mem::take(&mut session.turn_woken_by_control));
+        if !woken_by_control {
+            self.fire_control_watches(session_id, WatchEvent::TurnCompleted, cx);
+            self.fire_control_watches(session_id, WatchEvent::Idle, cx);
         }
     }
 

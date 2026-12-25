@@ -5,7 +5,7 @@ use std::rc::Rc;
 use agent::{BackgroundKind, ItemContent, ItemStatus};
 use gpui::Role;
 use tcode_core::session::{EntryContent, Timeline};
-use tcode_protocol::BackgroundTaskStatus;
+use tcode_protocol::{BackgroundTaskStatus, WorkflowRunStatus};
 
 use super::RailView;
 use super::stack::{Fit, Fitted};
@@ -59,11 +59,21 @@ pub(in crate::chat) struct Commands {
 }
 
 impl Commands {
-    pub(in crate::chat) fn sync(&mut self, timeline: &Timeline, tasks: &[BackgroundTaskStatus]) {
+    pub(in crate::chat) fn sync(
+        &mut self,
+        timeline: &Timeline,
+        tasks: &[BackgroundTaskStatus],
+        runs: &[WorkflowRunStatus],
+    ) {
         let mut background = Vec::new();
         for row in tasks.iter().rev() {
             let task = &row.task;
-            if task.kind == BackgroundKind::Agent {
+            if row.terminal.is_some()
+                || task.kind == BackgroundKind::Agent
+                || runs
+                    .iter()
+                    .any(|run| task.item_id.as_ref() == Some(&run.item_id))
+            {
                 continue;
             }
             let entry = task
@@ -508,7 +518,7 @@ mod tests {
             },
         ]);
         let mut commands = Commands::default();
-        commands.sync(&timeline, &[]);
+        commands.sync(&timeline, &[], &[]);
         let marks: Vec<_> = commands
             .lines
             .iter()
@@ -540,6 +550,7 @@ mod tests {
             listed: true,
             stopping_since: None,
             ended: false,
+            terminal: None,
         };
         let mut commands = Commands::default();
         commands.sync(
@@ -549,6 +560,7 @@ mod tests {
                 task("a-nested", BackgroundKind::Agent, Some("toolu_nested")),
                 task("b-dev", BackgroundKind::Command, None),
             ],
+            &[],
         );
         let keys: Vec<_> = commands
             .lines

@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_client::{LiveHost, ScratchDir, ScriptedHost, draft_status};
+use crate::test_client::{LiveHost, Recognizer, Recorder, ScratchDir, ScriptedHost, draft_status};
 use crate::test_frames::{click_draw, draw, draw_settled, resize_desktop, tap, touch};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use std::time::Duration;
@@ -405,6 +405,110 @@ fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut Test
     assert_eq!(sent_texts(&host), ["the restored prompt\n\nand also this"]);
 }
 
+fn quoted() -> (tcode_core::quote::QuoteSource, &'static str) {
+    (
+        tcode_core::quote::QuoteSource {
+            entry_id: "item-1".into(),
+            turn: 3,
+            span: 10..80,
+        },
+        "the first line of a reply that runs on\n    its second [line]",
+    )
+}
+
+#[gpui::test]
+fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    cx.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.insert_quote(&source, passage, window, cx)
+        })
+    });
+    cx.simulate_input("why?");
+    draw_settled(cx);
+    assert!(!field_text(&composer, cx).contains('\n'));
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(
+        sent_texts(&host),
+        [format!(
+            "{} why?",
+            tcode_core::quote::link(passage, &source)
+        )]
+    );
+}
+
+#[gpui::test]
+fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let session_id = status.session_id.clone();
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    let restored = format!("{} why?", tcode_core::quote::link(passage, &source));
+    let own = host
+        .store
+        .read_with(cx, |store, _| store.client_id().to_owned());
+    host.push(
+        Topic::SessionStatus {
+            session_id: session_id.clone(),
+        },
+        ServerEvent::RewindPrefill {
+            session_id,
+            client_id: own,
+            text: restored.clone(),
+            attachments: Vec::new(),
+        },
+    );
+    cx.run_until_parked();
+    draw_settled(cx);
+    assert!(!field_text(&composer, cx).contains('\n'));
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(sent_texts(&host), [restored]);
+}
+
+#[gpui::test]
+fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked(
+    cx: &mut TestAppContext,
+) {
+    let (host, status) = attach(cx);
+    let (composer, cx) = composer_on(&host, status, cx);
+    let (source, passage) = quoted();
+    let offer = |passage: &str, cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| {
+            composer.offer_quote(Some((&source, passage)), cx)
+        });
+        draw_settled(cx);
+    };
+
+    offer(passage, cx);
+    focus_composer(&composer, cx);
+    cx.simulate_input("why?");
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(sent_texts(&host), ["why?"]);
+
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("left");
+    offer(&passage[..9], cx);
+    offer(passage, cx);
+    let card = cx.debug_bounds("composer-card").unwrap();
+    cx.simulate_click(
+        gpui::point(card.left() + px(80.), card.top() + px(24.)),
+        Modifiers::default(),
+    );
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    let quote = tcode_core::quote::link(passage, &source);
+    assert_eq!(sent_texts(&host).last(), Some(&format!("a {quote} b")));
+}
+
 #[gpui::test]
 fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAppContext) {
     for is_draft in [false, true] {
@@ -469,35 +573,6 @@ fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAp
     }
 }
 
-#[derive(Default)]
-struct Recognizer {
-    events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
-    finished: std::rc::Rc<std::cell::Cell<bool>>,
-}
-
-struct Listening(std::rc::Rc<std::cell::Cell<bool>>);
-
-impl tcode_client::speech::SpeechSession for Listening {
-    fn finish(&mut self) {
-        self.0.set(true);
-    }
-}
-
-impl tcode_client::speech::SpeechRecognizer for Recognizer {
-    fn availability(&self, _: &str) -> Result<(), tcode_client::speech::Unavailable> {
-        Ok(())
-    }
-    fn start(
-        &self,
-        _: &str,
-        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
-    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
-    {
-        *self.events.borrow_mut() = Some(events);
-        Ok(Box::new(Listening(self.finished.clone())))
-    }
-}
-
 #[gpui::test]
 fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestAppContext) {
     use tcode_client::speech::SpeechEvent;
@@ -544,27 +619,6 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
     assert_eq!(sent_texts(&host), ["Note: fix the bug before lunch"]);
 }
 
-#[derive(Default)]
-struct Recorder {
-    events: std::cell::RefCell<Option<async_channel::Sender<tcode_client::speech::SpeechEvent>>>,
-    stopped: std::rc::Rc<std::cell::Cell<bool>>,
-}
-
-impl tcode_client::speech::VoiceRecorder for Recorder {
-    fn availability(&self) -> Result<(), tcode_client::speech::Unavailable> {
-        Ok(())
-    }
-    fn start(
-        &self,
-        _: u64,
-        events: async_channel::Sender<tcode_client::speech::SpeechEvent>,
-    ) -> Result<Box<dyn tcode_client::speech::SpeechSession>, tcode_client::speech::SpeechError>
-    {
-        *self.events.borrow_mut() = Some(events);
-        Ok(Box::new(Listening(self.stopped.clone())))
-    }
-}
-
 #[gpui::test]
 fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &mut TestAppContext) {
     use tcode_client::speech::SpeechEvent;
@@ -599,6 +653,8 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     );
     status.requested_model = Some("hears".into());
     let (_composer, cx) = composer_on(&host, status.clone(), cx);
+    cx.simulate_resize(gpui::size(px(340.), px(800.)));
+    draw_settled(cx);
     let speak = |cx: &mut VisualTestContext| {
         let events = recorder.events.borrow().clone().expect("a recording");
         events.try_send(SpeechEvent::Ready).unwrap();
@@ -658,11 +714,78 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     draw_settled(cx);
     let events = speak(cx);
     click_draw(cx, "voice-mic");
-    assert!(recorder.stopped.get());
+    assert!(
+        recorder.stopped.get(),
+        "a row with no room for its other controls still has the one that stops the recording"
+    );
     events.try_send(SpeechEvent::Recorded(vec![1])).unwrap();
+    cx.run_until_parked();
+    draw_settled(cx);
+    recorder.events.take();
+    click_draw(cx, "voice-mic");
+    assert!(
+        recorder.events.borrow().is_none(),
+        "no second recording starts while the first is still on its way"
+    );
     assert_eq!(
         sent_after_upload(cx),
         [(String::new(), vec![PathBuf::from("/host/voice.wav")])]
+    );
+
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    click_draw(cx, "voice-discard");
+    let _ = events.try_send(SpeechEvent::Recorded(vec![3]));
+    assert_eq!(
+        sent_after_upload(cx),
+        [],
+        "a discarded recording is not sent"
+    );
+    assert!(
+        cx.debug_bounds("attached-file-0").is_none(),
+        "a discarded recording is not kept in the draft"
+    );
+    cx.simulate_input("typed");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent_after_upload(cx),
+        [("typed".to_string(), Vec::new())],
+        "the field is back where the waveform stood and has the keyboard"
+    );
+
+    cx.simulate_input("kept");
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    cx.simulate_keystrokes("escape");
+    let _ = events.try_send(SpeechEvent::Recorded(vec![4]));
+    assert_eq!(
+        sent_after_upload(cx),
+        [],
+        "Escape discards the recording from the keyboard"
+    );
+    assert!(
+        cx.debug_bounds("attached-file-0").is_none(),
+        "a recording discarded from the keyboard is not kept in the draft"
+    );
+    cx.simulate_input("!");
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    cx.simulate_keystrokes("enter");
+    events.try_send(SpeechEvent::Recorded(vec![5])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [("kept!".to_string(), vec![PathBuf::from("/host/voice.wav")])],
+        "Enter sends the recording with the draft that waited behind the waveform"
+    );
+
+    click_draw(cx, "voice-mic");
+    let events = speak(cx);
+    click_draw(cx, "send-message");
+    events.try_send(SpeechEvent::Recorded(vec![6])).unwrap();
+    assert_eq!(
+        sent_after_upload(cx),
+        [(String::new(), vec![PathBuf::from("/host/voice.wav")])],
+        "the send button sends a recording that has no text with it"
     );
 
     use_model("deaf", cx);
@@ -1713,6 +1836,8 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
             profile_id: None,
             model: "claude-opus-4-5".into(),
         },
+        lead_effort: None,
+        kind: None,
         lead_mandate: String::new(),
         members: vec![CollaborationMember {
             id: "m1".into(),
@@ -1745,6 +1870,73 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
         sent_texts(&host),
         ["[@GPT-5.4 Mini](tcode-agent://codex/gpt-5.4-mini)"]
     );
+}
+
+#[gpui::test]
+fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme(cx: &mut TestAppContext) {
+    use tcode_protocol::{DualSeat, DualStatus};
+
+    let (host, mut status) = attach(cx);
+    let model = |id: &str| agent::test_support::ev::model_spec(id, false);
+    host.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            model_catalogs: [(
+                ProviderKind::Codex,
+                vec![model("strong"), model("fast"), model("third")],
+            )]
+            .into(),
+            ..Default::default()
+        })),
+    );
+    host.seed_settings(tcode_core::settings::Settings {
+        collaborations: vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "pair", "name": "Pair", "kind": "dual",
+                "lead": {"provider": "codex", "model": "strong"},
+                "members": [{"id": "m1", "provider": "codex", "model": "fast"}],
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    });
+    let seat = |model: &str| DualSeat {
+        provider: ProviderKind::Codex,
+        profile_id: None,
+        model: Some(model.into()),
+        effort: None,
+    };
+    status.collaboration_id = Some("pair".into());
+    status.dual = Some(DualStatus {
+        role: agent::DualRole::Lead,
+        lead: seat("strong"),
+        executor: seat("fast"),
+    });
+    status.requested_model = Some("strong".into());
+    status
+        .provider_option_descriptors
+        .push(agent::OptionDescriptor::Select {
+            id: "effort".into(),
+            label: "Effort".into(),
+            options: vec![agent::SelectOption::new("high", "High")],
+            default_value: Some("high".into()),
+            role: agent::OptionRole::Effort,
+            apply: Default::default(),
+            recommended: None,
+            permissive: None,
+            minimum: None,
+        });
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let (_composer, cx) = composer_on(&host, status, cx);
+
+    assert!(cx.debug_bounds("traits-chip").is_none());
+    assert!(cx.debug_bounds("permission-chip").is_some());
+    cx.simulate_input("@third");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("menu-row-0").is_some());
 }
 
 #[gpui::test]
@@ -1858,6 +2050,8 @@ fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch(cx: &m
                 profile_id: None,
                 model: "claude-opus-4-5".into(),
             },
+            lead_effort: None,
+            kind: None,
             lead_mandate: String::new(),
             members: vec![CollaborationMember {
                 id: "m1".into(),

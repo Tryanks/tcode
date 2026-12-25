@@ -422,10 +422,13 @@ crate::serde_types! {
         SkipDeleteConfirmation(bool),
         LiveCommandPanelDisabled(bool),
         ProviderUpdateChecksDisabled(bool),
+        TcodeUpdateChecksDisabled(bool),
+        NetworkProxy(Option<String>),
         InactiveFrameThrottleDisabled(bool),
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
         ResumeOnLimitReset(bool),
+        ContinueOnRestart(bool),
         BackgroundCommandsOnSteer(bool),
         AutoSettleAfterDays(Option<f64>),
         AutoSettleOnMerge(bool),
@@ -445,6 +448,7 @@ crate::serde_types! {
         ControlMachines(bool),
         ControlAgents(crate::control::AgentScope),
         VisualizeEnabled(bool),
+        TcodePlugin { id: String, enabled: Option<bool> },
         SaveCollaboration(crate::collaboration::Collaboration),
         RemoveCollaboration { id: String },
         ModelGuide(crate::collaboration::ModelGuide),
@@ -463,6 +467,41 @@ crate::serde_types! {
 }
 
 pub const DEFAULT_NEW_PROJECT_DIR: &str = "~/TcodeProjects";
+
+pub fn proxy_endpoint(value: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let (scheme, authority) = match value.split_once("://") {
+        Some((scheme, authority)) => (scheme.to_ascii_lowercase(), authority),
+        None => ("http".to_owned(), value),
+    };
+    let scheme = if scheme == "socks" { "socks5" } else { &scheme };
+    if !matches!(
+        scheme,
+        "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+    ) {
+        return Err(
+            "A proxy must use http://, https://, socks4://, socks4a://, socks5:// or socks5h://.",
+        );
+    }
+    let endpoint = format!("{scheme}://{authority}");
+    let url = url::Url::parse(&endpoint).map_err(|_| "Invalid proxy address.")?;
+    let address = authority.strip_suffix('/').unwrap_or(authority);
+    if !url.has_host()
+        || address.contains(['/', '@', '?', '#', '\\', '%'])
+        || address.chars().any(char::is_whitespace)
+        || address.ends_with(':')
+        || url.port() == Some(0)
+    {
+        return Err("Enter a proxy host and optional port without credentials.");
+    }
+    Ok(Some(endpoint))
+}
 
 fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
     let Some(value) = value.filter(|dir| !dir.trim().is_empty()) else {
@@ -626,10 +665,13 @@ crate::serde_types! {
         = skip_delete_confirmation: bool,
         = live_command_panel_disabled: bool,
         = provider_update_checks_disabled: bool,
+        ? tcode_update_checks_disabled: Option<bool>,
+        ? network_proxy: Option<String>,
         = inactive_frame_throttle_disabled: bool,
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
         + resume_on_limit_reset: bool,
+        = continue_on_restart: bool,
         = background_commands_on_steer: bool,
         #[serde(default = "default_auto_settle_after_days")]
         auto_settle_after_days: Option<f64>,
@@ -644,6 +686,7 @@ crate::serde_types! {
         #[serde(default, skip_serializing_if = "crate::control::ControlSettings::is_default")]
         control: crate::control::ControlSettings,
         ? visualize: VisualizeSettings,
+        ? tcode_plugins: BTreeMap<String, bool>,
         ? collaborations: Vec<crate::collaboration::Collaboration>,
         ? model_guides: Vec<crate::collaboration::ModelGuide>,
         #[serde(default, skip_serializing_if = "crate::control::SettlementAutomation::is_default")]
@@ -708,6 +751,7 @@ impl Default for Settings {
                     scroll_to_latest_on_send: true,
                     shorten_long_commands: true,
                     resume_on_limit_reset: true,
+                    tcode_update_checks_disabled: Some(false),
                     auto_settle_after_days: default_auto_settle_after_days(),
                 }
             };
@@ -716,9 +760,10 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
-            inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
+            network_proxy inactive_frame_throttle_disabled continue_on_restart
+            background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
-            subagents computer_use browser control visualize collaborations model_guides
+            subagents computer_use browser control visualize tcode_plugins collaborations model_guides
             settlement_automation title_generation agent_titles collapsed_projects favorite_models
             project_sort sidebar_layout remote_hosting_enabled traverse remote_host_name
             last_visited last_project_id new_project_dir project_start project_start_custom
@@ -745,6 +790,28 @@ impl Settings {
         self.collaborations
             .iter()
             .find(|collaboration| collaboration.id == id)
+    }
+
+    pub fn tcode_plugin_enabled(&self, id: &str) -> bool {
+        match id {
+            crate::plugin::VISUALIZE => self.visualize.enabled,
+            crate::plugin::TERMINAL => self
+                .tcode_plugins
+                .get(id)
+                .copied()
+                .unwrap_or(self.control.enabled),
+            _ => false,
+        }
+    }
+
+    pub fn tcode_update_checks_enabled(&self) -> bool {
+        !self
+            .tcode_update_checks_disabled
+            .unwrap_or(self.provider_update_checks_disabled)
+    }
+
+    pub fn network_proxy(&self) -> Option<&str> {
+        self.network_proxy.as_deref()
     }
 
     pub fn project_start_dir(&self) -> &str {
@@ -776,6 +843,7 @@ impl Settings {
             ShortenLongCommands => shorten_long_commands,
             BackgroundCommandsOnSteer => background_commands_on_steer,
             ResumeOnLimitReset => resume_on_limit_reset,
+            ContinueOnRestart => continue_on_restart,
             AutoSettleOnMerge => auto_settle_on_merge,
             RemoveAgentCreditsOnMerge => remove_agent_credits_on_merge,
             OrchestrateChildApproval => subagents.child_approval,
@@ -800,6 +868,12 @@ impl Settings {
             LastProject => last_project_id,
             ProjectStart => project_start,
         ]
+            SettingsPatch::TcodeUpdateChecksDisabled(disabled) => {
+                self.tcode_update_checks_disabled = Some(disabled);
+            }
+            SettingsPatch::NetworkProxy(value) => {
+                self.network_proxy = proxy_endpoint(value.as_deref())?;
+            }
             SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
                     .source_control
@@ -819,6 +893,18 @@ impl Settings {
             SettingsPatch::RemoveSourceControlHost { host } => {
                 self.source_control.hosts.remove(&host.trim().to_ascii_lowercase());
             }
+            SettingsPatch::TcodePlugin { id, enabled } => match (id.as_str(), enabled) {
+                (crate::plugin::VISUALIZE, enabled) => {
+                    self.visualize.enabled = enabled.unwrap_or(VisualizeSettings::default().enabled);
+                }
+                (crate::plugin::TERMINAL, Some(enabled)) => {
+                    self.tcode_plugins.insert(id, enabled);
+                }
+                (crate::plugin::TERMINAL, None) => {
+                    self.tcode_plugins.remove(&id);
+                }
+                _ => return Err("This version of Tcode has no such plugin."),
+            },
             SettingsPatch::AutoSettleAfterDays(value) => {
                 self.auto_settle_after_days = auto_settle_days(value)?;
             }
@@ -836,7 +922,9 @@ impl Settings {
                 self.project_merge_methods.insert(project_id, method);
             }
             SettingsPatch::SaveCollaboration(collaboration) => {
-                match self.collaborations.iter_mut().find(|held| held.id == collaboration.id) {
+                let held = self.collaborations.iter_mut().find(|held| held.id == collaboration.id);
+                let collaboration = collaboration.saved_over(held.as_deref())?;
+                match held {
                     Some(held) => *held = collaboration,
                     None => self.collaborations.push(collaboration),
                 }
@@ -875,7 +963,8 @@ impl SettingsPatch {
                 InactiveFrameThrottleDisabled, ScrollToLatestOnSend, ShortenLongCommands
             ];
             restricted_tuple: [
-                SkipDeleteConfirmation, ProviderUpdateChecksDisabled, ResumeOnLimitReset,
+                SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
+                NetworkProxy, ResumeOnLimitReset, ContinueOnRestart,
                 BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
@@ -888,7 +977,7 @@ impl SettingsPatch {
             ];
             restricted_struct: [
                 SourceControlHost, RemoveSourceControlHost, ProjectSettlement, ProjectMergeMethod,
-                RemoveCollaboration
+                RemoveCollaboration, TcodePlugin
             ]
         )
     }
@@ -1109,6 +1198,8 @@ impl Settings {
 
     pub fn migrate_legacy(&mut self) {
         self.unknown.remove("remote_port");
+        self.tcode_update_checks_disabled
+            .get_or_insert(self.provider_update_checks_disabled);
         for (host, legacy) in self.github.take().unwrap_or_default().hosts {
             self.source_control
                 .hosts
@@ -1204,6 +1295,7 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.auto_settle_after_days, Some(3.0));
         assert!(!legacy.auto_settle_on_merge);
+        assert!(!legacy.continue_on_restart);
         assert!(legacy.scroll_to_latest_on_send);
         assert!(!legacy.sidebar_collapsed);
         assert!(!legacy.remote_hosting_enabled);
@@ -1634,6 +1726,69 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(written.get("remote_port"), None);
         assert_eq!(written.get("traverse"), None, "the default is not written");
+    }
+
+    #[test]
+    fn network_proxy_trims_normalizes_and_clears() {
+        let mut settings = Settings::default();
+        for (input, expected) in [
+            (" 127.0.0.1:7890 ", Some("http://127.0.0.1:7890")),
+            (" https://proxy.example/ ", Some("https://proxy.example/")),
+            ("socks://127.0.0.1:1080", Some("socks5://127.0.0.1:1080")),
+            (
+                "SOCKS5H://proxy.example:1080",
+                Some("socks5h://proxy.example:1080"),
+            ),
+        ] {
+            settings
+                .apply(SettingsPatch::NetworkProxy(Some(input.into())))
+                .unwrap();
+            assert_eq!(settings.network_proxy(), expected, "{input}");
+        }
+        for invalid in [
+            "ftp://127.0.0.1:21",
+            "http://",
+            "socks5://   ",
+            "http://:80",
+            "http://user:pass@proxy.example",
+            "host:65536",
+            "host/path",
+            "host?key",
+            "socks5://host:0",
+        ] {
+            assert!(
+                settings
+                    .apply(SettingsPatch::NetworkProxy(Some(invalid.into())))
+                    .is_err(),
+                "{invalid}"
+            );
+            assert_eq!(
+                settings.network_proxy(),
+                Some("socks5h://proxy.example:1080")
+            );
+        }
+        settings
+            .apply(SettingsPatch::NetworkProxy(Some("  ".into())))
+            .unwrap();
+        assert_eq!(settings.network_proxy(), None);
+    }
+
+    #[test]
+    fn a_shared_update_check_switch_splits_and_then_each_stands_alone() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"provider_update_checks_disabled":true}"#).unwrap();
+        settings.migrate_legacy();
+        settings
+            .apply(SettingsPatch::ProviderUpdateChecksDisabled(false))
+            .unwrap();
+        assert!(!settings.tcode_update_checks_enabled());
+        settings
+            .apply(SettingsPatch::TcodeUpdateChecksDisabled(false))
+            .unwrap();
+        settings
+            .apply(SettingsPatch::ProviderUpdateChecksDisabled(true))
+            .unwrap();
+        assert!(settings.tcode_update_checks_enabled());
     }
 
     #[test]

@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = ["fast-apple-datapath"]
+host-network = ["dep:tcode-services"]
 # iroh's Apple-specific UDP fast path; iOS builds disable it.
 fast-apple-datapath = ["iroh/fast-apple-datapath"]
 # The native client host and the Preview adapters a native client shows a
@@ -47,7 +48,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"],
 getrandom = "0.4"
 iroh = { version = "1.7", default-features = false, features = ["metrics", "portmapper", "tls-ring-ml-kem", "unstable-net-report"] }
 log = "0.4"
-mdns-sd = { version = "0.22", default-features = false, features = ["async", "logging"] }
+mdns-sd = { version = "0.23", default-features = false, features = ["async", "logging"] }
 pbkdf2 = { version = "0.13", optional = true }
 russh = { version = "0.66", default-features = false, features = ["ring"], optional = true }
 russh-sftp = { version = "4.0", features = ["raw-string"], optional = true }
@@ -58,7 +59,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-ut
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 tcode-services = { path = "../services", optional = true }
 term = { path = "../term", optional = true }
-ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "socks-proxy"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 

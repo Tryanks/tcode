@@ -1,7 +1,7 @@
-use crate::condition_watch::{self, ConditionWatchNotice};
 use crate::pull_request_watch::{self, WatchNotice};
 
 pub const CONTROL_CALLBACK_PREFIX: &str = "[control] ";
+pub const TERMINAL_CALLBACK_PREFIX: &str = "[control] terminal ";
 pub const ORCHESTRATE_CALLBACK_PREFIX: &str = "[orchestrate] thread ";
 pub const ORCHESTRATE_APPROVAL_PHRASE: &str = "is waiting for approval: ";
 pub const ORCHESTRATE_QUESTION_PHRASE: &str = "is asking (";
@@ -117,12 +117,101 @@ pub fn control_thread(message: &str) -> Option<ControlThread<'_>> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEnding {
+    Exited(i32),
+    Ended,
+    Closed,
+    Stopped,
+    Restarted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalNotice<'a> {
+    pub terminal: u64,
+    pub ending: TerminalEnding,
+    pub command: &'a str,
+}
+
+const TERMINAL_EXITED_PHRASE: &str = "exited with code ";
+const TERMINAL_NOTICE_COMMAND_CHARS: usize = 200;
+
+impl TerminalEnding {
+    fn words(self) -> String {
+        match self {
+            Self::Exited(code) => format!("{TERMINAL_EXITED_PHRASE}{code}"),
+            Self::Ended => "ended without an exit code".into(),
+            Self::Closed => "was closed by the user before its command exited".into(),
+            Self::Stopped => "was stopped by the user".into(),
+            Self::Restarted => "was restarted by the user before its command exited".into(),
+        }
+    }
+
+    fn read(message: &str) -> Option<(Self, &str)> {
+        if let Some(rest) = message.strip_prefix(TERMINAL_EXITED_PHRASE) {
+            let (code, command) = rest.split_once(": ")?;
+            return Some((Self::Exited(code.parse().ok()?), command));
+        }
+        [Self::Ended, Self::Closed, Self::Stopped, Self::Restarted]
+            .into_iter()
+            .find_map(|ending| {
+                let command = message.strip_prefix(&ending.words())?.strip_prefix(": ")?;
+                Some((ending, command))
+            })
+    }
+}
+
+pub fn terminal_notice_text(terminal: u64, ending: TerminalEnding, command: &str) -> String {
+    let line = command.trim_start().lines().next().unwrap_or_default();
+    let (kept, cut) = match line.char_indices().nth(TERMINAL_NOTICE_COMMAND_CHARS) {
+        Some((end, _)) => (&line[..end], "…"),
+        None => (line, ""),
+    };
+    format!(
+        "{TERMINAL_CALLBACK_PREFIX}{terminal} {}: {kept}{cut}",
+        ending.words()
+    )
+}
+
+pub fn terminal_notice(message: &str) -> Option<TerminalNotice<'_>> {
+    let (terminal, rest) = message.strip_prefix("terminal ")?.split_once(' ')?;
+    let (ending, command) = TerminalEnding::read(rest)?;
+    Some(TerminalNotice {
+        terminal: terminal.parse().ok()?,
+        ending,
+        command,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackClass {
+    Orchestrate,
+    Watch,
+    Terminal,
+}
+
+pub fn callback_class(text: &str) -> CallbackClass {
+    if text.starts_with(TERMINAL_CALLBACK_PREFIX) {
+        CallbackClass::Terminal
+    } else if text.starts_with(CONTROL_CALLBACK_PREFIX) {
+        CallbackClass::Watch
+    } else {
+        CallbackClass::Orchestrate
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostNotice {
     Orchestrate(Vec<OrchestrateCallback>),
-    PullRequest { number: u64, notice: WatchNotice },
-    ConditionWatch(ConditionWatchNotice),
+    PullRequest {
+        number: u64,
+        notice: WatchNotice,
+    },
     ReportReminder,
+    HandOver {
+        to: agent::DualRole,
+        note: Option<String>,
+    },
     Control(Vec<String>),
 }
 
@@ -133,8 +222,11 @@ pub fn host_notice(text: &str) -> Option<HostNotice> {
     if text.trim() == CHILD_REPORT_REMINDER.trim() {
         return Some(HostNotice::ReportReminder);
     }
-    if let Some(notice) = condition_watch::parse_message(text) {
-        return Some(HostNotice::ConditionWatch(notice));
+    if let Some((to, note)) = crate::dual::parse_hand_over(text) {
+        return Some(HostNotice::HandOver {
+            to,
+            note: note.map(str::to_owned),
+        });
     }
     if let Some(messages) = parse_control(text) {
         return Some(HostNotice::Control(messages));
@@ -435,5 +527,47 @@ mod tests {
             on_machine(&theirs, "kid", "m1"),
             format!("{CONTROL_CALLBACK_PREFIX}{message}")
         );
+    }
+
+    #[test]
+    fn a_stored_terminal_notice_is_read_back() {
+        let stored = [
+            "[control] terminal 1766563201 exited with code 3: exit 3",
+            "[control] terminal 1766563201 ended without an exit code: cat",
+            "[control] terminal 1766563201 was closed by the user before its command exited: cat",
+            "[control] terminal 1766563201 was stopped by the user: cat",
+            "[control] terminal 1766563201 was restarted by the user before its command exited: echo a: b",
+        ];
+        let Some(HostNotice::Control(messages)) = host_notice(&stored.join("\n\n")) else {
+            panic!("not a control message");
+        };
+        let read: Vec<_> = messages
+            .iter()
+            .map(|message| terminal_notice(message).unwrap())
+            .collect();
+        let notice = |ending, command| TerminalNotice {
+            terminal: 1766563201,
+            ending,
+            command,
+        };
+        assert_eq!(
+            read,
+            [
+                notice(TerminalEnding::Exited(3), "exit 3"),
+                notice(TerminalEnding::Ended, "cat"),
+                notice(TerminalEnding::Closed, "cat"),
+                notice(TerminalEnding::Stopped, "cat"),
+                notice(TerminalEnding::Restarted, "echo a: b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_terminal_notice_names_the_first_200_characters_of_a_command() {
+        let told = |command: &str| terminal_notice_text(7, TerminalEnding::Ended, command);
+        let line = "é".repeat(200);
+        let whole = format!("[control] terminal 7 ended without an exit code: {line}");
+        assert_eq!(told(&format!("{line}\nls")), whole);
+        assert_eq!(told(&format!("{line}é")), format!("{whole}…"));
     }
 }

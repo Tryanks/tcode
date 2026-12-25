@@ -1,4 +1,4 @@
-use agent::{RewindFailure, RewindFailureReason, RewindPreviewResult};
+use agent::{DualRelay, DualRole, RewindFailure, RewindFailureReason, RewindPreviewResult};
 use tcode_core::session::EntryContent;
 use tcode_protocol::{PendingRewind, RewindBlocked, RewindStatus};
 
@@ -7,10 +7,12 @@ use super::*;
 pub(super) struct RewindRequest {
     pub(super) checkpoint_id: String,
     pub(super) mode: RewindMode,
+    pub(super) last_message: Option<String>,
     pub(super) undo_token: Option<String>,
     pub(super) client_id: Option<String>,
     pub(super) waiters: Vec<smol::channel::Sender<AgentEvent>>,
     pub(super) came_from: Option<Box<Backend>>,
+    pub(super) forgets: Vec<DualRole>,
 }
 
 pub(super) struct Backend {
@@ -73,6 +75,7 @@ impl RewindRequest {
             None => SessionCommand::Rewind {
                 checkpoint_id: self.checkpoint_id.clone(),
                 mode: self.mode,
+                last_message: self.last_message.clone(),
             },
         }
     }
@@ -110,24 +113,28 @@ impl AppState {
         if Self::conversation_read_only(&active.meta) {
             return None;
         }
+        let last = active.owner_of(active.timeline.turns.len().saturating_sub(1));
+        let fresh = Self::begins_afresh(active, last);
+        let conversation = fresh || active.meta.dual.is_some();
         let control = active
-            .meta
+            .seat(last)
             .provider
             .caps()
             .rewind
-            .filter(|_| active.timeline.rewind_unavailable.is_none())
+            .filter(|_| !fresh && active.timeline.rewind_unavailable.is_none())
             .or_else(|| {
-                active
-                    .timeline
-                    .has_relays()
-                    .then_some(agent::RewindControl {
-                        modes: &[],
-                        first_turn_conversation: false,
-                        steer_targets: false,
-                        later_history: agent::LaterHistory::Truncated,
-                        preview: agent::RewindPreviewKind::None,
-                        restores_command_edits: false,
-                    })
+                (conversation || active.timeline.has_relays()).then_some(agent::RewindControl {
+                    modes: if conversation {
+                        &[RewindMode::Conversation]
+                    } else {
+                        &[]
+                    },
+                    first_turn_conversation: conversation,
+                    steer_targets: false,
+                    later_history: agent::LaterHistory::Truncated,
+                    preview: agent::RewindPreviewKind::None,
+                    restores_command_edits: false,
+                })
             })?;
         let pending = self.rewind_requests.get(&active.meta.id);
         let blocked = if pending.is_some() {
@@ -144,6 +151,11 @@ impl AppState {
             later_history: control.later_history,
             preview: control.preview,
             restores_command_edits: control.restores_command_edits,
+            last_hand_over: active
+                .timeline
+                .hand_overs()
+                .next_back()
+                .map(|(turn, _)| turn),
             blocked,
             pending: pending.map(|request| PendingRewind {
                 checkpoint_id: request.checkpoint_id.clone(),
@@ -151,6 +163,13 @@ impl AppState {
                 undo: request.undo_token.is_some(),
             }),
         })
+    }
+
+    fn begins_afresh(active: &ActiveSession, role: DualRole) -> bool {
+        let seat = active.seat(role);
+        seat.resume_cursor.is_none()
+            && (seat.handoff_due || active.meta.moved_from.is_some())
+            && !seat.provider.caps().relayed_history
     }
 
     pub(super) fn rewind_checkpoint(
@@ -168,7 +187,10 @@ impl AppState {
             Some(returns) => returns.is_some() && mode == tcode_core::session::RewindReturn::MODE,
             None => status.offers(mode, at.turn, at.steer.is_some()),
         };
-        if status.blocked.is_some() || !offered {
+        let handed_over = at.steer.is_none()
+            && message_in(&active.timeline, at.turn, None)
+                .is_some_and(|(text, _)| tcode_core::dual::opens_hand_over(&text));
+        if status.blocked.is_some() || !offered || handed_over {
             return None;
         }
         let turn = active.timeline.turns.get(at.turn)?;
@@ -230,21 +252,102 @@ impl AppState {
                 session: to.session.clone(),
                 harness_rewinds: to.harness_rewinds,
             });
-        let request = RewindRequest {
+        let mut request = RewindRequest {
             checkpoint_id,
             mode,
+            last_message: active
+                .timeline
+                .last_message(
+                    at.turn,
+                    active.meta.dual.as_ref().map(|dual| dual.id.as_str()),
+                )
+                .map(str::to_owned),
             undo_token: None,
             client_id,
             waiters: Vec::new(),
             came_from: None,
+            forgets: Vec::new(),
         };
+        let undone = Self::hand_overs_undone(active, at.turn, at.steer.is_some());
+        let one_session = active.meta.dual.is_none()
+            && (undone.is_empty() || returns.as_ref().is_some_and(|to| !to.harness_rewinds));
+        if !one_session {
+            return self.begin_dual_rewind(target_id, request, &at, returns.is_some(), undone, cx);
+        }
         match returns {
             Some(to) => self.begin_return(target_id, request, to, cx),
-            None if active.meta.provider.caps().relayed_history => {
+            None if active.meta.provider.caps().relayed_history
+                || Self::begins_afresh(active, DualRole::Lead) =>
+            {
+                request.forgets = vec![DualRole::Lead];
                 self.begin_own_rewind(target_id, request, at.turn, cx)
             }
             None => self.begin_rewind_request(target_id, request, cx),
         }
+    }
+
+    fn hand_overs_undone(active: &ActiveSession, turn: usize, steer: bool) -> Vec<DualRelay> {
+        active
+            .timeline
+            .hand_overs()
+            .filter(|(opened, _)| *opened > turn || (*opened == turn && !steer))
+            .map(|(_, relay)| relay.clone())
+            .collect()
+    }
+
+    fn begin_dual_rewind(
+        &mut self,
+        target_id: &str,
+        mut request: RewindRequest,
+        at: &RewindAt<'_>,
+        elsewhere: bool,
+        undone: Vec<DualRelay>,
+        cx: &mut HostCx,
+    ) -> Option<smol::channel::Receiver<AgentEvent>> {
+        let active = self.resident(target_id)?;
+        let pair = active.meta.dual.as_ref();
+        let owner = active.owner_of(at.turn);
+        let seat = active.seat(owner);
+        let native =
+            !elsewhere
+                && active.timeline.rewind_unavailable.is_none()
+                && !seat.provider.caps().relayed_history
+                && seat.resume_cursor.is_some()
+                && !seat.handoff_due
+                && seat.provider.caps().rewind.is_some_and(|control| {
+                    control.offers(request.mode, at.turn, at.steer.is_some())
+                })
+                && undone.iter().all(|relay| {
+                    pair.is_some_and(|pair| pair.id == relay.pair)
+                        && !(relay.whole && relay.to == owner)
+                });
+        request.forgets = [DualRole::Lead, DualRole::Executor]
+            .into_iter()
+            .filter(|role| {
+                if *role == owner {
+                    !native
+                } else {
+                    undone.iter().any(|relay| relay.to == *role)
+                }
+            })
+            .collect();
+        let restores_files = native || seat.provider.caps().relayed_history;
+        if request.mode.includes_files() && !restores_files {
+            return None;
+        }
+        if active.turn_in_flight || active.timeline.turn_running {
+            self.resident_mut(target_id)?.queue_held = true;
+            self.force_terminate(target_id, cx).ok()?;
+            let active = self.resident_mut(target_id)?;
+            active.queue_held = !active.queue.is_empty();
+        }
+        if !native {
+            return self.begin_own_rewind(target_id, request, at.turn, cx);
+        }
+        if self.resident(target_id)?.role() != owner {
+            self.change_seat(target_id, cx);
+        }
+        self.begin_rewind_request(target_id, request, cx)
     }
 
     pub(super) fn write_journal_dir(&self, session_id: &str) -> PathBuf {
@@ -332,23 +435,24 @@ impl AppState {
                 return;
             }
         };
-        if mode.includes_conversation()
-            && let Some(active) = self.resident_mut(session_id)
-        {
-            active.shutdown_to_idle();
-            active.meta.resume_cursor = None;
-            active.meta.pending_fork = None;
-            active.meta.handoff_due = true;
-        }
-        let made = AgentEvent::RewindCompleted {
-            checkpoint_id,
-            mode,
-            prefill: None,
-            prefill_attachments: Vec::new(),
-            later_history: agent::LaterHistory::Truncated,
-            files,
-            incomplete: None,
-            undo_token: None,
+        let opened_by_relay = self
+            .resident(session_id)
+            .is_some_and(|active| handoff_prompt(&active.timeline, &checkpoint_id).is_some());
+        let made = if opened_by_relay {
+            AgentEvent::RelayUndone {
+                relay: checkpoint_id,
+            }
+        } else {
+            AgentEvent::RewindCompleted {
+                checkpoint_id,
+                mode,
+                prefill: None,
+                prefill_attachments: Vec::new(),
+                later_history: agent::LaterHistory::Truncated,
+                files,
+                incomplete: None,
+                undo_token: None,
+            }
         };
         self.on_rewind_outcome(session_id, made, cx);
     }
@@ -421,10 +525,12 @@ impl AppState {
             RewindRequest {
                 checkpoint_id: checkpoint_id.to_owned(),
                 mode,
+                last_message: None,
                 undo_token: Some(undo_token),
                 client_id: None,
                 waiters: Vec::new(),
                 came_from: None,
+                forgets: Vec::new(),
             },
             cx,
         )
@@ -485,7 +591,11 @@ impl AppState {
             .rewind
             .is_some_and(|control| control.preview != agent::RewindPreviewKind::None);
         let elsewhere =
-            at.steer.is_none() && active.timeline.rewind_return(at.turn, at.turn).is_some();
+            (at.steer.is_none() && active.timeline.rewind_return(at.turn, at.turn).is_some())
+                || !Self::hand_overs_undone(active, at.turn, at.steer.is_some()).is_empty()
+                || active.meta.dual.as_ref().is_some_and(|dual| {
+                    active.timeline.dual_role_at(&dual.id, at.turn) != dual.role
+                });
         let Some(checkpoint_id) = self
             .rewind_checkpoint(active, &at, mode)
             .filter(|_| previews && !elsewhere)
@@ -653,6 +763,20 @@ impl AppState {
                 }
             }
         }
+        let conversation_cut = match &event {
+            AgentEvent::RewindCompleted { mode, .. } => mode.includes_conversation(),
+            AgentEvent::RelayUndone { .. } => true,
+            _ => false,
+        };
+        let forgets = request
+            .as_mut()
+            .map(|request| std::mem::take(&mut request.forgets))
+            .filter(|_| conversation_cut)
+            .unwrap_or_default();
+        self.forget_sessions(session_id, forgets, cx);
+        if conversation_cut && let Some(active) = self.resident_mut(session_id) {
+            active.drop_held_hand_over();
+        }
         if let AgentEvent::RewindCompleted {
             checkpoint_id,
             mode,
@@ -665,7 +789,7 @@ impl AppState {
                 .resident(session_id)
                 .and_then(|active| stored_prompt(&active.timeline, checkpoint_id))
         {
-            prefill.get_or_insert(text);
+            *prefill = Some(text);
             if prefill_attachments.is_empty() {
                 *prefill_attachments = attachments;
             }

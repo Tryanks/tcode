@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::stored as at;
 use agent::assert_ev;
 use agent::test_support::{ev, item};
-use agent::{ApprovalDecision, ApprovalKind, FileChangeKind, RewindMode};
+use agent::{ApprovalDecision, ApprovalKind, FileChangeKind, RewindMode, RunPlace};
 use serde_json::json;
 
 fn s(ts: u64, t: ThreadItem) -> StoredEvent {
@@ -19,6 +19,19 @@ fn running(id: &str) -> ThreadItem {
 }
 fn ran(id: &str) -> ThreadItem {
     item::cmd(id, "ls", ItemStatus::Completed)
+}
+fn a_run(id: &str, status: ItemStatus) -> ThreadItem {
+    item::workflow_run(id, &["Dust"], status)
+}
+fn run_agent(index: u64, status: ItemStatus) -> ThreadItem {
+    item::run_agent("run", index, "shelf", status, RunPlace::default())
+}
+fn queued_agent(index: u64) -> ThreadItem {
+    let place = RunPlace {
+        queued: true,
+        ..RunPlace::default()
+    };
+    item::run_agent("run", index, "shelf", ItemStatus::InProgress, place)
 }
 fn turn_started() -> AgentEvent {
     ev::turn_started("turn-1")
@@ -329,6 +342,7 @@ fn provider_relay_marker_folds_before_the_next_user_message() {
         prompt: None,
         moved_from: None,
         left: None,
+        dual: None,
     };
     let timeline = Timeline::fold_events([
         ev::user("u1", "before"),
@@ -1079,6 +1093,7 @@ fn parented_items_are_dropped_while_subagent_spawn_status_merges() {
             summary: Some("pong".into()),
             model: None,
             effort: Some("high".into()),
+            in_run: None,
         },
         ..spawn.clone()
     };
@@ -1094,6 +1109,115 @@ fn parented_items_are_dropped_while_subagent_spawn_status_merges() {
         EntryContent::Item(ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), model: Some(model), effort: Some(effort), .. })
             if summary == "pong" && model == "opus" && effort == "high"
     );
+}
+
+#[test]
+fn a_runs_agents_join_its_entry_in_index_order_after_the_lead_moved_on() {
+    let timeline = Timeline::fold_events([
+        ev::user("u1", "Sweep"),
+        turn_started(),
+        ev::started(a_run("run", ItemStatus::InProgress)),
+        ev::started(queued_agent(10)),
+        turn_done(),
+        ev::user("u2", "Meanwhile"),
+        ev::turn_started("turn-2"),
+        ev::started(run_agent(2, ItemStatus::InProgress)),
+        ev::completed(run_agent(10, ItemStatus::Completed)),
+    ]);
+    let entries: Vec<_> = timeline.entries.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(entries, ["u1", "run", "u2"]);
+    let agents: Vec<_> = timeline
+        .subagents()
+        .map(|agent| (agent.run, agent.id, agent.content.status()))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            (Some("run"), "run:2", Some(ItemStatus::InProgress)),
+            (Some("run"), "run:10", Some(ItemStatus::Completed)),
+        ]
+    );
+}
+
+#[test]
+fn a_run_agent_starts_when_it_leaves_the_queue_and_a_retry_has_not_ended() {
+    let mut timeline = Timeline::default();
+    let mut times = |event: StoredEvent| {
+        timeline.apply_stored(&event);
+        timeline
+            .subagents()
+            .next()
+            .map(|agent| (agent.ts, agent.finished_ts))
+    };
+    times(s(500, a_run("run", ItemStatus::InProgress)));
+    assert_eq!(times(s(1_000, queued_agent(1))), Some((None, None)));
+    assert_eq!(
+        times(u(2_000, run_agent(1, ItemStatus::InProgress))),
+        Some((Some(2_000), None))
+    );
+    assert_eq!(
+        times(c(3_000, run_agent(1, ItemStatus::Failed))),
+        Some((Some(2_000), Some(3_000)))
+    );
+    assert_eq!(
+        times(u(4_000, run_agent(1, ItemStatus::InProgress))),
+        Some((Some(2_000), None))
+    );
+}
+
+#[test]
+fn process_death_interrupts_a_run_not_yet_backgrounded_and_its_open_agents() {
+    let mut timeline = Timeline::fold_events([
+        ev::started(a_run("run", ItemStatus::InProgress)),
+        ev::completed(run_agent(1, ItemStatus::Completed)),
+        ev::started(run_agent(2, ItemStatus::InProgress)),
+        ev::started(queued_agent(3)),
+        ev::started(running("command")),
+    ]);
+    let interrupted = timeline.interrupted_process_work();
+    let named: Vec<_> = interrupted
+        .iter()
+        .map(|item| {
+            (
+                item.id.as_str(),
+                item.parent_item_id.as_deref(),
+                item.content.status(),
+            )
+        })
+        .collect();
+    let stopped = Some(ItemStatus::Interrupted);
+    assert_eq!(
+        named,
+        [
+            ("run:2", Some("run"), stopped),
+            ("run:3", Some("run"), stopped),
+            ("run", None, stopped),
+        ]
+    );
+    for item in interrupted {
+        timeline.apply_at(None, &ev::completed(item));
+    }
+    assert!(timeline.interrupted_process_work().is_empty());
+}
+
+#[test]
+fn a_run_whose_launch_was_rewound_is_not_shown_again() {
+    let mut events = checkpointed_turns(1);
+    events.extend([
+        ev::started(a_run("run", ItemStatus::InProgress)),
+        ev::started(run_agent(1, ItemStatus::InProgress)),
+        undoable_rewind("checkpoint-1"),
+    ]);
+    let mut timeline = Timeline::fold_events(events);
+    let shown = timeline.entries.clone();
+    for event in [
+        ev::updated(a_run("run", ItemStatus::InProgress)),
+        ev::completed(run_agent(1, ItemStatus::Completed)),
+        ev::completed(a_run("run", ItemStatus::Completed)),
+    ] {
+        timeline.apply_at(None, &event);
+    }
+    assert_eq!(timeline.entries, shown);
 }
 
 #[test]
@@ -1185,6 +1309,22 @@ fn tool_timing_follows_lifecycle_including_updates_failures_and_reused_ids() {
             "start carries terminal status",
             vec![s(1_000, ran("a")), c(3_000, ran("a"))],
             2_000,
+        ),
+        (
+            "an agent of a backgrounded run",
+            vec![
+                s(1_000, a_run("run", ItemStatus::InProgress)),
+                at(
+                    2_000,
+                    AgentEvent::ItemBackgrounded {
+                        item_id: "run".into(),
+                        parent_item_id: None,
+                    },
+                ),
+                s(2_000, run_agent(1, ItemStatus::InProgress)),
+                c(5_000, run_agent(1, ItemStatus::Completed)),
+            ],
+            1_000,
         ),
         (
             "statusless web search",

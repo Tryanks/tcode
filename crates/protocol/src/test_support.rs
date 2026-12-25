@@ -213,8 +213,10 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         queued_messages: Vec::new(),
         background_tasks: Vec::new(),
         native_subagents: Vec::new(),
+        workflow_runs: Vec::new(),
         review_comment_drafts: Vec::new(),
         terminals: Vec::new(),
+        command_terminals: Vec::new(),
         active_terminal_id: None,
         terminal_splits: Vec::new(),
         terminal_contexts: Vec::new(),
@@ -264,5 +266,6 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         options_pending_restart: false,
         injected_tools: None,
         control: None,
+        dual: None,
     }
 }

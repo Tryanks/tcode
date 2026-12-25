@@ -660,6 +660,7 @@ impl SessionActor for OpenCodeActor {
             SessionCommand::Rewind {
                 checkpoint_id,
                 mode,
+                ..
             } => {
                 let event = match self.rewind(&checkpoint_id, mode).await {
                     Ok(event) => event,
@@ -2350,6 +2351,7 @@ impl Mapper {
                     .str_owned("model")
                     .or_else(|| tool.child_model.clone()),
                 effort: None,
+                in_run: None,
             },
             name => {
                 let output = if status == ItemStatus::Completed {
@@ -2368,6 +2370,7 @@ impl Mapper {
                     output,
                     status,
                     family: family.map(Box::new),
+                    workflow: None,
                 }
             }
         };
@@ -2815,6 +2818,7 @@ fn step_usage(tokens: &Value) -> Option<TokenUsage> {
                 .saturating_add(cache_read)
                 .saturating_add(cache_write),
         ),
+        prompt_tokens: Some(input.saturating_add(cache_read).saturating_add(cache_write)),
         ..TokenUsage::default()
     })
 }

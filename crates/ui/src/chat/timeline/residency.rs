@@ -218,6 +218,7 @@ impl TimelineView {
                 let mut md = MdState::new(&text, cx).in_scene(&self.scene, cx);
                 md.sync_from(&entry, text, cx);
                 md.set_streaming(streaming, cx);
+                md.quotes = Some(self.watch_quotes(&md.state, cx));
                 self.md_states.insert(id, md);
                 rebuilt_rows.extend(row);
             }
@@ -228,6 +229,7 @@ impl TimelineView {
             }
         }
         self.place_messages_in_selection(cx);
+        self.sync_quote_highlight(cx);
         let mut rebuilt_rows = rebuilt_rows
             .into_iter()
             .filter(|row| *row < self.rows.len())
@@ -318,6 +320,19 @@ impl TimelineView {
             self.list_state.remeasure_items(row..row + 1);
         }
         cx.notify();
+    }
+
+    pub(super) fn watch_quotes(
+        &self,
+        state: &Entity<crate::markdown::MarkdownState>,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe(
+            state,
+            |this, _, opened: &crate::markdown::QuoteOpened, cx| {
+                this.locate_quote(opened.source.clone(), opened.text.clone(), cx);
+            },
+        )
     }
 
     fn place_messages_in_selection(&self, cx: &mut Context<Self>) {
@@ -432,8 +447,10 @@ impl TimelineView {
             state.sync(desired_text, cx);
         }
         let row = self.markdown_row(&id, cx);
+        state.quotes = Some(self.watch_quotes(&state.state, cx));
         self.md_states.insert(id, state);
         self.place_messages_in_selection(cx);
+        self.sync_quote_highlight(cx);
         if let Some(row) = row.filter(|row| *row < self.rows.len()) {
             self.list_state.remeasure_items(row..row + 1);
         }

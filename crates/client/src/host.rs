@@ -140,6 +140,8 @@ pub struct ClientPreferences {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tray: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_in_tray: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub model_dictation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_recordings: Option<bool>,
@@ -227,11 +229,21 @@ impl DeviceFailure {
 pub trait AppUpdate {
     fn status(&self) -> tcode_protocol::TcodeUpdateStatus;
     fn changes(&self) -> async_channel::Receiver<()>;
+    fn check(&self) {}
     fn download(&self) {}
     fn install(&self) {}
 }
 
+pub trait LaunchAtLogin {
+    fn enabled(&self) -> bool;
+    fn set_enabled(&self, enabled: bool) -> Result<(), String>;
+}
+
 pub trait ClientHost: 'static {
+    fn launch_at_login(&self) -> Option<std::rc::Rc<dyn LaunchAtLogin>> {
+        None
+    }
+
     fn app_update(&self) -> Option<std::rc::Rc<dyn AppUpdate>> {
         None
     }

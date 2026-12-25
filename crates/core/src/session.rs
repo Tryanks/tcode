@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use agent::{
     AgentEvent, ApprovalRequest, ChangeCompleteness, DeltaKind, FileChange, ItemContent,
-    ItemStatus, PlanStep, ResumeCursor, ThreadItem, TokenUsage, ToolFamily, TurnStatus,
-    UserInputDelivery, UserInputQuestion,
+    ItemStatus, PlanStep, ResumeCursor, RunPlace, ThreadItem, TokenUsage, ToolFamily, TurnStatus,
+    UserInputDelivery, UserInputQuestion, WorkflowPhase,
 };
 use serde::{Deserialize, Serialize};
 
@@ -211,6 +211,9 @@ impl StoredEvent {
             AgentEvent::Delta { item_id, .. } | AgentEvent::ItemBackgrounded { item_id, .. } => {
                 Some(item_id)
             }
+            AgentEvent::ProviderRelay {
+                dual: Some(dual), ..
+            } => Some(&dual.id),
             _ => None,
         }
     }
@@ -250,6 +253,70 @@ pub struct TimelineEntry {
     pub finished_ts: Option<u64>,
     pub background: bool,
     pub turn: usize,
+    pub agents: Vec<RunAgent>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunAgent {
+    pub id: String,
+    pub content: ItemContent,
+    pub ts: Option<u64>,
+    pub finished_ts: Option<u64>,
+}
+
+impl RunAgent {
+    pub fn place(&self) -> Option<&RunPlace> {
+        match &self.content {
+            ItemContent::Subagent { in_run, .. } => in_run.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPhase<'a> {
+    pub phase: Option<&'a WorkflowPhase>,
+    pub agents: Vec<&'a RunAgent>,
+}
+
+impl TimelineEntry {
+    pub fn run_phases(&self) -> Vec<RunPhase<'_>> {
+        let EntryContent::Item(ItemContent::ToolCall {
+            workflow: Some(workflow),
+            ..
+        }) = &self.content
+        else {
+            return Vec::new();
+        };
+        let mut phases = vec![RunPhase {
+            phase: None,
+            agents: Vec::new(),
+        }];
+        phases.extend(workflow.phases.iter().map(|phase| RunPhase {
+            phase: Some(phase),
+            agents: Vec::new(),
+        }));
+        for agent in &self.agents {
+            let index = agent.place().and_then(|place| place.phase);
+            let at = phases
+                .iter()
+                .position(|listed| index.is_some() && listed.phase.map(|p| p.index) == index)
+                .unwrap_or(0);
+            phases[at].agents.push(agent);
+        }
+        phases.retain(|listed| listed.phase.is_some() || !listed.agents.is_empty());
+        phases
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TimelineSubagent<'a> {
+    pub id: &'a str,
+    pub run: Option<&'a str>,
+    pub content: &'a ItemContent,
+    pub background: bool,
+    pub ts: Option<u64>,
+    pub finished_ts: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -455,6 +522,8 @@ pub enum EntryContent {
         prompt: Option<String>,
         moved_from: Option<std::path::PathBuf>,
         left: Option<agent::LeftSession>,
+        dual: Option<Box<agent::DualRelay>>,
+        first_request: Option<FirstRequest>,
     },
     ModelChanged {
         from: Option<String>,
@@ -530,13 +599,27 @@ impl Rewound {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstRequest {
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastPrompt {
+    pub tokens: u64,
+    pub window: Option<u64>,
+    pub at: Option<u64>,
+}
+
 fn relay_left_session(
     from: agent::ProviderKind,
     to: agent::ProviderKind,
     moved_from: &Option<std::path::PathBuf>,
     left: &Option<agent::LeftSession>,
+    dual: bool,
 ) -> bool {
-    left.is_some() || moved_from.is_some() || from != to || !from.caps().relayed_history
+    !dual && (left.is_some() || moved_from.is_some() || from != to || !from.caps().relayed_history)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -608,6 +691,7 @@ impl LatestActivity {
                 name,
                 input,
                 family,
+                workflow,
                 ..
             } => match family.as_deref() {
                 Some(ToolFamily::Read { path, .. }) => Self::Read { path: clip(path) },
@@ -616,6 +700,9 @@ impl LatestActivity {
                     name: clip(name),
                     target: family
                         .and_then(ToolFamily::subject)
+                        .or(workflow
+                            .as_ref()
+                            .map(|workflow| workflow.description.as_str()))
                         .map(str::to_owned)
                         .or_else(|| identifying_argument(input))
                         .map(|target| clip(&target)),
@@ -698,6 +785,10 @@ pub struct Timeline {
     relays: usize,
     boundaries: TurnBoundaries,
     next_synthetic_id: u64,
+    dual_holder: agent::DualRole,
+    dual_pair: Option<String>,
+    last_prompts: [Option<LastPrompt>; 2],
+    awaiting_first_request: bool,
     committed_file_change_items: HashSet<String>,
     tool_clock: ToolClock,
     pub elided_outputs: HashMap<String, u64>,
@@ -771,8 +862,15 @@ impl Timeline {
                     to_provider,
                     moved_from,
                     left,
+                    dual,
                     ..
-                } => relay_left_session(*from_provider, *to_provider, moved_from, left),
+                } => relay_left_session(
+                    *from_provider,
+                    *to_provider,
+                    moved_from,
+                    left,
+                    dual.is_some(),
+                ),
                 _ => false,
             })
             .count();
@@ -867,7 +965,7 @@ impl Timeline {
         self.pending_user_input = None;
     }
 
-    fn running_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
+    pub fn running_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
         self.entries
             .iter()
             .filter_map(|entry| match &entry.content {
@@ -882,21 +980,151 @@ impl Timeline {
         self.running_items().filter(|(entry, _)| entry.background)
     }
 
-    pub fn interrupted_process_work(&self) -> Vec<ThreadItem> {
-        self.running_items()
-            .filter(|(entry, content)| {
-                entry.background || matches!(content, ItemContent::Subagent { .. })
-            })
-            .map(|(entry, content)| {
-                let mut content = content.clone();
-                content.set_status(ItemStatus::Interrupted);
-                ThreadItem {
-                    id: entry.id.clone(),
-                    parent_item_id: None,
-                    content,
+    pub fn last_turn_runs_a_command(&self) -> bool {
+        let last = self.turns.len().saturating_sub(1);
+        self.running_items().any(|(entry, content)| {
+            entry.turn == last
+                && !entry.background
+                && matches!(content, ItemContent::CommandExecution { .. })
+        })
+    }
+
+    pub fn subagents(&self) -> impl DoubleEndedIterator<Item = TimelineSubagent<'_>> {
+        self.entries.iter().flat_map(|entry| {
+            let own = match &entry.content {
+                EntryContent::Item(content @ ItemContent::Subagent { .. }) => {
+                    Some(TimelineSubagent {
+                        id: &entry.id,
+                        run: None,
+                        content,
+                        background: entry.background,
+                        ts: entry.ts,
+                        finished_ts: entry.finished_ts,
+                    })
                 }
-            })
+                _ => None,
+            };
+            own.into_iter()
+                .chain(entry.agents.iter().map(|agent| TimelineSubagent {
+                    id: &agent.id,
+                    run: Some(&entry.id),
+                    content: &agent.content,
+                    background: entry.background,
+                    ts: agent.ts,
+                    finished_ts: agent.finished_ts,
+                }))
+        })
+    }
+
+    pub fn interrupted_process_work(&self) -> Vec<ThreadItem> {
+        let interrupted = |id: &str, run: Option<&str>, content: &ItemContent| {
+            let mut content = content.clone();
+            content.set_status(ItemStatus::Interrupted);
+            ThreadItem::child(id, run.map(str::to_owned), content)
+        };
+        let calls = self
+            .running_items()
+            .filter(|(entry, content)| match content {
+                ItemContent::Subagent { .. } => false,
+                ItemContent::ToolCall {
+                    workflow: Some(_), ..
+                } => true,
+                _ => entry.background,
+            });
+        self.subagents()
+            .filter(|subagent| item_is_in_progress(subagent.content))
+            .map(|subagent| interrupted(subagent.id, subagent.run, subagent.content))
+            .chain(calls.map(|(entry, content)| interrupted(&entry.id, None, content)))
             .collect()
+    }
+
+    fn measure_first_request(&mut self, measured: FirstRequest) {
+        let relay = self.entries.iter_mut().rev().find(|entry| {
+            matches!(
+                &entry.content,
+                EntryContent::ProviderRelay { dual: Some(_), .. }
+            )
+        });
+        if let Some(entry) = relay
+            && let EntryContent::ProviderRelay { first_request, .. } =
+                &mut Arc::make_mut(entry).content
+        {
+            *first_request = Some(measured);
+        }
+    }
+
+    fn settle_dual_holder(&mut self) {
+        self.dual_holder = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.content {
+                EntryContent::ProviderRelay {
+                    dual: Some(dual), ..
+                } => Some(dual.to),
+                _ => None,
+            })
+            .unwrap_or_default();
+    }
+
+    pub fn last_prompt(&self, role: agent::DualRole) -> Option<LastPrompt> {
+        self.last_prompts[role as usize]
+    }
+
+    fn dual_relays(&self) -> impl DoubleEndedIterator<Item = (usize, &agent::DualRelay)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match &entry.content {
+                EntryContent::ProviderRelay {
+                    dual: Some(dual), ..
+                } => Some((index, dual.as_ref())),
+                _ => None,
+            })
+    }
+
+    pub fn hand_overs(&self) -> impl DoubleEndedIterator<Item = (usize, &agent::DualRelay)> {
+        self.dual_relays()
+            .map(|(index, dual)| (self.entries[index].turn, dual))
+    }
+
+    pub fn dual_role_at(&self, pair: &str, turn: usize) -> agent::DualRole {
+        self.hand_overs()
+            .rev()
+            .find(|(opened, dual)| dual.pair == pair && *opened <= turn)
+            .map_or(agent::DualRole::Lead, |(_, dual)| dual.to)
+    }
+
+    pub fn last_message(&self, turn: usize, pair: Option<&str>) -> Option<&str> {
+        let end = self
+            .left_session(turn)
+            .map_or(self.turns.len(), |left| left.relay_turn);
+        let same_session = |at: usize| {
+            pair.is_none_or(|pair| self.dual_role_at(pair, at) == self.dual_role_at(pair, turn))
+        };
+        (0..end)
+            .rev()
+            .filter(|at| same_session(*at))
+            .find_map(|at| {
+                let turn = self.turns.get(at)?;
+                turn.steer_checkpoints
+                    .last()
+                    .map(|(_, checkpoint)| checkpoint)
+                    .or(turn.provider_checkpoint_id.as_ref())
+            })
+            .map(String::as_str)
+    }
+
+    pub fn missed_from(&self, pair: &str, role: agent::DualRole) -> Option<usize> {
+        let mut missed = None;
+        for (index, dual) in self.dual_relays().filter(|(_, dual)| dual.pair == pair) {
+            if dual.to == role {
+                missed = None;
+            } else {
+                missed.get_or_insert(index);
+            }
+        }
+        missed
     }
 
     pub fn has_relays(&self) -> bool {
@@ -914,9 +1142,16 @@ impl Timeline {
                 to_provider,
                 moved_from,
                 left,
+                dual,
                 ..
             } if found(entry.turn)
-                && relay_left_session(*from_provider, *to_provider, moved_from, left) =>
+                && relay_left_session(
+                    *from_provider,
+                    *to_provider,
+                    moved_from,
+                    left,
+                    dual.is_some(),
+                ) =>
             {
                 Some(LeftTurn {
                     relay_turn: entry.turn,
@@ -1079,13 +1314,18 @@ impl Timeline {
                 prompt,
                 moved_from,
                 left,
+                dual,
             } => {
                 let turn = self.begin_user_turn();
-                if relay_left_session(*from_provider, *to_provider, moved_from, left) {
+                if relay_left_session(*from_provider, *to_provider, moved_from, left, dual.is_some()) {
                     self.relays += 1;
                 }
-                self.push_synthetic_in_turn(
-                    "relay",
+                let id = match dual {
+                    Some(dual) => dual.id.clone(),
+                    None => self.synthetic_id("relay", ts),
+                };
+                self.push_entry(
+                    id,
                     turn,
                     ts,
                     EntryContent::ProviderRelay {
@@ -1096,8 +1336,21 @@ impl Timeline {
                         prompt: prompt.clone(),
                         moved_from: moved_from.clone(),
                         left: left.clone(),
+                        dual: dual.clone().map(Box::new),
+                        first_request: None,
                     },
                 );
+                if let Some(dual) = dual {
+                    if self.dual_pair.as_ref() != Some(&dual.pair) {
+                        self.dual_pair = Some(dual.pair.clone());
+                        let last = self.last_prompts[self.dual_holder as usize];
+                        self.last_prompts = [None; 2];
+                        self.last_prompts[dual.from as usize] = last;
+                    }
+                    self.dual_holder = dual.to;
+                    self.last_served_model.clone_from(to_model);
+                    self.awaiting_first_request = true;
+                }
             }
             AgentEvent::SessionStarted {
                 provider_session_id,
@@ -1317,11 +1570,13 @@ impl Timeline {
                 }
             }
             AgentEvent::ItemStarted(item) => {
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Started);
                 self.track_tool_item(ts, item, ToolLifecycle::Started);
             }
+            AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item)
+                if self.run_launch_unheld(item) => {}
             AgentEvent::ItemUpdated(item) => {
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Updated);
                 self.track_tool_item(ts, item, ToolLifecycle::Updated);
             }
             AgentEvent::ItemBackgrounded {
@@ -1339,7 +1594,7 @@ impl Timeline {
             }
             AgentEvent::ItemCompleted(item) => {
                 let observed = self.item_entry(&item.id).is_some();
-                self.upsert_item(ts, item);
+                self.upsert_item(ts, item, ToolLifecycle::Completed);
                 if observed
                     && item.parent_item_id.is_none()
                     && let Some(position) = self.item_entry(&item.id)
@@ -1416,9 +1671,9 @@ impl Timeline {
             }
             AgentEvent::TokenUsage(usage) => {
                 let mut usage = *usage;
-                usage.context_window = usage
-                    .context_window
-                    .or(self.usage.and_then(|u| u.context_window));
+                let reported_window = usage.context_window;
+                usage.context_window =
+                    reported_window.or(self.usage.and_then(|u| u.context_window));
                 if usage.turn_processed_tokens.is_some() || usage.total_processed_tokens.is_none() {
                     usage.total_processed_tokens = self
                         .usage
@@ -1426,6 +1681,25 @@ impl Timeline {
                         .or(usage.total_processed_tokens);
                 }
                 self.usage = Some(usage);
+                if self.turn_running
+                    && usage.freshness == agent::ContextFreshness::Current
+                    && let Some(tokens) = usage.prompt_tokens
+                {
+                    let last = &mut self.last_prompts[self.dual_holder as usize];
+                    *last = Some(LastPrompt {
+                        tokens,
+                        window: reported_window.or(last.and_then(|last| last.window)),
+                        at: ts,
+                    });
+                    if std::mem::take(&mut self.awaiting_first_request)
+                        && let Some(cached_tokens) = usage.cached_input_tokens
+                    {
+                        self.measure_first_request(FirstRequest {
+                            prompt_tokens: tokens,
+                            cached_tokens,
+                        });
+                    }
+                }
             }
             AgentEvent::RequestRetry { message } => {
                 let content = EntryContent::RequestRetry {
@@ -1464,6 +1738,7 @@ impl Timeline {
                     finished_ts: None,
                     background: false,
                     turn: entry.turn,
+                    agents: Vec::new(),
                 });
             }
             AgentEvent::SessionClosed { reason } => {
@@ -1514,6 +1789,8 @@ impl Timeline {
                     usage.input_tokens = None;
                     usage.cached_input_tokens = None;
                     usage.output_tokens = None;
+                    usage.prompt_tokens = None;
+                    self.last_prompts[self.dual_holder as usize] = None;
                 }
                 self.push_synthetic(
                     "compacted",
@@ -1537,6 +1814,9 @@ impl Timeline {
     }
 
     fn track_tool_item(&mut self, ts: Option<u64>, item: &ThreadItem, lifecycle: ToolLifecycle) {
+        if item.run_id().is_some() {
+            return;
+        }
         let Some(state) = tool_item_state(&item.content) else {
             return;
         };
@@ -1571,6 +1851,7 @@ impl Timeline {
             finished_ts: None,
             background: false,
             turn,
+            agents: Vec::new(),
         }));
     }
 
@@ -1619,6 +1900,9 @@ impl Timeline {
         });
         rewound.removed = self.entries.split_off(from);
         self.reindex_entries();
+        self.last_prompts = [None; 2];
+        self.awaiting_first_request = false;
+        self.settle_dual_holder();
         let kept = cut.turn + usize::from(cut.steer.is_some());
         rewound.removed_meta = self.turns.split_off(kept.min(self.turns.len()));
         rewound.removed_turns = rewound.removed_meta.len();
@@ -1673,6 +1957,7 @@ impl Timeline {
             entry
         }));
         self.reindex_entries();
+        self.settle_dual_holder();
         self.tool_clock = ToolClock::default();
         self.last_turn_status = self.turns.last().and_then(|turn| turn.status);
     }
@@ -1760,7 +2045,11 @@ impl Timeline {
             .map(|position| self.entries[position].turn)
     }
 
-    fn upsert_item(&mut self, ts: Option<u64>, item: &ThreadItem) {
+    fn upsert_item(&mut self, ts: Option<u64>, item: &ThreadItem, lifecycle: ToolLifecycle) {
+        if let Some(run_id) = item.run_id() {
+            self.upsert_run_agent(ts, run_id, item, lifecycle);
+            return;
+        }
         if item.parent_item_id.is_some() {
             return;
         }
@@ -1782,6 +2071,49 @@ impl Timeline {
                 self.ensure_turn()
             };
             self.push_entry(item.id.clone(), turn, ts, incoming);
+        }
+    }
+
+    fn run_launch_unheld(&mut self, item: &ThreadItem) -> bool {
+        matches!(
+            item.content,
+            ItemContent::ToolCall {
+                workflow: Some(_),
+                ..
+            }
+        ) && self.item_entry(&item.id).is_none()
+    }
+
+    fn upsert_run_agent(
+        &mut self,
+        ts: Option<u64>,
+        run_id: &str,
+        item: &ThreadItem,
+        lifecycle: ToolLifecycle,
+    ) {
+        let Some(position) = self.last_entry(run_id) else {
+            return;
+        };
+        let agents = &mut Arc::make_mut(&mut self.entries[position]).agents;
+        let mut incoming = RunAgent {
+            id: item.id.clone(),
+            content: item.content.clone(),
+            ts: None,
+            finished_ts: ts.filter(|_| lifecycle == ToolLifecycle::Completed),
+        };
+        incoming.ts = ts.filter(|_| incoming.place().is_some_and(|place| !place.queued));
+        let index = |id: &str| RunPlace::index_of(run_id, id).unwrap_or(u64::MAX);
+        match agents.iter_mut().find(|agent| agent.id == item.id) {
+            Some(known) => {
+                let content = std::mem::replace(&mut known.content, incoming.content.clone());
+                known.content = merge_item(content, incoming.content);
+                known.ts = known.ts.or(incoming.ts);
+                known.finished_ts = incoming.finished_ts;
+            }
+            None => {
+                let at = agents.partition_point(|agent| index(&agent.id) <= index(&incoming.id));
+                agents.insert(at, incoming);
+            }
         }
     }
 
@@ -1920,66 +2252,71 @@ fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent
             status,
             attachments,
         },
+        (EntryContent::Item(existing), EntryContent::Item(incoming)) => {
+            EntryContent::Item(merge_item(existing, incoming))
+        }
+        (_, incoming) => incoming,
+    }
+}
+
+fn merge_item(existing: ItemContent, incoming: ItemContent) -> ItemContent {
+    match (existing, incoming) {
         (
-            EntryContent::Item(ItemContent::AssistantMessage { text: old, .. }),
-            EntryContent::Item(ItemContent::AssistantMessage {
+            ItemContent::AssistantMessage { text: old, .. },
+            ItemContent::AssistantMessage {
                 text: new,
                 summarized,
-            }),
-        ) => EntryContent::Item(ItemContent::AssistantMessage {
+            },
+        ) => ItemContent::AssistantMessage {
             text: merge_text(old, new),
             summarized,
-        }),
+        },
+        (ItemContent::Reasoning { text: old }, ItemContent::Reasoning { text: new }) => {
+            ItemContent::Reasoning {
+                text: merge_text(old, new),
+            }
+        }
         (
-            EntryContent::Item(ItemContent::Reasoning { text: old }),
-            EntryContent::Item(ItemContent::Reasoning { text: new }),
-        ) => EntryContent::Item(ItemContent::Reasoning {
-            text: merge_text(old, new),
-        }),
-        (
-            EntryContent::Item(
-                ItemContent::Plan { markdown: old }
-                | ItemContent::AssistantMessage { text: old, .. },
-            ),
-            EntryContent::Item(ItemContent::Plan { markdown: new }),
-        ) => EntryContent::Item(ItemContent::Plan {
+            ItemContent::Plan { markdown: old } | ItemContent::AssistantMessage { text: old, .. },
+            ItemContent::Plan { markdown: new },
+        ) => ItemContent::Plan {
             markdown: merge_text(old, new),
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::PlanModeEntered { reason: old }),
-            EntryContent::Item(ItemContent::PlanModeEntered { reason: new }),
-        ) => EntryContent::Item(ItemContent::PlanModeEntered {
+            ItemContent::PlanModeEntered { reason: old },
+            ItemContent::PlanModeEntered { reason: new },
+        ) => ItemContent::PlanModeEntered {
             reason: new.or(old),
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::CommandExecution {
+            ItemContent::CommandExecution {
                 output: old_output, ..
-            }),
-            EntryContent::Item(ItemContent::CommandExecution {
+            },
+            ItemContent::CommandExecution {
                 command,
                 input,
                 output,
                 exit_code,
                 status,
-            }),
-        ) => EntryContent::Item(ItemContent::CommandExecution {
+            },
+        ) => ItemContent::CommandExecution {
             command,
             input,
             output: merge_text(old_output, output),
             exit_code,
             status,
-        }),
+        },
         (
-            EntryContent::Item(ItemContent::FileChange {
+            ItemContent::FileChange {
                 changes: existing_changes,
                 ..
-            }),
-            EntryContent::Item(ItemContent::FileChange {
+            },
+            ItemContent::FileChange {
                 mut changes,
                 status,
                 output,
                 command,
-            }),
+            },
         ) => {
             for change in &mut changes {
                 if change.diff.is_none()
@@ -1991,36 +2328,62 @@ fn merge_content(existing: EntryContent, incoming: EntryContent) -> EntryContent
                     change.diff = Some(existing_diff.clone());
                 }
             }
-            EntryContent::Item(ItemContent::FileChange {
+            ItemContent::FileChange {
                 changes,
                 status,
                 output,
                 command,
-            })
+            }
         }
         (
-            EntryContent::Item(ItemContent::Subagent {
+            ItemContent::ToolCall {
+                workflow: old_workflow,
+                ..
+            },
+            ItemContent::ToolCall {
+                image_reads,
+                name,
+                input,
+                output,
+                status,
+                family,
+                workflow,
+            },
+        ) => ItemContent::ToolCall {
+            image_reads,
+            name,
+            input,
+            output,
+            status,
+            family,
+            workflow: workflow.or(old_workflow),
+        },
+        (
+            ItemContent::Subagent {
                 summary: old_summary,
                 model: old_model,
                 effort: old_effort,
+                in_run: old_in_run,
                 ..
-            }),
-            EntryContent::Item(ItemContent::Subagent {
+            },
+            ItemContent::Subagent {
                 agent_type,
                 description,
                 status,
                 summary,
                 model,
                 effort,
-            }),
-        ) => EntryContent::Item(ItemContent::Subagent {
+                in_run,
+            },
+        ) => ItemContent::Subagent {
             agent_type,
             description,
             status,
             summary: summary.or(old_summary),
             model: model.or(old_model),
             effort: effort.or(old_effort),
-        }),
+            in_run: in_run.or(old_in_run),
+        },
         (_, incoming) => incoming,
     }
 }

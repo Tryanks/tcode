@@ -7,6 +7,14 @@ pub(crate) struct DiffFocus {
     pub path: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SideTarget {
+    Thread(String),
+    Question(u64),
+    NewQuestion,
+    Terminal(u64),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ConversationUiState {
     pub right_panel_open: bool,
@@ -19,7 +27,7 @@ pub(crate) struct ConversationUiState {
     pub diff_refresh_generation: u64,
     pub terminal_open: bool,
     pub terminal_height: f32,
-    pub side_thread: Option<String>,
+    pub side: Option<SideTarget>,
 }
 
 impl ConversationUiState {
@@ -35,7 +43,7 @@ impl ConversationUiState {
             diff_refresh_generation: 0,
             terminal_open,
             terminal_height,
-            side_thread: None,
+            side: None,
         }
     }
 

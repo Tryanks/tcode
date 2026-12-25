@@ -406,7 +406,7 @@ impl SessionsSidebar {
         let auto_settle_enabled = state.auto_settle_enabled;
         let follow_up = meta.follow_up.is_some();
         let parked = meta.parked_at.is_some();
-        let watching = state.wakes.notify > 0 || state.wakes.conditions > 0;
+        let watching = state.wakes.notify > 0;
         let hover = self.hover.clone();
         let row_key = state.row_key.clone();
         let draft = state.draft;

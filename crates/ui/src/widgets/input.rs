@@ -36,8 +36,22 @@ pub(crate) fn commit_marked_text<M: gpui_base::input::InputModeKind>(
     }
 }
 
+pub(crate) fn marked_range<M: gpui_base::input::InputModeKind>(
+    state: &mut gpui_base::input::InputBaseState<M>,
+    window: &mut Window,
+    cx: &mut gpui::Context<gpui_base::input::InputBaseState<M>>,
+) -> Option<std::ops::Range<usize>> {
+    use gpui::EntityInputHandler as _;
+    use gpui_base::input::RopeExt as _;
+    let marked = state.marked_text_range(window, cx)?;
+    let text = state.text();
+    Some(text.offset_utf16_to_offset(marked.start)..text.offset_utf16_to_offset(marked.end))
+}
+
 // upstream: #1258
 const IMPERCEPTIBLE: f32 = f32::EPSILON;
+
+pub(crate) const MULTI_LINE_PADDING_Y: f32 = 8.;
 
 fn preedit_caret<M: gpui_base::input::InputModeKind>(
     state: &gpui_base::input::InputBaseState<M>,
@@ -86,9 +100,12 @@ macro_rules! dispatch_state {
 
 type TokenRender =
     std::rc::Rc<dyn Fn(&gpui_base::input::InlineTokenContext, &mut Window, &mut App) -> AnyElement>;
+type TokenClick =
+    std::rc::Rc<dyn Fn(&gpui_base::input::InlineTokenClickEvent, &mut Window, &mut App)>;
 #[derive(Clone, Default)]
 struct TokenPresentation {
     render: Option<TokenRender>,
+    click: Option<TokenClick>,
 }
 
 trait EditorElement {
@@ -106,6 +123,9 @@ impl EditorElement for Entity<TextareaState> {
         let mut area = gpui_base::input::Textarea::new(self);
         if let Some(render) = presentation.render {
             area = area.token(move |token, window, cx| render(token, window, cx));
+        }
+        if let Some(click) = presentation.click {
+            area = area.on_token_click(move |event, window, cx| click(event, window, cx));
         }
         area.into_any_element()
     }
@@ -313,8 +333,8 @@ impl RenderOnce for Input {
                 Edges {
                     left: px(10.),
                     right: px(10.),
-                    top: px(8.),
-                    bottom: px(8.),
+                    top: px(MULTI_LINE_PADDING_Y),
+                    bottom: px(MULTI_LINE_PADDING_Y),
                 }
             } else {
                 Edges::default()
@@ -408,8 +428,14 @@ impl RenderOnce for Input {
                     .text_color(foreground),
                 editor,
                 gpui::canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
                     move |bounds, hitbox, window, cx| {
+                        let scrolled = input_entity.clone();
+                        crate::scroll::watch(
+                            hitbox,
+                            move |cx| scrolled.read(cx).scroll_offset(),
+                            window,
+                        );
                         if cfg!(target_family = "wasm") && !disabled {
                             let focus = focus.clone();
                             window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
@@ -425,7 +451,7 @@ impl RenderOnce for Input {
                             if phase.bubble()
                                 && event.phase == TouchPhase::Started
                                 && !window.default_prevented()
-                                && bounds.contains(&event.start_position)
+                                && hitbox.is_hovered(window)
                                 && !disabled
                             {
                                 crate::haptics::long_press();
@@ -509,6 +535,14 @@ impl Textarea {
         self.input.tokens.render = Some(std::rc::Rc::new(move |token, window, cx| {
             render(token, window, cx).into_any_element()
         }));
+        self
+    }
+
+    pub fn on_token_click(
+        mut self,
+        listener: impl Fn(&gpui_base::input::InlineTokenClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.input.tokens.click = Some(std::rc::Rc::new(listener));
         self
     }
 }

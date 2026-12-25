@@ -18,7 +18,7 @@ tcode-core = { path = "../core" }
 tcode-services = { path = "../services" }
 tcode-speech = { path = "../speech", features = ["microphone"] }
 tcode-protocol = { path = "../protocol" }
-tcode-traverse = { path = "../traverse", features = ["native", "ssh"] }
+tcode-traverse = { path = "../traverse", features = ["native", "ssh", "host-network"] }
 tcode-runtime = { path = "../runtime" }
 tcode-ui = { path = "../ui" }
 computer-use-mcp = { path = "../computer-use-mcp" }
@@ -42,16 +42,19 @@ wayland-backend = { version = "0.3.15", features = ["client_system", "dlopen"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
-zbus = "5"
+zbus = "6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSButton", "NSCell", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSGeometry", "NSString"] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "AE", "AEDataModel", "AERegistry", "AppleEvents"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-services", "NSAppleEventDescriptor", "NSAppleEventManager", "NSData", "NSError", "NSGeometry", "NSString"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", features = ["std"] }
+windows-registry = "0.6.1"
 windows = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

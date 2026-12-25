@@ -99,10 +99,44 @@ pub(crate) enum TimelineContinuity {
 pub(crate) struct TurnIndexCache {
     entries: Vec<(Weak<TimelineEntry>, usize)>,
     turns: Vec<TurnIndexMeta>,
+    hand_overs: Vec<HandOver>,
     expanded: HashSet<String>,
 }
 
+#[derive(Debug)]
+struct HandOver {
+    entry: usize,
+    turn: usize,
+    from_model: Option<String>,
+}
+
+impl HandOver {
+    fn of(index: usize, entry: &TimelineEntry) -> Option<Self> {
+        match &entry.content {
+            EntryContent::ProviderRelay {
+                from_model,
+                dual: Some(_),
+                ..
+            } => Some(Self {
+                entry: index,
+                turn: entry.turn,
+                from_model: from_model.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl TurnIndexCache {
+    pub(crate) fn model_before_next_hand_over(&self, turn: usize) -> Option<Option<&str>> {
+        let next = self
+            .hand_overs
+            .partition_point(|hand_over| hand_over.turn <= turn);
+        self.hand_overs
+            .get(next)
+            .map(|hand_over| hand_over.from_model.as_deref())
+    }
+
     pub(crate) fn sync(
         &mut self,
         items: &mut Vec<TimelineRow>,
@@ -172,6 +206,17 @@ impl TurnIndexCache {
         items.truncate(kept);
         items.extend(suffix);
 
+        self.hand_overs.truncate(
+            self.hand_overs
+                .partition_point(|hand_over| hand_over.entry < entry_divergence),
+        );
+        self.hand_overs.extend(
+            entries
+                .iter()
+                .enumerate()
+                .skip(entry_divergence)
+                .filter_map(|(index, entry)| HandOver::of(index, entry)),
+        );
         self.entries.truncate(entry_divergence);
         self.entries.extend(
             entries[entry_divergence..]
@@ -320,6 +365,7 @@ fn index_rows_from(
                     std::mem::discriminant(&entry.content).hash(&mut content);
                     entry.ts.hash(&mut content);
                     entry.background.hash(&mut content);
+                    hash_run_agents(entry, &mut content);
                     hash_entry_shape(&entry.content, &mut content);
                     for key in disclosure_keys(&entry.content, &entry.id) {
                         expanded.contains(&key).hash(&mut content);
@@ -419,6 +465,32 @@ fn segment_parts(
     parts
 }
 
+fn hash_run_agents(entry: &TimelineEntry, hash: &mut DefaultHasher) {
+    if crate::workflow_run::workflow(entry).is_some() {
+        entry.finished_ts.hash(hash);
+    }
+    for agent in &entry.agents {
+        (&agent.id, agent.ts, agent.finished_ts).hash(hash);
+        let ItemContent::Subagent {
+            agent_type,
+            description,
+            status,
+            summary,
+            in_run,
+            ..
+        } = &agent.content
+        else {
+            continue;
+        };
+        (agent_type, description, summary).hash(hash);
+        std::mem::discriminant(status).hash(hash);
+        in_run
+            .as_ref()
+            .map(|place| (place.phase, place.queued, &place.cached_from))
+            .hash(hash);
+    }
+}
+
 fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
     if let EntryContent::Item(item) = content {
         std::mem::discriminant(item).hash(hash);
@@ -481,8 +553,17 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
             output,
             status,
             image_reads,
+            workflow,
             ..
         }) => {
+            if let Some(workflow) = workflow {
+                workflow.name.hash(hash);
+                workflow.description.hash(hash);
+                workflow.summary.hash(hash);
+                for phase in &workflow.phases {
+                    (phase.index, &phase.title).hash(hash);
+                }
+            }
             image_reads.len().hash(hash);
             name.len().hash(hash);
             input.to_string().len().hash(hash);
@@ -496,6 +577,7 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
             summary,
             model,
             effort,
+            ..
         }) => {
             agent_type.len().hash(hash);
             description.len().hash(hash);
@@ -518,13 +600,25 @@ fn hash_entry_shape(content: &EntryContent, hash: &mut DefaultHasher) {
         }
         EntryContent::ProviderRelay {
             from_provider,
+            from_model,
             to_provider,
+            to_model,
             prompt,
+            dual,
+            first_request,
             ..
         } => {
             from_provider.hash(hash);
             to_provider.hash(hash);
             prompt.as_ref().map(String::len).hash(hash);
+            if let Some(dual) = dual {
+                (from_model, to_model).hash(hash);
+                dual.note.as_ref().map(String::len).hash(hash);
+                (dual.whole, dual.known_tokens, dual.idle_ms).hash(hash);
+                first_request
+                    .map(|first| (first.prompt_tokens, first.cached_tokens))
+                    .hash(hash);
+            }
         }
         EntryContent::ModelChanged { from, to, reason } => {
             from.hash(hash);

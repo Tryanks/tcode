@@ -6,6 +6,7 @@ mod goal;
 mod plan;
 mod pull_requests;
 pub(super) mod screen;
+mod side_questions;
 mod stack;
 mod thread;
 
@@ -18,7 +19,7 @@ use gpui::WeakEntity;
 use gpui_base::StyledExt as _;
 use tcode_core::ui::RightTab;
 
-use super::{ChatView, TimelineView};
+use super::{ChatView, TimelineView, command_terminals};
 use crate::material::{
     CARD_INSET, CHAT_CONTENT_MAX_WIDTH, CHAT_CONTENT_MIN_PADDING, CHAT_RAIL_EDGE, CHAT_RAIL_GAP,
     CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST, CHAT_SIDE_GRIP, PANEL_CONTENT_MIN_WIDTH,
@@ -100,6 +101,14 @@ impl BodyLayout {
 
     pub(super) fn side_width(&self) -> Pixels {
         self.side_width
+    }
+
+    pub(super) fn fits_side(&self) -> bool {
+        fits(
+            f32::from(self.body),
+            PANEL_CONTENT_MIN_WIDTH + CHAT_SIDE_GRIP,
+            CHAT_CONTENT_MAX_WIDTH,
+        )
     }
 
     pub(super) fn side_presence(&self) -> f32 {
@@ -253,6 +262,8 @@ pub(super) enum RailCard {
     Goal,
     Plan,
     Agents,
+    SideQuestions,
+    Terminals,
     Commands,
     Screen,
     Changes,
@@ -261,10 +272,12 @@ pub(super) enum RailCard {
 }
 
 impl RailCard {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Goal,
         Self::Plan,
         Self::Agents,
+        Self::SideQuestions,
+        Self::Terminals,
         Self::Commands,
         Self::Screen,
         Self::Changes,
@@ -277,11 +290,13 @@ impl RailCard {
             Self::Goal => "goal",
             Self::Plan => "plan",
             Self::Agents => "agents",
+            Self::SideQuestions => "side-questions",
             Self::Commands => "commands",
             Self::Screen => "screen",
             Self::Changes => "changes",
             Self::PullRequests => "pull-requests",
             Self::Thread => "thread",
+            Self::Terminals => "terminal",
         }
     }
 
@@ -290,11 +305,13 @@ impl RailCard {
             Self::Goal => tr!("chat.rail_goal"),
             Self::Plan => tr!("chat.rail_plan"),
             Self::Agents => tr!("chat.rail_agents"),
+            Self::SideQuestions => tr!("side_question.title"),
             Self::Commands => tr!("chat.rail_commands"),
             Self::Screen => tr!("chat.rail_screen"),
             Self::Changes => tr!("chat.rail_changes"),
             Self::PullRequests => tr!("chat.rail_pull_requests"),
             Self::Thread => tr!("chat.rail_thread"),
+            Self::Terminals => tr!("terminal.title"),
         }
     }
 
@@ -311,17 +328,24 @@ impl RailCard {
             Self::Goal => IconName::CircleDot,
             Self::Plan => IconName::Map,
             Self::Agents => IconName::Bot,
+            Self::SideQuestions => IconName::MessageCircleQuestionMark,
             Self::Commands => IconName::SquareTerminal,
             Self::Screen => IconName::Monitor,
             Self::Changes => IconName::Files,
             Self::PullRequests => IconName::GitPullRequest,
             Self::Thread => IconName::Info,
+            Self::Terminals => IconName::SquareTerminal,
         }
     }
 
     fn tab(self) -> Option<RightTab> {
         match self {
-            Self::Goal | Self::Commands | Self::Screen | Self::Thread => None,
+            Self::Goal
+            | Self::SideQuestions
+            | Self::Terminals
+            | Self::Commands
+            | Self::Screen
+            | Self::Thread => None,
             Self::Plan => Some(RightTab::Plan),
             Self::Agents => Some(RightTab::Agents),
             Self::Changes => Some(RightTab::Diff),
@@ -334,11 +358,15 @@ impl RailCard {
             Self::Goal => goal::present(rail, cx),
             Self::Plan => plan::present(rail, cx),
             Self::Agents => agents::present(rail, cx),
+            Self::SideQuestions => side_questions::present(rail, cx),
             Self::Commands => commands::present(rail, cx),
             Self::Screen => screen::present(rail, cx),
             Self::Changes => changes::present(rail, cx),
             Self::PullRequests => pull_requests::present(rail, cx),
             Self::Thread => thread::present(rail, cx),
+            Self::Terminals => rail.session_id.as_deref().is_some_and(|session_id| {
+                command_terminals::present(rail.workspace_store.read(cx), session_id, cx)
+            }),
         }
     }
 
@@ -347,9 +375,15 @@ impl RailCard {
             Self::Goal => goal::summary(rail, cx),
             Self::Plan => plan::summary(rail, cx),
             Self::Agents => agents::summary(rail, cx),
+            Self::SideQuestions => side_questions::summary(rail, cx),
             Self::Commands => commands::summary(rail, cx),
             Self::Changes => changes::summary(rail, cx),
             Self::Screen | Self::PullRequests | Self::Thread => None,
+            Self::Terminals => command_terminals::summary(
+                rail.workspace_store.read(cx),
+                rail.session_id.as_deref()?,
+                cx,
+            ),
         }
     }
 
@@ -367,10 +401,12 @@ impl RailCard {
             Self::Goal
             | Self::Plan
             | Self::Agents
+            | Self::SideQuestions
             | Self::Screen
             | Self::Changes
             | Self::PullRequests
-            | Self::Thread => None,
+            | Self::Thread
+            | Self::Terminals => None,
         }
     }
 
@@ -384,11 +420,21 @@ impl RailCard {
             Self::Goal => goal::body(rail, window, cx),
             Self::Plan => plan::body(rail, window, cx),
             Self::Agents => agents::body(rail, window, cx),
+            Self::SideQuestions => side_questions::body(rail, window, cx),
             Self::Commands => commands::body(rail, window, cx),
             Self::Screen => screen::body(rail, window, cx),
             Self::Changes => changes::body(rail, window, cx),
             Self::PullRequests => pull_requests::body(rail, window, cx),
             Self::Thread => thread::body(rail, window, cx),
+            Self::Terminals => {
+                let place = rail.background_place(cx)?;
+                Some(command_terminals::rows(
+                    &place,
+                    Some(&rail.origins),
+                    window,
+                    cx,
+                ))
+            }
         }
     }
 }
@@ -401,10 +447,12 @@ pub(super) struct RailView {
     lead: Option<WeakEntity<ChatView>>,
     timeline: Entity<TimelineView>,
     motion: crate::motion::owned::Owned,
+    side_question_hover: crate::motion::ListHover,
     pub(super) origins: crate::motion::expand::Origins,
     layout: RailLayout,
     below_card: Rc<Cell<Pixels>>,
     expanded: HashSet<String>,
+    run_folds: crate::agents_panel::RunFolds,
     screen: screen::Screenshots,
     commands: commands::Commands,
     background_highlight: Option<String>,
@@ -434,10 +482,13 @@ impl RailView {
             lead: None,
             timeline,
             motion: crate::motion::owned::Owned::in_scene(scene),
+            side_question_hover: crate::motion::ListHover::new(crate::material::HOVER)
+                .in_scene(scene),
             origins: crate::motion::expand::Origins::in_scene(scene),
             layout: RailLayout::default(),
             below_card,
             expanded: HashSet::new(),
+            run_folds: Default::default(),
             screen: Default::default(),
             commands: Default::default(),
             background_highlight: None,
@@ -447,6 +498,7 @@ impl RailView {
     pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
         self.session_id = session_id;
         self.expanded.clear();
+        self.run_folds.clear();
         changes::forget(self);
         cx.notify();
     }
@@ -494,15 +546,20 @@ impl RailView {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
         let store = self.workspace_store.read(cx);
-        let tasks = store
+        let (tasks, runs) = store
             .session_status_for(self.session_id.as_deref(), cx)
-            .map(|status| status.background_tasks.as_slice())
+            .map(|status| {
+                (
+                    status.background_tasks.as_slice(),
+                    status.workflow_runs.as_slice(),
+                )
+            })
             .unwrap_or_default();
         let listed = store.with_entries_for(
             self.session_id.as_deref(),
             |timeline| {
                 screen.sync(&timeline.entries);
-                commands.sync(timeline, tasks);
+                commands.sync(timeline, tasks, runs);
             },
             cx,
         );

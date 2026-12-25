@@ -973,11 +973,8 @@ fn clicking_the_rename_field_keeps_editing_and_leaves_the_shown_thread(cx: &mut 
     assert_eq!(renames, [("thread-2".to_owned(), "Renamed".to_owned())]);
 }
 
-#[gpui::test]
-fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (_shell, host, cx) = mount(cx);
-    let cut_off = |id: &str| tcode_core::project::SessionMeta {
+fn cut_off_meta(id: &str, continues_on_restart: bool) -> tcode_core::project::SessionMeta {
+    tcode_core::project::SessionMeta {
         cut_off: Some(tcode_core::project::CutOff {
             at: 1,
             cause: tcode_core::project::CutOffCause::Quit,
@@ -985,9 +982,17 @@ fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread(cx: &mut Test
             background_only: false,
             unsent: false,
             continues_natively: false,
+            continues_on_restart,
         }),
         ..codex_meta("/project", id, 1)
-    };
+    }
+}
+
+#[gpui::test]
+fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (_shell, host, cx) = mount(cx);
+    let cut_off = |id: &str| cut_off_meta(id, false);
     let prompt = |cx: &mut VisualTestContext| {
         settle(cx);
         cx.update(|window, cx| {
@@ -1012,4 +1017,29 @@ fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread(cx: &mut Test
         Vec::new(),
     )]);
     assert!(prompt(cx));
+}
+
+#[gpui::test]
+fn the_restore_prompt_does_not_offer_a_thread_the_host_promised_to_continue_itself(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    let (_shell, host, cx) = mount(cx);
+    host.send([ev_index(
+        vec![
+            cut_off_meta("promised", true),
+            cut_off_meta("unpromised", false),
+        ],
+        Vec::new(),
+    )]);
+    settle(cx);
+    click_settle("cut-off-restore", cx);
+    let restored: Vec<_> = sent(&host)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            ClientPayload::Command(Command::RestoreCutOff { session_ids }) => Some(session_ids),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(restored, [["unpromised".to_owned()]]);
 }

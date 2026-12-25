@@ -14,10 +14,12 @@ pub(in crate::chat) mod script;
 pub(in crate::chat) mod search;
 pub(in crate::chat) mod shell;
 pub(in crate::chat) mod subagent;
+pub(in crate::chat) mod terminal;
 pub(in crate::chat) mod threads;
 pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
+pub(in crate::chat) mod workflow;
 
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
@@ -50,6 +52,7 @@ impl<'a> Call<'a> {
             output,
             status,
             family,
+            ..
         }) = &entry.content
         else {
             return None;
@@ -114,7 +117,7 @@ pub(in crate::chat) trait ToolView {
     }
 }
 
-type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
+pub(in crate::chat) type Matcher = for<'a> fn(&Call<'a>) -> Option<Box<dyn ToolView + 'a>>;
 
 const FAMILIES: &[Matcher] = &[
     read::tool_call,
@@ -126,7 +129,7 @@ const FAMILIES: &[Matcher] = &[
     threads::tool_call,
     harness::tool_call,
     question::tool_call,
-    visualize::tool_call,
+    super::tcode_plugins::row,
     other::tool_call,
 ];
 
@@ -592,7 +595,8 @@ fn held_output<'a>(
         Some(ElidedOutput::Loaded(full)) => HeldOutput::Loaded(full.clone()),
         _ => HeldOutput::Record(output),
     };
-    let control = elided.and_then(|elided| elided_control(elided, &entry.id, &ctx.chat.motion));
+    let control = elided
+        .and_then(|elided| elided_control(elided, Whole::Output, &entry.id, &ctx.chat.motion));
     (text, control)
 }
 
@@ -688,8 +692,38 @@ enum Elision {
     Failed(String),
 }
 
-fn elided_control(
+#[derive(Clone, Copy)]
+pub(in crate::chat) enum Whole {
+    Output,
+    Text,
+}
+
+impl Whole {
+    fn load(self) -> String {
+        match self {
+            Self::Output => tr_s!("chat.load_full_output"),
+            Self::Text => tr_s!("chat.load_full_text"),
+        }
+    }
+
+    fn loading(self) -> String {
+        match self {
+            Self::Output => tr_s!("chat.full_output_loading"),
+            Self::Text => tr_s!("chat.full_text_loading"),
+        }
+    }
+
+    fn failed(self, error: &str) -> String {
+        match self {
+            Self::Output => tr_s!("chat.full_output_failed", error = error),
+            Self::Text => tr_s!("chat.full_text_failed", error = error),
+        }
+    }
+}
+
+pub(in crate::chat) fn elided_control(
     elided: ElidedOutput,
+    whole: Whole,
     id: &str,
     motion: &crate::motion::owned::Owned,
 ) -> Option<AnyElement> {
@@ -728,7 +762,7 @@ fn elided_control(
                             .dbg(selector)
                             .child(super::components::changed_files::quiet_control(
                                 control_id.clone(),
-                                tr!("chat.load_full_output").into(),
+                                whole.load().into(),
                                 on_load.unwrap_or_else(|| Box::new(|_, _, _| {})),
                                 cx,
                             ))
@@ -742,11 +776,9 @@ fn elided_control(
                             true,
                         ),
                         Elision::Loading => {
-                            return note(tr_s!("chat.full_output_loading"));
+                            return note(whole.loading());
                         }
-                        Elision::Failed(error) => {
-                            (tr_s!("chat.full_output_failed", error = error), true)
-                        }
+                        Elision::Failed(error) => (whole.failed(error), true),
                     };
                     kids!(h_flex()
                         .gap_2()

@@ -1,8 +1,8 @@
 use super::*;
 use crate::app::sessions::SettleEffects;
 use control_mcp::{
-    BatchResult, DeleteThreadsParams, Expect, Outcome, SetTitleParams, SettleSelfParams,
-    ThreadChange, ThreadOp, UpdateThreadsParams,
+    BatchResult, DeleteThreadsParams, Expect, HandOverParams, Outcome, SetTitleParams,
+    SettleSelfParams, ThreadChange, ThreadOp, UpdateThreadsParams,
 };
 use tcode_core::control::{FollowUp, SelfSettleGrant, SelfSettleWhen, action};
 use tcode_core::project::SettledOverride;
@@ -397,6 +397,38 @@ impl AppState {
         }))
     }
 
+    pub(super) fn op_hand_over(
+        &mut self,
+        caller: &Caller,
+        params: HandOverParams,
+    ) -> Result<serde_json::Value, String> {
+        let note = params.note.trim().to_owned();
+        if note.is_empty() {
+            return Err("note is empty: say what the other model needs to go on".into());
+        }
+        if self.runs_native_subagents_itself(&caller.thread_id)
+            || self.awaits_subagents(&caller.thread_id)
+        {
+            return Err(
+                "refused: a subagent of this thread is running; hand over once it has ended".into(),
+            );
+        }
+        let active = self.resident(&caller.thread_id).ok_or("unknown thread")?;
+        if active.meta.dual.is_none() {
+            return Err("refused: this thread no longer has a second model".into());
+        }
+        if !active.turn_in_flight || active.interrupt_requested {
+            return Err("refused: this turn is over".into());
+        }
+        if let Some(active) = self.resident_mut(&caller.thread_id) {
+            active.hand_over = Some(note);
+        }
+        Ok(serde_json::json!({
+            "accepted": true,
+            "next": "End your turn now. The other model starts when it ends.",
+        }))
+    }
+
     pub(super) fn op_set_title(
         &mut self,
         caller: &Caller,
@@ -595,16 +627,6 @@ fn describe_settle(effects: SettleEffects) -> Vec<String> {
         described.push(format!(
             "{} ended",
             count(effects.pull_request_watches_ended, "PR watch", "PR watches")
-        ));
-    }
-    if effects.condition_watches_ended > 0 {
-        described.push(format!(
-            "{} ended",
-            count(
-                effects.condition_watches_ended,
-                "condition watch",
-                "condition watches"
-            )
         ));
     }
     if effects.terminals_checked > 0 {

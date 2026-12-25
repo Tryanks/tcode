@@ -34,7 +34,7 @@ impl IosUpdate {
         let checking = shared.clone();
         std::thread::spawn(move || {
             loop {
-                checking.record(latest());
+                checking.check();
                 std::thread::sleep(RECHECK);
             }
         });
@@ -43,25 +43,38 @@ impl IosUpdate {
 }
 
 impl Shared {
+    fn change(&self, edit: impl FnOnce(&mut TcodeUpdateStatus)) {
+        edit(&mut self.status.lock().unwrap());
+        self.watchers.lock().unwrap().retain(|watcher| {
+            !matches!(
+                watcher.try_send(()),
+                Err(async_channel::TrySendError::Closed(_))
+            )
+        });
+    }
+
+    fn check(&self) {
+        let mut already = false;
+        self.change(|status| already = std::mem::replace(&mut status.checking, true));
+        if !already {
+            self.record(latest());
+        }
+    }
+
     fn record(&self, found: Result<Release, String>) {
-        {
-            let mut status = self.status.lock().unwrap();
+        self.change(|status| {
+            status.checking = false;
             match found {
                 Ok(release) => {
                     status.update_available =
                         tcode_protocol::is_newer(&release.tag_name, &status.current);
                     status.latest = Some(release.tag_name.trim_start_matches('v').to_owned());
                     status.release_url = Some(release.html_url);
+                    status.checked_at = Some(tcode_core::project::now_secs());
                     status.check_error = None;
                 }
                 Err(error) => status.check_error = Some(error),
             }
-        }
-        self.watchers.lock().unwrap().retain(|watcher| {
-            !matches!(
-                watcher.try_send(()),
-                Err(async_channel::TrySendError::Closed(_))
-            )
         });
     }
 }
@@ -92,5 +105,10 @@ impl tcode_client::host::AppUpdate for IosUpdate {
         let (sender, receiver) = async_channel::bounded(1);
         self.0.watchers.lock().unwrap().push(sender);
         receiver
+    }
+
+    fn check(&self) {
+        let shared = self.0.clone();
+        std::thread::spawn(move || shared.check());
     }
 }

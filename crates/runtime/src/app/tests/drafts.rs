@@ -679,6 +679,7 @@ fn session_launch_scopes_mcp_registrations() {
     let computer = reg(agent::McpRegistration::SERVER_NAME_COMPUTER_USE, 10);
     let control = reg(agent::McpRegistration::SERVER_NAME_CONTROL, 11);
     let visualize = reg(agent::McpRegistration::SERVER_NAME_VISUALIZE, 12);
+    let terminal = reg(agent::McpRegistration::SERVER_NAME_TERMINAL, 13);
     for (provider, computer_supported) in [
         (ProviderKind::ClaudeCode, true),
         (ProviderKind::Codex, false),
@@ -691,7 +692,7 @@ fn session_launch_scopes_mcp_registrations() {
                 preview: Some(preview.clone()),
                 computer_use: Some(computer.clone()),
                 control: Some(control.clone()),
-                visualize: Some(visualize.clone()),
+                plugins: vec![visualize.clone(), terminal.clone()],
             };
             let options = session_options(&meta, &settings, LaunchEnv::default(), servers).unwrap();
             let expected: Vec<_> = [
@@ -699,6 +700,7 @@ fn session_launch_scopes_mcp_registrations() {
                 (computer_enabled && computer_supported, &computer),
                 (true, &control),
                 (true, &visualize),
+                (true, &terminal),
             ]
             .into_iter()
             .filter_map(|(on, r)| on.then_some((&r.name, &r.url, &r.bearer_token)))

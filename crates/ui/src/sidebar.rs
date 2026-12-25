@@ -452,9 +452,6 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
     if wakes.notify > 0 {
         parts.push(tr_s!("sidebar.keeps_notify", count = wakes.notify));
     }
-    if wakes.conditions > 0 {
-        parts.push(tr_s!("sidebar.keeps_conditions", count = wakes.conditions));
-    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -1171,7 +1168,8 @@ impl SessionsSidebar {
                     .update(cx, |state, cx| state.open_settings(cx));
             })),
             crate::muted_icon(IconName::Settings, cx),
-            fade_text(tr!("settings.title"))
+            div().flex_1().child(fade_text(tr!("settings.title"))),
+            if crate::shell::settings_offer_update(cx) => crate::settings_page::about::update_dot(cx).dbg("sidebar-settings-update")
         ))
     }
 }

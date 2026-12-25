@@ -56,7 +56,7 @@ crate::wire::wire_types! {
         DictationAudio { dictation_id: String, #[serde(with = "crate::wire::base64_bytes")] pcm: Vec<u8> },
         FinishDictation { dictation_id: String },
         UpdateProviders { providers: Vec<ProviderKind> },
-        DownloadTcodeUpdate, OpenTcodeDownload,
+        CheckTcodeUpdate, DownloadTcodeUpdate, OpenTcodeDownload,
         ApplyTcodeUpdate { idle: bool },
         CancelProviderUpdate,
         SetSidebarCollapsed { collapsed: bool },
@@ -86,7 +86,7 @@ crate::wire::wire_types! {
         SetTerminalHeight { session_id: String, height: f32 },
         ToggleTerminalPanel { session_id: String },
         CloseTerminalPanel { session_id: String },
-        RestartTerminal { session_id: String },
+        RestartTerminal { session_id: String, ? terminal_id: u64 },
         NewTerminal { session_id: String },
         SplitTerminal { session_id: String, direction: TerminalSplitDirection },
         ActivateTerminal { session_id: String, terminal_id: u64 },
@@ -110,8 +110,6 @@ crate::wire::wire_types! {
         DismissSettleSuggestion { session_id: String },
         RevokeSelfSettle { session_id: String },
         StopWatchingThreads { session_id: String, thread_ids: Vec<String> },
-        CancelConditionWatches { session_id: String, ids: Vec<String> },
-        SetConditionWatchesPaused { session_id: String, ? watch_id: String, paused: bool },
         CancelAgent { session_id: String },
         ControlRemoteChild { session_id: String, machine: String, thread_id: String, op: tcode_core::control::RemoteChildOp },
         SetAutoSettle { session_id: String, enabled: bool },
@@ -209,8 +207,7 @@ impl Command {
             ToggleTerminalPanel CloseTerminalPanel RestartTerminal NewTerminal SplitTerminal
             ActivateTerminal CloseTerminal CaptureTerminalSelection RemoveTerminalContext
             AddReviewComment RemoveReviewComment SettleChildren SettleSession SetFollowUp
-            SetParked DismissSettleSuggestion RevokeSelfSettle StopWatchingThreads
-            CancelConditionWatches SetConditionWatchesPaused CancelAgent
+            SetParked DismissSettleSuggestion RevokeSelfSettle StopWatchingThreads CancelAgent
             ControlRemoteChild UnsettleSession PinSession UnpinSession ReorderPinned
             SetAutoSettle ArchiveSession MoveSession UnarchiveSession RenameSession
             RegenerateSessionTitle CancelTitleGeneration DeleteSession MergeWorktree
@@ -221,6 +218,16 @@ impl Command {
             SetActiveCollaboration SetActiveOption LoadBranches CheckoutBranch RewindTurn
             PreviewRewind UndoRewind OpenRewoundBranch
         }
+    }
+
+    pub fn carries_message(&self) -> bool {
+        matches!(
+            self,
+            Self::SendTurn { .. }
+                | Self::ScheduleTurn { .. }
+                | Self::Steer { .. }
+                | Self::ConfirmRelayAndSend { .. }
+        )
     }
 
     pub fn contains_secret(&self) -> bool {

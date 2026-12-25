@@ -12,6 +12,13 @@ pub fn fetch(
     to: &Path,
     mut progress: impl FnMut(u64) -> bool,
 ) -> Result<(), String> {
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_per_read(Some(Duration::from_secs(30)));
+    if let Some(proxy) = crate::proxy::proxy()? {
+        config = config.proxy(Some(proxy));
+    }
+    let agent = config.build().new_agent();
     let unwritable = |error| format!("could not write {}: {error}", to.display());
     let mut file = OpenOptions::new()
         .read(true)
@@ -32,18 +39,13 @@ pub fn fetch(
         }
     }
 
-    let agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_per_read(Some(Duration::from_secs(30)))
-        .build()
-        .new_agent();
     let mut failures = Vec::new();
     for url in urls {
         if done == size {
             break;
         }
         let response = match agent
-            .get(url)
+            .get(url.as_str())
             .header("User-Agent", "tcode")
             .header("Accept-Encoding", "identity")
             .header("Range", format!("bytes={done}-"))

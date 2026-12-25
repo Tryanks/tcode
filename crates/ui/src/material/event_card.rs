@@ -238,6 +238,7 @@ pub(crate) struct Received {
     pub(crate) text: SharedString,
     pub(crate) expanded: bool,
     pub(crate) on_toggle: Toggle,
+    pub(crate) on_copy: Option<Toggle>,
 }
 
 impl Received {
@@ -311,13 +312,14 @@ impl Received {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let (key, text) = (self.key.clone(), self.text.clone());
+        let on_copy = self.on_copy.clone();
         motion.fold_if(
             format!("{key}-fold"),
             self.expanded,
             window,
             cx,
             move |window, cx| {
-                under_header(Beat::Fold).child(received_block(&key, text, window, cx))
+                under_header(Beat::Fold).child(received_block(&key, text, on_copy, window, cx))
             },
         )
     }
@@ -329,6 +331,7 @@ impl Received {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let (key, text, label) = (self.key.clone(), self.text.clone(), self.label.clone());
+        let on_copy = self.on_copy.clone();
         motion.fold_if(
             format!("{key}-fold"),
             self.expanded,
@@ -344,7 +347,7 @@ impl Received {
                         .text_xs_tok(cx)
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
-                    received_block(&key, text, window, cx)
+                    received_block(&key, text, on_copy, window, cx)
                 ))
             },
         )
@@ -359,6 +362,7 @@ impl Received {
         cx: &mut App,
     ) -> Option<AnyElement> {
         let (key, text, label) = (self.key.clone(), self.text.clone(), self.label.clone());
+        let on_copy = self.on_copy.clone();
         fold_section(
             motion,
             format!("{key}-fold"),
@@ -372,7 +376,7 @@ impl Received {
                         .text_xs_tok(cx)
                         .text_color(cx.theme().muted_foreground)
                         .child(label),
-                    received_block(&key, text, window, cx)
+                    received_block(&key, text, on_copy, window, cx)
                 )
             },
         )
@@ -380,23 +384,27 @@ impl Received {
 
     pub(crate) fn fold_framed(
         &self,
+        below: Option<AnyElement>,
         motion: &crate::motion::owned::Owned,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let (key, text) = (self.key.clone(), self.text.clone());
+        let on_copy = self.on_copy.clone();
         motion.fold_if(
             format!("{key}-fold"),
             self.expanded,
             window,
             cx,
             move |window, cx| {
-                div().w_full().pt_1().child(
+                div().w_full().pt_1().child(kids!(
                     event_card(cx)
                         .px(px(CARD_INSET))
                         .py(px(11.))
-                        .child(received_block(&key, text, window, cx)),
-                )
+                        .gap(cx.theme().tokens.spacing.sm),
+                    received_block(&key, text, on_copy, window, cx),
+                    ..below
+                ))
             },
         )
     }
@@ -412,7 +420,13 @@ fn fenced(text: &str) -> String {
     format!("{fence}text\n{}\n{fence}", text.trim_end_matches('\n'))
 }
 
-fn received_block(key: &str, text: SharedString, window: &mut Window, cx: &mut App) -> Div {
+fn received_block(
+    key: &str,
+    text: SharedString,
+    on_copy: Option<Toggle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let source = fenced(&text);
     let state = window.use_keyed_state(ss!("{key}-received-text"), cx, |_, cx| {
         crate::markdown::MarkdownState::new(&source, cx)
@@ -423,8 +437,9 @@ fn received_block(key: &str, text: SharedString, window: &mut Window, cx: &mut A
         .icon(IconName::Copy)
         .tooltip(tr!("chat.copy_text"))
         .dbg(format!("{key}-copy"))
-        .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()))
+        .on_click(move |event, window, cx| match &on_copy {
+            Some(on_copy) => on_copy(event, window, cx),
+            None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string())),
         });
     kids!(
         v_flex().w_full().gap_1().relative(),

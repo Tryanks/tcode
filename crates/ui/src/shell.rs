@@ -27,8 +27,8 @@ use gpui_base::{
 use tcode_client::host::ClientHost;
 use tcode_core::ui::RightTab;
 use tcode_protocol::{
-    RuntimeEffect, RuntimeError, RuntimeNotification as RuntimeEvent, RuntimeOperationId,
-    RuntimeToast,
+    RuntimeEffect, RuntimeError, RuntimeNotice, RuntimeNotification as RuntimeEvent,
+    RuntimeOperationId, RuntimeToast,
 };
 
 use crate::attachment::{Attachment, LocalTransport, same_target};
@@ -139,6 +139,7 @@ impl Render for DestinationView {
                     Destination::Thread => shell.render_thread_page(page, window, cx),
                     Destination::Panel => shell.render_panel_page(window, cx),
                     Destination::PullRequest => shell.render_pull_request_page(window, cx),
+                    Destination::Terminal => shell.render_terminal_page(window, cx),
                     Destination::Settings => {
                         shell.render_settings_page(Destination::Settings, window, cx)
                     }
@@ -464,6 +465,10 @@ pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
         state.pending_settings_section = Some(section.into());
         state.open_settings(cx);
     });
+}
+
+pub(crate) fn settings_offer_update(cx: &App) -> bool {
+    current_shell(cx).is_some_and(|shell| shell.read(cx).offers_update(cx))
 }
 
 pub(crate) fn pane_shows(thread: &ThreadKey, cx: &App) -> bool {
@@ -894,6 +899,12 @@ impl AppShell {
 
     fn current_link(&self, cx: &App) -> Option<&Link> {
         self.link_of(&self.column.as_ref()?.current_pane.read(cx).host(cx))
+    }
+
+    fn offers_update(&self, cx: &App) -> bool {
+        self.current_link(cx).is_some_and(|link| {
+            crate::settings_page::about::update_offered(link.store.read(cx), cx)
+        })
     }
 
     fn settings_link(&self, cx: &App) -> Option<&Link> {

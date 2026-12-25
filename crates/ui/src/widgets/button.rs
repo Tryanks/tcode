@@ -71,6 +71,7 @@ pub struct Button {
     label: Option<SharedString>,
     children: Vec<AnyElement>,
     disabled: bool,
+    explains: bool,
     selected: bool,
     variant: ButtonVariant,
     rounded: ButtonRounded,
@@ -105,6 +106,7 @@ impl Button {
             label: None,
             children: Vec::new(),
             disabled: false,
+            explains: false,
             selected: false,
             variant: ButtonVariant::Default,
             rounded: ButtonRounded::Medium,
@@ -164,6 +166,11 @@ impl Button {
     pub fn aria_tooltip(self, text: impl Into<SharedString>) -> Self {
         let text = text.into();
         self.aria_label(text.clone()).tooltip(text)
+    }
+    pub fn unavailable(self, why: impl Into<SharedString>) -> Self {
+        let mut this = self.disabled(true).aria_tooltip(why);
+        this.explains = true;
+        this
     }
     pub fn icon_tip(self, icon: impl Into<Icon>, tip: impl Into<SharedString>) -> Self {
         self.icon(icon).tooltip(tip)
@@ -504,7 +511,9 @@ impl RenderOnce for Button {
                 }
             })
             .child(content)
-            .when_some(self.tooltip, |this, text| this.with_text_tooltip(text));
+            .when_some(self.tooltip, |this, text| {
+                this.with_tooltip_on(self.explains, move |_, _| super::Tooltip::new(text.clone()))
+            });
         crate::motion::focus_ring::Ringed::new(
             button,
             &focus,

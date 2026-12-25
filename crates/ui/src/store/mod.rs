@@ -32,7 +32,7 @@ use tcode_protocol::{
 };
 pub(crate) mod terminal;
 pub(crate) use terminal::ClientTerminal;
-use terminal::TerminalWorkspace;
+pub(crate) use terminal::TerminalWorkspace;
 
 use crate::conversation_ui::{ConversationUiState, DiffFocus};
 
@@ -117,8 +117,10 @@ mod intents;
 mod preview;
 mod right_panel;
 mod settled;
+mod side_questions;
 pub(crate) use preview::{PreviewPlace, PreviewReleased};
 pub use settled::SettledHeld;
+pub(crate) use side_questions::{SideQuestion, SideQuestionState};
 mod thread;
 pub(crate) use images::{
     ImageHost, MAX_PREVIEW_PIXELS, MediaState, image_preview, item_image_preview,
@@ -341,6 +343,8 @@ pub struct WorkspaceStore {
     native_rewind_prefills: HashMap<String, RewindPrefill>,
     left_parents: HashMap<String, String>,
     composer_appends: HashMap<String, String>,
+    side_questions: HashMap<String, Vec<SideQuestion>>,
+    next_side_question: u64,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
     open_pull_requests: HashMap<String, tcode_core::pull_request::PullRequestKey>,
     draft_fallback_pending: bool,
@@ -366,8 +370,19 @@ struct SnapshotWindow {
 
 const KEPT_THREADS: usize = 4;
 
+pub(crate) fn dual_seat(
+    dual: &tcode_protocol::DualStatus,
+    role: agent::DualRole,
+) -> &tcode_protocol::DualSeat {
+    match role {
+        agent::DualRole::Lead => &dual.lead,
+        agent::DualRole::Executor => &dual.executor,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RewindTarget {
+    pub undoes_hand_over: bool,
     pub checkpoint_id: String,
     pub modes: Vec<agent::RewindMode>,
     pub rewind: tcode_protocol::RewindStatus,
@@ -513,6 +528,8 @@ impl WorkspaceStore {
             anchor_turn_task: None,
             native_rewind_prefills: HashMap::new(),
             composer_appends: HashMap::new(),
+            side_questions: HashMap::new(),
+            next_side_question: 0,
             conversation_ui: HashMap::new(),
             open_pull_requests: HashMap::new(),
             draft_fallback_pending: false,
@@ -1489,11 +1506,16 @@ impl WorkspaceStore {
 
     pub(crate) fn thread_model_name(&self, session_id: &str, model: &str) -> Option<String> {
         let meta = self.thread_meta(session_id)?;
-        let profile_id = meta
-            .profile_id
-            .as_deref()
-            .unwrap_or(Settings::builtin_profile_id(meta.provider));
-        self.profile_catalog(profile_id)
+        self.profile_model_name(meta.provider, meta.profile_id.as_deref(), model)
+    }
+
+    pub(crate) fn profile_model_name(
+        &self,
+        provider: agent::ProviderKind,
+        profile_id: Option<&str>,
+        model: &str,
+    ) -> Option<String> {
+        self.profile_catalog(profile_id.unwrap_or(Settings::builtin_profile_id(provider)))
             .into_iter()
             .find(|spec| spec.id == model)
             .map(|spec| spec.display_name)
@@ -1531,14 +1553,6 @@ impl WorkspaceStore {
             }
         }
         threads
-    }
-
-    pub(crate) fn condition_watches(
-        &self,
-        session_id: &str,
-    ) -> &[tcode_core::condition_watch::ConditionWatch] {
-        self.thread_meta(session_id)
-            .map_or(&[], |meta| meta.condition_watches.as_slice())
     }
 
     pub fn pull_requests(
@@ -2154,6 +2168,9 @@ impl WorkspaceStore {
     }
 
     query_intents! {
+        #[guard(Self::can_manage_host)]
+        pub(crate) fn test_update_connection() -> Task<Result<(), String>>
+            => Query::TestUpdateConnection => QueryResponse::UpdateConnectionVerified => (), "update connection";
         pub fn native_mcp_servers(profile_id: String) -> Task<Result<Vec<agent::NativeMcpServer>, String>>
             => Query::NativeMcpServers { profile_id } => QueryResponse::NativeMcpServers(servers) => servers, "MCP server";
         #[guard(Self::has_full_scope)]

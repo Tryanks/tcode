@@ -22,7 +22,7 @@ pub struct HostServices {
     pub pull_requests: Option<pull_request_mcp::PullRequestMcpServer>,
     pub computer_use: Option<computer_use_mcp::ComputerUseMcpServer>,
     pub control: Option<control_mcp::ControlMcpServer>,
-    pub visualize: Option<visualize_mcp::VisualizeMcpServer>,
+    pub plugins: Vec<crate::app::PluginSlot>,
     pub mcp_unavailable: Option<String>,
     pub login_shell_unread: Option<String>,
     pub clock: crate::clock::HostClock,
@@ -39,17 +39,17 @@ impl HostServices {
             let preview = preview_mcp::start(&mut host);
             let pull_requests = pull_request_mcp::start(&mut host);
             let control = control_mcp::start(&mut host);
-            let visualize = visualize_mcp::start(&mut host);
+            let plugins = crate::app::mount_all(&mut host);
             let computer_use = computer_use.then(|| computer_use_mcp::start(&mut host));
             host.start()?;
-            std::io::Result::Ok((preview, pull_requests, control, visualize, computer_use))
+            std::io::Result::Ok((preview, pull_requests, control, plugins, computer_use))
         })();
         match started {
-            Ok((preview, pull_requests, control, visualize, computer_use)) => {
+            Ok((preview, pull_requests, control, plugins, computer_use)) => {
                 self.preview = Some(preview);
                 self.pull_requests = Some(pull_requests);
                 self.control = Some(control);
-                self.visualize = Some(visualize);
+                self.plugins = plugins;
                 self.computer_use = computer_use;
             }
             Err(error) => self.mcp_unavailable = Some(error.to_string()),
@@ -245,9 +245,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             if let Some(server) = services.control.take() {
                 state.attach_control_mcp(server);
             }
-            if let Some(server) = services.visualize.take() {
-                state.attach_visualize_mcp(server);
-            }
+            state.attach_tcode_plugins(std::mem::take(&mut services.plugins));
             state.mcp_unavailable(services.mcp_unavailable.take());
             state.login_shell_unread(services.login_shell_unread.take());
             state.set_provider_launcher(services.provider_launcher);
@@ -255,15 +253,14 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
             state.attach_speech(services.speech.take(), &mut cx);
-            state.sweep_cut_off_threads(&mut cx);
-            state.resume_scheduled_queues(&mut cx);
+            state.start(&mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
             state.start_pull_request_workers(&mut cx);
-            state.start_condition_watch_worker(&mut cx);
             state.pump_control_requests(&mut cx);
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
+            state.continue_on_restart(&mut cx);
             if services.background_startup_probes {
                 state.recover_orphaned_worktrees(&mut cx);
                 state.refresh_model_catalogs(&mut cx);
@@ -271,6 +268,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
                 if state.provider_update_checks_enabled() {
                     state.check_provider_versions(&mut cx);
                 }
+                state.check_tcode_release_if_enabled(&mut cx);
                 state.watch_tcode_releases(&cx);
                 state.refresh_provider_usage(&mut cx);
                 state.refresh_provider_status(&mut cx);
@@ -367,6 +365,7 @@ pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx
     state.sync_terminal_handles();
     state.reap_terminal_projections();
     state.store_changed_queues(cx);
+    state.store_turn_spaces(cx);
     domain_diff.emit_changes(state, cx);
 }
 
@@ -442,6 +441,13 @@ pub(crate) fn handle_client_message(
                     cx.origin = None;
                     return;
                 }
+            }
+            if scoped_key.is_some() && state.leaves_to_the_next_run(&command) {
+                cx.principal = Principal::Full;
+                cx.author = None;
+                cx.space = None;
+                cx.origin = None;
+                return;
             }
             cx.delivery_key = scoped_key.as_ref().map(|(_, key)| key.clone());
             let outcome = dispatch_command(state, cx, command);
@@ -582,6 +588,7 @@ macro_rules! dispatch_queries {
 }
 
 fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> CommandOutcome {
+    app.load_message_target(&command, cx);
     if let Err(error) = app.validate_command_target(&command) {
         return CommandOutcome::Immediate(Err(error));
     }
@@ -624,7 +631,8 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit LogoutProvider { profile_id } => app.logout_provider(&profile_id, cx);
         unit RefreshProviderStatus => app.refresh_provider_status(cx);
         unit RefreshProviderUsage => app.refresh_provider_usage(cx);
-        unit CheckProviderVersions => app.check_provider_versions(cx);
+        unit CheckProviderVersions => { app.check_provider_versions(cx); app.check_tcode_release_if_enabled(cx); };
+        unit CheckTcodeUpdate => app.check_tcode_release(cx);
         unit DownloadTcodeUpdate => app.download_tcode_update(cx);
         unit ApplyTcodeUpdate { idle } => app.apply_tcode_update(idle, cx);
         unit OpenTcodeDownload => if let Err(error) = app.open_tcode_download() { return CommandOutcome::Immediate(Err(ProtocolError::new("tcode_download", error))); };
@@ -657,7 +665,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit SetTerminalHeight { session_id height } => app.set_terminal_height(&session_id, height, cx);
         unit ToggleTerminalPanel { session_id } => app.toggle_terminal_panel(&session_id, cx);
         unit CloseTerminalPanel { session_id } => app.close_terminal_panel(&session_id, cx);
-        unit RestartTerminal { session_id } => app.restart_terminal(&session_id, cx);
+        unit RestartTerminal { session_id terminal_id } => app.restart_terminal(&session_id, terminal_id, cx);
         unit NewTerminal { session_id } => app.new_terminal(&session_id, cx);
         unit SplitTerminal { session_id direction } => app.split_terminal(&session_id, direction, cx);
         unit ActivateTerminal { session_id terminal_id } => app.activate_terminal(&session_id, terminal_id, cx);
@@ -682,8 +690,6 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit DismissSettleSuggestion { session_id } => app.dismiss_settle_suggestion(&session_id, cx);
         unit RevokeSelfSettle { session_id } => app.revoke_self_settle(&session_id, cx);
         unit StopWatchingThreads { session_id thread_ids } => app.stop_watching_threads(&session_id, &thread_ids, cx);
-        unit CancelConditionWatches { session_id ids } => app.cancel_condition_watches(&session_id, &ids, cx);
-        unit SetConditionWatchesPaused { session_id watch_id paused } => app.set_condition_watches_paused(&session_id, watch_id.as_deref(), paused, cx);
         unit CancelAgent { session_id } => app.cancel_child(&session_id, cx);
         pend_unit ControlRemoteChild { session_id machine thread_id op } => app.control_remote_child(&session_id, &machine, &thread_id, op, cx);
         unit SetAutoSettle { session_id enabled } => app.set_auto_settle(&session_id, enabled, cx);
@@ -809,6 +815,13 @@ fn dispatch_query(
         SessionHistoryPage { session_id before limit } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx);
         ComputerUsePermissions => query_value(cx, Ok(QueryResponse::ComputerUsePermissions(computer_use_mcp::permissions::host_status())));
         Ping => query_value(cx, Ok(QueryResponse::Pong));
+        TestUpdateConnection => {
+            let task = cx.unblock(tcode_services::version_check::release::test_connection);
+            cx.spawn_background(async move {
+                task.await.map(|()| QueryResponse::UpdateConnectionVerified)
+                    .map_err(|message| ProtocolError::new("update_connection_failed", message))
+            })
+        };
         ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx);
         ScanExternalHistory => { let task = app.scan_external_history(cx); cx.spawn_background(async move { Ok(QueryResponse::ExternalHistory(task.await)) }) };
         GenerateCommitMessage { session_id included } => { let task = app.generate_commit_message(&session_id, included, cx); cx.spawn_background(async move { task.await.map(QueryResponse::CommitMessage).map_err(|message| ProtocolError::new("commit_message_failed", message)) }) };

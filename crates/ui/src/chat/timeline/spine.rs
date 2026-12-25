@@ -49,6 +49,7 @@ const MARGIN: f32 = 56.;
 
 struct Row {
     turn: usize,
+    last_turn: usize,
     text: SharedString,
     length: f32,
     status: Option<TurnStatus>,
@@ -183,12 +184,18 @@ impl SpineView {
     }
 
     fn rows(&self) -> Vec<Row> {
+        let handed_over = |mark: &TurnMark| tcode_core::dual::opens_hand_over(&mark.message);
         self.held
             .values()
-            .map(|mark| {
-                let elapsed = mark.elapsed_ms();
+            .skip_while(|mark| handed_over(mark))
+            .collect::<Vec<_>>()
+            .chunk_by(|_, next| handed_over(next))
+            .map(|marks| {
+                let (first, last) = (marks[0], marks[marks.len() - 1]);
+                let elapsed = marks.iter().filter_map(|mark| mark.elapsed_ms());
+                let elapsed = elapsed.reduce(|sum, elapsed| sum + elapsed);
                 let mut clauses = Vec::new();
-                match mark.work {
+                match marks.iter().map(|mark| mark.work).sum::<u32>() {
                     0 => {}
                     1 => clauses.push(tr_s!("chat.work_log_tool_one")),
                     work => clauses.push(tr_s!("chat.work_log_tools", count = work)),
@@ -196,7 +203,7 @@ impl SpineView {
                 if let Some(elapsed) = elapsed {
                     clauses.push(crate::chat::model::format_elapsed_seconds(elapsed));
                 }
-                match mark.status {
+                match last.status {
                     Some(TurnStatus::Failed) => clauses.push(tr_s!("chat.work_log_failed")),
                     Some(TurnStatus::Interrupted) => {
                         clauses.push(tr_s!("chat.work_log_interrupted"))
@@ -204,15 +211,16 @@ impl SpineView {
                     Some(TurnStatus::Completed) | None => {}
                 }
                 Row {
-                    turn: mark.turn,
-                    text: mark.message.clone().into(),
+                    turn: first.turn,
+                    last_turn: last.turn,
+                    text: first.message.clone().into(),
                     length: match elapsed {
                         Some(elapsed) if elapsed >= LONGER[1] => LENGTHS[2],
                         Some(elapsed) if elapsed >= LONGER[0] => LENGTHS[1],
                         _ => LENGTHS[0],
                     },
-                    status: mark.status,
-                    running: mark.running,
+                    status: last.status,
+                    running: marks.iter().any(|mark| mark.running),
                     summary: clauses.join(" · ").into(),
                 }
             })
@@ -349,7 +357,7 @@ impl Render for SpineView {
         let column_top = column_top(count, height);
 
         let stroke = |row: &Row, on: f32| {
-            let viewed = reading.is_some_and(|turn| row.turn >= turn);
+            let viewed = reading.is_some_and(|turn| row.last_turn >= turn);
             div()
                 .flex_none()
                 .w(px(row.length + on * (POINTED_LENGTH - row.length)))
@@ -497,8 +505,51 @@ impl Render for SpineView {
 mod tests {
     use gpui::{Modifiers, TestAppContext};
 
+    use agent::test_support::{ev, item};
+    use agent::{DualRole, TurnStatus};
+    use tcode_core::dual::hand_over_message;
+
     use crate::chat::tests::{ScriptedThread, THREAD, qa_turns};
-    use crate::test_frames::draw_settled;
+    use crate::test_frames::{draw, draw_settled};
+
+    #[gpui::test]
+    fn the_turns_a_message_was_handed_through_are_told_by_its_mark(cx: &mut TestAppContext) {
+        let _locale = crate::settings::TestLocaleGuard::acquire();
+        let turn = |id: &str, text: &str| {
+            vec![
+                ev::turn_started(id),
+                ev::user(&format!("user-{id}"), text),
+                ev::completed(item::cmd_done(&format!("cmd-{id}"), "ls", "", Some(0))),
+            ]
+        };
+        let events = [
+            qa_turns(1, 1),
+            turn("lead", "Write the table"),
+            vec![ev::turn_done("lead")],
+            turn(
+                "executor",
+                &hand_over_message(DualRole::Executor, Some("Go")),
+            ),
+            vec![ev::turn_end("executor", TurnStatus::Failed)],
+            turn("check", &hand_over_message(DualRole::Lead, None)),
+        ];
+        let thread = ScriptedThread::new(cx, events.concat(), 0, true);
+        let (view, cx) = thread.open(cx);
+        draw(cx);
+
+        let timeline = view.read_with(cx, |chat, _| chat.timeline());
+        let rows = timeline.read_with(cx, |timeline, cx| timeline.spine.read(cx).rows());
+        let [_, asked] = &rows[..] else {
+            panic!("{} marks for two messages", rows.len());
+        };
+        assert_eq!(asked.text, "Write the table");
+        assert!(asked.running, "the turn that runs was handed on from it");
+        assert_eq!(asked.last_turn, 3, "read to the end, it stands out");
+        assert_eq!(
+            asked.summary,
+            crate::tr_s!("chat.work_log_tools", count = 3)
+        );
+    }
 
     #[gpui::test]
     fn a_press_on_the_mark_of_a_turn_above_the_held_window_goes_to_it(cx: &mut TestAppContext) {

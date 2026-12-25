@@ -21,7 +21,6 @@ pub(super) fn preferred_visible_model<'a>(
 pub struct SettleEffects {
     pub provider_detached: bool,
     pub pull_request_watches_ended: usize,
-    pub condition_watches_ended: usize,
     pub terminals_checked: usize,
     pub unpinned: bool,
     pub input_closed: bool,
@@ -159,8 +158,8 @@ impl AppState {
             }
         };
         let terminal_contexts = self
-            .resident(target_id)
-            .map(|active| active.terminal_workspace.contexts.as_slice())
+            .terminals_of(target_id)
+            .map(|workspace| workspace.contexts.as_slice())
             .unwrap_or_default();
         let text = append_terminal_contexts_to_prompt(&text, terminal_contexts);
         let text = append_review_comments_to_prompt(&text, self.review_comments(target_id));
@@ -411,6 +410,8 @@ impl AppState {
                 resident.meta.moved_from = meta.moved_from.clone();
                 resident.meta.resume_cursor = meta.resume_cursor.clone();
                 resident.meta.pending_fork = meta.pending_fork.clone();
+                resident.meta.dual = meta.dual.clone();
+                resident.settle_standby();
             }
             self.persist_meta(&meta, cx);
             if let Some(moved) = moved {
@@ -557,6 +558,7 @@ impl AppState {
         }
         if let Some(resident) = self.resident_mut(session_id) {
             resident.meta = meta.clone();
+            resident.settle_standby();
             resident.git_branch = None;
             resident.branches.clear();
         }
@@ -600,6 +602,10 @@ impl AppState {
         }
         meta.cwd = cwd.to_path_buf();
         meta.updated_at = cx.clock().unix_secs();
+        if let Some(dual) = &mut meta.dual {
+            dual.directory_changed(true);
+        }
+        session.settle_standby();
         session.live_cwd = cwd.to_path_buf();
         session.git_branch = None;
         session.branches.clear();
@@ -1107,6 +1113,7 @@ impl AppState {
         let control_changed = self.settings.control != settings.control
             || self.settings.agent_titles != settings.agent_titles;
         self.settings = settings;
+        tcode_services::proxy::configure(self.settings.network_proxy());
         self.executions.settings_changed(&self.settings);
         self.relist_changed_models(cx);
         self.refresh_collaboration_briefs();
@@ -1114,7 +1121,7 @@ impl AppState {
         if control_changed {
             self.refresh_control_access();
         }
-        self.refresh_visualize_offered();
+        self.refresh_tcode_plugins_offered();
         self.forge
             .configure(self.settings.source_control.hosts.clone());
         if hosts_changed {
@@ -1200,19 +1207,10 @@ impl AppState {
         }
     }
 
-    pub(super) fn thread_terminal_workspace(&self, id: &str) -> Option<&TerminalWorkspace> {
-        self.resident(id)
-            .map(|session| &session.terminal_workspace)
-            .or_else(|| {
-                self.terminal_workspaces
-                    .get(&ConversationDestination::Thread(id.to_owned()))
-            })
-    }
-
     pub(super) fn thread_busy(&self, id: &str) -> bool {
         self.resident(id).is_some_and(|session| {
             session.has_live_run()
-                || session.background_task_count > 0
+                || session.background_work() > 0
                 || !session.timeline.pending_approvals.is_empty()
                 || session
                     .timeline
@@ -1245,14 +1243,8 @@ impl AppState {
                     .filter(|link| link.watch.is_some())
                     .count()
             }),
-            condition_watches_ended: meta.as_ref().map_or(0, |meta| {
-                meta.condition_watches
-                    .iter()
-                    .filter(|watch| watch.active())
-                    .count()
-            }),
             terminals_checked: self
-                .thread_terminal_workspace(id)
+                .terminals_of(id)
                 .map_or(0, |workspace| workspace.terminals.len()),
             unpinned: meta.as_ref().is_some_and(|meta| meta.pinned_at.is_some()),
             input_closed: resident
@@ -1278,7 +1270,6 @@ impl AppState {
         meta.unsettled_at = None;
         meta.cut_off = None;
         self.end_pull_request_watches(&mut meta);
-        self.end_condition_watches(&mut meta);
         meta.pinned_at = None;
         meta.pin_order = None;
         self.detach_provider_to_idle(id, cx);
@@ -1492,6 +1483,7 @@ impl AppState {
             .collect();
 
         for id in &ids {
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.retire_provider_work(id, cx);
             self.shutdown_active(id, cx);
             self.terminal_workspaces
@@ -1519,7 +1511,6 @@ impl AppState {
             .collect();
         for mut meta in changed {
             self.end_pull_request_watches(&mut meta);
-            self.end_condition_watches(&mut meta);
             meta.control_watches.clear();
             self.persist_meta(&meta, cx);
         }
@@ -1596,6 +1587,7 @@ impl AppState {
                     .saturating_sub(DELETED_DRAFTS_KEPT);
                 self.deleted_drafts.drain(..over);
             }
+            super::tcode_plugins::terminal::release_runs(self, id, cx);
             self.clear_approvals(id);
             if self.residents.live.contains_key(id) {
                 self.shutdown_active(id, cx);
@@ -1616,7 +1608,6 @@ impl AppState {
         self.sessions
             .retain(|meta| !deleted.contains(meta.id.as_str()));
         self.end_control_watches_on(&deleted, cx);
-        self.drop_condition_watches_for(&deleted);
         self.thread_activity
             .retain(|id, _| !deleted.contains(id.as_str()));
         self.settlement_deadlines
@@ -1675,6 +1666,7 @@ impl AppState {
             .filter(|id| !deleted.contains(*id))
             .collect();
         for parent in parents {
+            self.subagent_changed(parent, cx);
             self.evaluate_thread_settlement(parent, cx);
         }
         self.persist_settings(cx);
@@ -2531,13 +2523,23 @@ impl AppState {
     }
 
     pub(super) fn interrupt_process_work(&mut self, id: &str, cx: &mut HostCx) {
+        self.interrupt_items(id, |_| true, cx);
+    }
+
+    pub(super) fn interrupt_items(
+        &mut self,
+        id: &str,
+        lost: impl Fn(&str) -> bool,
+        cx: &mut HostCx,
+    ) {
         let Some(items) = self
             .resident(id)
             .map(|session| session.timeline.interrupted_process_work())
         else {
             return;
         };
-        for item in items {
+        let lost = |item: &ThreadItem| lost(item.run_id().unwrap_or(&item.id));
+        for item in items.into_iter().filter(lost) {
             self.record_event(id, &AgentEvent::ItemCompleted(item), cx);
         }
     }
@@ -2563,7 +2565,7 @@ impl AppState {
                 && !parked.turn_in_flight
                 && parked.delivery_in_flight.is_none()
                 && (parked.queue.is_empty() || parked.queue_held)
-                && parked.background_task_count == 0
+                && parked.background_work() == 0
                 && !self.rewind_requests.contains_key(session_id);
             let needs_restart = matches!(parked.runtime, Runtime::Idle)
                 && !parked.queue.is_empty()
@@ -2610,10 +2612,13 @@ impl AppState {
 
 fn move_meta(meta: &mut SessionMeta, cwd: PathBuf) -> Option<AgentEvent> {
     let from = std::mem::replace(&mut meta.cwd, cwd);
-    if meta.provider.caps().session_move
+    let sessions_move = meta.provider.caps().session_move
         && meta.resume_cursor.is_some()
-        && meta.moved_from.is_none()
-    {
+        && meta.moved_from.is_none();
+    if let Some(dual) = &mut meta.dual {
+        dual.directory_changed(sessions_move);
+    }
+    if sessions_move {
         return Some(AgentEvent::SessionMoved {
             from,
             to: meta.cwd.clone(),

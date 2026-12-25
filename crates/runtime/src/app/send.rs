@@ -149,6 +149,7 @@ impl AppState {
                 continue;
             }
 
+            self.take_seat(&session_id, cx);
             let native_subagents_running = self.has_running_native_subagents(&session_id);
             let (restart, is_live, has_queue) = self
                 .residents
@@ -240,7 +241,6 @@ impl AppState {
         self.commit_draft(target_id, cx);
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
-        self.resume_condition_watches(target_id, cx);
 
         let default_window = self.default_context_window(target_id);
         let rewinding = self
@@ -258,8 +258,13 @@ impl AppState {
         if std::mem::take(&mut active.queue_held)
             && let Some(message) = active.queue.pop()
         {
+            active.call_off_hand_over();
             active.queue.insert(0, message);
         }
+        self.take_seat(target_id, cx);
+        let Some(active) = self.resident_mut(target_id) else {
+            return;
+        };
 
         let model_changed = active.model_changed_while_live();
         let restart_deferred =
@@ -333,6 +338,8 @@ impl AppState {
         if self.residents.live.contains_key(id) {
             let session = self.resident_mut(id).unwrap();
             push(session);
+            self.take_seat(id, cx);
+            let session = self.resident_mut(id).unwrap();
 
             if session.restart_required() && !session.settings_restart_deferred() {
                 session.restart_to_idle();
@@ -354,6 +361,9 @@ impl AppState {
         }
         if let Some(session) = self.resident_mut(id) {
             push(session);
+        }
+        self.take_seat(id, cx);
+        if let Some(session) = self.resident_mut(id) {
             let idle_runtime = matches!(session.runtime, Runtime::Idle);
             let can_dispatch =
                 !session.turn_in_flight && matches!(session.runtime, Runtime::Live(_));
@@ -470,7 +480,6 @@ impl AppState {
         };
         self.reactivate_session(target_id, cx);
         self.resume_pull_request_watches(target_id, cx);
-        self.resume_condition_watches(target_id, cx);
 
         let default_window = self.default_context_window(target_id);
         let Some(active) = self.resident_mut(target_id) else {
@@ -499,27 +508,29 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Option<String> {
         let active = self.resident(target_id)?;
-        let mut transcript = render_relay_transcript(
-            self.conversation(target_id)?,
-            active
-                .meta
-                .moved_from
-                .as_deref()
-                .unwrap_or(&active.meta.cwd),
-            from.from_provider,
-            from.from_model.as_deref(),
-            RELAY_TRANSCRIPT_MAX_CHARS,
-        );
+        let conversation = self.conversation(target_id)?;
+        let mut transcript = if active.meta.dual.is_some() {
+            let room = self.transcript_room(active, None, text.len());
+            tcode_core::dual::transcript(conversation, 0, room)
+        } else {
+            render_relay_transcript(
+                conversation,
+                active
+                    .meta
+                    .moved_from
+                    .as_deref()
+                    .unwrap_or(&active.meta.cwd),
+                from.from_provider,
+                from.from_model.as_deref(),
+                RELAY_TRANSCRIPT_MAX_CHARS,
+            )
+        };
         let active = self.resident_mut(target_id)?;
         let moved_from = active.meta.moved_from.take();
         active.meta.session_transfer_from = None;
         active.meta.handoff_due = false;
         if let Some(from_dir) = &moved_from {
-            transcript.push_str(&format!(
-                "The thread has since moved from `{}` to `{}`, the directory you now run in.\n",
-                from_dir.display(),
-                active.meta.cwd.display()
-            ));
+            transcript.push_str(&super::dual::moved_notice(from_dir, &active.meta.cwd));
         }
         let event = AgentEvent::ProviderRelay {
             from_provider: from.from_provider,
@@ -529,6 +540,7 @@ impl AppState {
             prompt: Some(assemble_relay_prompt(&transcript, text)),
             moved_from,
             left,
+            dual: None,
         };
         active.meta.updated_at = cx.clock().unix_secs();
         let meta = active.meta.clone();
@@ -538,7 +550,7 @@ impl AppState {
         Some(transcript)
     }
 
-    fn conversation(&self, id: &str) -> Option<&Timeline> {
+    pub(super) fn conversation(&self, id: &str) -> Option<&Timeline> {
         self.event_records
             .get(id)
             .map(SessionLog::fold)
@@ -546,6 +558,12 @@ impl AppState {
     }
 
     fn hand_off_conversation(&mut self, target_id: &str, cx: &mut HostCx) -> bool {
+        if self
+            .resident(target_id)
+            .is_some_and(|active| active.meta.dual.is_some())
+        {
+            return self.hand_off_missed_work(target_id, cx);
+        }
         if self
             .resident(target_id)
             .and_then(|active| active.handoff_message(cx.clock().wall()))
@@ -616,6 +634,7 @@ impl AppState {
         if self.rewind_requests.contains_key(id) {
             return;
         }
+        self.take_seat(id, cx);
         let Some(active) = self.resident(id) else {
             return;
         };
@@ -659,7 +678,6 @@ impl AppState {
         if self.suspending() {
             return Ok(false);
         }
-        self.refresh_policy_holds(target_id);
         if let Some(active) = self.resident_mut(target_id).filter(|active| {
             active.interrupt_requested
                 && !active.turn_in_flight
@@ -670,6 +688,8 @@ impl AppState {
             active.interrupt_requested = false;
             active.interrupt_requested_at = None;
         }
+        self.take_seat(target_id, cx);
+        self.refresh_policy_holds(target_id);
         let Some(active) = self.resident(target_id) else {
             return Ok(false);
         };
@@ -719,6 +739,9 @@ impl AppState {
         let origin = cx.origin.replace(message.origin);
         let sender = std::mem::replace(&mut cx.sender, message.envelope.sender.clone());
         let delivery = cx.delivery.replace(message.envelope.delivery(how));
+        if let Some(missed) = &message.missed_work {
+            self.record_missed_work(session_id, missed, &message.text, cx);
+        }
         self.record_user_message(
             session_id,
             &message.text,
@@ -741,9 +764,6 @@ impl AppState {
         self.mutate_resident_meta(session_id, true, cx, |_| {});
         if let QueuedMessageKind::PullRequestWake { key, id } = &message.kind {
             self.acknowledge_pull_request_wake(session_id, key, id, &message.text, cx);
-        }
-        if let QueuedMessageKind::ConditionWatchWake { watch_id, id } = &message.kind {
-            self.acknowledge_condition_watch_wake(session_id, watch_id, id, cx);
         }
         if message.kept_settings {
             self.record_event(session_id, &AgentEvent::SettingsKept, cx);
@@ -768,6 +788,10 @@ impl AppState {
         if self.suspension.is_some() {
             return;
         }
+        self.take_seat(session_id, cx);
+        let Some(parked) = self.residents.parked.get_mut(session_id) else {
+            return;
+        };
         let waiting = !parked.queue.is_empty() && !parked.queue_held;
         if waiting
             && parked.restart_required()
@@ -785,10 +809,10 @@ impl AppState {
             {
                 parked.restart_to_idle();
             }
-            if parked.background_task_count > 0 || native_subagents_running {
+            if parked.background_work() > 0 || native_subagents_running {
                 log::info!(
                     "retaining parked session {session_id} for {} background task(s) / running native subagents",
-                    parked.background_task_count
+                    parked.background_work()
                 );
                 return;
             }
@@ -881,6 +905,10 @@ impl AppState {
             message_id: Some(message_id.to_owned()),
             due: None,
             delivery: how,
+            terminal: None,
+            text: None,
+            command: None,
+            cut: None,
         };
         let sender = sender.to_owned();
         self.record_event(&sender, &AgentEvent::ControlAction(receipt), cx);
@@ -1154,6 +1182,7 @@ impl AppState {
             return Err(provider_command_error("The provider is no longer running."));
         };
         commands.try_send(SessionCommand::RetryTurn { turn_id })?;
+        active.takes_on_work();
         active.turn_began();
         self.enter_member_turn(target_id, cx);
         Ok(())
@@ -1172,8 +1201,15 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<Vec<tcode_protocol::UnsentMessage>, tcode_protocol::ProtocolError> {
         self.pause_pull_request_watches(target_id, cx);
-        self.pause_condition_watches(target_id, cx);
         let now = cx.clock().unix_millis();
+        if self
+            .resident(target_id)
+            .is_some_and(|active| active.hand_over_waits() || active.waits_for_standby())
+        {
+            self.stop_hand_over(target_id, cx);
+            self.resume_provider_queue(target_id, cx);
+            self.evaluate_thread_settlement(target_id, cx);
+        }
         if let Some(active) = self
             .resident_mut(target_id)
             .filter(|active| active.continuing)
@@ -1233,7 +1269,8 @@ impl AppState {
             return Err(provider_command_error("The thread is not open."));
         };
         let session_id = active.meta.id.clone();
-        if matches!(active.runtime, Runtime::Idle) {
+        active.call_off_hand_over();
+        if !active.runs() {
             return Ok(());
         }
         active.shutdown_to_idle();
@@ -1241,7 +1278,17 @@ impl AppState {
         self.mcp.computer_use.revoke(&session_id);
         self.requeue_unconfirmed_steers(&session_id, cx);
         self.clear_approvals(&session_id);
+        let hold = |state: &mut Self, held: bool| {
+            state
+                .resident_mut(&session_id)
+                .filter(|active| active.meta.dual.is_some())
+                .map(|active| std::mem::replace(&mut active.queue_held, held))
+        };
+        let held = hold(self, true);
         self.close_abandoned_turn(&session_id, cx);
+        if let Some(held) = held {
+            hold(self, held);
+        }
         Ok(())
     }
 
@@ -1343,29 +1390,42 @@ impl AppState {
         task_id: Option<String>,
         cx: &HostCx,
     ) -> Result<(), tcode_protocol::ProtocolError> {
+        let held_stopped = self.resident(target_id).is_some()
+            && super::tcode_plugins::terminal::stop_runs(self, target_id, task_id.as_deref(), cx);
+        if held_stopped && task_id.is_some() {
+            return Ok(());
+        }
         let active = self
             .resident_mut(target_id)
             .ok_or_else(|| provider_command_error("The thread is not open."))?;
-        if !active
-            .meta
-            .provider
-            .caps()
-            .background
-            .is_some_and(|control| control.stop.stops())
-        {
-            return Err(provider_command_error(
-                "This provider cannot stop background work.",
-            ));
+        for role in active.seats_running(task_id.as_deref()) {
+            active.in_seat(role, |active| {
+                let stops = active
+                    .meta
+                    .provider
+                    .caps()
+                    .background
+                    .is_some_and(|control| control.stop.stops());
+                if held_stopped && !(stops && active.background_task_count > 0) {
+                    return Ok(());
+                }
+                if !stops {
+                    return Err(provider_command_error(
+                        "This provider cannot stop background work.",
+                    ));
+                }
+                let Runtime::Live(commands) = &active.runtime else {
+                    return Err(provider_command_error("The provider is no longer running."));
+                };
+                commands.try_send(SessionCommand::StopBackgroundTask {
+                    task_id: task_id.clone(),
+                })?;
+                active
+                    .background
+                    .stopping(task_id.as_deref(), cx.clock().unix_millis());
+                Ok(())
+            })?;
         }
-        let Runtime::Live(commands) = &active.runtime else {
-            return Err(provider_command_error("The provider is no longer running."));
-        };
-        commands.try_send(SessionCommand::StopBackgroundTask {
-            task_id: task_id.clone(),
-        })?;
-        active
-            .background
-            .stopping(task_id.as_deref(), cx.clock().unix_millis());
         Ok(())
     }
 
@@ -1487,15 +1547,14 @@ impl AppState {
         answers: serde_json::Map<String, serde_json::Value>,
         cx: &mut HostCx,
     ) -> Result<(), tcode_protocol::ProtocolError> {
-        let Some(ActiveSession {
-            runtime: Runtime::Live(commands),
-            ..
-        }) = self.resident(target_id)
+        let Some((commands, asked_as)) = self
+            .resident(target_id)
+            .and_then(|active| active.asker(&request_id))
         else {
             return Err(provider_command_error("The provider is no longer running."));
         };
         commands.try_send(SessionCommand::RespondUserInput {
-            request_id: request_id.clone(),
+            request_id: asked_as,
             answers,
         })?;
         self.decision_authors

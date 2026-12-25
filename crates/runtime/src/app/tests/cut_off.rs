@@ -59,6 +59,7 @@ fn a_turn_the_last_run_left_open_is_interrupted_and_cut_off_at_the_next_start() 
             background_only: false,
             unsent: false,
             continues_natively: false,
+            continues_on_restart: false,
         })
     );
     assert_eq!(cut_off(cx, "finished"), None);
@@ -177,6 +178,7 @@ fn a_provider_that_declines_to_continue_its_turn_gets_the_message_instead() {
         background_only: false,
         unsent: false,
         continues_natively: true,
+        continues_on_restart: false,
     };
     stored_thread(
         &store,
@@ -225,4 +227,267 @@ fn a_scheduled_message_is_sent_at_its_time_by_the_next_run() {
     assert_eq!(providers.count(), 0);
     cx.clock.advance(Duration::from_secs(3_600));
     assert_eq!(providers.started(cx, 0).next_turn(cx).1, "Check the build");
+}
+
+fn promised(cx: &TestAppContext, id: &str) -> Option<bool> {
+    cut_off(cx, id).map(|cut_off| cut_off.continues_on_restart)
+}
+
+fn stopped_at_work_with_the_setting_on(store: &TestStore) -> CutOff {
+    stored_thread(
+        store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |_| {},
+    );
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, store);
+    state.subscribe(cx, Topic::Index);
+    state.patch(cx, SettingsPatch::ContinueOnRestart(true));
+    first_turn(&state, cx, &providers, "thread", 0);
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
+    cut_off(cx, "thread").unwrap()
+}
+
+#[test]
+fn a_thread_stopped_at_work_is_continued_by_the_next_host_itself_when_the_setting_is_on() {
+    let store = TestStore::new("tcode-continue-on-restart-test");
+    let was = stopped_at_work_with_the_setting_on(&store);
+
+    let cx = &mut TestAppContext::default();
+    let (_state, providers) = played_host(cx, &store);
+    assert_eq!(
+        providers.started(cx, 0).next_turn(cx).1,
+        cut_off_prompt(&was)
+    );
+}
+
+#[test]
+fn clients_are_told_the_host_continues_a_thread_at_the_stop_and_after_the_next_start() {
+    let store = TestStore::new("tcode-continue-promise-test");
+    assert!(stopped_at_work_with_the_setting_on(&store).continues_on_restart);
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    assert_eq!(promised(cx, "thread"), Some(true));
+}
+
+#[test]
+fn a_thread_cut_off_before_the_setting_was_on_is_left_for_a_person() {
+    let store = TestStore::new("tcode-continue-older-mark-test");
+    store.save_settings(&Settings {
+        continue_on_restart: true,
+        ..Settings::default()
+    });
+    stored_thread(
+        &store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |meta| {
+            meta.cut_off = Some(CutOff {
+                at: 5,
+                cause: CutOffCause::Quit,
+                waiting: None,
+                background_only: false,
+                unsent: false,
+                continues_natively: false,
+                continues_on_restart: false,
+            });
+        },
+    );
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, "thread");
+    assert!(queued(cx, "thread").is_empty());
+}
+
+fn a_continued_thread_dies_again(store: &TestStore, its_turn_ended: bool) {
+    stored_thread(
+        store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |_| {},
+    );
+    {
+        let cx = &mut TestAppContext::default();
+        let (state, providers) = played_host(cx, store);
+        state.patch(cx, SettingsPatch::ContinueOnRestart(true));
+        first_turn(&state, cx, &providers, "thread", 0);
+    }
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, store);
+    state.open(cx, "thread");
+    let played = providers.started(cx, 0);
+    played.start_turn(cx, "continued");
+    cx.run_until_seen(|view| view.status("thread").running_turn.is_some());
+    if its_turn_ended {
+        played.play([completed_turn("continued")]);
+        cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
+        state.send(cx, "thread", "Next");
+        played.start_turn(cx, "next");
+        cx.run_until_seen(|view| view.status("thread").running_turn.is_some());
+    }
+}
+
+#[test]
+fn a_thread_that_died_again_before_its_continued_turn_ended_waits_for_a_person() {
+    let store = TestStore::new("tcode-continue-trial-test");
+    a_continued_thread_dies_again(&store, false);
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    assert_eq!(promised(cx, "thread"), Some(false));
+}
+
+#[test]
+fn a_thread_whose_continued_turn_ended_is_continued_again_after_the_next_death() {
+    let store = TestStore::new("tcode-continue-trial-over-test");
+    a_continued_thread_dies_again(&store, true);
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    assert_eq!(promised(cx, "thread"), Some(true));
+}
+
+#[test]
+fn a_turn_that_ran_in_a_space_is_left_for_a_person() {
+    let store = TestStore::new("tcode-continue-space-test");
+    stored_thread(
+        &store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |meta| meta.project_id = Some("project".into()),
+    );
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    state.patch(cx, SettingsPatch::ContinueOnRestart(true));
+    state.open(cx, "thread");
+    let member = tcode_protocol::Principal::Space {
+        policy_revision: 1,
+        space_id: "space".into(),
+        space_name: "Shared".into(),
+        project_ids: vec!["project".into()],
+        device_id: "phone".into(),
+        device_name: "Phone".into(),
+        policy: tcode_protocol::SpacePolicy::unrestricted(),
+    };
+    state
+        .command_as(cx, member, cmd::send("thread", "Go"))
+        .unwrap();
+    providers.started(cx, 0).start_turn(cx, "turn");
+    cx.run_until_seen(|view| view.status("thread").running_turn.is_some());
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
+    assert_eq!(promised(cx, "thread"), Some(false));
+}
+
+fn a_message_arrives_while_the_host_is_stopping(store: &TestStore, draft: bool) -> String {
+    stored_thread(
+        store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |_| {},
+    );
+    let cx = &mut TestAppContext::default();
+    let (state, providers) = played_host(cx, store);
+    let played = first_turn(&state, cx, &providers, "thread", 0);
+    let target = if draft {
+        state.update(cx, |state, cx| {
+            state.start_draft("project".into(), store.root().join("draft"), cx)
+        });
+        state.read(|state| state.selected.clone().unwrap())
+    } else {
+        "thread".to_owned()
+    };
+    let (stop, message) = (9_000_001, 9_000_002);
+    state.dispatch_command(
+        cx,
+        stop,
+        Command::SuspendThreads {
+            cause: CutOffCause::Restart,
+        },
+    );
+    state.deliver_keyed(cx, message, "its-key", cmd::send(&target, "Too late"));
+    played.play([AgentEvent::SessionClosed { reason: None }]);
+    let (_, sent) = cx.run_until_sent(|sent| {
+        matches!(sent, HostMessage::Ack { id, .. } if *id == stop).then_some(())
+    });
+    assert_eq!(
+        sent.iter()
+            .any(|sent| matches!(sent, HostMessage::Ack { id, .. } if *id == message)),
+        draft
+    );
+    target
+}
+
+#[test]
+fn a_message_that_arrives_while_the_host_is_stopping_is_neither_answered_nor_kept() {
+    let store = TestStore::new("tcode-message-at-stop-test");
+    a_message_arrives_while_the_host_is_stopping(&store, false);
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, "thread");
+    assert!(queued(cx, "thread").is_empty());
+}
+
+#[test]
+fn the_first_message_of_a_draft_is_kept_though_the_host_is_stopping() {
+    let store = TestStore::new("tcode-draft-message-at-stop-test");
+    let draft = a_message_arrives_while_the_host_is_stopping(&store, true);
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, &draft);
+    assert_eq!(queued(cx, &draft), ["Too late"]);
+}
+
+#[test]
+fn a_queued_message_and_an_unanswered_steer_keep_their_delivery_keys_in_the_next_run() {
+    let store = TestStore::new("tcode-queue-key-restart-test");
+    stored_thread(
+        &store,
+        "thread",
+        ProviderKind::Codex,
+        &store.root().join("thread"),
+        |_| {},
+    );
+    {
+        let cx = &mut TestAppContext::default();
+        let (state, providers) = played_host(cx, &store);
+        let played = first_turn(&state, cx, &providers, "thread", 0);
+        state
+            .command_keyed(cx, "steer-key", cmd::steer("thread", "Look here first"))
+            .unwrap();
+        played.next_steer(cx);
+        state
+            .command_keyed(cx, "send-key", cmd::send("thread", "And then this"))
+            .unwrap();
+    }
+
+    let cx = &mut TestAppContext::default();
+    let (state, _providers) = played_host(cx, &store);
+    state.open(cx, "thread");
+    let kept: Vec<_> = cx
+        .seen()
+        .status("thread")
+        .queued_messages
+        .iter()
+        .map(|message| (message.text.as_str(), message.delivery_key.as_deref()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("Look here first", Some("steer-key")),
+            ("And then this", Some("send-key")),
+        ]
+    );
 }

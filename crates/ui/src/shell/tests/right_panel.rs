@@ -294,6 +294,7 @@ fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppCon
                 status,
                 image_reads: Vec::new(),
                 family: None,
+                workflow: None,
             },
         )
     };

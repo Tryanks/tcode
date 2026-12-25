@@ -253,7 +253,7 @@ fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
     assert_eq!(codex.options.fork, None);
     assert!(matches!(
         codex.next_command(cx),
-        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation } if checkpoint_id == "codex-2"
+        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation, last_message } if checkpoint_id == "codex-2" && last_message.as_deref() == Some("codex-2")
     ));
     codex.play([AgentEvent::RewindFailed {
         checkpoint_id: "codex-2".into(),

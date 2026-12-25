@@ -5,10 +5,12 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent::{FileChange, ItemContent, ItemStatus, TurnStatus};
+use agent::{DualRelay, DualRole, FileChange, ItemContent, ItemStatus, TurnStatus};
 use tcode_core::control::action::is_receipt;
 use tcode_core::notice::{HostNotice, host_notice};
-use tcode_core::session::{EntryContent, SteeringStatus, TimelineEntry, TurnMeta, TurnTiming};
+use tcode_core::session::{
+    EntryContent, FirstRequest, SteeringStatus, TimelineEntry, TurnMeta, TurnTiming,
+};
 
 use super::components::notices::MessageTag;
 use super::timeline::rows::TimelineRow;
@@ -42,9 +44,10 @@ pub(crate) enum Segment<'a> {
     Assistant(&'a TimelineEntry),
     Plan(&'a TimelineEntry),
     PlanModeEntered(&'a TimelineEntry),
-    Visualize(&'a TimelineEntry),
+    Card(super::tcode_plugins::ComposeCard, &'a TimelineEntry),
     PullRequest(&'a TimelineEntry),
     ThreadCard(&'a TimelineEntry),
+    WorkflowRun(&'a TimelineEntry),
     Outbound(Vec<&'a TimelineEntry>),
     Error(&'a TimelineEntry),
     RequestRetry(&'a TimelineEntry),
@@ -176,11 +179,15 @@ pub(crate) fn segment_entries<'a>(
             segments.push(segment);
             ranges.push(index..index + 1);
         };
+        if let Some(compose) = super::tcode_plugins::card_of(entry) {
+            single(&mut segments, &mut ranges, Segment::Card(compose, entry));
+            continue;
+        }
         match &entry.content {
-            EntryContent::Item(ItemContent::ToolCall { .. })
-                if super::tools::visualize::card(entry).is_some() =>
-            {
-                single(&mut segments, &mut ranges, Segment::Visualize(entry));
+            EntryContent::Item(ItemContent::ToolCall {
+                workflow: Some(_), ..
+            }) => {
+                single(&mut segments, &mut ranges, Segment::WorkflowRun(entry));
             }
             EntryContent::Item(ItemContent::ToolCall { .. })
                 if super::tools::pull_request::card(entry).is_some() =>
@@ -249,6 +256,11 @@ pub(crate) fn segment_entries<'a>(
                 }
                 run_start.get_or_insert(index);
                 activities.push(entry);
+            }
+            EntryContent::Item(ItemContent::UserMessage { text, .. })
+                if told_by_relay(&segments, &ranges, index, text) =>
+            {
+                ranges.last_mut().expect("a relay segment has a range").end = index + 1;
             }
             EntryContent::Item(ItemContent::UserMessage { .. })
             | EntryContent::Steer { .. }
@@ -384,6 +396,23 @@ pub(crate) fn segment_entries<'a>(
     }
 }
 
+fn told_by_relay(
+    segments: &[Segment<'_>],
+    ranges: &[Range<usize>],
+    index: usize,
+    text: &str,
+) -> bool {
+    let (Some(Segment::Relay(relay)), Some(range)) = (segments.last(), ranges.last()) else {
+        return false;
+    };
+    range.end == index
+        && matches!(
+            relay.content,
+            EntryContent::ProviderRelay { dual: Some(_), .. }
+        )
+        && tcode_core::dual::parse_hand_over(text).is_some()
+}
+
 fn continues_outbound_run(
     segments: &[Segment<'_>],
     ranges: &[Range<usize>],
@@ -412,7 +441,9 @@ fn continues_control_run(
     let EntryContent::ControlAction(first) = &run[0].content else {
         return false;
     };
-    first.actor_thread_id == action.actor_thread_id
+    first.terminal.is_none()
+        && action.terminal.is_none()
+        && first.actor_thread_id == action.actor_thread_id
         && first.actor_machine == action.actor_machine
         && entries[range.end..index].iter().all(|between| {
             matches!(&between.content, EntryContent::ControlAction(skipped)
@@ -648,6 +679,70 @@ pub(crate) fn one_line_with_break_markers(text: &str) -> (String, Vec<Range<usiz
         }
     }
     (out, markers)
+}
+
+const REREAD_SLACK: u64 = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CacheLine {
+    pub(crate) text: String,
+    pub(crate) missed: bool,
+}
+
+pub(crate) fn cache_line(relay: &DualRelay, first: FirstRequest) -> CacheLine {
+    let tokens = |count| crate::context_meter::format_tokens(Some(count));
+    let written = tokens(first.prompt_tokens.saturating_sub(first.cached_tokens));
+    let Some(known) = relay.known_tokens else {
+        let opening = relay.whole.then(|| {
+            if relay.restarted {
+                ts!("dual.restarted")
+            } else {
+                ts!("dual.joined")
+            }
+        });
+        let clauses = opening
+            .into_iter()
+            .chain([ts!("dual.written", tokens = written)]);
+        return CacheLine {
+            text: clauses.collect::<Vec<_>>().join(" · "),
+            missed: false,
+        };
+    };
+    let kept = first.cached_tokens.min(known);
+    let missed = known - kept > REREAD_SLACK;
+    let clauses = if missed {
+        let idle = relay.idle_ms.map(|idle| {
+            ts!(
+                "dual.idle",
+                span = crate::time::format_span(idle.div_ceil(1_000))
+            )
+        });
+        [
+            Some(ts!("dual.reread", tokens = tokens(known - kept))),
+            idle,
+        ]
+    } else {
+        let hit = crate::context_meter::format_percentage(Some(kept as f32 / known as f32 * 100.));
+        [
+            hit.map(|hit| ts!("dual.cache_hit", percent = hit)),
+            Some(ts!("dual.newly_written", tokens = written)),
+        ]
+    };
+    CacheLine {
+        text: clauses
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        missed,
+    }
+}
+
+pub(crate) fn dual_role_name(role: DualRole) -> String {
+    match role {
+        DualRole::Lead => ts!("dual.lead"),
+        DualRole::Executor => ts!("dual.executor"),
+    }
 }
 
 const MINUTE: u64 = 60;
@@ -906,6 +1001,17 @@ pub(crate) fn md_sync(synced: &str, text: &str) -> MdSync {
     }
 }
 
+fn push_escaped_title(markdown: &mut String, text: &str) {
+    use std::fmt::Write as _;
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() || ch.is_whitespace() || ch.is_control() {
+            let _ = write!(markdown, "&#{};", ch as u32);
+        } else {
+            markdown.push(ch);
+        }
+    }
+}
+
 fn push_escaped_inline(markdown: &mut String, text: &str) {
     use std::fmt::Write as _;
     for ch in text.chars() {
@@ -924,8 +1030,22 @@ pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut line_is_empty = true;
     let mentions = tcode_core::mention::mentions(text);
     let mut next_mention = 0;
+    let mut quotes = tcode_core::quote::quotes(text).into_iter().peekable();
 
     while let Some(ch) = text[index..].chars().next() {
+        if let Some(quote) = quotes.next_if(|quote| quote.range.start == index) {
+            markdown.push('[');
+            push_escaped_inline(&mut markdown, &tcode_core::quote::excerpt(&quote.text));
+            markdown.push_str("](");
+            markdown.push_str(&quote.source.url());
+            markdown.push_str(" \"");
+            push_escaped_title(&mut markdown, &quote.text);
+            markdown.push_str("\")");
+            index = quote.range.end;
+            at_line_start = false;
+            line_is_empty = false;
+            continue;
+        }
         if ch == '\n' {
             let mut newline_count = 0;
             while text[index..].starts_with('\n') {
@@ -1007,14 +1127,18 @@ pub(crate) fn notice_keys(notice: &HostNotice, entry_id: &str) -> Vec<String> {
             .map(|index| format!("orchestrate-callback-{entry_id}-{index}"))
             .collect(),
         HostNotice::PullRequest { .. } => vec![format!("pull-request-update-{entry_id}")],
-        HostNotice::ConditionWatch(_) => vec![format!("condition-watch-update-{entry_id}")],
         HostNotice::Control(messages) => (0..messages.len())
             .map(|index| format!("control-wake-{entry_id}-{index}"))
             .collect(),
         HostNotice::ReportReminder => vec![format!("report-reminder-{entry_id}")],
+        HostNotice::HandOver { .. } => vec![hand_over_key(entry_id)],
     };
     keys.extend(keys.last().map(|last| received_key(last)));
     keys
+}
+
+pub(crate) fn hand_over_key(entry_id: &str) -> String {
+    format!("hand-over-{entry_id}")
 }
 
 pub(crate) fn received_key(key: &str) -> String {
@@ -1083,6 +1207,10 @@ impl ControlWake<'_> {
 }
 
 pub(crate) fn disclosure_keys(content: &EntryContent, entry_id: &str) -> Vec<String> {
+    if matches!(content, EntryContent::ProviderRelay { dual: Some(_), .. }) {
+        let key = hand_over_key(entry_id);
+        return vec![received_key(&key), key];
+    }
     if matches!(
         content,
         EntryContent::Item(ItemContent::PlanModeEntered { reason: Some(_) })
@@ -1116,6 +1244,7 @@ pub(in crate::chat) mod tests {
             finished_ts: None,
             background: false,
             turn: 0,
+            agents: Vec::new(),
         })
     }
 
@@ -1186,6 +1315,7 @@ pub(in crate::chat) mod tests {
                 status,
                 image_reads,
                 family: None,
+                workflow: None,
             }),
         )
     }
@@ -1245,14 +1375,8 @@ pub(in crate::chat) mod tests {
             entry(
                 id,
                 EntryContent::ControlAction(agent::ControlAction {
-                    actor_thread_id: "lead".into(),
-                    actor_title: "Lead".into(),
-                    actor_machine: None,
-                    action: action.into(),
                     detail: detail.map(str::to_owned),
-                    message_id: None,
-                    due: None,
-                    delivery: None,
+                    ..agent::test_support::control_action("lead", "Lead", action)
                 }),
             )
         };
@@ -1267,6 +1391,7 @@ pub(in crate::chat) mod tests {
                     summary: None,
                     model: None,
                     effort: None,
+                    in_run: None,
                 }),
             ),
             start(
@@ -1322,14 +1447,8 @@ pub(in crate::chat) mod tests {
             entry(
                 id,
                 EntryContent::ControlAction(agent::ControlAction {
-                    actor_thread_id: "peer".into(),
-                    actor_title: "Peer".into(),
-                    actor_machine: None,
-                    action: action.into(),
-                    detail: None,
                     message_id: Some("m1".into()),
-                    due: None,
-                    delivery: None,
+                    ..agent::test_support::control_action("peer", "Peer", action)
                 }),
             )
         };
@@ -1608,7 +1727,7 @@ pub(in crate::chat) mod tests {
         let segmented = segment_entries(&vis_entries, false);
         assert!(matches!(
             segmented.flow.as_slice(),
-            [Segment::ActivityRun(run), Segment::Visualize(drawn), Segment::Visualize(drawing), Segment::Assistant(_)]
+            [Segment::ActivityRun(run), Segment::Card(_, drawn), Segment::Card(_, drawing), Segment::Assistant(_)]
                 if entry_ids(run) == ["cmd", "refused", "foreign"] && drawn.id == "drawn" && drawing.id == "drawing"
         ));
         assert_eq!(segmented.ranges, vec![0..3, 3..4, 4..5, 5..6]);

@@ -3,15 +3,14 @@ use gpui::{EventEmitter, Task};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tcode_client::HostLink;
 use tcode_client::speech::{
-    Dictation, SpeechError, SpeechEvent, SpeechModel, SpeechRecognizer, SpeechSession, Unavailable,
-    VoiceRecorder,
+    Dictation, Levels, SpeechError, SpeechEvent, SpeechModel, SpeechRecognizer, SpeechSession,
+    Unavailable, VoiceRecorder,
 };
 pub(super) use tcode_client::speech::{DictationEvent, SpeechStatus};
 use tcode_protocol::SpeechModelState;
 
 use crate::ContextSpawnExt as _;
 use crate::device::DevicePreferences;
-use crate::motion::Instant;
 
 struct Session {
     platform: Rc<RefCell<Box<dyn SpeechSession>>>,
@@ -21,14 +20,6 @@ struct Session {
 #[derive(Clone, Copy)]
 pub(super) struct Take {
     pub(super) max_bytes: u64,
-    started: Option<Instant>,
-}
-
-impl Take {
-    pub(super) fn seconds(&self) -> u64 {
-        self.started
-            .map_or(0, |started| started.elapsed().as_secs())
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,34 +111,38 @@ impl SpeechState {
         self.take
     }
 
-    pub(super) fn readiness(&self) -> Option<Readiness> {
-        let recognizer = self.recognizer.as_ref()?;
-        let model = match &self.model {
-            Some(model) => Some((model, model.status()?)),
-            None => None,
+    pub(super) fn active_take(&self) -> Option<Take> {
+        self.take.filter(|_| self.status().is_active())
+    }
+
+    pub(super) fn readiness(&self) -> Readiness {
+        const UNAVAILABLE: Readiness = Readiness::Unusable("composer.voice_unavailable");
+        let Some(recognizer) = &self.recognizer else {
+            return UNAVAILABLE;
         };
         let locale = self.setup.map_or("en-US", |setup| setup.locale);
         match recognizer.availability(locale) {
             Err(Unavailable::InsecurePage) => {
-                return Some(Readiness::Unusable("composer.voice_needs_https"));
+                return Readiness::Unusable("composer.voice_needs_https");
             }
-            Err(Unavailable::System) => {
-                return Some(Readiness::Unusable("composer.voice_unavailable"));
-            }
+            Err(Unavailable::System) => return UNAVAILABLE,
             Ok(()) => {}
         }
-        Some(match model {
-            None => Readiness::Usable,
-            Some((model, status)) => match status.state {
-                SpeechModelState::Ready => Readiness::Usable,
-                SpeechModelState::Absent => Readiness::Absent {
-                    model: model.clone(),
-                    size: status.size,
-                },
-                SpeechModelState::Downloading { .. } => Readiness::Downloading,
-                SpeechModelState::Unsupported => Readiness::Unusable("composer.voice_unsupported"),
+        let Some(model) = &self.model else {
+            return Readiness::Usable;
+        };
+        let Some(status) = model.status() else {
+            return UNAVAILABLE;
+        };
+        match status.state {
+            SpeechModelState::Ready => Readiness::Usable,
+            SpeechModelState::Absent => Readiness::Absent {
+                model: model.clone(),
+                size: status.size,
             },
-        })
+            SpeechModelState::Downloading { .. } => Readiness::Downloading,
+            SpeechModelState::Unsupported => Readiness::Unusable("composer.voice_unsupported"),
+        }
     }
 
     pub(super) fn refresh_permission(&self, cx: &mut Context<Self>) {
@@ -172,6 +167,9 @@ impl SpeechState {
     pub(super) fn level(&self) -> f32 {
         self.dictation.level()
     }
+    pub(super) fn levels(&self) -> &Levels {
+        self.dictation.levels()
+    }
 
     pub(super) fn stop_or_give_up(&mut self, cx: &mut Context<Self>) {
         match self.status() {
@@ -192,10 +190,7 @@ impl SpeechState {
         let Some(recorder) = self.recorder.clone() else {
             return;
         };
-        self.take = Some(Take {
-            max_bytes,
-            started: None,
-        });
+        self.take = Some(Take { max_bytes });
         self.start(|events| recorder.start(max_bytes, events), cx);
     }
 
@@ -276,11 +271,6 @@ impl SpeechState {
     ) {
         for event in self.dictation.apply(id, events) {
             cx.emit(event);
-        }
-        if let Some(take) = &mut self.take
-            && self.dictation.status() == SpeechStatus::Recording
-        {
-            take.started.get_or_insert_with(Instant::now);
         }
         if !self.dictation.status().is_active() {
             self.session = None;

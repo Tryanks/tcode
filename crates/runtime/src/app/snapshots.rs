@@ -2,6 +2,7 @@ use super::*;
 use tcode_core::settlement::{AgentDelivery, AgentExecution};
 use tcode_protocol::{
     AgentStatus, BackgroundActivity, BackgroundTaskStatus, NativeSubagentStatus, ThreadWakes,
+    WorkflowRunStatus,
 };
 
 pub(crate) struct DomainDiff {
@@ -577,11 +578,14 @@ impl<'a> ActivityProjection<'a> {
                 Some(AgentDelivery::AwaitingSettle) => unsettled += 1,
                 Some(_) => {}
                 None => {
-                    let in_background = child.native_subagent.as_deref().is_some_and(|spawn| {
-                        background
-                            .iter()
-                            .any(|task| task.task.item_id.as_deref() == Some(spawn))
-                    });
+                    let in_background = [&child.native_subagent, &child.workflow_run]
+                        .into_iter()
+                        .flatten()
+                        .any(|spawn| {
+                            background
+                                .iter()
+                                .any(|task| task.task.item_id.as_ref() == Some(spawn))
+                        });
                     let runs = self.state.resident(&child.id).is_some_and(|session| {
                         session.is_unfinished() || session.timeline.turn_running
                     }) || self.children_hold(&child.id);
@@ -610,7 +614,7 @@ impl<'a> ActivityProjection<'a> {
             session.has_in_flight_work() || (!session.queue.is_empty() && !session.queue_stranded())
         }) {
             AgentExecution::Working
-        } else if resident.is_some_and(|session| session.background_task_count > 0)
+        } else if resident.is_some_and(|session| session.background_work() > 0)
             || self.children_hold(&meta.id)
         {
             AgentExecution::Background
@@ -649,9 +653,7 @@ impl<'a> ActivityProjection<'a> {
                         .iter()
                         .any(|message| message.origin == MessageOrigin::Human))
         });
-        let tasks = resident.map_or_else(Vec::new, |session| {
-            session.background.statuses(&session.timeline)
-        });
+        let tasks = resident.map_or_else(Vec::new, |session| self.state.background_rows(session));
         let (agents, unsettled) = self.agents_of(&meta.id, &tasks);
         SessionActivity {
             working,
@@ -660,7 +662,7 @@ impl<'a> ActivityProjection<'a> {
             }),
             background: BackgroundActivity {
                 tasks: resident.map_or(0, |session| {
-                    tasks.len().max(session.background_task_count) as u32
+                    tasks.len().max(session.background_work()) as u32
                 }),
                 agents,
             },
@@ -686,14 +688,6 @@ impl<'a> ActivityProjection<'a> {
                     .flat_map(|watch| &watch.thread_ids)
                     .collect::<HashSet<_>>()
                     .len() as u32,
-                conditions: if meta.condition_watches_paused {
-                    0
-                } else {
-                    meta.condition_watches
-                        .iter()
-                        .filter(|watch| !watch.paused && watch.active())
-                        .count() as u32
-                },
             },
             waiting_for_approval: !approvals.is_empty(),
             waiting_for_input: input.is_some(),
@@ -721,6 +715,15 @@ impl<'a> ActivityProjection<'a> {
 }
 
 impl AppState {
+    fn background_rows(&self, session: &ActiveSession) -> Vec<BackgroundTaskStatus> {
+        let mut rows = session.background_statuses();
+        rows.extend(super::tcode_plugins::terminal::run_rows(
+            self,
+            &session.meta,
+        ));
+        rows
+    }
+
     fn providers_revisions(&self) -> [u64; 3] {
         [
             self.providers.revision(),
@@ -1194,6 +1197,7 @@ impl AppState {
         );
         self.flag_shared_credentials(&mut status.provider_snapshots);
         status.harnesses = self.harness_descriptions();
+        status.tcode_plugins = self.tcode_plugin_states();
         status
     }
 
@@ -1212,12 +1216,6 @@ impl AppState {
                 .live
                 .values()
                 .map(|session| &session.terminal_workspace)
-                .chain(
-                    self.residents
-                        .parked
-                        .values()
-                        .map(|session| &session.terminal_workspace),
-                )
                 .chain(self.terminal_workspaces.values()),
         );
     }
@@ -1318,7 +1316,7 @@ impl AppState {
         &'a [agent::ApprovalRequest],
         Option<&'a tcode_core::session::PendingUserInput>,
     ) {
-        if !matches!(session.runtime, Runtime::Live(_)) {
+        if !session.holds_process() {
             return (&[], None);
         }
         (
@@ -1440,6 +1438,26 @@ impl AppState {
             .usage
             .and_then(|usage| usage.context_window)
             .map(|reported| selected_window.map_or(reported, |selected| reported.min(selected)));
+        let workspace = self
+            .terminals_of(session_id)
+            .unwrap_or(&session.terminal_workspace);
+        let [terminals, command_terminals] = [true, false].map(|in_drawer| {
+            let listed = workspace.terminals.iter();
+            listed
+                .filter(|entry| entry.in_drawer() == in_drawer)
+                .map(|entry| {
+                    let exit = entry.terminal.exit();
+                    TerminalStatus {
+                        id: entry.id,
+                        title: entry.title(),
+                        exited: exit.is_some(),
+                        command: entry.command.clone(),
+                        exit_code: exit.flatten(),
+                        used_by_model: entry.used_by_model(),
+                    }
+                })
+                .collect()
+        });
         Some(SessionStatus {
             session_id: session_id.to_string(),
             title: meta.title.clone(),
@@ -1451,11 +1469,13 @@ impl AppState {
             collaboration_id: meta.collaboration_id.clone(),
             acp_agent_id: meta.acp_agent_id.clone(),
             project_id: meta.project_id.clone(),
-            background_tasks: session.background.statuses(&session.timeline),
+            background_tasks: self.background_rows(session),
             native_subagents: native_subagents(&session.timeline),
+            workflow_runs: workflow_runs(&session.timeline),
             queued_messages: session
                 .queue
                 .iter()
+                .filter(|message| !message.kind.hands_over())
                 .map(|message| QueuedMessageStatus {
                     delivery_key: message.delivery_key.clone(),
                     id: message.id,
@@ -1478,21 +1498,13 @@ impl AppState {
                 .get(session_id)
                 .cloned()
                 .unwrap_or_default(),
-            terminals: session
-                .terminal_workspace
-                .terminals
-                .iter()
-                .map(|terminal| TerminalStatus {
-                    id: terminal.id,
-                    title: terminal.terminal.label(),
-                    exited: terminal.terminal.exited(),
-                })
-                .collect(),
-            active_terminal_id: session.terminal_workspace.active_id,
-            terminal_splits: session.terminal_workspace.splits.clone(),
-            terminal_contexts: session.terminal_workspace.contexts.clone(),
-            terminal_open: session.terminal_workspace.open,
-            terminal_height: session.terminal_workspace.height.clamp(120., 600.),
+            terminals,
+            command_terminals,
+            active_terminal_id: workspace.active_id,
+            terminal_splits: workspace.splits.clone(),
+            terminal_contexts: workspace.contexts.clone(),
+            terminal_open: workspace.open,
+            terminal_height: workspace.height.clamp(120., 600.),
             delivery_in_flight: session.delivery_in_flight,
             activity: activity.session_activity(meta, Some(session)),
             preparing_turn: session.preparing_turn(),
@@ -1500,7 +1512,7 @@ impl AppState {
             manual_compaction: meta.provider.caps().manual_compaction,
             side_questions: meta.provider.caps().side_questions
                 && !session.timeline.turns.is_empty(),
-            background_control: meta.provider.caps().background,
+            background_control: session.background_control(),
             harness_option_labels: matches!(
                 meta.provider.caps().option_descriptors,
                 OptionDescriptors::Wire
@@ -1518,8 +1530,8 @@ impl AppState {
             queue_held: session.queue_held && !session.queue.is_empty(),
             checkout_blocked: Self::checkout_blocked(session),
             conversation_read_only: Self::conversation_read_only(meta),
-            terminal_limit_reached: self.terminal_limit_reached(session),
-            terminal_split_available: self.terminal_split_available(session),
+            terminal_limit_reached: self.terminal_limit_reached(session_id),
+            terminal_split_available: self.terminal_split_available(session_id),
             usage: session.timeline.usage,
             context_window,
             running_turn: session
@@ -1548,6 +1560,7 @@ impl AppState {
             options_pending_restart: session.options_changed_while_live(),
             injected_tools: self.injected_tools(session),
             control: self.control_status(meta),
+            dual: session.dual_status(),
         })
     }
 
@@ -1630,30 +1643,62 @@ fn compact_preview(text: &str) -> Option<String> {
 
 fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
     timeline
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            let EntryContent::Item(ItemContent::Subagent {
+        .subagents()
+        .filter_map(|subagent| {
+            let ItemContent::Subagent {
                 agent_type,
                 description,
                 status,
                 summary,
                 model,
                 effort,
-            }) = &entry.content
+                in_run,
+            } = subagent.content
             else {
                 return None;
             };
             Some(NativeSubagentStatus {
-                item_id: entry.id.clone(),
+                item_id: subagent.id.to_owned(),
                 agent_type: agent_type.clone(),
                 description: description.clone(),
                 status: *status,
-                background: entry.background,
-                preview: summary.as_deref().and_then(compact_preview),
+                background: subagent.background,
+                preview: summary
+                    .as_deref()
+                    .filter(|_| subagent.run.is_none())
+                    .and_then(compact_preview),
                 model: model.clone(),
                 effort: effort.clone(),
+                started_at: subagent.ts,
+                ended_at: subagent
+                    .finished_ts
+                    .filter(|_| *status != ItemStatus::InProgress),
+                run: subagent.run.map(str::to_owned),
+                place: in_run.clone(),
+            })
+        })
+        .collect()
+}
+
+fn workflow_runs(timeline: &Timeline) -> Vec<WorkflowRunStatus> {
+    timeline
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let EntryContent::Item(ItemContent::ToolCall {
+                status,
+                workflow: Some(workflow),
+                ..
+            }) = &entry.content
+            else {
+                return None;
+            };
+            Some(WorkflowRunStatus {
+                item_id: entry.id.clone(),
+                status: *status,
                 started_at: entry.ts,
+                ended_at: entry.finished_ts,
+                workflow: (**workflow).clone(),
             })
         })
         .collect()

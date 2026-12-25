@@ -203,9 +203,13 @@ pub fn parse(bytes: &[u8]) -> Result<Registry, RegistryError> {
 }
 
 fn http_get(url: &str) -> Result<Vec<u8>, RegistryError> {
-    let response = ureq::get(url)
+    let mut config = ureq::get(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(30)));
+    if let Some(proxy) = crate::proxy::proxy().map_err(RegistryError::Network)? {
+        config = config.proxy(Some(proxy));
+    }
+    let response = config
         .build()
         .call()
         .map_err(|err| RegistryError::Network(format!("{url}: {err}")))?;
@@ -292,7 +296,12 @@ pub fn uninstall(data_dir: &Path, id: &str) -> std::io::Result<()> {
 }
 
 fn download(url: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, RegistryError> {
-    let response = ureq::get(url)
+    let mut config = ureq::get(url).config();
+    if let Some(proxy) = crate::proxy::proxy().map_err(RegistryError::Network)? {
+        config = config.proxy(Some(proxy));
+    }
+    let response = config
+        .build()
         .call()
         .map_err(|err| RegistryError::Network(format!("{url}: {err}")))?;
     let total: Option<u64> = response

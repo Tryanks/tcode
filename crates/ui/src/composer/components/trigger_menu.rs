@@ -6,7 +6,7 @@ impl Composer {
         let Some(trigger) = self.active_trigger.as_ref() else {
             return false;
         };
-        if self.menu_dismissed {
+        if self.menu_dismissed || self.recording_take(cx) {
             return false;
         }
         trigger.kind == TriggerKind::Path || !self.menu_rows(cx).0.is_empty()
@@ -39,6 +39,7 @@ impl Composer {
             }
         }
         self.active_trigger = trigger;
+        self.trigger_text_len = text.len();
     }
 
     pub(in super::super) fn ensure_workspace(&mut self, cx: &mut Context<Self>) {
@@ -261,7 +262,8 @@ impl Composer {
             .active_model
             .as_ref()
             .and_then(|model| model.collaboration_id.as_deref())
-            .and_then(|id| settings.collaboration(id));
+            .and_then(|id| settings.collaboration(id))
+            .filter(|collaboration| !collaboration.is_dual());
 
         let model_candidate = |profile_id: &str,
                                model_id: String,
@@ -429,7 +431,11 @@ impl Composer {
             }
             candidates.push(Candidate {
                 primary: collaboration.name.clone(),
-                secondary: ts!("collaboration_members", count = collaboration.members.len()),
+                secondary: if collaboration.is_dual() {
+                    crate::collaboration_settings::summary(store, collaboration)
+                } else {
+                    ts!("collaboration_members", count = collaboration.members.len())
+                },
                 label: collaboration.name.clone(),
                 target: AgentTarget::Collaboration(collaboration.id.clone()),
                 provider_name: ts!("collaboration_kind"),
@@ -523,9 +529,17 @@ impl Composer {
             return;
         };
         let replacement = replacement.to_string();
+        let text_len = self.trigger_text_len;
         self.input.update(cx, |state, cx| {
-            state.set_selected_range(trigger.range.clone(), cx);
-            state.replace(replacement.clone(), window, cx);
+            let range = match crate::widgets::input::marked_range(state, window, cx) {
+                Some(marked) => {
+                    range_around_composition(trigger.range, text_len, marked, state.text().len())
+                }
+                None => trigger.range,
+            };
+            crate::widgets::input::commit_marked_text(state, window, cx);
+            state.set_selected_range(range, cx);
+            state.replace(replacement, window, cx);
         });
     }
 
@@ -773,6 +787,23 @@ pub(in super::super) struct TriggerMenu {
     note: Option<String>,
 }
 
+fn range_around_composition(
+    trigger: std::ops::Range<usize>,
+    text_len: usize,
+    marked: std::ops::Range<usize>,
+    composed_len: usize,
+) -> std::ops::Range<usize> {
+    let moved = |offset: usize| (offset + composed_len).saturating_sub(text_len);
+    let ends_before_trigger = marked.end <= moved(trigger.start);
+    if ends_before_trigger {
+        moved(trigger.start)..moved(trigger.end)
+    } else if marked.start <= trigger.end {
+        trigger.start..moved(trigger.end).max(marked.end)
+    } else {
+        trigger
+    }
+}
+
 fn path_mention(rel_path: &str, is_dir: bool) -> MentionRef {
     let mut path = rel_path.to_owned();
     if is_dir && !path.ends_with('/') {
@@ -871,5 +902,34 @@ mod tests {
         let draft = composer.read_with(cx, |composer, cx| composer.input.read(cx).value());
         assert!(draft.contains("file-01.rs"), "{draft}");
         let _ = std::fs::remove_dir_all(cwd);
+    }
+
+    #[gpui::test]
+    fn a_pick_replaces_the_whole_trigger_wherever_a_word_is_being_composed(
+        cx: &mut TestAppContext,
+    ) {
+        let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
+        for (caret_back, composed, draft) in [
+            ("", "act", "/compact "),
+            ("left left", "yi", "/compact "),
+            ("left left left left left", "你", "你/compact "),
+        ] {
+            cx.simulate_keystrokes("secondary-a backspace");
+            cx.simulate_input("/comp");
+            cx.simulate_keystrokes(caret_back);
+            cx.update(|window, cx| {
+                let input = composer.read(cx).input.clone();
+                input.update(cx, |state, cx| {
+                    gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                        state, None, composed, None, window, cx,
+                    );
+                });
+            });
+            crate::test_frames::draw_settled(cx);
+            crate::test_frames::click(cx, "menu-row-0");
+            composer.read_with(cx, |composer, cx| {
+                assert_eq!(composer.input.read(cx).value(), draft, "{caret_back:?}");
+            });
+        }
     }
 }

@@ -3,8 +3,8 @@ use crate::app::next_command;
 use crate::app::test_support::*;
 use agent::test_support::{ev, item};
 use control_mcp::{
-    DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, TerminalOp,
-    TerminalParams, ThreadChange, ThreadOp, UpdateThreadsParams,
+    DeleteThreadsParams, GetThreadParams, NotifyWhenParams, PatchSettingsParams, ThreadChange,
+    ThreadOp, UpdateThreadsParams,
 };
 use serde_json::json;
 use tcode_core::control::WatchEvent;
@@ -39,6 +39,7 @@ fn every_tool() -> Vec<String> {
         model_guide: false,
         machines: false,
         title: false,
+        hand_over: false,
     };
     control_mcp::tool_descriptions(&access)
         .into_iter()
@@ -205,16 +206,7 @@ fn activity_filters_by_thread_or_kind_and_offers_the_whole_log() {
         target_thread_id: target.into(),
         target_title: target.to_uppercase(),
         at,
-        action: ControlAction {
-            actor_thread_id: actor.into(),
-            actor_title: actor.to_uppercase(),
-            actor_machine: None,
-            action: action.into(),
-            detail: None,
-            message_id: None,
-            due: None,
-            delivery: None,
-        },
+        action: agent::test_support::control_action(actor, &actor.to_uppercase(), action),
     };
     let log = vec![
         entry(3, "a", "b", "send_message"),
@@ -615,41 +607,6 @@ fn respond_input_answers_only_the_pending_question() {
 }
 
 #[test]
-fn terminal_input_reaches_a_terminal_only_through_its_own_thread() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-control-terminal");
-    let scene = Scene::new(cx, &store, &["caller", "same", "other"]);
-    scene.turn(cx, "other", "Go");
-    let state = &scene.state;
-    state.cmd_ok(
-        cx,
-        Command::NewTerminal {
-            session_id: "other".into(),
-        },
-    );
-    cx.run_until_seen(|v| !v.status("other").terminals.is_empty());
-    let terminal_id = cx.seen().status("other").terminals[0].id;
-    let input = |thread_id: &str| {
-        ControlOp::Terminal(TerminalParams {
-            thread_id: thread_id.into(),
-            op: TerminalOp::Input {
-                terminal_id,
-                text: "true\n".into(),
-            },
-        })
-    };
-    assert!(state.control_op(cx, "caller", input("same")).is_err());
-    assert!(state.control_op(cx, "caller", input("other")).is_ok());
-    state.cmd_ok(
-        cx,
-        Command::CloseTerminal {
-            session_id: "other".into(),
-            terminal_id,
-        },
-    );
-}
-
-#[test]
 fn delete_threads_previews_then_deletes_the_tree() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-delete");
@@ -709,6 +666,10 @@ fn patch_settings_applies_allowed_patches_only() {
     let before = settings(cx);
     for refused in [
         SettingsPatch::ControlEnabled(false),
+        SettingsPatch::TcodePlugin {
+            id: "terminal".into(),
+            enabled: Some(false),
+        },
         SettingsPatch::SourceControlHost {
             host: "github.com".into(),
             kind: tcode_core::pull_request::HostKind::Github,
@@ -773,345 +734,4 @@ fn a_thread_reads_its_lead_and_does_not_archive_itself_through_it() {
             .is_none_or(|m| m.archived_at.is_some())
     };
     assert!(!archived("lead") && archived("sibling"));
-}
-
-#[test]
-fn condition_watch_persists_matches_and_disarms() {
-    use tcode_core::condition_watch::ConditionWatchOutcome;
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-condition-watch-match");
-    let scene = Scene::new(cx, &store, &["caller"]);
-    let caller_dir = scene.root.join("caller");
-    std::fs::create_dir_all(&caller_dir).unwrap();
-    let status_file = caller_dir.join("status.txt");
-    std::fs::write(&status_file, "Pending").unwrap();
-
-    let caller = scene.turn(cx, "caller", "Wait for job");
-    let read_cmd = if cfg!(windows) {
-        "type status.txt"
-    } else {
-        "cat status.txt"
-    };
-    let params = json!({
-        "command": read_cmd,
-        "label": "Deploy job",
-        "interval_secs": 5,
-        "until": { "stdout_contains": "Succeeded" },
-        "request_id": "job-1"
-    });
-    let created = caller
-        .control(cx, "watch_condition", params.clone())
-        .unwrap();
-    assert_eq!(created["id"], "job-1");
-    assert_eq!(created["interval_secs"], 5);
-    let duplicate = caller.control(cx, "watch_condition", params).unwrap();
-    assert_eq!(duplicate["id"], "job-1");
-    let listed = caller
-        .control(cx, "list_condition_watches", json!({}))
-        .unwrap();
-    assert_eq!(listed["watches"].as_array().unwrap().len(), 1);
-    assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
-    let mut saw_attempt = false;
-    for _ in 0..500 {
-        scene.state.update(cx, |app, _| {
-            saw_attempt = app
-                .find_meta("caller")
-                .is_some_and(|meta| meta.condition_watches.iter().any(|w| w.attempts >= 1));
-        });
-        if saw_attempt {
-            break;
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        saw_attempt,
-        "initial poll attempt should complete before restart"
-    );
-    scene.end_turn(cx, &caller, "caller");
-    cx.run_until_parked();
-    drop(scene);
-
-    let cx = &mut TestAppContext::default();
-    let scene = Scene::over(cx, &store, &["caller"]);
-    assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
-    std::fs::write(&status_file, "Succeeded").unwrap();
-    cx.clock.advance(Duration::from_secs(5));
-    scene
-        .state
-        .update(cx, |app, cx| app.sweep_condition_watches(cx));
-    let caller = scene.providers.started_in(cx, &caller_dir);
-    let (delivery_id, callback) = caller.next_turn(cx);
-    match host_notice(&callback) {
-        Some(HostNotice::ConditionWatch(notice)) => {
-            assert_eq!(notice.id, "job-1");
-            assert_eq!(notice.label, "Deploy job");
-            assert_eq!(notice.outcome, ConditionWatchOutcome::Matched);
-            assert!(notice.body.contains("Succeeded"), "{}", notice.body);
-        }
-        other => panic!("expected ConditionWatch notice, got {other:?}: {callback}"),
-    }
-    run_callback_turn(cx, &caller, "caller", delivery_id);
-    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
-}
-
-#[test]
-fn condition_watch_steer_disarms_only_after_the_harness_accepts_it() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-condition-watch-steer");
-    let scene = Scene::new(cx, &store, &["caller"]);
-    std::fs::create_dir_all(scene.root.join("caller")).unwrap();
-    let caller = scene.turn(cx, "caller", "Wait for job");
-    caller
-        .control(
-            cx,
-            "watch_condition",
-            json!({ "command": "echo done", "mode": "exit", "request_id": "job-1" }),
-        )
-        .unwrap();
-
-    let SessionCommand::Steer {
-        request_id, text, ..
-    } = caller.next_command(cx)
-    else {
-        panic!("expected the wake to steer the running turn");
-    };
-    assert!(
-        matches!(host_notice(&text), Some(HostNotice::ConditionWatch(notice)) if notice.id == "job-1")
-    );
-    let listed = caller
-        .control(cx, "list_condition_watches", json!({}))
-        .unwrap();
-    assert_eq!(listed["watches"][0]["pending_wake"], true);
-    scene
-        .state
-        .update(cx, |app, cx| app.sweep_condition_watches(cx));
-    assert!(caller.commands.is_empty());
-
-    caller.play([AgentEvent::SteerAccepted { request_id }]);
-    caller.fence(cx, "caller");
-    let listed = caller
-        .control(cx, "list_condition_watches", json!({}))
-        .unwrap();
-    assert_eq!(listed["watches"], json!([]));
-}
-
-#[test]
-fn condition_watch_enforces_validation_lifecycle_and_cancellation() {
-    use tcode_core::condition_watch::ConditionWatchOutcome;
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-condition-watch-lifecycle");
-    let scene = Scene::new(cx, &store, &["caller", "sub"]);
-    let caller_dir = scene.root.join("caller");
-    let sub_dir = scene.root.join("sub");
-    std::fs::create_dir_all(&caller_dir).unwrap();
-    std::fs::create_dir_all(&sub_dir).unwrap();
-    scene.state.update(cx, |app, cx| {
-        app.change_meta("sub", cx, |meta| {
-            meta.parent_session_id = Some("caller".into())
-        });
-    });
-
-    let caller = scene.turn(cx, "caller", "Start watches");
-    assert!(
-        caller
-            .control(
-                cx,
-                "watch_condition",
-                json!({ "command": "echo hi", "interval_secs": 4 })
-            )
-            .is_err()
-    );
-    assert!(
-        caller
-            .control(
-                cx,
-                "watch_condition",
-                json!({ "command": "echo hi", "until": { "stdout_regex": "[bad" } })
-            )
-            .is_err()
-    );
-    assert!(
-        caller
-            .control(
-                cx,
-                "watch_condition",
-                json!({ "command": "echo hi", "request_id": "bad id (1)" })
-            )
-            .is_err()
-    );
-    assert!(
-        caller
-            .control(
-                cx,
-                "watch_condition",
-                json!({ "command": "echo hi", "request_id": "   " })
-            )
-            .is_err()
-    );
-    assert!(
-        caller
-            .control(
-                cx,
-                "watch_condition",
-                json!({
-                    "command": "echo hi",
-                    "mode": "exit",
-                    "until": { "output_changed": true }
-                })
-            )
-            .is_err()
-    );
-    let sub = scene.turn(cx, "sub", "Try watch");
-    assert!(
-        sub.control(cx, "watch_condition", json!({ "command": "echo hi" }))
-            .is_err()
-    );
-    scene.end_turn(cx, &sub, "sub");
-
-    scene.state.cmd_ok(
-        cx,
-        Command::SetConditionWatchesPaused {
-            session_id: "caller".into(),
-            watch_id: None,
-            paused: true,
-        },
-    );
-    let failing = caller
-        .control(
-            cx,
-            "watch_condition",
-            json!({
-                "command": "echo FAILED",
-                "mode": "exit",
-                "label": "Failing job",
-                "until": { "stdout_contains": "OK" },
-                "fail_when": { "stdout_contains": "FAILED" },
-                "request_id": "fail-1"
-            }),
-        )
-        .unwrap();
-    assert!(failing.get("interval_secs").is_none());
-    scene.end_turn(cx, &caller, "caller");
-    scene.state.cmd_ok(
-        cx,
-        Command::SetConditionWatchesPaused {
-            session_id: "caller".into(),
-            watch_id: None,
-            paused: false,
-        },
-    );
-    let (delivery_id, callback) = caller.next_turn(cx);
-    match host_notice(&callback) {
-        Some(HostNotice::ConditionWatch(notice)) => {
-            assert_eq!(notice.id, "fail-1");
-            assert_eq!(notice.outcome, ConditionWatchOutcome::Failed);
-        }
-        other => panic!("expected failed notice, got {other:?}: {callback}"),
-    }
-    run_callback_turn(cx, &caller, "caller", delivery_id);
-
-    let pause_id = caller
-        .control(
-            cx,
-            "watch_condition",
-            json!({
-                "command": "exit 1",
-                "interval_secs": 60,
-                "request_id": "pause-1"
-            }),
-        )
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
-    scene.state.cmd_ok(
-        cx,
-        Command::SetConditionWatchesPaused {
-            session_id: "caller".into(),
-            watch_id: Some(pause_id.clone()),
-            paused: true,
-        },
-    );
-    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
-    scene.state.cmd_ok(
-        cx,
-        Command::SetConditionWatchesPaused {
-            session_id: "caller".into(),
-            watch_id: Some(pause_id.clone()),
-            paused: false,
-        },
-    );
-    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 1);
-    scene.state.cmd_ok(
-        cx,
-        Command::CancelConditionWatches {
-            session_id: "caller".into(),
-            ids: vec![pause_id],
-        },
-    );
-    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
-
-    let slow_cmd = if cfg!(windows) {
-        "ping -n 31 127.0.0.1 >nul"
-    } else {
-        "exec sleep 30"
-    };
-    caller
-        .control(
-            cx,
-            "watch_condition",
-            json!({
-                "command": slow_cmd,
-                "mode": "exit",
-                "timeout_secs": 10,
-                "label": "Slow job",
-                "request_id": "timeout-1"
-            }),
-        )
-        .unwrap();
-    assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
-    scene.end_turn(cx, &caller, "caller");
-    cx.clock.advance(Duration::from_secs(10));
-    let (delivery_id, callback) = caller.next_turn(cx);
-    match host_notice(&callback) {
-        Some(HostNotice::ConditionWatch(notice)) => {
-            assert_eq!(notice.id, "timeout-1");
-            assert_eq!(notice.outcome, ConditionWatchOutcome::TimedOut);
-        }
-        other => panic!("expected timed_out notice, got {other:?}: {callback}"),
-    }
-    run_callback_turn(cx, &caller, "caller", delivery_id);
-    cx.run_until_seen(|v| v.activity("caller").unwrap().wakes.conditions == 0);
-
-    caller
-        .control(
-            cx,
-            "watch_condition",
-            json!({
-                "command": "exit 1",
-                "interval_secs": 60,
-                "request_id": "archive-1"
-            }),
-        )
-        .unwrap();
-    assert_eq!(cx.seen().activity("caller").unwrap().wakes.conditions, 1);
-    scene.end_turn(cx, &caller, "caller");
-    scene.state.cmd_ok(
-        cx,
-        Command::ArchiveSession {
-            session_id: "caller".into(),
-        },
-    );
-    cx.run_until_parked();
-    let mut cleared = false;
-    scene.state.update(cx, |app, _| {
-        cleared = app
-            .find_meta("caller")
-            .unwrap()
-            .condition_watches
-            .is_empty();
-    });
-    assert!(cleared);
 }

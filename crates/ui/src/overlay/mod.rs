@@ -231,11 +231,13 @@ impl Render for Overlays {
         let root = crate::kids!(div()
             .fill_abs(), if !dialogs.is_empty() => div()
                         .fill_abs()
+                        .when(crate::window_seam::is_mobile(cx), |el| el.occlude())
                         .pt(seam.top)
                         .pb(seam.bottom)
                         .pl(seam.left)
                         .pr(seam.right)
-                        .children(dialogs), toasts);
+                        .children(dialogs)
+                        .child(crate::scroll::still_surface()), toasts);
         place.render(root)
     }
 }

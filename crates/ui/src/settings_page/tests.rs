@@ -132,7 +132,7 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
 }
 
 #[gpui::test]
-fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppContext) {
+fn about_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppContext) {
     use tcode_protocol::{StorageMigration, Subscription};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
@@ -170,9 +170,9 @@ fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut Tes
         cx.debug_bounds("storage-migration").is_some()
     };
 
-    page.update(cx, |page, cx| page.select_section(Section::Maintenance, cx));
+    page.update(cx, |page, cx| page.select_section(Section::About, cx));
     cx.run_until_parked();
-    let request = follows(true).expect("Maintenance follows the migration");
+    let request = follows(true).expect("About follows the migration");
     send(Some(request), None);
     assert!(!shown(cx), "no card while no migration runs");
 
@@ -192,13 +192,11 @@ fn maintenance_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut Tes
     cx.update(|window, _| window.activate_window());
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     cx.run_until_parked();
-    assert!(follows(false).is_some(), "only Maintenance follows it");
+    assert!(follows(false).is_some(), "only About follows it");
 }
 
 #[gpui::test]
-fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
-    cx: &mut TestAppContext,
-) {
+fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(cx: &mut TestAppContext) {
     use agent::ProviderKind;
     use tcode_protocol::{
         AccountDiskUsage, DiskUsage, DiskUsageState, ProviderDiskUsage, Subscription,
@@ -267,7 +265,7 @@ fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
         "disk-usage-provider-pi",
     ];
 
-    page.update(cx, |page, cx| page.select_section(Section::Maintenance, cx));
+    page.update(cx, |page, cx| page.select_section(Section::About, cx));
     cx.run_until_parked();
     let request = host
         .drain_outgoing()
@@ -279,7 +277,7 @@ fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
             }) => Some(msg.id),
             _ => None,
         })
-        .expect("Maintenance follows the disk usage");
+        .expect("About follows the disk usage");
     send(
         Some(request),
         DiskUsageState {
@@ -316,6 +314,85 @@ fn maintenance_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(
         shown(cx, &selectors),
         [&["disk-usage-remeasuring"][..], &rows[..]].concat()
     );
+}
+
+#[gpui::test]
+fn about_acts_on_the_hosts_own_tcode_update(cx: &mut TestAppContext) {
+    use tcode_protocol::{
+        ProvidersStatus, TcodeUpdateStatus, UpdateMode, UpdateProgress, UpdateWay,
+    };
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let offered = |state: Option<&str>| TcodeUpdateStatus {
+        current: "0.6.3".into(),
+        latest: Some("0.6.4".into()),
+        update_available: true,
+        way: UpdateWay::new(UpdateMode::InPlace),
+        progress: state.map(UpdateProgress::new),
+        ..Default::default()
+    };
+    let ready = Some(UpdateProgress::READY);
+    for (protocol, status, button, sent) in [
+        (
+            41,
+            TcodeUpdateStatus::default(),
+            "tcode-check-machine",
+            Command::CheckProviderVersions,
+        ),
+        (
+            42,
+            TcodeUpdateStatus::default(),
+            "tcode-check-machine",
+            Command::CheckTcodeUpdate,
+        ),
+        (
+            42,
+            offered(None),
+            "tcode-download-machine",
+            Command::DownloadTcodeUpdate,
+        ),
+        (
+            42,
+            offered(ready),
+            "tcode-install-machine",
+            Command::ApplyTcodeUpdate { idle: false },
+        ),
+        (
+            42,
+            offered(ready),
+            "tcode-install-when-idle-machine",
+            Command::ApplyTcodeUpdate { idle: true },
+        ),
+        (
+            42,
+            offered(Some(UpdateProgress::WAITING)),
+            "tcode-install-machine",
+            Command::ApplyTcodeUpdate { idle: false },
+        ),
+    ] {
+        let host = ScriptedHost::remote_at(protocol, cx);
+        let (page, cx) = mount_page(host.store.clone(), cx);
+        host.push(
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(ProvidersStatus {
+                tcode_update: status,
+                ..Default::default()
+            })),
+        );
+        page.update(cx, |page, cx| page.select_section(Section::About, cx));
+        cx.run_until_parked();
+        draw_settled(cx);
+        host.drain_outgoing();
+        let place = cx.debug_bounds(button).expect(button);
+        cx.simulate_click(place.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let commands: Vec<_> = host
+            .commands()
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect();
+        assert_eq!(commands, [sent], "{protocol} {button}");
+    }
 }
 
 struct CompactSettingsProbe {
@@ -394,6 +471,7 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
             "settings-nav-providers",
             "settings-nav-usage",
             "settings-nav-archived",
+            "settings-nav-about",
         ] {
             assert!(
                 cx.debug_bounds(selector).is_some(),
@@ -417,9 +495,10 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
             cx.debug_bounds("settings-advanced-toggle").is_some(),
             "{capabilities:?}: advanced disclosure remains available in either state"
         );
-        for advanced in ["settings-nav-computer-use", "settings-nav-maintenance"] {
-            assert_eq!(cx.debug_bounds(advanced).is_some(), !folded, "{advanced}");
-        }
+        assert_eq!(
+            cx.debug_bounds("settings-nav-computer-use").is_some(),
+            !folded
+        );
         if folded {
             let toggle = cx.debug_bounds("settings-advanced-toggle").unwrap();
             cx.simulate_click(toggle.center(), gpui::Modifiers::default());
@@ -429,7 +508,6 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
                 _ = window.draw(cx);
             });
             assert!(cx.debug_bounds("settings-nav-computer-use").is_some());
-            assert!(cx.debug_bounds("settings-nav-maintenance").is_some());
             assert!(cx.debug_bounds("settings-nav-browser").is_none());
         }
     }
@@ -477,16 +555,7 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
             target_thread_id: "target".into(),
             target_title: "Target".into(),
             at: 1,
-            action: agent::ControlAction {
-                actor_thread_id: "actor".into(),
-                actor_title: "Actor".into(),
-                actor_machine: None,
-                action: "send_message".into(),
-                detail: None,
-                message_id: None,
-                due: None,
-                delivery: None,
-            },
+            action: agent::test_support::control_action("actor", "Actor", "send_message"),
         };
         host.reply_query(
             id,
@@ -537,6 +606,99 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
     let (_, limit, filter) = asked(cx);
     assert_eq!(limit, 50, "a filter starts over at the first page");
     assert_eq!(filter.thread_id.as_deref(), Some("target"));
+}
+
+#[gpui::test]
+fn network_settings_are_shown_only_to_hosts_that_understand_them(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    for (protocol, shown) in [(42, false), (43, true)] {
+        let host = ScriptedHost::remote_at(protocol, cx);
+        host.seed_settings(tcode_core::settings::Settings::default());
+        let (page, cx) = mount_page(host.store.clone(), cx);
+        page.update(cx, |page, cx| page.select_section(Section::Network, cx));
+        cx.run_until_parked();
+        draw_settled(cx);
+        assert_eq!(
+            cx.debug_bounds("settings-network-proxy-row").is_some(),
+            shown,
+            "{protocol}"
+        );
+    }
+}
+
+#[gpui::test]
+fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let host = ScriptedHost::local(cx);
+    host.seed_settings(tcode_core::settings::Settings::default());
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.select_section(Section::Network, cx));
+    cx.run_until_parked();
+    draw_settled(cx);
+    let commands = |host: &ScriptedHost| {
+        host.commands()
+            .into_iter()
+            .map(|(_, command)| command)
+            .collect::<Vec<_>>()
+    };
+    let proxy = page.read_with(cx, |page, cx| {
+        assert_eq!(page.network_proxy_input.state.read(cx).value(), "");
+        page.network_proxy_input.state.clone()
+    });
+    cx.update(|window, cx| {
+        proxy.update(cx, |input, cx| {
+            input.replace_all("http://127.0.0.1:7890", window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(commands(&host).is_empty());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        commands(&host),
+        [Command::PatchSettings {
+            patch: tcode_protocol::SettingsPatch::NetworkProxy(Some(
+                "http://127.0.0.1:7890".into()
+            )),
+        }]
+    );
+    let mut saved = tcode_core::settings::Settings::default();
+    saved
+        .apply(SettingsPatch::NetworkProxy(Some(
+            "http://127.0.0.1:7890".into(),
+        )))
+        .unwrap();
+    host.seed_settings(saved);
+    cx.run_until_parked();
+    draw_settled(cx);
+    let check = cx.debug_bounds("network-test-connection").unwrap();
+    cx.simulate_click(check.center(), Default::default());
+    cx.run_until_parked();
+    let outgoing = host.drain_outgoing();
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(
+        outgoing[0].payload,
+        ClientPayload::Query(Query::TestUpdateConnection)
+    );
+    host.reply_query(outgoing[0].id, Ok(QueryResponse::UpdateConnectionVerified));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        proxy.update(cx, |input, cx| input.replace_all("", window, cx));
+    });
+    cx.run_until_parked();
+    assert!(commands(&host).is_empty());
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        commands(&host),
+        [Command::PatchSettings {
+            patch: tcode_protocol::SettingsPatch::NetworkProxy(None),
+        }]
+    );
 }
 
 #[gpui::test]
@@ -642,4 +804,49 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     };
     assert_eq!(type_and_leave("", cx), (None, in_effect));
     assert_eq!(type_and_leave("12", cx), (Some(12), "12".to_owned()));
+}
+
+#[gpui::test]
+fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on(
+    cx: &mut TestAppContext,
+) {
+    struct LoginItems(std::cell::Cell<bool>);
+    impl tcode_client::host::LaunchAtLogin for LoginItems {
+        fn enabled(&self) -> bool {
+            self.0.get()
+        }
+        fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+            self.0.set(enabled);
+            Ok(())
+        }
+    }
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::local(cx);
+    cx.update(|cx| {
+        crate::test_client::attach(
+            Rc::new(crate::test_client::TestHost {
+                launch_at_login: Some(Rc::new(LoginItems(Default::default()))),
+                ..Default::default()
+            }),
+            true,
+            cx,
+        );
+    });
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.select_section(Section::General, cx));
+    draw_settled(cx);
+    let switch = |row: &'static str, cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds(row).expect("the switch is drawn");
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        draw_settled(cx);
+    };
+    let offered = |cx: &mut VisualTestContext| cx.debug_bounds("start-in-tray").is_some();
+
+    assert!(!offered(cx));
+    switch("launch-at-login", cx);
+    assert!(!offered(cx), "the tray is still off");
+    switch("tray", cx);
+    assert!(offered(cx));
+    switch("launch-at-login", cx);
+    assert!(!offered(cx), "Tcode no longer opens at login");
 }

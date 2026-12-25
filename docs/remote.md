@@ -788,14 +788,30 @@ link is the secret. Configure user lingering through your system administrator
 if this service must run after logout. Reprint the invitation with the same
 `pair` command above while it is valid.
 
+`Restart=on-failure` starts `tcode-headless` again when it exits with a
+failure. That includes its host stopping unexpectedly: it then prints
+`tcode-headless: the host stopped unexpectedly` and exits with status 1
+instead of staying up without a host. A stop it was asked for, with `SIGINT`
+or `SIGTERM`, ends with status 0 and is not restarted.
+
+Whether a machine that starts again goes on with the threads that were working
+is **Settings → Threads → Continue threads when Tcode starts again**, a setting
+of the machine that is off by default. With it on, the machine continues by
+itself the threads that were interrupted when it stopped, whether it quit,
+restarted to update or crashed. A thread it continued this way that a crash
+interrupts again before it finished a turn is left for a person, and so is
+every turn started from a shared space. With it off, each interrupted thread
+waits for a person: an app connected to the machine lists them in a notice
+with **Continue** for one thread, **Restore all** for several, and **Ignore**.
+
 ### Updates
 
 A released `tcode-headless` looks for a newer release when it starts and every
-six hours while **Settings → Harnesses → Harness update checks** is on. In a
+six hours while **Settings → About → Check automatically** is on. In a
 directory its own account can write, such as `~/.local/bin` above, it downloads
 the package named in that release's signed `tcode-release.json` into `updates/`
 in its data directory, checks it and runs it once for its version. It does not
-restart by itself: it replaces its executable when **Settings → Harnesses** on
+restart by itself: it replaces its executable when **Settings → About** on
 a connected app, or another machine of its group, asks for the update. Asked to
 update when idle, it waits until no thread, terminal or background task is
 running. On Linux and macOS it then restarts in the same process, so the
@@ -809,7 +825,10 @@ until the next update. To go back, stop the service, move it over
 machine it is paired with to update. It asks each one directly, so the machine
 does not have to be open on that device. Each installs the update and restarts
 once nothing is running there; **Restart now** in a machine's menu does not
-wait. A machine that cannot update itself says why on its row. A Mac running
+wait, and the threads it stops are continued after the restart when that
+machine's **Continue threads when Tcode starts again** is on (see
+[Run with systemd](#run-with-systemd)), or wait to be restored when it is off.
+A machine that cannot update itself says why on its row. A Mac running
 the desktop app saves the disk image to its Downloads folder instead, to be
 installed there. The group page has the same for the group's machines; opened
 in a browser, it updates the machine serving the page last.
@@ -1597,6 +1616,15 @@ window. Exactly-once redelivery applies within that window. Keys are scoped by
 the authenticated device id on the machine, never by a prefix the client
 supplies, so one device's cache cannot be shared with or spoofed by another.
 
+A host that is stopping, from the moment it begins to suspend or shut down its
+threads, leaves the messages clients send to the process that starts next: a
+send, a scheduled send, a steer or a confirmed relay that arrives with a key
+it has not already answered gets no Ack, is not cached under that key and is
+not queued. The write stays in the client's outbox and is delivered again,
+under the same key, once the client reaches the new process. A message for a
+thread the host holds but has not loaded makes the host load the thread and is
+then taken like any other.
+
 A command waits for its Ack for as long as the connection is up; the
 transport, not the command, decides that the link is lost. Losing it fails a
 command that is not retained and leaves a retained one in the outbox for
@@ -1606,7 +1634,12 @@ redelivery. The browser's liveness constants are in
 A pending user message is muted with **Sending…**, or **Waiting for connection…**
 when the workspace is reconnecting or syncing. It becomes normal only after Ack.
 A rejected send or outbox overflow shows an inline error with **Retry** and
-**Discard**. Retrying a terminal failure creates a new action and key. An approval
+**Discard**. Retrying a terminal failure creates a new action and key. One
+refusal the client retries by itself: a message refused with `unknown_session`
+(**This thread is no longer available on the host.**), which a host running an
+older Tcode answers for a thread it holds but has not loaded, is sent again,
+as a new action with a new key, when the connection next returns. Every other
+refusal waits for **Retry** or **Discard**. An approval
 decision in the outbox disables the approval buttons and keeps a pending caption.
 Transient reconnects belong in the connection banner, not failure toasts.
 

@@ -18,9 +18,24 @@ impl AppState {
                     && matches!(
                         message.kind,
                         super::active_session::QueuedMessageKind::PullRequestWake { .. }
-                            | super::active_session::QueuedMessageKind::ConditionWatchWake { .. }
                     )
             })
+    }
+
+    pub(crate) fn load_message_target(
+        &mut self,
+        command: &tcode_protocol::Command,
+        cx: &mut HostCx,
+    ) {
+        if !command.carries_message() || self.store_failed || self.suspending() {
+            return;
+        }
+        if let Some(id) = command.session_id()
+            && self.resident(id).is_none()
+            && let Some(meta) = self.find_meta(id)
+        {
+            self.load_background_session(meta, cx);
+        }
     }
 
     pub(crate) fn validate_command_target(
@@ -31,7 +46,7 @@ impl AppState {
         let error = |code: &str, message: &str| tcode_protocol::ProtocolError::new(code, message);
         let unknown_session = || {
             error(
-                "unknown_session",
+                tcode_protocol::ProtocolError::UNKNOWN_SESSION,
                 "This thread is no longer available on the host.",
             )
         };
@@ -218,7 +233,7 @@ impl AppState {
             MarkSessionUnread MarkSessionRead ForkThread MoveSession WatchPullRequest
             SetPullRequestWatchesPaused RunPullRequestAction StopStackRebase
             EditPullRequestReviewDraft SetFollowUp SetParked DismissSettleSuggestion
-            RevokeSelfSettle StopWatchingThreads CancelConditionWatches SetConditionWatchesPaused
+            RevokeSelfSettle StopWatchingThreads
         } {
             return if self.sessions.iter().any(|m| m.id == session_id)
                 || self.resident(session_id).is_some()
@@ -242,11 +257,21 @@ impl AppState {
         ) || matches!(command, Command::SetGoal { objective, status, .. }
             if objective.is_some() || *status == Some(agent::GoalStatus::Active))
         {
+            let (provider, profile_id, acp_agent_id) = match command {
+                Command::SendTurn { .. }
+                | Command::ScheduleTurn { .. }
+                | Command::ConfirmRelayAndSend { .. } => self.answering_account(active),
+                _ => (
+                    active.meta.provider,
+                    active.meta.profile_id.clone(),
+                    active.meta.acp_agent_id.clone(),
+                ),
+            };
             provider_execution::resolve_selection(
                 &self.settings,
-                active.meta.provider,
-                active.meta.profile_id.as_deref(),
-                active.meta.acp_agent_id.as_deref(),
+                provider,
+                profile_id.as_deref(),
+                acp_agent_id.as_deref(),
             )?;
             if matches!(command, Command::RetryTurn { .. })
                 && let Runtime::Live(commands) = &active.runtime
@@ -259,9 +284,9 @@ impl AppState {
             Command::SetDraftWorkspace { .. } if !active.draft => error("not_a_draft", "Only a draft can change workspace.");
             Command::CheckoutBranch { .. } if Self::checkout_blocked(active) => error("turn_running", "Wait for the running turn before changing branches.");
             Command::CaptureTerminalSelection { selection: None, .. } => error("no_selection", "Select terminal text first.");
-            Command::NewTerminal { .. } | Command::SplitTerminal { .. } if self.terminal_limit_reached(active) =>
+            Command::NewTerminal { .. } | Command::SplitTerminal { .. } if self.terminal_limit_reached(session_id) =>
                 error("terminal_limit", "This thread has reached its terminal limit.");
-            Command::SplitTerminal { .. } if !self.terminal_split_available(active) =>
+            Command::SplitTerminal { .. } if !self.terminal_split_available(session_id) =>
                 error("terminal_split_unavailable", "There is no terminal available to split.");
             Command::RewindTurn { turn, steer, checkpoint_id, mode, .. }
                 | Command::PreviewRewind { turn, steer, checkpoint_id, mode, .. }
@@ -272,8 +297,8 @@ impl AppState {
             Command::OpenRewoundBranch { turn, checkpoint_id, .. } if Self::rewound_branch(active, *turn, checkpoint_id).is_none() =>
                 error("rewind_unavailable", "This rewind left no branch to open now.");
             Command::ActivateTerminal { terminal_id, .. } | Command::CloseTerminal { terminal_id, .. } | Command::CaptureTerminalSelection { terminal_id, .. }
-                if active.terminal_workspace.terminal(*terminal_id).is_none() => unknown_terminal();
-            Command::RemoveTerminalContext { context_id, .. } if !active.terminal_workspace.contexts.iter().any(|c| c.id == *context_id) =>
+                if self.terminals_of(session_id).is_none_or(|workspace| workspace.terminal(*terminal_id).is_none()) => unknown_terminal();
+            Command::RemoveTerminalContext { context_id, .. } if !self.holds_terminal_context(session_id, *context_id) =>
                 error("unknown_terminal_context", "This terminal selection is no longer available.");
             Command::RemoveReviewComment { index, .. } if *index >= self.review_comments(session_id).len() =>
                 error("unknown_review_comment", "This review comment is no longer available.");
@@ -313,7 +338,9 @@ impl AppState {
                 && !active.turn_in_flight
                 && !active.preparing_turn()
                 && !active.timeline.turn_running
-                && active.background_task_count == 0,
+                && !active.hand_over_waits()
+                && !active.waits_for_standby()
+                && active.background_work() == 0,
             "no_running_turn",
             "There is no running turn to interrupt."
         );
@@ -323,16 +350,21 @@ impl AppState {
                 | Command::RespondApproval { .. }
                 | Command::RespondUserInput { .. }
         ) {
-            match &active.runtime {
-                Runtime::Live(commands) if !commands.is_closed() => {}
-                Runtime::Starting { .. } if matches!(command, Command::Interrupt { .. }) => {}
-                _ => {
-                    return Err(error(
-                        "no_running_turn",
-                        "The provider is no longer running.",
-                    ));
-                }
-            }
+            let answers = match command {
+                Command::RespondApproval { request_id, .. }
+                | Command::RespondUserInput { request_id, .. } => active
+                    .asker(request_id)
+                    .is_some_and(|(commands, _)| !commands.is_closed()),
+                _ => match &active.runtime {
+                    Runtime::Live(commands) => !commands.is_closed(),
+                    runtime => matches!(runtime, Runtime::Starting { .. }),
+                },
+            };
+            bail_if!(
+                !answers,
+                "no_running_turn",
+                "The provider is no longer running."
+            );
         }
         if matches!(
             command,

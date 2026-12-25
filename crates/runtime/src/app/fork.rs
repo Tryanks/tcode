@@ -1,9 +1,11 @@
 use agent::ForkPoint;
+use tcode_core::dual::Seat;
 use tcode_core::project::ForkOrigin;
-use tcode_core::session::{EntryContent, ForkEdge};
+use tcode_core::session::{EntryContent, ForkEdge, Timeline, TimelineEntry};
 use tcode_protocol::{ForkAt, ForkStatus};
 use tcode_services::store::CloneBound;
 
+use super::dual::seat_in;
 use super::sessions::fork_refusal;
 use super::*;
 
@@ -11,13 +13,7 @@ pub(super) struct ForkPlan {
     point: ForkPoint,
     bound: Option<CloneBound>,
     branch: Option<String>,
-    left: Option<LeftBackend>,
-}
-
-struct LeftBackend {
-    provider: ProviderKind,
-    model: Option<String>,
-    session: agent::LeftSession,
+    seat: Option<Seat>,
 }
 
 impl AppState {
@@ -28,6 +24,7 @@ impl AppState {
         let own = active.meta.provider.caps().fork_at
             && (active.meta.resume_cursor.is_some() || active.meta.handoff_due)
             && !matches!(active.meta.pending_fork, Some(ForkPoint::Branch { .. }));
+        let own = own || active.meta.dual.is_some();
         (own || active.timeline.has_relays()).then(|| ForkStatus {
             blocked: self.rewind_requests.contains_key(&active.meta.id),
             left_only: !own,
@@ -43,17 +40,48 @@ impl AppState {
         if timeline.turns.get(at.turn)?.provider_checkpoint_id != at.checkpoint_id {
             return None;
         }
-        let left = timeline.left_session(at.turn).and_then(|left| {
-            Some(LeftBackend {
-                provider: left.provider,
-                model: left.model.map(str::to_owned),
-                session: left.session?.clone(),
-            })
-        });
+        let left = timeline.left_session(at.turn);
         if left.is_none() && status.left_only {
             return None;
         }
-        let (point, bound) = match timeline.fork_edge(at.turn)? {
+        let edge = timeline.fork_edge(at.turn)?;
+        let later: Vec<_> = timeline
+            .hand_overs()
+            .filter(|(opened, _)| {
+                *opened > at.turn && left.is_none_or(|left| *opened < left.relay_turn)
+            })
+            .collect();
+        let seats = active.meta.dual.as_ref().filter(|_| left.is_none());
+        let seat = match (left, seats) {
+            (Some(left), _) if later.is_empty() => left.session.map(|session| Seat {
+                provider: left.provider,
+                profile_id: session.profile.clone(),
+                acp_agent_id: session.acp_agent.clone(),
+                model: left.model.map(str::to_owned),
+                option_selections: session.options.clone(),
+                resume_cursor: Some(session.resume.clone()),
+                pending_fork: None,
+                session_transfer_from: None,
+                handoff_due: false,
+            }),
+            (None, None) if later.is_empty() => None,
+            (_, Some(dual)) => {
+                let owner = timeline.dual_role_at(&dual.id, at.turn);
+                let mut seat = active.seat(owner);
+                let replaced = |(_, relay): &(usize, &agent::DualRelay)| {
+                    relay.pair != dual.id || (relay.whole && relay.to == owner)
+                };
+                if seat.handoff_due || !seat.provider.caps().fork_at || later.iter().any(replaced) {
+                    seat.resume_cursor = None;
+                }
+                Some(seat)
+            }
+            (_, None) => Some(Seat {
+                resume_cursor: None,
+                ..active.seat(agent::DualRole::Lead)
+            }),
+        };
+        let (point, bound) = match edge {
             ForkEdge::BeforePrompt {
                 turn,
                 checkpoint_id,
@@ -68,20 +96,40 @@ impl AppState {
                 } else {
                     CloneBound::BeforeTurn(turn)
                 };
-                (ForkPoint::Before { checkpoint_id }, Some(bound))
+                let point = match seats.zip(later.first()) {
+                    Some((dual, (opened, _))) if *opened == turn => {
+                        let owner = timeline.dual_role_at(&dual.id, at.turn);
+                        let back = seat
+                            .as_ref()
+                            .filter(|seat| seat.resume_cursor.is_some())
+                            .and_then(|_| later.iter().find(|(_, relay)| relay.to == owner));
+                        match back {
+                            Some((back, _)) => ForkPoint::Before {
+                                checkpoint_id: timeline.turns[*back]
+                                    .provider_checkpoint_id
+                                    .clone()?,
+                            },
+                            None => ForkPoint::Tail,
+                        }
+                    }
+                    _ => ForkPoint::Before { checkpoint_id },
+                };
+                (point, Some(bound))
             }
             ForkEdge::LeftEnd { turn } => (ForkPoint::Tail, Some(CloneBound::BeforeTurn(turn))),
             ForkEdge::End if active.turn_in_flight => return None,
-            ForkEdge::End => (
-                active.meta.pending_fork.clone().unwrap_or(ForkPoint::Tail),
-                None,
-            ),
+            ForkEdge::End => {
+                let begun = seat
+                    .as_ref()
+                    .map_or(&active.meta.pending_fork, |seat| &seat.pending_fork);
+                (begun.clone().unwrap_or(ForkPoint::Tail), None)
+            }
         };
         Some(ForkPlan {
             point,
             bound,
             branch: None,
-            left,
+            seat,
         })
     }
 
@@ -95,6 +143,14 @@ impl AppState {
             return Err(error);
         }
         let source = source.clone();
+        let knows_it_all = source.dual.as_ref().is_none_or(|dual| {
+            resident
+                .is_some_and(|active| active.timeline.missed_from(&dual.id, dual.role).is_none())
+        });
+        let seat = (!knows_it_all).then(|| Seat {
+            resume_cursor: None,
+            ..seat_in(&source, agent::DualRole::Lead)
+        });
         let point = source.pending_fork.clone().unwrap_or(ForkPoint::Tail);
         Ok(self.make_fork(
             &source,
@@ -102,7 +158,7 @@ impl AppState {
                 point,
                 bound: None,
                 branch: None,
-                left: None,
+                seat,
             },
             cx,
         ))
@@ -145,6 +201,10 @@ impl AppState {
         let active = self.resident(id)?;
         let token = Self::rewound_branch(active, turn, checkpoint_id)?;
         let source = active.meta.clone();
+        let seat = source
+            .dual
+            .as_ref()
+            .map(|dual| active.seat(rewound_role(&active.timeline, &dual.id, turn, &token)));
         let taken = self
             .sessions
             .iter()
@@ -165,7 +225,7 @@ impl AppState {
                 },
                 bound: Some(CloneBound::BeforeTurn(turn)),
                 branch: Some(token),
-                left: None,
+                seat,
             },
             cx,
         ))
@@ -208,17 +268,17 @@ impl AppState {
         fork.resume_cursor = source.resume_cursor.clone();
         fork.session_transfer_from = source.session_transfer_from.clone();
         fork.pending_relay = source.pending_relay.clone();
-        if let Some(left) = plan.left {
-            fork.provider = left.provider;
-            fork.model = left.model;
-            fork.option_selections = left.session.options;
-            fork.acp_agent_id = left.session.acp_agent;
-            fork.profile_id = left.session.profile;
-            fork.resume_cursor = Some(left.session.resume);
-            fork.session_transfer_from = None;
+        if let Some(seat) = plan.seat {
+            fork.provider = seat.provider;
+            fork.model = seat.model;
+            fork.option_selections = seat.option_selections;
+            fork.acp_agent_id = seat.acp_agent_id;
+            fork.profile_id = seat.profile_id;
+            fork.resume_cursor = seat.resume_cursor;
+            fork.session_transfer_from = seat.session_transfer_from;
             fork.pending_relay = None;
         }
-        if fork.provider.caps().relayed_history {
+        if fork.provider.caps().relayed_history || fork.resume_cursor.is_none() {
             fork.resume_cursor = None;
             fork.session_transfer_from = None;
             fork.handoff_due = true;
@@ -279,3 +339,29 @@ impl AppState {
 #[cfg(test)]
 #[path = "fork_tests.rs"]
 mod tests;
+
+fn rewound_role(timeline: &Timeline, pair: &str, turn: usize, branch: &str) -> agent::DualRole {
+    let role = |entry: &Arc<TimelineEntry>| match &entry.content {
+        EntryContent::ProviderRelay {
+            dual: Some(dual), ..
+        } if dual.pair == pair => Some(dual.to),
+        _ => None,
+    };
+    timeline
+        .entries
+        .iter()
+        .enumerate()
+        .find_map(|(at, entry)| match &entry.content {
+            EntryContent::Rewound(rewound) if rewound.branch.as_deref() == Some(branch) => {
+                Some((at, rewound))
+            }
+            _ => None,
+        })
+        .and_then(|(at, rewound)| {
+            let opening = rewound.removed.iter().filter(|entry| entry.turn == turn);
+            opening
+                .chain(timeline.entries[..at].iter().rev())
+                .find_map(role)
+        })
+        .unwrap_or_default()
+}

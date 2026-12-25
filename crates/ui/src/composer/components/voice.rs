@@ -5,12 +5,14 @@ use crate::overlay::{DialogButtons, Notification};
 use crate::widgets::radio::{RadioList, RadioOption};
 use client::{DictationEvent as SpeechEvent, Readiness, SpeechState, SpeechStatus};
 use gpui_base::input::InputEditsEvent;
-use tcode_client::speech::{Revision, SpeechModel, recording_seconds};
+use tcode_client::speech::{Revision, SpeechModel};
 
 mod client;
+mod strip;
 
 pub(in super::super) struct Voice {
     state: Entity<SpeechState>,
+    strip: Entity<strip::TakeStrip>,
     insertion: Option<Insertion>,
     pub(in super::super) pending_submit: Option<bool>,
     sending: Option<Sending>,
@@ -31,11 +33,13 @@ struct Insertion {
 impl Voice {
     pub(in super::super) fn new(
         link: tcode_client::HostLink,
+        compact: bool,
         window: &mut Window,
         cx: &mut Context<Composer>,
         subscriptions: &mut Vec<Subscription>,
     ) -> Self {
         let state = cx.new(|_| SpeechState::new(link));
+        let strip = cx.new(|cx| strip::TakeStrip::new(state.clone(), compact, cx));
         subscriptions.push(
             cx.subscribe_in(&state, window, |this, _, event, window, cx| {
                 this.on_dictation_event(event, window, cx);
@@ -55,34 +59,33 @@ impl Voice {
         }));
         Self {
             state,
+            strip,
             insertion: None,
             pending_submit: None,
             sending: None,
         }
     }
-}
 
-fn clock(seconds: u64) -> String {
-    format!("{}:{:02}", seconds / 60, seconds % 60)
+    pub(in super::super) fn set_compact(&self, compact: bool, cx: &mut App) {
+        self.strip
+            .update(cx, |strip, cx| strip.set_compact(compact, cx));
+    }
 }
 
 impl Composer {
-    pub(in super::super) fn render_mic_button(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(in super::super) fn render_mic_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.voice
             .state
             .update(cx, |state, cx| state.follow_setup(cx));
         let hears = self.model_hears(cx);
         let state = self.voice.state.read(cx);
         let status = state.status();
-        let take = state.take().filter(|_| status.is_active());
+        let take = state.active_take();
         let choice = DevicePreferences::send_recordings(cx);
         let may_record = hears && state.records() && choice != Some(false);
         let readiness = match state.readiness() {
             _ if may_record || take.is_some() => Readiness::Usable,
-            readiness => readiness?,
+            readiness => readiness,
         };
         let preparing = matches!(status, SpeechStatus::Connecting | SpeechStatus::Stopping);
         let unusable = match readiness {
@@ -91,12 +94,16 @@ impl Composer {
         };
         let tooltip: SharedString = if let Some(reason) = unusable {
             tr!(reason)
+        } else if take.is_some() {
+            tr!(if status == SpeechStatus::Recording {
+                "composer.voice_record_stop"
+            } else {
+                "composer.voice_record_discard"
+            })
         } else if status == SpeechStatus::Stopping {
             tr!("composer.voice_stop_waiting")
         } else if preparing {
             tr!("composer.voice_preparing")
-        } else if take.is_some() {
-            tr!("composer.voice_record_stop")
         } else if status.is_active() {
             tr!("composer.voice_stop")
         } else if matches!(readiness, Readiness::Downloading) {
@@ -156,27 +163,40 @@ impl Composer {
             .with_size(px(BAR_ICON_SIZE))
             .square()
             .dbg("voice-mic")
-            .disabled(unusable.is_some())
+            .disabled(unusable.is_some() || self.recording_on_its_way())
             .aria_tooltip(tooltip)
             .child(mark)
             .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)));
-        let discard = take.map(|take| {
-            Button::new("voice-discard")
-                .ghost()
-                .chip()
-                .touch(self.compact)
-                .dbg("voice-discard")
-                .icon(IconName::Close)
-                .label(format!(
-                    "{} / {}",
-                    clock(take.seconds()),
-                    clock(recording_seconds(take.max_bytes))
-                ))
-                .muted_fg(cx)
-                .aria_tooltip(tr!("composer.voice_record_discard"))
-                .on_click(cx.listener(|this, _, _, cx| this.abort_dictation(cx)))
-        });
-        Some(kids!(h_flex().flex_none().gap_1().items_center(), ..discard, mic).into_any_element())
+        div().flex_none().child(mic).into_any_element()
+    }
+
+    pub(in super::super) fn recording_take(&self, cx: &App) -> bool {
+        self.voice.state.read(cx).active_take().is_some()
+    }
+
+    pub(in super::super) fn render_take_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let discard = Button::new("voice-discard")
+            .motion(&self.button_motion())
+            .ghost()
+            .with_size(px(BAR_ICON_SIZE))
+            .square()
+            .touch(self.compact)
+            .focusable(false)
+            .dbg("voice-discard")
+            .icon(IconName::Close)
+            .muted_fg(cx)
+            .aria_tooltip(tr!("composer.voice_record_discard"))
+            .on_click(cx.listener(|this, _, _, cx| this.abort_dictation(cx)));
+        kids!(
+            h_flex()
+                .w_full()
+                .h(field_resting_height(self.compact))
+                .items_center()
+                .gap_sm(cx),
+            discard,
+            div().grow_min().child(self.voice.strip.clone())
+        )
+        .into_any_element()
     }
 
     fn model_hears(&self, cx: &App) -> bool {
@@ -201,6 +221,9 @@ impl Composer {
                 .update(cx, |state, cx| state.stop_or_give_up(cx));
             return;
         }
+        if self.recording_on_its_way() {
+            return;
+        }
         if self.model_hears(cx) && state.records() {
             match DevicePreferences::send_recordings(cx) {
                 None => return self.ask_how_to_use_the_mic(window, cx),
@@ -213,12 +236,10 @@ impl Composer {
 
     fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.voice.state.read(cx).readiness() {
-            Some(Readiness::Absent { model, size }) => {
-                self.offer_speech_model(model, size, window, cx)
-            }
-            Some(Readiness::Downloading) => crate::shell::open_settings_section("voice", cx),
-            Some(Readiness::Usable) => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
-            Some(Readiness::Unusable(_)) | None => {}
+            Readiness::Absent { model, size } => self.offer_speech_model(model, size, window, cx),
+            Readiness::Downloading => crate::shell::open_settings_section("voice", cx),
+            Readiness::Usable => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
+            Readiness::Unusable(_) => {}
         }
     }
 
@@ -341,7 +362,7 @@ impl Composer {
 
     pub(in super::super) fn stop_dictation(&mut self, cx: &mut Context<Self>) -> bool {
         let status = self.voice.state.read(cx).status();
-        if self.voice.state.read(cx).take().is_some() && status.is_active() {
+        if self.recording_take(cx) {
             self.abort_dictation(cx);
         } else if status.is_active() {
             self.voice
@@ -423,8 +444,12 @@ impl Composer {
     ) {
         match event {
             SpeechEvent::Started => {
-                let state = self.voice.state.read(cx);
-                if state.status().is_active() && state.take().is_none() {
+                if self.recording_take(cx) {
+                    self.input.update(cx, |input, cx| {
+                        crate::widgets::input::commit_marked_text(input, window, cx);
+                    });
+                    self.focus(window, cx);
+                } else if self.voice.state.read(cx).status().is_active() {
                     self.focus(window, cx);
                     let edits =
                         cx.subscribe(&self.input, |this, _, event: &InputEditsEvent, cx| {

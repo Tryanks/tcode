@@ -4,8 +4,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use agent::test_support::ev;
-use agent::{ProviderCommand, ProviderCommandKind, TurnStatus};
+use agent::test_support::{ev, item};
+use agent::{ItemContent, ItemStatus, ProviderCommand, ProviderCommandKind, TurnStatus};
 use tcode_core::project::SettledOverride;
 
 use super::*;
@@ -1280,6 +1280,70 @@ fn item_rows_recorded_before_canonical_items_are_read() {
     crate::export::render_thread(&store, &meta, tcode_protocol::ThreadExportFormat::Jsonl).unwrap();
 }
 
+#[test]
+fn an_agent_of_a_workflow_run_reads_back_on_its_run() {
+    let dir = DataDir::new();
+    let store = dir.store();
+    for event in [
+        ev::started(item::workflow_run("run", &[], ItemStatus::InProgress)),
+        ev::started(item::run_agent(
+            "run",
+            1,
+            "top",
+            ItemStatus::InProgress,
+            agent::RunPlace::default(),
+        )),
+    ] {
+        store.append_event("lead", 1, &event).unwrap();
+    }
+    let timeline = tcode_core::session::Timeline::fold_events(store.read_events("lead").unwrap());
+    assert_eq!(timeline.entries.len(), 1);
+    let agents: Vec<_> = timeline.subagents().map(|a| (a.run, a.id)).collect();
+    assert_eq!(agents, [(Some("run"), "run:1")]);
+}
+
+#[test]
+fn a_workflow_run_recorded_as_a_nested_thread_still_reads() {
+    let lead = r#"{"ts":1,"event":{"type":"item_started","id":"run","content":{"kind":"tool_call","name":"Workflow","input":{"script":"agent('Dust')"},"output":null,"status":"in_progress"}}}
+{"ts":2,"event":{"type":"item_updated","id":"run","content":{"kind":"subagent","agent_type":"sweep","description":"Sweep the shelves","status":"in_progress","summary":null}}}
+{"ts":9,"event":{"type":"item_updated","id":"run","content":{"kind":"subagent","agent_type":"sweep","description":"Sweep the shelves","status":"completed","summary":"Swept"}}}
+"#;
+    let mirror = r#"{"ts":2,"event":{"type":"item_started","id":"run:call","content":{"kind":"tool_call","name":"Workflow","input":{"script":"agent('Dust')"},"output":null,"status":"in_progress"}}}
+{"ts":3,"event":{"type":"item_started","id":"run:1","content":{"kind":"subagent","agent_type":"Dust","description":"top","status":"in_progress","summary":null,"model":"opus"}}}
+{"ts":8,"event":{"type":"item_updated","id":"run:1","content":{"kind":"subagent","agent_type":"Dust","description":"top","status":"completed","summary":"Clean","model":"opus"}}}
+"#;
+    let dir = DataDir::new();
+    let store = dir.store();
+    let read = |id: &str, log: &str| {
+        store
+            .apply(&[Mutation::replace_event_log(id, log.as_bytes().to_vec())])
+            .unwrap();
+        tcode_core::session::Timeline::fold_events(store.read_events(id).unwrap())
+    };
+    let subagent = |timeline: &tcode_core::session::Timeline| match timeline.subagents().next() {
+        Some(tcode_core::session::TimelineSubagent {
+            id,
+            run: None,
+            content:
+                ItemContent::Subagent {
+                    agent_type,
+                    status: ItemStatus::Completed,
+                    summary: Some(summary),
+                    ..
+                },
+            ..
+        }) => [id, agent_type, summary].map(str::to_owned),
+        other => panic!("{other:?}"),
+    };
+    let lead = read("lead", lead);
+    assert_eq!(lead.entries.len(), 1);
+    assert_eq!(subagent(&lead), ["run", "sweep", "Swept"]);
+    let mirror = read("mirror", mirror);
+    let shown: Vec<_> = mirror.entries.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(shown, ["run:call", "run:1"]);
+    assert_eq!(subagent(&mirror), ["run:1", "Dust", "Clean"]);
+}
+
 fn decoded_rows(store: &SessionStore, id: &str) -> (Vec<(u64, Vec<u8>)>, usize) {
     store
         .run("read rows", |st| {
@@ -1816,6 +1880,7 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         steer_when_running: false,
         kind: tcode_core::session::QueuedMessageKind::User,
         unconfirmed: false,
+        delivery_key: None,
     };
     let queue = vec![
         message("queued", None),
@@ -1830,4 +1895,35 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         dir.store().load_queued_messages().unwrap(),
         HashMap::from([("thread".to_owned(), queue)])
     );
+}
+
+#[test]
+fn a_queued_message_a_released_version_stored_is_still_read() {
+    let dir = DataDir::new();
+    let store = dir.store();
+    store.upsert_meta(&meta_at("thread", dir.path())).unwrap();
+    store.close().unwrap();
+    let db = db::Db::open(&dir.path().join(DB_FILE), None).unwrap();
+    db.write(|db, c| {
+        db.execute(
+            c,
+            "INSERT INTO queued_messages (thread_id, position, body) VALUES (?1, ?2, ?3)",
+            (
+                "thread",
+                0_i64,
+                br#"{"origin":"human","text":"queued","kind":"user"}"#.to_vec(),
+            ),
+        )
+        .map(drop)
+    })
+    .unwrap();
+    db.checkpoint().unwrap();
+    drop(db);
+
+    let queues = dir.store().load_queued_messages().unwrap();
+    let read: Vec<_> = queues["thread"]
+        .iter()
+        .map(|message| (message.text.as_str(), message.delivery_key.as_deref()))
+        .collect();
+    assert_eq!(read, [("queued", None)]);
 }

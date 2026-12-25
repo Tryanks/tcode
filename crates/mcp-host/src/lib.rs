@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use axum::Router;
 use axum::http::{StatusCode, header::AUTHORIZATION};
@@ -47,6 +50,23 @@ impl<Request> Broker<Request> {
             .recv()
             .await
             .unwrap_or_else(|_| Err(self.errors.dropped.to_string()))
+    }
+}
+
+#[derive(Clone)]
+pub struct Offered(Arc<AtomicBool>);
+
+impl Offered {
+    pub fn new(offered: bool) -> Self {
+        Self(Arc::new(AtomicBool::new(offered)))
+    }
+
+    pub fn set(&self, offered: bool) {
+        self.0.store(offered, Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 }
 

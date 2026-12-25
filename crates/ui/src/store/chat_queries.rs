@@ -38,6 +38,7 @@ pub(crate) enum SubThreadState {
     Asking,
     Working,
     Background,
+    Queued,
     Waiting,
     Failed,
     Interrupted,
@@ -61,12 +62,13 @@ struct Facts {
 }
 
 impl SubThreadState {
-    pub(crate) const SUMMARY_ORDER: [Self; 11] = [
+    pub(crate) const SUMMARY_ORDER: [Self; 12] = [
         Self::NeedsApproval,
         Self::Asking,
         Self::Working,
         Self::Background,
         Self::Starting,
+        Self::Queued,
         Self::Waiting,
         Self::Reported,
         Self::Failed,
@@ -186,6 +188,7 @@ impl SubThreadState {
             Self::Asking => "agents.state_asking",
             Self::Working => "agents.state_working",
             Self::Background => "agents.state_background",
+            Self::Queued => "agents.state_queued",
             Self::Waiting => "agents.state_waiting",
             Self::Failed => "agents.state_failed",
             Self::Interrupted => "agents.state_interrupted",
@@ -214,6 +217,7 @@ impl SubThreadState {
             | Self::MachineLeft
             | Self::Cancelled
             | Self::Settled
+            | Self::Queued
             | Self::Waiting
             | Self::Ended
             | Self::Started
@@ -548,6 +552,31 @@ impl WorkspaceStore {
         Some(read(&workspace))
     }
 
+    pub(crate) fn offers_terminal(
+        &self,
+        session_id: Option<&str>,
+        terminal_id: u64,
+        cx: &App,
+    ) -> bool {
+        self.space_allows(|policy| policy.terminals)
+            && self.thread_status(session_id, cx).is_some_and(|status| {
+                let mut listed = status.terminals.iter().chain(&status.command_terminals);
+                listed.any(|tab| tab.id == terminal_id)
+            })
+    }
+
+    pub(crate) fn runs_a_command(
+        &self,
+        session_id: Option<&str>,
+        terminal_id: u64,
+        cx: &App,
+    ) -> bool {
+        self.thread_status(session_id, cx).is_some_and(|status| {
+            let mut commands = status.command_terminals.iter();
+            commands.any(|tab| tab.id == terminal_id)
+        })
+    }
+
     pub(crate) fn timeline_settled_for(&self, session_id: &str) -> bool {
         self.threads.get(session_id).is_some_and(|thread| {
             thread.timeline.is_some() && thread.status.is_some() && !thread.catching_up
@@ -581,9 +610,23 @@ impl WorkspaceStore {
             })
     }
 
-    pub fn chat_requested_model_for(&self, session_id: Option<&str>, cx: &App) -> Option<String> {
-        self.thread_status(session_id, cx)
-            .and_then(|status| status.requested_model.clone())
+    pub fn chat_requested_model_for(
+        &self,
+        session_id: Option<&str>,
+        turn: usize,
+        cx: &App,
+    ) -> Option<String> {
+        let status = self.thread_status(session_id, cx)?;
+        let pair = self
+            .thread_meta(session_id?)
+            .and_then(|meta| meta.dual.as_ref());
+        let Some((dual, pair)) = status.dual.as_ref().zip(pair) else {
+            return status.requested_model.clone();
+        };
+        let owner = self
+            .thread_timeline(session_id, cx)?
+            .dual_role_at(&pair.id, turn);
+        dual_seat(dual, owner).model.clone()
     }
 
     pub fn chat_turn_changes_for(
@@ -670,12 +713,16 @@ impl WorkspaceStore {
                     checkpoint,
                     later,
                     meta.start_ts,
-                    returns.map(|(harness, _)| harness),
+                    returns.map(|(harness, left)| (harness, left.is_some())),
                 ))
             },
             cx,
         )??;
-        if returns.is_some() {
+        let undoes_hand_over = rewind.undoes_hand_over(absolute, steer.is_some());
+        let one_session = status.dual.is_none()
+            && (!undoes_hand_over || returns.as_ref().is_some_and(|(_, opened)| *opened));
+        let across_sessions = !one_session && (undoes_hand_over || returns.is_some());
+        if returns.is_some() || across_sessions {
             rewind = tcode_protocol::RewindStatus {
                 modes: vec![tcode_core::session::RewindReturn::MODE],
                 first_turn_conversation: true,
@@ -705,10 +752,15 @@ impl WorkspaceStore {
                     && since.is_some_and(|since| meta.created_at >= since)
             })
             .count();
+        let returns = returns.filter(|_| one_session);
         let returning = returns.is_some();
-        let harness = returns.unwrap_or_else(|| self.harness_name_for(session_id, cx));
+        let harness = returns.map_or_else(
+            || self.harness_name_for(session_id, cx),
+            |(harness, _)| harness,
+        );
         Some(RewindTarget {
             returns: returning,
+            undoes_hand_over,
             in_progress: rewind
                 .pending
                 .as_ref()

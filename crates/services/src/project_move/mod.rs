@@ -768,6 +768,14 @@ fn arrived_meta(
     meta.resume_cursor = None;
     meta.pending_fork = None;
     meta.session_transfer_from = None;
+    if let Some(mut dual) = meta.dual.take() {
+        let mut other = meta.clone();
+        other.provider = dual.other.provider;
+        other.profile_id = dual.other.profile_id.take();
+        dual.other.profile_id = (arrival.profile)(&other);
+        dual.other.forget_session();
+        meta.dual = Some(dual);
+    }
     meta.profile_id = (arrival.profile)(&meta);
     Ok(meta)
 }

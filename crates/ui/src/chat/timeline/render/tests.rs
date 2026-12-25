@@ -54,25 +54,15 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
         ),
         entry(
             "watch",
-            steer(
-                format!(
-                    "{}{} idle",
-                    tcode_core::notice::CONTROL_CALLBACK_PREFIX,
-                    tcode_core::notice::control_header("worker", None, "Worker")
+                steer(
+                    format!(
+                        "{}{} idle",
+                        tcode_core::notice::CONTROL_CALLBACK_PREFIX,
+                        tcode_core::notice::control_header("worker", None, "Worker")
+                    ),
+                    SteeringStatus::Pending,
                 ),
-                SteeringStatus::Pending,
             ),
-        ),
-        entry(
-            "condition",
-            steer(
-                format!(
-                    "{}w-1 (\"Deploy job\") matched: condition matched (exit code 0) (attempt 1)\nstdout: DONE",
-                    tcode_core::condition_watch::CONDITION_WATCH_PREFIX
-                ),
-                SteeringStatus::Accepted,
-            ),
-        ),
         ]);
 
     let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
@@ -87,16 +77,6 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
     assert!(
         cx.debug_bounds("pull-request-update-wake").is_some(),
         "the watch's wake is not its card"
-    );
-    assert!(
-        cx.debug_bounds("condition-watch-update-condition")
-            .is_some(),
-        "the condition watch's wake is not its collapsed card"
-    );
-    assert!(
-        cx.debug_bounds("received-condition-watch-update-condition-copy")
-            .is_none(),
-        "the condition watch card should start collapsed"
     );
     for card in [
         "callback-card-orchestrate-callback-results-0",
@@ -244,6 +224,94 @@ fn a_message_another_thread_put_in_is_a_card_never_a_user_bubble(cx: &mut TestAp
     }
 }
 
+fn handed_to_executor(message: &str) -> agent::AgentEvent {
+    use agent::{DualRelay, DualRole, ProviderKind};
+    agent::AgentEvent::ProviderRelay {
+        from_provider: ProviderKind::ClaudeCode,
+        from_model: Some("lead".into()),
+        to_provider: ProviderKind::Codex,
+        to_model: Some("executor".into()),
+        prompt: Some(message.into()),
+        moved_from: None,
+        left: None,
+        dual: Some(DualRelay {
+            id: "moved".into(),
+            pair: "pair".into(),
+            from: DualRole::Lead,
+            to: DualRole::Executor,
+            note: Some("Write the table.".into()),
+            whole: true,
+            restarted: false,
+            known_tokens: None,
+            idle_ms: None,
+        }),
+    }
+}
+
+#[gpui::test]
+fn a_hand_over_is_one_row_with_or_without_a_move(cx: &mut TestAppContext) {
+    let message =
+        tcode_core::dual::hand_over_message(agent::DualRole::Executor, Some("Write the table."));
+    let told = |id: &str| done(id, ItemContent::user(message.clone(), Vec::new()));
+    let log = [
+        turn_of(
+            "first",
+            vec![handed_to_executor(&message), told("after-move")],
+        ),
+        turn_of("second", vec![told("alone")]),
+    ]
+    .concat();
+    let (_, _, cx) = open_recorded(cx, vec![(thread_meta(None), log)]);
+    let mut shows = |selector: &str| cx.debug_bounds(selector.to_owned().leak()).is_some();
+    assert!(shows("relay-brief-moved"));
+    assert!(!shows("relay-brief-after-move"), "the note is told twice");
+    assert!(shows("relay-brief-alone"));
+    for id in ["after-move", "alone"] {
+        assert!(
+            !shows(&format!("user-bubble-{id}")),
+            "{id} is drawn as the user's own message"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut TestAppContext) {
+    use agent::{DualRole, ProviderKind};
+    let seat = |model: &str| tcode_protocol::DualSeat {
+        provider: ProviderKind::Codex,
+        profile_id: None,
+        model: Some(model.into()),
+        effort: None,
+    };
+    let mut meta = thread_meta(None);
+    meta.id = THREAD.into();
+    meta.dual = serde_json::from_value(serde_json::json!({
+        "id": "pair", "role": "executor", "other": {"provider": "codex", "model": "lead"},
+    }))
+    .unwrap();
+    let mut thread = ScriptedThread::new(cx, qa_turns(1, 1), 0, false);
+    thread.host.seed_index(vec![], vec![meta]);
+    thread.status.requested_model = Some("executor".into());
+    thread.status.dual = Some(tcode_protocol::DualStatus {
+        role: DualRole::Executor,
+        lead: seat("lead"),
+        executor: seat("executor"),
+    });
+    thread.host.seed_status(thread.status.clone());
+    let (_, cx) = thread.open(cx);
+    let store = thread.store.clone();
+    let model_of = |turn: usize, cx: &mut gpui::VisualTestContext| {
+        store.read_with(cx, |store, cx| {
+            store.chat_requested_model_for(Some(THREAD), turn, cx)
+        })
+    };
+    assert_eq!(model_of(0, cx).as_deref(), Some("lead"));
+
+    thread.stream(turn_of("second", vec![handed_to_executor("Go on.")]));
+    thread.deliver(cx);
+    assert_eq!(model_of(1, cx).as_deref(), Some("executor"));
+}
+
 #[gpui::test]
 fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut TestAppContext) {
     let lead = thread_meta(None);
@@ -301,14 +369,8 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
     let thread = thread_meta(None);
     let action = |actor: &str, key: &str, message_id: Option<&str>| {
         agent::AgentEvent::ControlAction(agent::ControlAction {
-            actor_thread_id: actor.into(),
-            actor_title: format!("{actor} title"),
-            actor_machine: None,
-            action: key.into(),
-            detail: None,
             message_id: message_id.map(str::to_owned),
-            due: None,
-            delivery: None,
+            ..agent::test_support::control_action(actor, &format!("{actor} title"), key)
         })
     };
     let sent = done(
@@ -322,6 +384,7 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
             status: ItemStatus::Completed,
             image_reads: Vec::new(),
             family: None,
+            workflow: None,
         },
     );
     let log = [
@@ -428,17 +491,17 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
             status: ItemStatus::Completed,
             image_reads: Vec::new(),
             family: None,
+            workflow: None,
         },
     );
     let delivered = agent::AgentEvent::ControlAction(agent::ControlAction {
-        actor_thread_id: "peer".into(),
-        actor_title: "peer title".into(),
-        actor_machine: None,
-        action: tcode_core::control::action::MESSAGE_DELIVERED.into(),
-        detail: None,
         message_id: Some("m1".into()),
-        due: None,
         delivery: Some(DeliveryHow::AfterTurn),
+        ..agent::test_support::control_action(
+            "peer",
+            "peer title",
+            tcode_core::control::action::MESSAGE_DELIVERED,
+        )
     });
     let log = [turn_of("sending", vec![sent]), vec![delivered]].concat();
     let id = thread.id.clone();
@@ -734,6 +797,7 @@ fn scripted_rewind_thread(
             later_history: c.later_history,
             preview: c.preview,
             restores_command_edits: c.restores_command_edits,
+            last_hand_over: None,
             blocked: None,
             pending: None,
         });
@@ -1481,5 +1545,304 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     assert!(
         cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
         "completing the command clears the folded work log spinner"
+    );
+}
+
+fn terminal_record(
+    action: &str,
+    detail: Option<&str>,
+    terminal: Option<u64>,
+    text: Option<&str>,
+) -> agent::AgentEvent {
+    agent::AgentEvent::ControlAction(agent::ControlAction {
+        detail: detail.map(str::to_owned),
+        terminal,
+        text: text.map(str::to_owned),
+        ..agent::test_support::control_action(THREAD, "Build", action)
+    })
+}
+
+fn run_record(command: &str) -> agent::AgentEvent {
+    let record = terminal_record("terminal_run", None, Some(7), None);
+    let agent::AgentEvent::ControlAction(record) = record else {
+        unreachable!()
+    };
+    agent::AgentEvent::ControlAction(agent::ControlAction {
+        command: Some(command.into()),
+        ..record
+    })
+}
+
+fn listed_terminal(exit_code: Option<i32>) -> tcode_protocol::TerminalStatus {
+    crate::test_client::terminal_status(7, Some("npm test"), exit_code)
+}
+
+fn owed_terminal() -> tcode_protocol::BackgroundTaskStatus {
+    tcode_protocol::BackgroundTaskStatus {
+        task: agent::BackgroundTask {
+            id: "terminal:7".into(),
+            name: "npm test".into(),
+            kind: agent::BackgroundKind::Command,
+            item_id: None,
+            started_at: 1,
+            started_reported: true,
+        },
+        listed: true,
+        stopping_since: None,
+        ended: false,
+        terminal: Some(7),
+    }
+}
+
+fn control_records(thread: &ScriptedThread, cx: &gpui::VisualTestContext) -> Vec<String> {
+    thread.store.read_with(cx, |store, cx| {
+        store
+            .with_timeline_for(
+                Some(THREAD),
+                |timeline| {
+                    timeline
+                        .entries
+                        .iter()
+                        .filter(|entry| matches!(entry.content, EntryContent::ControlAction(_)))
+                        .map(|entry| entry.id.clone())
+                        .collect()
+                },
+                cx,
+            )
+            .unwrap_or_default()
+    })
+}
+
+fn drawn(cx: &mut gpui::VisualTestContext, selector: String) -> bool {
+    cx.debug_bounds(selector.leak()).is_some()
+}
+
+fn replace_status(thread: &ScriptedThread, cx: &mut gpui::VisualTestContext) {
+    thread.host.seed_status(thread.status.clone());
+    draw_settled(cx);
+}
+
+fn open_terminal_thread(
+    items: Vec<agent::AgentEvent>,
+    terminals: Vec<tcode_protocol::TerminalStatus>,
+    owed: Vec<tcode_protocol::BackgroundTaskStatus>,
+    cx: &mut TestAppContext,
+) -> (
+    ScriptedThread,
+    gpui::Entity<ChatView>,
+    &mut gpui::VisualTestContext,
+) {
+    let mut thread = ScriptedThread::new(cx, turn_of("turn", items), 0, false);
+    let (commands, tabs) = terminals.into_iter().partition(|tab| tab.command.is_some());
+    thread.status.terminals = tabs;
+    thread.status.command_terminals = commands;
+    thread.status.background_tasks = owed;
+    thread.host.seed_status(thread.status.clone());
+    let (view, cx) = thread.open(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw_settled(cx);
+    thread.clear_outgoing();
+    (thread, view, cx)
+}
+
+#[gpui::test]
+fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppContext) {
+    let command = ["npm test"; 20].join("\n");
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![run_record(&command)],
+        vec![listed_terminal(None)],
+        vec![owed_terminal()],
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    assert!(
+        drawn(cx, format!("tool-text-{id}-command-more")),
+        "the card holds the recorded command"
+    );
+    assert!(drawn(cx, format!("terminal-run-running-{id}")));
+
+    thread.status.command_terminals = vec![listed_terminal(Some(3))];
+    thread.status.background_tasks.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("terminal-run-exit-3-{id}")));
+    assert!(!drawn(cx, format!("terminal-run-running-{id}")));
+
+    thread.status.command_terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("terminal-run-gone-{id}")));
+}
+
+#[gpui::test]
+fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppContext) {
+    use crate::window_state::{NavigationPanel, OpenPanel};
+    use tcode_protocol::Command;
+    let shell = tcode_protocol::TerminalStatus {
+        used_by_model: true,
+        ..crate::test_client::terminal_status(7, None, None)
+    };
+    let (mut thread, view, cx) = open_terminal_thread(
+        vec![terminal_record("terminal_open", None, Some(7), None)],
+        vec![shell],
+        Vec::new(),
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    let show: &'static str = format!("activity-open-{id}").leak();
+    let terminal_commands = |thread: &ScriptedThread| {
+        thread
+            .commands()
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::ToggleTerminalPanel { .. }
+                        | Command::CloseTerminalPanel { .. }
+                        | Command::ActivateTerminal { .. }
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let activate = Command::ActivateTerminal {
+        session_id: THREAD.into(),
+        terminal_id: 7,
+    };
+    let toggle = Command::ToggleTerminalPanel {
+        session_id: THREAD.into(),
+    };
+    click_settled(cx, show);
+    assert_eq!(terminal_commands(&thread), [toggle, activate.clone()]);
+    click_settled(cx, show);
+    assert_eq!(
+        terminal_commands(&thread),
+        [activate],
+        "an open panel stays open"
+    );
+
+    let window_state = view.read_with(cx, |chat, _| chat.window_state.clone());
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&window_state, move |_, event: &OpenPanel, _| {
+            opened.borrow_mut().push(event.0)
+        })
+    });
+    window_state.update(cx, |state, cx| state.set_compact(true, cx));
+    draw_settled(cx);
+    click_settled(cx, show);
+    assert_eq!(*opened.borrow(), [NavigationPanel::Terminal]);
+
+    thread.status.terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, format!("activity-{id}")));
+    assert!(
+        cx.debug_bounds(show).is_none(),
+        "a closed terminal offers no link"
+    );
+}
+
+#[gpui::test]
+fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAppContext) {
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![run_record("npm test")],
+        vec![listed_terminal(Some(0))],
+        Vec::new(),
+        cx,
+    );
+    let id = control_records(&thread, cx).remove(0);
+    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    click_settled(cx, show);
+    assert!(drawn(cx, "terminal-window-7".into()));
+    assert!(
+        thread.store.read_with(cx, |store, _| !store
+            .panel_state_for(Some(THREAD))
+            .terminal_open),
+        "the drawer stays shut"
+    );
+
+    thread.status.command_terminals.clear();
+    replace_status(&thread, cx);
+    assert!(
+        !drawn(cx, "terminal-window-7".into()),
+        "the window leaves with its terminal"
+    );
+    assert!(drawn(cx, format!("terminal-run-{id}")));
+    assert!(cx.debug_bounds(show).is_none());
+}
+
+#[gpui::test]
+fn a_typed_record_is_a_line_of_its_own_with_its_text(cx: &mut TestAppContext) {
+    let (thread, _, cx) = open_terminal_thread(
+        vec![
+            terminal_record("terminal_input", Some("7"), Some(7), Some("y\r")),
+            terminal_record("terminal_input", Some("7"), Some(7), Some("cd src\rls\r")),
+        ],
+        vec![listed_terminal(None)],
+        Vec::new(),
+        cx,
+    );
+    let ids = control_records(&thread, cx);
+    let [short, long] = ids.as_slice() else {
+        panic!("two records: {ids:?}");
+    };
+    for id in [short, long] {
+        assert!(drawn(cx, format!("activity-{id}")), "{id} has its line");
+        assert!(drawn(cx, format!("activity-detail-{id}")));
+    }
+    click_settled(cx, format!("activity-{long}").leak());
+    click_settled(cx, format!("received-{long}-copy").leak());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("cd src\\r\nls\\r")
+    );
+}
+
+#[gpui::test]
+fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppContext) {
+    let (mut thread, _, cx) = open_terminal_thread(
+        vec![user_event(
+            "told",
+            "[control] terminal 7 exited with code 3: npm test",
+        )],
+        vec![listed_terminal(Some(3))],
+        Vec::new(),
+        cx,
+    );
+    assert!(drawn(cx, "activity-control-wake-told-0".into()));
+    assert!(
+        drawn(cx, "activity-detail-control-wake-told-0".into()),
+        "the command stands apart from the sentence"
+    );
+    let link = "activity-open-control-wake-told-0";
+    click_settled(cx, link);
+    assert!(drawn(cx, "terminal-window-7".into()));
+
+    thread.status.command_terminals.clear();
+    replace_status(&thread, cx);
+    assert!(drawn(cx, "activity-control-wake-told-0".into()));
+    assert!(cx.debug_bounds(link).is_none());
+}
+
+#[gpui::test]
+fn a_terminal_input_record_from_0_6_draws_as_before(cx: &mut TestAppContext) {
+    let (thread, _, cx) = open_terminal_thread(
+        vec![
+            terminal_record("terminal_input", Some("7"), None, None),
+            terminal_record("terminal_input", Some("7"), None, None),
+        ],
+        vec![listed_terminal(None)],
+        Vec::new(),
+        cx,
+    );
+    let ids = control_records(&thread, cx);
+    let [first, second] = ids.as_slice() else {
+        panic!("two records: {ids:?}");
+    };
+    assert!(drawn(cx, format!("activity-{first}")));
+    assert!(!drawn(cx, format!("activity-{second}")));
+    assert!(
+        !drawn(cx, format!("activity-detail-{first}")),
+        "the id stays hidden"
     );
 }

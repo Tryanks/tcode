@@ -201,13 +201,15 @@ impl Composer {
             .collaboration_id
             .as_deref()
             .and_then(|id| store.settings_ref().collaboration(id));
-        let display: gpui::SharedString = match active_collaboration {
-            Some(collaboration) if !collaboration.name.trim().is_empty() => {
-                collaboration.name.clone()
-            }
-            _ => display,
-        }
-        .into();
+        let model: gpui::SharedString = display.into();
+        let (display, working): (gpui::SharedString, _) = match active_collaboration {
+            Some(collaboration) if !collaboration.name.trim().is_empty() => (
+                collaboration.name.clone().into(),
+                (composer_state.dual && !self.compact && !self.control_row_narrow.get())
+                    .then_some(model),
+            ),
+            _ => (model, None),
+        };
         let collaboration_id = active_collaboration.map(|collaboration| collaboration.id.clone());
 
         let query = self.model_search.read(cx).value().to_lowercase();
@@ -261,7 +263,7 @@ impl Composer {
         let p = self.picker_ctx();
         let composer = cx.entity();
         let model_search = self.model_search.clone();
-        let pending_restart = composer_state.model_pending_restart;
+        let pending_restart = composer_state.model_pending_restart && !composer_state.dual;
         let mark = |model| SelectedModel {
             model,
             provider,
@@ -276,7 +278,7 @@ impl Composer {
             running: Some(mark(running_model.clone())),
             pending: current_model
                 .clone()
-                .filter(|model| Some(model) != running_model.as_ref())
+                .filter(|model| !composer_state.dual && Some(model) != running_model.as_ref())
                 .map(|model| mark(Some(model))),
             note: composer_state
                 .model_unconfirmed
@@ -323,6 +325,16 @@ impl Composer {
                             })
                         }))
                 },
+                ..working.map(|working| {
+                    let (motion, key) = (self.motion.clone(), self.motion_key("model-working"));
+                    let mut label = div().clip_min().muted_fg(cx);
+                    label.style().flex_shrink = Some(10000.);
+                    label.child(crate::motion::Sampled::new(move |window, cx| {
+                        motion.cross_fade_part(key, working, window, cx, |working, _, _| {
+                            fade_text(format!("· {working}")).into_any_element()
+                        })
+                    }))
+                }),
                 folding_pending("model-chip-pending", pending, false, 6.),
                 crate::muted_icon(IconName::ChevronDown, cx)
             ));
@@ -645,16 +657,7 @@ fn collaboration_rows(store: &WorkspaceStore) -> Vec<ModelRow> {
         .collaborations
         .iter()
         .map(|collaboration| {
-            let lead = store
-                .picker_models_for_profile(collaboration.lead.profile())
-                .into_iter()
-                .find(|model| model.id == collaboration.lead.model)
-                .map_or_else(|| collaboration.lead.model.clone(), |model| model.name);
-            let summary = match collaboration.members.len() {
-                0 => tr!("collaborations.summary_none", lead = lead),
-                1 => tr!("collaborations.summary_one", lead = lead),
-                count => tr!("collaborations.summary_many", lead = lead, count = count),
-            };
+            let summary = crate::collaboration_settings::summary(store, collaboration);
             ModelRow {
                 model: Some(collaboration.lead.model.clone()),
                 name: if collaboration.name.trim().is_empty() {
@@ -666,7 +669,7 @@ fn collaboration_rows(store: &WorkspaceStore) -> Vec<ModelRow> {
                 profile_id: collaboration.lead.profile_id.clone(),
                 acp_agent_id: None,
                 favorite: Some(collaboration.favorite),
-                collaboration: Some((collaboration.id.clone(), summary.into_owned())),
+                collaboration: Some((collaboration.id.clone(), summary)),
             }
         })
         .collect()
@@ -776,10 +779,11 @@ fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
         .active_option_descriptors
         .iter()
         .filter(|descriptor| {
-            !matches!(
-                descriptor_role(descriptor),
-                agent::OptionRole::Permission | agent::OptionRole::ContextWindow
-            )
+            !composer.dual
+                && !matches!(
+                    descriptor_role(descriptor),
+                    agent::OptionRole::Permission | agent::OptionRole::ContextWindow
+                )
         })
         .cloned()
         .collect();
@@ -1091,7 +1095,7 @@ fn render_model_pane(
 fn render_compact_model_footer(p: &PickerCtx, cx: &mut Context<PopoverState>) -> impl IntoElement {
     let composer_state = p.composer_state(cx);
     let states = OptionStates::of(&composer_state);
-    let effort = match effort_descriptor(&composer_state.active_option_descriptors) {
+    let effort = match effort_descriptor(&traits_spec(&composer_state).options) {
         Some(OptionDescriptor::Select { id, options, .. }) => {
             let mut label = ts!("effort");
             if states.pending(id).is_some() {
@@ -1880,15 +1884,17 @@ fn render_fast_mode_bolt(
         .right_1()
         .block_mouse_except_scroll();
     let Some(fast) = fast else {
+        let unsupported = t!("fast_mode_unsupported");
         return wrapper
             .child(
                 crate::material::toolbar_icon_button(
                     "traits-fast-mode",
                     icon,
-                    t!("fast_mode_unsupported"),
+                    unsupported.clone(),
                     p.compact,
                 )
-                .disabled(true),
+                .dbg("traits-fast-mode")
+                .unavailable(unsupported),
             )
             .into_any_element();
     };

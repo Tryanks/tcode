@@ -23,9 +23,9 @@ use crate::motion::Instant;
 use super::{
     link_target::LinkTarget,
     mermaid,
-    nodes::BlockNode,
+    nodes::{BlockNode, TextPosition},
     render::{self, RootItem},
-    selection::{Membership, PaintedRun, PaintedRuns, RunOrigin, SelectionDocument},
+    selection::{Membership, PaintedRun, PaintedRuns, RunOrigin, SelectionDocument, span_in_run},
     stream_fade::{FadeFrame, Fades, StreamFade},
 };
 
@@ -96,6 +96,8 @@ pub struct MarkdownState {
     motion: crate::motion::owned::Owned,
     layout_revision: usize,
     pub(super) selection: Option<Membership>,
+    highlighted_span: Option<Range<usize>>,
+    highlighted: Option<(TextPosition, TextPosition)>,
     owns_selection: bool,
     own_selection_focus_out: Option<gpui::Subscription>,
     pub(super) runs: PaintedRuns,
@@ -106,6 +108,14 @@ pub struct MarkdownState {
     unrevealed: Cell<Pixels>,
     render_fallback: Arc<AtomicBool>,
 }
+
+#[derive(Clone, Debug)]
+pub struct QuoteOpened {
+    pub source: tcode_core::quote::QuoteSource,
+    pub text: String,
+}
+
+impl gpui::EventEmitter<QuoteOpened> for MarkdownState {}
 
 impl MarkdownState {
     pub fn new(text: &str, cx: &mut Context<Self>) -> Self {
@@ -154,6 +164,8 @@ impl MarkdownState {
             motion: Default::default(),
             layout_revision: 0,
             selection: None,
+            highlighted_span: None,
+            highlighted: None,
             owns_selection: false,
             own_selection_focus_out: None,
             runs: PaintedRuns::default(),
@@ -279,6 +291,37 @@ impl MarkdownState {
         self.owns_selection = false;
         self.own_selection_focus_out = None;
         cx.notify();
+    }
+
+    pub(crate) fn set_highlighted_span(
+        &mut self,
+        span: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.highlighted_span == span {
+            return;
+        }
+        self.highlighted_span = span;
+        self.resolve_highlight();
+        cx.notify();
+    }
+
+    fn resolve_highlight(&mut self) {
+        self.highlighted = self
+            .highlighted_span
+            .as_ref()
+            .and_then(|span| self.parsed.visible_text().span_positions(span));
+    }
+
+    pub(super) fn highlighted_range(&self, origin: &RunOrigin, len: usize) -> Option<Range<usize>> {
+        let (start, end) = self.highlighted.as_ref()?;
+        span_in_run(start, end, origin, len)
+    }
+
+    pub(crate) fn highlight_top(&self) -> Option<Pixels> {
+        let (start, _) = self.highlighted.as_ref()?;
+        let item = render::item_at(&self.items, &start.path, start.line);
+        Some(self.item_heights.borrow().top_of(item))
     }
 
     pub(super) fn own_document(&self) -> Option<gpui::Entity<SelectionDocument>> {
@@ -621,6 +664,7 @@ impl MarkdownState {
         let invalid = first_changed + kept;
         let old_item_count = self.items.len();
         self.parsed = Rc::new(BlockNode::Root { children: blocks });
+        self.resolve_highlight();
         self.items = items.into();
         self.layout_revision = self.layout_revision.wrapping_add(1);
 
@@ -659,6 +703,7 @@ impl MarkdownState {
         let parsed_document = super::parse::parse_document(&self.text);
         self.items = root_items(&parsed_document.root);
         self.parsed = Rc::new(parsed_document.root);
+        self.resolve_highlight();
         self.root_block_starts = parsed_document.root_starts;
         self.defines_links = parsed_document.defines_links;
         self.layout_revision = self.layout_revision.wrapping_add(1);

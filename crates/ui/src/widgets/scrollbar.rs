@@ -649,7 +649,7 @@ impl Element for Scrollbar {
                     }
                 }));
 
-            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &TouchDragEvent, phase, window, cx| {
+            window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &TouchDragEvent, phase, window, cx| {
                     if !phase.bubble() {
                         return;
                     }
@@ -657,6 +657,7 @@ impl Element for Scrollbar {
                     if event.phase == TouchPhase::Started {
                         if !visible
                             || window.default_prevented()
+                            || !bar_hitbox.is_hovered(window)
                             || !thumb_bounds.contains(&event.start_position)
                         {
                             return;

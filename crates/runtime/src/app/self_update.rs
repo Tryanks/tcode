@@ -68,11 +68,8 @@ impl AppState {
         cx.spawn_detached(async move {
             loop {
                 host.clock().timer(RELEASE_CHECK).await;
-                let checked = host.enqueue_and_wait(|state, cx| {
-                    if state.provider_update_checks_enabled() {
-                        state.check_tcode_release(cx);
-                    }
-                });
+                let checked =
+                    host.enqueue_and_wait(|state, cx| state.check_tcode_release_if_enabled(cx));
                 if checked.await.is_err() {
                     return;
                 }
@@ -346,18 +343,13 @@ impl AppState {
         self.residents.live.values().any(|session| {
             session.turn_in_flight
                 || session.timeline.turn_running
-                || session.background_task_count > 0
+                || session.background_work() > 0
                 || session.delivery_in_flight.is_some()
                 || session.terminal_workspace.in_use()
         }) || self
-            .residents
-            .parked
+            .terminal_workspaces
             .values()
-            .any(|session| session.terminal_workspace.in_use())
-            || self
-                .terminal_workspaces
-                .values()
-                .any(|workspace| workspace.in_use())
+            .any(|workspace| workspace.in_use())
     }
 
     fn apply_staged_update(&mut self, cx: &mut HostCx) {

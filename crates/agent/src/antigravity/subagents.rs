@@ -37,6 +37,7 @@ impl SpawnedSubagent {
                 summary,
                 model: self.model,
                 effort: None,
+                in_run: None,
             },
         )
     }
@@ -282,6 +283,7 @@ fn spawn_events_with_owner(
             summary: None,
             model: spawn.model.clone(),
             effort: None,
+            in_run: None,
         },
     ))];
     if let Some(prompt) = &spawn.prompt {
@@ -412,6 +414,7 @@ impl PendingChildTool {
                     status,
                     image_reads,
                     family,
+                    workflow: None,
                 }
             }
             PendingChildToolKind::NestedSubagent(spawn) => ItemContent::Subagent {
@@ -421,6 +424,7 @@ impl PendingChildTool {
                 summary: output,
                 model: spawn.model.clone(),
                 effort: None,
+                in_run: None,
             },
         }
     }
@@ -953,6 +957,7 @@ impl TrackedSubagent {
                 summary,
                 model: self.tailer.model.clone().or_else(|| self.model.clone()),
                 effort: self.tailer.effort.clone(),
+                in_run: None,
             },
         )
     }
