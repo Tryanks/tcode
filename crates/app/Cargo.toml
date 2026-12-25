@@ -18,7 +18,7 @@ tcode-core = { path = "../core" }
 tcode-services = { path = "../services" }
 tcode-speech = { path = "../speech", features = ["microphone"] }
 tcode-protocol = { path = "../protocol" }
-tcode-traverse = { path = "../traverse", features = ["native", "ssh"] }
+tcode-traverse = { path = "../traverse", features = ["native", "ssh", "host-network"] }
 tcode-runtime = { path = "../runtime" }
 tcode-ui = { path = "../ui" }
 computer-use-mcp = { path = "../computer-use-mcp" }

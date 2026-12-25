@@ -280,15 +280,15 @@ fn fetch(url: &Url) -> Result<Vec<u8>, String> {
         }
         return Ok(body);
     }
-    let mut config = ureq::get(url.as_str())
+    let config = ureq::get(url.as_str())
         .header("User-Agent", "tcode")
         .config()
         .timeout_global(Some(FETCH_TIMEOUT));
-    if let Some(proxy) = tcode_protocol::proxy::configured() {
-        let parsed = ureq::Proxy::new(&proxy)
-            .map_err(|error| format!("could not use network proxy {proxy}: {error}"))?;
-        config = config.proxy(Some(parsed));
-    }
+    #[cfg(feature = "host-network")]
+    let config = match tcode_services::proxy::proxy()? {
+        Some(proxy) => config.proxy(Some(proxy)),
+        None => config,
+    };
     let response = config
         .build()
         .call()

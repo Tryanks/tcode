@@ -32,7 +32,7 @@ visualize-mcp = { path = "../visualize-mcp" }
 agent = { path = "../agent", features = ["test-support"] }
 tcode-core = { path = "../core", features = ["test-support"] }
 tcode-protocol = { path = "../protocol", features = ["test-support"] }
-ureq = { version = "3", default-features = false, features = ["rustls", "socks-proxy"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 tcode-traverse = { path = "../traverse", default-features = false }
 
 [target.'cfg(unix)'.dev-dependencies]

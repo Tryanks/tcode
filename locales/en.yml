@@ -612,11 +612,13 @@ quit:
   menu_item: "Quit Tcode"
   title: "Quit Tcode?"
   description: "%{count} thread(s) are still working. Quitting stops them; the next time you open Tcode you can restore them with one click."
+  description_continues: "%{count} thread(s) are still working. Quitting stops them; Tcode continues them the next time it starts."
   stopping: "Stopping %{count} thread(s)…"
   quit_now: "Quit now"
   confirm: "Quit"
   update_title: "Restart to update Tcode?"
   update_description: "%{count} thread(s) are still working. Restarting stops them; you can restore them with one click afterwards."
+  update_description_continues: "%{count} thread(s) are still working. Restarting stops them; Tcode continues them once it has restarted."
   update_confirm: "Restart"
   startup_failed: "Tcode could not start"
 cut_off:
@@ -762,11 +764,17 @@ settings:
     automatic:
       title: "Check automatically"
       description: "Look for a new Tcode at launch and every six hours. Where Tcode can install the update itself, it is downloaded ahead and waits for you to restart."
-    network_section: "NETWORK"
-    network_proxy:
-      title: "Network proxy"
-      description: "Tcode uses this proxy for all its network requests (git platforms, updates, models and registries, downloads). Leave empty to use proxy environment variables or connect directly."
-      placeholder: "http://127.0.0.1:7890"
+  network:
+    updates: "Tcode updates"
+    test: "Check whether this host can reach the update server."
+    apply_first: "Apply the proxy address before checking for updates."
+    title: "Network"
+    proxy: "HTTP & SOCKS PROXY"
+    address: "Proxy address"
+    description: "Leave blank to use the host’s proxy environment variables or connect directly."
+    apply: "Apply"
+    invalid: "Enter an HTTP, HTTPS or SOCKS host with an optional port. Omit credentials and paths."
+    scope: "Applies to this host’s code platform requests, updates and downloads. Agents, terminals, SSH and Preview keep their own network settings."
   archived_section: "ARCHIVED THREADS"
   archived_empty: "No archived threads"
   archived_loading: "Loading archived threads…"
@@ -916,6 +924,9 @@ settings:
   resume_on_limit_reset:
     title: "Resume when the usage limit resets"
     description: "When Claude Code stops a turn because a usage limit was reached, Tcode resumes it when the limit resets. Off: the error card offers a button to schedule it by hand."
+  continue_on_restart:
+    title: "Continue threads when Tcode starts again"
+    description: "Threads interrupted when Tcode stopped (a quit, a restart to update or a crash) are continued when it starts again, without asking. A thread continued this way and interrupted again by a crash before it finished a turn is left for you to restore. Turns started from a shared space are always left for a person to restore."
   title_generation:
     title: "Thread title model"
     description: "Generates and regenerates thread titles, always at low reasoning effort. Automatic names each thread on its own account, with a small model when the account has one."

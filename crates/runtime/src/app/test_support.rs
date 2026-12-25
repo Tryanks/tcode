@@ -518,6 +518,22 @@ impl TestEntity {
         self.deliver_as(cx, id, None, None, payload);
     }
 
+    pub(super) fn deliver_keyed(
+        &self,
+        cx: &mut TestAppContext,
+        id: u64,
+        key: &str,
+        command: Command,
+    ) {
+        self.deliver_as(
+            cx,
+            id,
+            None,
+            Some(key.into()),
+            ClientPayload::Command(command),
+        );
+    }
+
     fn deliver_as(
         &self,
         cx: &mut TestAppContext,
@@ -1172,6 +1188,7 @@ pub(super) fn controlled_host(
         state.sweep_cut_off_threads(cx);
         state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
+        state.continue_on_restart(cx);
         state.start_activity(cx);
     });
     (state, providers)
@@ -1204,6 +1221,7 @@ pub(super) fn played_host(
         state.sweep_cut_off_threads(cx);
         state.resume_scheduled_queues(cx);
         state.resume_undelivered_reports(cx);
+        state.continue_on_restart(cx);
         state.start_activity(cx);
     });
     (state, providers)

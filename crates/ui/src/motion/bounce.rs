@@ -28,7 +28,7 @@ struct Carried {
 
 fn omega() -> Option<f32> {
     let seconds = ScrollBounceMotion::default().response().as_secs_f32();
-    (seconds > 0.).then(|| std::f32::consts::TAU / seconds)
+    (seconds > 0.).then_some(std::f32::consts::TAU / seconds)
 }
 
 impl Carried {

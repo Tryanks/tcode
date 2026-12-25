@@ -51,6 +51,8 @@ pub(crate) fn marked_range<M: gpui_base::input::InputModeKind>(
 // upstream: #1258
 const IMPERCEPTIBLE: f32 = f32::EPSILON;
 
+pub(crate) const MULTI_LINE_PADDING_Y: f32 = 8.;
+
 fn preedit_caret<M: gpui_base::input::InputModeKind>(
     state: &gpui_base::input::InputBaseState<M>,
 ) -> Option<usize> {
@@ -331,8 +333,8 @@ impl RenderOnce for Input {
                 Edges {
                     left: px(10.),
                     right: px(10.),
-                    top: px(8.),
-                    bottom: px(8.),
+                    top: px(MULTI_LINE_PADDING_Y),
+                    bottom: px(MULTI_LINE_PADDING_Y),
                 }
             } else {
                 Edges::default()

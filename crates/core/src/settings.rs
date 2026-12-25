@@ -428,6 +428,7 @@ crate::serde_types! {
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
         ResumeOnLimitReset(bool),
+        ContinueOnRestart(bool),
         BackgroundCommandsOnSteer(bool),
         AutoSettleAfterDays(Option<f64>),
         AutoSettleOnMerge(bool),
@@ -466,7 +467,7 @@ crate::serde_types! {
 
 pub const DEFAULT_NEW_PROJECT_DIR: &str = "~/TcodeProjects";
 
-fn proxy_endpoint(value: Option<String>) -> Result<Option<String>, &'static str> {
+pub fn proxy_endpoint(value: Option<&str>) -> Result<Option<String>, &'static str> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -487,11 +488,18 @@ fn proxy_endpoint(value: Option<String>) -> Result<Option<String>, &'static str>
             "A proxy must use http://, https://, socks4://, socks4a://, socks5:// or socks5h://.",
         );
     }
-    let host = authority.split(['/', '?', '#']).next().unwrap_or_default();
-    if host.is_empty() || host.chars().any(char::is_whitespace) {
-        return Err("A proxy URL needs a host.");
+    let endpoint = format!("{scheme}://{authority}");
+    let url = url::Url::parse(&endpoint).map_err(|_| "Invalid proxy address.")?;
+    let address = authority.strip_suffix('/').unwrap_or(authority);
+    if !url.has_host()
+        || address.contains(['/', '@', '?', '#', '\\', '%'])
+        || address.chars().any(char::is_whitespace)
+        || address.ends_with(':')
+        || url.port() == Some(0)
+    {
+        return Err("Enter a proxy host and optional port without credentials.");
     }
-    Ok(Some(format!("{scheme}://{authority}")))
+    Ok(Some(endpoint))
 }
 
 fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
@@ -662,6 +670,7 @@ crate::serde_types! {
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
         + resume_on_limit_reset: bool,
+        = continue_on_restart: bool,
         = background_commands_on_steer: bool,
         #[serde(default = "default_auto_settle_after_days")]
         auto_settle_after_days: Option<f64>,
@@ -749,8 +758,8 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
-            network_proxy
-            inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
+            network_proxy inactive_frame_throttle_disabled continue_on_restart
+            background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize collaborations model_guides
             settlement_automation title_generation agent_titles collapsed_projects favorite_models
@@ -820,6 +829,7 @@ impl Settings {
             ShortenLongCommands => shorten_long_commands,
             BackgroundCommandsOnSteer => background_commands_on_steer,
             ResumeOnLimitReset => resume_on_limit_reset,
+            ContinueOnRestart => continue_on_restart,
             AutoSettleOnMerge => auto_settle_on_merge,
             RemoveAgentCreditsOnMerge => remove_agent_credits_on_merge,
             OrchestrateChildApproval => subagents.child_approval,
@@ -848,7 +858,7 @@ impl Settings {
                 self.tcode_update_checks_disabled = Some(disabled);
             }
             SettingsPatch::NetworkProxy(value) => {
-                self.network_proxy = proxy_endpoint(value)?;
+                self.network_proxy = proxy_endpoint(value.as_deref())?;
             }
             SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
@@ -928,7 +938,7 @@ impl SettingsPatch {
             ];
             restricted_tuple: [
                 SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
-                NetworkProxy, ResumeOnLimitReset,
+                NetworkProxy, ResumeOnLimitReset, ContinueOnRestart,
                 BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
@@ -1259,6 +1269,7 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.auto_settle_after_days, Some(3.0));
         assert!(!legacy.auto_settle_on_merge);
+        assert!(!legacy.continue_on_restart);
         assert!(legacy.scroll_to_latest_on_send);
         assert!(!legacy.sidebar_collapsed);
         assert!(!legacy.remote_hosting_enabled);
@@ -1699,8 +1710,8 @@ mod tests {
             (" https://proxy.example/ ", Some("https://proxy.example/")),
             ("socks://127.0.0.1:1080", Some("socks5://127.0.0.1:1080")),
             (
-                "SOCKS5H://user:pass@proxy.example:1080",
-                Some("socks5h://user:pass@proxy.example:1080"),
+                "SOCKS5H://proxy.example:1080",
+                Some("socks5h://proxy.example:1080"),
             ),
         ] {
             settings
@@ -1708,7 +1719,17 @@ mod tests {
                 .unwrap();
             assert_eq!(settings.network_proxy(), expected, "{input}");
         }
-        for invalid in ["ftp://127.0.0.1:21", "http://", "socks5://   "] {
+        for invalid in [
+            "ftp://127.0.0.1:21",
+            "http://",
+            "socks5://   ",
+            "http://:80",
+            "http://user:pass@proxy.example",
+            "host:65536",
+            "host/path",
+            "host?key",
+            "socks5://host:0",
+        ] {
             assert!(
                 settings
                     .apply(SettingsPatch::NetworkProxy(Some(invalid.into())))
@@ -1717,7 +1738,7 @@ mod tests {
             );
             assert_eq!(
                 settings.network_proxy(),
-                Some("socks5h://user:pass@proxy.example:1080")
+                Some("socks5h://proxy.example:1080")
             );
         }
         settings

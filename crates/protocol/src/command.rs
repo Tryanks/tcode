@@ -220,6 +220,16 @@ impl Command {
         }
     }
 
+    pub fn carries_message(&self) -> bool {
+        matches!(
+            self,
+            Self::SendTurn { .. }
+                | Self::ScheduleTurn { .. }
+                | Self::Steer { .. }
+                | Self::ConfirmRelayAndSend { .. }
+        )
+    }
+
     pub fn contains_secret(&self) -> bool {
         matches!(
             self,

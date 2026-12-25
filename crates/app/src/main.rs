@@ -73,11 +73,14 @@ fn request_quit(cx: &mut App) {
         return;
     }
     if let Some(shell) = MainWindow::shell(cx) {
-        let threads = shell
-            .read(cx)
-            .local_store()
-            .map_or(0, |store| store.read(cx).threads_at_work());
-        cx.defer(move |cx| stop(Stop::Quit, threads, cx));
+        let (threads, continues) = shell.read(cx).local_store().map_or((0, false), |store| {
+            let store = store.read(cx);
+            (
+                store.threads_at_work(),
+                store.settings().continue_on_restart,
+            )
+        });
+        cx.defer(move |cx| stop(Stop::Quit, threads, continues, cx));
         return;
     }
     let Some(mux) = MainWindow::local_mux(cx) else {
@@ -85,11 +88,15 @@ fn request_quit(cx: &mut App) {
         return;
     };
     cx.spawn(async move |cx| {
-        let threads = local_threads::current(&mux)
-            .await
-            .unwrap_or_default()
-            .at_work();
-        cx.update(|cx| stop(Stop::Quit, threads, cx));
+        let threads = local_threads::current(&mux).await.unwrap_or_default();
+        cx.update(|cx| {
+            stop(
+                Stop::Quit,
+                threads.at_work(),
+                threads.continues_on_restart(),
+                cx,
+            )
+        });
     })
     .detach();
 }
@@ -109,14 +116,14 @@ impl Stop {
     }
 }
 
-fn stop(stop: Stop, threads: usize, cx: &mut App) {
+fn stop(stop: Stop, threads: usize, continues: bool, cx: &mut App) {
     if threads == 0 {
         stop.proceed(threads, cx);
         return;
     }
     MainWindow::show(cx);
     match MainWindow::shell(cx) {
-        Some(shell) => confirm_stop(stop, threads, &shell, cx),
+        Some(shell) => confirm_stop(stop, threads, continues, &shell, cx),
         None => stop.proceed(threads, cx),
     }
 }
@@ -145,18 +152,38 @@ fn stop_threads(threads: usize, cx: &mut App) {
     MainWindow::show_stopping(threads, cx);
 }
 
-fn confirm_stop(stop: Stop, threads: usize, shell: &Entity<AppShell>, cx: &mut App) {
+fn confirm_stop(
+    stop: Stop,
+    threads: usize,
+    continues: bool,
+    shell: &Entity<AppShell>,
+    cx: &mut App,
+) {
     use tcode_ui::tr;
     let (title, confirm, description) = match stop {
         Stop::Quit => (
             tr!("quit.title"),
             tr!("quit.confirm"),
-            tr!("quit.description", count = threads),
+            tr!(
+                if continues {
+                    "quit.description_continues"
+                } else {
+                    "quit.description"
+                },
+                count = threads
+            ),
         ),
         Stop::Update => (
             tr!("quit.update_title"),
             tr!("quit.update_confirm"),
-            tr!("quit.update_description", count = threads),
+            tr!(
+                if continues {
+                    "quit.update_description_continues"
+                } else {
+                    "quit.update_description"
+                },
+                count = threads
+            ),
         ),
     };
 

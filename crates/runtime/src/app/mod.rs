@@ -70,10 +70,10 @@ use tcode_services::session_search::SessionSearch;
 use tcode_services::settings::SettingsStore;
 use tcode_services::store::{CommandsCacheKey, SessionStore};
 use tcode_services::user_files;
-use tcode_services::version_check as app_releases;
 use tcode_services::version_check::provider_updates::{
     self, CheckInput as ProviderCheckInput, Installation,
 };
+use tcode_services::version_check::{self as app_releases, ReleaseFeed};
 use tcode_services::workspace::list_workspace;
 use tcode_services::worktree::{
     MergeBackError, MergeBackOutcome, cleanup_orphans, merge_back, provision,
@@ -326,6 +326,7 @@ pub struct AppState {
     user_directories: user_files::UserDirectories,
     settings_store: SettingsStore,
     forge: Arc<dyn tcode_services::forge::Forge>,
+    releases: Arc<ReleaseFeed>,
     self_update: self_update::SelfUpdate,
     speech: speech::Speech,
     host_generation: u64,
@@ -514,11 +515,14 @@ impl AppState {
         }
         let settings_store = SettingsStore::new(store.root().clone());
         let (settings, settings_unreadable) = UnreadableFile::read(settings_store.try_load());
-        tcode_core::proxy::configure(settings.network_proxy());
+        tcode_services::proxy::configure(settings.network_proxy());
         let (control_activity, activity_unreadable) =
             UnreadableFile::read(settings_store.load_control_activity());
         let forge = tcode_services::forge::connect(settings_store.clone(), std::env::vars());
         forge.configure(settings.source_control.hosts.clone());
+        let releases = Arc::new(ReleaseFeed::new(tcode_services::github::GitHubApi::host(
+            tcode_services::github::Credentials::new(settings_store.clone(), []),
+        )));
         let provider_secret_names = provider_secret_names(&settings, &settings_store);
         computer_use_mcp::config::set(settings.computer_use.clone());
         let pending_relaunch = permission_relaunch_marker(
@@ -574,6 +578,7 @@ impl AppState {
                 user_directories: user_directories;
                 settings_store: settings_store;
                 forge: forge.clone();
+                releases: releases;
                 pull_requests: pull_requests::PullRequestRuntime::new(forge.clone());
                 pull_request_watches: pull_request_watch::WatchRuntime::new(forge);
                 store_writes: store_writes;

@@ -125,7 +125,7 @@ impl PullRequestTools {
         }
     }
     #[tool(
-        description = "Register every PR you create or work on for this thread, including every layer of a stack, immediately. Pass a URL or repository plus number. An existing link is preserved and succeeds with alreadyLinked=true."
+        description = "Link every PR you create or work on to this thread, every stack layer included, immediately. Pass a URL or repository plus number. Linking again is safe."
     )]
     async fn link_pull_request(
         &self,
@@ -135,7 +135,7 @@ impl PullRequestTools {
         self.invoke(&ct, Operation::Link(target)).await
     }
     #[tool(
-        description = "Unlink a PR from this thread. A layer of a stack stays unlinked, even when found in the stack again, until explicitly linked again. Pass a URL or repository plus number."
+        description = "Unlink a PR from this thread. A stack layer stays unlinked until you link it again. Pass a URL or repository plus number."
     )]
     async fn unlink_pull_request(
         &self,
@@ -145,13 +145,13 @@ impl PullRequestTools {
         self.invoke(&ct, Operation::Unlink(target)).await
     }
     #[tool(
-        description = "List this thread's visible linked PRs, their source, last known state and stack position. This reads stored state without asking {hosts}. Before finishing PR work, list and link anything missing."
+        description = "List this thread's visible linked PRs, their source, last known state and stack position. This reads stored state without asking {hosts}."
     )]
     async fn list_thread_pull_requests(&self, ct: CancellationToken) -> CallToolResult {
         self.invoke(&ct, Operation::List).await
     }
     #[tool(
-        description = "Have Tcode watch an open pull request for this thread, linking it first if needed. Tcode checks it every two minutes and wakes you with a message when a check fails, the required checks pass, someone else comments or reviews, or the branch starts to conflict with its base. Tcode also wakes you once when the pull request merges or closes, then the watch ends. Use this to monitor or babysit a pull request instead of polling, sleeping, or running a watcher. Only comments posted after this call wake you, so handle the existing ones first, then end your turn. A wake is news, not a merge decision: check readiness yourself before merging. When you hand the work back to the user, call unwatch_pull_request first. Watching ends when the pull request merges or closes, when its thread settles or is archived, when Tcode fails to read it 8 times in a row (a host rate limit only delays it), or when you call unwatch_pull_request. When the user stops this thread or pauses its monitoring, monitoring pauses with its notification baseline retained and resumes with an immediate catch-up when the user resumes it or the next turn starts. Calls made while paused are accepted and remain paused until then. Unsettle the thread before starting a new watch. A subagent cannot watch: its parent thread owns the pull request."
+        description = "Watch an open PR for this thread, linking it if needed. Tcode wakes you when a check fails, the required checks pass, someone else comments or reviews, or the branch conflicts with its base, and once when the PR merges or closes, which ends the watch. Use this to monitor or babysit a PR instead of polling, sleeping or running a watcher. Only comments posted or edited after this call wake you, so handle the existing ones first, then end your turn. A wake is news, not a merge decision: check readiness yourself before merging. Before handing the work back to the user, call unwatch_pull_request. A subagent cannot watch: its parent thread owns the PR. Settlement or archive ends monitoring. If the user stops this thread or pauses its monitoring, its watches, including any started while paused, wait until the user resumes or the next turn starts, then catch up."
     )]
     async fn watch_pull_request(
         &self,
@@ -161,7 +161,7 @@ impl PullRequestTools {
         self.invoke(&ct, Operation::Watch(target)).await
     }
     #[tool(
-        description = "Stop Tcode from watching a pull request for this thread. The pull request stays linked. Pass the URL, or repository plus number."
+        description = "Stop watching a PR for this thread. It stays linked. Pass the URL, or repository plus number."
     )]
     async fn unwatch_pull_request(
         &self,

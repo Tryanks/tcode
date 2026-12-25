@@ -1113,7 +1113,7 @@ impl AppState {
         let control_changed = self.settings.control != settings.control
             || self.settings.agent_titles != settings.agent_titles;
         self.settings = settings;
-        tcode_core::proxy::configure(self.settings.network_proxy());
+        tcode_services::proxy::configure(self.settings.network_proxy());
         self.executions.settings_changed(&self.settings);
         self.relist_changed_models(cx);
         self.refresh_collaboration_briefs();

@@ -1,9 +1,61 @@
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use crate::github::{GitHubApi, GitHubError, RequestOptions, RestRequest, api::Authentication};
 use serde::Deserialize;
 
 pub mod apply;
 pub mod install;
 pub mod provider_updates;
 pub mod release;
+
+pub struct ReleaseFeed {
+    api: Arc<GitHubApi>,
+    cached: Mutex<Option<(String, Vec<u8>)>>,
+}
+impl ReleaseFeed {
+    pub fn new(api: Arc<GitHubApi>) -> Self {
+        Self {
+            api,
+            cached: Mutex::new(None),
+        }
+    }
+
+    pub fn latest_json(&self) -> Result<Vec<u8>, String> {
+        let mut cached = self.cached.lock().unwrap();
+        let mut request = RestRequest::get("/repos/Tryanks/tcode/releases/latest");
+        request.if_none_match = cached.as_ref().map(|(etag, _)| etag.as_str());
+        let response = self
+            .api
+            .rest(
+                "github.com",
+                request,
+                &RequestOptions {
+                    authentication: Authentication::Anonymous,
+                    operation: "LatestRelease",
+                    timeout: Duration::from_secs(10),
+                    ..Default::default()
+                },
+            )
+            .map_err(|error: GitHubError| error.to_string())?;
+        if response.status == 304 {
+            return cached
+                .as_ref()
+                .map(|(_, body)| body.clone())
+                .ok_or_else(|| "GitHub answered 304 for a release Tcode had not read".into());
+        }
+        if response.truncated {
+            return Err(GitHubError::BodyTooLarge.to_string());
+        }
+        *cached = response
+            .headers
+            .get("etag")
+            .map(|etag| (etag.clone(), response.body.clone()));
+        Ok(response.body)
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Assessment {

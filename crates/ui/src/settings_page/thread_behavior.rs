@@ -88,6 +88,22 @@ impl SettingsPage {
                     SettingsPatch::AgentTitles,
                 )
             });
+        let continue_on_restart = self
+            .store
+            .read(cx)
+            .host_takes(tcode_protocol::BuildVersion::continues_on_restart)
+            .then(|| {
+                self.bool_setting(
+                    ("continue-on-restart", "reset-continue-on-restart"),
+                    (
+                        t!("continue_on_restart.title"),
+                        t!("continue_on_restart.description"),
+                    ),
+                    (settings.continue_on_restart, false),
+                    cx,
+                    SettingsPatch::ContinueOnRestart,
+                )
+            });
         let threads = agent_titles
             .into_iter()
             .chain([
@@ -146,6 +162,7 @@ impl SettingsPage {
                     SettingsPatch::ResumeOnLimitReset,
                 ),
             ])
+            .chain(continue_on_restart)
             .collect::<Vec<_>>();
         let settling = self.settling_rows(&settings, window, cx);
         let panels = self.panel_rows(&settings, cx);

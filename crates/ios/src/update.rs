@@ -81,16 +81,10 @@ impl Shared {
 
 fn latest() -> Result<Release, String> {
     let mut body = Vec::new();
-    let mut config = ureq::get(LATEST)
+    ureq::get(LATEST)
         .header("User-Agent", "tcode")
         .config()
-        .timeout_global(Some(Duration::from_secs(30)));
-    if let Some(proxy) = tcode_core::proxy::configured() {
-        let parsed = ureq::Proxy::new(&proxy)
-            .map_err(|error| format!("could not use network proxy {proxy}: {error}"))?;
-        config = config.proxy(Some(parsed));
-    }
-    config
+        .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .call()
         .map_err(|error| error.to_string())?

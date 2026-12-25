@@ -344,9 +344,7 @@ pub(crate) fn run_cli(
     );
     let mut command = crate::process::async_command(program);
     command.args(args).env_clear().envs(environment);
-    for (key, value) in tcode_core::proxy::configured_environment() {
-        command.env(key, value);
-    }
+    command.envs(crate::proxy::configured_environment());
     for name in remove {
         command.env_remove(name);
     }

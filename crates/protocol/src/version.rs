@@ -121,6 +121,10 @@ impl BuildVersion {
         self.protocol_version >= 43
     }
 
+    pub fn continues_on_restart(&self) -> bool {
+        self.protocol_version >= 43
+    }
+
     pub fn checks_tcode_apart(&self) -> bool {
         self.protocol_version >= 42
     }

@@ -1880,6 +1880,7 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         steer_when_running: false,
         kind: tcode_core::session::QueuedMessageKind::User,
         unconfirmed: false,
+        delivery_key: None,
     };
     let queue = vec![
         message("queued", None),
@@ -1894,4 +1895,35 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         dir.store().load_queued_messages().unwrap(),
         HashMap::from([("thread".to_owned(), queue)])
     );
+}
+
+#[test]
+fn a_queued_message_a_released_version_stored_is_still_read() {
+    let dir = DataDir::new();
+    let store = dir.store();
+    store.upsert_meta(&meta_at("thread", dir.path())).unwrap();
+    store.close().unwrap();
+    let db = db::Db::open(&dir.path().join(DB_FILE), None).unwrap();
+    db.write(|db, c| {
+        db.execute(
+            c,
+            "INSERT INTO queued_messages (thread_id, position, body) VALUES (?1, ?2, ?3)",
+            (
+                "thread",
+                0_i64,
+                br#"{"origin":"human","text":"queued","kind":"user"}"#.to_vec(),
+            ),
+        )
+        .map(drop)
+    })
+    .unwrap();
+    db.checkpoint().unwrap();
+    drop(db);
+
+    let queues = dir.store().load_queued_messages().unwrap();
+    let read: Vec<_> = queues["thread"]
+        .iter()
+        .map(|message| (message.text.as_str(), message.delivery_key.as_deref()))
+        .collect();
+    assert_eq!(read, [("queued", None)]);
 }

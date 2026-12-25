@@ -1426,9 +1426,10 @@ impl AppState {
         }
         self.providers.tcode_update.checking = true;
         let current = self.providers.tcode_update.current.clone();
+        let releases = self.releases.clone();
         cx.unblock_then(
             move || {
-                let fetched = app_releases::release::latest_json();
+                let fetched = releases.latest_json();
                 let fetched = match &fetched {
                     Ok(bytes) => Ok(bytes.as_slice()),
                     Err(error) => Err(error.as_str()),

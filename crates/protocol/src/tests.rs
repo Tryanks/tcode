@@ -144,6 +144,15 @@ fn cut_off_commands_have_a_literal_wire() {
             Command::DismissCutOff { session_ids: ids() },
             wire("dismiss_cut_off", json!({"session_ids": ["child", "lead"]})),
         ),
+        (
+            Command::PatchSettings {
+                patch: SettingsPatch::ContinueOnRestart(true),
+            },
+            wire(
+                "patch_settings",
+                json!({"patch": {"type": "continue_on_restart", "content": true}}),
+            ),
+        ),
     ] {
         let message = ClientMessage {
             principal: None,

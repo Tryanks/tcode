@@ -591,7 +591,7 @@ mod refresh {
             .timeout_global(Some(FETCH_TIMEOUT));
         if let Some(proxy) = proxy {
             let parsed = ureq::Proxy::new(proxy)
-                .map_err(|error| format!("could not use network proxy {proxy}: {error}"))?;
+                .map_err(|error| format!("could not use network proxy: {error}"))?;
             config = config.proxy(Some(parsed));
         }
         let mut request = config.build();

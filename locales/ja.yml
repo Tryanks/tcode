@@ -612,11 +612,13 @@ quit:
   menu_item: "Tcode を終了"
   title: "Tcode を終了しますか？"
   description: "%{count} 件のスレッドがまだ作業中です。終了するとそれらは停止しますが、次に Tcode を開いたときにワンクリックで再開できます。"
+  description_continues: "%{count} 件のスレッドがまだ作業中です。終了するとそれらは停止しますが、次に起動したときに Tcode が続けます。"
   stopping: "%{count} 件のスレッドを停止しています…"
   quit_now: "今すぐ終了"
   confirm: "終了"
   update_title: "再起動して Tcode を更新しますか？"
   update_description: "%{count} 件のスレッドがまだ作業中です。再起動するとそれらは停止しますが、その後ワンクリックで再開できます。"
+  update_description_continues: "%{count} 件のスレッドがまだ作業中です。再起動するとそれらは停止しますが、再起動後に Tcode が続けます。"
   update_confirm: "再起動"
   startup_failed: "Tcode を起動できませんでした"
 cut_off:
@@ -762,11 +764,17 @@ settings:
     automatic:
       title: "自動的に確認"
       description: "起動時と、その後 6 時間ごとに Tcode の新しいバージョンを確認します。Tcode が自分でインストールできる場合は先にダウンロードし、再起動を待ちます。"
-    network_section: "ネットワーク"
-    network_proxy:
-      title: "ネットワークプロキシ"
-      description: "Tcode のすべてのネットワーク通信（Git サービス、更新、モデルとレジストリ、ダウンロードなど）でこのプロキシを優先して使います。空欄なら環境変数のプロキシまたは直接接続を使います。"
-      placeholder: "http://127.0.0.1:7890"
+  network:
+    updates: "Tcode の更新"
+    test: "このホストから更新サーバーに接続できるか確認します。"
+    apply_first: "更新を確認する前にプロキシアドレスを適用してください。"
+    title: "ネットワーク"
+    proxy: "HTTP・SOCKS プロキシ"
+    address: "プロキシアドレス"
+    description: "空欄の場合、ホストのプロキシ環境変数を使用し、未設定なら直接接続します。"
+    apply: "適用"
+    invalid: "HTTP、HTTPS または SOCKS のホストと任意のポートを入力してください。認証情報やパスは含めないでください。"
+    scope: "このホストのコード管理サービスへのアクセス、更新確認、ダウンロードに適用されます。エージェント、ターミナル、SSH、プレビューは独自のネットワーク設定を使います。"
   archived_section: "アーカイブ済みスレッド"
   archived_empty: "アーカイブ済みのスレッドはありません"
   archived_loading: "アーカイブ済みのスレッドを読み込み中…"
@@ -916,6 +924,9 @@ settings:
   resume_on_limit_reset:
     title: "使用量の上限のリセット時に再開"
     description: "使用量の上限に達して Claude Code がターンを停止した場合、上限がリセットされると Tcode がターンを再開します。オフの場合は、エラーカードのボタンから手動で再開を予約できます。"
+  continue_on_restart:
+    title: "Tcode の次回起動時にスレッドを続ける"
+    description: "Tcode の停止（終了、更新再起動、クラッシュ）で中断されたスレッドを、次に起動したときに確認なしで続けます。こうして続けたスレッドが、ターンを終える前にクラッシュで再び中断された場合は、あなたが再開するまでそのままにします。共有スペースから開始されたターンは、常に人が再開するまでそのままにします。"
   title_generation:
     title: "スレッドタイトルのモデル"
     description: "スレッドタイトルの生成と再生成に使用します。推論レベルは常に「低」です。自動では、各スレッドをそのスレッド自身のアカウントで命名し、アカウントに小型モデルがあればそれを使います。"

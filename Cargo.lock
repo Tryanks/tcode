@@ -11768,6 +11768,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shell-words",
+ "url",
  "uuid",
 ]
 

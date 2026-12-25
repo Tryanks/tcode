@@ -13,6 +13,7 @@ pub(crate) struct LocalThreads {
     projects: Vec<Project>,
     activity: HashMap<String, SessionActivity>,
     last_project_id: Option<String>,
+    continue_on_restart: bool,
     update: Option<String>,
 }
 
@@ -53,6 +54,7 @@ impl LocalThreads {
             }
             ServerEvent::SettingsSnapshot(settings) | ServerEvent::SettingsReplaced(settings) => {
                 self.last_project_id = settings.last_project_id;
+                self.continue_on_restart = settings.continue_on_restart;
             }
             ServerEvent::ProvidersReplaced(providers) => {
                 let update = providers.tcode_update;
@@ -67,6 +69,10 @@ impl LocalThreads {
 
     pub(crate) fn at_work(&self) -> usize {
         self.activity.values().filter(|it| it.at_work()).count()
+    }
+
+    pub(crate) fn continues_on_restart(&self) -> bool {
+        self.continue_on_restart
     }
 
     pub(crate) fn activity(&self, id: &str) -> Option<&SessionActivity> {

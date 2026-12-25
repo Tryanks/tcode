@@ -12,7 +12,7 @@ pub(super) struct LevelMeter {
 impl LevelMeter {
     pub(super) fn new(sample_rate: f64) -> Self {
         Self {
-            window: (sample_rate * 0.08).max(1.) as usize,
+            window: (sample_rate * super::LEVEL_PERIOD.as_secs_f64()).max(1.) as usize,
             sum: 0.,
             count: 0,
             smoothed: 0.,

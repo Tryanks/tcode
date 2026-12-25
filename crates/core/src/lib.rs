@@ -14,7 +14,6 @@ pub mod project;
 pub mod provider_colors;
 pub mod provider_models;
 pub mod provider_status;
-pub mod proxy;
 pub mod pull_request;
 pub mod pull_request_watch;
 pub mod quote;

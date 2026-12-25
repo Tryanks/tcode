@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = ["fast-apple-datapath"]
+host-network = ["dep:tcode-services"]
 # iroh's Apple-specific UDP fast path; iOS builds disable it.
 fast-apple-datapath = ["iroh/fast-apple-datapath"]
 # The native client host and the Preview adapters a native client shows a

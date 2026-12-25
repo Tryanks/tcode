@@ -102,14 +102,8 @@ pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) 
     cx.set_global(Initialized);
     #[cfg(not(target_family = "wasm"))]
     {
-        let mut builder = reqwest::Client::builder().use_rustls_tls();
-        if let Some(proxy) = tcode_core::proxy::configured() {
-            match reqwest::Proxy::all(proxy.as_str()) {
-                Ok(parsed) => builder = builder.proxy(parsed),
-                Err(error) => log::error!("could not use network proxy {proxy}: {error}"),
-            }
-        }
-        let client = builder
+        let client = reqwest::Client::builder()
+            .use_rustls_tls()
             .build()
             .expect("failed to initialize image HTTP client");
         cx.set_http_client(std::sync::Arc::new(reqwest_client::ReqwestClient::from(
