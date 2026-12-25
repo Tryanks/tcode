@@ -54,7 +54,7 @@ objc2-service-management = { version = "0.3.2", default-features = false, featur
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = { version = "0.6", features = ["std"] }
-windows-registry = "0.6.1"
+windows-registry = "0.101.0"
 windows = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

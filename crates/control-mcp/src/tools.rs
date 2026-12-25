@@ -205,7 +205,10 @@ impl ServerHandler for ControlTools {
     fn get_info(&self) -> ServerConfig {
         let config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(ProtocolVersion::LATEST)
-            .with_server_info(Implementation::from_build_env());
+            .with_server_info(Implementation::new(
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+            ));
         let instructions = instructions(&self.access);
         if instructions.is_empty() {
             config
