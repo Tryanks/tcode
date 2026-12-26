@@ -57,6 +57,7 @@ pub struct NativeClientHost {
     media_picker: Option<Box<FilePicker>>,
     file_picker: Option<Box<FilePicker>>,
     image_saver: Option<Box<ImageSaver>>,
+    file_saver: Option<std::rc::Rc<dyn tcode_client::host::FileSaver>>,
     editor: Option<Box<EditorOpener>>,
     machine_editor: Option<std::rc::Rc<dyn tcode_client::host::MachineEditor>>,
     multicast_lock: Option<Arc<MulticastLock>>,
@@ -81,6 +82,7 @@ impl NativeClientHost {
             media_picker: None,
             file_picker: None,
             image_saver: None,
+            file_saver: None,
             editor: None,
             machine_editor: None,
             multicast_lock: None,
@@ -144,6 +146,7 @@ impl NativeClientHost {
         with_media_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => media_picker = Box::new(picker);
         with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
         with_image_saver(save: impl Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>> + 'static) => image_saver = Box::new(save);
+        with_file_saver(saver: impl tcode_client::host::FileSaver + 'static) => file_saver = std::rc::Rc::new(saver);
         with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
         with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
@@ -409,6 +412,10 @@ impl ClientHost for NativeClientHost {
 
     fn launch_at_login(&self) -> Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>> {
         self.launch_at_login.clone()
+    }
+
+    fn file_saver(&self) -> Option<std::rc::Rc<dyn tcode_client::host::FileSaver>> {
+        self.file_saver.clone()
     }
 
     fn supports_image_saving(&self) -> bool {

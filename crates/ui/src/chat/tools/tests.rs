@@ -52,7 +52,7 @@ impl ToolThread {
             })
         });
         let window_state = cx.new(|_| WindowState::default());
-        let (chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
+        let (chat, cx) = crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
             ChatView::new(store, window_state, Some(session_id), window, cx)
         });
         resize(cx, 1_024., 1_400.);
@@ -338,24 +338,27 @@ fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_shortened_commands_copy_output_copies_whole(cx: &mut TestAppContext) {
+fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::set_locale("en");
     let lines = 25_000;
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("long", lines));
     thread.open_work_log("long", cx);
     let header = cx.debug_bounds("activity-row-long").expect("the window");
-    cx.simulate_mouse_down(
-        header.center(),
-        gpui::MouseButton::Right,
-        Modifiers::default(),
-    );
-    cx.simulate_mouse_up(
-        header.center(),
-        gpui::MouseButton::Right,
-        Modifiers::default(),
-    );
-    draw_settled(cx);
+    let open_menu = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(
+            header.center(),
+            gpui::MouseButton::Right,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            header.center(),
+            gpui::MouseButton::Right,
+            Modifiers::default(),
+        );
+        draw_settled(cx);
+    };
+    open_menu(cx);
     click(cx, "menu-item-1");
     let whole = numbered(lines);
     thread
@@ -366,6 +369,22 @@ fn a_shortened_commands_copy_output_copies_whole(cx: &mut TestAppContext) {
                 .as_deref()
                 == Some(whole.as_str())
         });
+
+    open_menu(cx);
+    click(cx, "menu-item-2");
+    thread
+        .live
+        .driver
+        .settle_until(cx, "the save panel", |cx| cx.did_prompt_for_new_path());
+    let destination = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    cx.simulate_new_path_selection(|_| Some(destination.clone()));
+    thread
+        .live
+        .driver
+        .settle_until(cx, "the whole output saved", |_| {
+            std::fs::read_to_string(&destination).is_ok_and(|saved| saved == whole)
+        });
+    std::fs::remove_file(&destination).expect("remove the saved output");
     thread.shutdown(cx);
 }
 

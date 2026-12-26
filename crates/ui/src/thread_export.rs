@@ -28,32 +28,25 @@ pub(crate) fn prompt_thread_export<V: 'static>(
         window,
         request,
         move |_view, result, window, cx| match result {
-            Ok(artifact) => open_delivery_dialog(store, artifact, start_directory, window, cx),
+            Ok(artifact) => open_delivery_dialog(artifact, start_directory, window, cx),
             Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
         },
     );
 }
 
-fn open_delivery_dialog(
-    store: Entity<WorkspaceStore>,
-    artifact: Artifact,
-    directory: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Window, cx: &mut App) {
     let name = artifact.suggested_name.clone();
     let summary = tr_s!(
         "export.ready",
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
     );
-    let can_download = store.read(cx).supports_artifact_delivery();
+    let can_download = crate::save_file::delivers(cx);
     window.open_dialog(cx, move |builder, _, _| {
         let summary = summary.clone();
         let copy_artifact = artifact.clone();
         let download_artifact = artifact.clone();
         let save_artifact = artifact.clone();
-        let download_store = store.clone();
         let directory = directory.clone();
         builder
             .sheet()
@@ -87,30 +80,12 @@ fn open_delivery_dialog(
                     )
                     .when(can_download, |actions| {
                         let artifact = download_artifact.clone();
-                        let store = download_store.clone();
                         actions.child(
                             Button::new("export-download")
                                 .label(tr!("export.download"))
                                 .on_click(move |_, window, cx| {
-                                    let result = store.read(cx).deliver_artifact(
-                                        &artifact.suggested_name,
-                                        &artifact.mime,
-                                        &artifact.bytes,
-                                    );
                                     window.close_dialog(cx);
-                                    match result {
-                                        Ok(()) => window.push_notification(
-                                            Notification::success(tr!(
-                                                "export.downloaded",
-                                                name = artifact.suggested_name.clone()
-                                            )),
-                                            cx,
-                                        ),
-                                        Err(error) => window.notify_error(
-                                            tr!("errors.export_thread", error = error),
-                                            cx,
-                                        ),
-                                    }
+                                    crate::save_file::save(artifact.clone(), window, cx);
                                 }),
                         )
                     })

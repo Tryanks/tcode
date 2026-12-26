@@ -406,6 +406,10 @@ pub trait ClientHost: 'static {
         Err("this client cannot save files".into())
     }
 
+    fn file_saver(&self) -> Option<std::rc::Rc<dyn FileSaver>> {
+        None
+    }
+
     fn supports_image_saving(&self) -> bool {
         false
     }
@@ -426,6 +430,12 @@ pub trait ClientHost: 'static {
     fn machine_editor(&self) -> Option<std::rc::Rc<dyn MachineEditor>> {
         None
     }
+}
+
+pub trait FileSaver {
+    fn scratch(&self) -> std::path::PathBuf;
+
+    fn save(&self, file: &std::path::Path) -> HostFuture<'static, Result<bool, DeviceFailure>>;
 }
 
 pub trait MachineEditor {

@@ -200,6 +200,13 @@ pub(crate) fn syntax_for_name_or_extension(name: &str) -> Option<&'static Syntax
         .or_else(|| SYNTAX_SET.find_syntax_by_extension(token))
 }
 
+pub(crate) fn file_extension(lang: &str) -> Option<&'static str> {
+    syntax_for_name_or_extension(lang)?
+        .file_extensions
+        .first()
+        .map(String::as_str)
+}
+
 const SCOPE_TO_THEME_KEY: &[(&str, &str)] = &[
     ("comment.documentation", "comment.doc"),
     ("constant.character.escape", "string.escape"),

@@ -650,13 +650,15 @@ impl TimelineView {
                                 .into_any_element();
                         }
                         let actions = ending.as_ref().map(|(actions, text)| {
-                            let text = text.clone();
+                            let copied = text.clone();
                             let mark = format!("assistant:{}", actions.id);
                             let on_copy = cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copied.to_string(),
+                                ));
                                 this.mark_copied(mark.clone(), cx);
                             });
-                            actions.render(&hover, &indicator_motion, on_copy, window, cx)
+                            actions.render(&hover, &indicator_motion, text, on_copy, window, cx)
                         });
                         components::indicator::finished_turn_time(
                             finished_at,
@@ -771,6 +773,38 @@ impl TimelineView {
                 self.load_full_output(action.item_id.clone(), action.turn, cx);
             }
         }
+    }
+
+    pub(in crate::chat) fn on_save_whole_output(
+        &mut self,
+        action: &super::super::SaveWholeOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self.session_key.clone() else {
+            return;
+        };
+        let output = self.workspace_store.update(cx, |store, cx| {
+            store.read_item_output(session_id, action.0.clone(), cx)
+        });
+        window
+            .spawn(cx, async move |cx| {
+                let output = output.await;
+                let _ = cx.update(|window, cx| match output {
+                    Ok(output) => {
+                        crate::save_file::save_text(tools::window::OUTPUT_FILE, &output, window, cx)
+                    }
+                    Err(error) => window.notify_error(
+                        tr!(
+                            "errors.save_file",
+                            name = tools::window::OUTPUT_FILE,
+                            error = error
+                        ),
+                        cx,
+                    ),
+                });
+            })
+            .detach();
     }
 
     pub(in crate::chat) fn on_open_rewind(
@@ -1206,6 +1240,7 @@ impl TimelineView {
         let page = |visual: &components::visualize::Visual| Shown::Page {
             state: visual.state.clone(),
             html: visual.html.clone(),
+            title: visualization.title.to_owned(),
         };
         let shown = match (self.visuals.get(&entry.id), &visualization.page) {
             (None, _) => Shown::Building,
