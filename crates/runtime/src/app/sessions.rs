@@ -141,6 +141,7 @@ impl AppState {
         }) {
             self.park_active(session_id, cx);
         }
+        self.settle_self_if_due(session_id, cx);
     }
 
     pub(super) fn assemble_user_message(
@@ -1111,7 +1112,8 @@ impl AppState {
         }
         let hosts_changed = self.settings.source_control.hosts != settings.source_control.hosts;
         let control_changed = self.settings.control != settings.control
-            || self.settings.agent_titles != settings.agent_titles;
+            || self.settings.agent_titles != settings.agent_titles
+            || self.settings.settlement_automation != settings.settlement_automation;
         self.settings = settings;
         tcode_services::proxy::configure(self.settings.network_proxy());
         self.executions.settings_changed(&self.settings);
@@ -1269,6 +1271,8 @@ impl AppState {
         meta.settled_override = Some(SettledOverride::Settled);
         meta.unsettled_at = None;
         meta.cut_off = None;
+        meta.self_settle = None;
+        meta.finished = None;
         self.end_pull_request_watches(&mut meta);
         meta.pinned_at = None;
         meta.pin_order = None;
@@ -1404,6 +1408,7 @@ impl AppState {
         self.update_unarchived_meta(id, cx, |meta| {
             let withdraws_self_settle = meta.self_settle.is_some() && human;
             if !withdraws_self_settle
+                && meta.finished.is_none()
                 && meta.settled_override.is_none()
                 && meta.settled_at.is_none()
                 && meta.cancelled_at.is_none()
@@ -1413,6 +1418,7 @@ impl AppState {
             if withdraws_self_settle {
                 meta.self_settle = None;
             }
+            meta.finished = None;
             if meta.is_settled() {
                 meta.unsettled_at = Some(now);
             }
@@ -1831,6 +1837,7 @@ impl AppState {
             .last_visited
             .insert(session_id.to_string(), through);
         self.persist_settings(cx);
+        self.settle_self_if_due(session_id, cx);
     }
 
     pub fn mark_session_unread(&mut self, session_id: &str, cx: &mut HostCx) {

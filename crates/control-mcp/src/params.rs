@@ -190,8 +190,8 @@ param_types! {
         ? dry_run: bool => "Change nothing; lists side effects of settle and unsettle only.",
     }
     struct SettleSelfParams @schema {
-        when: SelfSettleWhen => "end_of_turn, {\"pr_merged\": {\"url\"}} or {\"pr_closed\": {\"url\"}}.",
-        consent_quote: String => "The user's words, quoted verbatim, that consent to this thread settling itself.",
+        when: SelfSettleWhen => "end_of_turn, or with consent_quote also {\"pr_merged\": {\"url\"}} or {\"pr_closed\": {\"url\"}}.",
+        ? consent_quote: String => "The user's words, quoted verbatim, that ask this thread to settle itself. Omit when it is your own judgment that the work has reached its end.",
     }
     enum Workspace @copy @schema @snake { Local, Worktree }
     struct StartThreadParams @schema {
@@ -338,8 +338,6 @@ pub mod settlement_reason {
     pub const AUTOMATION_SUGGEST_ONLY: &str = "automation_suggest_only";
     pub const FOLLOW_UP: &str = "follow_up";
     pub const PARKED: &str = "parked";
-    /// The user dismissed a settle suggestion and nothing happened in the thread since.
-    pub const SUGGESTION_DISMISSED: &str = "suggestion_dismissed";
     pub const PENDING_AGENT_MESSAGE: &str = "pending_agent_message";
     pub const PENDING_APPROVAL: &str = "pending_approval";
     pub const PENDING_INPUT: &str = "pending_input";

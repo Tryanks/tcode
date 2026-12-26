@@ -184,7 +184,7 @@ pub struct SettlementBlockers {
 }
 
 impl SettlementBlockers {
-    fn any(self) -> bool {
+    pub fn any(self) -> bool {
         self.pending_approval
             || self.pending_input
             || self.live_run
@@ -228,26 +228,10 @@ pub fn automatic_settlement_due(
             latest = Some((state, terminal_at));
         }
     }
-    if meta.archived_at.is_some()
-        || meta.settled_override.is_some()
-        || meta.is_settled()
-        || meta.auto_settle_disabled_at.is_some()
-        || meta.pinned_at.is_some()
-        || meta.parent_session_id.is_some()
-        || meta.follow_up.is_some()
-        || meta.parked_at.is_some()
-        || meta.cut_off.is_some()
-        || blockers.any()
-    {
+    if meta.stays_open() || blockers.any() {
         return None;
     }
     let last_activity = activity.last_activity_at();
-    if meta
-        .settle_suggestion_dismissed_at
-        .is_some_and(|dismissed| dismissed.saturating_mul(1000) >= last_activity.unwrap_or(0))
-    {
-        return None;
-    }
     let anchor = activity
         .last_human_message_at
         .unwrap_or(0)
@@ -458,7 +442,6 @@ mod tests {
             "agent message",
             "follow-up",
             "parked",
-            "dismissed",
         ] {
             let mut blocked = m.clone();
             match blocker {
@@ -475,7 +458,6 @@ mod tests {
                     })
                 }
                 "parked" => blocked.parked_at = Some(1),
-                "dismissed" => blocked.settle_suggestion_dismissed_at = Some(100),
                 _ => {}
             }
             let blockers = SettlementBlockers {
@@ -491,9 +473,6 @@ mod tests {
             };
             assert_eq!(settle(&blocked, &act, blockers, now), None, "{blocker}");
         }
-        let mut dismissed_earlier = m.clone();
-        dismissed_earlier.settle_suggestion_dismissed_at = Some(99);
-        assert_eq!(settle(&dismissed_earlier, &act, b, now), Some(100_000));
     }
 
     #[test]

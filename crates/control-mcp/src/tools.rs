@@ -23,6 +23,10 @@ const MACHINES_INSTRUCTIONS: &str = "This machine is one of a group of machines:
 
 const TITLE_INSTRUCTIONS: &str = "In a new conversation, call set_title first, even for a quick question, to title this thread; later, only if the user changes the goal.";
 
+const SETTLE_INSTRUCTIONS: &str = "In Tcode, settling a thread (收尾 in its Chinese interface) shelves it and stops what it runs; it changes no file, branch or pull request, and a new message reopens it. When the user tells you to settle this thread, first finish the work they asked for, then call settle_self as your last tool call with their words as consent_quote; a request from an earlier message counts while it still stands. 收尾 said of the conversation usually asks for both: finish and clean up the work, then settle. If they say they will come back to it, do not settle.";
+
+const FINISHED_INSTRUCTIONS: &str = "Settle without being asked, too: when this thread's work has reached its end, call settle_self with when end_of_turn and no consent_quote as your last tool call. The end means that what the user asked for is delivered the way they asked and you checked it; nothing is running or awaited, such as a check, a watch, a subagent or another thread's reply; and your final message asks nothing, proposes no next step and names nothing undone or unverified. Never do it after an answer, a discussion, a plan, a review or findings, or a draft or build they will want to look at or try, and never do work nobody asked for, such as a merge or a cleanup, to get there. If unsure, leave the thread open. Asked whether it can be settled, judge by this rule. Any new turn withdraws the call; call again when a later turn reaches the end.";
+
 pub fn instructions(access: &ThreadAccess) -> String {
     let mut parts = Vec::new();
     if access.title {
@@ -33,6 +37,12 @@ pub fn instructions(access: &ThreadAccess) -> String {
             "{INSTRUCTIONS} For your own thread, pass \"{}\" as the thread id; get_thread on it answers with its id.",
             crate::OWN_THREAD
         ));
+        if !access.subagent {
+            parts.push(SETTLE_INSTRUCTIONS.to_owned());
+            if access.settles_finished {
+                parts.push(FINISHED_INSTRUCTIONS.to_owned());
+            }
+        }
         if access.machines {
             parts.push(MACHINES_INSTRUCTIONS.to_owned());
         }
@@ -63,7 +73,10 @@ impl ControlTools {
         for name in hidden {
             tool_router.remove_route(&name);
         }
-        for tool in [crate::SET_TITLE, crate::HAND_OVER] {
+        let loaded = [crate::SET_TITLE, crate::HAND_OVER]
+            .into_iter()
+            .chain((!access.subagent).then_some(crate::SETTLE_SELF));
+        for tool in loaded {
             if let Some(route) = tool_router.map.get_mut(tool) {
                 route.attr.meta = Some(rmcp::model::MetaObject(serde_json::Map::from_iter([(
                     "anthropic/alwaysLoad".to_owned(),
@@ -333,6 +346,7 @@ mod tests {
             machines: false,
             title: false,
             hand_over: false,
+            settles_finished: false,
         }));
         assert!(has_machine(ThreadAccess {
             enabled: true,
@@ -341,6 +355,7 @@ mod tests {
             machines: true,
             title: false,
             hand_over: false,
+            settles_finished: false,
         }));
     }
 }
