@@ -1,7 +1,8 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    os::fd::BorrowedFd,
+    os::{fd::BorrowedFd, unix::ffi::OsStrExt as _},
+    path::{Path, PathBuf},
     ptr,
     rc::{Rc, Weak},
     slice,
@@ -11,7 +12,7 @@ use std::{
     },
 };
 
-use tcode_client::host::{DeviceFailure, HostFuture, PickedEntry, PickedFile};
+use tcode_client::host::{DeviceFailure, FileSaver, HostFuture, PickedEntry, PickedFile};
 use tcode_traverse::{NativeClientHost, lan::SystemBrowser};
 
 type ScanDone = Box<dyn FnOnce(Result<Option<String>, DeviceFailure>)>;
@@ -24,7 +25,7 @@ struct PickRequest {
 thread_local! {
     static CAMERA_CALLBACKS: RefCell<HashMap<u64, ScanDone>> = RefCell::new(HashMap::new());
     static PICK_REQUESTS: RefCell<HashMap<u64, PickRequest>> = RefCell::new(HashMap::new());
-    static SAVE_REQUESTS: RefCell<HashMap<u64, async_channel::Sender<Result<(), DeviceFailure>>>> =
+    static SAVE_REQUESTS: RefCell<HashMap<u64, async_channel::Sender<Result<bool, DeviceFailure>>>> =
         RefCell::new(HashMap::new());
     static HOST: RefCell<Weak<NativeClientHost>> = const { RefCell::new(Weak::new()) };
 }
@@ -53,6 +54,7 @@ unsafe extern "C" {
         data: *const u8,
         data_length: usize,
     );
+    fn tcode_ios_host_save_file(request_id: u64, path_bytes: *const u8, path_length: usize);
     fn tcode_ios_host_browse_start(request: u64);
     fn tcode_ios_host_browse_stop(request: u64);
 }
@@ -119,14 +121,36 @@ fn pick(
     reply(receiver)
 }
 
+fn begin_save() -> (u64, HostFuture<'static, Result<bool, DeviceFailure>>) {
+    let (done, receiver) = async_channel::bounded(1);
+    let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    SAVE_REQUESTS.with(|requests| requests.borrow_mut().insert(request_id, done));
+    (request_id, reply(receiver))
+}
+
+struct Files;
+
+impl FileSaver for Files {
+    fn scratch(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
+
+    fn save(&self, file: &Path) -> HostFuture<'static, Result<bool, DeviceFailure>> {
+        let (request_id, saved) = begin_save();
+        let path = file.as_os_str().as_bytes();
+        // SAFETY: Swift copies the path before returning and finishes the
+        // request exactly once.
+        unsafe { tcode_ios_host_save_file(request_id, path.as_ptr(), path.len()) };
+        saved
+    }
+}
+
 fn save_image(
     name: &str,
     _mime: &str,
     bytes: &[u8],
 ) -> HostFuture<'static, Result<(), DeviceFailure>> {
-    let (done, receiver) = async_channel::bounded(1);
-    let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-    SAVE_REQUESTS.with(|requests| requests.borrow_mut().insert(request_id, done));
+    let (request_id, saved) = begin_save();
     // SAFETY: Swift copies both buffers before returning and finishes the
     // request exactly once.
     unsafe {
@@ -138,7 +162,7 @@ fn save_image(
             bytes.len(),
         )
     };
-    reply(receiver)
+    Box::pin(async move { saved.await.map(|_| ()) })
 }
 
 pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<String>) {
@@ -194,7 +218,8 @@ pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<S
         })
         .with_media_picker(|| pick(tcode_ios_host_pick_media))
         .with_file_picker(|| pick(tcode_ios_host_pick_files))
-        .with_image_saver(save_image);
+        .with_image_saver(save_image)
+        .with_file_saver(Files);
     let host = Rc::new(host);
     HOST.with(|slot| *slot.borrow_mut() = Rc::downgrade(&host));
     (host, system_locale)
@@ -356,21 +381,22 @@ pub extern "C" fn tcode_ios_pick_finished(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tcode_ios_image_saved(
+pub extern "C" fn tcode_ios_save_finished(
     request_id: u64,
+    saved: u8,
     error_bytes: *const u8,
     error_length: usize,
 ) {
     let done = SAVE_REQUESTS.with(|requests| requests.borrow_mut().remove(&request_id));
     let Some(done) = done else {
-        log::warn!("unknown iOS image save {request_id}");
+        log::warn!("unknown iOS save {request_id}");
         return;
     };
     // SAFETY: Swift keeps the temporary buffer alive through this call.
     let error = unsafe { ffi_string(error_bytes, error_length) };
     let _ = done.try_send(match error {
         Some(error) => Err(DeviceFailure::from_native(error)),
-        None => Ok(()),
+        None => Ok(saved != 0),
     });
 }
 

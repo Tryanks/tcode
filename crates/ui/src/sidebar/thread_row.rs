@@ -394,6 +394,10 @@ impl SessionsSidebar {
         let Some(store) = self.store_of(&state.thread.host) else {
             return row.into_any_element();
         };
+        let project = meta.project_id.clone().map(|project_id| ProjectKey {
+            host: state.thread.host.clone(),
+            project_id,
+        });
         let share = self.share_target(&state.thread.host, meta.project_id.as_deref(), cx);
         let full = store.read(cx).may_operate();
         let view_only = store.read(cx).view_only();
@@ -413,28 +417,39 @@ impl SessionsSidebar {
         let menu = row
             .context_menu(move |menu, window, cx| {
                 let id = thread.clone();
+                let project = project
+                    .clone()
+                    .and_then(|project| ProjectMenu::of(&store, project, share.clone(), cx));
+                let in_project = |menu: crate::widgets::menu::PopupMenu, cx: &App| match project {
+                    Some(project) => project.fold_into(menu, cx),
+                    None => menu,
+                };
                 if draft {
-                    return open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
+                    let menu = open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
                                 .text_color(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
                     });
+                    return in_project(menu, cx);
                 }
-                if view_only {
-                    return open_beside_menu(menu, &id, true, window, cx)
-                        .menu(ts!("ctx_copy_path"), ThreadCopyPath(id.clone()))
+                let copies = |menu: crate::widgets::menu::PopupMenu| {
+                    menu.menu(ts!("ctx_copy_path"), ThreadCopyPath(id.clone()))
                         .menu(ts!("ctx_copy_id"), ThreadCopyId(id.clone()))
                         .separator()
                         .menu(ts!("ctx_export_jsonl"), ThreadExportJsonl(id.clone()))
-                        .menu(ts!("ctx_export_markdown"), ThreadExportMarkdown(id));
+                        .menu(ts!("ctx_export_markdown"), ThreadExportMarkdown(id.clone()))
+                };
+                if view_only {
+                    let menu = copies(open_beside_menu(menu, &id, true, window, cx));
+                    return in_project(menu, cx);
                 }
                 let moves = sidebar
                     .upgrade()
                     .filter(|_| !settled && full)
                     .and_then(|sidebar| sidebar.read(cx).move_bounds(&id, cx));
-                open_beside_menu(menu, &id, true, window, cx)
+                let menu = open_beside_menu(menu, &id, true, window, cx)
                     .menu(ts!("ctx_rename"), ThreadRename(id.clone()))
                     .when(title_generating, |menu| {
                         menu.menu(ts!("ctx_stop_title"), ThreadStopTitle(id.clone()))
@@ -445,19 +460,6 @@ impl SessionsSidebar {
                             ThreadRegenerateTitle(id.clone()),
                         )
                     })
-                    .when(can_fork, |menu| {
-                        menu.menu(ts!("ctx_fork"), ThreadFork(id.clone()))
-                    })
-                    .when(is_worktree, |menu| {
-                        menu.menu(ts!("ctx_merge_worktree"), ThreadMergeWorktree(id.clone()))
-                    })
-                    .when(!is_worktree, |menu| {
-                        menu.menu(ts!("ctx_move_thread"), ThreadMoveToProject(id.clone()))
-                    })
-                    .menu(
-                        tr_s!("pull_requests.link_menu"),
-                        ThreadLinkPullRequest(id.clone()),
-                    )
                     .menu(ts!("ctx_mark_unread"), ThreadMarkUnread(id.clone()))
                     .separator()
                     .menu_boxed(
@@ -485,18 +487,6 @@ impl SessionsSidebar {
                         },
                         settled || !settle_blocked,
                     )
-                    .when_some(moves, |menu, (up, down)| {
-                        menu.menu_with_enable(ts!("ctx_move_up"), ThreadMove(id.clone(), false), up)
-                            .menu_with_enable(
-                                ts!("ctx_move_down"),
-                                ThreadMove(id.clone(), true),
-                                down,
-                            )
-                    })
-                    .when(compact, |menu| {
-                        menu.menu(ts!("ctx_arrange"), ThreadArrange(id.clone()))
-                    })
-                    .separator()
                     .menu(
                         if follow_up {
                             tr!("control.follow_up.remove")
@@ -518,24 +508,61 @@ impl SessionsSidebar {
                     .when(watching, |menu| {
                         menu.menu(ts!("ctx_stop_watches"), ThreadStopWatches(id.clone()))
                     })
-                    .separator()
-                    .label(t!("ctx_auto_settle"))
-                    .menu_with_check(
-                        t!("ctx_auto_settle_enabled"),
-                        auto_settle_enabled,
-                        ThreadAutoSettle(id.clone(), true),
+                    .submenu_with_detail(
+                        t!("ctx_auto_settle"),
+                        Some(
+                            if auto_settle_enabled {
+                                t!("ctx_auto_settle_enabled")
+                            } else {
+                                t!("ctx_auto_settle_disabled")
+                            }
+                            .into(),
+                        ),
+                        |menu| {
+                            menu.menu_with_check(
+                                t!("ctx_auto_settle_enabled"),
+                                auto_settle_enabled,
+                                ThreadAutoSettle(id.clone(), true),
+                            )
+                            .menu_with_check(
+                                t!("ctx_auto_settle_disabled"),
+                                !auto_settle_enabled,
+                                ThreadAutoSettle(id.clone(), false),
+                            )
+                        },
                     )
-                    .menu_with_check(
-                        t!("ctx_auto_settle_disabled"),
-                        !auto_settle_enabled,
-                        ThreadAutoSettle(id.clone(), false),
+                    .submenu(ts!("ctx_reorder"), |menu| {
+                        menu.when_some(moves, |menu, (up, down)| {
+                            menu.menu_with_enable(
+                                ts!("ctx_move_up"),
+                                ThreadMove(id.clone(), false),
+                                up,
+                            )
+                            .menu_with_enable(
+                                ts!("ctx_move_down"),
+                                ThreadMove(id.clone(), true),
+                                down,
+                            )
+                        })
+                        .when(compact, |menu| {
+                            menu.menu(ts!("ctx_arrange"), ThreadArrange(id.clone()))
+                        })
+                    })
+                    .separator()
+                    .when(can_fork, |menu| {
+                        menu.menu(ts!("ctx_fork"), ThreadFork(id.clone()))
+                    })
+                    .when(is_worktree, |menu| {
+                        menu.menu(ts!("ctx_merge_worktree"), ThreadMergeWorktree(id.clone()))
+                    })
+                    .when(!is_worktree, |menu| {
+                        menu.menu(ts!("ctx_move_thread"), ThreadMoveToProject(id.clone()))
+                    })
+                    .menu(
+                        tr_s!("pull_requests.link_menu"),
+                        ThreadLinkPullRequest(id.clone()),
                     )
-                    .separator()
-                    .menu(ts!("ctx_copy_path"), ThreadCopyPath(id.clone()))
-                    .menu(ts!("ctx_copy_id"), ThreadCopyId(id.clone()))
-                    .separator()
-                    .menu(ts!("ctx_export_jsonl"), ThreadExportJsonl(id.clone()))
-                    .menu(ts!("ctx_export_markdown"), ThreadExportMarkdown(id.clone()))
+                    .submenu(ts!("ctx_copy_export"), copies)
                     .separator()
                     .menu_with_enable(ts!("archive"), ThreadArchive(id.clone()), !running)
                     .when(full, |menu| {
@@ -544,10 +571,8 @@ impl SessionsSidebar {
                                 .text_color(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
-                    })
-                    .when_some(share.as_ref(), |menu, share| {
-                        spaces::share_items(menu, share, true, cx)
-                    })
+                    });
+                in_project(menu, cx)
             })
             .touch(compact);
         if compact {

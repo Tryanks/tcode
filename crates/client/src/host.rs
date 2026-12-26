@@ -149,6 +149,8 @@ pub struct ClientPreferences {
     pub five_hour_usage_spent_before_reset_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_usage_spent_before_reset_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_shows_remaining: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_layout: Option<tcode_core::settings::SidebarLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,6 +406,10 @@ pub trait ClientHost: 'static {
         Err("this client cannot save files".into())
     }
 
+    fn file_saver(&self) -> Option<std::rc::Rc<dyn FileSaver>> {
+        None
+    }
+
     fn supports_image_saving(&self) -> bool {
         false
     }
@@ -424,6 +430,12 @@ pub trait ClientHost: 'static {
     fn machine_editor(&self) -> Option<std::rc::Rc<dyn MachineEditor>> {
         None
     }
+}
+
+pub trait FileSaver {
+    fn scratch(&self) -> std::path::PathBuf;
+
+    fn save(&self, file: &std::path::Path) -> HostFuture<'static, Result<bool, DeviceFailure>>;
 }
 
 pub trait MachineEditor {

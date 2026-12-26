@@ -1,17 +1,20 @@
+use crate::ContextSpawnExt as _;
 use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::motion::Instant;
 use gpui::{
-    Action, Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, DismissEvent,
+    Action, Anchor, AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, DismissEvent,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Window, deferred, div, point, prelude::FluentBuilder, px,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Task, Window, deferred, div, point, prelude::FluentBuilder, px,
 };
-use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
+use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 
 use crate::image_save::SavableImage;
 use crate::overlay::OverlayExt as _;
@@ -23,6 +26,11 @@ use crate::{
 };
 
 const CONTEXT: &str = "TcodePopupMenu";
+const SUBMENU_OPEN_DELAY: Duration = Duration::from_millis(150);
+const SUBMENU_AIM_GRACE: Duration = Duration::from_millis(300);
+const SUBMENU_GAP: Pixels = px(4.);
+const SUBMENU_RISE: Pixels = px(5.);
+const SUBMENU_LABEL_MAX: Pixels = px(220.);
 
 crate::actions!(tcode_menu =>
     pub struct CopyText(pub String);
@@ -33,6 +41,8 @@ crate::actions!(tcode_menu =>
         pub host: Option<crate::store::HostKey>,
     }
     pub struct RevealPath(pub String);
+    pub struct DownloadPath(pub String);
+    pub struct SaveText { pub name: String, pub text: String }
 );
 
 #[derive(Action, Clone, PartialEq)]
@@ -88,7 +98,15 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
         KeyBinding::new("up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("down", SelectDown, Some(CONTEXT)),
+        KeyBinding::new("right", SelectRight, Some(CONTEXT)),
+        KeyBinding::new("left", SelectLeft, Some(CONTEXT)),
     ]);
+}
+
+fn current_host(cx: &App) -> crate::store::ImageHost {
+    crate::shell::current_store(cx).map_or(crate::store::ImageHost::NONE, |store| {
+        store.read(cx).image_host()
+    })
 }
 
 enum MenuItem {
@@ -102,15 +120,106 @@ enum MenuItem {
         disabled: bool,
         checked: bool,
     },
+    Submenu {
+        label: SharedString,
+        detail: Option<SharedString>,
+        lead: Option<ItemRenderer>,
+        items: Vec<MenuItem>,
+    },
 }
 
+impl MenuItem {
+    fn chooseable(&self) -> bool {
+        match self {
+            Self::Item { disabled, .. } => !disabled,
+            Self::Submenu { .. } => true,
+            Self::Separator | Self::Label(_) => false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Level {
+    selected: Option<usize>,
+    scroll: ScrollHandle,
+    reveal: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Level {
+    fn row_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
+        let row = self.scroll.bounds_for_item(index)?;
+        Some(Bounds::new(row.origin + self.scroll.offset(), row.size))
+    }
+
+    fn advance_reveal(&mut self, window: &mut Window, cx: &App) {
+        let Some((from, to, since)) = self.reveal else {
+            return;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(since);
+        let progress = crate::motion::Curve::new(STEP).progress(elapsed);
+        self.scroll
+            .set_offset(point(from.x, from.y + (to.y - from.y) * progress));
+        if progress < 1. {
+            window.request_animation_frame();
+        } else {
+            self.reveal = None;
+        }
+    }
+}
+
+fn heads_into(from: Point<Pixels>, to: Point<Pixels>, submenu: Bounds<Pixels>) -> bool {
+    let near = if from.x <= submenu.left() {
+        submenu.left()
+    } else {
+        submenu.right()
+    };
+    let run = near - from.x;
+    if run == px(0.) {
+        return false;
+    }
+    let along = (to.x - from.x) / run;
+    let edge = |corner: Pixels| from.y + (corner - from.y) * along;
+    along > 0. && along <= 1. && to.y >= edge(submenu.top()) && to.y <= edge(submenu.bottom())
+}
+
+fn settle_items(items: &mut Vec<MenuItem>, place: &impl Fn(&mut MenuItem) -> bool) {
+    items.retain_mut(|item| {
+        if let MenuItem::Submenu { items, lead, .. } = item {
+            settle_items(items, place);
+            if items.len() == 1
+                && lead.is_none()
+                && let Some(only) = items.pop()
+            {
+                *item = only;
+                return true;
+            }
+            return !items.is_empty();
+        }
+        place(item)
+    });
+    items.dedup_by(|next, kept| matches!((kept, next), (MenuItem::Separator, MenuItem::Separator)));
+    if matches!(items.first(), Some(MenuItem::Separator)) {
+        items.remove(0);
+    }
+    if matches!(items.last(), Some(MenuItem::Separator)) {
+        items.pop();
+    }
+}
+
+// upstream: #1340
 pub struct PopupMenu {
     touch: bool,
     focus: FocusHandle,
     items: Vec<MenuItem>,
-    selected: Option<usize>,
-    scroll: ScrollHandle,
-    reveal: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
+    levels: Vec<Level>,
+    level: usize,
+    pointer: Point<Pixels>,
+    turning: Option<(usize, usize, Task<()>)>,
+    dismissed: bool,
     after_choose: Option<AfterChoose>,
 }
 impl FluentBuilder for PopupMenu {}
@@ -121,9 +230,11 @@ impl PopupMenu {
             touch: false,
             focus: cx.focus_handle(),
             items: Vec::new(),
-            selected: None,
-            scroll: ScrollHandle::new(),
-            reveal: None,
+            levels: vec![Level::default()],
+            level: 0,
+            pointer: Point::default(),
+            turning: None,
+            dismissed: false,
             after_choose: None,
         }
     }
@@ -223,16 +334,56 @@ impl PopupMenu {
         });
         self
     }
+    pub fn submenu(self, label: impl Into<SharedString>, build: impl FnOnce(Self) -> Self) -> Self {
+        self.push_submenu(label.into(), None, None, build)
+    }
+    pub fn submenu_with_detail(
+        self,
+        label: impl Into<SharedString>,
+        detail: Option<SharedString>,
+        build: impl FnOnce(Self) -> Self,
+    ) -> Self {
+        self.push_submenu(label.into(), detail, None, build)
+    }
+    pub fn submenu_about(
+        self,
+        name: impl Into<SharedString>,
+        lead: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+        build: impl FnOnce(Self) -> Self,
+    ) -> Self {
+        self.push_submenu(name.into(), None, Some(Rc::new(lead)), build)
+    }
+    fn push_submenu(
+        mut self,
+        label: SharedString,
+        detail: Option<SharedString>,
+        lead: Option<ItemRenderer>,
+        build: impl FnOnce(Self) -> Self,
+    ) -> Self {
+        let outer = std::mem::take(&mut self.items);
+        let mut menu = build(self);
+        let items = std::mem::replace(&mut menu.items, outer);
+        menu.items.push(MenuItem::Submenu {
+            label,
+            detail,
+            lead,
+            items,
+        });
+        menu
+    }
     pub fn disable_items_except(mut self, keep: impl Fn(&dyn Action) -> bool) -> Self {
-        for item in &mut self.items {
-            if let MenuItem::Item {
-                action, disabled, ..
-            } = item
-                && !keep(action.as_ref())
-            {
-                *disabled = true;
+        fn disable(items: &mut [MenuItem], keep: &impl Fn(&dyn Action) -> bool) {
+            for item in items {
+                match item {
+                    MenuItem::Item {
+                        action, disabled, ..
+                    } if !keep(action.as_ref()) => *disabled = true,
+                    MenuItem::Submenu { items, .. } => disable(items, keep),
+                    _ => {}
+                }
             }
         }
+        disable(&mut self.items, &keep);
         self
     }
     pub fn after_choose(mut self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -254,16 +405,20 @@ impl PopupMenu {
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
         let elsewhere = store.is_some_and(|store| store.is_remote());
-        let delivers = store.is_some_and(|store| store.supports_artifact_delivery());
-        self.items.retain_mut(|item| {
+        let saves_image = self.items.iter().any(|item| {
+            matches!(item, MenuItem::Item { action, .. } if action.as_any().is::<SaveImage>())
+        });
+        let downloads = elsewhere && !saves_image && crate::save_file::supported(cx);
+        let place = |item: &mut MenuItem| {
             let MenuItem::Item { label, action, .. } = item else {
                 return true;
             };
-            if elsewhere
-                && (action.as_any().is::<RevealPath>()
-                    || (action.as_any().is::<OpenPath>() && !delivers))
+            if elsewhere && (action.as_any().is::<RevealPath>() || action.as_any().is::<OpenPath>())
             {
                 return false;
+            }
+            if action.as_any().is::<DownloadPath>() {
+                return downloads;
             }
             let Some(open) = action.as_any().downcast_ref::<OpenPathInZed>() else {
                 return true;
@@ -280,16 +435,8 @@ impl PopupMenu {
                 host: Some(entry.host.clone()),
             });
             true
-        });
-        self.items.dedup_by(|next, kept| {
-            matches!((kept, next), (MenuItem::Separator, MenuItem::Separator))
-        });
-        if matches!(self.items.first(), Some(MenuItem::Separator)) {
-            self.items.remove(0);
-        }
-        if matches!(self.items.last(), Some(MenuItem::Separator)) {
-            self.items.pop();
-        }
+        };
+        settle_items(&mut self.items, &place);
     }
     pub(crate) fn save_image(
         self,
@@ -305,7 +452,31 @@ impl PopupMenu {
             )
         })
     }
+    pub(crate) fn save_text(
+        self,
+        label: impl Into<SharedString>,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        cx: &App,
+    ) -> Self {
+        self.when(crate::save_file::supported(cx), |menu| {
+            menu.menu(
+                label,
+                SaveText {
+                    name: name.into(),
+                    text: text.into(),
+                },
+            )
+        })
+    }
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
+        self.menu(
+            crate::tr_s!("chat.download_file"),
+            DownloadPath(path.to_string()),
+        )
+        .folder_items(path, base_dir)
+    }
+    pub fn folder_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
@@ -347,85 +518,225 @@ impl PopupMenu {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
-    fn clickable(&self) -> Vec<usize> {
-        self.items
+    fn items_at(&self, level: usize) -> &[MenuItem] {
+        self.levels[..level]
+            .iter()
+            .fold(self.items.as_slice(), |items, open| {
+                match open.selected.and_then(|index| items.get(index)) {
+                    Some(MenuItem::Submenu { items, .. }) => items,
+                    _ => &[],
+                }
+            })
+    }
+    fn is_submenu(&self, level: usize, index: usize) -> bool {
+        matches!(
+            self.items_at(level).get(index),
+            Some(MenuItem::Submenu { .. })
+        )
+    }
+    fn is_open(&self, level: usize, index: usize) -> bool {
+        !self.dismissed
+            && self.levels.len() > level + 1
+            && self.levels[level].selected == Some(index)
+    }
+    fn chooseable(&self) -> Vec<usize> {
+        self.items_at(self.level)
             .iter()
             .enumerate()
-            .filter_map(|(i, item)| {
-                matches!(
-                    item,
-                    MenuItem::Item {
-                        disabled: false,
-                        ..
-                    }
-                )
-                .then_some(i)
-            })
+            .filter_map(|(index, item)| item.chooseable().then_some(index))
             .collect()
     }
-    fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(MenuItem::Item {
-            action,
-            disabled: false,
-            ..
-        }) = self.items.get(index)
-        else {
+    pub(crate) fn covers(&self, position: Point<Pixels>) -> bool {
+        self.levels[1..]
+            .iter()
+            .any(|level| level.bounds.get().contains(&position))
+    }
+    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.dismissed, true) {
+            self.turning = None;
+            cx.emit(DismissEvent);
+            cx.notify();
+        }
+    }
+    fn choose(&mut self, level: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dismissed || level >= self.levels.len() {
             return;
+        }
+        let action = match self.items_at(level).get(index) {
+            Some(MenuItem::Submenu { .. }) => {
+                self.open(level, index, cx);
+                if self.touch {
+                    self.level = level + 1;
+                }
+                return;
+            }
+            Some(MenuItem::Item {
+                action,
+                disabled: false,
+                ..
+            }) => action.boxed_clone(),
+            _ => return,
         };
-        window.dispatch_action(action.boxed_clone(), cx);
-        cx.emit(DismissEvent);
+        window.dispatch_action(action, cx);
+        self.dismiss(cx);
         if let Some(then) = self.after_choose.clone() {
             window.defer(cx, move |window, cx| then(window, cx));
         }
     }
+    fn open(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
+        self.turning = None;
+        if self.is_open(level, index) {
+            return;
+        }
+        self.levels.truncate(level + 1);
+        self.levels[level].selected = Some(index);
+        self.levels.push(Level::default());
+        self.level = level;
+        cx.notify();
+    }
+    fn close_below(&mut self, level: usize, cx: &mut Context<Self>) {
+        self.turning = None;
+        self.level = level;
+        if self.levels.len() > level + 1 {
+            self.levels.truncate(level + 1);
+            cx.notify();
+        }
+    }
+    fn enter(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.levels[self.level]
+            .selected
+            .filter(|index| self.is_submenu(self.level, *index))
+        else {
+            return false;
+        };
+        self.open(self.level, index, cx);
+        self.level += 1;
+        if let Some(first) = self.chooseable().first() {
+            self.select(*first, cx);
+        }
+        true
+    }
+    fn leave(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.levels.len() == 1 {
+            return false;
+        }
+        self.close_below(self.levels.len() - 2, cx);
+        true
+    }
+    fn point_at(
+        &mut self,
+        level: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = std::mem::replace(&mut self.pointer, position);
+        if self.dismissed || from == position || level >= self.levels.len() {
+            return;
+        }
+        self.level = level;
+        if matches!(self.turning, Some((parent, ..)) if parent < level) {
+            self.turning = None;
+        }
+        let row = (0..self.items_at(level).len()).find(|index| {
+            self.levels[level]
+                .row_bounds(*index)
+                .is_some_and(|row| row.contains(&position))
+        });
+        let Some(row) = row.filter(|row| {
+            !matches!(
+                self.items_at(level)[*row],
+                MenuItem::Separator | MenuItem::Label(_)
+            )
+        }) else {
+            return;
+        };
+        if self.is_open(level, row) {
+            self.turning = None;
+            return;
+        }
+        let aiming = self
+            .levels
+            .get(level + 1)
+            .is_some_and(|submenu| heads_into(from, position, submenu.bounds.get()));
+        if aiming {
+            let task = cx.spawn_in_after(window, SUBMENU_AIM_GRACE, move |this, window, cx| {
+                this.turning = None;
+                this.turn_to(level, row, window, cx);
+            });
+            self.turning = Some((level, row, task));
+        } else {
+            self.turn_to(level, row, window, cx);
+        }
+    }
+    fn turn_to(&mut self, level: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.levels.len() > level + 1 {
+            self.close_below(level, cx);
+            self.levels[level].selected = None;
+        }
+        if !self.is_submenu(level, row) {
+            self.turning = None;
+        } else if !matches!(self.turning, Some((at, to, _)) if (at, to) == (level, row)) {
+            let task = cx.spawn_in_after(window, SUBMENU_OPEN_DELAY, move |this, _, cx| {
+                this.open(level, row, cx)
+            });
+            self.turning = Some((level, row, task));
+        }
+    }
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DismissEvent);
+        if !self.leave(cx) {
+            self.dismiss(cx);
+        }
     }
     fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.selected {
-            self.choose(index, window, cx);
+        if !self.enter(cx)
+            && let Some(index) = self.levels[self.level].selected
+        {
+            self.choose(self.level, index, window, cx);
         }
+    }
+    fn right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.enter(cx);
+    }
+    fn left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.leave(cx);
     }
     fn up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
-        let items = self.clickable();
-        if !items.is_empty() {
-            let position = self
-                .selected
-                .and_then(|selected| items.iter().position(|i| *i == selected))
-                .unwrap_or(0);
-            self.select(items[(position + items.len() - 1) % items.len()], cx);
-        }
+        self.step(cx, |at, count| at.unwrap_or(0) + count - 1);
     }
     fn down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
-        let items = self.clickable();
-        if !items.is_empty() {
-            let position = self
+        self.step(cx, |at, _| at.map_or(0, |at| at + 1));
+    }
+    fn step(&mut self, cx: &mut Context<Self>, to: impl Fn(Option<usize>, usize) -> usize) {
+        let rows = self.chooseable();
+        if !rows.is_empty() {
+            let at = self.levels[self.level]
                 .selected
-                .and_then(|selected| items.iter().position(|i| *i == selected))
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            self.select(items[position % items.len()], cx);
+                .and_then(|selected| rows.iter().position(|row| *row == selected));
+            self.select(rows[to(at, rows.len()) % rows.len()], cx);
         }
     }
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.selected = Some(index);
-        let viewport = self.scroll.bounds();
-        match self.scroll.bounds_for_item(index) {
-            Some(item) if !cx.reduce_motion() => {
-                let from = self.scroll.offset();
-                let shift = if item.top() < viewport.top() {
-                    viewport.top() - item.top()
-                } else if item.bottom() > viewport.bottom() {
-                    viewport.bottom() - item.bottom()
+        self.close_below(self.level, cx);
+        let level = &mut self.levels[self.level];
+        level.selected = Some(index);
+        let viewport = level.scroll.bounds();
+        match level.row_bounds(index) {
+            Some(row) if !cx.reduce_motion() => {
+                let from = level.scroll.offset();
+                let shift = if row.top() < viewport.top() {
+                    viewport.top() - row.top()
+                } else if row.bottom() > viewport.bottom() {
+                    viewport.bottom() - row.bottom()
                 } else {
                     px(0.)
                 };
                 if shift != px(0.) {
                     let to = point(from.x, from.y + shift);
-                    self.reveal = Some((from, to, cx.background_executor().now()));
+                    level.reveal = Some((from, to, cx.background_executor().now()));
                 }
             }
-            _ => self.scroll.scroll_to_item(index),
+            _ => level.scroll.scroll_to_item(index),
         }
         cx.notify();
     }
@@ -440,31 +751,19 @@ impl Focusable for PopupMenu {
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((from, to, since)) = self.reveal {
-            let elapsed = cx
-                .background_executor()
-                .now()
-                .saturating_duration_since(since);
-            let progress = crate::motion::Curve::new(STEP).progress(elapsed);
-            self.scroll
-                .set_offset(point(from.x, from.y + (to.y - from.y) * progress));
-            if progress < 1. {
-                window.request_animation_frame();
-            } else {
-                self.reveal = None;
-            }
+        for level in &mut self.levels {
+            level.advance_reveal(window, cx);
         }
         if self.is_empty() {
             return crate::material::raised(div()).id("tcode-popup-menu");
         }
         let root = crate::on_actions!(
-            crate::material::overlay_contour(div(), cx)
-                .rounded(crate::material::radius_overlay(cx))
+            menu_surface(cx)
                 .id("tcode-popup-menu")
                 .debug_selector(|| "tcode-popup-menu".into())
                 .key_context(CONTEXT)
                 .track_focus(&self.focus),
-            cx => Self::cancel, Self::confirm, Self::up, Self::down
+            cx => Self::cancel, Self::confirm, Self::up, Self::down, Self::left, Self::right
         )
         .on_action(|action: &CopyText, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
@@ -472,13 +771,15 @@ impl Render for PopupMenu {
         .on_action(|action: &SaveImage, window, cx| {
             crate::image_save::save(action.image.clone(), &action.title, window, cx)
         })
+        .on_action(|action: &SaveText, window, cx| {
+            crate::save_file::save_text(&action.name, &action.text, window, cx)
+        })
         .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
         .on_action(|action: &OpenPath, window, cx| {
-            let host = crate::shell::current_store(cx)
-                .map_or(crate::store::ImageHost::NONE, |store| {
-                    store.read(cx).image_host()
-                });
-            crate::host_file::open(host, Path::new(&action.0), window, cx)
+            crate::host_file::open(current_host(cx), Path::new(&action.0), window, cx)
+        })
+        .on_action(|action: &DownloadPath, window, cx| {
+            crate::host_file::download(current_host(cx), Path::new(&action.0), window, cx)
         })
         .on_action(|action: &OpenPathInZed, window, cx| {
             crate::remote::open_path_in_zed(
@@ -489,89 +790,310 @@ impl Render for PopupMenu {
             )
         })
         .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
+        .occlude();
+        if self.touch {
+            root.child(self.touch_rows(window, cx))
+        } else {
+            root.child(self.rows(0, &self.items, "menu-item", window, cx))
+                .children(self.flyouts(0, &self.items, "menu-item", window, cx))
+        }
+    }
+}
+
+fn menu_surface(cx: &App) -> crate::material::Raised<gpui::Div> {
+    crate::material::overlay_contour(div(), cx)
+        .rounded(crate::material::radius_overlay(cx))
+        .font_family(cx.theme().font_family.clone())
         .flex()
         .flex_col()
         .min_w(px(160.))
         .max_w(px(420.))
-        .occlude();
+}
+
+impl PopupMenu {
+    fn open_path(&self) -> String {
+        self.levels[..self.levels.len() - 1]
+            .iter()
+            .filter_map(|level| level.selected)
+            .fold("menu-item".to_owned(), |path, index| {
+                format!("{path}-{index}")
+            })
+    }
+
+    fn touch_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let level = self.levels.len() - 1;
+        let path = self.open_path();
+        let entered = crate::motion::appear(("menu-page", path.clone()), true, window, cx);
+        let heading = level.checked_sub(1).and_then(|parent| {
+            match self.items_at(parent).get(self.levels[parent].selected?)? {
+                MenuItem::Submenu { label, .. } => Some(label.clone()),
+                _ => None,
+            }
+        });
+        let page = div()
+            .flex()
+            .flex_col()
+            .when(level > 0, |page| page.opacity(entered.progress))
+            .when_some(heading, |page, heading| {
+                page.child(
+                    div().p_1().pb_0().child(
+                        crate::material::menu_item_frame(
+                            true,
+                            crate::material::ItemFill::Hover,
+                            cx,
+                        )
+                        .text_body(true, cx)
+                        .id("menu-back")
+                        .debug_selector(|| "menu-back".into())
+                        .role(Role::MenuItem)
+                        .aria_label(crate::tr_s!("menu.back_from", menu = heading.clone()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.leave(cx);
+                            this.levels[this.level].selected = None;
+                        }))
+                        .child(lead_slot(Some(
+                            Icon::new(IconName::ChevronLeft)
+                                .muted_fg(cx)
+                                .into_any_element(),
+                        )))
+                        .child(submenu_name(heading)),
+                    ),
+                )
+                .child(div().h(px(1.)).mx_2().mt_1().bg(cx.theme().border))
+            })
+            .child(self.rows(level, self.items_at(level), &path, window, cx));
+        crate::motion::glide_keyed("menu-glide", crate::dsl::hash_key(&path), page, window, cx)
+            .axes(crate::motion::GlideAxes::Both)
+            .into_any_element()
+    }
+
+    fn flyouts(
+        &self,
+        level: usize,
+        items: &[MenuItem],
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut flyouts = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let MenuItem::Submenu { label, items, .. } = item else {
+                continue;
+            };
+            let path = format!("{path}-{index}");
+            let open = self.is_open(level, index);
+            let Some(shown) = crate::motion::shown_if(ss(&path, "flyout"), open, window, cx) else {
+                continue;
+            };
+            let Some(row) = self
+                .levels
+                .get(level)
+                .and_then(|level| level.row_bounds(index))
+            else {
+                continue;
+            };
+            let below = level + 1;
+            let bounds = open.then(|| self.levels[below].bounds.clone());
+            let surface = menu_surface(cx)
+                .id(ss(&path, "surface"))
+                .debug_selector({
+                    let path = path.clone();
+                    move || format!("{path}-submenu")
+                })
+                .role(Role::Menu)
+                .aria_label(label.clone())
+                .child(self.rows(below, items, &path, window, cx));
+            flyouts.push(
+                deferred(
+                    gpui_base::Positioner::side(Bounds::new(
+                        row.origin - point(px(0.), SUBMENU_RISE),
+                        row.size,
+                    ))
+                    .placement(gpui_base::Placement::Right)
+                    .align(gpui_base::Align::Start)
+                    .offset(SUBMENU_GAP)
+                    .margin(px(8.))
+                    .occlude()
+                    .on_position(move |resolved| {
+                        if let Some(bounds) = &bounds {
+                            bounds.set(resolved.bounds);
+                        }
+                    })
+                    .child(shown.fade(surface)),
+                )
+                .with_priority(gpui_base::POPUP_PRIORITY + below)
+                .into_any_element(),
+            );
+            if open {
+                flyouts.extend(self.flyouts(below, items, &path, window, cx));
+            }
+        }
+        flyouts
+    }
+
+    fn rows(
+        &self,
+        level: usize,
+        items: &[MenuItem],
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let insets = crate::window_seam::content_insets(window);
         let max_height =
             (window.viewport_size().height - insets.top - insets.bottom - px(18.)).max(px(0.));
-        let mut items = div()
-            .id("tcode-popup-menu-items")
+        let state = self.levels.get(level);
+        let selected = state.and_then(|level| level.selected);
+        let scroll = state.map(|level| level.scroll.clone()).unwrap_or_default();
+        let mut rows = div()
+            .id(ss(path, "items"))
             .flex()
             .flex_col()
             .max_h(max_height)
             .p_1();
-        for (index, item) in self.items.iter().enumerate() {
-            match item {
+        if !self.touch {
+            rows = rows.on_mouse_move(cx.listener(
+                move |this, event: &MouseMoveEvent, window, cx| {
+                    this.point_at(level, event.position, window, cx)
+                },
+            ));
+        }
+        for (index, item) in items.iter().enumerate() {
+            rows = match item {
                 MenuItem::Separator => {
-                    items = items.child(div().h(px(1.)).mx_1().my_1().bg(cx.theme().border))
+                    rows.child(div().h(px(1.)).mx_1().my_1().bg(cx.theme().border))
                 }
                 MenuItem::Label(label) => {
-                    items = items.child(crate::material::list_caption(label.clone(), false, cx));
+                    rows.child(crate::material::list_caption(label.clone(), false, cx))
                 }
-                MenuItem::Item {
-                    label,
-                    icon,
-                    render,
-                    action,
-                    disabled,
-                    checked,
-                } => {
-                    let selected = self.selected == Some(index);
-                    let disabled = *disabled;
-                    let content = render.as_ref().map(|render| render(window, cx));
-                    let key = (!self.touch)
-                        .then(|| super::Kbd::binding_for_action(action.as_ref(), None, window))
-                        .flatten();
-                    items = items.child(
-                        crate::material::menu_item_frame(
-                            self.touch,
-                            if disabled {
-                                crate::material::ItemFill::Inert
-                            } else {
-                                crate::material::ItemFill::highlight(selected, cx.theme().muted)
-                            },
-                            cx,
-                        )
-                        .text_body(self.touch, cx)
-                        .id(("menu-item", index))
-                        .debug_selector(move || format!("menu-item-{index}"))
-                        .role(Role::MenuItem)
-                        .when_some(label.clone(), |el, label| el.aria_label(label))
-                        .when(selected && disabled, |el| el.bg(cx.theme().muted))
-                        .when(disabled, |el| el.muted_fg(cx))
-                        .when(!disabled, |el| {
-                            el.on_click(cx.listener(move |this, _, window, cx| {
-                                this.choose(index, window, cx)
-                            }))
-                        })
-                        .child(div().flex_none().w_4().flex().justify_center().children(
-                            match (*checked, icon.clone()) {
-                                (true, _) => Some(Icon::new(IconName::Check)),
-                                (false, Some(icon)) => Some(Icon::new(icon)),
-                                (false, None) => None,
-                            },
-                        ))
-                        .when_some(label.clone(), |el, label| el.child(super::fade_text(label)))
-                        .when_some(content, |el, content| el.child(content))
-                        .when_some(key, |el, key| {
-                            el.child(
-                                div()
-                                    .flex_none()
-                                    .ml_auto()
-                                    .pl(cx.theme().tokens.spacing.md)
-                                    .muted_fg(cx)
-                                    .child(key.appearance(false)),
-                            )
-                        }),
-                    );
+                item => {
+                    let selected = !self.touch && selected == Some(index);
+                    rows.child(self.row(level, index, item, selected, path, window, cx))
                 }
-            }
+            };
         }
-        root.child(items.overflow_y_scroll_area().track_scroll(&self.scroll))
+        rows.overflow_y_scroll_area()
+            .track_scroll(&scroll)
+            .into_any_element()
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &self,
+        level: usize,
+        index: usize,
+        item: &MenuItem,
+        selected: bool,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let disabled = !item.chooseable();
+        let path = format!("{path}-{index}");
+        let row = crate::material::menu_item_frame(
+            self.touch,
+            if disabled {
+                crate::material::ItemFill::Inert
+            } else {
+                crate::material::ItemFill::highlight(selected, cx.theme().muted)
+            },
+            cx,
+        )
+        .text_body(self.touch, cx)
+        .id(ss(&path, "row"))
+        .debug_selector(move || path.clone())
+        .role(Role::MenuItem)
+        .when(selected && disabled, |el| el.bg(cx.theme().muted))
+        .when(disabled, |el| el.muted_fg(cx))
+        .when(!disabled, |el| {
+            el.on_click(
+                cx.listener(move |this, _, window, cx| this.choose(level, index, window, cx)),
+            )
+        });
+        match item {
+            MenuItem::Item {
+                label,
+                icon,
+                render,
+                action,
+                checked,
+                ..
+            } => {
+                let content = render.as_ref().map(|render| render(window, cx));
+                let key = (!self.touch)
+                    .then(|| super::Kbd::binding_for_action(action.as_ref(), None, window))
+                    .flatten();
+                let lead = match (*checked, icon.clone()) {
+                    (true, _) => Some(IconName::Check),
+                    (false, icon) => icon,
+                };
+                row.when_some(label.clone(), |el, label| el.aria_label(label))
+                    .child(lead_slot(
+                        lead.map(|icon| Icon::new(icon).into_any_element()),
+                    ))
+                    .when_some(label.clone(), |el, label| el.child(super::fade_text(label)))
+                    .when_some(content, |el, content| el.child(content))
+                    .when_some(key, |el, key| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .ml_auto()
+                                .pl(cx.theme().tokens.spacing.md)
+                                .muted_fg(cx)
+                                .child(key.appearance(false)),
+                        )
+                    })
+                    .into_any_element()
+            }
+            MenuItem::Submenu {
+                label,
+                detail,
+                lead,
+                ..
+            } => {
+                let lead = lead.as_ref().map(|lead| lead(window, cx));
+                row.aria_label(label.clone())
+                    .aria_expanded(self.is_open(level, index))
+                    .child(lead_slot(lead))
+                    .when_some(detail.clone(), |el, detail| el.aria_description(detail))
+                    .child(submenu_name(label.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .ml_auto()
+                            .pl(cx.theme().tokens.spacing.md)
+                            .muted_fg(cx)
+                            .children(detail.clone())
+                            .child(Icon::new(IconName::ChevronRight).muted_fg(cx)),
+                    )
+                    .into_any_element()
+            }
+            MenuItem::Separator | MenuItem::Label(_) => row.into_any_element(),
+        }
+    }
+}
+
+fn ss(path: &str, part: &str) -> SharedString {
+    format!("{path}-{part}").into()
+}
+
+fn submenu_name(name: SharedString) -> gpui::Div {
+    div()
+        .min_w_0()
+        .max_w(SUBMENU_LABEL_MAX)
+        .child(super::fade_text(name))
+}
+
+fn lead_slot(lead: Option<AnyElement>) -> gpui::Div {
+    div()
+        .flex_none()
+        .w_4()
+        .flex()
+        .justify_center()
+        .children(lead)
 }
 
 type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
@@ -606,7 +1128,19 @@ where
             move |open, _, cx| {
                 if *open {
                     menu_state.update(cx, |state, _| state.menu = None);
+                } else if let Some(menu) = menu_state.read(cx).menu.clone() {
+                    menu.update(cx, |menu, cx| menu.dismiss(cx));
                 }
+            }
+        })
+        .spares({
+            let menu_state = menu_state.clone();
+            move |position, cx| {
+                menu_state
+                    .read(cx)
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.read(cx).covers(position))
             }
         })
         .trigger_with(move |_, toggle, _, _| {
@@ -839,10 +1373,34 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let surface = if closing {
                 surface.child(div().absolute().inset_0().occlude())
             } else {
-                surface.on_mouse_down_out(move |_, window, cx| {
-                    dismissal.consume(window, cx);
-                    menu.update(cx, |_, cx| cx.emit(DismissEvent));
-                })
+                let pressed_menu = menu.clone();
+                let pressed_out = gpui::canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| {
+                        window.on_mouse_event(
+                            move |event: &gpui::LongPressEvent, phase, window, cx| {
+                                if phase.capture()
+                                    && event.phase == gpui::TouchPhase::Started
+                                    && !hitbox.is_hovered(window)
+                                    && !pressed_menu.read(cx).covers(event.position)
+                                {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    pressed_menu.update(cx, |menu, cx| menu.dismiss(cx));
+                                }
+                            },
+                        );
+                    },
+                );
+                surface
+                    .child(pressed_out.absolute().inset_0())
+                    .on_mouse_down_out(move |event, window, cx| {
+                        if menu.read(cx).covers(event.position) {
+                            return;
+                        }
+                        dismissal.consume(window, cx);
+                        menu.update(cx, |menu, cx| menu.dismiss(cx));
+                    })
             };
             trigger = trigger.child(
                 deferred(
@@ -909,6 +1467,7 @@ impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> RenderOnce
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frames::draw_settled;
     use gpui::{TestAppContext, VisualTestContext, size};
 
     fn touch(cx: &mut VisualTestContext, phase: gpui::TouchPhase, position: Point<Pixels>) {
@@ -1068,5 +1627,168 @@ mod tests {
                 Some("https://example.com/pr/716".into())
             )
         );
+    }
+
+    struct TwoMenus;
+    impl Render for TwoMenus {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let target = |name: &'static str| {
+                div()
+                    .id(name)
+                    .debug_selector(move || name.into())
+                    .size(px(60.))
+                    .context_menu(|menu, _, _| menu.menu("Choose", Cancel))
+                    .touch(true)
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(target("first"))
+                .child(target("second"))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_press_outside_an_open_menu_only_closes_it(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (_, cx) = cx.add_window_view(|_, _| TwoMenus);
+        crate::test_frames::resize_phone(cx);
+        let mut opened = |target: &'static str| {
+            crate::test_frames::long_press(cx, target);
+            crate::test_frames::draw_settled(cx);
+            cx.debug_bounds("tcode-popup-menu").map(|menu| menu.origin)
+        };
+        let first = opened("first").expect("the first menu opens");
+        assert_eq!(opened("second"), None);
+        assert_ne!(opened("second").expect("the second menu opens"), first);
+    }
+
+    struct Folded {
+        touch: bool,
+    }
+    impl Render for Folded {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("row")
+                    .debug_selector(|| "row".into())
+                    .size(px(40.))
+                    .context_menu(|menu, _, _| {
+                        menu.submenu("First", |menu| {
+                            menu.menu("First A", CopyText("first-a".into()))
+                                .menu("First B", CopyText("first-b".into()))
+                                .menu("First C", CopyText("first-c".into()))
+                                .menu("First D", CopyText("first-d".into()))
+                        })
+                        .submenu("Second", |menu| {
+                            menu.menu("Second A", CopyText("second-a".into()))
+                                .menu("Second B", CopyText("second-b".into()))
+                        })
+                        .submenu("Lone", |menu| menu.menu("Only", CopyText("only".into())))
+                    })
+                    .touch(self.touch),
+            )
+        }
+    }
+
+    fn folded(cx: &mut TestAppContext, touch: bool) -> &mut VisualTestContext {
+        cx.update(crate::test_client::init);
+        let (_, cx) = cx.add_window_view(|_, _| Folded { touch });
+        cx.simulate_resize(size(px(800.), px(600.)));
+        draw_settled(cx);
+        let row = cx.debug_bounds("row").unwrap().center();
+        cx.simulate_mouse_down(row, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(row, MouseButton::Right, Default::default());
+        draw_settled(cx);
+        cx
+    }
+
+    fn glide(cx: &mut VisualTestContext, to: Point<Pixels>) {
+        cx.simulate_mouse_move(to, None, Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn rest(cx: &mut VisualTestContext) {
+        cx.executor()
+            .advance_clock(SUBMENU_AIM_GRACE + SUBMENU_OPEN_DELAY);
+        draw_settled(cx);
+    }
+
+    fn copied(cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    }
+
+    #[gpui::test]
+    fn a_submenu_survives_the_diagonal_toward_it_and_yields_to_a_resting_pointer(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = folded(cx, false);
+        let first = cx.debug_bounds("menu-item-0").unwrap();
+        let second = cx.debug_bounds("menu-item-1").unwrap();
+        glide(cx, first.center());
+        rest(cx);
+        let submenu = cx.debug_bounds("menu-item-0-submenu").expect("hover opens");
+        assert!(submenu.left() >= first.right());
+
+        glide(cx, point(second.right() - px(20.), second.top() + px(4.)));
+        assert!(cx.debug_bounds("menu-item-0-submenu").is_some());
+        let last = cx.debug_bounds("menu-item-0-3").unwrap().center();
+        glide(cx, last);
+        rest(cx);
+        assert!(cx.debug_bounds("menu-item-0-submenu").is_some());
+
+        glide(cx, second.center());
+        rest(cx);
+        assert!(cx.debug_bounds("menu-item-0-submenu").is_none());
+        let choice = cx.debug_bounds("menu-item-1-1").expect("the other opens");
+        cx.simulate_click(choice.center(), Default::default());
+        draw_settled(cx);
+        assert_eq!(copied(cx).as_deref(), Some("second-b"));
+        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn the_keyboard_walks_into_and_out_of_a_submenu(cx: &mut TestAppContext) {
+        let cx = folded(cx, false);
+        cx.simulate_keystrokes("down down right");
+        draw_settled(cx);
+        assert!(cx.debug_bounds("menu-item-1-submenu").is_some());
+        cx.simulate_keystrokes("escape");
+        draw_settled(cx);
+        assert!(cx.debug_bounds("menu-item-1-submenu").is_none());
+        assert!(cx.debug_bounds("tcode-popup-menu").is_some());
+        cx.simulate_keystrokes("up enter down enter");
+        draw_settled(cx);
+        assert_eq!(copied(cx).as_deref(), Some("first-b"));
+        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn a_touch_submenu_takes_the_menus_place_and_goes_back(cx: &mut TestAppContext) {
+        let cx = folded(cx, true);
+        let tap = |cx: &mut VisualTestContext, row: &'static str| {
+            let at = cx.debug_bounds(row).expect(row).center();
+            touch(cx, gpui::TouchPhase::Started, at);
+            touch(cx, gpui::TouchPhase::Ended, at);
+            draw_settled(cx);
+        };
+        tap(cx, "menu-item-1");
+        assert!(cx.debug_bounds("menu-item-0").is_none());
+        tap(cx, "menu-back");
+        assert!(cx.debug_bounds("menu-item-1-0").is_none());
+        tap(cx, "menu-item-0");
+        tap(cx, "menu-item-0-2");
+        assert_eq!(copied(cx).as_deref(), Some("first-c"));
+        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn a_group_of_one_stands_unfolded(cx: &mut TestAppContext) {
+        let cx = folded(cx, false);
+        let only = cx.debug_bounds("menu-item-2").unwrap().center();
+        cx.simulate_click(only, Default::default());
+        assert_eq!(copied(cx).as_deref(), Some("only"));
     }
 }

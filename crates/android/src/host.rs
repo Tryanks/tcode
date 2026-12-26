@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -18,7 +18,7 @@ use jni::{
     refs::Global,
     strings::JNIStr,
 };
-use tcode_client::host::{DeviceFailure, HostFuture, PickedEntry, PickedFile};
+use tcode_client::host::{DeviceFailure, FileSaver, HostFuture, PickedEntry, PickedFile};
 use tcode_client::speech::{Microphone, MicrophoneRecorder, Opening, SpeechError};
 use tcode_traverse::NativeClientHost;
 
@@ -48,7 +48,7 @@ enum BridgeEvent {
         request_id: u64,
         allowed: bool,
     },
-    ImageSaved {
+    SaveFinished {
         request_id: u64,
         error: Option<String>,
     },
@@ -267,6 +267,19 @@ impl JavaBridge {
         })
     }
 
+    fn save_file(&self, request_id: u64, file: &Path) -> Result<(), String> {
+        self.object.with_env(|env, activity| {
+            let file = env.new_string(file.to_string_lossy())?;
+            env.call_method(
+                activity,
+                jni_str!("gpuiSaveFile"),
+                jni_sig!("(JLjava/lang/String;)V"),
+                &[JValue::Long(request_id as i64), JValue::Object(&file)],
+            )?;
+            Ok(())
+        })
+    }
+
     fn start_camera(&self, request_id: u64) {
         let cancel = tcode_ui::tr!("mobile.cancel").into_owned();
         let hint = tcode_ui::tr!("device.scan_hint").into_owned();
@@ -326,6 +339,43 @@ fn reply<T: 'static>(
     })
 }
 
+#[derive(Clone)]
+struct Downloads {
+    bridge: JavaBridge,
+    requests: SaveRequests,
+    scratch: PathBuf,
+}
+
+impl Downloads {
+    fn begin(
+        &self,
+        start: impl FnOnce(&JavaBridge, u64) -> Result<(), String>,
+    ) -> HostFuture<'static, Result<(), DeviceFailure>> {
+        let (done, receiver) = async_channel::bounded(1);
+        let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        match start(&self.bridge, request_id) {
+            Ok(()) => {
+                self.requests.borrow_mut().insert(request_id, done);
+            }
+            Err(error) => {
+                let _ = done.try_send(Err(DeviceFailure::Platform(error)));
+            }
+        }
+        reply(receiver)
+    }
+}
+
+impl FileSaver for Downloads {
+    fn scratch(&self) -> PathBuf {
+        self.scratch.clone()
+    }
+
+    fn save(&self, file: &Path) -> HostFuture<'static, Result<bool, DeviceFailure>> {
+        let saved = self.begin(|bridge, request_id| bridge.save_file(request_id, file));
+        Box::pin(async move { saved.await.map(|()| true) })
+    }
+}
+
 fn picker(
     bridge: JavaBridge,
     picks: PickRequests,
@@ -380,8 +430,16 @@ pub(crate) fn native_host(
     let pending = callbacks.clone();
     let picks = PickRequests::default();
     let saves = SaveRequests::default();
-    let saving = saves.clone();
-    let saver = bridge.clone();
+    let downloads = Downloads {
+        bridge: bridge.clone(),
+        requests: saves.clone(),
+        scratch: bridge
+            .object
+            .call_string(jni_str!("gpuiCacheDir"))?
+            .map(PathBuf::from)
+            .ok_or_else(|| "Android cacheDir is unavailable".to_string())?,
+    };
+    let photos = downloads.clone();
     let microphone_requests = MicrophoneRequests::default();
     let microphone = AndroidMicrophone {
         bridge: bridge.clone(),
@@ -434,18 +492,9 @@ pub(crate) fn native_host(
                 "file",
             ))
             .with_image_saver(move |name, mime, bytes| {
-                let (done, receiver) = async_channel::bounded(1);
-                let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-                match saver.save_image(request_id, name, mime, bytes) {
-                    Ok(()) => {
-                        saving.borrow_mut().insert(request_id, done);
-                    }
-                    Err(error) => {
-                        let _ = done.try_send(Err(DeviceFailure::Platform(error)));
-                    }
-                }
-                reply(receiver)
-            }),
+                photos.begin(|bridge, request_id| bridge.save_image(request_id, name, mime, bytes))
+            })
+            .with_file_saver(downloads),
     );
 
     let (sender, mut receiver) = mpsc::unbounded();
@@ -463,7 +512,7 @@ pub(crate) fn native_host(
                         let _ = answer.try_send(allowed);
                     }
                 }
-                BridgeEvent::ImageSaved { request_id, error } => {
+                BridgeEvent::SaveFinished { request_id, error } => {
                     if let Some(done) = saves.borrow_mut().remove(&request_id) {
                         let _ = done.try_send(match error {
                             Some(error) => Err(DeviceFailure::from_native(error)),
@@ -571,10 +620,10 @@ pub(crate) fn deliver_microphone_answer(request_id: u64, allowed: bool) {
     );
 }
 
-pub(crate) fn deliver_image_saved(request_id: u64, error: Option<String>) {
+pub(crate) fn deliver_save_finished(request_id: u64, error: Option<String>) {
     send_event(
-        BridgeEvent::ImageSaved { request_id, error },
-        "image save result",
+        BridgeEvent::SaveFinished { request_id, error },
+        "save result",
     );
 }
 

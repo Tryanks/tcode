@@ -200,6 +200,8 @@ fn glide_body(
     crate::motion::SizeGlide::new(&glide, body).on_change(shows)
 }
 
+pub(in crate::chat) const OUTPUT_FILE: &str = "output.txt";
+
 pub(in crate::chat) struct WindowSpec {
     pub(in crate::chat) key: String,
     pub(in crate::chat) header: Header,
@@ -244,6 +246,11 @@ pub(in crate::chat) fn tool_window(
         hover,
         motion,
     } = spec;
+    let output_label = tr_s!("chat.copy_output");
+    let output = copy
+        .iter()
+        .find(|(label, _)| *label == output_label)
+        .map(|(_, text)| text.clone());
     let folds = !matches!(detail, Detail::None);
     let open = match &detail {
         Detail::Fold(shown, ..) => !shown.leaving(),
@@ -305,7 +312,7 @@ pub(in crate::chat) fn tool_window(
             window.child(div().w_full().pt_1().child(error_line(&key, error, cx)))
         })
         .children(detail)
-        .context_menu(move |menu, _, _| {
+        .context_menu(move |menu, _, cx| {
             let menu = match &path {
                 Some((path, base)) => {
                     let full = base.join(path);
@@ -318,11 +325,18 @@ pub(in crate::chat) fn tool_window(
                 .iter()
                 .cloned()
                 .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)));
-            match &whole_output {
-                Some((label, action)) => menu.menu(label.clone(), action.clone()),
-                None => menu,
+            let save = tr_s!("chat.save_output");
+            match (&whole_output, &output) {
+                (Some((label, action)), _) => menu
+                    .menu(label.clone(), action.clone())
+                    .when(crate::save_file::supported(cx), |menu| {
+                        menu.menu(save, crate::chat::SaveWholeOutput(action.item_id.clone()))
+                    }),
+                (None, Some(output)) => menu.save_text(save, OUTPUT_FILE, output.clone(), cx),
+                (None, None) => menu,
             }
         })
+        .touch(crate::window_seam::is_mobile(cx))
         .into_any_element()
 }
 

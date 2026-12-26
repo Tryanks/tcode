@@ -52,22 +52,39 @@ pub(crate) fn window_bar(
     cx: &App,
 ) -> AnyElement {
     let id = id.into();
-    let target = window.target_percent(now, spent_before_reset(window, cx));
+    let shown = shown_percent(window.used_percent, cx);
+    let target = window
+        .target_percent(now, spent_before_reset(window, cx))
+        .map(|target| shown_percent(target, cx));
+    let remaining = crate::device::DevicePreferences::usage_shows_remaining(cx);
     let bar = crate::widgets::progress::Progress::new(id.clone())
         .small()
-        .when_some(bar_tone(window.used_percent), |bar, tone| {
-            bar.color(tone.solid(cx)).track(tone.subtle(cx))
+        .map(|bar| match bar_tone(window.used_percent) {
+            Some(tone) => bar.color(tone.solid(cx)).track(tone.subtle(cx)),
+            None if remaining => bar
+                .color(StatusTone::Success.solid(cx))
+                .track(cx.theme().muted_foreground.opacity(0.2)),
+            None => bar,
         })
-        .value(window.used_percent)
+        .value(shown)
         .mark(target);
     let Some(target) = target else {
         return bar.into_any_element();
     };
-    let explained = SharedString::from(ts!(
-        "recommended",
-        used = percent_label(window.used_percent),
-        percent = percent_label(target)
-    ));
+    let percent = percent_label(target);
+    let explained = SharedString::from(if remaining {
+        ts!(
+            "recommended_remaining",
+            remaining = percent_label(shown),
+            percent = percent
+        )
+    } else {
+        ts!(
+            "recommended",
+            used = percent_label(shown),
+            percent = percent
+        )
+    });
     let mark = div()
         .absolute()
         .top(px(-6.))
@@ -95,7 +112,24 @@ pub(crate) fn window_bar(
         .into_any_element()
 }
 
-pub(crate) fn percent_label(pct: f32) -> String {
+fn shown_percent(used: f32, cx: &App) -> f32 {
+    if crate::device::DevicePreferences::usage_shows_remaining(cx) {
+        100.0 - used
+    } else {
+        used
+    }
+}
+
+pub(crate) fn amount_label(window: &UsageWindow, cx: &App) -> String {
+    let percent = percent_label(shown_percent(window.used_percent, cx));
+    if crate::device::DevicePreferences::usage_shows_remaining(cx) {
+        ts!("remaining", percent = percent)
+    } else {
+        percent
+    }
+}
+
+fn percent_label(pct: f32) -> String {
     format!("{}%", pct.clamp(0.0, 100.0).round() as u32)
 }
 

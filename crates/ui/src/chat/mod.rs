@@ -113,6 +113,7 @@ pub(crate) fn confirm_fork(
 
 crate::actions!(tcode_chat =>
     pub(crate) struct CopyWholeOutput { pub(crate) item_id: String, pub(crate) turn: usize }
+    pub(crate) struct SaveWholeOutput(pub(crate) String);
     pub(crate) struct OpenFileDiff { pub(crate) turn: usize, pub(crate) path: String }
 );
 
@@ -991,6 +992,11 @@ impl ChatView {
                 .on_action(cx.listener(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_copy_whole_output(action, window, cx)
+                    })
+                }))
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.on_save_whole_output(action, window, cx)
                     })
                 }))
                 .on_action(cx.listener(|this, action, window, cx| {

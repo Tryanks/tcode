@@ -7,12 +7,12 @@ use tcode_protocol::OriginalTarget;
 
 use crate::overlay::Notification;
 use crate::remote::ClientAttachment;
+use crate::save_file::file_name;
 use crate::store::{
     Artifact, ImageHost,
     images::{Encoded, HostImages, RemoteImage},
 };
 
-const MAX_NAME_BYTES: usize = 200;
 const SVG: &str = "image/svg+xml";
 
 #[derive(Clone, PartialEq)]
@@ -103,7 +103,11 @@ pub(crate) fn deliver(
             }
         }
         Err(error) => window.notify_error(
-            tr!("errors.save_file", name = file_name(title), error = error),
+            tr!(
+                "errors.save_file",
+                name = file_name(title, "image"),
+                error = error
+            ),
             cx,
         ),
     }
@@ -157,7 +161,7 @@ fn artifact(title: &str, bytes: Vec<u8>) -> Artifact {
         Ok(format) => (format.extensions_str()[0], format.to_mime_type()),
         Err(_) => ("svg", SVG),
     };
-    let mut name = file_name(title);
+    let mut name = file_name(title, "image");
     let named = std::path::Path::new(&name)
         .extension()
         .is_some_and(|own| own == "svg" || image::ImageFormat::from_extension(own).is_some());
@@ -169,28 +173,6 @@ fn artifact(title: &str, bytes: Vec<u8>) -> Artifact {
         mime: mime.into(),
         bytes,
     }
-}
-
-fn file_name(title: &str) -> String {
-    let path = match url::Url::parse(title) {
-        Ok(url) if url.has_host() => percent_encoding::percent_decode_str(url.path())
-            .decode_utf8_lossy()
-            .into_owned(),
-        _ => title.to_owned(),
-    };
-    let name: String = path
-        .trim()
-        .rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .unwrap_or("image")
-        .chars()
-        .map(|c| match c {
-            ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect();
-    name[..name.floor_char_boundary(MAX_NAME_BYTES)].to_owned()
 }
 
 fn png(picture: &RenderImage, paper: gpui::Rgba) -> Result<Vec<u8>, String> {

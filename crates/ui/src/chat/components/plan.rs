@@ -10,7 +10,7 @@ use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
 use agent::{ApprovalOption, ApprovalOptionKind};
 use gpui::ClickEvent;
 
-use super::assistant::copy_message_items;
+use super::assistant::message_items;
 
 pub(crate) type ChooseOption = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
@@ -54,7 +54,7 @@ pub(crate) fn plan_block(
         motion,
     } = data;
     let theme = cx.theme();
-    let menu_items = copy_message_items(copy_text);
+    let menu_items = message_items(copy_text, "plan.md");
     let body = expanded.then(|| {
         markdown.map_or_else(
             || div().child(text.to_string()).into_any_element(),
@@ -69,6 +69,9 @@ pub(crate) fn plan_block(
             },
         )
     });
+    let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+        menu_items(menu, window, cx)
+    };
     let subtitle = (!expanded).then(|| plan_preview(text)).flatten();
     let toggle_id = ss!("plan-toggle-{id}");
     let toggle_selector = format!("plan-toggle-{id}");
@@ -95,7 +98,10 @@ pub(crate) fn plan_block(
             event_card::header_text(tr_s!("chat.plan_title"), subtitle, cx,),
             chevron
         ),
-        copy_button(&format!("plan:{id}"), copied, compact, on_copy, cx).motion(&motion)
+        copy_button(&format!("plan:{id}"), copied, compact, on_copy, cx)
+            .motion(&motion)
+            .context_menu(margin_menu.clone())
+            .touch(crate::window_seam::is_mobile(cx))
     );
     let footer = decision.map(|decision| {
         let mut choices = h_flex().gap_2().items_center().flex_wrap();
@@ -129,9 +135,6 @@ pub(crate) fn plan_block(
             choices
         )
     });
-    let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-        menu_items(menu, window, cx)
-    };
     event_card::event_card(cx)
         .id(ss!("plan-{id}"))
         .dbg(format!("plan-card-{id}"))
