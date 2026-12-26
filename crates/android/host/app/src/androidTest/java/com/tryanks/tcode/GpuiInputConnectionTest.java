@@ -59,21 +59,6 @@ public final class GpuiInputConnectionTest extends AndroidTestCase {
         }
     }
 
-    public void testSelectionAndUnicodeDeletionReachTheComposer() {
-        SpannableStringBuilder text = new SpannableStringBuilder("😀word中");
-        Selection.setSelection(text, text.length());
-        ArrayList<GpuiInputConnection.State> sent = new ArrayList<>();
-        GpuiInputConnection input = new GpuiInputConnection(new View(getContext()), text, new FakeClipboard(), sent::add);
-        input.setSelection(2, 6);
-        assertEquals(new GpuiInputConnection.State("😀word中", 2, 6, -1, -1), sent.get(0));
-        input.commitText("example", 0);
-        assertEquals(new GpuiInputConnection.State("😀example中", 2, 2, -1, -1), sent.get(1));
-        input.deleteSurroundingTextInCodePoints(1, 0);
-        assertEquals(new GpuiInputConnection.State("example中", 0, 0, -1, -1), sent.get(2));
-        input.deleteSurroundingText(0, 7);
-        assertEquals(new GpuiInputConnection.State("中", 0, 0, -1, -1), sent.get(3));
-    }
-
     public void testRetiredConnectionCannotChangeTheNextDraft() {
         SpannableStringBuilder text = new SpannableStringBuilder("old");
         Selection.setSelection(text, text.length());

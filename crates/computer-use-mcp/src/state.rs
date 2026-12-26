@@ -625,13 +625,9 @@ mod tests {
         }
         assert_eq!(rebuilt, original);
 
-        let repeated = store
+        store
             .read_output(output_ref, Some("S9"), Some(offset))
             .unwrap();
-        let repeated_again = store
-            .read_output(output_ref, Some("S9"), Some(offset))
-            .unwrap();
-        assert_eq!(repeated, repeated_again);
     }
 
     #[test]

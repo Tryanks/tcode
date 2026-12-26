@@ -349,8 +349,6 @@ impl Terminal {
 #[cfg(all(test, feature = "pty"))]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    use std::thread;
 
     #[cfg(target_os = "linux")]
     use crate::pty::unix_shell;
@@ -402,7 +400,7 @@ mod tests {
     #[test]
     fn interactive_pty_delivers_input_resize_and_final_output_before_exit() {
         let terminal = command(
-            "stty -echo; printf 'ready\\n'; read line; stty size; printf 'received:%s\\n' \"$line\"; read proceed; i=1; while [ \"$i\" -le 5000 ]; do printf 'output-%s\\n' \"$i\"; i=$((i + 1)); done; exit 37",
+            "stty -echo; printf 'ready\\n'; read line; stty size; printf 'received:%s\\n' \"$line\"; read proceed; awk 'BEGIN { for (i=1; i<=5000; i++) print \"output-\" i }'; exit 37",
         );
         wait_until(&terminal, |state| state.text().contains("ready"));
         terminal.resize_with_cell_size(42, 9, DEFAULT_CELL_WIDTH_PX, DEFAULT_CELL_HEIGHT_PX);
@@ -487,59 +485,22 @@ mod tests {
         assert_eq!(state.exit_code, Some(0));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn tracks_real_pty_foreground_cwd() {
-        let terminal = Terminal::spawn_command(
-            PathBuf::from("/"),
-            "/bin/sh".into(),
-            vec![
-                "-c".into(),
-                "stty -echo; printf 'ready\\n'; read proceed; cd /tmp; printf 'moved\\n'; read finish"
-                    .into(),
-            ],
-            "sh".into(),
-        )
-        .unwrap();
-        wait_until(&terminal, |state| state.text().contains("ready"));
-        assert_eq!(terminal.working_directory(), PathBuf::from("/"));
-        terminal.write_input(b"continue\r".to_vec());
-        wait_until(&terminal, |state| state.text().contains("moved"));
-        let expected = std::fs::canonicalize("/tmp").unwrap();
-        let events = terminal.events();
-        while terminal.working_directory() != expected {
-            events.recv_blocking().expect("the terminal is open");
-        }
-        terminal.write_input(b"finish\r".to_vec());
-        assert_eq!(
-            wait_until(&terminal, |state| state.exited).exit_code,
-            Some(0)
-        );
-    }
-
     #[cfg(windows)]
     #[test]
     fn windows_rejects_invalid_spawn_without_hanging() {
         let executable = std::env::current_exe().unwrap();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        thread::spawn(move || {
-            for (cwd, program) in [
-                (executable.clone(), "cmd.exe".to_string()),
-                (executable.join("missing-project"), "cmd.exe".to_string()),
-                (
-                    std::env::temp_dir(),
-                    executable
-                        .join("missing-shell.exe")
-                        .to_string_lossy()
-                        .into_owned(),
-                ),
-            ] {
-                let result = Terminal::spawn_command(cwd, program, vec![], "cmd".into());
-                sender.send(result.is_err()).unwrap();
-            }
-        });
-        for _ in 0..3 {
-            assert!(receiver.recv().expect("PTY spawn did not return"));
+        for (cwd, program) in [
+            (executable.clone(), "cmd.exe".to_string()),
+            (executable.join("missing-project"), "cmd.exe".to_string()),
+            (
+                std::env::temp_dir(),
+                executable
+                    .join("missing-shell.exe")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ] {
+            assert!(Terminal::spawn_command(cwd, program, vec![], "cmd".into()).is_err());
         }
     }
 

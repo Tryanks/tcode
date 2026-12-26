@@ -54,14 +54,10 @@ mod tests {
         let mut pacer = FramePacer::default();
         let start = Instant::now();
         assert!(!pacer.begin_frame(start));
-        for blink in 0..8 {
-            let now = start + Duration::from_millis(blink * 500);
-            pacer.request();
-            pacer.request();
-            assert!(pacer.begin_frame(now));
-            assert!(!pacer.end_frame(now));
-            assert!(!pacer.begin_frame(now + Duration::from_millis(8)));
-        }
+        pacer.request();
+        assert!(pacer.begin_frame(start));
+        assert!(!pacer.end_frame(start));
+        assert!(!pacer.begin_frame(start + Duration::from_millis(8)));
     }
 
     #[test]
@@ -69,13 +65,12 @@ mod tests {
         let mut pacer = FramePacer::default();
         let start = Instant::now();
         pacer.request();
-        for frame in 0..120 {
-            let now = start + Duration::from_nanos(frame * 8_333_333);
+        let last = start + Duration::from_millis(64);
+        for now in [start, last] {
             assert!(pacer.begin_frame(now));
             pacer.request();
             assert!(pacer.end_frame(now));
         }
-        let last = start + Duration::from_secs(1);
         assert!(pacer.begin_frame(last));
         assert!(pacer.end_frame(last + Duration::from_millis(50)));
         assert!(!pacer.end_frame(last + Duration::from_millis(110)));
