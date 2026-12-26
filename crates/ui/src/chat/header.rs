@@ -147,16 +147,20 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
         panes.close_others,
     )
     .when(panes.neighbours.contains(&true), |menu| {
-        let swaps = panes.sides().fold(menu.separator(), |menu, side| {
-            let swap = SwapPane(side);
-            menu.menu_with_icon(swap.label().into_owned(), side.icon(), swap)
-        });
-        panes
-            .sides()
-            .filter(|_| panes.moves)
-            .fold(swaps, |menu, side| {
-                let to = MoveThreadToPane(side);
-                menu.menu_with_icon(to.label().into_owned(), side.icon(), to)
+        menu.separator()
+            .submenu(tr_s!("panes.swap"), |menu| {
+                panes.sides().fold(menu, |menu, side| {
+                    let swap = SwapPane(side);
+                    menu.menu_with_icon(swap.label().into_owned(), side.icon(), swap)
+                })
+            })
+            .when(panes.moves, |menu| {
+                menu.submenu(tr_s!("panes.move"), |menu| {
+                    panes.sides().fold(menu, |menu, side| {
+                        let to = MoveThreadToPane(side);
+                        menu.menu_with_icon(to.label().into_owned(), side.icon(), to)
+                    })
+                })
             })
     })
 }

@@ -26,6 +26,7 @@ pub struct Popover {
     style: StyleRefinement,
     mouse_button: MouseButton,
     overlay_closable: bool,
+    spares: Option<Spares>,
     appearance: bool,
     hover: bool,
     on_open_change: Option<super::ToggleHandler>,
@@ -33,6 +34,7 @@ pub struct Popover {
 
 type TriggerBuilder = Box<dyn FnOnce(bool, Option<SheetToggle>, &Window, &App) -> AnyElement>;
 pub(crate) type SheetToggle = Rc<dyn Fn(&mut Window, &mut App)>;
+type Spares = Rc<dyn Fn(gpui::Point<Pixels>, &App) -> bool>;
 type ContentBuilder =
     Box<dyn FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement>;
 
@@ -51,6 +53,7 @@ impl Popover {
             style: StyleRefinement::default(),
             mouse_button: MouseButton::Left,
             overlay_closable: true,
+            spares: None,
             appearance: true,
             hover: false,
             on_open_change: None,
@@ -78,6 +81,14 @@ impl Popover {
     crate::builders!(some => pub open(bool));
     crate::builders!(set => pub open_on_hover: hover = true);
     crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Window, &mut App) + 'static));
+    // upstream: #1340
+    pub(crate) fn spares(
+        mut self,
+        spares: impl Fn(gpui::Point<Pixels>, &App) -> bool + 'static,
+    ) -> Self {
+        self.spares = Some(Rc::new(spares));
+        self
+    }
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.tracked_focus = Some(focus.clone());
         self
@@ -131,6 +142,7 @@ impl RenderOnce for Popover {
         let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
         let release = dismissal.clone();
         let closable = self.overlay_closable;
+        let spares = self.spares;
         let appearance = self.appearance;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
             PopoverState::new(self.default_open, cx)
@@ -217,7 +229,13 @@ impl RenderOnce for Popover {
                 }
                 kids!(
                     surface(appearance, progress, cx).when(closable, |el| {
-                        el.on_mouse_down_out(move |_, window, cx| {
+                        el.on_mouse_down_out(move |event, window, cx| {
+                            if spares
+                                .as_ref()
+                                .is_some_and(|spares| spares(event.position, cx))
+                            {
+                                return;
+                            }
                             dismissal.consume(window, cx);
                             popover.update(cx, |state, cx| state.dismiss(window, cx));
                             cx.notify(parent);

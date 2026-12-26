@@ -614,6 +614,112 @@ crate::actions!(tcode_sidebar =>
     struct LeaveHost(HostKey);
 );
 
+struct ProjectMenu {
+    key: ProjectKey,
+    project: tcode_core::project::Project,
+    image_host: crate::store::ImageHost,
+    full: bool,
+    view_only: bool,
+    local: bool,
+    can_archive: bool,
+    move_label: Option<Cow<'static, str>>,
+    share: Option<spaces::ShareTarget>,
+}
+
+impl ProjectMenu {
+    fn of(
+        store: &Entity<WorkspaceStore>,
+        key: ProjectKey,
+        share: Option<spaces::ShareTarget>,
+        cx: &mut App,
+    ) -> Option<Self> {
+        let move_label = if store.read(cx).project_move(&key.project_id).is_some() {
+            Some(tr!("machines.move.show_move"))
+        } else if crate::move_project_dialog::offers_move(store, cx) {
+            Some(tr!("machines.move.menu_item"))
+        } else {
+            None
+        };
+        let store = store.read(cx);
+        let project = store
+            .project(&key.project_id)
+            .filter(|project| !project.quick_chat)?
+            .clone();
+        let can_archive = store.sidebar_sessions().iter().any(|meta| {
+            meta.project_id.as_deref() == Some(key.project_id.as_str())
+                && meta.archived_at.is_none()
+                && !store.turn_running_for(&meta.id)
+        });
+        Some(Self {
+            key,
+            project,
+            image_host: store.image_host(),
+            full: store.may_operate(),
+            view_only: store.view_only(),
+            local: !store.is_remote(),
+            can_archive,
+            move_label,
+            share,
+        })
+    }
+
+    fn build(
+        self,
+        menu: crate::widgets::menu::PopupMenu,
+        cx: &App,
+    ) -> crate::widgets::menu::PopupMenu {
+        let id = self.key;
+        menu.when(self.full, |menu| {
+            menu.menu(tr!("project_icon.title"), ChangeProjectIcon(id.clone()))
+                .menu(
+                    tr!("sidebar.change_project_root"),
+                    ChangeProjectRoot(id.clone()),
+                )
+                .when_some(self.move_label, |menu, label| {
+                    menu.menu(label, MoveProjectToMachine(id.clone()))
+                })
+                .menu(
+                    tr!("sidebar.project_thread_rules"),
+                    ProjectThreadRules(id.clone()),
+                )
+        })
+        .when(!self.view_only, |menu| {
+            menu.menu_with_enable(
+                tr_s!("sidebar.archive_all"),
+                ProjectArchiveAll(id.clone()),
+                self.can_archive,
+            )
+        })
+        .when(self.full, |menu| {
+            menu.menu_element(ProjectDelete(id.clone()), |_, cx| {
+                div()
+                    .flex_1()
+                    .text_color(cx.theme().danger_foreground)
+                    .child(fade_text(tr!("sidebar.remove_project")))
+            })
+        })
+        .when(self.local, |menu| {
+            menu.menu(tr_s!("sidebar.reveal_project"), ProjectReveal(id))
+        })
+        .when_some(self.share, |menu, share| {
+            spaces::share_items(menu, &share, cx)
+        })
+    }
+
+    fn fold_into(
+        self,
+        menu: crate::widgets::menu::PopupMenu,
+        cx: &App,
+    ) -> crate::widgets::menu::PopupMenu {
+        let (host, project) = (self.image_host, self.project.clone());
+        menu.separator().submenu_about(
+            project.name.clone(),
+            move |_, _| crate::project_icon::artwork(host, &project, 16.),
+            |menu| self.build(menu, cx),
+        )
+    }
+}
+
 #[derive(Clone)]
 struct HostMenu {
     host: HostKey,
@@ -1398,18 +1504,8 @@ impl Render for SessionsSidebar {
         )
         .text_color(cx.theme().sidebar_foreground);
         let root = crate::on_actions!(
-            Self::attach_thread_actions(root, cx),
-            cx =>
-            Self::on_project_archive_all,
-            Self::on_project_thread_rules,
-            Self::on_project_delete,
-            Self::on_change_project_icon,
-            Self::on_change_project_root,
-            Self::on_project_reveal,
-            Self::on_move_project_to_machine,
-            Self::on_filter_project,
-            Self::on_toggle_share,
-            Self::on_new_space_and_share,
+            Self::attach_row_actions(root, cx),
+            cx => Self::on_filter_project,
         );
         crate::kids!(
             root,
@@ -1436,7 +1532,7 @@ impl Render for SessionsSidebar {
 }
 
 impl SessionsSidebar {
-    pub(super) fn attach_thread_actions(el: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn attach_row_actions(el: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         crate::on_actions!(
             el,
             cx =>
@@ -1464,6 +1560,15 @@ impl SessionsSidebar {
             Self::on_arrange,
             Self::on_archive,
             Self::on_delete,
+            Self::on_project_archive_all,
+            Self::on_project_thread_rules,
+            Self::on_project_delete,
+            Self::on_change_project_icon,
+            Self::on_change_project_root,
+            Self::on_project_reveal,
+            Self::on_move_project_to_machine,
+            Self::on_toggle_share,
+            Self::on_new_space_and_share,
             Self::on_add_project,
             Self::on_sort_projects,
             Self::on_manage_hosts,
