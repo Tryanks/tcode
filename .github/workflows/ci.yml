@@ -179,49 +179,7 @@ jobs:
 
       - name: Run tests
         if: runner.os != 'Linux'
-        env:
-          TCODE_TEST_HOST_PROBE: ${{ runner.temp }}
         run: cargo nextest run --workspace --tests --locked --no-fail-fast
-
-      - name: Attribute Windows console lifetime to test hosts
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          TCODE_TEST_HOST_PROBE: ${{ runner.temp }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Measure-TestConsoles([string] $sample) {
-              $now = [DateTime]::UtcNow
-              $hostsById = @{}
-              foreach ($file in (Get-ChildItem -LiteralPath $env:TCODE_TEST_HOST_PROBE -Filter 'tcode-host-*.txt')) {
-                  $hostsById[$file.BaseName] = $file
-              }
-              $children = Get-CimInstance -ClassName Win32_Process -Filter "Name = 'cmd.exe' OR Name = 'conhost.exe'" -Property Name, ParentProcessId, CreationDate, UserModeTime, KernelModeTime
-              $seen = 0
-              foreach ($child in $children) {
-                  $marker = $hostsById["tcode-host-$($child.ParentProcessId)"]
-                  if (!$marker -or $marker.LastWriteTimeUtc -gt $child.CreationDate.ToUniversalTime()) { continue }
-                  $test = [IO.File]::ReadAllText($marker.FullName)
-                  if ($test -notmatch '^[a-zA-Z0-9_:]+$') { continue }
-                  $age = [math]::Round(($now - $child.CreationDate.ToUniversalTime()).TotalMilliseconds)
-                  $cpu = [math]::Round(($child.UserModeTime + $child.KernelModeTime) / 10000)
-                  Write-Output "Test console $sample $($child.Name) $age $cpu $test"
-                  $seen++
-              }
-              Write-Output "Test console count $sample $seen"
-          }
-          Measure-TestConsoles 'suite'
-          foreach ($pass in 1..5) {
-              $out = Join-Path $env:RUNNER_TEMP "terminal-sample-$pass.log"
-              cargo nextest run --workspace --tests --locked --no-fail-fast -E 'binary_id(=tcode-runtime) & test(/^app::tests::(terminal_plugin|terminals)::/)' *> $out
-              if ($LASTEXITCODE -ne 0) {
-                  Get-Content -LiteralPath $out -Tail 50
-                  throw "Terminal sample $pass failed"
-              }
-              $results = @(Select-String -Path $out -Pattern 'app::tests::(terminal_plugin|terminals)::')
-              Write-Output "Terminal sample $pass passed with $($results.Count) case lines"
-              Measure-TestConsoles "sample-$pass"
-          }
 
       # gpui-android is outside the workspace, so the workspace run skips it;
       # its text-input tests run on any host.

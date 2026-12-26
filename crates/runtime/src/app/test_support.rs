@@ -260,15 +260,6 @@ pub(super) struct TestAppContext {
 
 impl Default for TestAppContext {
     fn default() -> Self {
-        #[cfg(windows)]
-        if let Some(dir) = std::env::var_os("TCODE_TEST_HOST_PROBE") {
-            let name = format!("tcode-host-{}.txt", std::process::id());
-            std::fs::write(
-                std::path::PathBuf::from(dir).join(name),
-                std::thread::current().name().unwrap_or_default(),
-            )
-            .unwrap();
-        }
         let (mailbox_tx, mailbox_rx) = smol::channel::unbounded();
         let (outgoing_tx, outgoing_rx) = smol::channel::unbounded();
         Self {
