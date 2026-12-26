@@ -3,6 +3,7 @@ use std::ops::Range;
 use agent::ProviderKind;
 
 use crate::collaboration::ModelRef;
+use crate::fuzzy::spells_words;
 use crate::settings::{Settings, provider_from_key, provider_key};
 
 pub const THREAD_SCHEME: &str = "tcode-thread://";
@@ -580,19 +581,6 @@ fn score_candidate(
         candidate.acp_agent_id.as_deref().and_then(non_empty_lower),
     ];
 
-    let haystack = fields
-        .iter()
-        .flatten()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !tokens
-        .iter()
-        .all(|token| contains_word_start(&haystack, token))
-    {
-        return None;
-    }
-
     let exact_primary = fields[0].as_deref() == Some(normalized_query)
         || fields[1].as_deref() == Some(normalized_query);
     let mut score = if exact_primary {
@@ -662,7 +650,7 @@ fn word_start_field_score(field: &str, token: &str, base: i32) -> Option<i32> {
     if contains_word_start(field, token) {
         return Some(base + 4);
     }
-    None
+    spells_words(field, token).then_some(base + 6)
 }
 
 fn is_word_start(text: &str, byte_index: usize) -> bool {
@@ -919,6 +907,17 @@ mod tests {
         assert_eq!(rank("opus:opencode"), vec!["opencode:opus"]);
         assert_eq!(rank("gpt-5"), vec!["codex:gpt"]);
         assert_eq!(rank("gpt:work"), vec!["codex:gpt"]);
+        for joined in ["opus4.5", "opus45", "claudeopus4", "claude4.5", "op4.5"] {
+            assert_eq!(
+                rank(joined),
+                vec!["opencode:opus", "claude:opus"],
+                "{joined}"
+            );
+        }
+        assert_eq!(rank("gpt5.4"), vec!["codex:gpt"]);
+        assert!(rank("clop").is_empty());
+        assert!(rank("opus5.6").is_empty());
+        assert!(rank("..").is_empty());
 
         let many: Vec<String> = (0..12).map(|index| format!("GPT-5.{index}")).collect();
         let capped = rank_agents(&many, "gpt", |name| AgentCandidate {
