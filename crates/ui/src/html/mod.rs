@@ -8,8 +8,10 @@ mod style;
 mod svg;
 mod text;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -183,7 +185,7 @@ struct Computed {
     before: HashMap<NodeId, ComputedStyle>,
     after: HashMap<NodeId, ComputedStyle>,
     pictures: HashMap<NodeId, PictureOf>,
-    symbols: Vec<(String, String)>,
+    svg_elements: HashMap<String, (NodeId, Range<usize>)>,
     measures: RefCell<Option<HashMap<NodeId, Rc<[f32]>>>>,
     left_out: bool,
 }
@@ -217,21 +219,24 @@ impl Computed {
             before: HashMap::new(),
             after: HashMap::new(),
             pictures: HashMap::new(),
-            symbols: doc
-                .nodes
-                .iter()
-                .filter_map(|node| match &node.kind {
-                    dom::NodeKind::Element(el) => el.raw_svg.as_deref(),
-                    dom::NodeKind::Text(_) => None,
-                })
-                .filter(|raw| raw.contains("<symbol"))
-                .flat_map(svg::symbols_of)
-                .collect(),
+            svg_elements: HashMap::new(),
             left_out: false,
             measures: RefCell::new(None),
             root,
             theme: theme.clone(),
         };
+        for (id, node) in doc.nodes.iter().enumerate() {
+            if let dom::NodeKind::Element(el) = &node.kind
+                && let Some(raw) = &el.raw_svg
+            {
+                for (name, element) in svg::named_elements(raw) {
+                    computed
+                        .svg_elements
+                        .entry(name.to_owned())
+                        .or_insert((id, element));
+                }
+            }
+        }
         computed.styles.resize_with(doc.nodes.len(), || None);
         let root = computed.root.clone();
         computed.descend(&doc.roots, &root, &mut cascade, &mut Vec::new());
@@ -269,9 +274,8 @@ impl Computed {
                             self.styles[id] = Some(style);
                             continue;
                         }
-                        let raw = svg::with_css_size(raw, style.width_px(), style.height_px());
-                        let raw = svg::with_symbols(&raw, &self.symbols);
                         let css = PageCss::of(page_css, cascade, id, &style);
+                        let raw = self.whole_svg(doc, raw, &style, &css);
                         let cost = (raw.len() + css.len()) / 64;
                         if cascade.budget.spend(cost) {
                             let page = self.theme.svg_page(&style);
@@ -342,14 +346,28 @@ impl Computed {
         self.pictures.get(&id)
     }
 
+    fn whole_svg<'a>(
+        &self,
+        doc: &Document,
+        raw: &'a str,
+        style: &ComputedStyle,
+        css: &str,
+    ) -> Cow<'a, str> {
+        let raw = svg::with_css_size(raw, style.width_px(), style.height_px());
+        let paint = style.svg_paint.as_deref().unwrap_or_default();
+        svg::with_referenced(raw, [css, paint], |id| {
+            let (node, element) = self.svg_elements.get(id)?;
+            doc.element(*node)?.raw_svg.as_deref()?.get(element.clone())
+        })
+    }
+
     fn prepare_svg(&self, doc: &Document, node: NodeId) -> Option<svg::PreparedSvg> {
         let style = self.style(node)?;
         let raw = doc.element(node)?.raw_svg.as_deref()?;
-        let raw = svg::with_css_size(raw, style.width_px(), style.height_px());
-        let raw = svg::with_symbols(&raw, &self.symbols);
         let PictureOf::Svg { css, .. } = self.picture(node)? else {
             return None;
         };
+        let raw = self.whole_svg(doc, raw, style, css);
         let page = self.theme.svg_page(style);
         svg::prepare_svg(&raw, &page, css, style.svg_paint.as_deref())
     }
