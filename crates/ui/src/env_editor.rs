@@ -19,6 +19,13 @@ struct Row {
     _subscriptions: [Subscription; 2],
 }
 
+impl Row {
+    fn variable_name(&self, cx: &App) -> Option<String> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        (!name.is_empty()).then_some(name)
+    }
+}
+
 pub(crate) struct EnvEditor {
     id: SharedString,
     rows: Vec<Row>,
@@ -71,12 +78,17 @@ impl EnvEditor {
     }
 
     pub(crate) fn shows(&self, env: &[EnvVar], cx: &App) -> bool {
-        self.rows.len() == env.len()
-            && self.rows.iter().zip(env).all(|(row, var)| {
-                row.name.read(cx).value().trim() == var.name
+        let mut vars = env.iter();
+        self.rows.iter().all(|row| {
+            let Some(name) = row.variable_name(cx) else {
+                return true;
+            };
+            vars.next().is_some_and(|var| {
+                name == var.name
                     && row.sensitive == var.sensitive
                     && (var.sensitive || row.value.read(cx).value() == var.value)
             })
+        }) && vars.next().is_none()
     }
 
     pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -120,10 +132,9 @@ impl EnvEditor {
         let mut secrets = Vec::new();
         let mut sensitive = HashSet::new();
         for row in &mut self.rows {
-            let name = row.name.read(cx).value().trim().to_string();
-            if name.is_empty() {
+            let Some(name) = row.variable_name(cx) else {
                 continue;
-            }
+            };
             let value = row.value.read(cx).value().to_string();
             if row.sensitive {
                 if !value.is_empty() {
@@ -148,7 +159,7 @@ impl EnvEditor {
             .rows
             .iter()
             .filter(|row| row.sensitive && row.stored)
-            .map(|row| row.name.read(cx).value().trim().to_string())
+            .filter_map(|row| row.variable_name(cx))
             .collect();
         (self.commit)(env, secrets, cx);
         cx.notify();
@@ -221,18 +232,23 @@ impl Render for EnvEditor {
             };
             kids!(
                 h_flex().w_full().pt_2().gap_2().items_center(),
-                div().grow_min().child(
+                div().grow_min().dbg(format!("{id}-name-{key}")).child(
                     Input::new(&row.name).placeholder(tr!("providers.env.name_placeholder")),
                 ),
                 div()
                     .grow_min()
                     .child(Input::new(&row.value).placeholder(value_placeholder)),
-                Switch::new(ss!("{id}-sensitive-{key}"))
-                    .checked(row.sensitive)
-                    .tooltip(tr!("providers.env.sensitive"))
-                    .on_click(cx.listener(move |this, _: &bool, window, cx| {
-                        this.toggle_sensitive(key, window, cx)
-                    })),
+                div()
+                    .flex_none()
+                    .dbg(format!("{id}-sensitive-{key}"))
+                    .child(
+                        Switch::new(ss!("{id}-sensitive-{key}"))
+                            .checked(row.sensitive)
+                            .tooltip(tr!("providers.env.sensitive"))
+                            .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                                this.toggle_sensitive(key, window, cx)
+                            }))
+                    ),
                 Button::new(ss!("{id}-remove-{key}"))
                     .ghost_xs()
                     .icon(IconName::Delete)
