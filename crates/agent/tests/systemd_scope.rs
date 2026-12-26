@@ -161,7 +161,10 @@ fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
 
         let pty_scoped = agent::scoped_program(
             "/bin/sh".into(),
-            vec!["-c".into(), "cat /proc/self/cgroup".into()],
+            vec![
+                "-c".into(),
+                "value=kept; echo \"literal=${value}\"; cat /proc/self/cgroup".into(),
+            ],
             Some(&canonical_dir),
             Vec::new(),
         );
@@ -174,10 +177,30 @@ fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
         assert!(pty_out.status.success());
         let pty_cg = String::from_utf8_lossy(&pty_out.stdout);
         assert!(
+            pty_cg.contains("literal=kept"),
+            "the scope rewrote the command's arguments: {pty_cg}"
+        );
+        assert!(
             pty_cg.contains(expected_segment),
             "scoped_program ran outside transient scope: {pty_cg}"
         );
         drop(pty_scoped.scope);
+
+        let mut session = agent::command("/bin/sh");
+        session
+            .args([
+                "-c",
+                "mkfifo ask answer; (read line <ask; echo \"$line\" >answer) </dev/null >/dev/null 2>&1 &",
+            ])
+            .current_dir(&work_dir);
+        let (mut session, scope) = agent::scope_command(session);
+        assert!(session.status().unwrap().success());
+        scope.unwrap().leave_running();
+        std::fs::write(work_dir.join("ask"), "still here\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(work_dir.join("answer")).unwrap(),
+            "still here\n"
+        );
     } else {
         drop(scope);
     }

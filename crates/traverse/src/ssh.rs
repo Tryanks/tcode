@@ -391,7 +391,10 @@ async fn run_pipes(
         }
     };
     command.current_dir(home).envs(setup.environment);
-    let (mut command, _scope) = tcode_services::process::scope_command(command);
+    let (mut command, scope) = tcode_services::process::scope_command(command);
+    if let Some(scope) = scope {
+        scope.leave_running();
+    }
     command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -526,19 +529,12 @@ async fn run_pty(
     home: &Path,
 ) -> Option<Exit> {
     let (program, args) = pty_program(&start);
-    let label = term::shell_label(&program);
     let scoped =
         tcode_services::process::scoped_program(program, args, Some(home), setup.environment);
-    let pty = match term::RawPty::spawn_with_guard(
-        home,
-        scoped.program,
-        scoped.args,
-        label,
-        scoped.environment,
-        scoped
-            .scope
-            .map(|scope| Box::new(scope) as Box<dyn Send + Sync>),
-    ) {
+    if let Some(scope) = scoped.scope {
+        scope.leave_running();
+    }
+    let pty = match term::RawPty::spawn(home, scoped.program, scoped.args, scoped.environment) {
         Ok(pty) => pty,
         Err(error) => {
             let message = format!("tcode: could not start the shell: {error}\r\n");

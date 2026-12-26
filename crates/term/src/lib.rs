@@ -70,18 +70,7 @@ impl RawPty {
         environment: Vec<(String, String)>,
     ) -> io::Result<Self> {
         let label = pty::shell_label(&program);
-        Self::spawn_with_guard(cwd, program, args, label, environment, None)
-    }
-
-    pub fn spawn_with_guard(
-        cwd: &Path,
-        program: String,
-        args: Vec<String>,
-        label: String,
-        environment: Vec<(String, String)>,
-        guard: Option<Box<dyn Send + Sync>>,
-    ) -> io::Result<Self> {
-        let pty = PtyHandle::spawn_with_guard(cwd, program, args, label, environment, guard)?;
+        let pty = PtyHandle::spawn_with_guard(cwd, program, args, label, environment, None)?;
         let events = pty.events();
         Ok(Self { pty, events })
     }
@@ -228,12 +217,6 @@ pub struct Terminal {
 impl Terminal {
     pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
         Self::from_pty(PtyHandle::spawn(cwd)?)
-    }
-
-    pub fn spawn_shell_command(cwd: impl AsRef<Path>, command: &str) -> io::Result<Self> {
-        let (shell, args) = pty::shell_command(command);
-        let label = pty::shell_label(&shell);
-        Self::from_pty(PtyHandle::spawn_command(cwd, shell, args, label)?)
     }
 
     pub fn spawn_with_guard(

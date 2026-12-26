@@ -59,8 +59,9 @@ fn load_process(pid: u32) -> Option<ProcessInfo> {
         .to_string();
     if name == "systemd-run"
         || (name == "sh"
-            && std::fs::read(proc.join("cmdline"))
-                .is_ok_and(|cmdline| cmdline.starts_with(b"tcode-scope\0")))
+            && std::fs::read(proc.join("cmdline")).is_ok_and(|cmdline| {
+                cmdline.split(|byte| *byte == 0).nth(3) == Some(b"tcode-scope")
+            }))
     {
         return None;
     }

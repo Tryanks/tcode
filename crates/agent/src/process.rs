@@ -86,6 +86,46 @@ impl HarnessCommand {
         }
     }
 
+    pub(crate) fn arg(&mut self, arg: impl AsRef<std::ffi::OsStr>) -> &mut Self {
+        self.command.arg(arg);
+        self
+    }
+
+    pub(crate) fn args<S: AsRef<std::ffi::OsStr>>(
+        &mut self,
+        args: impl IntoIterator<Item = S>,
+    ) -> &mut Self {
+        self.command.args(args);
+        self
+    }
+
+    pub(crate) fn env(
+        &mut self,
+        key: impl AsRef<std::ffi::OsStr>,
+        value: impl AsRef<std::ffi::OsStr>,
+    ) -> &mut Self {
+        self.command.env(key, value);
+        self
+    }
+
+    pub(crate) fn envs<K: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(
+        &mut self,
+        vars: impl IntoIterator<Item = (K, V)>,
+    ) -> &mut Self {
+        self.command.envs(vars);
+        self
+    }
+
+    pub(crate) fn env_remove(&mut self, key: impl AsRef<std::ffi::OsStr>) -> &mut Self {
+        self.command.env_remove(key);
+        self
+    }
+
+    pub(crate) fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+        self.command.current_dir(dir);
+        self
+    }
+
     pub(crate) fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
         self.stdin = Some(cfg.into());
         self
@@ -169,20 +209,6 @@ impl HarnessCommand {
             async_cmd.stderr(stderr);
         }
         ProcessTree::spawn_with_scope(scope, || async_cmd.spawn())
-    }
-}
-
-impl std::ops::Deref for HarnessCommand {
-    type Target = std::process::Command;
-
-    fn deref(&self) -> &Self::Target {
-        &self.command
-    }
-}
-
-impl std::ops::DerefMut for HarnessCommand {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.command
     }
 }
 
@@ -965,7 +991,7 @@ macro_rules! define_spawn_piped {
             for (key, value) in launch_env.pairs(provider) {
                 cmd.env(key, value);
             }
-            refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
+            refuse_batch_line_breaks(cmd.command.get_program(), cmd.command.get_args())?;
             let tree = cmd.$spawn_method().map_err(|err| {
                 AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
             })?;
@@ -1107,7 +1133,7 @@ mod tests {
         }
 
         let mut cmd = harness_command(&exe);
-        this_test(&mut cmd, "harness");
+        this_test(&mut cmd.command, "harness");
         let mut harness = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1166,7 +1192,7 @@ mod tests {
         }
 
         let mut cmd = harness_command(&exe);
-        this_test(&mut cmd, "harness");
+        this_test(&mut cmd.command, "harness");
         let mut harness = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

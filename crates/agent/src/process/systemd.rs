@@ -12,13 +12,23 @@ pub struct ScopedProgram {
 #[derive(Debug)]
 pub struct ChildScope {
     #[cfg(target_os = "linux")]
-    inner: LinuxChildScope,
+    inner: Option<LinuxChildScope>,
 }
 
 impl ChildScope {
     pub fn kill(&self) {
         #[cfg(target_os = "linux")]
-        self.inner.kill();
+        if let Some(scope) = &self.inner {
+            scope.kill();
+        }
+    }
+
+    pub fn leave_running(self) {
+        #[cfg(target_os = "linux")]
+        {
+            let mut scope = self;
+            scope.inner = None;
+        }
     }
 }
 
@@ -60,6 +70,7 @@ exec \"$@\"";
         runtime_dir: OsString,
         dbus_addr: Option<OsString>,
         slice_cgroup_dir: PathBuf,
+        scope_args: Vec<String>,
     }
 
     #[derive(Debug)]
@@ -106,9 +117,8 @@ exec \"$@\"";
     }
 
     pub fn isolate_children() -> Option<&'static str> {
-        let manager = MANAGER.get_or_init(SystemdManager::detect).as_ref()?;
+        MANAGER.get_or_init(SystemdManager::detect).as_ref()?;
         ENABLED.store(true, Ordering::Release);
-        let _ = manager;
         Some(AGENT_SLICE)
     }
 
@@ -125,6 +135,11 @@ exec \"$@\"";
                 log::info!("systemd user scopes off: cgroup v2 hierarchy unavailable");
                 return None;
             }
+            let own_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+            let Some(owner) = parse_owner(&own_cgroup) else {
+                log::info!("systemd user scopes off: this host is a service of the system manager");
+                return None;
+            };
             let runtime_dir = detect_runtime_dir()?;
             let dbus_addr = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").filter(|v| !v.is_empty());
             let runtime_path = Path::new(&runtime_dir);
@@ -139,30 +154,35 @@ exec \"$@\"";
             let systemctl = crate::find_on_path("systemctl");
 
             let probe_unit = format!("tcode-probe-{}.scope", short_uuid());
-            let mut probe = crate::process::command(&systemd_run);
-            probe
-                .env("XDG_RUNTIME_DIR", &runtime_dir)
-                .args([
-                    "--user",
-                    "--scope",
-                    "--quiet",
-                    "--collect",
-                    &format!("--slice={AGENT_SLICE}"),
-                    &format!("--unit={probe_unit}"),
-                    "--property=TimeoutStopSec=10s",
-                    "--property=Delegate=yes",
-                    "--",
-                    "/bin/sh",
-                    "-c",
-                    "while IFS= read -r line; do printf '%s\\n' \"$line\"; done </proc/self/cgroup",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            if let Some(dbus) = &dbus_addr {
-                probe.env("DBUS_SESSION_BUS_ADDRESS", dbus);
+            let run_probe = |scope_args: &[String]| {
+                let mut probe = crate::process::command(&systemd_run);
+                probe
+                    .env("XDG_RUNTIME_DIR", &runtime_dir)
+                    .args(scope_args)
+                    .arg(format!("--unit={probe_unit}"))
+                    .args([
+                        "--",
+                        "/bin/sh",
+                        "-c",
+                        "while IFS= read -r line; do printf '%s\\n' \"$line\"; done </proc/self/cgroup",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                if let Some(dbus) = &dbus_addr {
+                    probe.env("DBUS_SESSION_BUS_ADDRESS", dbus);
+                }
+                probe.output()
+            };
+            let mut scope_args = scope_args(&owner);
+            let before_254 = scope_args.clone();
+            scope_args.push("--expand-environment=no".to_owned());
+            let mut probed = run_probe(&scope_args);
+            if !probed.as_ref().is_ok_and(|output| output.status.success()) {
+                scope_args = before_254;
+                probed = run_probe(&scope_args);
             }
-            let output = match probe.output() {
+            let output = match probed {
                 Ok(output) if output.status.success() => output,
                 Ok(output) => {
                     log::info!(
@@ -189,6 +209,7 @@ exec \"$@\"";
                 runtime_dir,
                 dbus_addr,
                 slice_cgroup_dir,
+                scope_args,
             })
         }
 
@@ -196,16 +217,59 @@ exec \"$@\"";
             let unit = unit_name(program);
             let cgroup_dir = self.slice_cgroup_dir.join(&unit);
             let scope = ChildScope {
-                inner: LinuxChildScope {
+                inner: Some(LinuxChildScope {
                     unit: unit.clone(),
                     cgroup_dir,
                     systemctl: self.systemctl.clone(),
                     runtime_dir: self.runtime_dir.clone(),
                     dbus_addr: self.dbus_addr.clone(),
-                },
+                }),
             };
             (unit, scope)
         }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Owner {
+        UserService(String),
+        Session,
+    }
+
+    fn parse_owner(cgroup_text: &str) -> Option<Owner> {
+        let path = cgroup_text
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))?
+            .trim();
+        let mut units = path.split('/').filter(|unit| unit.ends_with(".service"));
+        let Some(outermost) = units.next() else {
+            return Some(Owner::Session);
+        };
+        if !outermost.starts_with("user@") {
+            return None;
+        }
+        Some(match units.next_back() {
+            Some(unit) => Owner::UserService(unit.to_owned()),
+            None => Owner::Session,
+        })
+    }
+
+    fn scope_args(owner: &Owner) -> Vec<String> {
+        let mut args = [
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "--property=TimeoutStopSec=10s",
+            "--property=Delegate=yes",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        args.push(format!("--slice={AGENT_SLICE}"));
+        if let Owner::UserService(unit) = owner {
+            args.push(format!("--property=StopPropagatedFrom={unit}"));
+            args.push(format!("--property=Before={unit}"));
+        }
+        args
     }
 
     fn detect_runtime_dir() -> Option<OsString> {
@@ -319,14 +383,9 @@ exec \"$@\"";
             .arg("tcode-scope")
             .arg(&manager.runtime_dir)
             .arg(&manager.systemd_run)
-            .args(["--user", "--scope", "--quiet", "--collect"])
-            .arg(format!("--slice={AGENT_SLICE}"))
+            .args(&manager.scope_args)
             .arg(format!("--unit={unit}"))
-            .args([
-                "--property=TimeoutStopSec=10s",
-                "--property=Delegate=yes",
-                "--",
-            ])
+            .arg("--")
             .arg(resolved)
             .args(command.get_args());
         if let Some(dir) = command.get_current_dir() {
@@ -389,33 +448,12 @@ exec \"$@\"";
         {
             environment.push(("DBUS_SESSION_BUS_ADDRESS".to_owned(), dbus.to_owned()));
         }
-        let mut wrapped_args = Vec::with_capacity(14 + args.len());
-        wrapped_args.extend(
-            [
-                "-c",
-                LAUNCH_SCRIPT,
-                "tcode-scope",
-                runtime_dir,
-                systemd_run,
-                "--user",
-                "--scope",
-                "--quiet",
-                "--collect",
-            ]
-            .into_iter()
-            .map(str::to_owned),
-        );
-        wrapped_args.push(format!("--slice={AGENT_SLICE}"));
+        let mut wrapped_args = ["-c", LAUNCH_SCRIPT, "tcode-scope", runtime_dir, systemd_run]
+            .map(str::to_owned)
+            .to_vec();
+        wrapped_args.extend(manager.scope_args.iter().cloned());
         wrapped_args.push(format!("--unit={unit}"));
-        wrapped_args.extend(
-            [
-                "--property=TimeoutStopSec=10s",
-                "--property=Delegate=yes",
-                "--",
-            ]
-            .into_iter()
-            .map(str::to_owned),
-        );
+        wrapped_args.push("--".to_owned());
         wrapped_args.push(resolved);
         wrapped_args.extend(args);
         ScopedProgram {
@@ -453,6 +491,26 @@ exec \"$@\"";
                 parse_slice_cgroup_dir("0::/\n", "tcode-probe-1234abcd.scope"),
                 None
             );
+        }
+
+        #[test]
+        fn scopes_follow_the_user_service_the_host_runs_as() {
+            let owner = |path: &str| parse_owner(&format!("0::{path}\n"));
+            assert_eq!(
+                owner(
+                    "/user.slice/user-1000.slice/user@1000.service/app.slice/tcode-headless.service"
+                ),
+                Some(Owner::UserService("tcode-headless.service".to_owned()))
+            );
+            assert_eq!(
+                owner("/user.slice/user-1000.slice/session-3.scope"),
+                Some(Owner::Session)
+            );
+            assert_eq!(
+                owner("/user.slice/user-1000.slice/user@1000.service/tmux-spawn-1.scope"),
+                Some(Owner::Session)
+            );
+            assert_eq!(owner("/system.slice/tcode-headless.service"), None);
         }
     }
 }
