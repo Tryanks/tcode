@@ -656,3 +656,33 @@ fn the_model_catalog_offers_each_model_with_its_variants_in_opencodes_order() {
         ])
     );
 }
+
+#[test]
+fn a_step_refused_by_a_usage_limit_says_when_to_go_on() {
+    for (error, expected) in [
+        (
+            r#"{"type":"provider.go-limit","message":"limit","retryAfterMs":60000}"#,
+            Some(1_793_562_983),
+        ),
+        (
+            r#"{"type":"provider.rate-limit","message":"limit","retryAfterMs":18000000}"#,
+            Some(1_793_580_923),
+        ),
+        (
+            r#"{"type":"provider.rate-limit","message":"busy","retryAfterMs":2000}"#,
+            None,
+        ),
+        (r#"{"type":"provider.quota","message":"no credit"}"#, None),
+    ] {
+        let mut mapper = Mapper::new("ses_root".into(), Vec::new(), HashMap::new());
+        let error: Value = serde_json::from_str(error).unwrap();
+        let mapped = mapper
+            .on_event(&json!({"id":"evt","created":1_793_562_923_000_u64,"type":"session.step.failed","data":{"sessionID":"ses_root","assistantMessageID":"msg","error":error}}))
+            .unwrap();
+        let reset = mapped.events.iter().find_map(|event| match event {
+            AgentEvent::UsageLimitReached { resets_at } => Some(*resets_at),
+            _ => None,
+        });
+        assert_eq!(reset, expected, "{error}");
+    }
+}

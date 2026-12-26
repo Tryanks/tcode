@@ -420,6 +420,28 @@ pub async fn read_usage(
     }
 }
 
+fn spent_allowance_reset(usage: &Value, model: &str) -> Option<u64> {
+    let allowance = if model.starts_with("gemini") {
+        "gemini-"
+    } else {
+        "3p-"
+    };
+    usage
+        .arr_ptr("/command/data/groups")?
+        .iter()
+        .flat_map(|group| group.arr_slice("buckets"))
+        .filter(|bucket| {
+            bucket
+                .str_at("id")
+                .is_some_and(|id| id.starts_with(allowance))
+                && bucket
+                    .f64_at("remaining_fraction")
+                    .is_some_and(|left| left <= 0.0)
+        })
+        .filter_map(|bucket| acp_session::unix_secs(bucket.str_at("reset_time")?))
+        .max()
+}
+
 async fn usage_report(
     binary_path: Option<&Path>,
     launch_env: &LaunchEnv,
@@ -574,6 +596,7 @@ struct Antigravity {
     watchdog: Arc<watchdog::Watchdog>,
     models: Arc<ModelWatch>,
     clock: Mutex<Option<crate::Clock>>,
+    launched_as: Mutex<Option<(Option<PathBuf>, LaunchEnv)>>,
     mcp_servers: Arc<Mutex<Vec<String>>>,
 }
 
@@ -984,6 +1007,8 @@ impl Dialect for Antigravity {
         }
 
         *self.clock.lock_recover() = Some(opts.clock.clone());
+        *self.launched_as.lock_recover() =
+            Some((opts.binary_path.clone(), opts.launch_env.clone()));
         let watchdog = watchdog::run(
             self.watchdog.clone(),
             setup.state.clone(),
@@ -1294,6 +1319,22 @@ impl Dialect for Antigravity {
             status,
             message,
             usage: acp_session::merge_prompt_usage(state, result.as_ref().ok(), false),
+        }
+    }
+
+    async fn usage_limit_reset(
+        &self,
+        _connection: &Connection,
+        model: Option<String>,
+    ) -> Option<u64> {
+        let model = model?;
+        let (binary, launch_env) = self.launched_as.lock_recover().clone()?;
+        match read_usage(binary, launch_env).await {
+            Ok(usage) => spent_allowance_reset(&usage, &model),
+            Err(err) => {
+                log::debug!("Antigravity usage unavailable: {err}");
+                None
+            }
         }
     }
 
@@ -2059,5 +2100,23 @@ mod tests {
             pdf.as_slice(),
             [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. })] if image_reads.is_empty()
         );
+    }
+
+    #[test]
+    fn a_spent_allowance_is_the_one_the_model_draws_on() {
+        let usage = json!({"status": "SUCCESS", "command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-01-08T00:00:00Z"},
+                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.0, "reset_time": "2026-01-02T03:00:00Z"}
+            ]},
+            {"name": "Claude and GPT models", "buckets": [
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-01-08T00:00:00Z"}
+            ]}
+        ]}}});
+        assert_eq!(
+            spent_allowance_reset(&usage, "gemini-3.5-pro"),
+            Some(1_767_830_400)
+        );
+        assert_eq!(spent_allowance_reset(&usage, "claude-opus"), None);
     }
 }

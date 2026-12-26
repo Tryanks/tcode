@@ -33,6 +33,7 @@ const QUEUE_CHANGED: &str = "_x.ai/queue/changed";
 const TASK_BACKGROUNDED: &str = "_x.ai/task_backgrounded";
 const TASK_COMPLETED: &str = "_x.ai/task_completed";
 const SESSION_NOTIFICATION: &str = "_x.ai/session_notification";
+const BILLING: &str = "_x.ai/billing";
 const FORK: &str = "_x.ai/session/fork";
 const REWIND_POINTS: &str = "_x.ai/rewind/points";
 const REWIND_EXECUTE: &str = "_x.ai/rewind/execute";
@@ -710,6 +711,20 @@ impl Dialect for Grok {
         }
     }
 
+    async fn usage_limit_reset(
+        &self,
+        connection: &acp_session::Connection,
+        _model: Option<String>,
+    ) -> Option<u64> {
+        match connection.call_untyped(BILLING, json!({})).await {
+            Ok(billing) => spent_credits_reset(&billing),
+            Err(err) => {
+                log::debug!("Grok billing unavailable: {}", describe(&err));
+                None
+            }
+        }
+    }
+
     async fn steer(
         &self,
         session: &Session,
@@ -896,6 +911,23 @@ impl Dialect for Grok {
         }
         events
     }
+}
+
+fn spent_credits_reset(billing: &Value) -> Option<u64> {
+    let config = billing.get("config")?;
+    let cents = |key: &str| {
+        config
+            .get(key)
+            .and_then(|cents| cents.i64_at("val"))
+            .unwrap_or(0)
+    };
+    let spent = config.f64_at("creditUsagePercent")? >= 100.0
+        && cents("prepaidBalance") <= 0
+        && cents("onDemandUsed") >= cents("onDemandCap");
+    spent
+        .then(|| config.str_ptr("/currentPeriod/end"))
+        .flatten()
+        .and_then(acp_session::unix_secs)
 }
 
 fn failure_message(err: &agent_client_protocol::Error) -> String {
@@ -1592,5 +1624,27 @@ mod tests {
             serde_json::to_value(rewound).unwrap(),
             json!({"type": "rewind_completed", "checkpoint_id": "1", "mode": "files_and_conversation", "prefill": "Count, edit, ask and echo", "later_history": "truncated", "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}})
         );
+    }
+
+    /// Shape: `BillingConfigResponse` in xai-org/grok-build, `xai-grok-shell/src/extensions/billing.rs`.
+    #[test]
+    fn only_credits_with_nothing_left_to_draw_on_name_a_reset() {
+        let billing = |used: f64, prepaid: i64, cap: i64| {
+            json!({"config": {
+                "creditUsagePercent": used,
+                "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-01-01T00:00:00Z", "end": "2026-01-08T00:00:00Z"},
+                "prepaidBalance": {"val": prepaid},
+                "onDemandCap": {"val": cap},
+                "onDemandUsed": {}
+            }})
+        };
+        for (used, prepaid, cap, expected) in [
+            (100.0, 0, 0, Some(1_767_830_400)),
+            (80.0, 0, 0, None),
+            (100.0, 500, 0, None),
+            (100.0, 0, 500, None),
+        ] {
+            assert_eq!(spent_credits_reset(&billing(used, prepaid, cap)), expected);
+        }
     }
 }

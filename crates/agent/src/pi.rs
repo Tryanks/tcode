@@ -265,9 +265,7 @@ async fn build_actor(
                 "writing Tcode's MCP servers and instructions for pi: {err}"
             ))
         })?;
-    if let Some(extension) = &launch_files.extension {
-        cmd.arg("--extension").arg(extension.path());
-    }
+    cmd.arg("--extension").arg(launch_files.extension.path());
     cmd.current_dir(&opts.cwd);
     let crate::process::PipedChild {
         child,
@@ -747,12 +745,7 @@ impl PiActor {
     }
 
     fn refused_tcode_servers(&self, message: &Value) -> bool {
-        let Some(extension) = self
-            .launch_files
-            .extension
-            .as_ref()
-            .and_then(|file| file.path().file_name())
-        else {
+        let Some(extension) = self.launch_files.extension.path().file_name() else {
             return false;
         };
         message.str_at("event") == Some("register_mcp_server")
@@ -1043,6 +1036,10 @@ impl PiActor {
             return;
         }
         if method != "confirm" {
+            if let Some(refusal) = refusal_status(message) {
+                self.mapper.refusal = refusal;
+                return;
+            }
             if let Some(warning) = extension_notice(message) {
                 self.events.warn(warning).await;
                 return;
@@ -1191,6 +1188,7 @@ struct PiMapper {
     interrupt_pending: bool,
     failed: bool,
     failure: Option<String>,
+    refusal: Value,
     tool_items: HashMap<String, PiTool>,
     assistant_ids: HashMap<u64, (String, u32)>,
     streaming_assistant: Option<String>,
@@ -1213,14 +1211,20 @@ impl PiMapper {
         match message.str_at("type").unwrap_or("") {
             "agent_start" => {
                 self.failure = None;
+                self.refusal = Value::Null;
                 self.start_turn()
             }
             "agent_end" => match &self.failure {
                 Some(reason) if !message.flag("willRetry") => {
-                    vec![AgentEvent::Error {
+                    let mut events = vec![AgentEvent::Error {
                         message: reason.clone(),
                         fatal: false,
-                    }]
+                    }];
+                    events.extend(
+                        refusal_reset(&self.refusal)
+                            .map(|resets_at| AgentEvent::UsageLimitReached { resets_at }),
+                    );
+                    events
                 }
                 _ => Vec::new(),
             },
@@ -1940,8 +1944,43 @@ fn extension_error(message: &Value) -> AgentEvent {
     }
 }
 
+const REFUSAL_STATUS: &str = "tcode-provider-refusal";
+const LONGEST_NATIVE_RETRY_WAIT_SECS: u64 = 60;
+
+fn refusal_status(message: &Value) -> Option<Value> {
+    (message.str_at("method") == Some("setStatus")
+        && message.str_at("statusKey") == Some(REFUSAL_STATUS))
+    .then(|| {
+        message
+            .str_at("statusText")
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or(Value::Null)
+    })
+}
+
+fn refusal_reset(refusal: &Value) -> Option<u64> {
+    if let Some(resets_at) = refusal.pointer("/error/resets_at").and_then(Value::as_u64) {
+        return Some(resets_at);
+    }
+    let headers = refusal.get("headers")?;
+    let number = |name: &str| headers.str_at(name)?.trim().parse::<f64>().ok();
+    let full_window = ["primary", "secondary"]
+        .into_iter()
+        .filter(|window| {
+            number(&format!("x-codex-{window}-used-percent")).is_some_and(|used| used >= 100.0)
+        })
+        .filter_map(|window| number(&format!("x-codex-{window}-reset-at")))
+        .map(|at| at as u64)
+        .max();
+    full_window.or_else(|| {
+        let wait = number("retry-after")? as u64;
+        (wait > LONGEST_NATIVE_RETRY_WAIT_SECS)
+            .then_some((refusal.u64_at("at")? / 1000).saturating_add(wait))
+    })
+}
+
 struct LaunchFiles {
-    extension: Option<LaunchFile>,
+    extension: LaunchFile,
     instructions: Option<LaunchFile>,
 }
 
@@ -1950,12 +1989,11 @@ impl LaunchFiles {
         let instructions = instructions
             .map(|text| LaunchFile::write("tcode-pi-instructions", "md", text))
             .transpose()?;
-        let extension = (!servers.is_empty() || instructions.is_some())
-            .then(|| {
-                let text = launch_extension(servers, instructions.as_ref().map(LaunchFile::path));
-                LaunchFile::write("tcode-pi-extension", "ts", &text)
-            })
-            .transpose()?;
+        let extension = LaunchFile::write(
+            "tcode-pi-extension",
+            "ts",
+            &launch_extension(servers, instructions.as_ref().map(LaunchFile::path)),
+        )?;
         Ok(Self {
             extension,
             instructions,
@@ -1990,10 +2028,26 @@ export default function (pi) {{
       event.systemPromptOptions.sections.tcode_instructions = readFileSync(instructions, "utf8");
     }}
   }});
+  let refused = false;
+  const report = (ctx, refusal) => {{
+    if (refusal || refused) {{
+      ctx.ui.setStatus({}, refusal && JSON.stringify({{ at: Date.now(), ...refusal }}));
+    }}
+    refused = refusal !== undefined;
+  }};
+  pi.on("after_provider_response", (event, ctx) => {{
+    report(ctx, event.status === 429 ? {{ headers: event.headers }} : undefined);
+  }});
+  pi.on("provider_stream_event", (event, ctx) => {{
+    if (event.data?.type === "error" && event.data.error) {{
+      report(ctx, {{ error: event.data.error }});
+    }}
+  }});
 }}
 "#,
         Value::Object(servers),
         json!(instructions),
+        json!(REFUSAL_STATUS),
     )
 }
 

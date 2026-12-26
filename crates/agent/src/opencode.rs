@@ -1914,6 +1914,7 @@ impl Mapper {
                             message,
                             fatal: false,
                         });
+                        mapped.events.extend(usage_limit(event));
                     }
                 } else if kind == "session.execution.interrupted" {
                     self.interrupted = true;
@@ -1984,6 +1985,7 @@ impl Mapper {
                         message,
                         fatal: false,
                     });
+                    mapped.events.extend(usage_limit(event));
                 }
             }
             "session.retry.scheduled" if root => mapped.events.push(AgentEvent::RequestRetry {
@@ -2820,6 +2822,30 @@ fn step_usage(tokens: &Value) -> Option<TokenUsage> {
         ),
         prompt_tokens: Some(input.saturating_add(cache_read).saturating_add(cache_write)),
         ..TokenUsage::default()
+    })
+}
+
+const LONGEST_NATIVE_RETRY_WAIT_MS: u64 = 15 * 60 * 1000;
+
+fn usage_limit(failure: &Value) -> Option<AgentEvent> {
+    let error = failure.pointer("/data/error")?;
+    let wait = error.u64_at("retryAfterMs")?;
+    let limited = matches!(
+        error.str_at("type"),
+        Some(
+            "provider.quota"
+                | "provider.free-limit"
+                | "provider.go-limit"
+                | "provider.budget-limit"
+                | "provider.model-budget-limit"
+                | "provider.chatgpt-limit"
+        )
+    );
+    (limited || wait > LONGEST_NATIVE_RETRY_WAIT_MS).then_some(AgentEvent::UsageLimitReached {
+        resets_at: failure
+            .u64_at("created")?
+            .saturating_add(wait)
+            .div_ceil(1000),
     })
 }
 
