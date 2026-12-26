@@ -6,7 +6,7 @@ use agent::{LaunchEnv, ProviderKind};
 use futures_lite::{AsyncReadExt as _, AsyncWriteExt as _, future};
 use smol::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 
-use crate::provider_probe::provider_command;
+use crate::provider_probe::{provider_scoped_async_command, provider_std_command};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginEvent {
@@ -32,6 +32,7 @@ impl LoginHandle {
 
 pub struct LoginRun {
     child: Child,
+    _scope: Option<crate::process::ChildScope>,
     exit: future::Boxed<std::io::Result<ExitStatus>>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
@@ -50,7 +51,8 @@ pub fn start_login(
     launch_env: &LaunchEnv,
 ) -> std::io::Result<(LoginHandle, LoginRun)> {
     let env = launch_env.pairs(provider);
-    let mut child = provider_command(&binary.to_string_lossy(), &env)
+    let (mut cmd, scope) = provider_scoped_async_command(&binary.to_string_lossy(), &env);
+    let mut child = cmd
         .args(provider.harness().login_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -65,6 +67,7 @@ pub fn start_login(
         stdout: child.stdout.take(),
         stderr: child.stderr.take(),
         child,
+        _scope: scope,
         codes,
         cancelled: false,
         output: LoginOutput {
@@ -282,11 +285,13 @@ pub async fn logout(
             .map_err(|error| error.to_string());
     }
     let env = launch_env.pairs(provider);
-    let output = provider_command(&binary.to_string_lossy(), &env)
-        .args(provider.harness().logout_args)
-        .output()
-        .await
-        .map_err(|error| error.to_string())?;
+    let output = agent::tree_output({
+        let mut cmd = provider_std_command(&binary.to_string_lossy(), &env);
+        cmd.args(provider.harness().logout_args);
+        cmd
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     if output.status.success() {
         return Ok(());
     }

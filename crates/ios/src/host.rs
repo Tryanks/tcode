@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    os::fd::BorrowedFd,
     ptr,
     rc::{Rc, Weak},
     slice,
@@ -10,14 +11,14 @@ use std::{
     },
 };
 
-use tcode_client::host::{DeviceFailure, HostFuture, PickedFile};
+use tcode_client::host::{DeviceFailure, HostFuture, PickedEntry, PickedFile};
 use tcode_traverse::{NativeClientHost, lan::SystemBrowser};
 
 type ScanDone = Box<dyn FnOnce(Result<Option<String>, DeviceFailure>)>;
 
 struct PickRequest {
-    images: Vec<PickedFile>,
-    done: async_channel::Sender<Result<Vec<PickedFile>, DeviceFailure>>,
+    entries: Vec<PickedEntry>,
+    done: async_channel::Sender<Result<Vec<PickedEntry>, DeviceFailure>>,
 }
 
 thread_local! {
@@ -43,7 +44,7 @@ unsafe extern "C" {
         hint_bytes: *const u8,
         hint_length: usize,
     );
-    fn tcode_ios_host_pick_images(request_id: u64);
+    fn tcode_ios_host_pick_media(request_id: u64);
     fn tcode_ios_host_pick_files(request_id: u64);
     fn tcode_ios_host_save_image(
         request_id: u64,
@@ -101,14 +102,14 @@ fn reply<T: 'static>(
 
 fn pick(
     start: unsafe extern "C" fn(u64),
-) -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> {
+) -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> {
     let (done, receiver) = async_channel::bounded(1);
     let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
     PICK_REQUESTS.with(|requests| {
         requests.borrow_mut().insert(
             request_id,
             PickRequest {
-                images: Vec::new(),
+                entries: Vec::new(),
                 done,
             },
         );
@@ -191,7 +192,7 @@ pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<S
             };
             reply(receiver)
         })
-        .with_image_picker(|| pick(tcode_ios_host_pick_images))
+        .with_media_picker(|| pick(tcode_ios_host_pick_media))
         .with_file_picker(|| pick(tcode_ios_host_pick_files))
         .with_image_saver(save_image);
     let host = Rc::new(host);
@@ -259,7 +260,7 @@ pub extern "C" fn tcode_ios_camera_scan_completed(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tcode_ios_image_picked(
+pub extern "C" fn tcode_ios_picked_bytes(
     request_id: u64,
     name_bytes: *const u8,
     name_length: usize,
@@ -279,17 +280,64 @@ pub extern "C" fn tcode_ios_image_picked(
         // SAFETY: same as above.
         unsafe { slice::from_raw_parts(data, data_length) }.to_vec()
     };
+    picked(
+        request_id,
+        PickedEntry::Bytes(PickedFile { name, mime, bytes }),
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tcode_ios_picked_file(
+    request_id: u64,
+    name_bytes: *const u8,
+    name_length: usize,
+    fd: BorrowedFd<'_>,
+    size: u64,
+) {
+    // SAFETY: Swift keeps the name buffer alive through this call.
+    let name = unsafe { ffi_string(name_bytes, name_length) }.unwrap_or_else(|| "file".into());
+    let entry = match fd.try_clone_to_owned() {
+        Ok(fd) => PickedEntry::OpenFile {
+            name,
+            file: fd.into(),
+            size,
+        },
+        Err(error) => PickedEntry::Unreadable {
+            name,
+            error: DeviceFailure::Platform(error.to_string()),
+        },
+    };
+    picked(request_id, entry);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tcode_ios_pick_failed(
+    request_id: u64,
+    name_bytes: *const u8,
+    name_length: usize,
+    error_bytes: *const u8,
+    error_length: usize,
+) {
+    // SAFETY: Swift keeps both buffers alive through this call.
+    let name = unsafe { ffi_string(name_bytes, name_length) }.unwrap_or_else(|| "file".into());
+    // SAFETY: same as above.
+    let error = unsafe { ffi_string(error_bytes, error_length) }
+        .map_or(DeviceFailure::Unreadable, DeviceFailure::from_native);
+    picked(request_id, PickedEntry::Unreadable { name, error });
+}
+
+fn picked(request_id: u64, entry: PickedEntry) {
     PICK_REQUESTS.with(|requests| {
         if let Some(request) = requests.borrow_mut().get_mut(&request_id) {
-            request.images.push(PickedFile { name, mime, bytes });
+            request.entries.push(entry);
         } else {
-            log::warn!("image for unknown iOS picker request {request_id}");
+            log::warn!("file for unknown iOS picker request {request_id}");
         }
     });
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn tcode_ios_image_pick_finished(
+pub extern "C" fn tcode_ios_pick_finished(
     request_id: u64,
     error_bytes: *const u8,
     error_length: usize,
@@ -303,7 +351,7 @@ pub extern "C" fn tcode_ios_image_pick_finished(
     let error = unsafe { ffi_string(error_bytes, error_length) };
     let _ = request.done.try_send(match error {
         Some(error) => Err(DeviceFailure::from_native(error)),
-        None => Ok(request.images),
+        None => Ok(request.entries),
     });
 }
 

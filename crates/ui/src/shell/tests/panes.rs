@@ -1257,7 +1257,7 @@ fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppCont
 
 #[gpui::test]
 fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut TestAppContext) {
-    use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
+    use tcode_client::host::{DroppedFiles, PickedEntry, PickedFile};
     use tcode_protocol::Query;
 
     let _g = locale();
@@ -1288,7 +1288,7 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     };
     let _ = drain_uploads(&host);
     let drop_to =
-        |pt: gpui::Point<Pixels>, entries: Vec<DroppedEntry>, cx: &mut VisualTestContext| {
+        |pt: gpui::Point<Pixels>, entries: Vec<PickedEntry>, cx: &mut VisualTestContext| {
             drop_tx
                 .try_send(DroppedFiles {
                     position: Some((f32::from(pt.x), f32::from(pt.y))),
@@ -1299,7 +1299,7 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
             draw(cx);
         };
     let txt = |name: &str, bytes: &[u8]| {
-        DroppedEntry::File(PickedFile {
+        PickedEntry::Bytes(PickedFile {
             name: name.into(),
             mime: "text/plain".into(),
             bytes: bytes.to_vec(),
@@ -1310,7 +1310,7 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
     drop_to(
         target,
         vec![
-            DroppedEntry::Directory {
+            PickedEntry::Directory {
                 name: "docs".into(),
             },
             txt("notes.txt", b"hello"),

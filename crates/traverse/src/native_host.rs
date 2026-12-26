@@ -5,7 +5,7 @@ use std::{
 };
 
 use tcode_client::host::{
-    ClientHost, ClientPreferences, DeviceFailure, FileFailure, HostFuture, PickedFile, Transport,
+    ClientHost, ClientPreferences, DeviceFailure, FileFailure, HostFuture, PickedEntry, Transport,
 };
 use tcode_client::pairing::{PairInvite, PairedHost};
 
@@ -15,8 +15,7 @@ use crate::{
 };
 
 type QrScanner = dyn Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>>;
-type ImagePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>>;
-type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>>;
+type FilePicker = dyn Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>>;
 type ImageSaver = dyn Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>>;
 type EditorOpener = dyn Fn(&Path) -> Result<(), String>;
 type MulticastLock = dyn Fn(bool) + Send + Sync;
@@ -55,7 +54,7 @@ pub struct NativeClientHost {
     default_device_name: String,
     platform: Option<String>,
     qr_scanner: Option<Box<QrScanner>>,
-    image_picker: Option<Box<ImagePicker>>,
+    media_picker: Option<Box<FilePicker>>,
     file_picker: Option<Box<FilePicker>>,
     image_saver: Option<Box<ImageSaver>>,
     editor: Option<Box<EditorOpener>>,
@@ -79,7 +78,7 @@ impl NativeClientHost {
             default_device_name: device_name.into(),
             platform: default_device_platform(),
             qr_scanner: None,
-            image_picker: None,
+            media_picker: None,
             file_picker: None,
             image_saver: None,
             editor: None,
@@ -142,8 +141,8 @@ impl NativeClientHost {
         with_speech_recognizer(recognizer: impl tcode_client::speech::SpeechRecognizer + 'static) => speech = std::rc::Rc::new(recognizer);
         with_model_speech(speech: tcode_client::speech::ModelSpeech) => model_speech = speech;
         with_voice_recorder(recorder: impl tcode_client::speech::VoiceRecorder + 'static) => voice_recorder = std::rc::Rc::new(recorder);
-        with_image_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => image_picker = Box::new(picker);
-        with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
+        with_media_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => media_picker = Box::new(picker);
+        with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
         with_image_saver(save: impl Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>> + 'static) => image_saver = Box::new(save);
         with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
         with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
@@ -429,8 +428,8 @@ impl ClientHost for NativeClientHost {
 
     option_caps! {
         supports_qr => scan_qr -> Result<Option<String>, DeviceFailure> : qr_scanner;
-        supports_image_picker => pick_images -> Result<Vec<PickedFile>, DeviceFailure> : image_picker;
-        supports_file_picker => pick_files -> Result<Vec<PickedFile>, DeviceFailure> : file_picker;
+        supports_media_picker => pick_media -> Result<Vec<PickedEntry>, DeviceFailure> : media_picker;
+        supports_file_picker => pick_files -> Result<Vec<PickedEntry>, DeviceFailure> : file_picker;
     }
 }
 

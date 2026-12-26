@@ -4,15 +4,23 @@ use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
 use gpui::WeakEntity;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _};
 use std::path::Path;
 use std::sync::Arc;
+use tcode_client::host::PickedEntry;
 use tcode_core::attachments::{
     MAX_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, is_image_attachment,
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Picker {
+    Library,
+    Files,
+}
+
 #[derive(Clone)]
-pub(in super::super) enum FileSource {
+enum FileSource {
+    Open(Arc<std::fs::File>),
     Path(PathBuf),
     Bytes(Arc<Vec<u8>>),
 }
@@ -25,6 +33,11 @@ enum ChunkReader {
 impl ChunkReader {
     fn open(source: &FileSource) -> std::io::Result<Self> {
         Ok(match source {
+            FileSource::Open(file) => {
+                let mut reader = file.try_clone()?;
+                reader.rewind()?;
+                Self::File(reader)
+            }
             FileSource::Path(path) => Self::File(std::fs::File::open(path)?),
             FileSource::Bytes(bytes) => Self::Bytes {
                 bytes: bytes.clone(),
@@ -52,9 +65,17 @@ impl ChunkReader {
 }
 
 enum FileState {
-    Ready,
-    Uploading { sent: u64 },
-    Failed { error: String },
+    Existing,
+    Uploading {
+        sent: u64,
+        size: u64,
+    },
+    Failed {
+        error: String,
+        source: FileSource,
+        size: u64,
+    },
+    Uploaded,
 }
 
 pub(in super::super) struct PendingFile {
@@ -63,12 +84,18 @@ pub(in super::super) struct PendingFile {
     directory: bool,
     whole: bool,
     path: Option<PathBuf>,
-    upload: Option<(FileSource, u64)>,
     state: FileState,
     transfer: Option<Task<()>>,
 }
 
 impl PendingFile {
+    fn into_upload_path(self) -> Option<PathBuf> {
+        match self.state {
+            FileState::Existing => None,
+            _ => self.path,
+        }
+    }
+
     pub(in super::super) fn key(&self) -> gpui::SharedString {
         format!("file-{}", self.id).into()
     }
@@ -192,8 +219,7 @@ impl Composer {
                     metadata.is_dir(),
                     whole,
                     Some(path),
-                    None,
-                    FileState::Ready,
+                    FileState::Existing,
                 );
                 cx.notify();
             }
@@ -202,18 +228,6 @@ impl Composer {
         } else {
             self.admit_upload(name, FileSource::Path(path), metadata.len(), window, cx);
         }
-    }
-
-    pub(in super::super) fn add_file_bytes(
-        &mut self,
-        name: String,
-        bytes: Vec<u8>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.sync_images_session(cx);
-        let size = bytes.len() as u64;
-        self.admit_upload(name, FileSource::Bytes(Arc::new(bytes)), size, window, cx);
     }
 
     fn admit_upload(
@@ -276,7 +290,6 @@ impl Composer {
         directory: bool,
         whole: bool,
         path: Option<PathBuf>,
-        upload: Option<(FileSource, u64)>,
         state: FileState,
     ) -> u64 {
         self.next_file_id += 1;
@@ -287,7 +300,6 @@ impl Composer {
             directory,
             whole,
             path,
-            upload,
             state,
             transfer: None,
         });
@@ -307,10 +319,9 @@ impl Composer {
             false,
             size <= MAX_BYTES,
             None,
-            Some((source, size)),
-            FileState::Uploading { sent: 0 },
+            FileState::Uploading { sent: 0, size },
         );
-        self.run_upload(id, window, cx);
+        self.run_upload(id, source, size, window, cx);
         cx.notify();
         id
     }
@@ -334,11 +345,15 @@ impl Composer {
         self.pending_files.iter().any(|file| file.id == id)
     }
 
-    fn run_upload(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_upload(
+        &mut self,
+        id: u64,
+        source: FileSource,
+        size: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) else {
-            return;
-        };
-        let Some((source, size)) = file.upload.clone() else {
             return;
         };
         let session_id = self.session_id.clone().unwrap_or_default();
@@ -349,14 +364,22 @@ impl Composer {
                 this.clone(),
                 store,
                 (session_id, id, name),
-                source,
+                source.clone(),
                 size,
                 cx,
             )
             .await;
             let _ = this.update_in(cx, |composer, window, cx| {
                 let uploaded = result.is_ok();
-                composer.finish_upload(id, result, cx);
+                let state = match result {
+                    Ok(()) => FileState::Uploaded,
+                    Err(error) => FileState::Failed {
+                        error: error.to_string(),
+                        source,
+                        size,
+                    },
+                };
+                composer.finish_upload(id, state, cx);
                 composer.recording_settled(id, uploaded, window, cx);
             });
         }));
@@ -369,21 +392,18 @@ impl Composer {
     }
 
     fn set_upload_sent(&mut self, id: u64, sent: u64, cx: &mut Context<Self>) {
-        if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) {
-            file.state = FileState::Uploading { sent };
+        if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id)
+            && let FileState::Uploading { sent: progress, .. } = &mut file.state
+        {
+            *progress = sent;
             cx.notify();
         }
     }
 
-    fn finish_upload(&mut self, id: u64, result: std::io::Result<()>, cx: &mut Context<Self>) {
+    fn finish_upload(&mut self, id: u64, state: FileState, cx: &mut Context<Self>) {
         if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) {
             file.transfer = None;
-            file.state = match result {
-                Ok(()) => FileState::Ready,
-                Err(error) => FileState::Failed {
-                    error: error.to_string(),
-                },
-            };
+            file.state = state;
             cx.notify();
         }
     }
@@ -392,13 +412,17 @@ impl Composer {
         let Some(file) = self.pending_files.get_mut(index) else {
             return;
         };
+        let FileState::Failed { source, size, .. } = &file.state else {
+            return;
+        };
+        let (source, size) = (source.clone(), *size);
         let id = file.id;
         let reserved = file.path.take();
-        file.state = FileState::Uploading { sent: 0 };
+        file.state = FileState::Uploading { sent: 0, size };
         if let Some(path) = reserved {
             self.discard_host_copy(path, cx);
         }
-        self.run_upload(id, window, cx);
+        self.run_upload(id, source, size, window, cx);
         cx.notify();
     }
 
@@ -412,7 +436,7 @@ impl Composer {
     pub(in super::super) fn remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.pending_files.len() {
             let file = self.pending_files.remove(index);
-            if let (Some(_), Some(path)) = (file.upload, file.path) {
+            if let Some(path) = file.into_upload_path() {
                 self.discard_host_copy(path, cx);
             }
             cx.notify();
@@ -421,7 +445,7 @@ impl Composer {
 
     pub(in super::super) fn discard_files_of(&mut self, session_id: Option<String>, cx: &mut App) {
         for file in self.pending_files.drain(..) {
-            if let (Some(_), Some(path), Some(session_id)) = (file.upload, file.path, &session_id) {
+            if let (Some(path), Some(session_id)) = (file.into_upload_path(), &session_id) {
                 self.workspace_store
                     .update(cx, |store, cx| {
                         store.discard_upload(session_id.clone(), path, cx)
@@ -432,9 +456,12 @@ impl Composer {
     }
 
     pub(in super::super) fn files_unsettled(&self) -> bool {
-        self.pending_files
-            .iter()
-            .any(|file| !matches!(file.state, FileState::Ready))
+        self.pending_files.iter().any(|file| {
+            matches!(
+                file.state,
+                FileState::Uploading { .. } | FileState::Failed { .. }
+            )
+        })
     }
 
     pub(in super::super) fn file_paths(&self) -> Vec<String> {
@@ -470,7 +497,7 @@ impl Composer {
             return;
         }
         let name = file_name_of(&path);
-        self.push_file(name, false, true, Some(path), None, FileState::Ready);
+        self.push_file(name, false, true, Some(path), FileState::Existing);
     }
 
     fn add_picked_file(
@@ -487,28 +514,49 @@ impl Composer {
         if is_image_attachment(&mime) {
             self.add_image_bytes(file.name, mime, file.bytes, window, cx);
         } else {
-            self.add_file_bytes(file.name, file.bytes, window, cx);
+            let size = file.bytes.len() as u64;
+            self.admit_upload(
+                file.name,
+                FileSource::Bytes(Arc::new(file.bytes)),
+                size,
+                window,
+                cx,
+            );
         }
     }
 
     pub(crate) fn add_dropped_entries(
         &mut self,
-        entries: Vec<tcode_client::host::DroppedEntry>,
+        entries: Vec<PickedEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.interactive(cx) {
             return;
         }
+        self.add_picked_entries(entries, window, cx);
+        self.focus(window, cx);
+    }
+
+    fn add_picked_entries(
+        &mut self,
+        entries: Vec<PickedEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_images_session(cx);
         for entry in entries {
             match entry {
-                tcode_client::host::DroppedEntry::File(file) => {
+                PickedEntry::OpenFile { name, file, size } => {
+                    self.admit_upload(name, FileSource::Open(Arc::new(file)), size, window, cx);
+                }
+                PickedEntry::Bytes(file) => {
                     self.add_picked_file(file, window, cx);
                 }
-                tcode_client::host::DroppedEntry::Directory { name } => {
+                PickedEntry::Directory { name } => {
                     window.notify_error(tr!("attach.directory_remote", name = name), cx);
                 }
-                tcode_client::host::DroppedEntry::TooLarge { name } => {
+                PickedEntry::TooLarge { name } => {
                     window.notify_error(
                         tr!(
                             "attach.file_too_large",
@@ -518,31 +566,50 @@ impl Composer {
                         cx,
                     );
                 }
-                tcode_client::host::DroppedEntry::Unreadable { name, error } => {
-                    window.notify_error(tr!("attach.read_failed", name = name, error = error), cx);
+                PickedEntry::Unreadable { name, error } => {
+                    window.notify_error(
+                        tr!(
+                            "attach.read_failed",
+                            name = name,
+                            error = crate::i18n::device_failure(&error)
+                        ),
+                        cx,
+                    );
                 }
             }
         }
-        self.focus(window, cx);
     }
 
-    pub(in super::super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_attachments(
+        &mut self,
+        picker: Picker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_images_session(cx);
+        let session_id = self.session_id.clone();
+        let generation = self.image_load_generation;
         let host = cx.global::<crate::remote::ClientAttachment>().host();
         cx.spawn_in(window, async move |this, cx| {
-            let picked = host.pick_files().await;
-            let _ = this.update_in(cx, |composer, window, cx| match picked {
-                Ok(files) => {
-                    for file in files {
-                        composer.add_picked_file(file, window, cx);
+            let picked = match picker {
+                Picker::Library => host.pick_media().await,
+                Picker::Files => host.pick_files().await,
+            };
+            let _ = this.update_in(cx, |composer, window, cx| {
+                if !composer.interactive(cx) || !composer.owns_image_load(generation, &session_id) {
+                    return;
+                }
+                match picked {
+                    Ok(entries) => composer.add_picked_entries(entries, window, cx),
+                    Err(error) => {
+                        let error = crate::i18n::device_failure(&error);
+                        let message = match picker {
+                            Picker::Library => tr!("attach.pick_failed", error = error),
+                            Picker::Files => tr!("attach.files_failed", error = error),
+                        };
+                        window.notify_error(message, cx);
                     }
                 }
-                Err(error) => window.notify_error(
-                    tr!(
-                        "attach.pick_failed",
-                        error = crate::i18n::device_failure(&error)
-                    ),
-                    cx,
-                ),
             });
         })
         .detach();
@@ -597,19 +664,17 @@ impl Composer {
             .and_then(|path| path.parent())
             .map(|parent| parent.to_string_lossy().into_owned());
         let (status, tooltip) = match &file.state {
-            FileState::Ready => (None, path.clone().unwrap_or_else(|| file.name.clone())),
-            FileState::Uploading { sent } => {
-                let percent = file
-                    .upload
-                    .as_ref()
-                    .filter(|(_, size)| *size > 0)
-                    .map_or(0, |(_, size)| sent.saturating_mul(100) / size);
+            FileState::Existing | FileState::Uploaded => {
+                (None, path.clone().unwrap_or_else(|| file.name.clone()))
+            }
+            FileState::Uploading { sent, size } => {
+                let percent = sent.saturating_mul(100).checked_div(*size).unwrap_or(0);
                 (
                     Some(format!("{percent}%")),
                     tr_s!("attach.uploading", name = file.name),
                 )
             }
-            FileState::Failed { error } => (
+            FileState::Failed { error, .. } => (
                 Some(tr_s!("attach.upload_failed")),
                 tr_s!(
                     "attach.upload_failed_detail",

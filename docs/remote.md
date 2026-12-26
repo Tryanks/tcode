@@ -774,6 +774,15 @@ TimeoutStopSec=60
 WantedBy=default.target
 ```
 
+Where the user manager is reachable, `serve` prints `Agent scopes:` and starts
+agents, terminals and SSH sessions in scopes of their own under
+`app-tcode-agents.slice`, so that one of them running out of memory does not
+take the service with it. The scopes stop when the service stops, crashes or
+restarts. Closing a terminal or an agent stops everything left in its scope;
+what an SSH session leaves running stays until the service stops. A
+`tcode-headless` run as a service of the system manager keeps its children in
+that service instead.
+
 `SIGINT` uses Tcode's shutdown-and-flush path. Stop any foreground Tcode process
 using the same data directory, then load and start the service:
 

@@ -1,5 +1,9 @@
 use super::*;
 
+fn models_retry_after(waited: u32) -> Duration {
+    Duration::from_secs((2 << waited.min(4)).min(30))
+}
+
 impl AppState {
     fn take_requested_command(&mut self, session_id: &str) -> Option<SessionCommand> {
         let session = self.resident_mut(session_id)?;
@@ -277,6 +281,7 @@ impl AppState {
                         }
                         if let Some(resident) = state.resident_mut(&session_id) {
                             resident.runtime = Runtime::Live(commands.clone());
+                            resident.models_waited = 0;
                             resident._pump = Some(pump);
                             if resident.permission_changed_while_starting() {
                                 resident.send_permission();
@@ -303,6 +308,11 @@ impl AppState {
                             state.report_error(RuntimeError::ProcessGone, cx);
                         }
                     }
+                    Err(agent::AgentError::ModelsNotLoaded(reason))
+                        if (matches_active || matches_parked) && execution.allowed().is_ok() =>
+                    {
+                        state.wait_for_models(&session_id, generation, &reason, cx);
+                    }
                     Err(err) => {
                         if (matches_active || matches_parked) && execution.allowed().is_err() {
                             if let Some(session) = state.resident_mut(&session_id) {
@@ -316,6 +326,7 @@ impl AppState {
                         if matches_active || matches_parked {
                             if let Some(resident) = state.resident_mut(&session_id) {
                                 resident.runtime = Runtime::Idle;
+                                resident.models_waited = 0;
                                 resident.stop_continuing();
                                 resident.delivery_in_flight = None;
                                 resident.turn_in_flight = false;
@@ -374,6 +385,62 @@ impl AppState {
                 }
             });
         });
+    }
+
+    fn wait_for_models(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+        reason: &str,
+        cx: &mut HostCx,
+    ) {
+        let Some(resident) = self.resident_mut(session_id) else {
+            return;
+        };
+        let waited = resident.models_waited;
+        resident.models_waited = waited.saturating_add(1);
+        if waited == 0 {
+            let message = format!(
+                "{reason} Tcode starts it again until the list is there and then sends what is waiting; Stop ends the wait."
+            );
+            self.record_event(session_id, &AgentEvent::RequestRetry { message }, cx);
+        }
+        let retry = cx.clock().timer(models_retry_after(waited));
+        let session_id = session_id.to_owned();
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            retry.await;
+            host_cx.enqueue(move |state, cx| {
+                let Some(resident) = state
+                    .resident_mut(&session_id)
+                    .filter(|resident| resident.is_starting_generation(generation))
+                else {
+                    return;
+                };
+                resident.runtime = Runtime::Idle;
+                state.ensure_session_started(&session_id, cx);
+            });
+        });
+    }
+
+    pub(super) fn restart_after_models_lost(
+        &mut self,
+        session_id: &str,
+        continues: bool,
+        cx: &mut HostCx,
+    ) {
+        let Some(resident) = self.resident_mut(session_id) else {
+            return;
+        };
+        resident.restart_to_idle();
+        if continues {
+            resident.continued_after_models_lost = true;
+            resident.push_continuation(tcode_core::session::models_lost_prompt(), cx);
+        }
+        self.interrupt_native_subagent_work(session_id, cx);
+        self.requeue_unconfirmed_steers(session_id, cx);
+        self.clear_approvals(session_id);
+        self.resume_provider_queue(session_id, cx);
     }
 
     pub(super) fn on_event_stream_ended(

@@ -1,6 +1,6 @@
 use tcode_client::host::{
-    ClientHost, ClientPreferences, DeviceIdentity, DroppedFiles, FileFailure, HostFuture,
-    PickedFile, Transport, persistent_device_id,
+    ClientHost, ClientPreferences, DeviceFailure, DeviceIdentity, DroppedFiles, FileFailure,
+    HostFuture, PickedEntry, PickedFile, Transport, persistent_device_id,
 };
 use tcode_client::pairing::PairedHost;
 use tcode_client::speech::{
@@ -226,14 +226,10 @@ impl ClientHost for WebHost {
         true
     }
 
-    fn pick_files(
-        &self,
-    ) -> HostFuture<'_, Result<Vec<PickedFile>, tcode_client::host::DeviceFailure>> {
+    fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedEntry>, DeviceFailure>> {
         Box::pin(async {
             pick_browser_files().await.map_err(|error| {
-                tcode_client::host::DeviceFailure::Platform(
-                    error.as_string().unwrap_or_else(|| format!("{error:?}")),
-                )
+                DeviceFailure::Platform(error.as_string().unwrap_or_else(|| format!("{error:?}")))
             })
         })
     }
@@ -266,7 +262,7 @@ impl ClientHost for WebHost {
     }
 }
 
-async fn pick_browser_files() -> Result<Vec<PickedFile>, JsValue> {
+async fn pick_browser_files() -> Result<Vec<PickedEntry>, JsValue> {
     let document = window()
         .document()
         .ok_or_else(|| JsValue::from_str("no document"))?;
@@ -291,14 +287,27 @@ async fn pick_browser_files() -> Result<Vec<PickedFile>, JsValue> {
         let Some(file) = files.item(index) else {
             continue;
         };
-        let buffer = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await?;
-        picked.push(PickedFile {
-            name: file.name(),
-            mime: file.type_(),
-            bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-        });
+        picked.push(read_file(file).await);
     }
     Ok(picked)
+}
+
+pub(crate) async fn read_file(file: web_sys::File) -> PickedEntry {
+    let name = file.name();
+    if file.size() > tcode_core::attachments::MAX_UPLOAD_BYTES as f64 {
+        return PickedEntry::TooLarge { name };
+    }
+    match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
+        Ok(buffer) => PickedEntry::Bytes(PickedFile {
+            name,
+            mime: file.type_(),
+            bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
+        }),
+        Err(error) => PickedEntry::Unreadable {
+            name,
+            error: DeviceFailure::Platform(js_error(error)),
+        },
+    }
 }
 
 fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {

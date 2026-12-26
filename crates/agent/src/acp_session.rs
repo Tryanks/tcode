@@ -501,11 +501,20 @@ impl Setup<'_> {
         if select.current_value.0.as_ref() == model {
             return None;
         }
+        self.write_model(session_id, option.id.clone(), model).await
+    }
+
+    pub(crate) async fn write_model(
+        &self,
+        session_id: &acp::SessionId,
+        option_id: acp::SessionConfigId,
+        model: &str,
+    ) -> Option<Vec<acp::SessionConfigOption>> {
         match self
             .connection
             .call(acp::SetSessionConfigOptionRequest::new(
                 session_id.clone(),
-                option.id.clone(),
+                option_id,
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(model)),
             ))
             .await
@@ -3756,7 +3765,8 @@ impl Terminal {
         for var in env {
             cmd.env(&var.name, &var.value);
         }
-        let mut child = crate::process::ProcessTree::spawn(|| cmd.spawn())
+        let mut child = cmd
+            .spawn_async()
             .map_err(|err| sdk::Error::new(-32603, format!("could not run `{command}`: {err}")))?;
         let stdout = child.stdout.take().ok_or_else(|| {
             sdk::Error::new(-32603, format!("`{command}` started without piped stdout"))

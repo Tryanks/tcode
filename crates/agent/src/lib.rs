@@ -54,7 +54,10 @@ pub use cmd_shim::CmdShim;
 #[cfg(feature = "process")]
 mod process;
 #[cfg(feature = "process")]
-pub use process::{SessionProcesses, command, stop_every_tree, tree_output};
+pub use process::{
+    ChildScope, ScopedProgram, SessionProcesses, command, isolate_children, scope_command,
+    scoped_program, stop_every_tree, tree_output,
+};
 #[cfg(feature = "process")]
 mod subagent_tail;
 mod tool_name;
@@ -1606,7 +1609,7 @@ fn find_in_dirs(
 }
 
 #[cfg(unix)]
-fn is_executable(path: &std::path::Path) -> bool {
+pub(crate) fn is_executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path)
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -1614,7 +1617,8 @@ fn is_executable(path: &std::path::Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable(path: &std::path::Path) -> bool {
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
@@ -1801,6 +1805,7 @@ pub enum AgentError {
     Protocol(String),
     Provider(String),
     SignedOut(String),
+    ModelsNotLoaded(String),
     Io(std::io::Error),
 }
 
@@ -1819,6 +1824,7 @@ impl std::fmt::Display for AgentError {
             Self::Provider(message) | Self::SignedOut(message) => {
                 write!(formatter, "provider reported error: {message}")
             }
+            Self::ModelsNotLoaded(message) => formatter.write_str(message),
             Self::Io(error) => error.fmt(formatter),
         }
     }
@@ -2150,6 +2156,7 @@ crate::wire::wire_types! {
         Error { message: String, fatal: bool },
         UsageLimitReached { resets_at: u64 },
         ContinuationDeclined,
+        ModelsLost { progressed: bool },
         SessionClosed { reason: Option<String> },
     }
     pub struct PlanStep @eq { step: String, status: PlanStepStatus }

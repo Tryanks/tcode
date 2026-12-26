@@ -213,7 +213,7 @@ impl ChatView {
 
     pub(crate) fn add_dropped_entries(
         &mut self,
-        entries: Vec<tcode_client::host::DroppedEntry>,
+        entries: Vec<tcode_client::host::PickedEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

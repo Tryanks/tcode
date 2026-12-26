@@ -250,28 +250,71 @@ fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestAppContext) {
+    for library in [false, true] {
+        retry_remote_upload(library, cx);
+    }
+}
+
+fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
+    use crate::test_frames::click;
+
     let (host, status) = attach_as(remote(), cx);
     let root = ScratchDir::new("composer-remote-file");
     std::fs::create_dir_all(&root.0).unwrap();
-    let notes = root.join("notes.txt");
+    let name = if library {
+        "recording.mov"
+    } else {
+        "notes.txt"
+    };
+    let path = root.join(name);
     let content = vec![7u8; tcode_core::attachments::UPLOAD_CHUNK_BYTES + 3];
-    std::fs::write(&notes, &content).unwrap();
-    let (_composer, cx) = composer_on(&host, status, cx);
-    let host_path = PathBuf::from("/host/Documents/Tcode/2026-11-08/uploads/s/u/notes.txt");
+    std::fs::write(&path, &content).unwrap();
+    let (picked, media) = async_channel::bounded(1);
+    if library {
+        cx.update(|cx| {
+            crate::test_client::attach(
+                Rc::new(crate::test_client::TestHost {
+                    media: Some(media),
+                    ..Default::default()
+                }),
+                false,
+                cx,
+            )
+        });
+    }
+    let (composer, cx) = composer_on(&host, status, cx);
+    crate::test_frames::resize(cx, 1600., 900.);
+    let host_path = PathBuf::from("/host/Documents/Tcode/2026-11-08/uploads/s/u").join(name);
 
-    drop_paths(vec![notes], cx);
+    if library {
+        click(cx, "attach-menu");
+        click(cx, "attach-photo-library");
+        let file = std::fs::File::open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        picked
+            .try_send(vec![tcode_client::host::PickedEntry::OpenFile {
+                name: name.into(),
+                file,
+                size: content.len() as u64,
+            }])
+            .unwrap();
+        draw_settled(cx);
+    } else {
+        drop_paths(vec![path], cx);
+    }
     let begun = answer_upload(&host, |_| Ok(QueryResponse::UploadBegun(host_path.clone())))
-        .expect("the client asks the host for a path");
+        .unwrap_or_else(|| panic!("the client asks the host for a path for {name}"));
     assert!(matches!(
         begun,
-        Query::BeginUpload { ref name, size, .. }
-            if name == "notes.txt" && size == content.len() as u64
+        Query::BeginUpload { name: ref sent, size, .. }
+            if sent == name && size == content.len() as u64
     ));
     draw_settled(cx);
 
+    focus_composer(&composer, cx);
     cx.simulate_input("read this");
-    cx.simulate_keystrokes("enter");
     draw_settled(cx);
+    click(cx, "send-message");
     let first =
         answer_upload(&host, |_| Err("connection lost".into())).expect("the first chunk goes out");
     assert!(matches!(
@@ -284,13 +327,10 @@ fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestApp
         cx.debug_bounds("attached-file-0").is_some(),
         "the file stays"
     );
-    cx.simulate_keystrokes("enter");
-    draw_settled(cx);
+    click(cx, "send-message");
     assert_eq!(sent_texts(&host), Vec::<String>::new());
 
-    let retry = cx.debug_bounds("attached-file-retry-0").unwrap().center();
-    cx.simulate_click(retry, gpui::Modifiers::none());
-    draw_settled(cx);
+    click(cx, "attached-file-retry-0");
     let mut received = Vec::new();
     let mut discarded = false;
     while let Some(query) = answer_upload(&host, |query| {
@@ -316,9 +356,7 @@ fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestApp
     assert!(discarded, "the failed attempt leaves nothing on the host");
     assert_eq!(received, content);
 
-    let send = cx.debug_bounds("send-message").unwrap().center();
-    cx.simulate_click(send, gpui::Modifiers::none());
-    draw_settled(cx);
+    click(cx, "send-message");
     assert_eq!(
         sent_turns(&host),
         [("read this".to_owned(), vec![host_path.clone()])]

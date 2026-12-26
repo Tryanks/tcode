@@ -590,7 +590,7 @@ impl ActiveSession {
                     .any(|message| message.not_before.is_none()))
     }
 
-    fn push_continuation(&mut self, text: String, cx: &HostCx) {
+    pub(super) fn push_continuation(&mut self, text: String, cx: &HostCx) {
         let mut message = self.host_message(
             MessageOrigin::Server,
             text,

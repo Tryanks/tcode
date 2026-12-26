@@ -6,8 +6,9 @@ use crate::recent_cache::RecentCache;
 use crate::widgets::copy::copy_button;
 use gpui::{
     AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
-    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListState, MouseButton,
-    ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems, size,
+    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListOffset, ListState,
+    MouseButton, ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems,
+    size,
 };
 
 use crate::highlight;
@@ -285,6 +286,22 @@ impl ItemHeights {
             .flatten()
             .fold(px(0.), |sum, h| sum + *h)
     }
+
+    fn offset_at(&self, y: Pixels) -> ListOffset {
+        let mut item_ix = 0;
+        let mut offset_in_item = y;
+        for height in self.heights.iter().map(|height| height.unwrap_or_default()) {
+            if offset_in_item < height || item_ix + 1 == self.heights.len() {
+                break;
+            }
+            offset_in_item -= height;
+            item_ix += 1;
+        }
+        ListOffset {
+            item_ix,
+            offset_in_item,
+        }
+    }
 }
 
 enum RootItemLayout {
@@ -535,8 +552,12 @@ impl Element for VirtualizedBlockList {
             ),
         );
         let desired_offset = viewport.top() - bounds.top();
-        let current_offset = -self.list_state.scroll_px_offset_for_scrollbar().y;
-        self.list_state.scroll_by(desired_offset - current_offset);
+        let anchor = self.heights.borrow().offset_at(desired_offset);
+        let ix = anchor.item_ix;
+        self.list_state.scroll_to(anchor);
+        if self.state.read(cx).is_selectable() {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
 
         let root = self.root.clone();
         let items = self.items.clone();
@@ -899,7 +920,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
         text: String,
         links: LinkRuns,
         highlights: HighlightRuns,
-        fonts: FontOverrides,
         state: Option<Arc<std::sync::Mutex<InlineState>>>,
         base: usize,
         fallback: Arc<std::sync::Mutex<InlineState>>,
@@ -918,7 +938,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                     text: std::mem::take(&mut self.text).into(),
                     links: std::mem::take(&mut self.links),
                     highlights: std::mem::take(&mut self.highlights),
-                    font_overrides: std::mem::take(&mut self.fonts),
                     code_style: None,
                 },
             });
@@ -937,21 +956,19 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
             }
             let offset = self.text.len();
             self.text.push_str(slice);
-            let (node_links, node_highlights, node_fonts) = marks_for_node(marks, offset, cx);
+            let (node_links, node_highlights, _) = marks_for_node(marks, offset, cx);
             extend_links(&mut self.links, node_links);
             self.highlights =
                 gpui::combine_highlights(std::mem::take(&mut self.highlights), node_highlights)
                     .collect();
-            self.fonts.extend(node_fonts);
         }
     }
     let code_run = |text: SharedString, marks: &[(Range<usize>, TextMark)], cx: &mut App| {
-        let (links, highlights, font_overrides) = marks_for_node(marks, 0, cx);
+        let (links, highlights, _) = marks_for_node(marks, 0, cx);
         TextRun {
             text,
             links,
             highlights: gpui::combine_highlights(std::iter::empty(), highlights).collect(),
-            font_overrides,
             code_style: Some(InlineCodeStyle {
                 font_family: cx.theme().mono_font_family.clone(),
                 font_size: cx.theme().tokens.typography.mono_md.size,
@@ -965,7 +982,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
         text: String::new(),
         links: Vec::new(),
         highlights: Vec::new(),
-        fonts: Vec::new(),
         state: None,
         base: 0,
         fallback: paragraph.state.clone(),

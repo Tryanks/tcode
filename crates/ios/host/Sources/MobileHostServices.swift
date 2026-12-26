@@ -143,48 +143,164 @@ public func tcodeIosHostStartCameraScan(
     }
 }
 
-/// Delegates of pickers on screen, keyed by request; a PHPicker does not
-/// retain its delegate.
-private var imagePickers: [UInt64: ImagePickerDelegate] = [:]
+private var pickers: [UInt64: AttachmentPickerDelegate] = [:]
 
-@_cdecl("tcode_ios_host_pick_images")
-public func tcodeIosHostPickImages(_ requestId: UInt64) {
+@_cdecl("tcode_ios_host_pick_media")
+public func tcodeIosHostPickMedia(_ requestId: UInt64) {
     guard let presenter = topPresenter() else {
-        finishImagePick(requestId, error: "cannot_open")
+        finishPick(requestId, error: "cannot_open")
         return
     }
     var configuration = PHPickerConfiguration(photoLibrary: .shared())
-    configuration.filter = .images
-    // Zero is the picker's own "no limit".
+    configuration.filter = .any(of: [.images, .videos])
     configuration.selectionLimit = 0
-    // HEIC and other formats the machine cannot decode arrive as JPEG.
-    configuration.preferredAssetRepresentationMode = .compatible
-    let delegate = ImagePickerDelegate(requestId: requestId)
-    imagePickers[requestId] = delegate
+    configuration.preferredAssetRepresentationMode = .current
+    let delegate = AttachmentPickerDelegate(requestId: requestId)
+    pickers[requestId] = delegate
     let picker = PHPickerViewController(configuration: configuration)
     picker.delegate = delegate
     presenter.present(picker, animated: true)
 }
 
-/// Delegates of document pickers on screen, keyed by request; a document
-/// picker does not retain its delegate.
-private var filePickers: [UInt64: FilePickerDelegate] = [:]
-
 @_cdecl("tcode_ios_host_pick_files")
 public func tcodeIosHostPickFiles(_ requestId: UInt64) {
     guard let presenter = topPresenter() else {
-        finishImagePick(requestId, error: "cannot_open")
+        finishPick(requestId, error: "cannot_open")
         return
     }
-    let delegate = FilePickerDelegate(requestId: requestId)
-    filePickers[requestId] = delegate
+    let delegate = AttachmentPickerDelegate(requestId: requestId)
+    pickers[requestId] = delegate
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
     picker.allowsMultipleSelection = true
     picker.delegate = delegate
     presenter.present(picker, animated: true)
 }
 
-private final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
+private func finishPick(_ requestId: UInt64, error: String? = nil) {
+    pickers[requestId] = nil
+    if let error {
+        withUTF8(error) { bytes, length in
+            tcode_ios_pick_finished(requestId, bytes, length)
+        }
+    } else {
+        tcode_ios_pick_finished(requestId, nil, 0)
+    }
+}
+
+private enum PickedItem {
+    case bytes(String, String, Data)
+    case file(String, FileHandle, UInt64)
+    case failed(String, String)
+
+    static func open(_ url: URL, name: String) -> PickedItem {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            return .file(name, handle, try handle.seekToEnd())
+        } catch {
+            return .failed(name, error.localizedDescription)
+        }
+    }
+
+    static func importedCopy(_ url: URL) -> PickedItem {
+        defer {
+            let files = FileManager.default
+            var relationship = FileManager.URLRelationship.other
+            try? files.getRelationship(&relationship, ofDirectoryAt: files.temporaryDirectory, toItemAt: url)
+            if relationship == .contains {
+                try? files.removeItem(at: url)
+            }
+        }
+        let name = url.lastPathComponent
+        let type = UTType(filenameExtension: url.pathExtension)
+        if type?.conforms(to: .image) != true {
+            return open(url, name: name)
+        }
+        do {
+            return .bytes(name, type?.preferredMIMEType ?? "application/octet-stream", try Data(contentsOf: url))
+        } catch {
+            return .failed(name, error.localizedDescription)
+        }
+    }
+
+    private static let passthrough: [(UTType, String, String)] = [
+        (.png, "image/png", "png"),
+        (.jpeg, "image/jpeg", "jpg"),
+        (.gif, "image/gif", "gif"),
+        (.webP, "image/webp", "webp"),
+    ]
+
+    static func media(_ provider: NSItemProvider, index: Int) async -> PickedItem {
+        let livePhoto = provider.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier)
+        let movie = livePhoto ? nil : provider.registeredContentTypes.first { $0.conforms(to: .movie) }
+        let suggested = provider.suggestedName ?? "\(movie == nil ? "photo" : "video")-\(index + 1)"
+        let name = suggested as NSString
+        let type = UTType(filenameExtension: name.pathExtension)
+        let stem = type?.conforms(to: movie == nil ? .image : .movie) == true
+            ? name.deletingPathExtension : suggested
+        return await withCheckedContinuation { continuation in
+            if let movie {
+                provider.loadFileRepresentation(forTypeIdentifier: movie.identifier) { url, error in
+                    guard let url else {
+                        continuation.resume(returning: .failed(stem, error?.localizedDescription ?? "unreadable"))
+                        return
+                    }
+                    let ext = url.pathExtension.isEmpty ? movie.preferredFilenameExtension ?? "mov" : url.pathExtension
+                    continuation.resume(returning: open(url, name: "\(stem).\(ext)"))
+                }
+                return
+            }
+            for (type, mime, ext) in passthrough
+            where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+                _ = provider.loadDataRepresentation(for: type) { data, error in
+                    if let data {
+                        continuation.resume(returning: .bytes("\(stem).\(ext)", mime, data))
+                    } else {
+                        continuation.resume(returning: .failed(stem, error?.localizedDescription ?? "unreadable"))
+                    }
+                }
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { object, error in
+                if let image = object as? UIImage, let data = image.jpegData(compressionQuality: 0.9) {
+                    continuation.resume(returning: .bytes("\(stem).jpg", "image/jpeg", data))
+                } else {
+                    continuation.resume(returning: .failed(stem, error?.localizedDescription ?? "unreadable"))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func deliver(to requestId: UInt64) {
+        switch self {
+        case let .bytes(name, mime, data):
+            withUTF8(name) { nameBytes, nameLength in
+                withUTF8(mime) { mimeBytes, mimeLength in
+                    data.withUnsafeBytes { buffer in
+                        tcode_ios_picked_bytes(
+                            requestId, nameBytes, nameLength, mimeBytes, mimeLength,
+                            buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count
+                        )
+                    }
+                }
+            }
+        case let .file(name, handle, size):
+            withUTF8(name) { bytes, length in
+                withExtendedLifetime(handle) {
+                    tcode_ios_picked_file(requestId, bytes, length, handle.fileDescriptor, size)
+                }
+            }
+        case let .failed(name, error):
+            withUTF8(name) { nameBytes, nameLength in
+                withUTF8(error) { bytes, length in
+                    tcode_ios_pick_failed(requestId, nameBytes, nameLength, bytes, length)
+                }
+            }
+        }
+    }
+}
+
+private final class AttachmentPickerDelegate: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     private let requestId: UInt64
 
     init(requestId: UInt64) {
@@ -192,56 +308,27 @@ private final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        filePickers[requestId] = nil
-        finishImagePick(requestId, error: nil)
+        finishPick(requestId)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        let requestId = self.requestId
-        filePickers[requestId] = nil
-        DispatchQueue.global(qos: .userInitiated).async {
-            var loaded: [(String, String, Data)] = []
-            var failure: String?
+        Task.detached(priority: .userInitiated) { [requestId] in
             for url in urls {
-                do {
-                    let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-                    loaded.append((url.lastPathComponent, mime ?? "application/octet-stream", try Data(contentsOf: url)))
-                } catch {
-                    failure = error.localizedDescription
-                }
+                await PickedItem.importedCopy(url).deliver(to: requestId)
             }
-            DispatchQueue.main.async {
-                for (name, mime, data) in loaded {
-                    withUTF8(name) { nameBytes, nameLength in
-                        withUTF8(mime) { mimeBytes, mimeLength in
-                            data.withUnsafeBytes { buffer in
-                                tcode_ios_image_picked(
-                                    requestId,
-                                    nameBytes,
-                                    nameLength,
-                                    mimeBytes,
-                                    mimeLength,
-                                    buffer.bindMemory(to: UInt8.self).baseAddress,
-                                    buffer.count
-                                )
-                            }
-                        }
-                    }
-                }
-                finishImagePick(requestId, error: failure)
-            }
+            await MainActor.run { finishPick(requestId) }
         }
     }
-}
 
-private func finishImagePick(_ requestId: UInt64, error: String?) {
-    imagePickers[requestId] = nil
-    if let error {
-        withUTF8(error) { bytes, length in
-            tcode_ios_image_pick_finished(requestId, bytes, length)
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        Task { @MainActor [requestId] in
+            for (index, result) in results.enumerated() {
+                let item = await PickedItem.media(result.itemProvider, index: index)
+                item.deliver(to: requestId)
+            }
+            finishPick(requestId)
         }
-    } else {
-        tcode_ios_image_pick_finished(requestId, nil, 0)
     }
 }
 
@@ -283,106 +370,6 @@ private func finishImageSave(_ requestId: UInt64, error: String?) {
         withUTF8(error) { bytes, length in
             tcode_ios_image_saved(requestId, bytes, length)
         }
-    }
-}
-
-private final class ImagePickerDelegate: NSObject, PHPickerViewControllerDelegate {
-    private let requestId: UInt64
-    /// Formats delivered as they are; anything else loads as a UIImage and
-    /// leaves as JPEG.
-    private static let passthrough: [(UTType, String, String)] = [
-        (.png, "image/png", "png"),
-        (.jpeg, "image/jpeg", "jpg"),
-        (.gif, "image/gif", "gif"),
-        (.webP, "image/webp", "webp"),
-    ]
-
-    init(requestId: UInt64) {
-        self.requestId = requestId
-    }
-
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        let requestId = self.requestId
-        let providers = results.map(\.itemProvider)
-        // Loads complete on arbitrary queues; deliver in selection order from
-        // the main queue, as every other host callback does.
-        DispatchQueue.global(qos: .userInitiated).async {
-            var loaded: [(String, String, Data)] = []
-            var failure: String?
-            for (index, provider) in providers.enumerated() {
-                let stem = provider.suggestedName ?? "photo-\(index + 1)"
-                switch Self.load(provider) {
-                case .success(let (mime, ext, data)):
-                    loaded.append(("\(stem).\(ext)", mime, data))
-                case .failure(let error):
-                    failure = error.localizedDescription
-                }
-            }
-            DispatchQueue.main.async {
-                for (name, mime, data) in loaded {
-                    withUTF8(name) { nameBytes, nameLength in
-                        withUTF8(mime) { mimeBytes, mimeLength in
-                            data.withUnsafeBytes { buffer in
-                                tcode_ios_image_picked(
-                                    requestId,
-                                    nameBytes,
-                                    nameLength,
-                                    mimeBytes,
-                                    mimeLength,
-                                    buffer.bindMemory(to: UInt8.self).baseAddress,
-                                    buffer.count
-                                )
-                            }
-                        }
-                    }
-                }
-                finishImagePick(requestId, error: loaded.isEmpty ? failure : nil)
-            }
-        }
-    }
-
-    private static func load(_ provider: NSItemProvider) -> Result<(String, String, Data), Error> {
-        for (type, mime, ext) in passthrough
-        where provider.hasItemConformingToTypeIdentifier(type.identifier) {
-            return loadData(provider, type: type).map { (mime, ext, $0) }
-        }
-        return loadObject(provider).flatMap { image in
-            guard let data = image.jpegData(compressionQuality: 0.9) else {
-                return .failure(MobileHostServiceError("unreadable"))
-            }
-            return .success(("image/jpeg", "jpg", data))
-        }
-    }
-
-    private static func loadData(_ provider: NSItemProvider, type: UTType) -> Result<Data, Error> {
-        let done = DispatchSemaphore(value: 0)
-        var result: Result<Data, Error> = .failure(MobileHostServiceError("unreadable"))
-        provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
-            if let data {
-                result = .success(data)
-            } else if let error {
-                result = .failure(error)
-            }
-            done.signal()
-        }
-        done.wait()
-        return result
-    }
-
-    private static func loadObject(_ provider: NSItemProvider) -> Result<UIImage, Error> {
-        let done = DispatchSemaphore(value: 0)
-        var result: Result<UIImage, Error> = .failure(MobileHostServiceError("unreadable"))
-        provider.loadObject(ofClass: UIImage.self) { object, error in
-            if let image = object as? UIImage {
-                result = .success(image)
-            } else if let error {
-                result = .failure(error)
-            }
-            done.signal()
-        }
-        done.wait()
-        return result
     }
 }
 

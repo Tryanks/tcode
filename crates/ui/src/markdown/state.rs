@@ -784,10 +784,6 @@ impl MarkdownState {
         self.unrevealed.set(unrevealed);
     }
 
-    fn begin_frame(&self) {
-        self.runs.clear();
-    }
-
     pub(super) fn register_edges(&self, cx: &gpui::App) {
         let Some(membership) = &self.selection else {
             return;
@@ -803,7 +799,8 @@ impl MarkdownState {
         self.runs.push(run);
     }
 
-    fn update_layout(&mut self, bounds: Bounds<Pixels>) {
+    fn begin_prepaint(&mut self, bounds: Bounds<Pixels>) {
+        self.runs.clear();
         self.bounds = bounds;
     }
 }
@@ -825,7 +822,6 @@ fn root_items(root: &BlockNode) -> Rc<[RootItem]> {
 
 impl Render for MarkdownState {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.begin_frame();
         self.enter_scene();
         let first_draw = !self.drawn;
         self.drawn = true;
@@ -893,10 +889,10 @@ impl Render for MarkdownState {
         };
         v_flex()
             .w_full()
-            .child(rendered)
             .on_prepaint(move |bounds, _, cx| {
-                state.update(cx, |state, _| state.update_layout(bounds));
+                state.update(cx, |state, _| state.begin_prepaint(bounds));
             })
+            .child(rendered)
             .into_any_element()
     }
 }
@@ -914,7 +910,7 @@ impl MarkdownState {
             div().w_full().whitespace_normal().child(self.text.clone())
         )
         .on_prepaint(move |bounds, _, cx| {
-            state.update(cx, |state, _| state.update_layout(bounds));
+            state.update(cx, |state, _| state.begin_prepaint(bounds));
         })
         .into_any_element()
     }

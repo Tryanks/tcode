@@ -901,12 +901,14 @@ pub(super) struct Providers {
     held: Arc<std::sync::Mutex<Option<Vec<Option<Gate>>>>>,
     starts: smol::channel::Receiver<()>,
     start: smol::channel::Sender<()>,
+    without_models: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for Providers {
     fn default() -> Self {
         let (start, starts) = smol::channel::unbounded();
         Self {
+            without_models: Default::default(),
             started: Default::default(),
             refused: Default::default(),
             held: Default::default(),
@@ -928,6 +930,7 @@ impl Providers {
     pub(super) fn launcher(&self) -> ProviderLauncher {
         let (started, start) = (self.started.clone(), self.start.clone());
         let (refused, held) = (self.refused.clone(), self.held.clone());
+        let without_models = self.without_models.clone();
         ProviderLauncher(Arc::new(move |provider, options: SessionOptions| {
             let hold = held.lock().unwrap().as_mut().map(|gates| {
                 let (gate, hold) = smol::channel::bounded::<()>(1);
@@ -943,6 +946,9 @@ impl Providers {
                 .map(|(_, error)| error.clone());
             if let Some(error) = refusal {
                 return Box::pin(async move { Err(AgentError::Spawn(error)) });
+            }
+            if without_models.load(std::sync::atomic::Ordering::Relaxed) {
+                return Box::pin(async { Err(AgentError::ModelsNotLoaded("No models.".into())) });
             }
             let (commands, command_rx) = smol::channel::unbounded();
             let (event_tx, events) = smol::channel::unbounded();
@@ -992,6 +998,11 @@ impl Providers {
             .lock()
             .unwrap()
             .push((cwd.to_path_buf(), error));
+    }
+
+    pub(super) fn load_models(&self, loaded: bool) {
+        self.without_models
+            .store(!loaded, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(super) fn count(&self) -> usize {

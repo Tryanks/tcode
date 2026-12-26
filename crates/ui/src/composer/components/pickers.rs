@@ -1,4 +1,5 @@
 use super::super::*;
+use super::files::Picker;
 use crate::widgets::progress::Progress;
 use crate::widgets::{choice::Choice, choice::ChoiceGroup, tabs::TabBar, tabs::TabItem};
 use gpui_base::slider::{SliderEvent, SliderState};
@@ -528,7 +529,7 @@ impl Composer {
         let composer = cx.entity();
         let compact = self.compact;
         let host = cx.global::<crate::remote::ClientAttachment>().host();
-        let (photos, files) = (host.supports_image_picker(), host.supports_file_picker());
+        let (photos, files) = (host.supports_media_picker(), host.supports_file_picker());
         #[cfg(feature = "native-dialogs")]
         if !photos && !files {
             return crate::material::toolbar_icon_button(
@@ -557,7 +558,7 @@ impl Composer {
                 let row = |id: &'static str,
                            icon: Icon,
                            label: std::borrow::Cow<'static, str>,
-                           pick: fn(&mut Composer, &mut Window, &mut Context<Composer>),
+                           picker: Picker,
                            cx: &mut Context<PopoverState>| {
                     let composer = composer.clone();
                     let popover = popover.clone();
@@ -567,7 +568,7 @@ impl Composer {
                             crate::material::ItemFill::Hover,
                             cx
                         )
-                        .id(id)
+                        .id_dbg(id)
                         .w_full()
                         .items_center()
                         .cursor_pointer()
@@ -578,7 +579,9 @@ impl Composer {
                     )
                     .on_click(move |_, window, cx| {
                         popover.update(cx, |state, cx| state.dismiss(window, cx));
-                        composer.update(cx, |composer, cx| pick(composer, window, cx));
+                        composer.update(cx, |composer, cx| {
+                            composer.pick_attachments(picker, window, cx)
+                        });
                     })
                 };
                 v_flex()
@@ -590,7 +593,7 @@ impl Composer {
                             "attach-photo-library",
                             Icon::empty().path("icons/image.svg"),
                             tr!("attach.photo_library"),
-                            Composer::pick_images_from_library,
+                            Picker::Library,
                             cx,
                         )
                     })
@@ -599,7 +602,7 @@ impl Composer {
                             "attach-files",
                             Icon::new(IconName::File),
                             tr!("attach.files"),
-                            Composer::pick_files,
+                            Picker::Files,
                             cx,
                         )
                     })
