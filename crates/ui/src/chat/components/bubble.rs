@@ -107,7 +107,7 @@ pub(crate) fn attachment_strip(
                 file_paths
                     .into_iter()
                     .enumerate()
-                    .map(|(index, path)| file_chip(entry_id, index, path, cx)),
+                    .map(|(index, path)| file_chip(entry_id, index, path, image_host, cx)),
             )
     });
     let thumbnails = (!image_paths.is_empty()).then(|| {
@@ -179,12 +179,19 @@ pub(crate) fn attachment_strip(
     (thumbnails, files)
 }
 
-fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::IntoElement {
+fn file_chip(
+    entry_id: &str,
+    index: usize,
+    path: &str,
+    image_host: crate::store::ImageHost,
+    cx: &App,
+) -> impl gpui::IntoElement {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
     use crate::widgets::menu::ContextMenuExt as _;
     let menu_path = path.to_owned();
     let path = std::path::Path::new(path);
+    let open = path.to_owned();
     let name = path.file_name().map_or_else(
         || path.to_string_lossy().into_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -226,8 +233,11 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
                 .child(fade_text(folder)),
         );
     }
-    chip.context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
-        .touch(crate::window_seam::is_mobile(cx))
+    chip.on_click(move |_, window, cx| {
+        crate::host_file::open_attachment(image_host, &open, window, cx);
+    })
+    .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
+    .touch(crate::window_seam::is_mobile(cx))
 }
 
 pub(crate) struct BubbleHandlers {

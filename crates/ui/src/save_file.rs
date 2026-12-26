@@ -61,17 +61,26 @@ fn downloads() -> PathBuf {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Purpose {
+    Save,
+    Open,
+}
+
 struct Scratch {
-    directory: PathBuf,
+    directory: Option<PathBuf>,
     file: PathBuf,
 }
 
 impl Scratch {
-    fn create(saver: &dyn FileSaver, name: &str) -> Result<Self, String> {
-        let directory = saver.scratch().join(uuid::Uuid::new_v4().to_string());
+    fn create(root: &Path, name: &str) -> Result<Self, String> {
+        let directory = root.join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let file = directory.join(file_name(name, "file"));
-        Ok(Self { directory, file })
+        Ok(Self {
+            directory: Some(directory),
+            file,
+        })
     }
 
     async fn hand_over(self, saver: &dyn FileSaver) -> Result<bool, String> {
@@ -84,7 +93,9 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
+        if let Some(directory) = &self.directory {
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 }
 
@@ -97,7 +108,7 @@ fn hand_over(artifact: Artifact, saver: Rc<dyn FileSaver>, window: &mut Window, 
             ..
         } = artifact;
         let saved = async {
-            let scratch = Scratch::create(&*saver, &name)?;
+            let scratch = Scratch::create(&saver.scratch(), &name)?;
             let file = scratch.file.clone();
             cx.background_executor()
                 .spawn(async move { std::fs::write(file, bytes) })
@@ -254,6 +265,7 @@ pub(crate) async fn receive(
     link: HostLink,
     target: OriginalTarget,
     name: &str,
+    purpose: Purpose,
     started: impl FnOnce(u64, &mut gpui::AsyncApp),
     cx: &mut gpui::AsyncApp,
 ) -> Result<Option<String>, String> {
@@ -264,12 +276,14 @@ pub(crate) async fn receive(
         .await
         .map_err(|error| error.message)?
         .len;
-    let outgoing = match cx.update(|cx| cx.global::<ClientAttachment>().host().file_saver()) {
-        Some(saver) => Some((Scratch::create(&*saver, name)?, saver)),
+    let saver = cx.update(|cx| cx.global::<ClientAttachment>().host().file_saver());
+    let scratch = match &saver {
+        Some(saver) => Some(Scratch::create(&saver.scratch(), name)?),
+        None if purpose == Purpose::Open => Some(Scratch::create(&std::env::temp_dir(), name)?),
         None => None,
     };
-    let destination = match &outgoing {
-        Some((scratch, _)) => scratch.file.clone(),
+    let destination = match &scratch {
+        Some(scratch) => scratch.file.clone(),
         None => match choose(name, cx).await? {
             Some(destination) => destination,
             None => return Ok(None),
@@ -289,9 +303,14 @@ pub(crate) async fn receive(
             Ok::<_, String>(())
         })
         .await?;
-    let kept = match outgoing {
-        Some((scratch, saver)) => scratch.hand_over(&*saver).await?,
-        None => true,
+    let kept = match (scratch, saver) {
+        (Some(scratch), Some(saver)) => scratch.hand_over(&*saver).await?,
+        (Some(mut scratch), None) => {
+            scratch.directory = None;
+            cx.update(|cx| cx.open_with_system(&scratch.file));
+            false
+        }
+        (None, _) => true,
     };
     Ok(kept.then_some(saved))
 }
@@ -301,6 +320,7 @@ pub(crate) async fn receive(
     link: HostLink,
     target: OriginalTarget,
     name: &str,
+    _: Purpose,
     started: impl FnOnce(u64, &mut gpui::AsyncApp),
     cx: &mut gpui::AsyncApp,
 ) -> Result<Option<String>, String> {

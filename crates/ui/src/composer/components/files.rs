@@ -684,6 +684,11 @@ impl Composer {
             ),
         };
         let failed = matches!(file.state, FileState::Failed { .. });
+        let open = match file.state {
+            FileState::Existing | FileState::Uploaded => file.path.clone(),
+            FileState::Uploading { .. } | FileState::Failed { .. } => None,
+        };
+        let image_host = self.workspace_store.read(cx).image_host();
         let muted = cx.theme().muted_foreground;
         let mut chip = Button::new(id("file"))
             .secondary()
@@ -753,6 +758,11 @@ impl Composer {
                     this.remove_file(index, cx);
                 })),
         )
+        .when_some(open, |chip, open| {
+            chip.on_click(move |_, window, cx| {
+                crate::host_file::open_attachment(image_host, &open, window, cx);
+            })
+        })
         .context_menu(move |menu, _, _| {
             menu.when_some(path.as_deref(), |menu, path| {
                 menu.path_items(path, None).separator()
