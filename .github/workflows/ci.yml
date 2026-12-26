@@ -181,7 +181,7 @@ jobs:
 
       - name: Run tests
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --tests --locked --no-fail-fast
 
       # gpui-android is outside the workspace, so the workspace run skips it;
       # its text-input tests run on any host.
@@ -202,7 +202,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
-        run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast
+        run: xvfb-run -a cargo nextest run --workspace --tests --locked --no-fail-fast
 
       # The last release from before versions could tell each other apart:
       # what it answers a newer build is recorded from the binary itself.
@@ -215,7 +215,7 @@ jobs:
           mkdir "$RUNNER_TEMP/released"
           tar -xzf "$RUNNER_TEMP/released.tar.gz" -C "$RUNNER_TEMP/released"
           TCODE_RELEASED_0_5_9="$(find "$RUNNER_TEMP/released" -type f -name tcode-headless)" \
-            cargo nextest run --workspace --locked --run-ignored only -E 'binary_id(=tcode-traverse::released)'
+            cargo nextest run --workspace --tests --locked --run-ignored only -E 'binary_id(=tcode-traverse::released)'
 
   macos-clippy:
     name: macOS arm64 / clippy
