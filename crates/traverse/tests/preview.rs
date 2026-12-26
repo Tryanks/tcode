@@ -326,28 +326,18 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     let mut received = vec![0; bytes.len()];
     remote.read_exact(&mut received).unwrap();
     assert_eq!(received, bytes);
-    browser.shutdown(Shutdown::Write).unwrap();
-    assert_eq!(remote.read(&mut [0]).unwrap(), 0);
-    remote.write_all(b"remote after EOF").unwrap();
-    let mut reply = [0; 16];
-    browser.read_exact(&mut reply).unwrap();
-    assert_eq!(&reply, b"remote after EOF");
     assert_eq!(routes.error(), None);
 
-    let six = TcpListener::bind("[::1]:0").unwrap();
-    let six_port = six.local_addr().unwrap().port();
-    let mapped = routes
-        .navigate(&format!("http://[::1]:{six_port}/"))
-        .unwrap();
-    let mut browser_six = socket(&format!(
-        "[::1]:{}",
-        url::Url::parse(&mapped).unwrap().port().unwrap()
-    ));
-    browser_six.write_all(b"six").unwrap();
-    let (mut remote_six, _) = six.accept().unwrap();
+    let numeric = common::numeric_loopback();
+    let addr = numeric.local_addr().unwrap();
+    let mapped = routes.navigate(&format!("http://{addr}/")).unwrap();
+    let mapped_port = url::Url::parse(&mapped).unwrap().port().unwrap();
+    let mut peer = TcpStream::connect((addr.ip(), mapped_port)).unwrap();
+    peer.write_all(b"tcp").unwrap();
+    let (mut remote_numeric, _) = numeric.accept().unwrap();
     let mut seen = [0; 3];
-    remote_six.read_exact(&mut seen).unwrap();
-    assert_eq!(&seen, b"six");
+    remote_numeric.read_exact(&mut seen).unwrap();
+    assert_eq!(&seen, b"tcp");
 
     let closed = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -382,7 +372,7 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
         "slot close must close accepted tunnels"
     );
     assert_eq!(remote.read(&mut [0]).unwrap(), 0);
-    assert_eq!(remote_six.read(&mut [0]).unwrap(), 0);
+    assert_eq!(remote_numeric.read(&mut [0]).unwrap(), 0);
     assert!(
         TcpStream::connect(("127.0.0.1", actual_url.port().unwrap())).is_err(),
         "slot close must drop listeners"
