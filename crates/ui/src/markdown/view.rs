@@ -646,6 +646,79 @@ mod tests {
         draw_win(cx);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mixed_inline_text_wraps_with_the_width_of_the_rendered_glyphs() {
+        let mut app = TestAppContext::build_with_text_system(
+            gpui::TestDispatcher::new(0),
+            None,
+            gpui_platform::current_platform(true).text_system(),
+        );
+        app.update(crate::test_client::init);
+        app.update(crate::markdown::init);
+        let source = "[@GPT-5.4](tcode-agent://codex/gpt-5.4) **Shell Integration 与终端图形渲染、`ROW_DATA_CELLS_RAW` 原生 API 的边界**";
+        struct Message(Entity<MarkdownState>);
+        impl Render for Message {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w_full()
+                    .font_family("DejaVu Sans")
+                    .text_token(&crate::typography::chat_prose(cx))
+                    .child(MarkdownView::new(&self.0).selectable(true))
+            }
+        }
+        let (view, cx) =
+            app.add_window_view(|_, cx| Message(cx.new(|cx| MarkdownState::new(source, cx))));
+        for (width, scale) in [(320., 2.), (128., 1.), (96., 1.25)] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(gpui::size(px(width), px(852.)));
+            cx.run_until_parked();
+            draw_win(cx);
+            view.read_with(cx, |view, cx| {
+                let state = view.0.read(cx);
+                let runs = state.runs.borrow();
+                assert_eq!(
+                    runs.iter().map(|run| run.text.as_ref()).collect::<String>(),
+                    " Shell Integration 与终端图形渲染、ROW_DATA_CELLS_RAW 原生 API 的边界"
+                );
+                assert!(runs.iter().any(|run| run.text.contains("Shell")));
+                for run in runs.iter() {
+                    let end = run.layout.position_for_index(run.text.len()).unwrap();
+                    assert!(
+                        end.x <= state.bounds.right(),
+                        "{:?} ends at {end:?} outside {:?}",
+                        run.text,
+                        state.bounds
+                    );
+                }
+            });
+        }
+        app.quit();
+    }
+
+    #[gpui::test]
+    fn a_wrapped_inline_code_link_keeps_its_text_and_target(cx: &mut TestAppContext) {
+        let code = "project/module/terminal/renderer/very_long_filename_with_a_suffix.rs";
+        let source = format!("[diagram](image.png) [`{code}`](https://example.com) end");
+        let (view, cx) = open_timeline_row(&source, cx);
+        let (start, end, click) = view.read_with(cx, |root, cx| {
+            let state = root.markdown.read(cx);
+            let runs = state.runs.borrow();
+            let first = runs
+                .iter()
+                .find(|run| run.text.starts_with("project"))
+                .unwrap();
+            let last = runs.iter().find(|run| run.text.ends_with(".rs")).unwrap();
+            let start = point(first.bounds.left(), first.bounds.center().y);
+            let end = point(last.bounds.right(), last.bounds.center().y);
+            assert!(end.y > start.y && end.x <= state.bounds.right());
+            (start, end, last.bounds.center())
+        });
+        assert_eq!(copy_after_drag(cx, start, end), code);
+        cx.simulate_click(click, Modifiers::default());
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    }
+
     #[gpui::test]
     fn cross_view_drag_copies_in_document_order(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
