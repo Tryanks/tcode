@@ -245,6 +245,7 @@ impl ClientHost for NativeClientHost {
                 serde_json::json!(preferences.five_hour_usage_spent_before_reset_hours);
             prefs["weekly_usage_spent_before_reset_hours"] =
                 serde_json::json!(preferences.weekly_usage_spent_before_reset_hours);
+            prefs["usage_shows_remaining"] = serde_json::json!(preferences.usage_shows_remaining);
             prefs["tray"] = serde_json::json!(preferences.tray);
             prefs["start_in_tray"] = serde_json::json!(preferences.start_in_tray);
             prefs["model_dictation"] = serde_json::json!(preferences.model_dictation);
@@ -883,6 +884,7 @@ mod tests {
             system_notifications: true,
             five_hour_usage_spent_before_reset_hours: Some(2),
             weekly_usage_spent_before_reset_hours: Some(12),
+            usage_shows_remaining: true,
             tray: true,
             start_in_tray: true,
             model_dictation: true,
@@ -920,6 +922,7 @@ mod tests {
         assert_eq!(saved["system_notifications"], true);
         assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
         assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
+        assert_eq!(saved["usage_shows_remaining"], true);
         assert_eq!(saved["sidebar_collapsed"], true);
         assert_eq!(saved["sidebar_layout"], "grouped");
         assert_eq!(

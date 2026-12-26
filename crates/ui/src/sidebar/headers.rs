@@ -439,11 +439,6 @@ impl SessionsSidebar {
         let plus_project_id = project.project_id.clone();
         let menu_project = project.clone();
         let view_only = store.read(cx).view_only();
-        let can_archive = group
-            .sessions
-            .iter()
-            .any(|meta| !flags.get(&meta.id).is_some_and(|flags| flags.working));
-
         let quick_chat = group.project.quick_chat;
         let name = crate::project_icon::group_label(&group.project);
         let header_label = if quick_chat {
@@ -532,53 +527,15 @@ impl SessionsSidebar {
         if quick_chat {
             return header.into_any_element();
         }
-        let full = store.read(cx).may_operate();
-        let local = !store.read(cx).is_remote();
         let moving = store.read(cx).project_move(&project.project_id).cloned();
-        let move_item = if moving.is_some() {
-            Some(tr!("machines.move.show_move"))
-        } else if crate::move_project_dialog::offers_move(&store, cx) {
-            Some(tr!("machines.move.menu_item"))
-        } else {
-            None
-        };
         let move_line =
             moving.map(|status| self.render_project_move(&store, &project, &name_id, &status, cx));
         let header = header
             .context_menu(move |menu, _window, cx| {
-                let id = menu_project.clone();
-                let delete_label = ts!("remove_project");
-                menu.when(full, |menu| {
-                    menu.menu(tr!("project_icon.title"), ChangeProjectIcon(id.clone()))
-                        .menu(t!("change_project_root"), ChangeProjectRoot(id.clone()))
-                        .when_some(move_item.clone(), |menu, label| {
-                            menu.menu(label, MoveProjectToMachine(id.clone()))
-                        })
-                })
-                .when(full, |menu| {
-                    menu.menu(t!("project_thread_rules"), ProjectThreadRules(id.clone()))
-                })
-                .when(!view_only, |menu| {
-                    menu.menu_with_enable(
-                        ts!("archive_all"),
-                        ProjectArchiveAll(id.clone()),
-                        can_archive,
-                    )
-                })
-                .when(full, |menu| {
-                    menu.menu_element(ProjectDelete(id.clone()), move |_window, cx| {
-                        div()
-                            .flex_1()
-                            .text_color(cx.theme().danger_foreground)
-                            .child(fade_text(delete_label.clone()))
-                    })
-                })
-                .when(local, |menu| {
-                    menu.menu(ts!("reveal_project"), ProjectReveal(id))
-                })
-                .when_some(share.as_ref(), |menu, share| {
-                    spaces::share_items(menu, share, false, cx)
-                })
+                match ProjectMenu::of(&store, menu_project.clone(), share.clone(), cx) {
+                    Some(project) => project.build(menu, cx),
+                    None => menu,
+                }
             })
             .touch(false)
             .reveals(&self.hover, group_key)

@@ -453,6 +453,8 @@ sidebar:
   unsettle: "取消收尾"
   ctx_pin: "置顶线程"
   ctx_unpin: "取消置顶线程"
+  ctx_reorder: "调整顺序"
+  ctx_copy_export: "复制与导出"
   ctx_move_up: "上移"
   ctx_move_down: "下移"
   ctx_arrange: "整理线程…"
@@ -1725,6 +1727,8 @@ terminal:
   exited_code: "进程已退出（%{code}）"
   exited: "进程已退出"
   starting: "正在启动终端…"
+menu:
+  back_from: "从“%{menu}”返回"
 edit_menu:
   cut: "剪切"
   copy: "复制"
@@ -1742,10 +1746,19 @@ usage:
   resets_in: "%{duration}后重置"
   resets_now: "即将重置"
   recommended: "已使用 %{used}，推荐用到 %{percent}"
+  recommended_remaining: "剩余 %{remaining}，推荐保留 %{percent}"
+  remaining: "剩余 %{percent}"
   pace:
     ahead: "用得偏快"
     even: "节奏正常"
     under: "用得偏慢"
+  show:
+    section: "显示"
+    title: "额度显示为"
+    used: "已用量"
+    used_description: "从空开始，随使用增长"
+    remaining: "剩余量"
+    remaining_description: "从满格开始，随使用减少"
   spend_by:
     section: "用量刻度"
     five_hour: "5 小时额度用完时间"
@@ -2259,7 +2272,6 @@ spaces:
     regenerate: "同时重新生成链接"
   share:
     to: "分享到「%{name}」"
-    project: "分享项目「%{name}」"
     new: "新建共享空间并分享…"
     badge: "已分享到 %{names}"
     loading: "正在加载共享空间…"
@@ -3519,6 +3531,8 @@ panes:
   focus_down: "聚焦下方窗格"
   focus_next: "聚焦下一个窗格"
   focus_previous: "聚焦上一个窗格"
+  swap: "交换窗格"
+  move: "将线程移到窗格"
   swap_left: "与左侧窗格交换"
   swap_right: "与右侧窗格交换"
   swap_up: "与上方窗格交换"

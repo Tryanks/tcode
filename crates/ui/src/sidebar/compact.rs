@@ -626,7 +626,7 @@ impl SessionsSidebar {
             cx,
         );
 
-        kids!(Self::attach_thread_actions(
+        kids!(Self::attach_row_actions(
             v_flex()
                 .size_full()
                 .bg(crate::material::content_surface(cx))
