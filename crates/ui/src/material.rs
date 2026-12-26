@@ -45,6 +45,9 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Hsla {
 }
 
 pub fn canvas(cx: &App) -> Hsla {
+    if !crate::device::DevicePreferences::glass_effect(cx) {
+        return opaque_canvas(cx);
+    }
     #[cfg(target_os = "macos")]
     if crate::macos_backdrop::installed(cx) {
         return gpui::transparent_black();

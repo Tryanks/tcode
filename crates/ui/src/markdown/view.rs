@@ -226,9 +226,9 @@ impl Element for MarkdownView {
                                 CopyText(pending.text.to_string()),
                             ),
                         },
-                        Some(PendingContextTarget::CodeBlock(code)) => menu
-                            .separator()
-                            .menu(ts!("code_copy"), CopyText(code)),
+                        Some(PendingContextTarget::CodeBlock { code, lang }) => {
+                            code_items(menu.separator(), &code, lang.as_deref(), cx)
+                        }
                         Some(PendingContextTarget::Diagram { code, picture }) => menu
                             .separator()
                             .menu(ts!("code_copy"), CopyText(code))
@@ -360,6 +360,14 @@ impl Element for MarkdownView {
             }));
         request_layout.1.paint(window, cx);
     }
+}
+
+pub(super) fn code_items(menu: PopupMenu, code: &str, lang: Option<&str>, cx: &App) -> PopupMenu {
+    let extension = lang
+        .and_then(crate::highlight::file_extension)
+        .unwrap_or("txt");
+    menu.menu(ts!("code_copy"), CopyText(code.to_owned()))
+        .save_text(ts!("code_save"), format!("code.{extension}"), code, cx)
 }
 
 fn select_whole(state: &Entity<MarkdownState>, cx: &mut App) -> bool {
@@ -989,6 +997,31 @@ mod tests {
             ("shot.png", "image/png")
         );
         image::load_from_memory(&drawn.bytes).expect("a photo library reads no SVG");
+    }
+
+    #[gpui::test]
+    fn a_long_press_on_a_code_blocks_copy_button_saves_the_code(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (scratch, kept) = cx.update(crate::test_client::PhoneFiles::attach);
+        cx.update(crate::markdown::init);
+        cx.update(crate::widgets::menu::init);
+        cx.update(crate::window_seam::force_mobile_layout);
+        let (view, cx) = right_click_window(cx);
+        crate::test_frames::resize_phone(cx);
+        view.update(cx, |root, cx| {
+            root.markdown.update(cx, |markdown, cx| {
+                markdown.set_text("```rust\nfn main() {}\n```", cx)
+            })
+        });
+        crate::test_frames::draw_settled(cx);
+        crate::test_frames::long_press(cx, "markdown-code-copy-root-0");
+        crate::test_frames::draw_settled(cx);
+        crate::test_frames::click_settled(cx, "menu-item-1");
+        assert_eq!(
+            kept.try_recv().expect("the code reaches the phone's files"),
+            ("code.rs".into(), b"fn main() {}".to_vec())
+        );
+        std::fs::remove_dir(&scratch).expect("the scratch is empty again");
     }
 
     #[gpui::test]

@@ -84,7 +84,9 @@ chat:
   open: "Open"
   reveal_in_file_manager: "Reveal in file manager"
   copy_path: "Copy path"
+  download_file: "Download file"
   copy_html: "Copy HTML"
+  save_html: "Save HTML"
   visualize_building: "Rendering visual…"
   visualize_unreadable: "Couldn't read %{path}: %{error}"
   visualize_too_large: "%{path} is larger than %{limit}, the most a visual can be."
@@ -115,10 +117,12 @@ chat:
   copy: "Copy"
   copied: "Copied!"
   copy_message: "Copy message"
+  save_message: "Save message"
   message_summarized: "Summarized"
   copy_title: "Copy title"
   copy_command: "Copy command"
   copy_output: "Copy output"
+  save_output: "Save output"
   copy_text: "Copy text"
   copy_error: "Copy error"
   capacity_retry:
@@ -416,6 +420,7 @@ markdown:
   link_copy_text: "Copy link text"
   path_copy_relative: "Copy relative path"
   code_copy: "Copy code"
+  code_save: "Save code"
   image_copy_address: "Copy image address"
   mermaid_diagram: "Mermaid diagram"
   mermaid_drawing: "Drawing diagram…"
@@ -834,6 +839,9 @@ settings:
     system: "System default"
     light: "Light"
     dark: "Dark"
+  glass_effect:
+    title: "Glass effect"
+    description: "Make the sidebar translucent and blur the background behind it."
   device_name:
     title: "Device name"
     description: "The name this device shows to machines it connects to."
@@ -1804,6 +1812,7 @@ export:
   copy: "Copy"
   cancel: "Cancel"
   copied: "Export copied to the clipboard"
+  downloading: "Downloading %{name} · %{size}"
   saved: "Saved %{name}"
   downloaded: "Downloaded %{name}"
 errors:
@@ -3390,6 +3399,12 @@ control:
     default_badge: "Default"
   self_settle:
     revoke: "Revoke self-settle"
+  finished:
+    suggested: "This thread's work looks finished"
+    armed: "This thread's work looks finished. It settles once you leave it"
+    dismiss: "Dismiss"
+    keep: "Keep open"
+    settle: "Settle"
   action:
     settle: "settle"
     settled_itself: "settled itself"
@@ -3467,9 +3482,9 @@ control:
     automation_off: "Off"
     automation_off_description: "Tcode never settles a thread on its own."
     automation_suggest: "Suggest"
-    automation_suggest_description: "The model may suggest settling; nothing settles until you or a thread you asked does it."
+    automation_suggest_description: "The model may suggest settling a thread whose work is finished; nothing settles until you or a thread you asked does it."
     automation_explicit: "Explicit signals"
-    automation_explicit_description: "The inactivity and pull request rules below settle threads, except those on Follow-up, parked, or holding a message another thread queued."
+    automation_explicit_description: "A thread settles when its model finds the work finished and you have read it and left, or by the inactivity and pull request rules below. Threads on Follow-up, parked, pinned, or holding a message another thread queued stay. In a project set to never settle by inactivity, the model only suggests it."
     activity: "Recent activity"
     activity_today: "Today"
     activity_yesterday: "Yesterday"

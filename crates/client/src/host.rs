@@ -121,6 +121,8 @@ impl std::fmt::Display for FileFailure {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientPreferences {
     pub appearance: Option<tcode_core::settings::ThemeMode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_background: bool,
     pub language: Option<String>,
     pub device_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,6 +408,10 @@ pub trait ClientHost: 'static {
         Err("this client cannot save files".into())
     }
 
+    fn file_saver(&self) -> Option<std::rc::Rc<dyn FileSaver>> {
+        None
+    }
+
     fn supports_image_saving(&self) -> bool {
         false
     }
@@ -426,6 +432,12 @@ pub trait ClientHost: 'static {
     fn machine_editor(&self) -> Option<std::rc::Rc<dyn MachineEditor>> {
         None
     }
+}
+
+pub trait FileSaver {
+    fn scratch(&self) -> std::path::PathBuf;
+
+    fn save(&self, file: &std::path::Path) -> HostFuture<'static, Result<bool, DeviceFailure>>;
 }
 
 pub trait MachineEditor {

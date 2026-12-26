@@ -2340,6 +2340,7 @@ impl Composer {
         }
         panels.extend(self.render_force_terminate(window, cx));
         panels.extend(self.render_cut_off(window, cx));
+        panels.extend(self.render_finished(window, cx));
         panels.extend(self.render_queue_strip(window, cx));
         panels
     }

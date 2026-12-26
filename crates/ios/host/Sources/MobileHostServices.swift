@@ -344,7 +344,7 @@ public func tcodeIosHostSaveImage(
     let data = dataBytes.map { Data(bytes: $0, count: dataLength) } ?? Data()
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
         guard status == .authorized || status == .limited else {
-            finishImageSave(requestId, error: "photos_denied")
+            finishSave(requestId, saved: false, error: "photos_denied")
             return
         }
         PHPhotoLibrary.shared().performChanges({
@@ -353,22 +353,60 @@ public func tcodeIosHostSaveImage(
             PHAssetCreationRequest.forAsset()
                 .addResource(with: .photo, data: data, options: options)
         }) { saved, error in
-            finishImageSave(
+            finishSave(
                 requestId,
+                saved: saved,
                 error: saved ? nil : error?.localizedDescription ?? "PHPhotoLibrary"
             )
         }
     }
 }
 
-private func finishImageSave(_ requestId: UInt64, error: String?) {
+private var exporters: [UInt64: ExportDelegate] = [:]
+
+private final class ExportDelegate: NSObject, UIDocumentPickerDelegate {
+    private let requestId: UInt64
+
+    init(requestId: UInt64) {
+        self.requestId = requestId
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finishSave(requestId, saved: false)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finishSave(requestId, saved: true)
+    }
+}
+
+@_cdecl("tcode_ios_host_save_file")
+public func tcodeIosHostSaveFile(
+    _ requestId: UInt64,
+    _ pathBytes: UnsafePointer<UInt8>?,
+    _ pathLength: Int
+) {
+    guard let presenter = topPresenter() else {
+        finishSave(requestId, saved: false, error: "cannot_open")
+        return
+    }
+    let file = URL(fileURLWithPath: borrowedString(pathBytes, pathLength))
+    let delegate = ExportDelegate(requestId: requestId)
+    exporters[requestId] = delegate
+    let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+    picker.delegate = delegate
+    presenter.present(picker, animated: true)
+}
+
+private func finishSave(_ requestId: UInt64, saved: Bool, error: String? = nil) {
     DispatchQueue.main.async {
+        exporters[requestId] = nil
         guard let error else {
-            tcode_ios_image_saved(requestId, nil, 0)
+            tcode_ios_save_finished(requestId, saved ? 1 : 0, nil, 0)
             return
         }
         withUTF8(error) { bytes, length in
-            tcode_ios_image_saved(requestId, bytes, length)
+            tcode_ios_save_finished(requestId, 0, bytes, length)
         }
     }
 }

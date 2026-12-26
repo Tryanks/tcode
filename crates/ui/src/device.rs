@@ -117,6 +117,14 @@ impl DevicePreferences {
         crate::theme::apply_theme(mode, window, cx);
     }
 
+    pub(crate) fn glass_effect(cx: &App) -> bool {
+        !Self::saved(cx).is_some_and(|saved| saved.opaque_background)
+    }
+
+    pub(crate) fn set_glass_effect(enabled: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.opaque_background = !enabled);
+    }
+
     pub(crate) fn language(cx: &App) -> Option<String> {
         Self::saved(cx).and_then(language).map(str::to_owned)
     }

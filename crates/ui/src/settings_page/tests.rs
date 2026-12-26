@@ -842,3 +842,34 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
     switch("launch-at-login", cx);
     assert!(!offered(cx), "Tcode no longer opens at login");
 }
+
+#[gpui::test]
+fn the_glass_switch_makes_the_canvas_opaque_until_reset(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::local(cx);
+    let device = Rc::new(crate::test_client::TestHost::default());
+    let client = device.clone();
+    let (page, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
+        let state = cx.new(|cx| {
+            WindowState::for_window(gpui::WindowBackgroundAppearance::Blurred, window, cx)
+        });
+        DevicePreferences::install(client, cx);
+        cx.new(|cx| SettingsPage::new(host.store.clone(), state, window, cx))
+    });
+    page.update(cx, |page, cx| page.select_section(Section::General, cx));
+    draw_settled(cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(id).expect("the control is visible");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        draw_settled(cx);
+    };
+    let opaque =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::material::canvas(cx).a == 1.);
+    assert!(!opaque(cx));
+    click("glass-effect", cx);
+    assert!(opaque(cx));
+    assert!(device.preferences.borrow().opaque_background);
+    click("reset-glass-effect", cx);
+    assert!(!opaque(cx));
+    assert!(!device.preferences.borrow().opaque_background);
+}

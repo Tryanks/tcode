@@ -1137,7 +1137,8 @@ fn render_file_header<H: DiffListHost>(
         ..host.header_trailing(file_index, cx)
     )
     .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
-    .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
+    .context_menu(move |popup, window, cx| (menu)(popup, window, cx))
+    .touch(crate::window_seam::is_mobile(cx));
     div().min_w_full().child(header).into_any_element()
 }
 

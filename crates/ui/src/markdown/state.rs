@@ -45,7 +45,10 @@ pub(super) struct CodeScroll {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PendingContextTarget {
     Link(PendingLinkMenu),
-    CodeBlock(String),
+    CodeBlock {
+        code: String,
+        lang: Option<SharedString>,
+    },
     Image {
         url: SharedUri,
         title: String,

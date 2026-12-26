@@ -64,7 +64,7 @@ fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExt
         let menu = if copy_text.trim().is_empty() {
             menu
         } else {
-            assistant::copy_message_items(copy_text.clone())(menu, window, cx)
+            assistant::message_items(copy_text.clone(), "message.md")(menu, window, cx)
         };
         match &rewind {
             Some(rewind) => menu.separator().menu_with_enable(
@@ -227,6 +227,7 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
         );
     }
     chip.context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
+        .touch(crate::window_seam::is_mobile(cx))
 }
 
 pub(crate) struct BubbleHandlers {
@@ -440,6 +441,10 @@ pub(crate) fn user_bubble(
             .touch_in_row(compact)
             .motion(&motion)
             .dbg(selector)
+            .context_menu(clone_move!(menu_items => move |menu, window, cx| {
+                menu_items(menu, window, cx)
+            }))
+            .touch(crate::window_seam::is_mobile(cx))
     });
     let rewind_id = ss!("rewind-fold-{entry_id}");
     let actions = crate::motion::Sampled::new(clone_move!(motion => move |window, cx| {

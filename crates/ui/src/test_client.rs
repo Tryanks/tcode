@@ -10,8 +10,8 @@ use gpui::{Task, TestAppContext, VisualTestContext};
 use tcode_client::{
     ConnectionState, HostLink,
     host::{
-        ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, PickedEntry,
-        PickedFile, Transport,
+        ClientHost, ClientPreferences, DroppedFiles, FileFailure, FileSaver, HostFuture,
+        PickedEntry, PickedFile, Transport,
     },
     outbox::Storage,
     pairing::{PairError, PairInvite, PairedHost},
@@ -47,6 +47,7 @@ pub(crate) struct TestHost {
     pub drops: Option<async_channel::Receiver<DroppedFiles>>,
     pub media: Option<async_channel::Receiver<Vec<PickedEntry>>>,
     pub photos: Option<async_channel::Sender<PickedFile>>,
+    pub files: Option<Rc<dyn FileSaver>>,
     pub hosts: RefCell<Vec<PairedHost>>,
     pub preferences: RefCell<ClientPreferences>,
     pub last_host_id: RefCell<Option<String>>,
@@ -60,6 +61,53 @@ pub(crate) struct TestHost {
     pub launch_at_login: Option<Rc<dyn tcode_client::host::LaunchAtLogin>>,
     pub update_requests: RefCell<Vec<(String, tcode_protocol::UpdateRequest)>>,
     pub update_reply: tcode_protocol::UpdateReply,
+}
+
+pub(crate) struct PhoneFiles {
+    pub scratch: std::path::PathBuf,
+    pub kept: async_channel::Sender<(String, Vec<u8>)>,
+}
+
+impl PhoneFiles {
+    pub(crate) fn attach(
+        cx: &mut App,
+    ) -> (
+        std::path::PathBuf,
+        async_channel::Receiver<(String, Vec<u8>)>,
+    ) {
+        let scratch = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let (kept, received) = async_channel::unbounded();
+        let files = PhoneFiles {
+            scratch: scratch.clone(),
+            kept,
+        };
+        attach(
+            Rc::new(TestHost {
+                files: Some(Rc::new(files)),
+                ..Default::default()
+            }),
+            false,
+            cx,
+        );
+        (scratch, received)
+    }
+}
+
+impl FileSaver for PhoneFiles {
+    fn scratch(&self) -> std::path::PathBuf {
+        self.scratch.clone()
+    }
+    fn save(
+        &self,
+        file: &std::path::Path,
+    ) -> HostFuture<'static, Result<bool, tcode_client::host::DeviceFailure>> {
+        let name = file.file_name().expect("a named file").to_string_lossy();
+        let bytes = std::fs::read(file).expect("the file is whole when it is handed over");
+        self.kept
+            .try_send((name.into_owned(), bytes))
+            .expect("the test reads the files");
+        Box::pin(async { Ok(true) })
+    }
 }
 
 struct KnownRelease(&'static str);
@@ -92,6 +140,7 @@ impl Default for TestHost {
             drops: None,
             media: None,
             photos: None,
+            files: None,
             hosts: RefCell::new(Vec::new()),
             preferences: RefCell::new(ClientPreferences::default()),
             last_host_id: RefCell::new(None),
@@ -207,6 +256,9 @@ impl ClientHost for TestHost {
                 .await
                 .expect("the picker returns its selection"))
         })
+    }
+    fn file_saver(&self) -> Option<Rc<dyn FileSaver>> {
+        self.files.clone()
     }
     fn supports_image_saving(&self) -> bool {
         self.photos.is_some()

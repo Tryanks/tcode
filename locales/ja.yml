@@ -84,7 +84,9 @@ chat:
   open: "開く"
   reveal_in_file_manager: "ファイルマネージャーで表示"
   copy_path: "パスをコピー"
+  download_file: "ファイルをダウンロード"
   copy_html: "HTML をコピー"
+  save_html: "HTML を保存"
   visualize_building: "ビジュアルを描画中…"
   visualize_unreadable: "%{path} を読み込めませんでした: %{error}"
   visualize_too_large: "%{path} は %{limit} を超えています。ビジュアルはこのサイズまでです。"
@@ -115,10 +117,12 @@ chat:
   copy: "コピー"
   copied: "コピーしました"
   copy_message: "メッセージをコピー"
+  save_message: "メッセージを保存"
   message_summarized: "要約済み"
   copy_title: "タイトルをコピー"
   copy_command: "コマンドをコピー"
   copy_output: "出力をコピー"
+  save_output: "出力を保存"
   copy_text: "テキストをコピー"
   copy_error: "エラーをコピー"
   capacity_retry:
@@ -416,6 +420,7 @@ markdown:
   link_copy_text: "リンクのテキストをコピー"
   path_copy_relative: "相対パスをコピー"
   code_copy: "コードをコピー"
+  code_save: "コードを保存"
   image_copy_address: "画像のアドレスをコピー"
   mermaid_diagram: "Mermaid 図"
   mermaid_drawing: "図を描画中…"
@@ -834,6 +839,9 @@ settings:
     system: "システムに従う"
     light: "ライト"
     dark: "ダーク"
+  glass_effect:
+    title: "ガラス効果"
+    description: "サイドバーを半透明にし、ウィンドウの背後をぼかして表示します。"
   device_name:
     title: "デバイス名"
     description: "接続先のホストに表示される、このデバイスの名前です。"
@@ -1804,6 +1812,7 @@ export:
   copy: "コピー"
   cancel: "キャンセル"
   copied: "エクスポートした内容をクリップボードにコピーしました"
+  downloading: "%{name} をダウンロード中 · %{size}"
   saved: "%{name} を保存しました"
   downloaded: "%{name} をダウンロードしました"
 errors:
@@ -3390,6 +3399,12 @@ control:
     default_badge: "既定"
   self_settle:
     revoke: "自己完了の許可を取り消す"
+  finished:
+    suggested: "このスレッドの作業は完了したようです"
+    armed: "このスレッドの作業は完了したようです。離れると完了になります"
+    dismiss: "無視"
+    keep: "残す"
+    settle: "完了にする"
   action:
     settle: "完了にする"
     settled_itself: "自ら完了にした"
@@ -3467,9 +3482,9 @@ control:
     automation_off: "オフ"
     automation_off_description: "Tcode がスレッドを自動で完了にすることはありません。"
     automation_suggest: "提案"
-    automation_suggest_description: "モデルが完了を提案できます。あなたか、あなたが頼んだスレッドが実行するまで完了にはなりません。"
+    automation_suggest_description: "作業が終わると、モデルが完了を提案できます。あなたか、あなたが頼んだスレッドが実行するまで完了にはなりません。"
     automation_explicit: "明示的なシグナル"
-    automation_explicit_description: "下の非アクティブとプルリクエストのルールでスレッドを完了にします。フォローアップ中、保留中、他のスレッドが待機させたメッセージを持つスレッドは除きます。"
+    automation_explicit_description: "モデルが作業の終了を判断し、あなたが読んでスレッドを離れたとき、または下の非アクティブとプルリクエストのルールで完了にします。フォローアップ中、保留中、ピン留め中、他のスレッドが待機させたメッセージを持つスレッドは除きます。日数で完了にしない設定のプロジェクトでは、モデルは提案だけを行います。"
     activity: "最近のアクティビティ"
     activity_today: "今日"
     activity_yesterday: "昨日"

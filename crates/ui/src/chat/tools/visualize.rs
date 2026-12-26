@@ -39,7 +39,7 @@ struct Input<'a> {
 }
 
 pub(in crate::chat) struct Visualization<'a> {
-    title: &'a str,
+    pub(in crate::chat) title: &'a str,
     pub(in crate::chat) page: Page<'a>,
     pub(in crate::chat) running: bool,
 }

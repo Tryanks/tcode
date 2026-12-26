@@ -158,8 +158,8 @@ crate::serde_types! {
         ? expectation: Option<ChildExpectation>,
         ? follow_up: Option<crate::control::FollowUp>,
         ? parked_at: Option<u64>,
-        ? settle_suggestion_dismissed_at: Option<u64>,
         ? self_settle: Option<crate::control::SelfSettleGrant>,
+        ? finished: Option<crate::control::FinishedWork>,
         ? started_by: Option<crate::control::StartedBy>,
         ? control_watches: Vec<crate::control::ControlWatch>,
         ? remote_parent: Option<crate::control::RemoteParent>,
@@ -308,6 +308,29 @@ impl SessionMeta {
         self.is_dispatched() || self.remote_parent.is_some()
     }
 
+    pub fn stays_open(&self) -> bool {
+        self.archived_at.is_some()
+            || self.settled_override.is_some()
+            || self.is_settled()
+            || self.auto_settle_disabled_at.is_some()
+            || self.pinned_at.is_some()
+            || self.parent_session_id.is_some()
+            || self.follow_up.is_some()
+            || self.parked_at.is_some()
+            || self.cut_off.is_some()
+    }
+
+    pub fn finished_work(&self) -> Option<crate::control::FinishedWork> {
+        self.finished
+            .filter(|work| work.turn_ended && !self.stays_open())
+    }
+
+    pub fn withdraw_turn_settle(&mut self) {
+        self.finished = None;
+        self.self_settle
+            .take_if(|grant| grant.when == crate::control::SelfSettleWhen::EndOfTurn);
+    }
+
     pub fn migrate_lifecycle(&mut self) {
         if self.settled_override.is_none() && self.settled_at.is_some() {
             self.settled_override = Some(SettledOverride::Settled);
@@ -369,8 +392,7 @@ impl SessionMeta {
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
                 cancelled_at cut_off continued_on_restart turn_space expectation follow_up parked_at
-                settle_suggestion_dismissed_at
-                self_settle started_by control_watches remote_parent remote_children remote_watches terminal_runs
+                self_settle finished started_by control_watches remote_parent remote_children remote_watches terminal_runs
             ]
         }
     }

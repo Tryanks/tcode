@@ -308,6 +308,7 @@ fn rail_row(
             .path_items(&path, Some(&cwd))
         }
     })
+    .touch(crate::window_seam::is_mobile(cx))
 }
 
 #[derive(Clone)]
@@ -374,6 +375,7 @@ fn chip_element(
                 .path_items(&path, Some(&cwd))
             }
         })
+        .touch(crate::window_seam::is_mobile(cx))
         .into_any_element(),
         Chip::More(label) => {
             quiet_control(("changed-files-more", index), label.clone(), on_click, cx)

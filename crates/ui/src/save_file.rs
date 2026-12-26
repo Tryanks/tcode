@@ -1,30 +1,133 @@
 use crate::ui_prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use tcode_client::HostLink;
+use tcode_client::host::FileSaver;
+use tcode_protocol::OriginalTarget;
 
 use crate::overlay::Notification;
 use crate::remote::ClientAttachment;
 use crate::store::Artifact;
 
+const MAX_NAME_BYTES: usize = 200;
+
 pub(crate) const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
 
 pub(crate) fn supported(cx: &App) -> bool {
-    NATIVE_SAVE_PANEL
-        || cx
-            .global::<ClientAttachment>()
-            .host()
-            .supports_artifact_delivery()
+    NATIVE_SAVE_PANEL || delivers(cx)
+}
+
+pub(crate) fn delivers(cx: &App) -> bool {
+    let host = cx.global::<ClientAttachment>().host();
+    host.supports_artifact_delivery() || host.file_saver().is_some()
+}
+
+pub(crate) fn file_name(title: &str, unnamed: &str) -> String {
+    let path = match url::Url::parse(title) {
+        Ok(url) if url.has_host() => percent_encoding::percent_decode_str(url.path())
+            .decode_utf8_lossy()
+            .into_owned(),
+        _ => title.to_owned(),
+    };
+    let name: String = path
+        .trim()
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(unnamed)
+        .chars()
+        .map(|c| match c {
+            ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    name[..name.floor_char_boundary(MAX_NAME_BYTES)].to_owned()
+}
+
+pub(crate) fn save_text(name: &str, text: &str, window: &mut Window, cx: &mut App) {
+    let artifact = Artifact {
+        suggested_name: name.to_owned(),
+        mime: tcode_core::attachments::mime_from_path(Path::new(name)),
+        bytes: text.as_bytes().to_vec(),
+    };
+    save(artifact, window, cx);
+}
+
+#[cfg(feature = "native-dialogs")]
+fn downloads() -> PathBuf {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default()
+}
+
+struct Scratch {
+    directory: PathBuf,
+    file: PathBuf,
+}
+
+impl Scratch {
+    fn create(saver: &dyn FileSaver, name: &str) -> Result<Self, String> {
+        let directory = saver.scratch().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let file = directory.join(file_name(name, "file"));
+        Ok(Self { directory, file })
+    }
+
+    async fn hand_over(self, saver: &dyn FileSaver) -> Result<bool, String> {
+        saver
+            .save(&self.file)
+            .await
+            .map_err(|failure| crate::i18n::device_failure(&failure))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn hand_over(artifact: Artifact, saver: Rc<dyn FileSaver>, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let Artifact {
+            suggested_name: name,
+            bytes,
+            ..
+        } = artifact;
+        let saved = async {
+            let scratch = Scratch::create(&*saver, &name)?;
+            let file = scratch.file.clone();
+            cx.background_executor()
+                .spawn(async move { std::fs::write(file, bytes) })
+                .await
+                .map_err(|error| error.to_string())?;
+            scratch.hand_over(&*saver).await
+        }
+        .await;
+        let _ = handle.update(cx, |_, window, cx| match saved {
+            Ok(true) => window
+                .push_notification(Notification::success(tr!("export.saved", name = name)), cx),
+            Ok(false) => {}
+            Err(error) => {
+                window.notify_error(tr!("errors.save_file", name = name, error = error), cx)
+            }
+        });
+    })
+    .detach();
 }
 
 pub(crate) fn save(artifact: Artifact, window: &mut Window, cx: &mut App) {
+    if let Some(saver) = cx.global::<ClientAttachment>().host().file_saver() {
+        return hand_over(artifact, saver, window, cx);
+    }
     #[cfg(feature = "native-dialogs")]
     {
-        let directory = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
         let name = artifact.suggested_name.clone();
         to_disk(
             artifact,
-            directory,
+            downloads(),
             move |error| tr_s!("errors.save_file", name = name, error = error),
             window,
             cx,
@@ -106,4 +209,115 @@ pub(crate) fn to_disk(
     _window: &mut Window,
     _cx: &mut App,
 ) {
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct Unfinished(Option<PathBuf>);
+
+#[cfg(not(target_family = "wasm"))]
+impl Unfinished {
+    fn create(destination: PathBuf) -> std::io::Result<(Self, std::fs::File)> {
+        let file = std::fs::File::create(&destination)?;
+        Ok((Self(Some(destination)), file))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(feature = "native-dialogs")]
+async fn choose(name: &str, cx: &mut gpui::AsyncApp) -> Result<Option<PathBuf>, String> {
+    let chosen = cx
+        .update(|cx| cx.prompt_for_new_path(&downloads(), Some(name)))
+        .await;
+    match chosen {
+        Ok(chosen) => chosen.map_err(|error| error.to_string()),
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(not(any(feature = "native-dialogs", target_family = "wasm")))]
+async fn choose(_: &str, _: &mut gpui::AsyncApp) -> Result<Option<PathBuf>, String> {
+    Err(crate::i18n::device_failure(
+        &tcode_client::host::DeviceFailure::Unsupported,
+    ))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn receive(
+    link: HostLink,
+    target: OriginalTarget,
+    name: &str,
+    started: impl FnOnce(u64, &mut gpui::AsyncApp),
+    cx: &mut gpui::AsyncApp,
+) -> Result<Option<String>, String> {
+    use std::io::Write as _;
+    let length = link
+        .read_original(target.clone())
+        .metadata()
+        .await
+        .map_err(|error| error.message)?
+        .len;
+    let outgoing = match cx.update(|cx| cx.global::<ClientAttachment>().host().file_saver()) {
+        Some(saver) => Some((Scratch::create(&*saver, name)?, saver)),
+        None => None,
+    };
+    let destination = match &outgoing {
+        Some((scratch, _)) => scratch.file.clone(),
+        None => match choose(name, cx).await? {
+            Some(destination) => destination,
+            None => return Ok(None),
+        },
+    };
+    let saved = file_name(&destination.to_string_lossy(), name);
+    started(length, cx);
+    let mut transfer = link.read_original(target);
+    cx.background_executor()
+        .spawn(async move {
+            let (mut unfinished, mut file) =
+                Unfinished::create(destination).map_err(|error| error.to_string())?;
+            while let Some(block) = transfer.read().await.map_err(|error| error.message)? {
+                file.write_all(&block).map_err(|error| error.to_string())?;
+            }
+            unfinished.0 = None;
+            Ok::<_, String>(())
+        })
+        .await?;
+    let kept = match outgoing {
+        Some((scratch, saver)) => scratch.hand_over(&*saver).await?,
+        None => true,
+    };
+    Ok(kept.then_some(saved))
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) async fn receive(
+    link: HostLink,
+    target: OriginalTarget,
+    name: &str,
+    started: impl FnOnce(u64, &mut gpui::AsyncApp),
+    cx: &mut gpui::AsyncApp,
+) -> Result<Option<String>, String> {
+    let mut transfer = link.read_original(target);
+    let metadata = transfer.metadata().await.map_err(|error| error.message)?;
+    let mime = metadata.mime.clone();
+    started(metadata.len, cx);
+    let bytes = transfer
+        .read_to_end()
+        .await
+        .map_err(|error| error.message)?;
+    cx.update(|cx| {
+        cx.global::<ClientAttachment>().host().deliver_artifact(
+            name,
+            mime.as_deref().unwrap_or("application/octet-stream"),
+            &bytes,
+        )
+    })?;
+    Ok(Some(name.to_owned()))
 }

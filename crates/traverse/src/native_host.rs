@@ -57,6 +57,7 @@ pub struct NativeClientHost {
     media_picker: Option<Box<FilePicker>>,
     file_picker: Option<Box<FilePicker>>,
     image_saver: Option<Box<ImageSaver>>,
+    file_saver: Option<std::rc::Rc<dyn tcode_client::host::FileSaver>>,
     editor: Option<Box<EditorOpener>>,
     machine_editor: Option<std::rc::Rc<dyn tcode_client::host::MachineEditor>>,
     multicast_lock: Option<Arc<MulticastLock>>,
@@ -81,6 +82,7 @@ impl NativeClientHost {
             media_picker: None,
             file_picker: None,
             image_saver: None,
+            file_saver: None,
             editor: None,
             machine_editor: None,
             multicast_lock: None,
@@ -144,6 +146,7 @@ impl NativeClientHost {
         with_media_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => media_picker = Box::new(picker);
         with_file_picker(picker: impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> + 'static) => file_picker = Box::new(picker);
         with_image_saver(save: impl Fn(&str, &str, &[u8]) -> HostFuture<'static, Result<(), DeviceFailure>> + 'static) => image_saver = Box::new(save);
+        with_file_saver(saver: impl tcode_client::host::FileSaver + 'static) => file_saver = std::rc::Rc::new(saver);
         with_multicast_lock(lock: impl Fn(bool) + Send + Sync + 'static) => multicast_lock = Arc::new(lock);
         with_system_browser(browser: Arc<SystemBrowser>) => system_browser = browser;
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
@@ -230,6 +233,7 @@ impl ClientHost for NativeClientHost {
         self.load_preferences()?;
         self.update_prefs(|prefs| {
             prefs["appearance"] = serde_json::json!(preferences.appearance);
+            prefs["opaque_background"] = serde_json::json!(preferences.opaque_background);
             prefs["language"] = serde_json::json!(preferences.language);
             prefs["device_name"] = serde_json::json!(preferences.device_name);
             prefs["navigation"] = serde_json::json!(preferences.navigation);
@@ -409,6 +413,10 @@ impl ClientHost for NativeClientHost {
 
     fn launch_at_login(&self) -> Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>> {
         self.launch_at_login.clone()
+    }
+
+    fn file_saver(&self) -> Option<std::rc::Rc<dyn tcode_client::host::FileSaver>> {
+        self.file_saver.clone()
     }
 
     fn supports_image_saving(&self) -> bool {
@@ -872,6 +880,7 @@ mod tests {
         assert_eq!(identity["platform"], "Android 15");
         let preferences = ClientPreferences {
             appearance: Some(ThemeMode::Light),
+            opaque_background: true,
             language: None,
             device_name: Some("Renamed".into()),
             navigation: Some(serde_json::json!({"history": ["hosts", "threads"]})),
@@ -914,6 +923,7 @@ mod tests {
         assert_eq!(saved["last_host_id"], "host-before-client-seam");
         assert_eq!(saved["future_field"]["preserve"], true);
         assert_eq!(saved["appearance"], "light");
+        assert_eq!(saved["opaque_background"], true);
         assert!(saved["language"].is_null());
         assert_eq!(saved["remote_attachment_limit_mib"], 4);
         assert_eq!(saved["right_panel_width"], 480);

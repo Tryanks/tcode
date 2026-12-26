@@ -467,6 +467,7 @@ impl AppState {
             );
         }
         if matches!(event, AgentEvent::TurnStarted { .. }) {
+            self.self_settle_turn_started(session_id, cx);
             self.promote_queued_steers(session_id, cx);
         }
         if let AgentEvent::ItemStarted(item) = &event {
@@ -581,7 +582,11 @@ impl AppState {
             }
             self.settle_child_expectation(session_id, *status, cx);
             self.tell_watches_of_turn_end(session_id, cx);
-            self.settle_self_if_due(session_id, true, cx);
+            self.self_settle_turn_ended(
+                session_id,
+                *status == TurnStatus::Completed && !interrupted,
+                cx,
+            );
         }
     }
 

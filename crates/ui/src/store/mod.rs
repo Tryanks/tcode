@@ -1764,19 +1764,6 @@ impl WorkspaceStore {
         self.settings_hydrated
     }
 
-    pub fn supports_artifact_delivery(&self) -> bool {
-        self.client_host
-            .as_ref()
-            .is_some_and(|host| host.supports_artifact_delivery())
-    }
-
-    pub fn deliver_artifact(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
-        match &self.client_host {
-            Some(host) => host.deliver_artifact(name, mime, bytes),
-            None => Err("this device cannot save files".into()),
-        }
-    }
-
     pub fn open_in_editor(&self, path: &std::path::Path) -> Option<Result<(), String>> {
         self.client_host.as_ref()?.open_in_editor(path)
     }

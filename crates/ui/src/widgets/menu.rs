@@ -41,6 +41,8 @@ crate::actions!(tcode_menu =>
         pub host: Option<crate::store::HostKey>,
     }
     pub struct RevealPath(pub String);
+    pub struct DownloadPath(pub String);
+    pub struct SaveText { pub name: String, pub text: String }
 );
 
 #[derive(Action, Clone, PartialEq)]
@@ -99,6 +101,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("right", SelectRight, Some(CONTEXT)),
         KeyBinding::new("left", SelectLeft, Some(CONTEXT)),
     ]);
+}
+
+fn current_host(cx: &App) -> crate::store::ImageHost {
+    crate::shell::current_store(cx).map_or(crate::store::ImageHost::NONE, |store| {
+        store.read(cx).image_host()
+    })
 }
 
 enum MenuItem {
@@ -397,16 +405,20 @@ impl PopupMenu {
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
         let elsewhere = store.is_some_and(|store| store.is_remote());
-        let delivers = store.is_some_and(|store| store.supports_artifact_delivery());
+        let saves_image = self.items.iter().any(|item| {
+            matches!(item, MenuItem::Item { action, .. } if action.as_any().is::<SaveImage>())
+        });
+        let downloads = elsewhere && !saves_image && crate::save_file::supported(cx);
         let place = |item: &mut MenuItem| {
             let MenuItem::Item { label, action, .. } = item else {
                 return true;
             };
-            if elsewhere
-                && (action.as_any().is::<RevealPath>()
-                    || (action.as_any().is::<OpenPath>() && !delivers))
+            if elsewhere && (action.as_any().is::<RevealPath>() || action.as_any().is::<OpenPath>())
             {
                 return false;
+            }
+            if action.as_any().is::<DownloadPath>() {
+                return downloads;
             }
             let Some(open) = action.as_any().downcast_ref::<OpenPathInZed>() else {
                 return true;
@@ -440,7 +452,31 @@ impl PopupMenu {
             )
         })
     }
+    pub(crate) fn save_text(
+        self,
+        label: impl Into<SharedString>,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        cx: &App,
+    ) -> Self {
+        self.when(crate::save_file::supported(cx), |menu| {
+            menu.menu(
+                label,
+                SaveText {
+                    name: name.into(),
+                    text: text.into(),
+                },
+            )
+        })
+    }
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
+        self.menu(
+            crate::tr_s!("chat.download_file"),
+            DownloadPath(path.to_string()),
+        )
+        .folder_items(path, base_dir)
+    }
+    pub fn folder_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
@@ -735,13 +771,15 @@ impl Render for PopupMenu {
         .on_action(|action: &SaveImage, window, cx| {
             crate::image_save::save(action.image.clone(), &action.title, window, cx)
         })
+        .on_action(|action: &SaveText, window, cx| {
+            crate::save_file::save_text(&action.name, &action.text, window, cx)
+        })
         .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
         .on_action(|action: &OpenPath, window, cx| {
-            let host = crate::shell::current_store(cx)
-                .map_or(crate::store::ImageHost::NONE, |store| {
-                    store.read(cx).image_host()
-                });
-            crate::host_file::open(host, Path::new(&action.0), window, cx)
+            crate::host_file::open(current_host(cx), Path::new(&action.0), window, cx)
+        })
+        .on_action(|action: &DownloadPath, window, cx| {
+            crate::host_file::download(current_host(cx), Path::new(&action.0), window, cx)
         })
         .on_action(|action: &OpenPathInZed, window, cx| {
             crate::remote::open_path_in_zed(
@@ -765,6 +803,7 @@ impl Render for PopupMenu {
 fn menu_surface(cx: &App) -> crate::material::Raised<gpui::Div> {
     crate::material::overlay_contour(div(), cx)
         .rounded(crate::material::radius_overlay(cx))
+        .font_family(cx.theme().font_family.clone())
         .flex()
         .flex_col()
         .min_w(px(160.))
@@ -1334,13 +1373,34 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let surface = if closing {
                 surface.child(div().absolute().inset_0().occlude())
             } else {
-                surface.on_mouse_down_out(move |event, window, cx| {
-                    if menu.read(cx).covers(event.position) {
-                        return;
-                    }
-                    dismissal.consume(window, cx);
-                    menu.update(cx, |menu, cx| menu.dismiss(cx));
-                })
+                let pressed_menu = menu.clone();
+                let pressed_out = gpui::canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+                    move |_, hitbox, window, _| {
+                        window.on_mouse_event(
+                            move |event: &gpui::LongPressEvent, phase, window, cx| {
+                                if phase.capture()
+                                    && event.phase == gpui::TouchPhase::Started
+                                    && !hitbox.is_hovered(window)
+                                    && !pressed_menu.read(cx).covers(event.position)
+                                {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    pressed_menu.update(cx, |menu, cx| menu.dismiss(cx));
+                                }
+                            },
+                        );
+                    },
+                );
+                surface
+                    .child(pressed_out.absolute().inset_0())
+                    .on_mouse_down_out(move |event, window, cx| {
+                        if menu.read(cx).covers(event.position) {
+                            return;
+                        }
+                        dismissal.consume(window, cx);
+                        menu.update(cx, |menu, cx| menu.dismiss(cx));
+                    })
             };
             trigger = trigger.child(
                 deferred(
@@ -1566,6 +1626,42 @@ mod tests {
                 Some("https://example.com/pr/716".into())
             )
         );
+    }
+
+    struct TwoMenus;
+    impl Render for TwoMenus {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let target = |name: &'static str| {
+                div()
+                    .id(name)
+                    .debug_selector(move || name.into())
+                    .size(px(60.))
+                    .context_menu(|menu, _, _| menu.menu("Choose", Cancel))
+                    .touch(true)
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(target("first"))
+                .child(target("second"))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_press_outside_an_open_menu_only_closes_it(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (_, cx) = cx.add_window_view(|_, _| TwoMenus);
+        crate::test_frames::resize_phone(cx);
+        let mut opened = |target: &'static str| {
+            crate::test_frames::long_press(cx, target);
+            crate::test_frames::draw_settled(cx);
+            cx.debug_bounds("tcode-popup-menu").map(|menu| menu.origin)
+        };
+        let first = opened("first").expect("the first menu opens");
+        assert_eq!(opened("second"), None);
+        assert_ne!(opened("second").expect("the second menu opens"), first);
     }
 
     struct Folded {
