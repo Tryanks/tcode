@@ -7,6 +7,7 @@ mod watchdog;
 use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema as acp;
@@ -111,6 +112,9 @@ async fn models_of_a_session(
             let new = create_session(connection, cwd).await?;
             let models = list_session_models(connection, &new).await;
             close_session(connection, init, &new.session_id).await;
+            if models.is_empty() {
+                return Err(models_not_loaded());
+            }
             Ok(models)
         },
     )
@@ -263,6 +267,59 @@ async fn close_session(
     acp_session::close_if_supported(connection, init, session_id, "antigravity").await;
 }
 
+fn models_not_loaded() -> AgentError {
+    AgentError::ModelsNotLoaded(
+        "Antigravity started without a model list. It loads the list from Google, so check the network, proxy or VPN."
+            .into(),
+    )
+}
+
+fn offers_models(config_options: &[acp::SessionConfigOption]) -> bool {
+    !acp_session::catalog(ProviderKind::Antigravity, None, Some(config_options))
+        .models
+        .is_empty()
+}
+
+const UNKNOWN_MODEL: &str = "unknown model key";
+
+#[derive(Default)]
+pub(super) struct ModelWatch {
+    answered: AtomicBool,
+    unknown: AtomicBool,
+}
+
+impl ModelWatch {
+    fn hear(&self, update: &acp::SessionUpdate) {
+        match update {
+            acp::SessionUpdate::ToolCall(_) | acp::SessionUpdate::AgentThoughtChunk(_) => {
+                self.answered.store(true, Ordering::Relaxed);
+            }
+            acp::SessionUpdate::AgentMessageChunk(chunk) => {
+                if let acp::ContentBlock::Text(text) = &chunk.content {
+                    self.read(&text.text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn read(&self, said: &str) {
+        if said.contains(UNKNOWN_MODEL) {
+            self.unknown.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn turn_ended(&self, status: crate::TurnStatus) -> Option<AgentEvent> {
+        let unknown = self.unknown.swap(false, Ordering::Relaxed);
+        if status == crate::TurnStatus::Completed {
+            self.answered.store(true, Ordering::Relaxed);
+        }
+        (unknown && status == crate::TurnStatus::Failed).then(|| AgentEvent::ModelsLost {
+            progressed: self.answered.load(Ordering::Relaxed),
+        })
+    }
+}
+
 async fn list_session_models(
     connection: &Connection,
     new: &acp::NewSessionResponse,
@@ -303,6 +360,18 @@ async fn list_session_models(
         }
     }
     models
+}
+
+fn model_to_write(
+    config_options: &[acp::SessionConfigOption],
+    chosen: Option<&str>,
+) -> Option<(acp::SessionConfigId, String)> {
+    let option = acp_session::model_config_option(config_options)?;
+    let acp::SessionConfigKind::Select(select) = &option.kind else {
+        return None;
+    };
+    let model = chosen.map_or_else(|| select.current_value.0.to_string(), str::to_owned);
+    Some((option.id.clone(), model))
 }
 
 fn model_options(config_options: &[acp::SessionConfigOption]) -> Vec<OptionDescriptor> {
@@ -503,6 +572,7 @@ struct Antigravity {
     plan_mode_calls: Mutex<HashMap<String, PlanModeCall>>,
     watcher: Mutex<Option<Sender<subagents::WatcherCommand>>>,
     watchdog: Arc<watchdog::Watchdog>,
+    models: Arc<ModelWatch>,
     clock: Mutex<Option<crate::Clock>>,
     mcp_servers: Arc<Mutex<Vec<String>>>,
 }
@@ -833,13 +903,18 @@ impl Dialect for Antigravity {
             }
         };
 
-        let config_options = setup
-            .finalize_options(
-                &session_id,
-                opts.model.as_deref(),
-                modes.as_ref(),
-                config_options,
-            )
+        let mut config_options = config_options.unwrap_or_default();
+        if opts.model.is_some() && !offers_models(&config_options) {
+            return Err(models_not_loaded());
+        }
+        setup.adopt(modes.as_ref(), Some(&config_options));
+        if let Some((option_id, model)) = model_to_write(&config_options, opts.model.as_deref())
+            && let Some(written) = setup.write_model(&session_id, option_id, &model).await
+        {
+            config_options = written;
+        }
+        setup
+            .restore_options(&session_id, modes.as_ref(), &config_options)
             .await;
 
         let mut watched_record = None;
@@ -891,6 +966,7 @@ impl Dialect for Antigravity {
                 parent_cwd: opts.cwd.clone(),
                 acp_state: setup.state.clone(),
                 proactive: self.proactive.clone(),
+                models: self.models.clone(),
                 mcp_servers: self.mcp_servers.clone(),
                 events: setup.events.clone(),
                 controls: rx,
@@ -954,6 +1030,7 @@ impl Dialect for Antigravity {
         {
             return Vec::new();
         }
+        self.models.hear(&notification.update);
 
         let mut events = Vec::new();
         if self.starts_proactive_turn(state, &notification.update) {
@@ -1205,6 +1282,9 @@ impl Dialect for Antigravity {
                     let said = rec
                         .as_ref()
                         .and_then(|rec| record::error_text(&rec.transcript, Some(seen)));
+                    if let Some(said) = &said {
+                        self.models.read(said);
+                    }
                     message = said.or(message);
                 }
                 tracker.seen = Some(last.index);
@@ -1223,9 +1303,12 @@ impl Dialect for Antigravity {
         turn_id: &str,
         status: crate::TurnStatus,
     ) -> Vec<AgentEvent> {
-        self.proactive
+        let mut events = self
+            .proactive
             .lock_recover()
-            .background_open_tools(state, turn_id, status)
+            .background_open_tools(state, turn_id, status);
+        events.extend(self.models.turn_ended(status));
+        events
     }
 
     fn on_interrupt(&self, state: &mut State) -> Vec<AgentEvent> {
@@ -1485,6 +1568,59 @@ mod tests {
             end.message.as_deref(),
             Some("RESOURCE_EXHAUSTED (code 429): the weekly limit is used up")
         );
+    }
+
+    /// Shape: agy 1.5.20 to 1.5.25 as quoted in google-antigravity/antigravity-cli#2092 and #2304;
+    /// the turn answers `end_turn` and its record ends on an error step (type 17).
+    #[test]
+    fn a_turn_that_fails_on_an_unknown_model_says_the_models_are_lost() {
+        let dir = TempDir::new("agy-models-lost");
+        let db = dir.path().join("session.db");
+        let (dialect, mut state) = started_state();
+        *dialect.record.lock().unwrap() = Some(SessionRecord {
+            path: db.clone(),
+            transcript: dir.path().join("transcript.jsonl"),
+        });
+        dialect.proactive.lock().unwrap().seen = Some(0);
+        let said = r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"failed to construct executor: unknown model key MODEL_PLACEHOLDER_M1: model not found"}}"#;
+        let mut end = |steps: &[(i64, i64, i64)]| {
+            record::write_steps_db(&db, steps);
+            let _ = update(&dialect, &mut state, said);
+            let response = serde_json::from_str(r#"{"stopReason":"end_turn"}"#).unwrap();
+            let end = dialect.turn_end(&mut state, Ok(response));
+            dialect
+                .before_turn_complete(&state, "turn-1", end.status)
+                .into_iter()
+                .find_map(|event| match event {
+                    AgentEvent::ModelsLost { progressed } => Some(progressed),
+                    _ => None,
+                })
+        };
+
+        assert_eq!(end(&[(0, 14, 3), (1, 17, 3)]), Some(false));
+        assert_eq!(end(&[(0, 14, 3), (1, 17, 3), (2, 15, 3)]), None);
+        assert_eq!(
+            end(&[(0, 14, 3), (1, 17, 3), (2, 15, 3), (3, 17, 3)]),
+            Some(true)
+        );
+    }
+
+    /// Shape: `configOptions` of agy 1.6.x; pingdotgg/t3code#48385 has a start without a network
+    /// answer with none.
+    #[test]
+    fn a_session_is_told_its_model_even_when_it_shows_it_and_has_none_without_a_list() {
+        let config = |options: Value| -> Vec<acp::SessionConfigOption> {
+            serde_json::from_value(json!([{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-a","options":options}])).unwrap()
+        };
+        let loaded = config(json!([{"value":"model-a","name":"Model A"}]));
+        assert!(offers_models(&loaded));
+        assert!(!offers_models(&config(json!([]))));
+        assert!(!offers_models(&[]));
+
+        let written = |chosen| model_to_write(&loaded, chosen).map(|(_, model)| model);
+        assert_eq!(written(Some("model-a")).as_deref(), Some("model-a"));
+        assert_eq!(written(Some("model-b")).as_deref(), Some("model-b"));
+        assert_eq!(written(None).as_deref(), Some("model-a"));
     }
 
     #[test]

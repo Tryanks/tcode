@@ -1233,8 +1233,13 @@ impl AppState {
                     attachments: message.attachments,
                 })
                 .collect();
-            active.interrupt_requested = true;
-            active.interrupt_requested_at.get_or_insert(now);
+            if active.models_waited > 0 {
+                active.restart_to_idle();
+                active.queue_held = !active.queue.is_empty();
+            } else {
+                active.interrupt_requested = true;
+                active.interrupt_requested_at.get_or_insert(now);
+            }
             self.evaluate_thread_settlement(target_id, cx);
             return Ok(unsent);
         }
