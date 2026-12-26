@@ -948,7 +948,7 @@ pub(crate) mod tests {
             principal: Principal,
         ) -> (HostLink, async_channel::Receiver<EventEnvelope>) {
             let link = p4b_tests::linked(mux, principal);
-            let events = p4b_tests::observed_events(&link);
+            let events = link.events();
             (link, events)
         }
 
@@ -1507,7 +1507,7 @@ pub(crate) mod tests {
         assert_eq!(decode_error.code, "decode_error");
 
         let link = host.link();
-        let events = p4b_tests::observed_events(&link);
+        let events = link.events();
         link.subscribe(Subscription::new(Topic::Index)).unwrap();
         let snapshot = next_event(&events, |e| {
             matches!(&e.event, ServerEvent::IndexSnapshot(_))
