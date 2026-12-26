@@ -54,7 +54,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-${{ runner.os }}-${{ runner.arch }}
-          save-if: ${{ runner.os == 'macOS' && (github.ref == 'refs/heads/main' || github.event.action == 'synchronize') }}
+          save-if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
 
       - &install-linux-dependencies
         name: Install Linux system dependencies
@@ -310,7 +310,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-ios
-          save-if: ${{ github.ref == 'refs/heads/main' || github.event.action == 'synchronize' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check iOS crate
         run: cargo check -p tcode-ios --target aarch64-apple-ios-sim --locked
