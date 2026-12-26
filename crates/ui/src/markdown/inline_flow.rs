@@ -8,10 +8,12 @@ use std::{
 
 use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use gpui::{
-    AbsoluteLength, AvailableSpace, Bounds, Element, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, LayoutId, LineFragment as WrapLineFragment, ObjectFit, Role, SharedUri,
-    Size, StyledImage as _, TextStyle, WhiteSpace, img, point, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, HighlightStyle, Hsla, InspectorElementId,
+    LayoutId, ObjectFit, Role, SharedUri, Size, StyledImage as _, TextStyle, WhiteSpace,
+    WrappedLine, img, point, relative, size,
 };
+
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     inline::{Inline, InlineState, text_runs},
@@ -21,7 +23,6 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 
-const ELEMENT_LEN: usize = 1;
 const INLINE_CODE_PADDING_X: Pixels = px(4.);
 const INLINE_CODE_PADDING_Y: Pixels = px(1.);
 
@@ -51,7 +52,6 @@ pub(super) struct TextRun {
     pub(super) text: SharedString,
     pub(super) links: Vec<(Range<usize>, LinkMark)>,
     pub(super) highlights: Vec<(Range<usize>, HighlightStyle)>,
-    pub(super) font_overrides: Vec<(Range<usize>, SharedString)>,
     pub(super) code_style: Option<InlineCodeStyle>,
 }
 
@@ -98,37 +98,17 @@ struct InlineFlowLayout {
 }
 
 #[derive(Clone)]
-enum PositionedFragment {
-    Text {
-        item_ix: usize,
-        origin: gpui::Point<Pixels>,
-        size: Size<Pixels>,
-        source_range: Range<usize>,
-        run: TextRun,
-    },
-    Element {
-        item_ix: usize,
-        origin: gpui::Point<Pixels>,
-        size: Size<Pixels>,
-    },
-}
-
-enum MeasureItem {
-    Text { run: TextRun, breaks: Vec<usize> },
-    Image,
-    Inline,
-}
-
-struct LineFragmentLayout {
+struct PositionedFragment {
     item_ix: usize,
-    kind: LineFragmentKind,
+    origin: gpui::Point<Pixels>,
     size: Size<Pixels>,
     source_range: Range<usize>,
 }
 
-enum LineFragmentKind {
+enum MeasureItem {
     Text(TextRun),
-    Element,
+    Element(Size<Pixels>),
+    Badge(Size<Pixels>),
 }
 
 impl InlineFlow {
@@ -216,11 +196,11 @@ impl Element for InlineFlow {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let measure_items = self.items.iter().map(MeasureItem::from).collect::<Vec<_>>();
-        let text_style = window.text_style();
+        let mut text_style = window.text_style();
         let rem_size = window.rem_size();
         let line_height = text_style.line_height_in_pixels(rem_size);
-        let element_sizes = self
+        text_style.font_size = text_style.font_size.to_pixels(rem_size).into();
+        let measure_items = self
             .items
             .iter()
             .enumerate()
@@ -228,7 +208,7 @@ impl Element for InlineFlow {
                 InlineFlowItem::Image { url, .. } => {
                     let intrinsic = intrinsic_image_size(ix, url, &self.view, window, cx);
                     let target = inline_image_size_for_line(intrinsic, line_height);
-                    Some(self.image_glide(ix, cx).toward(
+                    MeasureItem::Element(self.image_glide(ix, cx).toward(
                         crate::motion::size_key(intrinsic.unwrap_or_default()),
                         target,
                         cx,
@@ -244,15 +224,15 @@ impl Element for InlineFlow {
                         cx,
                     )
                     .into_any_element();
-                    Some(badge.layout_as_root(AvailableSpace::min_size(), window, cx))
+                    MeasureItem::Badge(badge.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
                 InlineFlowItem::Mention { url, label } => {
                     let mut chip = mention_chip(ix, &self.view, url, label, window, cx);
-                    Some(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
+                    MeasureItem::Badge(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
                 InlineFlowItem::Quote { source, text } => {
                     let mut chip = quote_chip(ix, &self.view, source, text, cx);
-                    Some(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
+                    MeasureItem::Badge(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
                 InlineFlowItem::Math {
                     math,
@@ -263,9 +243,13 @@ impl Element for InlineFlow {
                     let origin = RunOrigin::new(self.path.clone()).offset(*base);
                     let mut element =
                         super::math::inline(math, state, path, origin, &self.view, window, cx);
-                    Some(element.layout_as_root(AvailableSpace::min_size(), window, cx))
+                    MeasureItem::Element(element.layout_as_root(
+                        AvailableSpace::min_size(),
+                        window,
+                        cx,
+                    ))
                 }
-                InlineFlowItem::Text { .. } => None,
+                InlineFlowItem::Text { run, .. } => MeasureItem::Text(run.clone()),
             })
             .collect::<Vec<_>>();
         let state = InlineFlowLayoutState::default();
@@ -281,25 +265,11 @@ impl Element for InlineFlow {
                 } else {
                     None
                 };
-                let element_sizes = element_sizes
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, measured)| {
-                        let mut measured = *measured;
-                        if matches!(measure_items[ix], MeasureItem::Inline)
-                            && let (Some(size), Some(width)) = (&mut measured, wrap_width)
-                        {
-                            size.width = size.width.min(width);
-                        }
-                        measured
-                    })
-                    .collect::<Vec<_>>();
                 let layout = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     layout_flow(
                         &measure_items,
-                        &element_sizes,
                         &text_style,
-                        rem_size,
+                        line_height,
                         wrap_width,
                         window,
                     )
@@ -339,40 +309,37 @@ impl Element for InlineFlow {
             .map(|layout| layout.fragments.clone())
             .unwrap_or_default();
         let mut elements = Vec::with_capacity(fragments.len());
-        for fragment in fragments {
-            let (origin, fragment_size, mut element) = match fragment {
-                PositionedFragment::Text {
-                    item_ix,
-                    origin,
-                    size: fragment_size,
-                    source_range,
-                    run,
-                } => {
-                    let (state, base) = match &self.items[item_ix] {
-                        InlineFlowItem::Text { state, base, run }
-                            if source_range == (0..run.text.len()) =>
-                        {
-                            (state.clone(), *base)
-                        }
-                        InlineFlowItem::Text { base, .. } => {
-                            (Arc::new(Mutex::new(InlineState::default())), *base)
-                        }
-                        _ => (Arc::new(Mutex::new(InlineState::default())), 0),
-                    };
+        for PositionedFragment {
+            item_ix,
+            origin,
+            size: fragment_size,
+            source_range,
+        } in fragments
+        {
+            let item = &self.items[item_ix];
+            let mut element = match item {
+                InlineFlowItem::Text { state, base, run } => {
                     let run_origin =
                         RunOrigin::new(self.path.clone()).offset(base + source_range.start);
+                    let whole = source_range == (0..run.text.len());
+                    let run = run.slice(&source_range);
                     let len = run.text.len();
-                    state.lock().unwrap().set_text(run.text);
+                    let state = if whole {
+                        state.lock().unwrap().set_text(run.text);
+                        state.clone()
+                    } else {
+                        InlineState::shared(run.text)
+                    };
                     let inline = Inline::new(
                         elements.len(),
                         self.view.clone(),
                         state,
                         run.links,
                         run.highlights,
-                        run.font_overrides,
+                        Vec::new(),
                     )
                     .origin(Some(run_origin.clone()));
-                    let element = match run.code_style {
+                    match run.code_style {
                         Some(code) => {
                             let line_height = code.line_height();
                             let fades = self.view.read(cx).fades(&run_origin, len);
@@ -391,80 +358,71 @@ impl Element for InlineFlow {
                                 .into_any_element()
                         }
                         None => inline.into_any_element(),
-                    };
-                    (origin, fragment_size, element)
+                    }
                 }
-                PositionedFragment::Element {
-                    item_ix,
-                    origin,
-                    size: fragment_size,
-                } => {
-                    let element = match &self.items[item_ix] {
-                        InlineFlowItem::Image { url, link, title } => {
-                            self.image_glide(item_ix, cx)
-                                .painted_at(fragment_size, window);
-                            let path = format!("{}/image/{item_ix}", self.id);
-                            let idx = elements.len();
-                            image_with_actions(
-                                idx,
-                                &self.view,
-                                (url, link.as_ref(), title),
-                                false,
-                                |image, source, cx| {
-                                    let arrived = crate::motion::image_arrival(
-                                        crate::motion::Clock::from(&self.view.read(cx).motion()),
-                                        path,
-                                        &source,
-                                        STEP,
-                                        window,
-                                        cx,
-                                    );
-                                    image
-                                        .opacity(arrived)
-                                        .max_w(relative(1.))
-                                        .w(fragment_size.width)
-                                        .h(fragment_size.height)
-                                },
+                InlineFlowItem::Image { url, link, title } => {
+                    self.image_glide(item_ix, cx)
+                        .painted_at(fragment_size, window);
+                    let path = format!("{}/image/{item_ix}", self.id);
+                    let idx = elements.len();
+                    image_with_actions(
+                        idx,
+                        &self.view,
+                        (url, link.as_ref(), title),
+                        false,
+                        |image, source, cx| {
+                            let arrived = crate::motion::image_arrival(
+                                crate::motion::Clock::from(&self.view.read(cx).motion()),
+                                path,
+                                &source,
+                                STEP,
+                                window,
                                 cx,
-                            )
-                        }
-                        InlineFlowItem::ImageLink { url, label } => super::image_link::badge(
-                            item_ix,
-                            self.view.clone(),
-                            url.clone(),
-                            label.clone(),
-                            window,
-                            cx,
-                        )
-                        .w(fragment_size.width)
-                        .h(fragment_size.height)
-                        .into_any_element(),
-                        InlineFlowItem::Mention { url, label } => {
-                            mention_chip(item_ix, &self.view, url, label, window, cx)
-                        }
-                        InlineFlowItem::Quote { source, text } => {
-                            quote_chip(item_ix, &self.view, source, text, cx)
-                        }
-                        InlineFlowItem::Math {
-                            math,
-                            state,
-                            base,
-                            path,
-                        } => {
-                            let origin = RunOrigin::new(self.path.clone()).offset(*base);
-                            super::math::inline(math, state, path, origin, &self.view, window, cx)
-                        }
-                        InlineFlowItem::Text { .. } => unreachable!(),
-                    };
-                    (origin, fragment_size, element)
+                            );
+                            image
+                                .opacity(arrived)
+                                .max_w(relative(1.))
+                                .w(fragment_size.width)
+                                .h(fragment_size.height)
+                        },
+                        cx,
+                    )
                 }
+                InlineFlowItem::ImageLink { url, label } => super::image_link::badge(
+                    item_ix,
+                    self.view.clone(),
+                    url.clone(),
+                    label.clone(),
+                    window,
+                    cx,
+                )
+                .w(fragment_size.width)
+                .h(fragment_size.height)
+                .into_any_element(),
+                InlineFlowItem::Mention { url, label } => {
+                    mention_chip(item_ix, &self.view, url, label, window, cx)
+                }
+                InlineFlowItem::Quote { source, text } => {
+                    quote_chip(item_ix, &self.view, source, text, cx)
+                }
+                InlineFlowItem::Math {
+                    math,
+                    state,
+                    base,
+                    path,
+                } => {
+                    let origin = RunOrigin::new(self.path.clone()).offset(*base);
+                    super::math::inline(math, state, path, origin, &self.view, window, cx)
+                }
+            };
+            let width = if matches!(item, InlineFlowItem::Text { .. }) {
+                AvailableSpace::MaxContent
+            } else {
+                AvailableSpace::Definite(fragment_size.width)
             };
             element.prepaint_as_root(
                 bounds.origin + origin,
-                size(
-                    AvailableSpace::Definite(fragment_size.width),
-                    AvailableSpace::Definite(fragment_size.height),
-                ),
+                size(width, AvailableSpace::Definite(fragment_size.height)),
                 window,
                 cx,
             );
@@ -489,289 +447,279 @@ impl Element for InlineFlow {
     }
 }
 
-impl From<&InlineFlowItem> for MeasureItem {
-    fn from(item: &InlineFlowItem) -> Self {
-        match item {
-            InlineFlowItem::Text { run, .. } => Self::Text {
-                run: TextRun {
-                    text: if run.text.contains(['\n', '\r']) {
-                        run.text.replace(['\n', '\r'], " ").into()
-                    } else {
-                        run.text.clone()
-                    },
-                    ..run.clone()
-                },
-                breaks: if run.code_style.is_some() {
-                    Vec::new()
-                } else {
-                    run.text.match_indices('\n').map(|(at, _)| at).collect()
-                },
-            },
-            InlineFlowItem::Math { .. } | InlineFlowItem::Image { .. } => Self::Image,
-            InlineFlowItem::ImageLink { .. }
-            | InlineFlowItem::Mention { .. }
-            | InlineFlowItem::Quote { .. } => Self::Inline,
+impl TextRun {
+    fn text_in(&self, range: &Range<usize>) -> SharedString {
+        let text = &self.text[range.clone()];
+        if text.contains(['\n', '\r']) {
+            text.replace(['\n', '\r'], " ").into()
+        } else if *range == (0..self.text.len()) {
+            self.text.clone()
+        } else {
+            text.to_string().into()
         }
+    }
+
+    fn slice(&self, range: &Range<usize>) -> Self {
+        Self {
+            text: self.text_in(range),
+            highlights: slice_ranges(&self.highlights, range),
+            links: slice_ranges(&self.links, range),
+            code_style: self.code_style.clone(),
+        }
+    }
+
+    fn shape(
+        &self,
+        range: &Range<usize>,
+        style: &TextStyle,
+        wrap_width: Option<Pixels>,
+        window: &Window,
+    ) -> WrappedLine {
+        let highlights = slice_ranges(&self.highlights, range);
+        let text = self.text_in(range);
+        let runs = text_runs(&text, style, &highlights);
+        window
+            .text_system()
+            .shape_text(
+                text,
+                style.font_size.to_pixels(window.rem_size()),
+                &runs,
+                wrap_width,
+                None,
+            )
+            .expect("shape inline text")
+            .pop()
+            .expect("a single line")
+    }
+
+    fn fit(
+        &self,
+        mut range: Range<usize>,
+        style: &TextStyle,
+        width: Option<Pixels>,
+        window: &Window,
+    ) -> (Range<usize>, Pixels) {
+        loop {
+            let line = self.shape(&range, style, width, window);
+            let Some(cut) = wrap_offsets(&line).next() else {
+                return (range, line.unwrapped_layout.width);
+            };
+            range.end = range.start + cut;
+        }
+    }
+
+    fn fit_words(
+        &self,
+        range: &Range<usize>,
+        style: &TextStyle,
+        limit: Pixels,
+        split_word: bool,
+        window: &Window,
+    ) -> Option<(Range<usize>, Pixels)> {
+        let text = &self.text[range.clone()];
+        let part = |end: usize| range.start..range.start + end;
+        let width = |end: usize| {
+            self.shape(&part(end), style, None, window)
+                .unwrapped_layout
+                .width
+        };
+        let longest = |ends: Vec<usize>| {
+            let fitting = ends.partition_point(|&end| width(end) <= limit);
+            fitting.checked_sub(1).map(|ix| ends[ix])
+        };
+        let words = text
+            .split_word_bound_indices()
+            .filter(|(at, word)| {
+                text[..*at].ends_with(char::is_whitespace) && !word.starts_with(char::is_whitespace)
+            })
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .collect();
+        let graphemes = || {
+            text.grapheme_indices(true)
+                .map(|(at, grapheme)| at + grapheme.len())
+                .collect::<Vec<_>>()
+        };
+        let end = match longest(words) {
+            Some(end) => end,
+            None if split_word => longest(graphemes()).or_else(|| graphemes().first().copied())?,
+            None => return None,
+        };
+        Some((part(end), width(end)))
     }
 }
 
-impl MeasureItem {
-    fn len(&self) -> usize {
-        match self {
-            Self::Text { run, .. } => run.text.len(),
-            Self::Image | Self::Inline => ELEMENT_LEN,
+fn reads_left_to_right(line: &WrappedLine) -> bool {
+    line.runs()
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .is_sorted_by_key(|glyph| glyph.index)
+}
+
+fn wrap_offsets(line: &WrappedLine) -> impl Iterator<Item = usize> {
+    line.wrap_boundaries()
+        .iter()
+        .map(|boundary| line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+        .filter(|&offset| offset > 0)
+}
+
+fn first_line_cut(text: &str, cut: usize) -> usize {
+    text.split_word_bound_indices()
+        .take_while(|(at, _)| *at <= cut)
+        .last()
+        .map_or(cut, |(at, _)| at)
+}
+
+struct Flow<'a> {
+    layout: InlineFlowLayout,
+    line_start: usize,
+    line_size: Size<Pixels>,
+    line_height: Pixels,
+    wrap_width: Option<Pixels>,
+    window: &'a Window,
+}
+
+impl Flow<'_> {
+    fn finish_line(&mut self) {
+        for fragment in &mut self.layout.fragments[self.line_start..] {
+            fragment.origin.y += (self.line_size.height - fragment.size.height) / 2.;
+        }
+        self.layout.size.width = self.layout.size.width.max(self.line_size.width);
+        self.layout.size.height += self.line_size.height;
+        self.line_start = self.layout.fragments.len();
+        self.line_size = size(Pixels::ZERO, self.line_height);
+    }
+
+    fn push(&mut self, item_ix: usize, source_range: Range<usize>, size: Size<Pixels>) {
+        if self.line_size.width > Pixels::ZERO
+            && self
+                .wrap_width
+                .is_some_and(|limit| self.line_size.width + size.width > limit)
+        {
+            self.finish_line();
+        }
+        self.layout.fragments.push(PositionedFragment {
+            item_ix,
+            origin: point(self.line_size.width, self.layout.size.height),
+            size,
+            source_range,
+        });
+        self.line_size.width = self.window.pixel_snap(self.line_size.width + size.width);
+        self.line_size.height = self.line_size.height.max(size.height);
+    }
+
+    fn text(&mut self, item_ix: usize, run: &TextRun, range: Range<usize>, style: &TextStyle) {
+        let mut style = style.clone();
+        let (padding, height) = if let Some(code) = &run.code_style {
+            style.font_family = code.font_family.clone();
+            style.font_size = gpui::AbsoluteLength::Pixels(code.font_size);
+            (
+                INLINE_CODE_PADDING_X * 2.,
+                code.line_height() + INLINE_CODE_PADDING_Y * 2.,
+            )
+        } else {
+            (Pixels::ZERO, self.line_height)
+        };
+        let mut start = range.start;
+        while start < range.end {
+            let partial = self.line_size.width > Pixels::ZERO && run.code_style.is_none();
+            let used = if partial {
+                self.line_size.width
+            } else {
+                Pixels::ZERO
+            };
+            let available = self
+                .wrap_width
+                .map(|width| (width - used - padding).max(Pixels::ZERO));
+            let base = start;
+            let line = run.shape(&(base..range.end), &style, available, self.window);
+            if line.wrap_boundaries().is_empty() {
+                let width = line.unwrapped_layout.width + padding;
+                self.push(item_ix, start..range.end, size(width, height));
+                return;
+            }
+            if let Some(limit) = available
+                && !reads_left_to_right(&line)
+            {
+                if let Some((part, width)) =
+                    run.fit_words(&(base..range.end), &style, limit, !partial, self.window)
+                {
+                    start = part.end;
+                    self.push(item_ix, part, size(width + padding, height));
+                }
+                if start < range.end {
+                    self.finish_line();
+                }
+                continue;
+            }
+            for offset in wrap_offsets(&line).chain([line.text.len()]) {
+                let end = base
+                    + if partial {
+                        first_line_cut(&line.text, offset)
+                    } else {
+                        offset
+                    };
+                if start < end {
+                    let (part, width) = run.fit(start..end, &style, available, self.window);
+                    if !partial || available.is_none_or(|limit| width <= limit) {
+                        start = part.end;
+                        self.push(item_ix, part, size(width + padding, height));
+                    }
+                }
+                if start < range.end {
+                    self.finish_line();
+                }
+                if partial {
+                    break;
+                }
+            }
         }
     }
 }
 
 fn layout_flow(
     items: &[MeasureItem],
-    element_sizes: &[Option<Size<Pixels>>],
     text_style: &TextStyle,
-    rem_size: Pixels,
+    line_height: Pixels,
     wrap_width: Option<Pixels>,
-    window: &mut Window,
+    window: &Window,
 ) -> InlineFlowLayout {
-    let line_height = text_style.line_height_in_pixels(rem_size);
-    let font_size = text_style.font_size.to_pixels(rem_size);
-    let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
-    if total_len == 0 {
-        return InlineFlowLayout::default();
-    }
-    let mut fragments = Vec::new();
-    let mut max_width = Pixels::ZERO;
-    let mut y = Pixels::ZERO;
-    for line_range in line_ranges(
-        items,
-        element_sizes,
-        text_style,
-        font_size,
+    let mut flow = Flow {
+        layout: InlineFlowLayout::default(),
+        line_start: 0,
+        line_size: size(Pixels::ZERO, line_height),
+        line_height,
         wrap_width,
         window,
-    ) {
-        let mut line_fragments = Vec::new();
-        let mut line_width = Pixels::ZERO;
-        let mut actual_line_height = line_height;
-        let mut item_start = 0;
-        for (item_ix, item) in items.iter().enumerate() {
-            let item_end = item_start + item.len();
-            if item_end <= line_range.start {
-                item_start = item_end;
-                continue;
-            }
-            if item_start >= line_range.end {
-                break;
-            }
-            match item {
-                MeasureItem::Text {
-                    run:
-                        TextRun {
-                            text,
-                            links,
-                            highlights,
-                            font_overrides,
-                            code_style,
-                        },
-                    ..
-                } => {
-                    let local_start = text.floor_char_boundary(
-                        (line_range.start.max(item_start) - item_start).min(text.len()),
-                    );
-                    let local_end = text.ceil_char_boundary(
-                        (line_range.end.min(item_end) - item_start).min(text.len()),
-                    );
-                    if local_start < local_end {
-                        let subtext: SharedString = text[local_start..local_end].to_string().into();
-                        let highlights =
-                            slice_ranges(highlights, local_start, local_end, |range, style| {
-                                (range, *style)
-                            });
-                        let links = slice_ranges(links, local_start, local_end, |range, link| {
-                            (range, link.clone())
-                        });
-                        let font_overrides = slice_ranges(
-                            font_overrides,
-                            local_start,
-                            local_end,
-                            |range, family| (range, family.clone()),
-                        );
-                        let (fragment_style, fragment_font_size, padding, height) = code_style
-                            .as_ref()
-                            .map(|code| {
-                                let mut text_style = text_style.clone();
-                                text_style.font_family = code.font_family.clone();
-                                text_style.font_size = AbsoluteLength::Pixels(code.font_size);
-                                (
-                                    text_style,
-                                    code.font_size,
-                                    INLINE_CODE_PADDING_X * 2.,
-                                    code.line_height() + INLINE_CODE_PADDING_Y * 2.,
-                                )
-                            })
-                            .unwrap_or_else(|| {
-                                (text_style.clone(), font_size, Pixels::ZERO, line_height)
-                            });
-                        let runs = text_runs(&subtext, &fragment_style, &highlights);
-                        let shaped = window.text_system().shape_line(
-                            subtext.clone(),
-                            fragment_font_size,
-                            &runs,
-                            None,
-                        );
-                        let width = shaped.width() + padding;
-                        line_width += width;
-                        actual_line_height = actual_line_height.max(height);
-                        line_fragments.push(LineFragmentLayout {
-                            item_ix,
-                            kind: LineFragmentKind::Text(TextRun {
-                                text: subtext,
-                                links,
-                                highlights,
-                                font_overrides,
-                                code_style: code_style.clone(),
-                            }),
-                            size: size(width, height),
-                            source_range: local_start..local_end,
-                        });
-                    }
-                }
-                MeasureItem::Image | MeasureItem::Inline => {
-                    if line_range.start <= item_start && item_end <= line_range.end {
-                        let image_size =
-                            element_sizes[item_ix].unwrap_or(size(line_height, line_height));
-                        line_width += image_size.width;
-                        actual_line_height = actual_line_height.max(image_size.height);
-                        line_fragments.push(LineFragmentLayout {
-                            item_ix,
-                            kind: LineFragmentKind::Element,
-                            size: image_size,
-                            source_range: 0..ELEMENT_LEN,
-                        });
-                    }
-                }
-            }
-            item_start = item_end;
-        }
-        let mut x = Pixels::ZERO;
-        for fragment in line_fragments {
-            let origin = point(x, y + (actual_line_height - fragment.size.height) / 2.);
-            let positioned = match fragment.kind {
-                LineFragmentKind::Text(run) => PositionedFragment::Text {
-                    item_ix: fragment.item_ix,
-                    origin,
-                    size: fragment.size,
-                    source_range: fragment.source_range,
-                    run,
-                },
-                LineFragmentKind::Element => PositionedFragment::Element {
-                    item_ix: fragment.item_ix,
-                    origin,
-                    size: fragment.size,
-                },
-            };
-            x += fragment.size.width;
-            fragments.push(positioned);
-        }
-        max_width = max_width.max(line_width);
-        y += actual_line_height;
-    }
-    InlineFlowLayout {
-        fragments,
-        size: size(max_width, y),
-    }
-}
-
-fn line_ranges(
-    items: &[MeasureItem],
-    element_sizes: &[Option<Size<Pixels>>],
-    text_style: &TextStyle,
-    font_size: Pixels,
-    wrap_width: Option<Pixels>,
-    window: &mut Window,
-) -> Vec<Range<usize>> {
-    let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
-    let mut segments = Vec::new();
-    let mut segment_start = 0;
-    let mut item_start = 0;
-    for item in items {
-        if let MeasureItem::Text { breaks, .. } = item {
-            for at in breaks {
-                segments.push(segment_start..item_start + at + 1);
-                segment_start = item_start + at + 1;
-            }
-        }
-        item_start += item.len();
-    }
-    if segment_start < total_len || segments.is_empty() {
-        segments.push(segment_start..total_len);
-    }
-    let Some(wrap_width) = wrap_width else {
-        return segments;
     };
-    let mut ranges = Vec::new();
-    for segment in segments {
-        let mut fragments = Vec::new();
-        let mut item_start = 0;
-        for (ix, item) in items.iter().enumerate() {
-            let item_end = item_start + item.len();
-            let (from, to) = (segment.start.max(item_start), segment.end.min(item_end));
-            if from < to {
-                fragments.push(match item {
-                    MeasureItem::Text {
-                        run:
-                            TextRun {
-                                text,
-                                highlights,
-                                code_style: Some(code),
-                                ..
-                            },
-                        ..
-                    } => {
-                        let mut code_text_style = text_style.clone();
-                        code_text_style.font_family = code.font_family.clone();
-                        code_text_style.font_size = AbsoluteLength::Pixels(code.font_size);
-                        let runs = text_runs(text, &code_text_style, highlights);
-                        let width = window
-                            .text_system()
-                            .shape_line(text.clone(), code.font_size, &runs, None)
-                            .width()
-                            + INLINE_CODE_PADDING_X * 2.;
-                        WrapLineFragment::element(width, text.len())
+    for (item_ix, item) in items.iter().enumerate() {
+        match item {
+            MeasureItem::Text(run) => {
+                let mut start = 0;
+                if run.code_style.is_none() {
+                    for (at, _) in run.text.match_indices('\n') {
+                        flow.text(item_ix, run, start..at, text_style);
+                        flow.finish_line();
+                        start = at + 1;
                     }
-                    MeasureItem::Text {
-                        run: TextRun { text, .. },
-                        ..
-                    } => {
-                        let start = text.floor_char_boundary((from - item_start).min(text.len()));
-                        let end = text.ceil_char_boundary((to - item_start).min(text.len()));
-                        WrapLineFragment::text(&text[start..end])
-                    }
-                    MeasureItem::Image | MeasureItem::Inline => WrapLineFragment::element(
-                        element_sizes[ix].unwrap_or_default().width,
-                        ELEMENT_LEN,
-                    ),
-                });
+                }
+                flow.text(item_ix, run, start..run.text.len(), text_style);
             }
-            item_start = item_end;
-        }
-        let boundaries = window
-            .text_system()
-            .line_wrapper(text_style.font(), font_size)
-            .wrap_line(&fragments, wrap_width, Default::default())
-            .map(|boundary| (segment.start + boundary.ix).min(segment.end))
-            .collect::<Vec<_>>();
-        let mut start = segment.start;
-        for end in boundaries {
-            if start < end {
-                ranges.push(start..end);
+            MeasureItem::Element(measured) | MeasureItem::Badge(measured) => {
+                let mut size = *measured;
+                if matches!(item, MeasureItem::Badge(_))
+                    && let Some(width) = wrap_width
+                {
+                    size.width = size.width.min(width);
+                }
+                flow.push(item_ix, 0..0, size);
             }
-            start = end;
-        }
-        if start < segment.end {
-            ranges.push(start..segment.end);
         }
     }
-    ranges
+    if flow.line_start < flow.layout.fragments.len() {
+        flow.finish_line();
+    }
+    flow.layout
 }
 
 fn intrinsic_image_size(
@@ -802,19 +750,16 @@ fn inline_image_size_for_line(
     size((height * ratio).max(px(1.)), height.max(px(1.)))
 }
 
-fn slice_ranges<T, U>(
+fn slice_ranges<T: Clone>(
     ranges: &[(Range<usize>, T)],
-    start: usize,
-    end: usize,
-    map: impl Fn(Range<usize>, &T) -> U,
-) -> Vec<U> {
+    slice: &Range<usize>,
+) -> Vec<(Range<usize>, T)> {
     ranges
         .iter()
         .filter_map(|(range, value)| {
-            let clipped_start = range.start.max(start);
-            let clipped_end = range.end.min(end);
-            (clipped_start < clipped_end)
-                .then(|| map((clipped_start - start)..(clipped_end - start), value))
+            let start = range.start.max(slice.start);
+            let end = range.end.min(slice.end);
+            (start < end).then(|| (start - slice.start..end - slice.start, value.clone()))
         })
         .collect()
 }

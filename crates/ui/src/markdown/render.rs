@@ -921,7 +921,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
         text: String,
         links: LinkRuns,
         highlights: HighlightRuns,
-        fonts: FontOverrides,
         state: Option<Arc<std::sync::Mutex<InlineState>>>,
         base: usize,
         fallback: Arc<std::sync::Mutex<InlineState>>,
@@ -940,7 +939,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                     text: std::mem::take(&mut self.text).into(),
                     links: std::mem::take(&mut self.links),
                     highlights: std::mem::take(&mut self.highlights),
-                    font_overrides: std::mem::take(&mut self.fonts),
                     code_style: None,
                 },
             });
@@ -959,21 +957,19 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
             }
             let offset = self.text.len();
             self.text.push_str(slice);
-            let (node_links, node_highlights, node_fonts) = marks_for_node(marks, offset, cx);
+            let (node_links, node_highlights, _) = marks_for_node(marks, offset, cx);
             extend_links(&mut self.links, node_links);
             self.highlights =
                 gpui::combine_highlights(std::mem::take(&mut self.highlights), node_highlights)
                     .collect();
-            self.fonts.extend(node_fonts);
         }
     }
     let code_run = |text: SharedString, marks: &[(Range<usize>, TextMark)], cx: &mut App| {
-        let (links, highlights, font_overrides) = marks_for_node(marks, 0, cx);
+        let (links, highlights, _) = marks_for_node(marks, 0, cx);
         TextRun {
             text,
             links,
             highlights: gpui::combine_highlights(std::iter::empty(), highlights).collect(),
-            font_overrides,
             code_style: Some(InlineCodeStyle {
                 font_family: cx.theme().mono_font_family.clone(),
                 font_size: cx.theme().tokens.typography.mono_md.size,
@@ -987,7 +983,6 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
         text: String::new(),
         links: Vec::new(),
         highlights: Vec::new(),
-        fonts: Vec::new(),
         state: None,
         base: 0,
         fallback: paragraph.state.clone(),

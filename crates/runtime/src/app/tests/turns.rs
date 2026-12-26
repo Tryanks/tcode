@@ -534,3 +534,99 @@ fn a_message_for_a_thread_no_client_has_opened_starts_its_turn() {
     state.send(cx, "thread", "Go");
     assert_eq!(providers.started(cx, 0).next_turn(cx).1, "Go");
 }
+
+fn antigravity_thread(cx: &mut TestAppContext, prefix: &str) -> (TestStore, TestEntity, Providers) {
+    let store = TestStore::new(prefix);
+    let cwd = store.root().join("thread");
+    stored_thread(&store, "thread", ProviderKind::Antigravity, &cwd, |_| {});
+    let (state, providers) = played_host(cx, &store);
+    (store, state, providers)
+}
+
+fn waits_for_models(view: &ClientView) -> bool {
+    has_record(view, "thread", |event| {
+        matches!(event, AgentEvent::RequestRetry { .. })
+    })
+}
+
+#[test]
+fn a_message_waits_for_the_harness_to_load_its_models_and_is_then_sent() {
+    let cx = &mut TestAppContext::default();
+    let (_store, state, providers) = antigravity_thread(cx, "tcode-models-wait-test");
+    providers.load_models(false);
+    state.open(cx, "thread");
+    state.send(cx, "thread", "Go");
+    cx.run_until_seen(waits_for_models);
+    for _ in 0..3 {
+        cx.clock.advance(Duration::from_secs(30));
+        cx.run_until_parked();
+    }
+    assert_eq!(providers.count(), 0);
+
+    providers.load_models(true);
+    cx.clock.advance(Duration::from_secs(30));
+    assert_eq!(providers.started(cx, 0).next_turn(cx).1, "Go");
+    let told = cx
+        .seen()
+        .records("thread")
+        .iter()
+        .filter(|record| matches!(record.event, AgentEvent::RequestRetry { .. }));
+    assert_eq!(told.count(), 1);
+}
+
+#[test]
+fn stop_ends_the_wait_for_models() {
+    let cx = &mut TestAppContext::default();
+    let (_store, state, providers) = antigravity_thread(cx, "tcode-models-stop-test");
+    providers.load_models(false);
+    state.open(cx, "thread");
+    state.send(cx, "thread", "Go");
+    cx.run_until_seen(waits_for_models);
+    state.cmd_ok(cx, tcode_protocol::test_support::cmd::interrupt("thread"));
+
+    providers.load_models(true);
+    cx.clock.advance(Duration::from_secs(60));
+    cx.run_until_parked();
+    assert_eq!(providers.count(), 0);
+    state.send(cx, "thread", "Again");
+    assert_eq!(providers.started(cx, 0).next_turn(cx).1, "Again");
+}
+
+#[test]
+fn a_turn_that_lost_its_models_continues_in_a_new_process_but_not_forever() {
+    let cx = &mut TestAppContext::default();
+    let (_store, state, providers) = antigravity_thread(cx, "tcode-models-lost-test");
+    let lose = |played: &Played, turn: &str, progressed: bool| {
+        played.play([
+            AgentEvent::ModelsLost { progressed },
+            AgentEvent::TurnCompleted {
+                turn_id: turn.into(),
+                status: TurnStatus::Failed,
+                usage: None,
+            },
+        ]);
+    };
+    let first = first_turn(&state, cx, &providers, "thread", 0);
+    lose(&first, "turn", true);
+
+    let second = providers.started(cx, 1);
+    let (delivery_id, text) = second.next_turn(cx);
+    assert_eq!(text, tcode_core::session::models_lost_prompt());
+    second.play([
+        AgentEvent::TurnAccepted { delivery_id },
+        ev::turn_started("continued"),
+    ]);
+    lose(&second, "continued", false);
+    cx.run_until_seen(|view| {
+        has_record(
+            view,
+            "thread",
+            |event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "continued"),
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(providers.count(), 2);
+
+    state.send(cx, "thread", "Once more");
+    assert_eq!(providers.started(cx, 2).next_turn(cx).1, "Once more");
+}

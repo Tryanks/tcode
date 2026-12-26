@@ -1385,6 +1385,7 @@ pub(super) struct WatcherContext {
     pub(super) parent_cwd: PathBuf,
     pub(super) acp_state: Arc<Mutex<State>>,
     pub(super) proactive: Arc<Mutex<ProactiveTracker>>,
+    pub(super) models: Arc<super::ModelWatch>,
     pub(super) mcp_servers: Arc<Mutex<Vec<String>>>,
     pub(super) events: Sender<AgentEvent>,
     pub(super) controls: Receiver<WatcherCommand>,
@@ -1398,6 +1399,7 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
         parent_cwd,
         acp_state,
         proactive,
+        models,
         mcp_servers,
         events,
         controls,
@@ -1519,6 +1521,7 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
                 if state.turn() == Some(turn_id.as_str()) {
                     tracker.seen = Some(end.step_index);
                     out.extend(tracker.background_open_tools(&state, &turn_id, end.status));
+                    out.extend(models.turn_ended(end.status));
                     drop(tracker);
                     out.extend(state.end_turn(
                         &turn_id,

@@ -60,6 +60,12 @@ impl AppState {
                 self.continuation_declined(session_id, cx);
                 return;
             }
+            AgentEvent::ModelsLost { progressed } => {
+                if let Some(resident) = self.resident_mut(session_id) {
+                    resident.models_lost = Some(*progressed);
+                }
+                return;
+            }
             AgentEvent::WorktreeRequested {
                 request_id,
                 request,
@@ -504,8 +510,24 @@ impl AppState {
             let interrupted = self.resident_mut(session_id).is_some_and(|resident| {
                 resident.turn_in_flight = false;
                 resident.interrupt_requested_at = None;
+                if *status == TurnStatus::Completed {
+                    resident.continued_after_models_lost = false;
+                }
                 std::mem::take(&mut resident.interrupt_requested)
             });
+            if let Some((progressed, continued)) =
+                self.resident_mut(session_id).and_then(|resident| {
+                    let progressed = resident.models_lost.take()?;
+                    Some((progressed, resident.continued_after_models_lost))
+                })
+            {
+                let continues =
+                    !interrupted && self.suspension.is_none() && (progressed || !continued);
+                self.restart_after_models_lost(session_id, continues, cx);
+                if continues {
+                    return;
+                }
+            }
             let passed_on = self.pass_work_on(
                 session_id,
                 *status == TurnStatus::Completed && !interrupted,
