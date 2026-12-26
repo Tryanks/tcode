@@ -1200,3 +1200,64 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut Test
         "the thread spanned {extent:?} before it was held, {whole:?} after"
     );
 }
+
+#[gpui::test]
+fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+
+    let mut timeline = synthetic_markdown_timeline(25);
+    Arc::make_mut(timeline.entries.last_mut().unwrap()).content = assistant(&format!(
+        "{}| Priority | Plan | Details |\n| --- | --- | --- |\n\
+        {}| P2 | GA | Database migration and compatibility |\n\n\
+        Following paragraph.\n\nMore details.\n\nAnother paragraph.\n\nMore text.\n\n[Last link](https://example.com)",
+        "Earlier text.\n\n".repeat(80),
+        "| P1 | Review | Test the migration for compatibility with earlier releases and new clients |\n".repeat(25),
+    ));
+    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (view, cx) = thread.open_at(gpui::size(px(945.6), px(800.)), cx);
+    cx.simulate_scale_factor_change(1.);
+    thread.deliver(cx);
+    draw_settled(cx);
+    cx.simulate_scale_factor_change(1.25);
+    draw_settled(cx);
+    let selection = view.read_with(cx, |chat, cx| chat.timeline().read(cx).selection.clone());
+    let cell = cx.debug_bounds("markdown-table-cell-content-26-2").unwrap();
+    let none = Modifiers::default();
+    let start = point(cell.left() + px(1.), cell.center().y);
+    let end = point(cell.right() - px(1.), start.y);
+    let draw_without_refresh = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| _ = window.draw(cx));
+    };
+    let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll| {
+        if !after_scroll {
+            cx.simulate_mouse_move(from, None, none);
+            draw_without_refresh(cx);
+        }
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        draw_without_refresh(cx);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        draw_without_refresh(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        draw_without_refresh(cx);
+        assert_eq!(
+            selection.read_with(cx, |s, cx| s.selected_text(cx)),
+            "Database migration and compatibility"
+        );
+    };
+    drag(cx, start, end, false);
+    drag(cx, end, start, false);
+    for _ in 0..2 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: cell.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(78.4))),
+            ..Default::default()
+        });
+        draw_without_refresh(cx);
+        let moved = cx.debug_bounds("markdown-table-cell-content-26-2").unwrap();
+        assert!(moved.top() > cell.top());
+        let delta = moved.origin - cell.origin;
+        drag(cx, start + delta, end + delta, true);
+    }
+}

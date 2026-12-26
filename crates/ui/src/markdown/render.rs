@@ -537,6 +537,14 @@ impl Element for VirtualizedBlockList {
         let desired_offset = viewport.top() - bounds.top();
         let current_offset = -self.list_state.scroll_px_offset_for_scrollbar().y;
         self.list_state.scroll_by(desired_offset - current_offset);
+        if self.state.read(cx).is_selectable() {
+            let anchor = self.list_state.logical_scroll_top();
+            if anchor.item_ix < self.items.len() {
+                let ix = anchor.item_ix;
+                self.list_state.scroll_to(anchor);
+                self.list_state.remeasure_items(ix..ix + 1);
+            }
+        }
 
         let root = self.root.clone();
         let items = self.items.clone();
