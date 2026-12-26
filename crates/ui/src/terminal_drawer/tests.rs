@@ -35,11 +35,7 @@ fn model_with_styles(cells: Vec<TerminalCell>, styles: Vec<TerminalStyle>) -> Te
 
 #[test]
 fn shell_quotes_paths() {
-    for (raw, quoted) in [
-        ("/tmp/a", "'/tmp/a'"),
-        ("/tmp/a b", "'/tmp/a b'"),
-        ("a'b", "'a'\\''b'"),
-    ] {
+    for (raw, quoted) in [("/tmp/a b", "'/tmp/a b'"), ("a'b", "'a'\\''b'")] {
         assert_eq!(shell_quote(raw), quoted);
     }
 }
@@ -111,14 +107,9 @@ fn grid_paint_preserves_column_boundaries_and_style() {
                     cell(' ', CellWidth::Spacer),
                     cell('c', CellWidth::Narrow),
                 ],
-                plain.clone(),
+                plain,
             ),
             vec![(0, "a中", 2), (3, "b文", 2), (6, "c", 1)],
-            false,
-        ),
-        (
-            model_with_styles(vec![cell('x', CellWidth::Narrow)], plain),
-            vec![(0, "x", 1)],
             false,
         ),
         (

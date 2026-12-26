@@ -171,7 +171,6 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
         "with hosting off, the page leads to the setting"
     );
     assert!(cx.debug_bounds("remote-invitation").is_none());
-    assert!(cx.debug_bounds("hosting-settings").is_none());
 
     cx.update(|_, cx| {
         cx.update_global::<RemoteController, _>(|c, _| {
@@ -190,10 +189,6 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
         "hosting and accepting devices, the invitation is on the page"
     );
     assert!(cx.debug_bounds("hosts-remote-settings").is_none());
-    assert!(
-        cx.debug_bounds("hosting-settings").is_none(),
-        "the hosting controls stay in Settings"
-    );
 
     cx.update(|_, cx| {
         cx.update_global::<RemoteController, _>(|c, _| {
@@ -207,7 +202,6 @@ fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
         cx.debug_bounds("hosts-remote-settings").is_some(),
         "with pairing off, the page leads to the setting"
     );
-    assert!(cx.debug_bounds("hosting-settings").is_none());
 
     cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
 }

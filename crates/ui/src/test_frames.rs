@@ -104,11 +104,6 @@ pub(crate) fn draw_ticks(cx: &mut VisualTestContext, ticks: usize) {
     }
 }
 
-pub(crate) fn click_settled(cx: &mut VisualTestContext, selector: &'static str) {
-    click_draw(cx, selector);
-    draw_settled(cx);
-}
-
 pub(crate) fn long_press_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
         cx.simulate_event(gpui::LongPressEvent {

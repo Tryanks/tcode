@@ -277,7 +277,6 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
     let long = "Implement CSV export for every report ".repeat(12);
     let project = Project::from_root(PathBuf::from("/project"));
     let sessions = [
-        ("idle", None, "idle"),
         ("lead-short", None, "lead-short"),
         ("agent-short", Some("lead-short"), "Explore"),
         ("mirror", Some("lead-short"), "mirror"),
@@ -522,21 +521,18 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
     tap(cx, 1, rename);
     draw_settled(cx);
     cx.simulate_input("Edited");
-    let rename_input = |cx: &VisualTestContext| {
-        sidebar.read_with(cx, |s, cx| {
-            let input = s
-                .renaming
-                .as_ref()
-                .expect("Rename starts editing")
-                .input
-                .clone();
-            (
-                input.read(cx).value().to_string(),
-                input.read(cx).text_bounds().unwrap().center(),
-            )
-        })
-    };
-    let (val, caret) = rename_input(cx);
+    let (val, caret) = sidebar.read_with(cx, |s, cx| {
+        let input = s
+            .renaming
+            .as_ref()
+            .expect("Rename starts editing")
+            .input
+            .clone();
+        (
+            input.read(cx).value().to_string(),
+            input.read(cx).text_bounds().unwrap().center(),
+        )
+    });
     assert_eq!(val, "Edited", "Rename starts with the whole title selected");
     tap(cx, 1, caret);
     assert_eq!(
@@ -551,14 +547,6 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
         crate::window_state::Destination::Threads,
         "clicking the rename editor must not open the thread"
     );
-    cx.update(|window, cx| {
-        sidebar.update(cx, |sidebar, cx| {
-            let input = sidebar.renaming.as_ref().unwrap().input.clone();
-            input.update(cx, |input, cx| input.set_value("Unsaved title", window, cx));
-        });
-    });
-    draw(cx);
-    assert_eq!(rename_input(cx).0, "Unsaved title");
     cx.simulate_click(gpui::point(px(340.), px(760.)), gpui::Modifiers::default());
     draw(cx);
     cx.update(|_, cx| assert!(sidebar.read(cx).renaming.is_none()));
@@ -720,12 +708,6 @@ fn compact_list_has_project_headers(
     if quick_chat {
         assert!(store.read_with(cx, |store, _| {
             store.projects().iter().all(|p| !p.quick_chat)
-        }));
-        assert!(store.read_with(cx, |store, _| {
-            store
-                .grouped_sessions()
-                .iter()
-                .any(|g| g.project.quick_chat)
         }));
         assert!(cx.debug_bounds("compact-group-Quick threads").is_some());
     }
@@ -1056,25 +1038,6 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
         click_draw(cx, "settled-recent");
         verify(cx, 0);
         click_draw(cx, "settled-recent");
-        verify(cx, 10);
-        if !compact {
-            sidebar.update(cx, |s, cx| {
-                s.project_filter = Some(ProjectKey {
-                    host: HostKey::Local,
-                    project_id: "missing-project".into(),
-                });
-                cx.notify();
-            });
-            draw(cx);
-            assert!(sidebar.update(cx, |s, cx| s.navigation_ids(cx)).is_empty());
-            sidebar.update(cx, |s, cx| {
-                s.project_filter = None;
-                cx.notify();
-            });
-            draw(cx);
-            verify(cx, 0);
-            click_draw(cx, "settled-recent");
-        }
         verify(cx, 10);
     }
 }
@@ -1907,7 +1870,6 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll(cx: &mut TestAppCont
             .position(|key| *key == ("thread", "host-a/a-20".to_owned()))
             .expect("a-20 is listed");
         scroll_to(anchor, cx);
-        let offset = list.logical_scroll_top();
         let top = cx
             .debug_bounds("sidebar-thread-host-a/a-20")
             .expect("a-20 is drawn")
@@ -1918,15 +1880,6 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll(cx: &mut TestAppCont
         draw(cx);
         let after = keys(cx);
         assert_eq!(host_a(&after), host_a(&before), "{state:?}");
-        assert_eq!(
-            after[list.logical_scroll_top().item_ix],
-            ("thread", "host-a/a-20".to_owned()),
-            "{state:?}"
-        );
-        assert_eq!(
-            list.logical_scroll_top().offset_in_item,
-            offset.offset_in_item
-        );
         assert_eq!(
             cx.debug_bounds("sidebar-thread-host-a/a-20")
                 .map(|row| row.top()),

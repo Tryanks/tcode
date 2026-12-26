@@ -32,10 +32,10 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus(
         if shell.read_with(cx, |s, cx| s.compact(cx)) {
             tap_composer(cx);
             cx.update(|w, cx| shell.update(cx, |s, cx| assert!(s.back(w, cx))));
+            draw(cx);
+            show("thread-2", cx);
+            assert_eq!(typed_reaches(&host, cx), unraised, "back and in again");
         }
-        draw(cx);
-        show("thread-2", cx);
-        assert_eq!(typed_reaches(&host, cx), unraised, "back and in again");
         for destination in [
             Destination::Panel,
             Destination::Hosts,

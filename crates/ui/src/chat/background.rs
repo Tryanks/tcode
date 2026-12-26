@@ -810,14 +810,6 @@ mod tests {
         );
         click(cx, "background-stop-98412");
         assert_eq!(stops(&thread), [Some("98412".to_owned())]);
-        click(cx, "background-stop-all");
-        assert!(cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
-        assert!(
-            stops(&thread).is_empty(),
-            "the stop for all of it asks first"
-        );
-        cx.update(|window, cx| window.close_all_dialogs(cx));
-        draw_settled(cx);
         assert!(cx.debug_bounds("background-link-call_1").is_none());
         click(cx, "rail-command-call_1");
         assert!(

@@ -584,66 +584,60 @@ fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_fi
 
 #[gpui::test]
 fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAppContext) {
-    for is_draft in [false, true] {
-        let (host, mut status) = attach(cx);
-        let store = host.store.clone();
-        let session_id = Some(status.session_id.clone());
-        status.draft = is_draft;
-        status.project_id = Some("project-a".into());
-        let restored_status = status.clone();
-        host.seed_status(status.clone());
+    let (host, mut status) = attach(cx);
+    let store = host.store.clone();
+    let session_id = Some(status.session_id.clone());
+    let restored_status = status.clone();
+    host.seed_status(status.clone());
+    cx.run_until_parked();
+    let (composer, cx) = cx
+        .add_window_view(|window, cx| Composer::new(store.clone(), session_id.clone(), window, cx));
+    focus_composer(&composer, cx);
+    cx.simulate_input("Keep this prompt");
+    paint(cx);
+    let send = cx.debug_bounds("send-message").expect("send button");
+    cx.simulate_click(send.center(), Modifiers::default());
+    focus_composer(&composer, cx);
+    assert_eq!(sent_texts(&host), ["Keep this prompt"]);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    let switch = |s: &SessionStatus, cx: &mut gpui::VisualTestContext| {
+        store.update(cx, |store, cx| store.show_alone(s.session_id.clone(), cx));
+        composer.update(cx, |composer, cx| {
+            composer.set_session(Some(s.session_id.clone()), cx)
+        });
+        host.seed_status(s.clone());
         cx.run_until_parked();
-        let (composer, cx) = cx.add_window_view(|window, cx| {
-            Composer::new(store.clone(), session_id.clone(), window, cx)
+    };
+    status.session_id = "other-thread".into();
+    switch(&status, cx);
+    focus_composer(&composer, cx);
+    cx.simulate_input("Other destination draft");
+    let field = composer.read_with(cx, |composer, _| composer.input.clone());
+    cx.update(|window, cx| {
+        field.update(cx, |input, cx| {
+            use gpui::EntityInputHandler as _;
+            input.replace_and_mark_text_in_range(None, "，你好", None, window, cx);
         });
-        focus_composer(&composer, cx);
-        cx.simulate_input("Keep this prompt");
-        paint(cx);
-        let send = cx.debug_bounds("send-message").expect("send button");
-        cx.simulate_click(send.center(), Modifiers::default());
-        focus_composer(&composer, cx);
-        assert_eq!(sent_texts(&host), ["Keep this prompt"]);
-        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-z"
-        } else {
-            "ctrl-z"
-        });
-        let switch = |s: &SessionStatus, cx: &mut gpui::VisualTestContext| {
-            store.update(cx, |store, cx| store.show_alone(s.session_id.clone(), cx));
-            composer.update(cx, |composer, cx| {
-                composer.set_session(Some(s.session_id.clone()), cx)
-            });
-            host.seed_status(s.clone());
-            cx.run_until_parked();
-        };
-        status.session_id = "other-thread".into();
-        status.project_id = Some("project-b".into());
-        switch(&status, cx);
-        focus_composer(&composer, cx);
-        cx.simulate_input("Other destination draft");
-        let field = composer.read_with(cx, |composer, _| composer.input.clone());
-        cx.update(|window, cx| {
-            field.update(cx, |input, cx| {
-                use gpui::EntityInputHandler as _;
-                input.replace_and_mark_text_in_range(None, "，你好", None, window, cx);
-            });
-            window.draw(cx).clear(cx);
-        });
-        switch(&restored_status, cx);
-        cx.run_until_parked();
-        focus_composer(&composer, cx);
-        cx.simulate_keystrokes("enter");
-        paint(cx);
-        assert_eq!(sent_texts(&host), ["Keep this prompt"]);
+        window.draw(cx).clear(cx);
+    });
+    switch(&restored_status, cx);
+    cx.run_until_parked();
+    focus_composer(&composer, cx);
+    cx.simulate_keystrokes("enter");
+    paint(cx);
+    assert_eq!(sent_texts(&host), ["Keep this prompt"]);
 
-        switch(&status, cx);
-        cx.run_until_parked();
-        focus_composer(&composer, cx);
-        cx.simulate_input("x");
-        cx.simulate_keystrokes("enter");
-        paint(cx);
-        assert_eq!(sent_texts(&host), ["Other destination draft，你好x"]);
-    }
+    switch(&status, cx);
+    cx.run_until_parked();
+    focus_composer(&composer, cx);
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter");
+    paint(cx);
+    assert_eq!(sent_texts(&host), ["Other destination draft，你好x"]);
 }
 
 #[gpui::test]

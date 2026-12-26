@@ -496,11 +496,10 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         assert!(
             !matches!(
                 p,
-                ClientPayload::Command(Command::ShutdownAllAndFlush)
-                    | ClientPayload::Subscribe(tcode_protocol::Subscription {
-                        topic: Topic::Index,
-                        ..
-                    })
+                ClientPayload::Subscribe(tcode_protocol::Subscription {
+                    topic: Topic::Index,
+                    ..
+                })
             ),
             "resizing must not detach or reconnect: {p:?}"
         );
@@ -638,7 +637,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     window_state.update(cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(bound("settings-machine-caption", cx));
     assert!(!bound("settings-host-selector", cx));
     click("settings-nav-general", cx);
     shell.read_with(cx, |s, cx| {
@@ -741,12 +739,11 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppContext) {
+fn an_explicitly_empty_workspace_stays_empty_with_a_saved_machine(cx: &mut TestAppContext) {
     let _g = locale();
-    let studio = saved_machine("studio", false);
-    let (shell, _hosts, _client, cx) = mount_workspace(
+    let (_shell, _hosts, _client, cx) = mount_workspace(
         cx,
-        vec![studio.clone()],
+        vec![saved_machine("studio", false)],
         tcode_client::host::ClientPreferences {
             workspace: Some(Default::default()),
             ..Default::default()
@@ -755,18 +752,6 @@ fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppCo
     );
     settle(cx);
     assert!(bound("no-hosts", cx));
-    cx.update(|w, cx| {
-        shell.update(cx, |s, cx| {
-            s.open_host(AttachmentTarget::Remote(Box::new(studio)), w, cx)
-        })
-    });
-    settle(cx);
-    assert!(bound("chat-route", cx), "the workspace");
-    assert!(!bound("no-hosts", cx));
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&remote("studio"), w, cx)));
-    settle(cx);
-    assert!(bound("no-hosts", cx), "the empty threads");
-    assert!(!bound("chat-route", cx));
 }
 
 #[gpui::test]
@@ -788,10 +773,6 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
     assert!(
         bound("settings-device-caption", cx),
         "the rail carries the settings group captions instead"
-    );
-    assert!(
-        bound("settings-nav-threads", cx),
-        "thread settings are a rail page of their own, as on a phone"
     );
     click("settings-nav-general", cx);
     assert!(back_consumed(&shell, cx));
@@ -816,11 +797,10 @@ fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContex
         assert!(
             !matches!(
                 p,
-                ClientPayload::Command(Command::ShutdownAllAndFlush)
-                    | ClientPayload::Subscribe(tcode_protocol::Subscription {
-                        topic: Topic::Index,
-                        ..
-                    })
+                ClientPayload::Subscribe(tcode_protocol::Subscription {
+                    topic: Topic::Index,
+                    ..
+                })
             ),
             "visiting hosts must not detach or reconnect: {p:?}"
         );

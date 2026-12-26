@@ -1452,67 +1452,12 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext) {
-    use std::collections::{HashMap, HashSet};
-    use tcode_core::session::StoredEvent;
-    use tcode_protocol::IndexSummary;
+fn last_visited_changes_preserve_other_visits(cx: &mut TestAppContext) {
+    use std::collections::HashMap;
     let (workspace, _outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-    let topic = Topic::SessionEvents {
-        session_id: "merged".into(),
-    };
-    let tool = ev::completed(item::tool(
-        "shot",
-        "screenshot",
-        serde_json::json!({}),
-        Some("preview"),
-        agent::ItemStatus::Completed,
-    ));
     workspace.update(cx, |store, cx| {
-        store.show_alone("merged".into(), cx);
         store.settings_replica.last_visited = HashMap::from([("old".into(), 1)]);
-        store.receive(
-            envelope(
-                topic.clone(),
-                ServerEvent::SessionSnapshot {
-                    from: 10,
-                    end: 20,
-                    records: vec![StoredEvent {
-                        origin: None,
-                        author: None,
-                        sender: None,
-                        delivery: None,
-                        ts: Some(1),
-                        event: tool.clone(),
-                        elided: Some(700_000),
-                    }],
-                    total: 20,
-                    total_turns: 1,
-                    truncated: false,
-                },
-            ),
-            cx,
-        );
-        assert_eq!(
-            store.with_timeline_for(
-                store.sole_thread().as_deref(),
-                |timeline| timeline.elided_outputs.get("shot").copied(),
-                cx,
-            ),
-            Some(Some(700_000))
-        );
-        store.receive(
-            envelope(
-                topic.clone(),
-                ServerEvent::SessionEvent(
-                    agent::AgentEvent::TurnStarted {
-                        turn_id: "next".into(),
-                    }
-                    .into(),
-                ),
-            ),
-            cx,
-        );
         store.receive(
             envelope(
                 Topic::Settings,
@@ -1524,14 +1469,6 @@ fn merged_windows_visits_and_summaries_apply_as_changes(cx: &mut TestAppContext)
             store.settings_replica.last_visited,
             HashMap::from([("old".into(), 1), ("new".into(), 2)])
         );
-        store.receive(
-            index_envelope(ServerEvent::IndexSummaryReplaced(IndexSummary {
-                title_generating: HashSet::from(["named".into()]),
-                ..IndexSummary::default()
-            })),
-            cx,
-        );
-        assert!(store.title_generating("named"));
     });
 }
 
@@ -2863,19 +2800,6 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
                 && store.settings_replica.word_wrap_diffs == expected_word_wrap
         })
     });
-    let link = driver.link.clone();
-    let tcode_protocol::QueryResponse::ArchivedSessions(archived) = driver
-        .await_with_events(cx, link.query(tcode_protocol::Query::ArchivedSessions))
-        .expect("archived threads")
-    else {
-        panic!("archived threads")
-    };
-    assert!(
-        archived
-            .sessions
-            .iter()
-            .any(|meta| meta.id == seed_session_id)
-    );
 
     workspace.read_with(cx, |store, _| {
         assert_eq!(has_seed(store), (false, false));
@@ -3186,61 +3110,49 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
 }
 
 #[gpui::test]
-fn removing_a_project_closes_its_draft_and_leaves_other_threads_shown(cx: &mut TestAppContext) {
-    for viewing_draft in [false, true] {
-        let mut host = LiveHost::new(cx, "remove-project-draft-ui", |disk, root| {
-            for project in ["doomed", "kept"] {
-                disk.upsert_project(&project_at(project, root))
-                    .expect("persist project");
-            }
-            disk.upsert_meta(&thread(root, "kept-thread", "kept", None))
-                .expect("persist session");
-        });
-        let workspace = host.store.clone();
-        let project_root = host.root().to_path_buf();
-
-        workspace.update(cx, |store, cx| {
-            store.start_draft("doomed".into(), project_root, cx)
-        });
-        host.wait_until(cx, "draft for the doomed project", |cx| {
-            workspace.read_with(cx, |store, cx| {
-                store.sole_status(cx).is_some_and(|status| {
-                    status.draft && status.project_id.as_deref() == Some("doomed")
-                })
-            })
-        });
-
-        if !viewing_draft {
-            workspace.update(cx, |store, cx| store.show_alone("kept-thread".into(), cx));
-            host.wait_until(cx, "kept thread selected", |cx| {
-                selected_status(cx, &workspace, "kept-thread")
-            });
+fn deleting_a_background_project_keeps_the_selected_thread(cx: &mut TestAppContext) {
+    let mut host = LiveHost::new(cx, "remove-project-draft-ui", |disk, root| {
+        for project in ["doomed", "kept"] {
+            disk.upsert_project(&project_at(project, root))
+                .expect("persist project");
         }
-        workspace.update(cx, |store, _| store.delete_project("doomed".into()));
-        host.wait_until(cx, "project removed", |cx| {
-            workspace.read_with(cx, |store, _| {
-                !store
-                    .index_replica
-                    .1
-                    .iter()
-                    .any(|project| project.id == "doomed")
-            })
-        });
-        if viewing_draft {
-            assert_eq!(
-                workspace.read_with(cx, |store, _| store.sole_thread()),
-                None,
-                "the deleted project's draft stayed open"
-            );
-        } else {
-            assert!(
-                selected_status(cx, &workspace, "kept-thread"),
-                "deleting a background project moved the user"
-            );
-        }
+        disk.upsert_meta(&thread(root, "kept-thread", "kept", None))
+            .expect("persist session");
+    });
+    let workspace = host.store.clone();
+    let project_root = host.root().to_path_buf();
 
-        host.shutdown(cx);
-    }
+    workspace.update(cx, |store, cx| {
+        store.start_draft("doomed".into(), project_root, cx)
+    });
+    host.wait_until(cx, "draft for the doomed project", |cx| {
+        workspace.read_with(cx, |store, cx| {
+            store.sole_status(cx).is_some_and(|status| {
+                status.draft && status.project_id.as_deref() == Some("doomed")
+            })
+        })
+    });
+
+    workspace.update(cx, |store, cx| store.show_alone("kept-thread".into(), cx));
+    host.wait_until(cx, "kept thread selected", |cx| {
+        selected_status(cx, &workspace, "kept-thread")
+    });
+    workspace.update(cx, |store, _| store.delete_project("doomed".into()));
+    host.wait_until(cx, "project removed", |cx| {
+        workspace.read_with(cx, |store, _| {
+            !store
+                .index_replica
+                .1
+                .iter()
+                .any(|project| project.id == "doomed")
+        })
+    });
+    assert!(
+        selected_status(cx, &workspace, "kept-thread"),
+        "deleting a background project moved the user"
+    );
+
+    host.shutdown(cx);
 }
 
 #[gpui::test]

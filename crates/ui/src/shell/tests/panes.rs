@@ -350,10 +350,16 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppCo
     keys("secondary-shift-enter", cx);
     settle(cx);
     for key in ["tab", "shift-tab"] {
-        for press in 0..30 {
+        let mut visited = Vec::new();
+        loop {
             keys(key, cx);
             draw(cx);
-            assert_eq!(keyboard_pane(&shell, cx), Some(1), "{key} #{press}");
+            assert_eq!(keyboard_pane(&shell, cx), Some(1), "{key}");
+            let focus = cx.update(|window, cx| window.focused(cx).unwrap().downgrade());
+            if visited.contains(&focus) {
+                break;
+            }
+            visited.push(focus);
         }
     }
 
@@ -1013,7 +1019,6 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     let store = store_of(&shell, cx);
     let panes = pane_bounds(&shell, cx);
     let current = |left: bool, what: &str, cx: &mut VisualTestContext| {
-        draw(cx);
         let thread = if left { "thread-1" } else { "thread-2" };
         assert_eq!(
             shell
@@ -1026,6 +1031,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     current(false, "the pane it opened in", cx);
 
     cx.simulate_click(panes[0].center(), Default::default());
+    draw(cx);
     current(true, "the left timeline", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
@@ -1038,6 +1044,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     current(false, "a control in the right header", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the keyboard stays");
     cx.update(|w, cx| w.blur(cx));
+    draw(cx);
     current(false, "the keyboard leaving", cx);
 
     store.update(cx, |s, cx| {

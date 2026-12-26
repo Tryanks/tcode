@@ -916,7 +916,7 @@ mod tests {
             crate::test_frames::draw_settled(cx);
             crate::test_frames::long_press_at(cx, point(px(20.), px(20.)));
             crate::test_frames::draw_settled(cx);
-            crate::test_frames::click_settled(cx, "menu-item-1");
+            crate::test_frames::click(cx, "menu-item-1");
             saved.try_recv().expect("the picture reaches the photos")
         };
 

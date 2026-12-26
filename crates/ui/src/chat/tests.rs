@@ -320,12 +320,14 @@ pub(crate) fn record_thread(
     meta: &tcode_core::project::SessionMeta,
     log: impl IntoIterator<Item = agent::AgentEvent>,
 ) {
-    store.upsert_meta(meta).expect("record the thread");
+    use tcode_services::store::Mutation;
+    let mut mutations = vec![Mutation::upsert_meta(meta.clone())];
     for (ts, event) in log.into_iter().enumerate() {
-        store
-            .append_event(&meta.id, ts as u64, &event)
-            .expect("record the thread's log");
+        mutations.push(Mutation::append_event(&meta.id, ts as u64, &event).unwrap());
     }
+    store
+        .apply(&mutations)
+        .expect("record the thread and its log");
 }
 
 pub(crate) struct RunningThread {

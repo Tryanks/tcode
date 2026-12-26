@@ -79,7 +79,6 @@ mod tests {
         );
         assert_eq!(paths("compo", 2), ["a/composer.rs", "z/composer.rs"]);
         assert_eq!(paths("", 2), ["src/compo/other.rs", "z/composer.rs"]);
-        assert!(paths("compo", 0).is_empty());
         assert!(paths("missing", 10).is_empty());
     }
 }

@@ -31,7 +31,6 @@ fn new_thread_from_projects(
         ev_index(Vec::new(), projects),
     ]);
     await_restore_update(&shell, cx, |store, _| store.index_hydrated());
-    draw(cx);
     let ack_start_draft = |project: Option<&str>, draft: &str| {
         ack_draft_matching(&host, draft, |payload| match payload {
             ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
@@ -53,11 +52,11 @@ fn new_thread_from_projects(
             settle(cx);
         }
         if compact {
-            tap(bounds("compact-new-thread", cx).center(), cx);
+            click_settle("compact-new-thread", cx);
         } else {
             open_command_palette(&shell, cx);
+            settle(cx);
         }
-        settle(cx);
         if project_count > 1 {
             cx.update(|window, cx| {
                 let palette = &shell.read(cx).palette;
@@ -75,8 +74,6 @@ fn new_thread_from_projects(
                 );
             });
             tap(bounds("palette-new-thread-project-1", cx).center(), cx);
-        } else {
-            draw(cx);
         }
         shell.read_with(cx, |shell, cx| {
             assert!(
@@ -122,21 +119,15 @@ fn new_thread_from_projects(
                 ["draft"],
                 "an explicit tap focuses"
             );
-            let rotation = if compact {
-                [1024., 393.]
-            } else {
-                [393., 1024.]
-            };
-            for width in rotation {
-                cx.simulate_resize(size(px(width), px(852.)));
-                settle(cx);
-                assert_eq!(
-                    typed_reaches(&host, cx),
-                    ["draft"],
-                    "rotation keeps editing focus"
-                );
-            }
         }
+    }
+    if mobile && compact {
+        resize(cx, 1024.);
+        assert_eq!(
+            typed_reaches(&host, cx),
+            ["draft"],
+            "rotation keeps editing focus"
+        );
     }
 }
 

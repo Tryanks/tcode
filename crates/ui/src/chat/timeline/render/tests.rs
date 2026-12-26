@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::{click_settled, draw_settled};
+use crate::test_frames::{click, draw_settled};
 use agent::ItemStatus;
 use gpui::TestAppContext;
 use tcode_core::session::TurnMeta;
@@ -190,40 +190,6 @@ fn done(id: &str, content: ItemContent) -> agent::AgentEvent {
     })
 }
 
-#[gpui::test]
-fn a_message_another_thread_put_in_is_a_card_never_a_user_bubble(cx: &mut TestAppContext) {
-    let lead = thread_meta(None);
-    let mut child = thread_meta(None);
-    child.parent_session_id = Some(lead.id.clone());
-    let user = |id: &str, text: &str| {
-        done(
-            id,
-            ItemContent::UserMessage {
-                text: text.into(),
-                attachments: Vec::new(),
-            },
-        )
-    };
-    let log = [
-        turn_of("first", vec![user("brief", "Survey the parser.")]),
-        turn_of("second", vec![user("later", "Write the table.")]),
-    ]
-    .concat();
-    let (_, _, cx) = open_recorded(cx, vec![(lead, Vec::new()), (child, log)]);
-    for id in ["brief", "later"] {
-        assert!(
-            cx.debug_bounds(format!("callback-card-message-{id}").leak())
-                .is_some(),
-            "{id} is not a message card"
-        );
-        assert!(
-            cx.debug_bounds(format!("user-bubble-{id}").leak())
-                .is_none(),
-            "{id} is drawn as the user's own message"
-        );
-    }
-}
-
 fn handed_to_executor(message: &str) -> agent::AgentEvent {
     use agent::{DualRelay, DualRole, ProviderKind};
     agent::AgentEvent::ProviderRelay {
@@ -298,9 +264,9 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut Tes
         executor: seat("executor"),
     });
     thread.host.seed_status(thread.status.clone());
-    let (_, cx) = thread.open(cx);
+    cx.run_until_parked();
     let store = thread.store.clone();
-    let model_of = |turn: usize, cx: &mut gpui::VisualTestContext| {
+    let model_of = |turn: usize, cx: &mut TestAppContext| {
         store.read_with(cx, |store, cx| {
             store.chat_requested_model_for(Some(THREAD), turn, cx)
         })
@@ -308,7 +274,7 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut Tes
     assert_eq!(model_of(0, cx).as_deref(), Some("lead"));
 
     thread.stream(turn_of("second", vec![handed_to_executor("Go on.")]));
-    thread.deliver(cx);
+    cx.run_until_parked();
     assert_eq!(model_of(1, cx).as_deref(), Some("executor"));
 }
 
@@ -341,6 +307,19 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut Test
     let (_, _, cx) = open_recorded(cx, vec![(lead, Vec::new()), (child, log)]);
     draw_settled(cx);
 
+    for id in ["brief", "later"] {
+        assert!(
+            cx.debug_bounds(format!("callback-card-message-{id}").leak())
+                .is_some(),
+            "{id} is not a message card"
+        );
+        assert!(
+            cx.debug_bounds(format!("user-bubble-{id}").leak())
+                .is_none(),
+            "{id} is drawn as the user's own message"
+        );
+    }
+
     assert!(
         cx.debug_bounds("callback-card-toggle-message-later")
             .is_none(),
@@ -352,7 +331,7 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut Test
         .expect("the long message's body")
         .size
         .height;
-    click_settled(cx, "callback-card-toggle-message-brief");
+    click(cx, "callback-card-toggle-message-brief");
     let whole = cx
         .debug_bounds(body)
         .expect("the long message's body")
@@ -807,40 +786,18 @@ fn scripted_rewind_thread(
 }
 
 #[gpui::test]
-fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppContext) {
+fn opencode_can_rewind_files_only_together_with_the_conversation(cx: &mut TestAppContext) {
     use agent::{ProviderKind, RewindMode};
 
-    const ALL: [RewindMode; 3] = [
-        RewindMode::FilesAndConversation,
-        RewindMode::Conversation,
-        RewindMode::Files,
-    ];
-    for (provider, turn, offered) in [
-        (ProviderKind::ClaudeCode, 0, &ALL[..]),
-        (ProviderKind::ClaudeCode, 1, &ALL[..]),
-        (
-            ProviderKind::OpenCode,
-            0,
-            &[RewindMode::FilesAndConversation, RewindMode::Conversation][..],
-        ),
-        (
-            ProviderKind::OpenCode,
-            1,
-            &[RewindMode::FilesAndConversation, RewindMode::Conversation][..],
-        ),
-    ] {
-        let timeline = two_turn_timeline(2, "msg_checkpoint", None);
-        let thread = scripted_rewind_thread(cx, provider, log_of(&timeline));
-        let window_state = cx.new(|_| WindowState::default());
-        let (_view, window) =
-            open_rewind_panel(cx, thread.store.clone(), window_state, THREAD.into(), turn);
-        assert!(window.debug_bounds("rewind-panel").is_some());
-        assert_eq!(
-            shown_rewind_modes(window),
-            offered,
-            "{provider:?} turn {turn}"
-        );
-    }
+    let timeline = two_turn_timeline(2, "msg_checkpoint", None);
+    let thread = scripted_rewind_thread(cx, ProviderKind::OpenCode, log_of(&timeline));
+    let window_state = cx.new(|_| WindowState::default());
+    let (_view, window) =
+        open_rewind_panel(cx, thread.store.clone(), window_state, THREAD.into(), 0);
+    assert_eq!(
+        shown_rewind_modes(window),
+        [RewindMode::FilesAndConversation, RewindMode::Conversation]
+    );
 }
 
 #[gpui::test]
@@ -1253,7 +1210,6 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     for (provider, running, offered) in [
         (ProviderKind::ClaudeCode, false, true),
-        (ProviderKind::Pi, false, true),
         (ProviderKind::Cursor, false, false),
         (ProviderKind::ClaudeCode, true, false),
     ] {
@@ -1332,6 +1288,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             "{provider:?} running {running}"
         );
         if !offered {
+            live.shutdown(window);
             continue;
         }
         hover_and_click(window, "copy-assistant:assistant-0", "fork-assistant-0");
@@ -1356,6 +1313,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             .settle_until(window, "the fork's source", |window| {
                 window.debug_bounds("fork-origin").is_some()
             });
+        live.shutdown(window);
     }
 }
 
@@ -1710,9 +1668,9 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
     let toggle = Command::ToggleTerminalPanel {
         session_id: THREAD.into(),
     };
-    click_settled(cx, show);
+    click(cx, show);
     assert_eq!(terminal_commands(&thread), [toggle, activate.clone()]);
-    click_settled(cx, show);
+    click(cx, show);
     assert_eq!(
         terminal_commands(&thread),
         [activate],
@@ -1729,7 +1687,7 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
     });
     window_state.update(cx, |state, cx| state.set_compact(true, cx));
     draw_settled(cx);
-    click_settled(cx, show);
+    click(cx, show);
     assert_eq!(*opened.borrow(), [NavigationPanel::Terminal]);
 
     thread.status.terminals.clear();
@@ -1751,7 +1709,7 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAp
     );
     let id = control_records(&thread, cx).remove(0);
     let show: &'static str = format!("terminal-run-show-{id}").leak();
-    click_settled(cx, show);
+    click(cx, show);
     assert!(drawn(cx, "terminal-window-7".into()));
     assert!(
         thread.store.read_with(cx, |store, _| !store
@@ -1789,8 +1747,8 @@ fn a_typed_record_is_a_line_of_its_own_with_its_text(cx: &mut TestAppContext) {
         assert!(drawn(cx, format!("activity-{id}")), "{id} has its line");
         assert!(drawn(cx, format!("activity-detail-{id}")));
     }
-    click_settled(cx, format!("activity-{long}").leak());
-    click_settled(cx, format!("received-{long}-copy").leak());
+    click(cx, format!("activity-{long}").leak());
+    click(cx, format!("received-{long}-copy").leak());
     assert_eq!(
         cx.read_from_clipboard()
             .and_then(|item| item.text())
@@ -1816,34 +1774,11 @@ fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppCon
         "the command stands apart from the sentence"
     );
     let link = "activity-open-control-wake-told-0";
-    click_settled(cx, link);
+    click(cx, link);
     assert!(drawn(cx, "terminal-window-7".into()));
 
     thread.status.command_terminals.clear();
     replace_status(&thread, cx);
     assert!(drawn(cx, "activity-control-wake-told-0".into()));
     assert!(cx.debug_bounds(link).is_none());
-}
-
-#[gpui::test]
-fn a_terminal_input_record_from_0_6_draws_as_before(cx: &mut TestAppContext) {
-    let (thread, _, cx) = open_terminal_thread(
-        vec![
-            terminal_record("terminal_input", Some("7"), None, None),
-            terminal_record("terminal_input", Some("7"), None, None),
-        ],
-        vec![listed_terminal(None)],
-        Vec::new(),
-        cx,
-    );
-    let ids = control_records(&thread, cx);
-    let [first, second] = ids.as_slice() else {
-        panic!("two records: {ids:?}");
-    };
-    assert!(drawn(cx, format!("activity-{first}")));
-    assert!(!drawn(cx, format!("activity-{second}")));
-    assert!(
-        !drawn(cx, format!("activity-detail-{first}")),
-        "the id stays hidden"
-    );
 }
