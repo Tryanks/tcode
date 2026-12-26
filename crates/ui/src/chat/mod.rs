@@ -212,6 +212,24 @@ impl ChatView {
         }
     }
 
+    pub(crate) fn thread_drop_target<'a>(
+        &self,
+        thread: &crate::store::ThreadKey,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<(Entity<Composer>, &'a str)> {
+        if let Some(chat) = self.side_chat()
+            && let Some(target) = chat.read(cx).thread_drop_target(thread, window, cx)
+        {
+            return Some(target);
+        }
+        if !self.composer_drawn || self.side_covers(cx) {
+            return None;
+        }
+        let meta = self.composer.read(cx).thread_for_drop(thread, window, cx)?;
+        Some((self.composer.clone(), &meta.title))
+    }
+
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<tcode_client::host::PickedEntry>,

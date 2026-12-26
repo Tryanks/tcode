@@ -1,6 +1,14 @@
 use super::super::*;
+use crate::store::ThreadKey;
+use gpui_base::input::InputHitArea;
+use tcode_core::project::SessionMeta;
 
 crate::tr_scope!("composer.");
+
+fn mentionable(meta: &SessionMeta, session_id: &str) -> bool {
+    meta.id != session_id && meta.draft_text.is_none()
+}
+
 impl Composer {
     pub(in super::super) fn menu_visible(&self, cx: &App) -> bool {
         let Some(trigger) = self.active_trigger.as_ref() else {
@@ -194,6 +202,50 @@ impl Composer {
         })
     }
 
+    pub(crate) fn thread_for_drop<'a>(
+        &self,
+        thread: &ThreadKey,
+        window: &Window,
+        cx: &'a App,
+    ) -> Option<&'a SessionMeta> {
+        let store = self.workspace_store.read(cx);
+        if !self.card_bounds.get().contains(&window.mouse_position())
+            || thread.host != store.host_key()
+            || !self.interactive(cx)
+            || self.recording_take(cx)
+            || !self.reads_threads(cx)
+        {
+            return None;
+        }
+        let meta = store.thread_meta(&thread.session_id)?;
+        (tcode_core::thread_sort::in_roster(meta) && mentionable(meta, self.session_id.as_deref()?))
+            .then_some(meta)
+    }
+
+    pub(crate) fn insert_dropped_thread(
+        &mut self,
+        id: String,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = tcode_core::mention::link(title, &MentionRef::thread(id));
+        self.input.update(cx, |input, cx| {
+            let at = match input.hit_test(window.mouse_position()).map(|hit| hit.area) {
+                Some(InputHitArea::Text { offset, .. }) => offset,
+                _ => input.cursor(),
+            };
+            crate::widgets::input::commit_marked_text(input, window, cx);
+            let lead = match input.value()[..at].chars().next_back() {
+                Some(before) if !before.is_whitespace() => " ",
+                _ => "",
+            };
+            input.set_selected_range(at..at, cx);
+            input.replace(format!("{lead}{link} "), window, cx);
+        });
+        self.focus(window, cx);
+    }
+
     fn thread_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
         let store = self.workspace_store.read(cx);
         let Some(session_id) = self.session_id.as_deref() else {
@@ -205,7 +257,7 @@ impl Composer {
         let mut scored: Vec<_> = store
             .flat_sessions()
             .into_iter()
-            .filter(|meta| meta.id != session_id && meta.draft_text.is_none())
+            .filter(|meta| mentionable(meta, session_id))
             .filter_map(|meta| Some((fuzzy_score(query, &meta.title)?, meta)))
             .collect();
         scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
