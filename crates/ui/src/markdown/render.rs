@@ -6,8 +6,9 @@ use crate::recent_cache::RecentCache;
 use crate::widgets::copy::copy_button;
 use gpui::{
     AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
-    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListState, MouseButton,
-    ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems, size,
+    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListOffset, ListState,
+    MouseButton, ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems,
+    size,
 };
 
 use crate::highlight;
@@ -285,6 +286,22 @@ impl ItemHeights {
             .flatten()
             .fold(px(0.), |sum, h| sum + *h)
     }
+
+    fn offset_at(&self, y: Pixels) -> ListOffset {
+        let mut item_ix = 0;
+        let mut offset_in_item = y;
+        for height in self.heights.iter().map(|height| height.unwrap_or_default()) {
+            if offset_in_item < height || item_ix + 1 == self.heights.len() {
+                break;
+            }
+            offset_in_item -= height;
+            item_ix += 1;
+        }
+        ListOffset {
+            item_ix,
+            offset_in_item,
+        }
+    }
 }
 
 enum RootItemLayout {
@@ -535,8 +552,12 @@ impl Element for VirtualizedBlockList {
             ),
         );
         let desired_offset = viewport.top() - bounds.top();
-        let current_offset = -self.list_state.scroll_px_offset_for_scrollbar().y;
-        self.list_state.scroll_by(desired_offset - current_offset);
+        let anchor = self.heights.borrow().offset_at(desired_offset);
+        let ix = anchor.item_ix;
+        self.list_state.scroll_to(anchor);
+        if self.state.read(cx).is_selectable() {
+            self.list_state.remeasure_items(ix..ix + 1);
+        }
 
         let root = self.root.clone();
         let items = self.items.clone();
