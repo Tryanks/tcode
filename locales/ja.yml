@@ -839,6 +839,9 @@ settings:
     system: "システムに従う"
     light: "ライト"
     dark: "ダーク"
+  glass_effect:
+    title: "ガラス効果"
+    description: "サイドバーを半透明にし、ウィンドウの背後をぼかして表示します。"
   device_name:
     title: "デバイス名"
     description: "接続先のホストに表示される、このデバイスの名前です。"

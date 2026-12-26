@@ -53,10 +53,13 @@ impl SettingsPage {
         let device_name_overridden = DevicePreferences::device_name_overridden(cx);
         let attachment_limit_overridden =
             DevicePreferences::remote_attachment_limit_mib(cx).is_some();
-        let appearance = vec![
+        let mut appearance = vec![
             self.language_row(language.as_deref(), cx),
             self.theme_row(theme, cx),
         ];
+        if self.window_state.read(cx).glass_available {
+            appearance.push(self.glass_effect_row(cx));
+        }
         let mut device = vec![
             self.device_name_row(device_name_overridden, cx),
             self.remote_attachment_limit_row(attachment_limit_overridden, cx),
@@ -183,6 +186,24 @@ impl SettingsPage {
             },
             cx,
         )
+    }
+
+    fn glass_effect_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = DevicePreferences::glass_effect(cx);
+        ToggleRow::new(
+            "glass-effect",
+            t!("glass_effect.title"),
+            enabled,
+            self.window_state.read(cx).compact,
+            |enabled: &bool, _, cx| DevicePreferences::set_glass_effect(*enabled, cx),
+        )
+        .description(t!("glass_effect.description"))
+        .reset(crate::settings_rows::reset_action(
+            "reset-glass-effect",
+            !enabled,
+            |_, _, cx| DevicePreferences::set_glass_effect(true, cx),
+        ))
+        .into_any_element()
     }
 
     pub(super) fn system_notifications_row(&self, cx: &mut Context<Self>) -> AnyElement {

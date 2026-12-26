@@ -839,6 +839,9 @@ settings:
     system: "跟随系统"
     light: "浅色"
     dark: "深色"
+  glass_effect:
+    title: "玻璃效果"
+    description: "让侧边栏半透明，模糊显示窗口背后的内容。"
   device_name:
     title: "设备名称"
     description: "这台设备连接主机时显示的名称。"
