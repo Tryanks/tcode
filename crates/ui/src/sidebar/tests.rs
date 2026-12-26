@@ -880,6 +880,55 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_flat_thread_menu_reaches_its_projects_menu(cx: &mut TestAppContext) {
+    let _locale_guard = english_locale(cx);
+    let mut quick = proj("quick", false);
+    quick.quick_chat = true;
+    let host = scripted_sidebar(
+        cx,
+        vec![
+            thread_meta("thread", "project", 2, None),
+            thread_meta("chat", "quick", 1, None),
+        ],
+        vec![proj("project", false), quick],
+        Default::default(),
+    );
+    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
+    let window_state = cx.new(|_| WindowState::default());
+    let (_, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
+    resize(cx, 900., 900.);
+    draw_settled(cx);
+    let submenu_opens = |row: &'static str, cx: &mut VisualTestContext| {
+        let row = cx.debug_bounds(row).expect(row).center();
+        cx.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
+        draw_settled(cx);
+        cx.simulate_keystrokes("up right");
+        draw_settled(cx);
+        (0..30).any(|index| {
+            cx.debug_bounds(Box::leak(
+                format!("menu-item-{index}-submenu").into_boxed_str(),
+            ))
+            .is_some()
+        })
+    };
+    assert!(
+        !submenu_opens("sidebar-thread-chat", cx),
+        "a quick thread has no project to act on"
+    );
+    cx.simulate_keystrokes("escape");
+    draw_settled(cx);
+
+    assert!(submenu_opens("sidebar-thread-thread", cx));
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert!(
+        cx.update(|window, cx| crate::overlay::dialog_open(window, cx)),
+        "the project's first action opens its dialog"
+    );
+}
+
+#[gpui::test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppContext) {
     let project = proj("project", false);
     let other = proj("other", false);
