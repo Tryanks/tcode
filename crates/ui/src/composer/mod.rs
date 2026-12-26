@@ -1885,7 +1885,7 @@ impl Composer {
             && self.interactive(cx)
             && (cfg!(feature = "native-dialogs") || {
                 let client = cx.global::<crate::remote::ClientAttachment>().host();
-                client.supports_image_picker() || client.supports_file_picker()
+                client.supports_media_picker() || client.supports_file_picker()
             });
         let attach_menu = self.motion.shown(
             self.motion_key("attach-menu"),

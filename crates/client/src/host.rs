@@ -188,18 +188,30 @@ pub struct PickedFile {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DroppedEntry {
-    File(PickedFile),
-    Directory { name: String },
-    TooLarge { name: String },
-    Unreadable { name: String, error: String },
+#[derive(Debug)]
+pub enum PickedEntry {
+    Bytes(PickedFile),
+    OpenFile {
+        name: String,
+        file: std::fs::File,
+        size: u64,
+    },
+    Directory {
+        name: String,
+    },
+    TooLarge {
+        name: String,
+    },
+    Unreadable {
+        name: String,
+        error: DeviceFailure,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct DroppedFiles {
     pub position: Option<(f32, f32)>,
-    pub entries: Vec<DroppedEntry>,
+    pub entries: Vec<PickedEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,11 +376,11 @@ pub trait ClientHost: 'static {
         Box::pin(async { Err(DeviceFailure::Unsupported) })
     }
 
-    fn supports_image_picker(&self) -> bool {
+    fn supports_media_picker(&self) -> bool {
         false
     }
 
-    fn pick_images(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
+    fn pick_media(&self) -> HostFuture<'_, Result<Vec<PickedEntry>, DeviceFailure>> {
         Box::pin(async { Err(DeviceFailure::Unsupported) })
     }
 
@@ -376,7 +388,7 @@ pub trait ClientHost: 'static {
         false
     }
 
-    fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedFile>, DeviceFailure>> {
+    fn pick_files(&self) -> HostFuture<'_, Result<Vec<PickedEntry>, DeviceFailure>> {
         Box::pin(async { Err(DeviceFailure::Unsupported) })
     }
 
