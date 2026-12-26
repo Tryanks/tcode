@@ -227,7 +227,7 @@ jobs:
   macos-tests:
     name: macOS arm64 / tests
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps: *test-steps
 
