@@ -256,7 +256,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.start(&mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
-            state.start_pull_request_workers(&mut cx);
+            state.start_pull_request_workers(services.background_startup_probes, &mut cx);
             state.pump_control_requests(&mut cx);
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
