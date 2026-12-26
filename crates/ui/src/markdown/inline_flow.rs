@@ -507,6 +507,53 @@ impl TextRun {
             range.end = range.start + cut;
         }
     }
+
+    fn fit_words(
+        &self,
+        range: &Range<usize>,
+        style: &TextStyle,
+        limit: Pixels,
+        split_word: bool,
+        window: &Window,
+    ) -> Option<(Range<usize>, Pixels)> {
+        let text = &self.text[range.clone()];
+        let part = |end: usize| range.start..range.start + end;
+        let width = |end: usize| {
+            self.shape(&part(end), style, None, window)
+                .unwrapped_layout
+                .width
+        };
+        let longest = |ends: Vec<usize>| {
+            let fitting = ends.partition_point(|&end| width(end) <= limit);
+            fitting.checked_sub(1).map(|ix| ends[ix])
+        };
+        let words = text
+            .split_word_bound_indices()
+            .filter(|(at, word)| {
+                text[..*at].ends_with(char::is_whitespace) && !word.starts_with(char::is_whitespace)
+            })
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .collect();
+        let graphemes = || {
+            text.grapheme_indices(true)
+                .map(|(at, grapheme)| at + grapheme.len())
+                .collect::<Vec<_>>()
+        };
+        let end = match longest(words) {
+            Some(end) => end,
+            None if split_word => longest(graphemes()).or_else(|| graphemes().first().copied())?,
+            None => return None,
+        };
+        Some((part(end), width(end)))
+    }
+}
+
+fn reads_left_to_right(line: &WrappedLine) -> bool {
+    line.runs()
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .is_sorted_by_key(|glyph| glyph.index)
 }
 
 fn wrap_offsets(line: &WrappedLine) -> impl Iterator<Item = usize> {
@@ -590,6 +637,20 @@ impl Flow<'_> {
                 let width = line.unwrapped_layout.width + padding;
                 self.push(item_ix, start..range.end, size(width, height));
                 return;
+            }
+            if let Some(limit) = available
+                && !reads_left_to_right(&line)
+            {
+                if let Some((part, width)) =
+                    run.fit_words(&(base..range.end), &style, limit, !partial, self.window)
+                {
+                    start = part.end;
+                    self.push(item_ix, part, size(width + padding, height));
+                }
+                if start < range.end {
+                    self.finish_line();
+                }
+                continue;
             }
             for offset in wrap_offsets(&line).chain([line.text.len()]) {
                 let end = base
