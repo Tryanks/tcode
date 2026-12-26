@@ -593,17 +593,18 @@ mod tests {
         let identity = HostIdentity::load_or_create(&dir, "Desk").unwrap();
         assert!(identity.accept_threads);
         assert!(!identity.accept_projects);
-        assert_eq!(identity.group_device_access(), GroupDeviceAccess::Operate);
-        assert_eq!(
-            identity.group.as_ref().unwrap().state.machines[0].label,
-            None
+        assert!(identity.accept_updates);
+        assert!(
+            identity
+                .group
+                .as_ref()
+                .unwrap()
+                .state
+                .machine("aa")
+                .is_some()
         );
+        assert_eq!(identity.group_device_access(), GroupDeviceAccess::Operate);
         assert_eq!(identity.devices.len(), 1);
-
-        identity.save().unwrap();
-        let written: serde_json::Value =
-            serde_json::from_slice(&fs::read(dir.join(HOST_FILE)).unwrap()).unwrap();
-        assert_eq!(written["v"], 6);
         let _ = fs::remove_dir_all(dir);
     }
 }

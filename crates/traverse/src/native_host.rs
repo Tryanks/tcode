@@ -865,13 +865,12 @@ mod tests {
         );
         let device_id = host.device_id().unwrap();
         assert!(tcode_client::host::valid_device_id(&device_id));
-        assert_eq!(host.device_id().unwrap(), device_id);
         let identity: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.0.join("device.json")).unwrap()).unwrap();
         assert_eq!(identity["v"], 1);
         assert_eq!(identity["name"], "My phone");
         assert_eq!(identity["platform"], "Android 15");
-        host.save_preferences(&ClientPreferences {
+        let preferences = ClientPreferences {
             appearance: Some(ThemeMode::Light),
             language: None,
             device_name: Some("Renamed".into()),
@@ -905,54 +904,25 @@ mod tests {
                 ],
                 left: vec!["attic".into()],
             }),
-        })
-        .unwrap();
+        };
+        host.save_preferences(&preferences).unwrap();
+        assert_eq!(host.load_preferences().unwrap(), preferences);
 
         let saved: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.0.join("mobile.json")).unwrap()).unwrap();
         assert_eq!(saved["last_host_id"], "host-before-client-seam");
         assert_eq!(saved["future_field"]["preserve"], true);
         assert_eq!(saved["appearance"], "light");
-        assert_eq!(
-            host.load_preferences().unwrap().navigation.unwrap()["history"],
-            serde_json::json!(["hosts", "threads"])
-        );
         assert!(saved["language"].is_null());
         assert_eq!(saved["remote_attachment_limit_mib"], 4);
-        assert_eq!(
-            host.load_preferences().unwrap().remote_attachment_limit_mib,
-            Some(4)
-        );
         assert_eq!(saved["right_panel_width"], 480);
-        assert_eq!(
-            host.load_preferences().unwrap().right_panel_width,
-            Some(480)
-        );
         assert_eq!(saved["window_size"], serde_json::json!([1280, 900]));
-        assert_eq!(
-            host.load_preferences().unwrap().window_size,
-            Some((1280, 900))
-        );
         assert_eq!(saved["window_maximized"], true);
-        assert!(host.load_preferences().unwrap().window_maximized);
         assert_eq!(saved["system_notifications"], true);
-        assert!(host.load_preferences().unwrap().system_notifications);
         assert_eq!(saved["five_hour_usage_spent_before_reset_hours"], 2);
         assert_eq!(saved["weekly_usage_spent_before_reset_hours"], 12);
-        assert!(host.load_preferences().unwrap().tray);
-        assert!(host.load_preferences().unwrap().start_in_tray);
-        assert!(host.load_preferences().unwrap().model_dictation);
-        assert_eq!(host.load_preferences().unwrap().send_recordings, Some(true));
         assert_eq!(saved["sidebar_collapsed"], true);
         assert_eq!(saved["sidebar_layout"], "grouped");
-        assert_eq!(
-            host.load_preferences().unwrap().sidebar_collapsed,
-            Some(true)
-        );
-        assert_eq!(
-            host.load_preferences().unwrap().sidebar_layout,
-            Some(SidebarLayout::Grouped)
-        );
         assert_eq!(
             saved["workspace"],
             serde_json::json!({
@@ -960,13 +930,6 @@ mod tests {
                 "hosts": [{"host_id": "local"}, {"host_id": "studio", "collapsed": true}],
                 "left": ["attic"]
             })
-        );
-        assert_eq!(
-            host.load_preferences()
-                .unwrap()
-                .workspace
-                .map(|workspace| workspace.hosts.len()),
-            Some(2)
         );
 
         host.set_last_host_id(Some("next-host"));

@@ -326,6 +326,12 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     let mut received = vec![0; bytes.len()];
     remote.read_exact(&mut received).unwrap();
     assert_eq!(received, bytes);
+    browser.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(remote.read(&mut [0]).unwrap(), 0);
+    remote.write_all(b"remote after EOF").unwrap();
+    let mut reply = [0; 16];
+    browser.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, b"remote after EOF");
     assert_eq!(routes.error(), None);
 
     let numeric = common::numeric_loopback();
@@ -371,7 +377,6 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
         0,
         "slot close must close accepted tunnels"
     );
-    assert_eq!(remote.read(&mut [0]).unwrap(), 0);
     assert_eq!(remote_numeric.read(&mut [0]).unwrap(), 0);
     assert!(
         TcpStream::connect(("127.0.0.1", actual_url.port().unwrap())).is_err(),

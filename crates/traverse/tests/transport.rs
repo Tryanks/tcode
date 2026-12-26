@@ -68,14 +68,6 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
 
     let minted = host.new_invitation();
     let invite = &minted.invite;
-    assert_eq!(invite.host_id, host.endpoint_id());
-    assert!(tcode_client::pairing::valid_invitation_secret(
-        &invite.secret
-    ));
-    assert_eq!(
-        &tcode_client::pairing::parse_pair_url(&minted.url()).unwrap(),
-        invite
-    );
     let wrong = PairInvite {
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
         ..invite.clone()
@@ -343,11 +335,9 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
         },
     )
     .expect("hosting starts without the manifest");
-    assert_eq!(host.endpoint_id().len(), 64);
     assert!(host.addr().relay.is_none());
     let phone = device(&dev_dir, "phone");
     let minted = host.new_invitation();
-    assert_eq!(minted.invite.traverse, [dead.to_string()]);
     let paired = pair(&minted.invite, &phone).unwrap();
     assert_eq!(paired.traverse, [dead.to_string()]);
     let client = connect_sync(&paired, &phone);

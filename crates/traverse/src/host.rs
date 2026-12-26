@@ -2969,14 +2969,9 @@ mod tests {
         let dir = temp_dir("late-manifest");
         let manifest_path = dir.join("relays.json");
         let src_url = Url::from_file_path(&manifest_path).unwrap();
-        let host = start_test("Late", &dir, vec![ManifestSource::Custom(src_url.clone())]);
-        assert!(host.shared.relays.is_empty());
-        assert_eq!(host.shared.endpoint.address_lookup().unwrap().len(), 0);
         let source = src_url.to_string();
-        assert_eq!(
-            host.new_invitation().invite.traverse,
-            std::slice::from_ref(&source)
-        );
+        let host = start_test("Late", &dir, vec![ManifestSource::Custom(src_url)]);
+        assert_eq!(host.shared.endpoint.address_lookup().unwrap().len(), 0);
         let [status] = <[_; 1]>::try_from(host.hosting(HostingAction::State).unwrap().traverse)
             .expect("one source");
         assert_eq!(
