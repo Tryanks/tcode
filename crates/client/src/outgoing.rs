@@ -251,11 +251,12 @@ mod tests {
         }
         assert_eq!(smol::block_on(receiver.recv()).unwrap(), "accepted");
         let (sender, receiver) = channel();
-        sender.try_send("x".repeat(MAX_BYTES)).unwrap();
-        assert!(sender.try_send("x".into()).is_err());
-        let line = smol::block_on(receiver.recv()).unwrap();
-        receiver.sent(&line);
         assert!(sender.try_send("x".repeat(MAX_BYTES + 1)).is_err());
+        sender.try_send("x".repeat(MAX_BYTES)).unwrap();
+        let line = smol::block_on(receiver.recv()).unwrap();
+        assert!(sender.try_send("x".into()).is_err());
+        receiver.sent(&line);
+        sender.try_send(line).unwrap();
     }
 
     #[test]
