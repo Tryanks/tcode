@@ -1874,11 +1874,12 @@ fn render_fast_mode_bolt(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let level = fast.map_or(FastLevel::Off, |fast| fast.level(selections));
+    let level = fast.map(|fast| fast.level(selections));
     let (path, color) = match level {
-        FastLevel::Off => ("icons/zap.svg", theme.muted_foreground),
-        FastLevel::Fast => ("icons/zap-filled.svg", theme.fast_mode_accent()),
-        FastLevel::Ultra => ("icons/zaps-filled.svg", theme.fast_mode_accent()),
+        None => ("icons/zap-off.svg", theme.muted_foreground),
+        Some(FastLevel::Off) => ("icons/zap.svg", theme.muted_foreground),
+        Some(FastLevel::Fast) => ("icons/zap-filled.svg", theme.fast_mode_accent()),
+        Some(FastLevel::Ultra) => ("icons/zaps-filled.svg", theme.fast_mode_accent()),
     };
     let icon = Icon::empty().path(path).text_color(color);
     let wrapper = div()
@@ -1886,7 +1887,7 @@ fn render_fast_mode_bolt(
         .top_1()
         .right_1()
         .block_mouse_except_scroll();
-    let Some(fast) = fast else {
+    let Some((fast, level)) = fast.zip(level) else {
         let unsupported = t!("fast_mode_unsupported");
         return wrapper
             .child(

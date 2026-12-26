@@ -55,6 +55,7 @@ const EXTRA_ICONS: &[(&str, &[u8])] = include_icons![
     "sparkles",
     "zap",
     "zap-filled",
+    "zap-off",
     "zaps-filled",
 ];
 
