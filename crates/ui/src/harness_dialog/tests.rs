@@ -380,6 +380,29 @@ fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes(cx: &m
 }
 
 #[gpui::test]
+fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (settings, status) = settings_and_status();
+    let host = host_with(settings.clone(), status, Vec::new(), cx);
+    let (_, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
+    click(cx, "claude-env-add");
+    click(cx, "claude-env-sensitive-1");
+    host.push(Topic::Settings, ServerEvent::SettingsReplaced(settings));
+    draw_settled(cx);
+    sent_patches(&host);
+    retype(cx, "claude-env-name-1", "LOG_LEVEL");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        sent_patches(&host),
+        [(
+            "claude".into(),
+            ProfileSettingsPatch::SetSharedEnv(vec![env_var("LOG_LEVEL", "")])
+        )]
+    );
+}
+
+#[gpui::test]
 fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, status) = settings_and_status();
