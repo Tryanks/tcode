@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use std::{path::Path, sync::Arc};
 
 use tcode_client::machines::MachineLink;

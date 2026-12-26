@@ -48,15 +48,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: ${{ env.CARGO_BUILD_TARGET }}
 
-      # Clippy restores the test jobs' cache but never saves its own: it already
-      # finishes before the tests, and a second cache per platform would overflow
-      # the repository's Actions cache quota and evict the test caches.
-      - name: Restore Cargo build data
+      - name: Cache Cargo build data
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-${{ runner.os }}-${{ runner.arch }}
-          save-if: false
+          save-if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
 
       - &install-linux-dependencies
         name: Install Linux system dependencies
@@ -181,7 +179,7 @@ jobs:
 
       - name: Run tests
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --tests --locked --no-fail-fast
 
       # gpui-android is outside the workspace, so the workspace run skips it;
       # its text-input tests run on any host.
@@ -202,7 +200,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: 1
-        run: xvfb-run -a cargo nextest run --workspace --locked --no-fail-fast
+        run: xvfb-run -a cargo nextest run --workspace --tests --locked --no-fail-fast
 
       # The last release from before versions could tell each other apart:
       # what it answers a newer build is recorded from the binary itself.
@@ -215,19 +213,21 @@ jobs:
           mkdir "$RUNNER_TEMP/released"
           tar -xzf "$RUNNER_TEMP/released.tar.gz" -C "$RUNNER_TEMP/released"
           TCODE_RELEASED_0_5_9="$(find "$RUNNER_TEMP/released" -type f -name tcode-headless)" \
-            cargo nextest run -p tcode-traverse --test released --locked --run-ignored only
+            cargo nextest run --workspace --tests --locked --run-ignored only -E 'binary_id(=tcode-traverse::integration) & test(/^released::/)'
 
   macos-clippy:
     name: macOS arm64 / clippy
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
+    env:
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
     steps: *clippy-steps
 
   macos-tests:
     name: macOS arm64 / tests
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps: *test-steps
 
@@ -294,7 +294,7 @@ jobs:
   ios:
     name: iOS
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
     env:
       RUSTFLAGS: -D warnings

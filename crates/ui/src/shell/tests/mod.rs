@@ -435,6 +435,11 @@ fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<S
     })
 }
 
+fn tap_composer_field(cx: &mut VisualTestContext) {
+    let card = bounds("composer-card", cx);
+    tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+}
+
 fn type_into(pane: &Entity<ThreadPanel>, cx: &mut VisualTestContext) {
     let bounds = pane.read_with(cx, |pane, _| pane.bounds());
     let card = cx.debug_bounds("composer-card").expect("a composer");
@@ -1618,23 +1623,19 @@ fn open_working_tree_panel(
     let store = store_of(shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
     cx.run_until_parked();
-    cx.run_until_parked();
     resize(cx, 1200.);
     store.update(cx, |store, cx| {
         store.toggle_tab_panel_for(session, tcode_core::ui::RightTab::Diff, cx)
     });
 }
 
-fn held_git_diff_reads(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<u64> {
-    let mut reads = Vec::new();
-    for _ in 0..6 {
-        cx.run_until_parked();
-        reads.extend(drain_git_queries(host, None));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
-        draw(cx);
-    }
-    reads
+fn held_git_diff_read(host: &MountedShell, cx: &mut VisualTestContext) -> u64 {
+    settle(cx);
+    let reads = drain_git_queries(host, None);
+    let [id] = reads.as_slice() else {
+        panic!("expected one working tree read, got {reads:?}");
+    };
+    *id
 }
 
 fn answer_query(

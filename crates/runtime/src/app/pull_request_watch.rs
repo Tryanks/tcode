@@ -9,7 +9,6 @@ use tcode_core::pull_request_watch::{
 use tcode_protocol::{CommandResponse, ProtocolError};
 use tcode_services::forge::{Fingerprint, Forge, ForgeError, ForgeErrorKind, Tails};
 
-const PASS_SPACING: Duration = Duration::from_secs(2 * 60);
 const QUIET_REREAD: Duration = Duration::from_secs(10 * 60);
 const FINGERPRINT_REREAD: Duration = Duration::from_secs(30 * 60);
 const GROUP_CONCURRENCY: usize = 4;
@@ -34,7 +33,6 @@ pub(super) struct WatchRuntime {
     passing: bool,
     refresh: HashSet<(String, PullRequestKey)>,
     sweep_pending: bool,
-    worker: Option<HostTask<()>>,
 }
 
 impl WatchRuntime {
@@ -47,7 +45,6 @@ impl WatchRuntime {
             passing: false,
             refresh: HashSet::new(),
             sweep_pending: false,
-            worker: None,
         }
     }
 }
@@ -146,26 +143,6 @@ fn refused(message: &str) -> ProtocolError {
 }
 
 impl AppState {
-    pub(super) fn start_pull_request_watch_worker(&mut self, cx: &mut HostCx) {
-        let host = cx.clone();
-        self.pull_request_watches.worker = Some(cx.spawn_background(async move {
-            loop {
-                let Ok(pass) = host
-                    .enqueue_and_wait(|state, cx| state.sweep_pull_request_watches(cx))
-                    .await
-                else {
-                    break;
-                };
-                pass.await;
-                host.clock().timer(PASS_SPACING).await;
-            }
-        }));
-    }
-
-    pub(super) fn stop_pull_request_watch_worker(&mut self) {
-        self.pull_request_watches.worker = None;
-    }
-
     pub(super) fn sweep_pull_request_watches(&mut self, cx: &mut HostCx) -> HostTask<()> {
         if std::mem::replace(&mut self.pull_request_watches.passing, true) {
             return cx.spawn_background(async {});

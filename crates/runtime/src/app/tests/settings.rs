@@ -74,13 +74,13 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
         theme_mode: ThemeMode::Dark,
         language: Some("zh-CN".into()),
         word_wrap_diffs: true,
-        codex_binary: Some(PathBuf::from("/custom/codex")),
-        claude_binary: Some(PathBuf::from("/custom/claude")),
         sidebar_collapsed: true,
         project_sort: tcode_core::settings::ProjectSort::NameAsc,
         sidebar_layout: tcode_core::settings::SidebarLayout::Grouped,
         ..Settings::default()
     };
+    let binary = PathBuf::from("/custom/codex");
+    settings.provider_mut(ProviderKind::Codex).binary_path = Some(binary.clone());
     settings.browser.home_url = Some("https://example.com".into());
     settings.visualize.enabled = false;
     settings.tcode_plugins.insert("terminal".into(), false);
@@ -142,13 +142,7 @@ fn reset_settings_clears_preferences_but_keeps_credentials_installs_and_unknown_
                 && r.acp_agents.contains_key("first")
                 && r.sidebar_collapsed
         );
-        assert_eq!(
-            (&r.codex_binary, &r.claude_binary),
-            (
-                &Some(PathBuf::from("/custom/codex")),
-                &Some(PathBuf::from("/custom/claude"))
-            )
-        );
+        assert_eq!(r.provider(ProviderKind::Codex).binary_path, Some(binary));
         assert_eq!(
             (
                 &r.collapsed_projects,

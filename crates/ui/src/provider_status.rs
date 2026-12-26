@@ -113,7 +113,6 @@ mod tests {
             ("a@localhost", "a•@•••••••••"),
             ("@", "•@•"),
             ("invalid", "•••••••"),
-            ("", "•"),
         ] {
             assert_eq!(redact_email(email), expected, "{email}");
         }

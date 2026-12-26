@@ -99,20 +99,6 @@ fn scope_from_native(scope: &str) -> Option<PluginScope> {
     }
 }
 
-#[cfg(test)]
-fn management_command(
-    context: &PluginContext,
-    args: &[String],
-) -> Result<std::process::Command, AgentError> {
-    cli::command(
-        ProviderKind::ClaudeCode,
-        "claude",
-        context,
-        args,
-        &NESTED_SESSION_VARS,
-    )
-}
-
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
     cli::run(
         ProviderKind::ClaudeCode,
@@ -539,18 +525,6 @@ mod tests {
         cli::parse_json(stdout, "claude plugin marketplace list").map(map_marketplaces)
     }
 
-    fn context(cwd: &Path, project: bool) -> PluginContext {
-        PluginContext {
-            binary_path: Some(PathBuf::from("/opt/claude/bin/claude")),
-            launch_env: crate::LaunchEnv {
-                env: Vec::new(),
-                home: Some(PathBuf::from("/tmp/isolated/.claude")),
-            },
-            cwd: cwd.to_path_buf(),
-            project,
-        }
-    }
-
     #[test]
     fn listing_groups_installations_by_id_and_offers_scopes_of_the_context_only() {
         let listed = parse_listed(&fixture("plugin-list-available-after-install.json")).unwrap();
@@ -759,20 +733,6 @@ mod tests {
 
     #[test]
     fn mutation_results_map_native_outcomes() {
-        for name in [
-            "install-user.json",
-            "enable.json",
-            "disable.json",
-            "uninstall.json",
-        ] {
-            assert_eq!(
-                json_outcome(&output(&fixture(name), true)).unwrap(),
-                PluginOpOutcome::Done {
-                    diagnostics: Vec::new()
-                },
-                "{name}"
-            );
-        }
         let PluginOpOutcome::Done { diagnostics } =
             json_outcome(&output(&fixture("update.json"), true)).unwrap()
         else {
@@ -793,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn management_argv_names_its_scope_never_auto_accepts_and_leaves_the_nested_session() {
+    fn management_argv_names_its_scope_and_never_auto_accepts() {
         let sha = "b9c02c85b17261fa1fce010664bb16cbe866f14c7deeaf6cb6c37c2736bbe269";
         let id = "gamma@tcode-probe".to_string();
         let scope = PluginScope::Project;
@@ -862,22 +822,6 @@ mod tests {
             }
         }
 
-        let cwd = std::env::temp_dir();
-        let argv = op_args(&ops[1]).unwrap();
-        let command = management_command(&context(&cwd, true), &argv).unwrap();
-        assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
-        let envs: Vec<_> = command.get_envs().collect();
-        for var in NESTED_SESSION_VARS {
-            assert!(
-                envs.contains(&(var.as_ref(), None)),
-                "{var} must be removed"
-            );
-        }
-        assert!(envs.contains(&(
-            "CLAUDE_CONFIG_DIR".as_ref(),
-            Some("/tmp/isolated/.claude".as_ref())
-        )));
-        assert!(!envs.iter().any(|(key, _)| *key == "HOME"));
         assert!(
             op_args(&PluginOp::AddMarketplace {
                 source: "--help".into()

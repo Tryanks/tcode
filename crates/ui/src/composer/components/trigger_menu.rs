@@ -852,7 +852,7 @@ mod tests {
         ] {
             cx.simulate_keystrokes("secondary-a backspace");
             cx.simulate_input(text);
-            cx.update(|window, cx| _ = window.draw(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             assert_eq!(cx.debug_bounds("menu-row-0").is_some(), visible, "{text:?}");
         }
     }
@@ -861,7 +861,7 @@ mod tests {
     fn picking_compact_inserts_the_command_without_running_it(cx: &mut TestAppContext) {
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         cx.simulate_input("/comp");
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| {
             window.dispatch_action(
                 Box::new(gpui_base::input::Enter {

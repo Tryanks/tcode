@@ -878,23 +878,34 @@ impl AppState {
     pub(super) fn stop_pull_request_workers(&mut self) {
         self.pull_requests.workers.clear();
         self.pull_requests.rebase_stops.clear();
-        self.stop_pull_request_watch_worker();
     }
-    pub(crate) fn start_pull_request_workers(&mut self, cx: &mut HostCx) {
-        let host = cx.clone();
-        let task = cx.spawn_background(async move {
-            loop {
-                let task = host
-                    .enqueue_and_wait(|state, cx| state.sweep_pull_requests(false, cx))
-                    .await;
-                let Ok(task) = task else { break };
-                task.await;
-                host.clock().timer(Duration::from_secs(60)).await;
-            }
-        });
-        self.pull_requests.workers.push(task);
+    pub(crate) fn start_pull_request_workers(&mut self, startup_probes: bool, cx: &mut HostCx) {
+        let immediate = startup_probes
+            || self.sessions.iter().any(|meta| {
+                !meta.pull_requests.is_empty() || !meta.pull_request_operations.is_empty()
+            });
+        let periodic = |spacing: Duration, sweep: fn(&mut Self, &mut HostCx) -> HostTask<()>| {
+            let host = cx.clone();
+            cx.spawn_background(async move {
+                if !immediate {
+                    host.clock().timer(spacing).await;
+                }
+                while let Ok(task) = host.enqueue_and_wait(sweep).await {
+                    task.await;
+                    host.clock().timer(spacing).await;
+                }
+            })
+        };
+        self.pull_requests
+            .workers
+            .push(periodic(Duration::from_secs(60), |state, cx| {
+                state.sweep_pull_requests(false, cx)
+            }));
+        self.pull_requests.workers.push(periodic(
+            Duration::from_secs(2 * 60),
+            Self::sweep_pull_request_watches,
+        ));
         self.resume_stack_operations(cx);
-        self.start_pull_request_watch_worker(cx);
     }
     pub(super) fn sweep_pull_requests(
         &mut self,

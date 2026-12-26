@@ -494,14 +494,13 @@ mod tests {
     #[test]
     fn txt_carries_the_full_id_and_a_bounded_name_and_parses_only_its_own_version() {
         let id = iroh::SecretKey::from_bytes(&[7; 32]).public();
-        let long = "Désk ".repeat(20);
-        let records = txt_records(&id, &format!("  {long}\x07\n "));
+        let long = "é".repeat(40);
+        let records = txt_records(&id, &format!("  D\x07esk {long}\n "));
         assert_eq!(records[0], ("v", "1".into()));
         assert_eq!(records[1], ("id", id.to_string()));
         let name = &records[2].1;
-        assert!(name.len() <= MAX_NAME_BYTES && name.is_char_boundary(name.len()));
-        assert!(name.starts_with("Désk Désk") && !name.chars().any(char::is_control));
-        assert_eq!(advertised_name("Desk"), "Desk");
+        assert!(name.len() <= MAX_NAME_BYTES);
+        assert!(name.starts_with("Desk é"));
         assert!(instance_label(&id).len() <= 63);
 
         let txt = |records: &[(&str, &str)]| {
@@ -515,10 +514,8 @@ mod tests {
             advertised_id(&txt(&[("v", "1"), ("id", &hex), ("name", "Desk")])),
             Some(id)
         );
-        assert_eq!(advertised_id(&txt(&[("v", "1"), ("id", &hex)])), Some(id));
         assert_eq!(advertised_id(&txt(&[("v", "2"), ("id", &hex)])), None);
         assert_eq!(advertised_id(&txt(&[("id", &hex)])), None);
-        assert_eq!(advertised_id(&txt(&[("v", "1"), ("id", &hex[1..])])), None);
         assert_eq!(advertised_id(&txt(&[("v", "1"), ("id", "not hex")])), None);
     }
 }

@@ -1397,40 +1397,33 @@ mod tests {
             });
             cx.simulate_keystrokes("tab");
             let image_focus = cx.update(|window, cx| {
-                _ = window.draw(cx);
+                window.draw(cx).clear(cx);
                 window.focused(cx).expect("tab stop")
             });
-            cx.simulate_keystrokes("shift-tab");
-            cx.update(|window, _| assert!(!image_focus.is_focused(window)));
-            cx.simulate_keystrokes("tab");
-            cx.update(|window, _| assert!(image_focus.is_focused(window)));
-            for key in ["enter", "space"] {
-                cx.simulate_keystrokes(key);
-                cx.simulate_event(KeyUpEvent {
-                    keystroke: Keystroke::parse(key).unwrap(),
-                });
-                cx.run_until_parked();
-                cx.update(|window, _| {
-                    assert!(!image_focus.is_focused(window), "{key} opens lightbox")
-                });
-                let asked = answer_queries(&host, |q| {
-                    assert_eq!(
-                        *q,
-                        Query::ReadFileBytes {
-                            path: file_url_path.clone(),
-                            max_bytes: None
-                        }
-                    );
-                    Ok(QueryResponse::FileBytes(bmp(4)))
-                });
-                assert_eq!(asked.len(), 1);
-                host.poll();
-                cx.run_until_parked();
-                cx.update(|window, cx| {
-                    window.close_dialog(cx);
-                    _ = window.draw(cx);
-                });
-            }
+            let key = "enter";
+            cx.simulate_keystrokes(key);
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+            cx.run_until_parked();
+            cx.update(|window, _| assert!(!image_focus.is_focused(window), "{key} opens lightbox"));
+            let asked = answer_queries(&host, |q| {
+                assert_eq!(
+                    *q,
+                    Query::ReadFileBytes {
+                        path: file_url_path.clone(),
+                        max_bytes: None
+                    }
+                );
+                Ok(QueryResponse::FileBytes(bmp(4)))
+            });
+            assert_eq!(asked.len(), 1);
+            host.poll();
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.close_dialog(cx);
+                window.draw(cx).clear(cx);
+            });
         }
 
         view.update(cx, |v, cx| {

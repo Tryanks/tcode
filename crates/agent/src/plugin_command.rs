@@ -172,7 +172,36 @@ pub(crate) mod cli {
         parts.iter().map(|part| (*part).to_string()).collect()
     }
 
-    pub(crate) fn command(
+    #[test]
+    fn plugin_command_uses_the_project_directory_and_isolates_the_session() {
+        let context = PluginContext {
+            binary_path: Some("/opt/claude/bin/claude".into()),
+            launch_env: crate::LaunchEnv {
+                env: Vec::new(),
+                home: Some("/tmp/isolated/.claude".into()),
+            },
+            cwd: std::env::temp_dir(),
+            project: true,
+        };
+        let command = command(
+            ProviderKind::ClaudeCode,
+            "claude",
+            &context,
+            &[],
+            &["CLAUDECODE"],
+        )
+        .unwrap();
+        assert_eq!(command.get_current_dir(), Some(context.cwd.as_path()));
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&("CLAUDECODE".as_ref(), None)));
+        assert!(envs.contains(&(
+            "CLAUDE_CONFIG_DIR".as_ref(),
+            Some("/tmp/isolated/.claude".as_ref())
+        )));
+        assert!(!envs.iter().any(|(key, _)| *key == "HOME"));
+    }
+
+    fn command(
         provider: ProviderKind,
         default: &str,
         context: &PluginContext,

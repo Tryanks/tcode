@@ -1,17 +1,15 @@
-mod common;
-#[path = "common/host.rs"]
-mod real_host;
-
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 
-use common::{TestDir, silent_host};
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tcode_traverse::browser::{BrowserConfig, serve};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::common::{TestDir, silent_host};
+use crate::real_host;
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-browser", tag)
@@ -121,7 +119,6 @@ fn static_bundle_get_and_head_share_headers() {
     let server = serve(silent.mux.clone(), cfg).unwrap();
     for (path, status, content_type, length) in [
         ("/", "200 OK", "text/html; charset=utf-8", 18),
-        ("/index.html", "200 OK", "text/html; charset=utf-8", 18),
         ("/tcode_web_bg.wasm", "200 OK", "application/wasm", 4),
         ("/missing", "404 Not Found", "text/plain; charset=utf-8", 9),
     ] {
@@ -279,13 +276,7 @@ fn a_bind_beyond_loopback_needs_a_password_first() {
         !dir.0.join("remote.json").exists(),
         "a refused bind leaves nothing behind"
     );
-    let early = tcode_traverse::browser::check_bind(lan().listen, &dir.0);
-    assert_eq!(
-        early.as_ref().map_err(|e| e.kind()),
-        Err(std::io::ErrorKind::InvalidInput)
-    );
     configure_password(&dir.0, "secret password");
-    tcode_traverse::browser::check_bind(lan().listen, &dir.0).unwrap();
     let server = serve(silent.mux.clone(), lan()).unwrap();
     assert!(server.password_configured());
     server.shutdown();

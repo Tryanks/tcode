@@ -1,16 +1,17 @@
-mod common;
-
 use std::{
     io::{Read, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     sync::Arc,
 };
 
-use common::{Silent, TestDir, device, pair_local, silent_host, start_host, wait_syncing};
 use tcode_client::{host::Transport, host::TunnelOpener, pairing::PairedHost};
 use tcode_traverse::{
     TraverseHost,
     preview::{NativeProxy, PreviewEndpoint, PreviewRoutes},
+};
+
+use crate::common::{
+    self, Silent, TestDir, device, pair_local, silent_host, start_host, wait_syncing,
 };
 
 struct Machine {
@@ -334,20 +335,16 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
     assert_eq!(&reply, b"remote after EOF");
     assert_eq!(routes.error(), None);
 
-    let six = TcpListener::bind("[::1]:0").unwrap();
-    let six_port = six.local_addr().unwrap().port();
-    let mapped = routes
-        .navigate(&format!("http://[::1]:{six_port}/"))
-        .unwrap();
-    let mut browser_six = socket(&format!(
-        "[::1]:{}",
-        url::Url::parse(&mapped).unwrap().port().unwrap()
-    ));
-    browser_six.write_all(b"six").unwrap();
-    let (mut remote_six, _) = six.accept().unwrap();
+    let numeric = common::numeric_loopback();
+    let addr = numeric.local_addr().unwrap();
+    let mapped = routes.navigate(&format!("http://{addr}/")).unwrap();
+    let mapped_port = url::Url::parse(&mapped).unwrap().port().unwrap();
+    let mut peer = TcpStream::connect((addr.ip(), mapped_port)).unwrap();
+    peer.write_all(b"tcp").unwrap();
+    let (mut remote_numeric, _) = numeric.accept().unwrap();
     let mut seen = [0; 3];
-    remote_six.read_exact(&mut seen).unwrap();
-    assert_eq!(&seen, b"six");
+    remote_numeric.read_exact(&mut seen).unwrap();
+    assert_eq!(&seen, b"tcp");
 
     let closed = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -381,8 +378,7 @@ fn mapped_loopback_connections_become_tunnels_and_close_with_the_slot() {
         0,
         "slot close must close accepted tunnels"
     );
-    assert_eq!(remote.read(&mut [0]).unwrap(), 0);
-    assert_eq!(remote_six.read(&mut [0]).unwrap(), 0);
+    assert_eq!(remote_numeric.read(&mut [0]).unwrap(), 0);
     assert!(
         TcpStream::connect(("127.0.0.1", actual_url.port().unwrap())).is_err(),
         "slot close must drop listeners"

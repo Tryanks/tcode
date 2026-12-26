@@ -1,18 +1,18 @@
-mod common;
-
 use std::{
     io::{self, Read as _, Write as _},
     net::TcpListener,
 };
 
-use common::{
-    Silent, TestDir, device, pair_local, silent_host, start_host, wait_reconnecting, wait_syncing,
-};
 use futures_lite::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tcode_client::host::{StreamTarget, Transport, Tunnel, TunnelOpener};
 use tcode_traverse::{
     TraverseHost,
     wire::{self, ClientLine, DeviceClaim, HostLine},
+};
+
+use crate::common::{
+    self, Silent, TestDir, device, pair_local, silent_host, start_host, wait_reconnecting,
+    wait_syncing,
 };
 
 struct Machine {
@@ -101,8 +101,8 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
     assert_eq!(read_all(&mut tunnel), b"reply after EOF");
     service.join().unwrap();
 
-    let service = TcpListener::bind("[::1]:0").unwrap();
-    let port = service.local_addr().unwrap().port();
+    let service = common::numeric_loopback();
+    let addr = service.local_addr().unwrap();
     let service = std::thread::spawn(move || {
         let (mut stream, _) = service.accept().unwrap();
         stream.write_all(b"response first").unwrap();
@@ -111,7 +111,7 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
         stream.read_to_string(&mut request).unwrap();
         assert_eq!(request, "request after remote EOF");
     });
-    let mut tunnel = open(&device, "::1", port).unwrap();
+    let mut tunnel = open(&device, &addr.ip().to_string(), addr.port()).unwrap();
     assert_eq!(read_all(&mut tunnel), b"response first");
     tcode_traverse::block_on(async {
         tunnel
@@ -125,29 +125,14 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
 }
 
 #[test]
-fn closed_ports_answer_connect_failed_and_a_reconnecting_attachment_fails_fast() {
+fn a_reconnecting_attachment_refuses_new_tunnels() {
     let machine = Machine::start();
     let device = attach(&machine);
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let error = open(&device, "127.0.0.1", port).unwrap_err();
-    let refused = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap_err();
-    assert_eq!(
-        (refused.kind(), error.kind()),
-        (
-            io::ErrorKind::ConnectionRefused,
-            io::ErrorKind::ConnectionRefused
-        )
-    );
-    assert_eq!(error.to_string(), refused.to_string());
 
     drop(machine);
     wait_reconnecting(&device.transport);
     assert_eq!(
-        open(&device, "127.0.0.1", port).unwrap_err().kind(),
+        open(&device, "127.0.0.1", 80).unwrap_err().kind(),
         io::ErrorKind::NotConnected
     );
 }

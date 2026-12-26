@@ -401,9 +401,8 @@ fn a_history_window_never_begins_inside_turns_a_rewind_took_out() {
     let cwd = store.root().join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    let (tx, _commands) = smol::channel::unbounded();
     state.update(cx, |s, cx| {
-        install(s, ProviderKind::ClaudeCode, cwd, Some(tx));
+        install(s, ProviderKind::ClaudeCode, cwd, None);
         for i in 1..=3 {
             let tid = format!("turn-{i}");
             let prompt = format!("prompt-{i}");

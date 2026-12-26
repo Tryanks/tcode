@@ -919,79 +919,78 @@ mod tests {
 
     #[test]
     fn colliding_client_ids_route_to_the_owner_without_rewriting_nested_payloads() {
-        for local_id in [7, u64::MAX] {
-            let (mux, host_rx, host_tx) = mux_setup();
-            let principals = [
-                Principal::Full,
-                Principal::Space {
-                    policy_revision: 0,
-                    space_id: "space".into(),
-                    space_name: "Shared".into(),
-                    project_ids: vec!["project".into()],
-                    device_id: "device".into(),
-                    device_name: "Phone".into(),
-                    policy: tcode_protocol::SpacePolicy::unrestricted(),
+        let local_id = u64::MAX;
+        let (mux, host_rx, host_tx) = mux_setup();
+        let principals = [
+            Principal::Full,
+            Principal::Space {
+                policy_revision: 0,
+                space_id: "space".into(),
+                space_name: "Shared".into(),
+                project_ids: vec!["project".into()],
+                device_id: "device".into(),
+                device_name: "Phone".into(),
+                policy: tcode_protocol::SpacePolicy::unrestricted(),
+            },
+        ];
+        let clients = principals.clone().map(|p| net(&mux, p));
+        let requests = ["index", "providers"].map(|topic| {
+            serde_json::json!({
+                "id": local_id,
+                "principal": {"type": "full"},
+                "payload": {
+                    "type": "subscribe", "content": {"topic": {"type": topic}},
+                    "extension": {"id": 17, "request_id": 23, "text": "nested 文本"},
                 },
-            ];
-            let clients = principals.clone().map(|p| net(&mux, p));
-            let requests = ["index", "providers"].map(|topic| {
-                serde_json::json!({
-                    "id": local_id,
-                    "principal": {"type": "full"},
-                    "payload": {
-                        "type": "subscribe", "content": {"topic": {"type": topic}},
-                        "extension": {"id": 17, "request_id": 23, "text": "nested 文本"},
+            })
+        });
+        for (client, req) in clients.iter().zip(&requests) {
+            client
+                .to_host
+                .send_blocking(encode_line(req).unwrap())
+                .unwrap();
+        }
+        let mut ids = HashMap::new();
+        for _ in 0..2 {
+            let raw = host_rx.recv_blocking().unwrap().line;
+            assert!(raw.ends_with('\n'));
+            let mut fwd: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let topic = fwd["payload"]["content"]["topic"]["type"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            ids.insert(topic.clone(), fwd["id"].as_u64().unwrap());
+            fwd["id"] = local_id.into();
+            let idx = usize::from(topic == "providers");
+            assert_eq!(
+                fwd["principal"],
+                serde_json::to_value(&principals[idx]).unwrap()
+            );
+            fwd["principal"] = requests[idx]["principal"].clone();
+            assert_eq!(fwd, requests[idx]);
+        }
+        assert_ne!(ids["index"], ids["providers"]);
+        for (idx, topic) in ["index", "providers"].into_iter().enumerate().rev() {
+            for (kind, id_field) in [("event", "request_id"), ("ack", "id")] {
+                let message = serde_json::json!({
+                    "type": kind,
+                    "content": {
+                        id_field: ids[topic], "topic": {"type": topic},
+                        "result": {"Ok": {"type": "unit"}},
+                        "event": {"type": "index_snapshot", "content": {"sessions": [], "projects": [], "worktree_shared": [], "archived_revision": 0}},
+                        "nested": {"id": 123, "request_id": 456, "value": [null, true, "文本"]},
                     },
-                })
-            });
-            for (client, req) in clients.iter().zip(&requests) {
-                client
-                    .to_host
-                    .send_blocking(encode_line(req).unwrap())
+                });
+                host_tx
+                    .send_blocking(encode_line(&message).unwrap())
                     .unwrap();
-            }
-            let mut ids = HashMap::new();
-            for _ in 0..2 {
-                let raw = host_rx.recv_blocking().unwrap().line;
+                let raw = clients[idx].from_host.recv_blocking().unwrap();
                 assert!(raw.ends_with('\n'));
-                let mut fwd: serde_json::Value = serde_json::from_str(&raw).unwrap();
-                let topic = fwd["payload"]["content"]["topic"]["type"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned();
-                ids.insert(topic.clone(), fwd["id"].as_u64().unwrap());
-                fwd["id"] = local_id.into();
-                let idx = usize::from(topic == "providers");
-                assert_eq!(
-                    fwd["principal"],
-                    serde_json::to_value(&principals[idx]).unwrap()
-                );
-                fwd["principal"] = requests[idx]["principal"].clone();
-                assert_eq!(fwd, requests[idx]);
-            }
-            assert_ne!(ids["index"], ids["providers"]);
-            for (idx, topic) in ["index", "providers"].into_iter().enumerate().rev() {
-                for (kind, id_field) in [("event", "request_id"), ("ack", "id")] {
-                    let message = serde_json::json!({
-                        "type": kind,
-                        "content": {
-                            id_field: ids[topic], "topic": {"type": topic},
-                            "result": {"Ok": {"type": "unit"}},
-                            "event": {"type": "index_snapshot", "content": {"sessions": [], "projects": [], "worktree_shared": [], "archived_revision": 0}},
-                            "nested": {"id": 123, "request_id": 456, "value": [null, true, "文本"]},
-                        },
-                    });
-                    host_tx
-                        .send_blocking(encode_line(&message).unwrap())
-                        .unwrap();
-                    let raw = clients[idx].from_host.recv_blocking().unwrap();
-                    assert!(raw.ends_with('\n'));
-                    let mut reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
-                    assert_eq!(reply["content"][id_field], local_id);
-                    reply["content"][id_field] = ids[topic].into();
-                    assert_eq!(reply, message);
-                    assert!(clients[1 - idx].from_host.try_recv().is_err());
-                }
+                let mut reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                assert_eq!(reply["content"][id_field], local_id);
+                reply["content"][id_field] = ids[topic].into();
+                assert_eq!(reply, message);
+                assert!(clients[1 - idx].from_host.try_recv().is_err());
             }
         }
     }

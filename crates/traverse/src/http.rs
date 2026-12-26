@@ -187,21 +187,13 @@ mod tests {
 
     #[tokio::test]
     async fn head_ends_at_the_first_blank_line_and_leaves_the_rest_in_the_stream() {
-        for chunk in [1, 3, 4, 7, 1024] {
-            let raw =
-                b"CONNECT localhost:1 HTTP/1.1\r\nHost: localhost:1\r\n\r\n\x16\x03tls".to_vec();
-            let (mut client, server) = tokio::io::duplex(64);
-            let writer = tokio::spawn(async move {
-                for piece in raw.chunks(chunk) {
-                    client.write_all(piece).await.unwrap();
-                }
-            });
-            let mut server = tokio::io::BufReader::new(server);
+        let raw = b"CONNECT localhost:1 HTTP/1.1\r\nHost: localhost:1\r\n\r\n\x16\x03tls";
+        for chunk in [1, raw.len()] {
+            let mut server = tokio::io::BufReader::with_capacity(chunk, raw.as_slice());
             let request = read_request(&mut server).await.unwrap();
             assert_eq!(request.method, "CONNECT");
             assert_eq!(request.path, "localhost:1");
             assert_eq!(request.headers["host"], "localhost:1");
-            writer.await.unwrap();
             let mut rest = [0; 5];
             server.read_exact(&mut rest).await.unwrap();
             assert_eq!(&rest, b"\x16\x03tls", "chunk size {chunk}");
@@ -209,7 +201,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversized_or_malformed_heads_are_refused() {
+    async fn oversized_or_malformed_requests_are_refused() {
         for raw in [
             format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MAX_HEAD_BYTES)),
             "GET / HTTP/1.0\r\n\r\n".into(),
@@ -221,7 +213,10 @@ mod tests {
             ),
         ] {
             let mut stream = tokio::io::BufReader::new(std::io::Cursor::new(raw.into_bytes()));
-            assert!(read_request(&mut stream).await.is_err());
+            assert!(matches!(
+                read_request(&mut stream).await,
+                Err(error) if error.kind() == io::ErrorKind::InvalidData
+            ));
         }
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::{click_settled as click, draw_settled};
+use crate::test_frames::{click, draw_settled};
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};

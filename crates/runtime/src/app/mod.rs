@@ -526,7 +526,10 @@ impl AppState {
         tcode_services::proxy::configure(settings.network_proxy());
         let (control_activity, activity_unreadable) =
             UnreadableFile::read(settings_store.load_control_activity());
-        let forge = tcode_services::forge::connect(settings_store.clone(), std::env::vars());
+        let environment = std::env::vars_os().filter_map(|(name, value)| {
+            Some((name.into_string().ok()?, value.into_string().ok()?))
+        });
+        let forge = tcode_services::forge::connect(settings_store.clone(), environment);
         forge.configure(settings.source_control.hosts.clone());
         let releases = Arc::new(ReleaseFeed::new(tcode_services::github::GitHubApi::host(
             tcode_services::github::Credentials::new(settings_store.clone(), []),

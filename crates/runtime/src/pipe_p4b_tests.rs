@@ -17,26 +17,6 @@ pub(super) fn linked(mux: &HostMux, principal: Principal) -> HostLink {
     link
 }
 
-pub(crate) fn observed_events(link: &HostLink) -> async_channel::Receiver<EventEnvelope> {
-    let events = link.events();
-    let (observed, received) = async_channel::unbounded();
-    smol::spawn(async move {
-        smol::future::race(
-            async {
-                while let Ok(event) = events.recv().await {
-                    if observed.send(event).await.is_err() {
-                        break;
-                    }
-                }
-            },
-            observed.closed(),
-        )
-        .await;
-    })
-    .detach();
-    received
-}
-
 #[cfg(unix)]
 pub(super) fn fixture_on(clock: crate::clock::HostClock) -> (PipeHost, String) {
     let (pipe, session_id, _) = fixture_with_services(HostServices {
@@ -258,6 +238,7 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
         answered.recv_blocking().unwrap(),
         Ok(preview_mcp::PreviewReply::Json(json))
     );
+    smol::block_on(laptop.query(Query::Ping)).unwrap();
     while let Ok(env) = laptop_events.try_recv() {
         assert!(!matches!(env.event, ServerEvent::PreviewRequest { .. }));
     }

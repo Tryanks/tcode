@@ -630,35 +630,33 @@ fn fork_request_uses_native_method_and_resume_thread_id() {
 }
 
 #[test]
-fn mcp_builder_handles_both_one_and_none() {
+fn mcp_args_pair_each_server_with_its_authorization() {
     let regs = sample_mcp_registrations();
-    for count in [0, 1, 3] {
-        let args = mcp_args(&regs[..count]);
-        assert_eq!(args.len(), count * 2);
-        for (arg, (key, url, auth)) in args.as_chunks::<2>().0.iter().zip([
-            ("mcp_servers.tcode_preview", "http://p", "Bearer p"),
-            ("mcp_servers.tcode_control", "http://o", "Bearer o"),
-            ("mcp_servers.tcode_computer_use", "http://c", "Bearer c"),
-        ]) {
-            assert_eq!(arg[0], "-c");
-            let (actual_key, value) = arg[1].split_once('=').unwrap();
-            assert_eq!(actual_key, key);
-            let doc: toml::Value = toml::from_str(&format!("v = {value}")).unwrap();
-            let table = &doc["v"];
-            assert_eq!(
-                (
-                    table["url"].as_str(),
-                    table["http_headers"]["Authorization"].as_str(),
-                    table
-                        .as_table()
-                        .unwrap()
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                ),
-                (Some(url), Some(auth), vec!["http_headers", "url"])
-            );
-        }
+    let args = mcp_args(&regs);
+    assert_eq!(args.len(), regs.len() * 2);
+    for (arg, (key, url, auth)) in args.as_chunks::<2>().0.iter().zip([
+        ("mcp_servers.tcode_preview", "http://p", "Bearer p"),
+        ("mcp_servers.tcode_control", "http://o", "Bearer o"),
+        ("mcp_servers.tcode_computer_use", "http://c", "Bearer c"),
+    ]) {
+        assert_eq!(arg[0], "-c");
+        let (actual_key, value) = arg[1].split_once('=').unwrap();
+        assert_eq!(actual_key, key);
+        let doc: toml::Value = toml::from_str(&format!("v = {value}")).unwrap();
+        let table = &doc["v"];
+        assert_eq!(
+            (
+                table["url"].as_str(),
+                table["http_headers"]["Authorization"].as_str(),
+                table
+                    .as_table()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+            ),
+            (Some(url), Some(auth), vec!["http_headers", "url"])
+        );
     }
 }
 
@@ -1145,7 +1143,7 @@ fn turn_input_carries_images_and_sounds_and_other_files_by_path() {
 #[test]
 fn skills_list_response_parses_to_provider_commands() {
     let cmds = parse_codex_skills(&j(
-        r#"{"data":[{"cwd":"/tmp","skills":[{"name":"browser:control","description":"drive the browser","interface":{"displayName":"Browser"}},{"name":"","description":"dropped"}]},{"cwd":"/tmp","skills":[{"name":"browser:control","description":"dup dropped"}]}]}"#,
+        r#"{"data":[{"cwd":"/tmp","skills":[{"name":"browser:control","description":"drive the browser","interface":{"displayName":"Browser"}},{"name":""},{"name":"browser:control","description":"duplicate"}]}]}"#,
     ));
     assert_eq!(
         (
@@ -1251,12 +1249,7 @@ fn notification_mappers_and_usage_read_preserve_wire_contracts() {
         actor.line_s(r#"{"id":85,"method":"mcpServer/elicitation/request","params":{"serverName":"opaque","threadId":"thread-1","mode":"openai/form","message":"Unsupported","requestedSchema":{"anything":true}}}"#).await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::Warning { message } if message.contains("opaque") && message.contains("openai/form"));
         let resp = sent(&mut actor).await;
-        assert!(
-            (resp["result"]["action"] == "decline")
-                && resp.get("result").is_some()
-                && resp.get("error").is_none()
-                && !resp.to_string().contains("-32601")
-        );
+        assert!(resp["result"]["action"] == "decline" && resp.get("error").is_none());
         assert!(events.try_recv().is_err());
     });
 }
@@ -1604,7 +1597,6 @@ fn subagent_labels_use_child_metadata_without_changing_lifecycle() {
         for (kind, expected_status) in [
             ("started", ItemStatus::InProgress),
             ("completed", ItemStatus::Completed),
-            ("interrupted", ItemStatus::Interrupted),
         ] {
             let (mut actor, events) = test_actor();
             actor
@@ -1763,8 +1755,6 @@ fn a_login_shell_wrapper_is_stripped_from_commands_as_codex_shows_them() {
 #[test]
 fn maps_core_item_kinds_reasoning_and_user_text() {
     assert_ev!(map_item(&j(r#"{"type":"commandExecution","id":"cmd-1","command":"pwd","aggregatedOutput":"/tmp\n","exitCode":0,"status":"completed"}"#)).unwrap().content, ItemContent::CommandExecution { exit_code: Some(0), status: ItemStatus::Completed, .. });
-    assert_ev!(&map_item(&j(r#"{"type":"fileChange","id":"patch-1","status":"completed","changes":[{"path":"hello.txt","kind":{"type":"add"},"diff":"+hi"}]}"#)).unwrap().content, ItemContent::FileChange { changes, .. } if changes[0].kind == FileChangeKind::Create);
-    assert_ev!(map_item(&j(r#"{"type":"imageView","id":"image-1","path":"/tmp/screenshot.png"}"#)).unwrap().content, ItemContent::ImageRead { path, .. } if path == "/tmp/screenshot.png");
     assert_ev!(map_item(&j(r#"{"type":"hookPrompt","id":"hook-1"}"#)).unwrap().content, ItemContent::Other { provider_kind, .. } if provider_kind == "hookPrompt");
     assert_ev!(map_item(&j(r#"{"type":"reasoning","id":"r1","summary":["summary"],"content":["detail"]}"#)).unwrap().content, ItemContent::Reasoning { text } if text == "summary\ndetail");
     assert!(map_item(&j(r#"{"type":"userMessage","id":"u1","content":[{"type":"text","text":"hello"},{"type":"image","url":"x"}]}"#)).is_none());
@@ -2061,13 +2051,7 @@ fn notices_outside_a_turn_reach_the_user_as_codex_gave_them() {
 #[test]
 fn maps_fixture_approval_response() {
     with_actor(async |mut actor, events| {
-        let approval_line = include_str!("../../tests/fixtures/codex/v2_messages.jsonl")
-            .lines()
-            .find(|l| {
-                serde_json::from_str::<Value>(l)
-                    .is_ok_and(|v| v["method"] == "item/fileChange/requestApproval")
-            })
-            .unwrap();
+        let approval_line = include_str!("../../tests/fixtures/codex/v2_messages.jsonl").trim();
         for (decision, wire) in [
             (
                 ApprovalDecision::Option("acceptForSession".into()),

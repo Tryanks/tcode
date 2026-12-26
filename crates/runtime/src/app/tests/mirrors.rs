@@ -773,35 +773,29 @@ fn native_mirror_keeps_one_turn_across_residency_late_items_and_parent_completio
         &test_store.root().join("lead"),
         |_| {},
     );
-    let mut cases = Vec::new();
-    for evict in [false, true] {
-        for late in [false, true] {
-            for end in [
-                MirrorEnd::SubagentCompleted,
-                MirrorEnd::ParentTurnThenSubagentCompleted,
-                MirrorEnd::SessionClosed,
-                MirrorEnd::ForceTerminate,
-                MirrorEnd::CancelViewed,
-                MirrorEnd::CancelParked,
-            ] {
-                if late && end.ends_process() {
-                    continue;
+    let cases = [
+        (false, false, MirrorEnd::SubagentCompleted),
+        (true, true, MirrorEnd::SubagentCompleted),
+        (false, true, MirrorEnd::ParentTurnThenSubagentCompleted),
+        (true, false, MirrorEnd::ParentTurnThenSubagentCompleted),
+        (true, false, MirrorEnd::SessionClosed),
+        (false, false, MirrorEnd::ForceTerminate),
+        (false, false, MirrorEnd::CancelViewed),
+        (true, false, MirrorEnd::CancelParked),
+    ];
+    for (evict, late, end) in cases {
+        let parent = native_mirror_parent(evict, late, end);
+        stored_thread(
+            &test_store,
+            &parent,
+            ProviderKind::Codex,
+            &test_store.root().join(&parent),
+            |m| {
+                if matches!(end, MirrorEnd::CancelViewed | MirrorEnd::CancelParked) {
+                    m.parent_session_id = Some("lead".into());
                 }
-                let parent = native_mirror_parent(evict, late, end);
-                stored_thread(
-                    &test_store,
-                    &parent,
-                    ProviderKind::Codex,
-                    &test_store.root().join(&parent),
-                    |m| {
-                        if matches!(end, MirrorEnd::CancelViewed | MirrorEnd::CancelParked) {
-                            m.parent_session_id = Some("lead".into());
-                        }
-                    },
-                );
-                cases.push((evict, late, end));
-            }
-        }
+            },
+        );
     }
     for filler in NATIVE_MIRROR_FILLERS {
         stored_thread(
@@ -1075,13 +1069,6 @@ fn session_status_lists_all_native_subagents_from_full_history() {
         |_| {},
     );
     let (state, providers) = played_host(cx, &test_store);
-    state.subscribe(cx, Topic::Index);
-    state.subscribe(
-        cx,
-        Topic::SessionStatus {
-            session_id: "parent".into(),
-        },
-    );
     let provider = first_turn(&state, cx, &providers, "parent", 0);
 
     provider.play([

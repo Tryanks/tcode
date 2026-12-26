@@ -37,7 +37,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
             None,
         );
         meta.id = "thread-1".into();
-        disk.upsert_meta(&meta).unwrap();
         let answer =
             "Each step of the migration checks what the one before it left behind. ".repeat(12);
         let log = (0..40).flat_map(|t| {
@@ -49,9 +48,7 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
                 turn_done(&tid),
             ]
         });
-        for (ts, event) in log.enumerate() {
-            disk.append_event(&meta.id, ts as u64, &event).unwrap();
-        }
+        crate::chat::tests::record_thread(disk, &meta, log);
     });
     let store = local.store.clone();
     resize(cx, 1100.);
@@ -87,17 +84,11 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
 fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    reduce_motion(cx);
     let store = store_of(&shell, cx);
     resize(cx, 1600.);
     let press_composer = |cx: &mut VisualTestContext| {
         let c = bounds("chat-composer", cx);
         tap(gpui::point(c.left() + px(40.), c.top() + px(24.)), cx);
-    };
-    let open = |cx: &mut VisualTestContext| {
-        press_composer(cx);
-        toggle_panel(&store, "thread-1", RightTab::Diff, cx);
-        assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the keyboard stays");
     };
     let press_panel = |cx: &mut VisualTestContext| {
         click("right-panel", cx);
@@ -108,7 +99,9 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
         );
     };
 
-    open(cx);
+    press_composer(cx);
+    toggle_panel(&store, "thread-1", RightTab::Diff, cx);
+    assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the keyboard stays");
     press_panel(cx);
     press_composer(cx);
     assert_eq!(
@@ -119,9 +112,7 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     assert!(store.read_with(cx, |s, _| {
         s.panel_state_for(Some("thread-1")).right_panel_open
     }));
-    toggle_panel(&store, "thread-1", RightTab::Diff, cx);
 
-    open(cx);
     press_panel(cx);
     click("diff-close", cx);
     assert_eq!(
@@ -200,9 +191,9 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
-    let reads = held_git_diff_reads(&host, cx);
-    answer_git_diff(&host, reads[0], &created_files(&[("long.rs", 100)]));
-    held_git_diff_reads(&host, cx);
+    let read = held_git_diff_read(&host, cx);
+    answer_git_diff(&host, read, &created_files(&[("long.rs", 100)]));
+    settle(cx);
 
     let body = bounds("diff-body", cx);
     for _ in 0..12 {
@@ -225,16 +216,20 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     assert!(line > 20, "the reader scrolled into the file: {line}");
 
     complete_turn(&host);
-    let reads = held_git_diff_reads(&host, cx);
+    let read = held_git_diff_read(&host, cx);
     answer_git_diff(
         &host,
-        reads[0],
-        &created_files(&[("added.rs", 20), ("long.rs", 100)]),
+        read,
+        &created_files(&[("added.rs", 20), ("long.rs", line), ("next.rs", 60)]),
     );
-    held_git_diff_reads(&host, cx);
+    settle(cx);
     assert!(
         !bound("diff-line-new-added.rs-1", cx),
         "the file listed above is out of view"
+    );
+    assert!(
+        bound("diff-line-new-next.rs-1", cx),
+        "the new file just below the reading position has arrived"
     );
     let after = cx
         .debug_bounds(selector(line))
@@ -251,30 +246,29 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
-    let reads = held_git_diff_reads(&host, cx);
-    answer_git_diff(&host, reads[0], &created_files(&[("first.rs", 3)]));
-    held_git_diff_reads(&host, cx);
+    let read = held_git_diff_read(&host, cx);
+    answer_git_diff(&host, read, &created_files(&[("first.rs", 3)]));
+    settle(cx);
 
     complete_turn(&host);
-    let earlier = held_git_diff_reads(&host, cx);
+    let earlier = held_git_diff_read(&host, cx);
     assert!(
         bound("diff-line-new-first.rs-1", cx),
         "the previous diff stays on screen while the host reads the tree"
     );
     complete_turn(&host);
-    let later = held_git_diff_reads(&host, cx);
-    assert_eq!((earlier.len(), later.len()), (1, 1));
+    let later = held_git_diff_read(&host, cx);
 
-    answer_git_diff(&host, earlier[0], &created_files(&[("stale.rs", 3)]));
-    held_git_diff_reads(&host, cx);
+    answer_git_diff(&host, earlier, &created_files(&[("stale.rs", 3)]));
+    settle(cx);
     assert!(!bound("diff-line-new-stale.rs-1", cx));
     assert!(
         bound("diff-line-new-first.rs-1", cx),
         "a superseded read leaves the shown diff in place"
     );
 
-    answer_git_diff(&host, later[0], &created_files(&[("newest.rs", 3)]));
-    held_git_diff_reads(&host, cx);
+    answer_git_diff(&host, later, &created_files(&[("newest.rs", 3)]));
+    settle(cx);
     assert!(bound("diff-line-new-newest.rs-1", cx));
     assert!(!bound("diff-line-new-stale.rs-1", cx));
 }

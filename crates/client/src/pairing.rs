@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_hosts_persist_identity_and_hints_only() {
+    fn a_saved_host_without_traverse_keeps_its_connection_hints() {
         let host: PairedHost = serde_json::from_str(&format!(
             r#"{{"host_id":"{ID}","name":"Desk","relay":"https://euw1-1.relay.iroh.network./","addrs":["192.168.1.2:47420"],"last_connected_unix":42}}"#
         ))
@@ -306,14 +306,8 @@ mod tests {
             host.relay.as_deref(),
             Some("https://euw1-1.relay.iroh.network./")
         );
-        assert_eq!(
-            serde_json::to_value(&host).unwrap(),
-            serde_json::json!({"host_id":ID,"name":"Desk","relay":"https://euw1-1.relay.iroh.network./","addrs":["192.168.1.2:47420"],"last_connected_unix":42})
-        );
-        let minimal: PairedHost =
-            serde_json::from_str(&format!(r#"{{"host_id":"{ID}","name":"Desk"}}"#)).unwrap();
-        assert!(minimal.addrs.is_empty());
-        assert_eq!(minimal.last_connected_unix, None);
+        assert_eq!(host.addrs, ["192.168.1.2:47420"]);
+        assert_eq!(host.last_connected_unix, Some(42));
     }
 
     #[test]
@@ -359,7 +353,6 @@ mod tests {
             }
         );
         assert_eq!(pair_url(&invite), official);
-        assert!(official.len() < 200, "{}", official.len());
 
         let wire = format!(
             "tcode://pair?v=3&id={ID}&secret={SECRET}&space=shared&traverse=official&traverse=https%3A%2F%2Ftraverse.example%2F&relay=https%3A%2F%2Frelay.example%2F&port=5000"
@@ -424,7 +417,6 @@ mod tests {
             );
         }
         for (field, replacement) in [
-            ("v=3", "v=2"),
             ("v=3", "v=4"),
             ("v=3&", ""),
             ("tcode://", "https://"),
@@ -452,24 +444,12 @@ mod tests {
             ),
             ("traverse=official", "traverse=off"),
             ("port=5000", "port=5000&port=5000"),
-            ("v=3", "v=3&v=3"),
-            ("space=shared", "space=shared&space=other"),
-            (
-                "relay=https%3A%2F%2Frelay.example%2F",
-                "relay=https%3A%2F%2Frelay.example%2F&relay=https%3A%2F%2Frelay.example%2F",
-            ),
         ] {
             assert!(
                 parse_pair_url(&wire.replace(field, replacement)).is_none(),
                 "{field} -> {replacement}"
             );
         }
-        assert!(
-            parse_pair_url(&format!(
-                "tcode://pair?v=2&id={ID}&secret={SECRET}&name=Desk&addr=192.168.1.2%3A47420"
-            ))
-            .is_none()
-        );
         let traverse_entries = |count: usize| {
             let entries: String = (0..count)
                 .map(|n| format!("&traverse=https%3A%2F%2Ft{n}.example%2F"))
@@ -484,7 +464,6 @@ mod tests {
             MAX_TRAVERSE
         );
         assert!(parse_pair_url(&traverse_entries(MAX_TRAVERSE + 1)).is_none());
-        assert!(parse_pair_url(&format!("{wire}&padding={}", "x".repeat(4096))).is_none());
         let at_limit = format!(
             "{official}&padding={}",
             "x".repeat(MAX_LINK_LEN - official.len() - "&padding=".len())

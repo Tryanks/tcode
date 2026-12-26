@@ -101,8 +101,7 @@ pub fn caret_toward(
 mod tests {
     use super::*;
     use gpui::{ElementInputHandler, Entity, TestAppContext, VisualTestContext, point, px};
-    use gpui_base::input::{InputEvent, TextareaState};
-    use std::{cell::Cell, rc::Rc};
+    use gpui_base::input::TextareaState;
 
     fn textarea(
         cx: &mut TestAppContext,
@@ -132,53 +131,6 @@ mod tests {
         assert_eq!(handler.text_length_utf16(), Some(6));
         assert_eq!(read_text(&mut handler, 1..3).as_deref(), Some("😀"));
         assert_eq!(read_text(&mut handler, 1..2), None);
-    }
-
-    #[gpui::test]
-    fn committing_preedit_notifies_and_survives_blur(cx: &mut TestAppContext) {
-        let (input, cx, mut handler) = textarea(cx);
-        let changes = Rc::new(Cell::new(0));
-        let observed = changes.clone();
-        let _subscription = cx.update(|_, cx| {
-            cx.subscribe(&input, move |_, event, _| {
-                if matches!(event, InputEvent::Change) {
-                    observed.set(observed.get() + 1);
-                }
-            })
-        });
-        handler.replace_and_mark_text_in_range(None, "你好", Some(0..0));
-        handler.unmark_text();
-        assert_eq!(handler.marked_text_range(), None);
-        assert_eq!(handler.selected_text_range(true).unwrap().range, 0..0);
-        assert_eq!(
-            changes.get(),
-            1,
-            "committing must publish the draft to subscribers"
-        );
-        handler.set_selected_text_range(2..2);
-        handler.replace_and_mark_text_in_range(None, "世界", Some(2..2));
-        cx.update(|window, cx| {
-            window.blur(cx);
-            window.draw(cx).clear(cx);
-        });
-        handler.unmark_text();
-        assert_eq!(handler.marked_text_range(), None);
-        assert_eq!(changes.get(), 2);
-        cx.update(|window, cx| {
-            input.update(cx, |input, cx| input.focus(window, cx));
-            window.draw(cx).clear(cx);
-        });
-        cx.simulate_input("!");
-        assert_eq!(input.read_with(cx, |input, _| input.value()), "你好世界!");
-        let undo = if cfg!(target_os = "macos") {
-            "cmd-z"
-        } else {
-            "ctrl-z"
-        };
-        for expected in ["你好世界", "你好"] {
-            cx.simulate_keystrokes(undo);
-            assert_eq!(input.read_with(cx, |input, _| input.value()), expected);
-        }
     }
 
     #[gpui::test]

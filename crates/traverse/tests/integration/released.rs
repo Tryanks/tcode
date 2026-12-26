@@ -1,12 +1,6 @@
-mod common;
-#[path = "common/host.rs"]
-mod real_host;
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{TestDir, offline_device, wait_rejected};
-use real_host::{Machine, machine_key, raw};
 use serde_json::{Value, json};
 use tcode_client::ConnectionFailure;
 use tcode_client::machines::PROTOCOL_MISMATCH;
@@ -15,6 +9,9 @@ use tcode_protocol::{
     BuildVersion, GroupAction, MachineRequest, UpdateReply, UpdateRequest, UpdateWay,
 };
 use tcode_traverse::wire;
+
+use crate::common::{self, TestDir, offline_device, wait_rejected};
+use crate::real_host::{Machine, machine_key, raw};
 
 struct Released {
     child: std::process::Child,

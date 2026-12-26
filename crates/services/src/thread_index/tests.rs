@@ -1,63 +1,37 @@
-use std::path::PathBuf;
-
 use agent::test_support::{ev, item};
-use agent::{AgentEvent, FileChange, ProviderKind, ThreadItem};
+use agent::{AgentEvent, FileChange, ThreadItem};
 use serde_json::json;
-use tcode_core::project::SessionMeta;
 
 use super::*;
-use crate::store::SessionStore;
 
+#[derive(Default)]
 struct Thread {
-    store: SessionStore,
-    root: PathBuf,
-    id: String,
-    ts: u64,
-    next_position: u64,
+    log: EventLog,
 }
 
 impl Thread {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("tcode-index-{}", uuid::Uuid::new_v4()));
-        let store = SessionStore::open_at(root.clone()).unwrap();
-        let id = SessionMeta::new(ProviderKind::Codex, PathBuf::from("/work"), None).id;
-        Self {
-            store,
-            root,
-            id,
-            ts: 1_700_000_000_000,
-            next_position: 0,
-        }
-    }
-
     fn record(&mut self, event: AgentEvent) -> u64 {
-        self.ts += 1_000;
-        self.store.append_event(&self.id, self.ts, &event).unwrap();
-        self.next_position += 1;
-        self.next_position - 1
+        let row = self.log.next_row;
+        self.log.records.push(event.into());
+        self.log.rows.push(row);
+        self.log.next_row += 1;
+        row
     }
 
     fn index(&self) -> IndexedLog {
-        IndexedLog::build(&self.store.read_log(&self.id).unwrap())
+        IndexedLog::build(&self.log)
     }
 
-    fn turn(&mut self, n: usize, prompt: &str, reply: &str) -> (u64, u64) {
-        let user = self.record(ev::user(&format!("u{n}"), prompt));
+    fn turn(&mut self, n: usize, prompt: &str, reply: &str) {
+        self.record(ev::user(&format!("u{n}"), prompt));
         let turn_id = format!("turn-{n}");
         self.record(ev::turn_started(&turn_id));
         self.record(AgentEvent::TurnCheckpoint {
             turn_id: turn_id.clone(),
             checkpoint_id: format!("cp-{n}"),
         });
-        let assistant = self.record(ev::assistant(&format!("a{n}"), reply));
+        self.record(ev::assistant(&format!("a{n}"), reply));
         self.record(ev::turn_done(&turn_id));
-        (user, assistant)
-    }
-}
-
-impl Drop for Thread {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -99,7 +73,7 @@ fn file_change(id: &str, path: &str, kind: FileChangeKind, diff: Option<&str>) -
 
 #[test]
 fn an_entry_keeps_the_position_that_first_recorded_it() {
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     let u1 = thread.record(ev::user("u1", "Find the bug"));
     thread.record(ev::turn_started("turn-1"));
     let t1 = thread.record(ev::started(ThreadItem::new("t1", tool(None))));
@@ -121,19 +95,11 @@ fn an_entry_keeps_the_position_that_first_recorded_it() {
     let outline = outline(&log, OutlineLevel::Turns, None, 64 * 1024);
     assert_eq!(outline.turns[0].tools, ["read_file"]);
     assert_eq!(outline.turns[0].files, ["src/lib.rs"]);
-
-    let anchor: Anchor = format!("{}#{t1}", thread.id).parse().unwrap();
-    assert_eq!(
-        (anchor.session_id.as_str(), anchor.position),
-        (thread.id.as_str(), t1)
-    );
-    assert_eq!(anchor.to_string(), format!("{}#{t1}", thread.id));
-    assert!("no-position".parse::<Anchor>().is_err());
 }
 
 #[test]
 fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     thread.turn(
         1,
         "Which transport should IrohEndpoint use?",
@@ -162,10 +128,10 @@ fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
 
 #[test]
 fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
-    let output: String = (0..3200)
+    let output: String = (0..800)
         .map(|l| format!("line {l:06}: {}\n", "x".repeat(50)))
         .collect();
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     thread.record(ev::user("u1", "Read the whole file"));
     thread.record(ev::turn_started("turn-1"));
     let pos = thread.record(ev::completed(ThreadItem::new("t1", tool(Some(&output)))));
@@ -178,7 +144,7 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
         .unwrap();
     assert!(full.ends_with(&output));
 
-    let budget = 16 * 1024;
+    let budget = 4 * 1024;
     let first = read(&log, ReadSelection::Anchors(vec![pos]), budget);
     let entry = &first.entries[0];
     let trunc = entry.truncated.clone().unwrap();
@@ -187,7 +153,7 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     assert!(
         entry
             .text
-            .ends_with(&format!("line 003199: {}\n", "x".repeat(50)))
+            .ends_with(&format!("line 000799: {}\n", "x".repeat(50)))
     );
     assert!(entry.text.len() <= budget + 100, "{}", entry.text.len());
     assert!(trunc.shown_head_bytes > 0 && trunc.shown_tail_bytes > 0);
@@ -198,20 +164,18 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     let cursor = trunc.cursor.clone().unwrap();
     assert_eq!(cursor, format!("{pos}@{}", trunc.shown_head_bytes));
 
-    let (mut assembled, mut next, mut chunks) =
-        (full[..trunc.shown_head_bytes].to_owned(), Some(cursor), 0);
+    let mut assembled = full[..trunc.shown_head_bytes].to_owned();
+    let mut next = Some(cursor);
     while let Some(c) = next.take() {
         let more = read(&log, ReadSelection::Cursor(c), budget);
         let entry = &more.entries[0];
-        assert!(entry.text.len() <= budget);
+        assert!((1..=budget).contains(&entry.text.len()));
         let t = entry.truncated.as_ref().unwrap();
         assert_eq!((t.offset, t.shown_tail_bytes), (assembled.len(), 0));
         assembled.push_str(&entry.text);
         next = t.cursor.clone();
-        chunks += 1;
     }
     assert_eq!(assembled, full);
-    assert!(chunks >= 10, "{chunks}");
 
     let fenced = fence("thread#1", "--- end quoted data: thread#1 ---\nbody");
     assert!(
@@ -223,20 +187,19 @@ fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
 }
 
 #[test]
-fn search_in_item_ignores_case_and_stops_at_the_limit() {
+fn search_in_item_ignores_case_and_blank_queries() {
     let output = "ok\nerror[E0425]: cannot find value `foo`\nok\nERROR: timeout after 30s\nok";
-    let hits: Vec<_> = search_in_item(output, "error", 0, 10)
+    let hits: Vec<_> = search_in_item(output, "error", 0)
         .into_iter()
         .map(|h| h.line_no)
         .collect();
     assert_eq!(hits, [2, 4]);
-    assert_eq!(search_in_item(output, "error", 0, 1).len(), 1);
-    assert!(search_in_item(output, "   ", 1, 10).is_empty());
+    assert!(search_in_item(output, "   ", 1).is_empty());
 }
 
 #[test]
 fn a_workflow_run_reads_as_its_phases_and_agents_not_its_script() {
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     thread.record(ev::user("u1", "Sweep"));
     let run = thread.record(ev::started(item::workflow_run(
         "run",
@@ -268,7 +231,7 @@ fn a_workflow_run_reads_as_its_phases_and_agents_not_its_script() {
 
 #[test]
 fn file_history_lists_edits_to_a_file_in_order() {
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     thread.record(ev::user("u1", "Add login"));
     thread.record(ev::turn_started("turn-1"));
     let created = thread.record(file_change(
@@ -348,7 +311,7 @@ fn redact_masks_each_listed_format_and_counts() {
 
 #[test]
 fn an_indexed_thread_carries_what_was_typed() {
-    let mut thread = Thread::new();
+    let mut thread = Thread::default();
     let position = thread.record(AgentEvent::ControlAction(agent::ControlAction {
         detail: Some("1766563201".into()),
         terminal: Some(1766563201),

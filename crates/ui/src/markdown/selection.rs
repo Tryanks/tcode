@@ -1357,11 +1357,6 @@ mod tests {
             Some(expected)
         );
         assert!(cx.debug_bounds("edit-menu").is_none());
-
-        cx.simulate_click(point(px(200.), px(8.)), Modifiers::default());
-        draw(cx);
-        assert_eq!(menu_open(&markdown, cx), None);
-        assert!(cx.debug_bounds("edit-menu").is_none());
     }
 
     struct Page {

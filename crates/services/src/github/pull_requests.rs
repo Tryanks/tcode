@@ -316,18 +316,8 @@ mod tests {
         let summary = decode_summary(&node()).expect("GitHub answered with a pull request");
         let s = summary.snapshot;
         assert_eq!(
-            (
-                s.state,
-                s.title.as_str(),
-                s.head_branch.as_str(),
-                s.base_branch.as_str()
-            ),
-            (
-                PullRequestState::Open,
-                "Teach the parser tabs",
-                "tabs",
-                "main"
-            )
+            (s.state, s.head_branch.as_str(), s.base_branch.as_str()),
+            (PullRequestState::Open, "tabs", "main")
         );
         assert_eq!(
             (s.mergeability, s.checks_state),

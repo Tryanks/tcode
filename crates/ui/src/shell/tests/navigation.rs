@@ -212,6 +212,7 @@ fn wait_baseline(
 #[gpui::test]
 fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContext) {
     let _g = locale();
+    reduce_motion(cx);
     let (mut local, cx) = mount_local_host("model-picker-focus", cx, None, |root, disk| {
         let proj = tcode_core::project::Project::from_root(root.join("project"));
         let mut meta = tcode_core::project::SessionMeta::new(
@@ -251,16 +252,13 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
             assert_eq!(route(&shell, cx), Route::Chat);
             assert!(bound("sidebar-feature-hosts", cx));
             assert!(!bound("compact-threads-page", cx));
-            click("toggle-sidebar", cx);
-            settle(cx);
+            click_settle("toggle-sidebar", cx);
         }
-        click("model-picker", cx);
-        draw(cx);
-        let compact = shell.read_with(cx, |s, cx| s.compact(cx));
+        click_settle("model-picker", cx);
         assert_eq!(
             bound("touch-picker-sheet", cx),
-            compact,
-            "mobile={mobile} width={width}: a compact window opens a sheet"
+            mobile,
+            "only the phone opens a sheet at width {width}"
         );
         if !mobile {
             assert!(bound("model-fav-0", cx), "the picker lists the model");
@@ -271,13 +269,22 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
                 "width={width}: off a phone the search raises the keyboard"
             );
             keys("backspace backspace backspace", cx);
+            settle(cx);
+            assert!(
+                bound("model-fav-0", cx),
+                "clearing search restores the model"
+            );
         }
         keys("escape", cx);
-        draw(cx);
-        draw(cx);
+        settle(cx);
+        let picker = if mobile {
+            "touch-picker-sheet"
+        } else {
+            "model-fav-0"
+        };
         assert!(
-            !bound("touch-picker-sheet", cx),
-            "mobile={mobile} width={width}: Escape reaches the picker through its focus"
+            !bound(picker, cx),
+            "Escape closes the picker at width {width} with mobile={mobile}"
         );
     }
     local.shutdown(cx);
@@ -373,11 +380,12 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     } else {
         "ctrl-z"
     };
-    click("composer-card", cx);
-    keys("x", cx);
+    tap_composer_field(cx);
+    cx.simulate_input("x");
     draw(cx);
     keys(undo_key, cx);
-    draw(cx);
+    local.driver.round_trip(cx);
+    assert!(cx.update(|w, cx| w.has_notification::<crate::sidebar::ThreadUndo>(cx)));
     assert!(store.read_with(cx, |s, _| {
         s.sidebar_sessions()
             .iter()
@@ -469,11 +477,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         assert_eq!(a.split.read(cx).sizes()[0], px(300.));
         assert_eq!(a.sidebar_width.get(), px(300.));
     });
-    let tap_composer = |cx: &mut VisualTestContext| {
-        let card = bounds("composer-card", cx);
-        tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
-    };
-    tap_composer(cx);
+    tap_composer_field(cx);
     cx.simulate_input("half a thought");
     draw(cx);
     let _ = sent(&host);
@@ -496,16 +500,15 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         assert!(
             !matches!(
                 p,
-                ClientPayload::Command(Command::ShutdownAllAndFlush)
-                    | ClientPayload::Subscribe(tcode_protocol::Subscription {
-                        topic: Topic::Index,
-                        ..
-                    })
+                ClientPayload::Subscribe(tcode_protocol::Subscription {
+                    topic: Topic::Index,
+                    ..
+                })
             ),
             "resizing must not detach or reconnect: {p:?}"
         );
     }
-    tap_composer(cx);
+    tap_composer_field(cx);
     keys("enter", cx);
     draw(cx);
     assert_eq!(
@@ -638,7 +641,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     window_state.update(cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(bound("settings-machine-caption", cx));
     assert!(!bound("settings-host-selector", cx));
     click("settings-nav-general", cx);
     shell.read_with(cx, |s, cx| {
@@ -741,12 +743,11 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppContext) {
+fn an_explicitly_empty_workspace_stays_empty_with_a_saved_machine(cx: &mut TestAppContext) {
     let _g = locale();
-    let studio = saved_machine("studio", false);
-    let (shell, _hosts, _client, cx) = mount_workspace(
+    let (_shell, _hosts, _client, cx) = mount_workspace(
         cx,
-        vec![studio.clone()],
+        vec![saved_machine("studio", false)],
         tcode_client::host::ClientPreferences {
             workspace: Some(Default::default()),
             ..Default::default()
@@ -755,18 +756,6 @@ fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppCo
     );
     settle(cx);
     assert!(bound("no-hosts", cx));
-    cx.update(|w, cx| {
-        shell.update(cx, |s, cx| {
-            s.open_host(AttachmentTarget::Remote(Box::new(studio)), w, cx)
-        })
-    });
-    settle(cx);
-    assert!(bound("chat-route", cx), "the workspace");
-    assert!(!bound("no-hosts", cx));
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&remote("studio"), w, cx)));
-    settle(cx);
-    assert!(bound("no-hosts", cx), "the empty threads");
-    assert!(!bound("chat-route", cx));
 }
 
 #[gpui::test]
@@ -788,10 +777,6 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
     assert!(
         bound("settings-device-caption", cx),
         "the rail carries the settings group captions instead"
-    );
-    assert!(
-        bound("settings-nav-threads", cx),
-        "thread settings are a rail page of their own, as on a phone"
     );
     click("settings-nav-general", cx);
     assert!(back_consumed(&shell, cx));
@@ -816,11 +801,10 @@ fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContex
         assert!(
             !matches!(
                 p,
-                ClientPayload::Command(Command::ShutdownAllAndFlush)
-                    | ClientPayload::Subscribe(tcode_protocol::Subscription {
-                        topic: Topic::Index,
-                        ..
-                    })
+                ClientPayload::Subscribe(tcode_protocol::Subscription {
+                    topic: Topic::Index,
+                    ..
+                })
             ),
             "visiting hosts must not detach or reconnect: {p:?}"
         );

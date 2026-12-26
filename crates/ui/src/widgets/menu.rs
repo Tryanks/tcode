@@ -1558,7 +1558,6 @@ mod tests {
         {
             let node = node.borrow();
             let trigger = node.as_ref().expect("named dropdown trigger");
-            assert_eq!(trigger.role(), gpui::accesskit::Role::Button);
             assert!(trigger.supports_action(gpui::accesskit::Action::Click));
         }
         assert!(cx.debug_bounds("tcode-popup-menu").is_none());

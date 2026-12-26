@@ -1,8 +1,3 @@
-mod common;
-#[path = "common/host.rs"]
-mod real_host;
-
-use common::{TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state};
 use serde_json::Value;
 use tcode_client::ConnectionFailure;
 use tcode_client::host::Transport;
@@ -15,7 +10,10 @@ use tcode_protocol::{
 use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
 
-use real_host::{Machine, machine_key, raw};
+use crate::common::{
+    self, TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state,
+};
+use crate::real_host::{Machine, machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-machines", tag)

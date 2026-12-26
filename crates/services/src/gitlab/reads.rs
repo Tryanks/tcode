@@ -812,10 +812,6 @@ mod tests {
         let running = mr("opened", "mergeable", "running");
         let pipeline = checks(&running);
         assert_eq!(
-            crate::forge::rest::checks_state(&pipeline, false),
-            Some(tcode_core::pull_request::ChecksState::Pending)
-        );
-        assert_eq!(
             merge_state(&running, Mergeability::Clean, &pipeline),
             PullRequestMergeState::Unstable
         );

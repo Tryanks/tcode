@@ -281,8 +281,8 @@ implicit use it cannot detect.
 
 A change to the lines exchanged before the versions are known keeps their
 literal-message tests in `crates/traverse/src/wire.rs` passing unchanged.
-`crates/traverse/tests/released.rs` meets the released v0.5.9 host itself; CI
-downloads it, and locally it runs with `TCODE_RELEASED_0_5_9` set to that
+`crates/traverse/tests/integration/released.rs` meets the released v0.5.9 host.
+CI downloads it. To run the check locally, set `TCODE_RELEASED_0_5_9` to that
 binary's path.
 
 New user-facing strings must be added to **every** locale file — `locales/en.yml`,

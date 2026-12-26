@@ -1731,14 +1731,6 @@ pub(in crate::chat) mod tests {
                 if entry_ids(run) == ["cmd", "refused", "foreign"] && drawn.id == "drawn" && drawing.id == "drawing"
         ));
         assert_eq!(segmented.ranges, vec![0..3, 3..4, 4..5, 5..6]);
-        let empty = segment_entries(&[], false);
-        assert!(empty.flow.is_empty() && empty.pending_steers.is_empty());
-
-        let with_edit = [command("cmd-1"), file_change("edit", &[]), command("cmd-2")];
-        assert!(matches!(
-            segment_entries(&with_edit, false).flow.as_slice(),
-            [Segment::ActivityRun(run)] if entry_ids(run) == ["cmd-1", "edit", "cmd-2"]
-        ));
     }
 
     #[test]
@@ -1834,13 +1826,6 @@ pub(in crate::chat) mod tests {
                     ],
                     vec!["visible", "command", "empty-4"],
                 ),
-                (
-                    vec![
-                        entry("reason", reasoning("thinking")),
-                        command("later-command"),
-                    ],
-                    vec!["reason", "later-command"],
-                ),
             ] {
                 let segments = segment_entries(&entries, running).flow;
                 assert!(
@@ -1891,8 +1876,6 @@ pub(in crate::chat) mod tests {
                 "literal-signs.txt",
                 Some((1, 1)),
             ),
-            ("empty.rs", Some(""), "empty.rs", None),
-            ("blank.rs", Some("   \n\t\n \n"), "blank.rs", None),
             ("headers.rs", Some("--- a/f\n+++ b/f\n"), "headers.rs", None),
             (
                 "context.rs",

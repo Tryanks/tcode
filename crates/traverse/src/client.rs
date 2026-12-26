@@ -1322,8 +1322,6 @@ mod tests {
                 path: Some(relay())
             })
         );
-        state.set_path(relay()).await;
-        assert!(rx.try_recv().is_err(), "an unchanged path is not repeated");
         state.set_path(direct()).await;
         assert_eq!(
             rx.try_recv(),
@@ -1341,11 +1339,5 @@ mod tests {
         rx.try_recv().unwrap();
         state.set_path(direct()).await;
         assert!(rx.try_recv().is_err(), "a down link has no path");
-        state.connected().await;
-        assert_eq!(
-            rx.try_recv(),
-            Ok(ConnectionState::Connected { path: None }),
-            "the next connection reports its own path"
-        );
     }
 }

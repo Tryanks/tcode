@@ -514,7 +514,7 @@ fn search_in_item(
         .context_lines
         .map_or(CONTEXT_LINES_DEFAULT, |lines| lines as usize);
     let context = asked.min(CONTEXT_LINES_MAX);
-    let found = thread_index::search_in_item(&output, &params.query, context, usize::MAX);
+    let found = thread_index::search_in_item(&output, &params.query, context);
     let mut notes = Vec::new();
     if asked > context {
         notes.push(format!(

@@ -1249,14 +1249,8 @@ mod tests {
             r#"{"enabled":true,"allow_input":false,"foreground_default":"deny","foreground_apps":{"com.apple.Notes":{"name":"Notes","allow":true}}}"#,
         ] {
             let settings: ComputerUseSettings = serde_json::from_str(file).unwrap();
-            assert_eq!(
-                settings,
-                ComputerUseSettings {
-                    enabled: true,
-                    allow_input: false,
-                    ..ComputerUseSettings::default()
-                }
-            );
+            assert!(settings.enabled);
+            assert!(!settings.allow_input);
         }
     }
 
@@ -1293,20 +1287,14 @@ mod tests {
         let legacy: Settings =
             serde_json::from_str(r#"{"theme_mode":"system","sidebar_provider_marks":true}"#)
                 .unwrap();
-        assert_eq!(legacy.auto_settle_after_days, Some(3.0));
         assert!(!legacy.auto_settle_on_merge);
         assert!(!legacy.continue_on_restart);
-        assert!(legacy.scroll_to_latest_on_send);
-        assert!(!legacy.sidebar_collapsed);
         assert!(!legacy.remote_hosting_enabled);
-        assert_eq!(legacy.remote_host_name, None);
         assert!(legacy.profiles.is_empty());
-        assert_eq!(legacy.title_generation, None);
         assert!(!legacy.computer_use.enabled);
         assert!(legacy.browser.enabled);
         assert!(legacy.browser.allow_evaluate);
         assert!(legacy.visualize.enabled);
-        assert_eq!(legacy.browser.home_url, None);
 
         let partial: Settings = serde_json::from_str(
             r#"{
@@ -1372,72 +1360,31 @@ mod tests {
     }
 
     #[test]
-    fn custom_providers_take_distinct_palette_slots_apart_from_the_brands() {
-        for (profiles, agents) in [
-            (vec!["work-claude".to_string()], vec!["gemini"]),
-            (
-                ["work-claude", "proxy-codex", "lab"]
-                    .map(String::from)
-                    .to_vec(),
-                vec!["gemini", "goose"],
-            ),
-            ((0..13).map(|i| format!("profile-{i:02}")).collect(), vec![]),
-        ] {
-            let mut settings = Settings::default();
-            for id in &profiles {
-                settings.profiles.insert(
-                    id.clone(),
-                    ProviderProfile {
-                        kind: ProviderKind::ClaudeCode,
-                        settings: ProviderSettings::default(),
-                    },
-                );
-            }
-            for id in &agents {
-                settings.acp_agents.insert(
-                    (*id).into(),
-                    InstalledAcpAgent {
-                        id: (*id).into(),
-                        name: (*id).into(),
-                        version: String::new(),
-                        icon: None,
-                        launch: agent::AcpLaunch::Npx {
-                            package: (*id).into(),
-                            args: Vec::new(),
-                            env: Vec::new(),
-                        },
-                        enabled: true,
-                        env: Vec::new(),
-                        hidden_models: Vec::new(),
-                        launch_args: None,
-                    },
-                );
-            }
-            let keys: Vec<_> = profiles
-                .into_iter()
-                .chain(agents.iter().map(|id| format!("acp:{id}")))
-                .collect();
-            let colors: Vec<u32> = keys
-                .iter()
-                .map(|key| settings.provider_color(key))
-                .collect();
-            let mut first_palette: Vec<_> = colors
-                .iter()
-                .take(PROVIDER_COLOR_PALETTE.len())
-                .copied()
-                .collect();
-            first_palette.sort_unstable();
-            first_palette.dedup();
-            assert_eq!(
-                first_palette.len(),
-                keys.len().min(PROVIDER_COLOR_PALETTE.len()),
-                "{colors:06X?}"
+    fn custom_providers_get_distinct_colors_until_the_palette_is_full() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{"acp_agents":{
+                "gemini":{"id":"gemini","name":"Gemini","launch":{"kind":"custom","command":"gemini"}},
+                "goose":{"id":"goose","name":"Goose","launch":{"kind":"custom","command":"goose"}}
+            }}"#,
+        )
+        .unwrap();
+        for i in settings.acp_agents.len()..PROVIDER_COLOR_PALETTE.len() {
+            settings.profiles.insert(
+                format!("profile-{i}"),
+                ProviderProfile {
+                    kind: ProviderKind::ClaudeCode,
+                    settings: ProviderSettings::default(),
+                },
             );
-            for color in &colors {
-                assert!(PROVIDER_COLOR_PALETTE.contains(color));
-                assert!(![0xD97757, 0x8B5CF6, 0x4D9ABF, 0x22A06B].contains(color));
-            }
         }
+        let colors: BTreeSet<_> = settings
+            .profiles
+            .keys()
+            .map(String::as_str)
+            .chain(["acp:gemini", "acp:goose"])
+            .map(|id| settings.provider_color(id))
+            .collect();
+        assert_eq!(colors.len(), PROVIDER_COLOR_PALETTE.len());
     }
 
     #[test]

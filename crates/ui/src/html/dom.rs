@@ -733,6 +733,8 @@ fn legacy_reference(rest: &str, in_attribute: bool) -> Option<(usize, char)> {
 }
 
 fn named_reference(name: &str) -> Option<char> {
+    use std::{collections::HashMap, sync::LazyLock};
+
     const ENTITIES: &str = concat!(
         "AElig~Æ Aacute~Á Acirc~Â Agrave~À Alpha~Α Aring~Å Atilde~Ã Auml~Ä Beta~Β Ccedil~Ç Chi~Χ ",
         "Dagger~‡ Delta~Δ ETH~Ð Eacute~É Ecirc~Ê Egrave~È Epsilon~Ε Eta~Η Euml~Ë Gamma~Γ Iacute~Í ",
@@ -761,8 +763,14 @@ fn named_reference(name: &str) -> Option<char> {
         "trade~™ uArr~⇑ uacute~ú uarr~↑ ucirc~û ugrave~ù uml~¨ upsih~ϒ upsilon~υ uuml~ü verbar~| ",
         "vert~| weierp~℘ xi~ξ yacute~ý yen~¥ yuml~ÿ zeta~ζ zwj~\u{200d} zwnj~\u{200c}",
     );
-    ENTITIES.split(' ').find_map(|entry| {
-        let (key, val) = entry.split_once('~')?;
-        (key == name).then(|| val.chars().next()).flatten()
-    })
+    static BY_NAME: LazyLock<HashMap<&str, char>> = LazyLock::new(|| {
+        ENTITIES
+            .split(' ')
+            .filter_map(|entry| {
+                let (key, val) = entry.split_once('~')?;
+                Some((key, val.chars().next()?))
+            })
+            .collect()
+    });
+    BY_NAME.get(name).copied()
 }

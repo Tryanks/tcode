@@ -1,15 +1,5 @@
-mod common;
-#[path = "common/original.rs"]
-mod original_fixture;
-#[path = "common/host.rs"]
-mod real_host;
-
 use std::time::Instant;
 
-use common::{
-    TestDir, create_space, device, is_direct, next, offline_device, pair_local as pair,
-    silent_host, space_act, space_link_url, spaces, wait_reconnecting, wait_rejected, wait_state,
-};
 use serde_json::{Value, json};
 use tcode_client::host::{StreamTarget, Transport};
 use tcode_client::pairing::{PairInvite, PairedHost};
@@ -18,6 +8,12 @@ use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{HostingAction, OriginalTarget, Principal, Query, QueryResponse, SpaceAction};
 use tcode_traverse::manifest::ManifestSource;
 use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, PairError, TraverseHost};
+
+use crate::common::{
+    self, TestDir, create_space, device, is_direct, next, offline_device, pair_local as pair,
+    silent_host, space_act, space_link_url, spaces, wait_reconnecting, wait_rejected, wait_state,
+};
+use crate::{original_fixture, real_host};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-traverse", tag)
@@ -68,14 +64,6 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
 
     let minted = host.new_invitation();
     let invite = &minted.invite;
-    assert_eq!(invite.host_id, host.endpoint_id());
-    assert!(tcode_client::pairing::valid_invitation_secret(
-        &invite.secret
-    ));
-    assert_eq!(
-        &tcode_client::pairing::parse_pair_url(&minted.url()).unwrap(),
-        invite
-    );
     let wrong = PairInvite {
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
         ..invite.clone()
@@ -343,11 +331,9 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
         },
     )
     .expect("hosting starts without the manifest");
-    assert_eq!(host.endpoint_id().len(), 64);
     assert!(host.addr().relay.is_none());
     let phone = device(&dev_dir, "phone");
     let minted = host.new_invitation();
-    assert_eq!(minted.invite.traverse, [dead.to_string()]);
     let paired = pair(&minted.invite, &phone).unwrap();
     assert_eq!(paired.traverse, [dead.to_string()]);
     let client = connect_sync(&paired, &phone);

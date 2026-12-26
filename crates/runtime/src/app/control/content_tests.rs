@@ -245,7 +245,7 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
         .collect();
     let run = target.record(cmd_fail("c0", "cargo build", log));
     target.record(ev::turn_done("turn-0"));
-    for n in 1..300 {
+    for n in 1..160 {
         target.turn(
             n,
             &format!("Question {n} about the build cache and its eviction policy"),
@@ -298,7 +298,7 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
     assert!(outline["omitted"].is_string());
     assert_eq!(
         outline["turns"].as_array().unwrap().last().unwrap()["turn"],
-        299
+        159
     );
 }
 
