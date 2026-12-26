@@ -1101,10 +1101,7 @@ pub(crate) mod tests {
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         std::fs::write(
             &stuck,
-            format!(
-                "#!/bin/sh\ntrap '' HUP INT TERM\n: > '{ready}'\nwhile read -r line; do :; done\n",
-                ready = ready.display()
-            ),
+            "#!/bin/sh\ntrap '' HUP INT TERM\n: > \"${0%/*}/ready\"\nwhile read -r line; do :; done\n",
         )
         .unwrap();
         std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o755)).unwrap();
