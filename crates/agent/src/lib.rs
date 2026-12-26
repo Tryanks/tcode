@@ -54,7 +54,10 @@ pub use cmd_shim::CmdShim;
 #[cfg(feature = "process")]
 mod process;
 #[cfg(feature = "process")]
-pub use process::{SessionProcesses, command, stop_every_tree, tree_output};
+pub use process::{
+    ChildScope, ScopedProgram, SessionProcesses, command, isolate_children, scope_command,
+    scoped_program, stop_every_tree, tree_output,
+};
 #[cfg(feature = "process")]
 mod subagent_tail;
 mod tool_name;
@@ -1606,7 +1609,7 @@ fn find_in_dirs(
 }
 
 #[cfg(unix)]
-fn is_executable(path: &std::path::Path) -> bool {
+pub(crate) fn is_executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path)
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -1614,7 +1617,8 @@ fn is_executable(path: &std::path::Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable(path: &std::path::Path) -> bool {
+#[cfg_attr(not(feature = "process"), allow(dead_code))]
+pub(crate) fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 

@@ -75,6 +75,7 @@ pub(crate) struct PtyHandle {
     cwd: PathBuf,
     pty_info: Arc<pty_info::PtyInfo>,
     refresh: ProcessRefresh,
+    _guard: Option<Box<dyn Send + Sync>>,
 }
 
 impl PtyHandle {
@@ -90,15 +91,16 @@ impl PtyHandle {
         args: Vec<String>,
         shell_name: String,
     ) -> io::Result<Self> {
-        Self::spawn_with_environment(cwd, program, args, shell_name, Vec::new())
+        Self::spawn_with_guard(cwd, program, args, shell_name, Vec::new(), None)
     }
 
-    pub(crate) fn spawn_with_environment(
+    pub(crate) fn spawn_with_guard(
         cwd: impl AsRef<Path>,
         program: String,
         args: Vec<String>,
         shell_name: String,
         environment: Vec<(String, String)>,
+        guard: Option<Box<dyn Send + Sync>>,
     ) -> io::Result<Self> {
         let cwd = cwd.as_ref().to_path_buf();
         let size = initial_window_size();
@@ -183,6 +185,7 @@ impl PtyHandle {
             cwd,
             pty_info,
             refresh,
+            _guard: guard,
         })
     }
 
