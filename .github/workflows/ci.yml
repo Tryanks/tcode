@@ -48,15 +48,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: ${{ env.CARGO_BUILD_TARGET }}
 
-      # Clippy restores the test jobs' cache but never saves its own: it already
-      # finishes before the tests, and a second cache per platform would overflow
-      # the repository's Actions cache quota and evict the test caches.
-      - name: Restore Cargo build data
+      - name: Cache Cargo build data
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-${{ runner.os }}-${{ runner.arch }}
-          save-if: false
+          save-if: ${{ runner.os == 'macOS' && github.ref == 'refs/heads/main' }}
 
       - &install-linux-dependencies
         name: Install Linux system dependencies
@@ -220,8 +218,10 @@ jobs:
   macos-clippy:
     name: macOS arm64 / clippy
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 60
+    env:
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
     steps: *clippy-steps
 
   macos-tests:
