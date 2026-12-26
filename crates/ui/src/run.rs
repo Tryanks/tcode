@@ -184,8 +184,9 @@ pub fn run_shell(
         crate::shell::request_host,
     ));
     let captured = mounted.clone();
+    let background = options.window.window_background;
     let window = open_client_window(cx, options.window, title, move |window, cx| {
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.new(|cx| WindowState::for_window(background, window, cx));
         let shell = cx.new(|cx| {
             AppShell::new(
                 window_state,

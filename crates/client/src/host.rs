@@ -121,6 +121,8 @@ impl std::fmt::Display for FileFailure {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientPreferences {
     pub appearance: Option<tcode_core::settings::ThemeMode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque_background: bool,
     pub language: Option<String>,
     pub device_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

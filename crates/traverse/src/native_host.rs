@@ -230,6 +230,7 @@ impl ClientHost for NativeClientHost {
         self.load_preferences()?;
         self.update_prefs(|prefs| {
             prefs["appearance"] = serde_json::json!(preferences.appearance);
+            prefs["opaque_background"] = serde_json::json!(preferences.opaque_background);
             prefs["language"] = serde_json::json!(preferences.language);
             prefs["device_name"] = serde_json::json!(preferences.device_name);
             prefs["navigation"] = serde_json::json!(preferences.navigation);
@@ -872,6 +873,7 @@ mod tests {
         assert_eq!(identity["platform"], "Android 15");
         host.save_preferences(&ClientPreferences {
             appearance: Some(ThemeMode::Light),
+            opaque_background: true,
             language: None,
             device_name: Some("Renamed".into()),
             navigation: Some(serde_json::json!({"history": ["hosts", "threads"]})),
@@ -912,6 +914,7 @@ mod tests {
         assert_eq!(saved["last_host_id"], "host-before-client-seam");
         assert_eq!(saved["future_field"]["preserve"], true);
         assert_eq!(saved["appearance"], "light");
+        assert_eq!(saved["opaque_background"], true);
         assert_eq!(
             host.load_preferences().unwrap().navigation.unwrap()["history"],
             serde_json::json!(["hosts", "threads"])

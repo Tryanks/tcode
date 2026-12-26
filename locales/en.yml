@@ -832,6 +832,9 @@ settings:
     system: "System default"
     light: "Light"
     dark: "Dark"
+  glass_effect:
+    title: "Glass effect"
+    description: "Make the sidebar translucent and blur the background behind it."
   device_name:
     title: "Device name"
     description: "The name this device shows to machines it connects to."

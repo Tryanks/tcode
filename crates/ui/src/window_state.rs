@@ -1,7 +1,8 @@
 use crate::ui_prelude::*;
-use gpui::EventEmitter;
+use gpui::{EventEmitter, WindowBackgroundAppearance};
 use serde::{Deserialize, Serialize};
 
+use crate::device::DevicePreferences;
 use crate::store::{HostKey, ThreadKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +169,7 @@ pub struct PickerFrom {
 
 pub struct WindowState {
     pub compact: bool,
+    pub(crate) glass_available: bool,
     history: Vec<Destination>,
     pub palette_open: bool,
     palette_leaving: bool,
@@ -182,6 +184,7 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             compact: false,
+            glass_available: false,
             history: vec![Destination::Threads],
             palette_open: false,
             palette_leaving: false,
@@ -195,6 +198,36 @@ impl Default for WindowState {
 }
 
 impl WindowState {
+    pub(crate) fn for_window(
+        background: WindowBackgroundAppearance,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        if background == WindowBackgroundAppearance::Opaque {
+            return Self::default();
+        }
+        let mut enabled = true;
+        let device = DevicePreferences::entity(cx);
+        window
+            .observe(&device, cx, move |_, window, cx| {
+                let next = DevicePreferences::glass_effect(cx);
+                if next != enabled {
+                    enabled = next;
+                    window.set_background_appearance(if enabled {
+                        background
+                    } else {
+                        WindowBackgroundAppearance::Opaque
+                    });
+                    window.refresh();
+                }
+            })
+            .detach();
+        Self {
+            glass_available: true,
+            ..Self::default()
+        }
+    }
+
     #[cfg(test)]
     pub fn with_compact(mut self, compact: bool) -> Self {
         self.compact = compact;
