@@ -1016,7 +1016,7 @@ mod tests {
         crate::test_frames::draw_settled(cx);
         crate::test_frames::long_press(cx, "markdown-code-copy-root-0");
         crate::test_frames::draw_settled(cx);
-        crate::test_frames::click_settled(cx, "menu-item-1");
+        crate::test_frames::click(cx, "menu-item-1");
         assert_eq!(
             kept.try_recv().expect("the code reaches the phone's files"),
             ("code.rs".into(), b"fn main() {}".to_vec())
