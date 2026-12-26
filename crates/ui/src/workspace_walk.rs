@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use tcode_core::fuzzy::spells_words;
 use tcode_protocol::PathEntry;
 
 pub fn relativize_to_workspace(path: &str, cwd: &Path) -> String {
@@ -28,8 +29,12 @@ pub fn filter_entries<'a>(
             1
         } else if path.contains(&q) {
             2
-        } else {
+        } else if !spells_words(&path, &q) {
             continue;
+        } else if spells_words(&base, &q) {
+            3
+        } else {
+            4
         };
         scored.push((rank, entry.rel_path.len(), entry));
     }
@@ -76,6 +81,11 @@ mod tests {
                 "docs/decompose.md",
                 "src/compo/other.rs",
             ]
+        );
+        assert_eq!(paths("composertrigger", 10), ["src/ui/composer_trigger.rs"]);
+        assert_eq!(
+            paths("src/composer-trigger", 10),
+            ["src/ui/composer_trigger.rs"]
         );
         assert_eq!(paths("compo", 2), ["a/composer.rs", "z/composer.rs"]);
         assert_eq!(paths("", 2), ["src/compo/other.rs", "z/composer.rs"]);
