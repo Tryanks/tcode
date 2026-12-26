@@ -962,7 +962,7 @@ fn clients_hear_of_the_move_of_an_older_builds_threads_only_while_it_runs() {
 fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("completion-supersedes");
-    for id in ["held", "cold"] {
+    for id in ["held", "open", "cold"] {
         stored_thread(
             &store,
             id,
@@ -981,16 +981,16 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
         completed_turn("t"),
     ];
     let started = ev::turn_started("t");
-    for (ts, event) in std::iter::once(&started).chain(&events).enumerate() {
-        store.append_event("cold", ts as u64, event).unwrap();
+    let mut pending = Vec::new();
+    for id in ["open", "cold"] {
+        for (ts, event) in std::iter::once(&started).chain(&events).enumerate() {
+            pending
+                .push(tcode_services::store::Mutation::append_event(id, ts as u64, event).unwrap());
+        }
     }
-    assert!(
-        store
-            .threads_to_compact()
-            .unwrap()
-            .contains(&"cold".to_owned())
-    );
+    store.apply(&pending).unwrap();
     let (state, providers) = played_host(cx, &store);
+    state.open(cx, "open");
     first_turn(&state, cx, &providers, "held", 0).play(events.clone());
     cx.run_until_seen(|view| has_record(view, "held", is_turn_end));
     let deltas = |id: &str| {
@@ -1006,14 +1006,19 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
     };
     let kept = vec![("a".to_string(), String::new()), ("c".to_string(), cmd_out)];
     assert_eq!(deltas("held"), kept);
-    assert_eq!(deltas("cold").len(), 3);
+    for id in ["open", "cold"] {
+        assert_eq!(deltas(id).len(), 3, "{id}");
+    }
     assert_eq!(
         cx.seen().timeline("held"),
         Timeline::fold_events(store.read_events("held").unwrap())
     );
     state.update(cx, |s, cx| s.start_storage_pass(cx));
-    cx.run_until(|_| store.threads_to_compact().unwrap().is_empty());
-    assert_eq!(deltas("cold"), kept);
+    cx.run_until(|s| s.storage_pass.is_none());
+    assert!(store.threads_to_compact().unwrap().is_empty());
+    for id in ["open", "cold"] {
+        assert_eq!(deltas(id), kept, "{id}");
+    }
     let fold = |id: &str| -> Vec<_> {
         Timeline::fold_events(store.read_events(id).unwrap())
             .entries

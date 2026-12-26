@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::fmt;
 use std::ops::RangeInclusive;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use agent::{AgentEvent, FileChangeKind, ItemContent, ItemStatus, TurnStatus};
@@ -11,49 +9,6 @@ use tcode_core::relay::{run_phase_lines, status_label, workflow_title};
 use tcode_core::session::{EntryContent, Timeline, TimelineEntry};
 
 use crate::store::EventLog;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Anchor {
-    pub session_id: String,
-    pub position: u64,
-}
-
-impl fmt::Display for Anchor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}#{}", self.session_id, self.position)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidAnchor(pub String);
-
-impl fmt::Display for InvalidAnchor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "invalid anchor {:?}: expected <thread_id>#<position>",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for InvalidAnchor {}
-
-impl FromStr for Anchor {
-    type Err = InvalidAnchor;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let invalid = || InvalidAnchor(text.to_owned());
-        let (session_id, position) = text.rsplit_once('#').ok_or_else(invalid)?;
-        if session_id.is_empty() {
-            return Err(invalid());
-        }
-        Ok(Self {
-            session_id: session_id.to_owned(),
-            position: position.parse().map_err(|_| invalid())?,
-        })
-    }
-}
 
 pub struct IndexedLog {
     timeline: Timeline,
