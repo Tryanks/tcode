@@ -3378,6 +3378,12 @@ control:
     default_badge: "既定"
   self_settle:
     revoke: "自己完了の許可を取り消す"
+  finished:
+    suggested: "このスレッドの作業は完了したようです"
+    armed: "このスレッドの作業は完了したようです。離れると完了になります"
+    dismiss: "無視"
+    keep: "残す"
+    settle: "完了にする"
   action:
     settle: "完了にする"
     settled_itself: "自ら完了にした"
@@ -3455,9 +3461,9 @@ control:
     automation_off: "オフ"
     automation_off_description: "Tcode がスレッドを自動で完了にすることはありません。"
     automation_suggest: "提案"
-    automation_suggest_description: "モデルが完了を提案できます。あなたか、あなたが頼んだスレッドが実行するまで完了にはなりません。"
+    automation_suggest_description: "作業が終わると、モデルが完了を提案できます。あなたか、あなたが頼んだスレッドが実行するまで完了にはなりません。"
     automation_explicit: "明示的なシグナル"
-    automation_explicit_description: "下の非アクティブとプルリクエストのルールでスレッドを完了にします。フォローアップ中、保留中、他のスレッドが待機させたメッセージを持つスレッドは除きます。"
+    automation_explicit_description: "モデルが作業の終了を判断し、あなたが読んでスレッドを離れたとき、または下の非アクティブとプルリクエストのルールで完了にします。フォローアップ中、保留中、ピン留め中、他のスレッドが待機させたメッセージを持つスレッドは除きます。日数で完了にしない設定のプロジェクトでは、モデルは提案だけを行います。"
     activity: "最近のアクティビティ"
     activity_today: "今日"
     activity_yesterday: "昨日"

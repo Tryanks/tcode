@@ -166,6 +166,12 @@ crate::serde_types! {
         consent_quote: String,
         /// Unix seconds.
         granted_at: u64,
+        ? turn_ended: bool,
+    }
+
+    pub struct FinishedWork @copy @eq {
+        ? turn_ended: bool,
+        ? suggested: bool,
     }
 
     /// The thread and idempotency key that started this thread through `start_thread`.

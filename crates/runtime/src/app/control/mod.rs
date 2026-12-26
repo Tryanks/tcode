@@ -1,6 +1,6 @@
 use super::*;
 use control_mcp::{ControlOp, ThreadAccess};
-use tcode_core::control::{ControlAction, ControlScope};
+use tcode_core::control::{ControlAction, ControlScope, SettlementAutomation};
 use tcode_core::settings::SettingsPatch;
 use tcode_protocol::{
     ControlActivityEntry, ControlActivityFilter, ControlActivityPage, ControlActivityThread,
@@ -192,6 +192,7 @@ impl AppState {
             machines: self.settings.control.machines && self.machine_link().is_ok(),
             title: self.settings.agent_titles,
             hand_over: meta.dual.is_some(),
+            settles_finished: self.settings.settlement_automation != SettlementAutomation::Off,
         }
     }
 

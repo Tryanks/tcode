@@ -149,7 +149,7 @@ impl AppState {
     }
 
     pub(super) fn evaluate_thread_settlement(&mut self, id: &str, cx: &mut HostCx) {
-        self.settle_self_if_due(id, false, cx);
+        self.settle_self_if_due(id, cx);
         let mut next = Some(id.to_owned());
         let mut visited = HashSet::new();
         while let Some(id) = next.take() {

@@ -1,10 +1,13 @@
 use super::*;
 use crate::app::sessions::SettleEffects;
+use crate::app::snapshots::ActivityProjection;
 use control_mcp::{
     BatchResult, DeleteThreadsParams, Expect, HandOverParams, Outcome, SetTitleParams,
     SettleSelfParams, ThreadChange, ThreadOp, UpdateThreadsParams,
 };
-use tcode_core::control::{FollowUp, SelfSettleGrant, SelfSettleWhen, action};
+use tcode_core::control::{
+    FinishedWork, FollowUp, SelfSettleGrant, SelfSettleWhen, SettlementAutomation, action,
+};
 use tcode_core::project::SettledOverride;
 use tcode_core::pull_request::PullRequestState;
 use tcode_protocol::{Command, Principal};
@@ -358,7 +361,10 @@ impl AppState {
         params: SettleSelfParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let consent_quote = params.consent_quote.trim();
+        let Some(consent_quote) = params.consent_quote else {
+            return self.op_settle_finished(caller, &params.when, cx);
+        };
+        let consent_quote = consent_quote.trim();
         if consent_quote.is_empty() {
             return Err(
                 "consent_required: quote the user's own words that let this thread \
@@ -378,6 +384,7 @@ impl AppState {
             when: params.when,
             consent_quote: consent_quote.to_owned(),
             granted_at: cx.clock().unix_secs(),
+            turn_ended: false,
         };
         let when = describe_when(&grant.when);
         let detail = grant.consent_quote.clone();
@@ -393,8 +400,67 @@ impl AppState {
             "status": "armed",
             "when": when,
             "note": "The host settles this thread only after its current turn has ended. A new \
-                     message from the user withdraws the grant, and the user can revoke it.",
+                     message from the user withdraws the grant, a new turn withdraws one for \
+                     end_of_turn, and the user can revoke it.",
         }))
+    }
+
+    fn op_settle_finished(
+        &mut self,
+        caller: &Caller,
+        when: &SelfSettleWhen,
+        cx: &mut HostCx,
+    ) -> Result<serde_json::Value, String> {
+        let meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
+        if *when != SelfSettleWhen::EndOfTurn {
+            return Err(
+                "consent_required: waiting for a pull request needs the user's own words in \
+                 consent_quote; without them only end_of_turn is taken"
+                    .into(),
+            );
+        }
+        if meta.has_lead() {
+            return Err("refused: this thread's lead settles it".into());
+        }
+        if self.settings.settlement_automation == SettlementAutomation::Off {
+            return Err(
+                "refused: the user turned automatic settlement off; this thread settles \
+                        only when they ask for it"
+                    .into(),
+            );
+        }
+        if meta.stays_open() {
+            return Err("refused: the user keeps this thread open".into());
+        }
+        let suggested = !self.settles_finished(&meta);
+        self.change_meta(&caller.thread_id, cx, |meta| {
+            meta.finished = Some(FinishedWork {
+                turn_ended: false,
+                suggested,
+            });
+        });
+        self.audit(caller, &caller.thread_id, action::SETTLE_SELF, None, cx);
+        let (status, note) = if suggested {
+            (
+                "suggested",
+                "Once this turn has ended, Tcode suggests to the user that they settle this \
+                 thread. It stays open until they do. A new turn withdraws the suggestion.",
+            )
+        } else {
+            (
+                "armed",
+                "The host settles this thread once this turn has ended, nothing it started is \
+                 running, and the user has read it and left the thread. A new message or turn \
+                 withdraws it, and the user can keep the thread open.",
+            )
+        };
+        Ok(serde_json::json!({ "status": status, "note": note }))
+    }
+
+    fn settles_finished(&self, meta: &SessionMeta) -> bool {
+        let rule = self.settlement_rule(meta);
+        self.settings.settlement_automation == SettlementAutomation::ExplicitSignals
+            && !(rule.after_days_from_project && rule.after_days.is_none())
     }
 
     pub(super) fn op_hand_over(
@@ -469,55 +535,86 @@ impl AppState {
         Ok(serde_json::json!({ "title": title }))
     }
 
-    pub(in crate::app) fn settle_self_if_due(
+    pub(in crate::app) fn self_settle_turn_started(&mut self, id: &str, cx: &mut HostCx) {
+        self.update_unarchived_meta(id, cx, |meta| {
+            let before = (meta.self_settle.is_some(), meta.finished.is_some());
+            meta.withdraw_turn_settle();
+            before != (meta.self_settle.is_some(), meta.finished.is_some())
+        });
+    }
+
+    pub(in crate::app) fn self_settle_turn_ended(
         &mut self,
         id: &str,
-        turn_ended: bool,
+        completed: bool,
         cx: &mut HostCx,
     ) {
+        self.change_meta(id, cx, |meta| {
+            if !completed {
+                meta.withdraw_turn_settle();
+            }
+            if let Some(grant) = &mut meta.self_settle {
+                grant.turn_ended = true;
+            }
+            if let Some(work) = &mut meta.finished {
+                work.turn_ended = true;
+            }
+        });
+        self.settle_self_if_due(id, cx);
+    }
+
+    pub(in crate::app) fn settle_self_if_due(&mut self, id: &str, cx: &mut HostCx) {
         let Some(meta) = self.find_meta(id) else {
-            return;
-        };
-        let Some(grant) = meta.self_settle.clone() else {
             return;
         };
         if meta.archived_at.is_some() || meta.is_settled() {
             return;
         }
+        let asked = meta.self_settle.as_ref().is_some_and(|grant| {
+            let due = match &grant.when {
+                SelfSettleWhen::EndOfTurn => grant.turn_ended,
+                SelfSettleWhen::PrMerged { url } => {
+                    pull_request_state(&meta, url) == Some(Some(PullRequestState::Merged))
+                }
+                SelfSettleWhen::PrClosed { url } => {
+                    pull_request_state(&meta, url) == Some(Some(PullRequestState::Closed))
+                }
+            };
+            due && !self.settle_thread_busy(id)
+        });
+        if !(asked || self.finished_work_due(&meta)) || self.has_running_native_subagents(id) {
+            return;
+        }
         let mut cx = agent_cx(cx);
-        if self.resident(id).is_some_and(|session| {
-            session
-                .queue
-                .iter()
-                .any(|message| message.origin == MessageOrigin::Human)
-        }) {
-            self.change_meta(id, &mut cx, |meta| meta.self_settle = None);
-            return;
-        }
-        let due = match &grant.when {
-            SelfSettleWhen::EndOfTurn => turn_ended,
-            SelfSettleWhen::PrMerged { url } => {
-                pull_request_state(&meta, url) == Some(Some(PullRequestState::Merged))
-            }
-            SelfSettleWhen::PrClosed { url } => {
-                pull_request_state(&meta, url) == Some(Some(PullRequestState::Closed))
-            }
-        };
-        if !due || self.settle_thread_busy(id) {
-            return;
-        }
         if self.settle_session(id, &mut cx).is_none() {
             return;
         }
-        self.change_meta(id, &mut cx, |meta| meta.self_settle = None);
         let caller = self.caller_of(&meta);
         self.audit(
             &caller,
             id,
             action::SETTLED_ITSELF,
-            Some(grant.consent_quote),
+            meta.self_settle
+                .filter(|_| asked)
+                .map(|grant| grant.consent_quote),
             &mut cx,
         );
+    }
+
+    fn finished_work_due(&self, meta: &SessionMeta) -> bool {
+        meta.finished_work().is_some_and(|work| !work.suggested)
+            && self.settles_finished(meta)
+            && self
+                .settings
+                .last_visited
+                .get(&meta.id)
+                .is_some_and(|&visited| visited >= meta.updated_at)
+            && !self.subscriptions.contains(&Topic::SessionEvents {
+                session_id: meta.id.clone(),
+            })
+            && !self
+                .settlement_blockers(meta, &ActivityProjection::new(self))
+                .any()
     }
 
     pub fn set_follow_up(
@@ -546,14 +643,14 @@ impl AppState {
     }
 
     pub fn dismiss_settle_suggestion(&mut self, session_id: &str, cx: &mut HostCx) {
-        let now = cx.clock().unix_secs();
-        self.change_meta(session_id, cx, |meta| {
-            meta.settle_suggestion_dismissed_at = Some(now);
-        });
+        self.change_meta(session_id, cx, |meta| meta.finished = None);
     }
 
     pub fn revoke_self_settle(&mut self, session_id: &str, cx: &mut HostCx) {
-        self.change_meta(session_id, cx, |meta| meta.self_settle = None);
+        self.change_meta(session_id, cx, |meta| {
+            meta.self_settle = None;
+            meta.finished = None;
+        });
     }
 
     pub(in crate::app) fn change_meta(

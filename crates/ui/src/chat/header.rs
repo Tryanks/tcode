@@ -1126,7 +1126,12 @@ impl ChatView {
             .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.control.as_ref())
-            .is_some_and(|control| control.self_settle.is_some());
+            .is_some_and(|control| control.self_settle.is_some())
+            || self
+                .session_id
+                .as_deref()
+                .and_then(|id| self.workspace_store.read(cx).thread_meta(id))
+                .is_some_and(|meta| meta.finished.is_some_and(|work| !work.suggested));
         let changes = !self.workspace_store.read(cx).view_only();
         let self_settles = changes && self_settles;
         let movable = changes && !is_draft && {

@@ -26,7 +26,7 @@ macro_rules! with_control_tools {
             (local, get_settings, GetSettings, "get_settings", GetSettingsParams, none, "Tcode settings (settlement rules, project overrides), optionally filtered by top-level keys."),
             (local, review_candidates, ReviewCandidates, "review_candidates", ReviewCandidatesParams, none, "Evidence for reviewing the threads in scope: pending input and approvals, older unsettled threads, dirty worktrees, settlement explanations, PR state. Subagents and running or just-active threads, even ones waiting on the user, are only listed. Changes nothing; judge it yourself and tell the user what you find."),
             (local, update_threads, UpdateThreads, "update_threads", UpdateThreadsParams, changes, "Batch thread lifecycle/metadata changes: settle, unsettle, archive, unarchive, pin, unpin, rename, mark_read, mark_unread, follow_up, park, keep. Settle stops the thread's provider, PR watches and idle terminals, and unpins it. Settle refuses busy or queued threads and closes non-blocking input unanswered. Unsettle sets a manual Active override."),
-            (local, settle_self, SettleSelf, "settle_self", SettleSelfParams, none, "Arrange for this thread only to settle itself at end_of_turn or when a PR merges/closes (same side effects as update_threads settle). Only when the user asked for it: quote their words verbatim in consent_quote. Revocable from the title menu or any new user message; never fires mid-turn or with queued messages."),
+            (local, settle_self, SettleSelf, SETTLE_SELF, SettleSelfParams, none, "Settle (收尾) this thread itself, with the side effects of update_threads settle. The user asked for it: quote their words verbatim in consent_quote; it settles at end_of_turn or when a PR merges/closes. Your own judgment that the work has reached its end: omit consent_quote, end_of_turn only; it settles once the user has read the turn and left the thread, or is only suggested to them, as they set. Never fires mid-turn, with queued messages or while a subagent runs. A new user message withdraws it, and any new turn withdraws end_of_turn. The user can revoke it."),
             (local, start_thread, StartThread, "start_thread", StartThreadParams, none, "Start a thread with a first message; never blocks you. Under a collaboration, subagent: true starts only its listed collaborators, with exact listed provider, profile and model and an allowed reasoningEffort. Default: ordinary thread in project checkout with project default permissions. With subagent: true: child thread under Settings → Control subagent approvals; make its message self-contained (Tcode appends the report contract). Its report_result (or fallback final message), failures, approvals and questions arrive as messages; settle with update_threads or cancel with control_thread."),
             (on_machine, send_message, SendMessage, "send_message", SendMessageParams, ids, "Send an agent message now, queued or scheduled. Reopens settled threads without counting as user activity. Sending to your own subagent now or queued opens a new owed report (superseding undelivered ones); scheduled does not. One result per thread; request_id deduplicates while the host runs."),
             (on_machine, control_thread, ControlThread, "control_thread", ControlThreadParams, changes, "Batch-control threads: interrupt, retry, compact, set_model (same provider/profile, next turn), set_option (never permission/approval options), fork, fork_at, steer_queued, drop_queued (user-authored only if asked), or cancel (your own subagent only: stops undelivered; a message reopens it). One result per change; request_id deduplicates while the host runs."),
@@ -124,6 +124,7 @@ pub struct ThreadAccess {
     pub machines: bool,
     pub title: bool,
     pub hand_over: bool,
+    pub settles_finished: bool,
 }
 
 impl ThreadAccess {
@@ -135,6 +136,7 @@ impl ThreadAccess {
             machines: false,
             title: false,
             hand_over: false,
+            settles_finished: false,
         }
     }
 
@@ -156,6 +158,7 @@ impl ThreadAccess {
 
 pub const SET_TITLE: &str = "set_title";
 pub const HAND_OVER: &str = "hand_over";
+pub const SETTLE_SELF: &str = "settle_self";
 const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";

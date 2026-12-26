@@ -264,6 +264,170 @@ fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     assert_eq!(settled(cx), [true, true, true]);
 }
 
+fn working_thread(cx: &mut TestAppContext, store: &TestStore) -> (TestEntity, Played) {
+    store.upsert_meta(&thread("t", store.root())).unwrap();
+    let (state, providers) = controlled_host(cx, store);
+    state.subscribe(cx, Topic::Index);
+    let agent = first_turn(&state, cx, &providers, "t", 0);
+    (state, agent)
+}
+
+fn finish(cx: &mut TestAppContext, agent: &Played, consent_quote: Option<&str>) -> String {
+    let mut arguments = serde_json::json!({ "when": "end_of_turn" });
+    if let Some(quote) = consent_quote {
+        arguments["consent_quote"] = quote.into();
+    }
+    agent.control(cx, "settle_self", arguments).unwrap()["status"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn read_to_the_end(cx: &mut TestAppContext, state: &TestEntity) {
+    let through = cx.seen().session("t").unwrap().updated_at;
+    state.cmd_ok(
+        cx,
+        Command::MarkSessionRead {
+            session_id: "t".into(),
+            through,
+        },
+    );
+    cx.run_until_parked();
+}
+
+fn settled(cx: &TestAppContext) -> bool {
+    cx.seen().session("t").unwrap().is_settled()
+}
+
+fn finished(cx: &TestAppContext) -> Option<tcode_core::control::FinishedWork> {
+    cx.seen().session("t").unwrap().finished_work()
+}
+
+#[test]
+fn finished_work_settles_once_the_user_has_read_it_and_left() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-finished-work");
+    let (state, agent) = working_thread(cx, &store);
+    assert_eq!(finish(cx, &agent, None), "armed");
+    cx.clock.advance(Duration::from_secs(5));
+    agent.play([ev::turn_done("turn")]);
+    cx.run_until_seen(|view| view.session("t").unwrap().finished_work().is_some());
+    state.leave(cx, "t");
+    cx.run_until_parked();
+    assert!(!settled(cx), "left before it was read");
+
+    state.open(cx, "t");
+    read_to_the_end(cx, &state);
+    assert!(!settled(cx), "still on screen");
+    state.leave(cx, "t");
+    cx.run_until_seen(|view| view.session("t").unwrap().is_settled());
+}
+
+#[test]
+fn an_end_of_turn_settle_waits_for_that_turns_work_and_no_later_turn_inherits_it() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-settle-one-turn");
+    let (state, agent) = working_thread(cx, &store);
+    let background = |count| AgentEvent::BackgroundTasksChanged { count };
+
+    assert_eq!(finish(cx, &agent, Some("settle yourself")), "armed");
+    agent.play([background(1), ev::turn_done("turn")]);
+    agent.fence(cx, "t");
+    agent.play([
+        ev::turn_started("woken"),
+        background(0),
+        ev::turn_done("woken"),
+    ]);
+    agent.fence(cx, "t");
+    cx.run_until_parked();
+    assert!(!settled(cx), "the next turn has work of its own");
+
+    state.send(cx, "t", "Settle yourself");
+    agent.start_turn(cx, "asked");
+    cx.run_until_seen(|view| view.status("t").running_turn.is_some());
+    finish(cx, &agent, Some("Settle yourself"));
+    agent.play([background(1), ev::turn_done("asked")]);
+    agent.fence(cx, "t");
+    assert!(!settled(cx), "its own work still runs");
+    agent.play([background(0)]);
+    cx.run_until_seen(|view| view.session("t").unwrap().is_settled());
+}
+
+#[test]
+fn a_suggested_settle_waits_for_the_user_and_dismissing_it_leaves_the_inactivity_rule() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-suggested-settle");
+    let (state, agent) = working_thread(cx, &store);
+    state.patch(
+        cx,
+        SettingsPatch::SettlementAutomation(SettlementAutomation::Suggest),
+    );
+    assert_eq!(finish(cx, &agent, None), "suggested");
+    assert_eq!(finished(cx), None, "the turn still runs");
+    agent.play([ev::turn_done("turn")]);
+    cx.run_until_seen(|view| view.session("t").unwrap().finished_work().is_some());
+    read_to_the_end(cx, &state);
+    state.leave(cx, "t");
+    state.patch(
+        cx,
+        SettingsPatch::SettlementAutomation(SettlementAutomation::ExplicitSignals),
+    );
+    cx.run_until_parked();
+    assert!(!settled(cx));
+
+    state.cmd_ok(
+        cx,
+        Command::DismissSettleSuggestion {
+            session_id: "t".into(),
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(finished(cx), None);
+    cx.clock.advance(Duration::from_secs(4 * 86_400));
+    cx.run_until_seen(|view| view.session("t").unwrap().is_settled());
+}
+
+#[test]
+fn the_models_own_judgment_settles_nothing_the_user_keeps_open() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-finished-kept");
+    let mut project = Project::from_root(store.root().clone());
+    project.id = "p".into();
+    store.upsert_project(&project).unwrap();
+    let (state, agent) = working_thread(cx, &store);
+    let finished_call = serde_json::json!({ "when": "end_of_turn" });
+
+    state.patch(
+        cx,
+        SettingsPatch::ProjectSettlement {
+            project_id: "p".into(),
+            value: Some(tcode_core::settings::ProjectSettlementSettings {
+                auto_settle_after_days: Some(None),
+                auto_settle_on_merge: None,
+            }),
+        },
+    );
+    assert_eq!(finish(cx, &agent, None), "suggested");
+
+    let parked = |parked| Command::SetParked {
+        session_id: "t".into(),
+        parked,
+    };
+    state.cmd_ok(cx, parked(true));
+    assert!(
+        agent
+            .control(cx, "settle_self", finished_call.clone())
+            .is_err()
+    );
+    state.cmd_ok(cx, parked(false));
+    state.patch(
+        cx,
+        SettingsPatch::SettlementAutomation(SettlementAutomation::Off),
+    );
+    assert!(agent.control(cx, "settle_self", finished_call).is_err());
+    assert_eq!(finish(cx, &agent, Some("settle yourself")), "armed");
+}
+
 #[test]
 fn unreadable_own_files_do_not_stop_the_host_and_are_never_written_over() {
     let store = TestStore::new("tcode-control-unreadable");

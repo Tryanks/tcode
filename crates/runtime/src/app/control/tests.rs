@@ -40,6 +40,7 @@ fn every_tool() -> Vec<String> {
         machines: false,
         title: false,
         hand_over: false,
+        settles_finished: false,
     };
     control_mcp::tool_descriptions(&access)
         .into_iter()

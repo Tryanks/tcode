@@ -3378,6 +3378,12 @@ control:
     default_badge: "Default"
   self_settle:
     revoke: "Revoke self-settle"
+  finished:
+    suggested: "This thread's work looks finished"
+    armed: "This thread's work looks finished. It settles once you leave it"
+    dismiss: "Dismiss"
+    keep: "Keep open"
+    settle: "Settle"
   action:
     settle: "settle"
     settled_itself: "settled itself"
@@ -3455,9 +3461,9 @@ control:
     automation_off: "Off"
     automation_off_description: "Tcode never settles a thread on its own."
     automation_suggest: "Suggest"
-    automation_suggest_description: "The model may suggest settling; nothing settles until you or a thread you asked does it."
+    automation_suggest_description: "The model may suggest settling a thread whose work is finished; nothing settles until you or a thread you asked does it."
     automation_explicit: "Explicit signals"
-    automation_explicit_description: "The inactivity and pull request rules below settle threads, except those on Follow-up, parked, or holding a message another thread queued."
+    automation_explicit_description: "A thread settles when its model finds the work finished and you have read it and left, or by the inactivity and pull request rules below. Threads on Follow-up, parked, pinned, or holding a message another thread queued stay. In a project set to never settle by inactivity, the model only suggests it."
     activity: "Recent activity"
     activity_today: "Today"
     activity_yesterday: "Yesterday"

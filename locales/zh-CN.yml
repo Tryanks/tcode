@@ -3371,6 +3371,12 @@ control:
     default_badge: "默认"
   self_settle:
     revoke: "撤销自行收尾"
+  finished:
+    suggested: "这个线程的工作看起来已完成"
+    armed: "这个线程的工作看起来已完成，你离开后会收尾"
+    dismiss: "忽略"
+    keep: "保留"
+    settle: "收尾"
   action:
     settle: "收尾"
     settled_itself: "已自行收尾"
@@ -3448,9 +3454,9 @@ control:
     automation_off: "关闭"
     automation_off_description: "Tcode 从不自行收尾线程。"
     automation_suggest: "建议"
-    automation_suggest_description: "模型可以建议收尾；在你或你要求的线程执行前，不会收尾任何线程。"
+    automation_suggest_description: "工作完成时，模型可以建议收尾；在你或你要求的线程执行前，不会收尾任何线程。"
     automation_explicit: "明确信号"
-    automation_explicit_description: "按下方的不活跃和拉取请求规则收尾线程，但待跟进、已搁置或持有其他线程排队消息的线程除外。"
+    automation_explicit_description: "模型判断工作已完成，并且你看过、离开线程后收尾；或按下方的不活跃和拉取请求规则收尾。待跟进、已搁置、已置顶或持有其他线程排队消息的线程除外。在设为从不按天数收尾的项目里，模型只会建议。"
     activity: "最近活动"
     activity_today: "今天"
     activity_yesterday: "昨天"

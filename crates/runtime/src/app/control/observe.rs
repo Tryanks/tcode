@@ -441,7 +441,6 @@ impl AppState {
         projection: &ActivityProjection<'_>,
     ) -> SettlementExplanation {
         let activity = self.thread_activity.get(&meta.id);
-        let last_activity = activity.and_then(|activity| activity.last_activity_at());
         let automation = self.settings.settlement_automation;
         let tcode_core::settlement::SettlementBlockers {
             pending_approval,
@@ -477,13 +476,6 @@ impl AppState {
             ),
             (meta.follow_up.is_some(), reason::FOLLOW_UP),
             (meta.parked_at.is_some(), reason::PARKED),
-            (
-                meta.settle_suggestion_dismissed_at
-                    .is_some_and(|dismissed| {
-                        last_activity.is_none_or(|at| dismissed.saturating_mul(1000) >= at)
-                    }),
-                reason::SUGGESTION_DISMISSED,
-            ),
             (pending_agent_message, reason::PENDING_AGENT_MESSAGE),
             (pending_approval, reason::PENDING_APPROVAL),
             (pending_input, reason::PENDING_INPUT),

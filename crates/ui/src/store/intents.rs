@@ -232,6 +232,7 @@ impl WorkspaceStore {
         pub fn set_follow_up(session_id: String, on: bool) => SetFollowUp { session_id, on, note: None };
         pub fn set_parked(session_id: String, parked: bool) => SetParked { session_id, parked };
         pub fn revoke_self_settle(session_id: String) => RevokeSelfSettle { session_id };
+        pub(crate) fn dismiss_settle_suggestion(session_id: String) => DismissSettleSuggestion { session_id };
         pub fn stop_watching_threads(session_id: String, thread_ids: Vec<String>) => StopWatchingThreads { session_id, thread_ids };
         pub fn make_session_active(session_id: String) => UnsettleSession { session_id };
         pub fn archive_session(session_id: String) => ArchiveSession { session_id };
