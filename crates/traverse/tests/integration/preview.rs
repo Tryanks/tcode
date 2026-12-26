@@ -1,16 +1,17 @@
-mod common;
-
 use std::{
     io::{Read, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     sync::Arc,
 };
 
-use common::{Silent, TestDir, device, pair_local, silent_host, start_host, wait_syncing};
 use tcode_client::{host::Transport, host::TunnelOpener, pairing::PairedHost};
 use tcode_traverse::{
     TraverseHost,
     preview::{NativeProxy, PreviewEndpoint, PreviewRoutes},
+};
+
+use crate::common::{
+    self, Silent, TestDir, device, pair_local, silent_host, start_host, wait_syncing,
 };
 
 struct Machine {

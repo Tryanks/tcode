@@ -1,17 +1,15 @@
-mod common;
-#[path = "common/host.rs"]
-mod real_host;
-
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 
-use common::{TestDir, silent_host};
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tcode_traverse::browser::{BrowserConfig, serve};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::common::{TestDir, silent_host};
+use crate::real_host;
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-browser", tag)

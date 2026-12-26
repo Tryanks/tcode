@@ -1,18 +1,18 @@
-mod common;
-
 use std::{
     io::{self, Read as _, Write as _},
     net::TcpListener,
 };
 
-use common::{
-    Silent, TestDir, device, pair_local, silent_host, start_host, wait_reconnecting, wait_syncing,
-};
 use futures_lite::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tcode_client::host::{StreamTarget, Transport, Tunnel, TunnelOpener};
 use tcode_traverse::{
     TraverseHost,
     wire::{self, ClientLine, DeviceClaim, HostLine},
+};
+
+use crate::common::{
+    self, Silent, TestDir, device, pair_local, silent_host, start_host, wait_reconnecting,
+    wait_syncing,
 };
 
 struct Machine {

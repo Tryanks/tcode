@@ -1,15 +1,5 @@
-mod common;
-#[path = "common/original.rs"]
-mod original_fixture;
-#[path = "common/host.rs"]
-mod real_host;
-
 use std::time::Instant;
 
-use common::{
-    TestDir, create_space, device, is_direct, next, offline_device, pair_local as pair,
-    silent_host, space_act, space_link_url, spaces, wait_reconnecting, wait_rejected, wait_state,
-};
 use serde_json::{Value, json};
 use tcode_client::host::{StreamTarget, Transport};
 use tcode_client::pairing::{PairInvite, PairedHost};
@@ -18,6 +8,12 @@ use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{HostingAction, OriginalTarget, Principal, Query, QueryResponse, SpaceAction};
 use tcode_traverse::manifest::ManifestSource;
 use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, PairError, TraverseHost};
+
+use crate::common::{
+    self, TestDir, create_space, device, is_direct, next, offline_device, pair_local as pair,
+    silent_host, space_act, space_link_url, spaces, wait_reconnecting, wait_rejected, wait_state,
+};
+use crate::{original_fixture, real_host};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-traverse", tag)
