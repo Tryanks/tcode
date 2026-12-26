@@ -1141,10 +1141,6 @@ impl WorkspaceStore {
         self.host.discard_failed(key);
     }
 
-    pub fn queued_outgoing(&self) -> usize {
-        self.host.queued_outgoing()
-    }
-
     pub fn baseline_ready(&self) -> bool {
         self.baseline_ready_for(None)
             && self

@@ -598,9 +598,9 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_notice_names_the_first_200_characters_of_a_command() {
+    fn a_terminal_notice_truncates_the_first_line_at_a_character_boundary() {
         let told = |command: &str| terminal_notice_text(7, TerminalEnding::Ended, None, command);
-        let line = "é".repeat(200);
+        let line = "é".repeat(TERMINAL_NOTICE_COMMAND_CHARS);
         let whole = format!("[control] terminal 7 ended without an exit code: {line}");
         assert_eq!(told(&format!("{line}\nls")), whole);
         assert_eq!(told(&format!("{line}é")), format!("{whole}…"));

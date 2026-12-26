@@ -855,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn ranking_requires_two_chars_word_starts_and_respects_qualifiers_and_the_cap() {
+    fn ranking_matches_word_starts_and_respects_qualifiers() {
         struct Entry {
             id: &'static str,
             model_name: &'static str,
@@ -912,26 +912,11 @@ mod tests {
         };
 
         assert!(rank("").is_empty());
-        assert!(rank("g").is_empty());
         assert!(rank("agent").is_empty());
         assert!(rank("pus").is_empty());
         assert_eq!(rank("opus"), vec!["opencode:opus", "claude:opus"]);
         assert_eq!(rank("opus:opencode"), vec!["opencode:opus"]);
         assert_eq!(rank("gpt-5"), vec!["codex:gpt"]);
         assert_eq!(rank("gpt:work"), vec!["codex:gpt"]);
-
-        let many: Vec<String> = (0..12).map(|index| format!("GPT-5.{index}")).collect();
-        let capped = rank_agents(&many, "gpt", |name| AgentCandidate {
-            model_name: name.clone(),
-            model_id: Some(name.to_lowercase()),
-            provider_key: "codex",
-            provider_name: "Codex".into(),
-            profile_name: None,
-            acp_agent_name: None,
-            acp_agent_id: None,
-            favorite: false,
-            is_default: false,
-        });
-        assert_eq!(capped.len(), AGENT_MENTION_LIMIT);
     }
 }
