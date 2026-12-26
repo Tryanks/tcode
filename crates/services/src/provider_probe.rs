@@ -17,11 +17,13 @@ async fn capture_env(
     require_ok: bool,
     fallback_stderr: bool,
 ) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
+    let output = agent::tree_output({
+        let mut cmd = provider_std_command(program, env);
+        cmd.args(args);
+        cmd
+    })
+    .await
+    .ok()?;
     if require_ok && !output.status.success() {
         return None;
     }
@@ -43,11 +45,13 @@ pub async fn run_capture_env(
 }
 
 async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, Option<String>> {
-    let output = provider_command(program, env)
-        .arg("--version")
-        .output()
-        .await
-        .map_err(|error| Some(error.to_string()))?;
+    let output = agent::tree_output({
+        let mut cmd = provider_std_command(program, env);
+        cmd.arg("--version");
+        cmd
+    })
+    .await
+    .map_err(|error| Some(error.to_string()))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if output.status.success() {
@@ -65,14 +69,25 @@ async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, 
     }))
 }
 
-pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol::process::Command {
-    let mut cmd = crate::process::async_command(program);
+pub(crate) fn provider_std_command(
+    program: &str,
+    env: &[(String, String)],
+) -> std::process::Command {
+    let mut cmd = crate::process::command(program);
     cmd.env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT");
     for (key, value) in env {
         cmd.env(key, value);
     }
     cmd
+}
+
+pub(crate) fn provider_scoped_async_command(
+    program: &str,
+    env: &[(String, String)],
+) -> (smol::process::Command, Option<crate::process::ChildScope>) {
+    let (cmd, scope) = crate::process::scope_command(provider_std_command(program, env));
+    (smol::process::Command::from(cmd), scope)
 }
 
 pub async fn probe_provider(

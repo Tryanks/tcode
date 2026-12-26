@@ -1,3 +1,7 @@
+mod systemd;
+
+pub use systemd::{ChildScope, ScopedProgram, isolate_children, scope_command, scoped_program};
+
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -65,21 +69,129 @@ pub fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     cmd
 }
 
-pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut cmd = command(program);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
-    cmd
+pub(crate) struct HarnessCommand {
+    command: std::process::Command,
+    stdin: Option<Stdio>,
+    stdout: Option<Stdio>,
+    stderr: Option<Stdio>,
 }
 
-pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(
-    program: S,
-) -> smol::process::Command {
-    smol::process::Command::from(harness_command(program))
+impl HarnessCommand {
+    pub(crate) fn from_std(command: std::process::Command) -> Self {
+        Self {
+            command,
+            stdin: None,
+            stdout: None,
+            stderr: None,
+        }
+    }
+
+    pub(crate) fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.stdin = Some(cfg.into());
+        self
+    }
+
+    pub(crate) fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.stdout = Some(cfg.into());
+        self
+    }
+
+    pub(crate) fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.stderr = Some(cfg.into());
+        self
+    }
+
+    fn apply_process_group(cmd: &mut std::process::Command) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt as _;
+            cmd.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let _ = cmd;
+    }
+
+    fn apply_stdio_std(
+        cmd: &mut std::process::Command,
+        stdin: Option<Stdio>,
+        stdout: Option<Stdio>,
+        stderr: Option<Stdio>,
+    ) {
+        if let Some(stdin) = stdin {
+            cmd.stdin(stdin);
+        }
+        if let Some(stdout) = stdout {
+            cmd.stdout(stdout);
+        }
+        if let Some(stderr) = stderr {
+            cmd.stderr(stderr);
+        }
+    }
+
+    pub(crate) fn spawn_sync(&mut self) -> std::io::Result<ProcessTree<std::process::Child>> {
+        let stdin = self.stdin.take();
+        let stdout = self.stdout.take();
+        let stderr = self.stderr.take();
+        match systemd::try_wrap_command(&self.command) {
+            Some((mut wrapped, scope)) => {
+                Self::apply_process_group(&mut wrapped);
+                Self::apply_stdio_std(&mut wrapped, stdin, stdout, stderr);
+                ProcessTree::spawn_with_scope(Some(scope), || wrapped.spawn())
+            }
+            None => {
+                Self::apply_process_group(&mut self.command);
+                Self::apply_stdio_std(&mut self.command, stdin, stdout, stderr);
+                ProcessTree::spawn_with_scope(None, || self.command.spawn())
+            }
+        }
+    }
+
+    pub(crate) fn spawn_async(&mut self) -> std::io::Result<ProcessTree<smol::process::Child>> {
+        let stdin = self.stdin.take();
+        let stdout = self.stdout.take();
+        let stderr = self.stderr.take();
+        let (mut std_cmd, scope) = match systemd::try_wrap_command(&self.command) {
+            Some((wrapped, scope)) => (wrapped, Some(scope)),
+            None => {
+                let replacement = command("");
+                (std::mem::replace(&mut self.command, replacement), None)
+            }
+        };
+        Self::apply_process_group(&mut std_cmd);
+        let mut async_cmd = smol::process::Command::from(std_cmd);
+        if let Some(stdin) = stdin {
+            async_cmd.stdin(stdin);
+        }
+        if let Some(stdout) = stdout {
+            async_cmd.stdout(stdout);
+        }
+        if let Some(stderr) = stderr {
+            async_cmd.stderr(stderr);
+        }
+        ProcessTree::spawn_with_scope(scope, || async_cmd.spawn())
+    }
+}
+
+impl std::ops::Deref for HarnessCommand {
+    type Target = std::process::Command;
+
+    fn deref(&self) -> &Self::Target {
+        &self.command
+    }
+}
+
+impl std::ops::DerefMut for HarnessCommand {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.command
+    }
+}
+
+pub(crate) fn harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> HarnessCommand {
+    HarnessCommand::from_std(command(program))
+}
+
+pub(crate) fn async_harness_command<S: AsRef<std::ffi::OsStr>>(program: S) -> HarnessCommand {
+    harness_command(program)
 }
 
 pub(crate) trait Leader {
@@ -122,7 +234,10 @@ static LIVE_TREES: Mutex<std::collections::BTreeMap<u64, TreeHandle>> =
 static NEXT_TREE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(unix)]
-type TreeHandle = u32;
+struct TreeHandle {
+    leader: u32,
+    scope: Option<ChildScope>,
+}
 #[cfg(windows)]
 struct TreeHandle(windows::Win32::Foundation::HANDLE);
 #[cfg(not(any(unix, windows)))]
@@ -140,13 +255,21 @@ fn live_trees() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64
 }
 
 impl<C: Leader> ProcessTree<C> {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn spawn(start: impl FnOnce() -> std::io::Result<C>) -> std::io::Result<Self> {
+        Self::spawn_with_scope(None, start)
+    }
+
+    pub(crate) fn spawn_with_scope(
+        scope: Option<ChildScope>,
+        start: impl FnOnce() -> std::io::Result<C>,
+    ) -> std::io::Result<Self> {
         let _unlisted = SPAWNING
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let leader = start()?;
         let entry = NEXT_TREE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(handle) = tree_handle(leader.id()) {
+        if let Some(handle) = tree_handle(leader.id(), scope) {
             live_trees().insert(entry, handle);
         }
         Ok(Self { leader, entry })
@@ -362,12 +485,12 @@ pub fn stop_every_tree() {
 }
 
 #[cfg(unix)]
-fn tree_handle(pid: u32) -> Option<TreeHandle> {
-    Some(pid)
+fn tree_handle(pid: u32, scope: Option<ChildScope>) -> Option<TreeHandle> {
+    Some(TreeHandle { leader: pid, scope })
 }
 
 #[cfg(windows)]
-fn tree_handle(pid: u32) -> Option<TreeHandle> {
+fn tree_handle(pid: u32, _scope: Option<ChildScope>) -> Option<TreeHandle> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -403,7 +526,7 @@ fn tree_handle(pid: u32) -> Option<TreeHandle> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn tree_handle(_pid: u32) -> Option<TreeHandle> {
+fn tree_handle(_pid: u32, _scope: Option<ChildScope>) -> Option<TreeHandle> {
     None
 }
 
@@ -426,8 +549,11 @@ fn release_tree(_handle: TreeHandle) {}
 fn stop_tree(_handle: &TreeHandle) {}
 
 #[cfg(unix)]
-fn stop_tree(leader: &TreeHandle) {
-    let Ok(leader) = libc::pid_t::try_from(*leader) else {
+fn stop_tree(handle: &TreeHandle) {
+    if let Some(scope) = &handle.scope {
+        scope.kill();
+    }
+    let Ok(leader) = libc::pid_t::try_from(handle.leader) else {
         return;
     };
     if !unreaped_child(leader) {
@@ -618,14 +744,7 @@ pub(crate) async fn held_output(
     processes: &SessionProcesses,
 ) -> std::io::Result<std::process::Output> {
     use smol::io::AsyncReadExt as _;
-    #[cfg(unix)]
-    let command = {
-        use std::os::unix::process::CommandExt as _;
-        let mut command = command;
-        command.process_group(0);
-        command
-    };
-    let mut command = smol::process::Command::from(command);
+    let mut command = HarnessCommand::from_std(command);
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -637,7 +756,7 @@ pub(crate) async fn held_output(
         }
         Ok(bytes)
     }
-    let mut child = processes.hold(ProcessTree::spawn(|| command.spawn())?);
+    let mut child = processes.hold(command.spawn_async()?);
     let (stdout, stderr) =
         smol::future::try_zip(read_all(child.stdout.take()), read_all(child.stderr.take())).await?;
     let status = child.status().await?;
@@ -831,9 +950,9 @@ fn missing_pipe<T>(pipe: Option<T>, label: &str, stream: &str) -> Result<T, Agen
 }
 
 macro_rules! define_spawn_piped {
-    ($fn_name:ident, $cmd:ty, $child:ty, $stdin:ty, $stdout:ty, $stderr:ty) => {
+    ($fn_name:ident, $spawn_method:ident, $child:ty, $stdin:ty, $stdout:ty, $stderr:ty) => {
         pub(crate) fn $fn_name(
-            cmd: &mut $cmd,
+            cmd: &mut HarnessCommand,
             provider: crate::ProviderKind,
             launch_env: &crate::LaunchEnv,
             binary: &Path,
@@ -847,7 +966,7 @@ macro_rules! define_spawn_piped {
                 cmd.env(key, value);
             }
             refuse_batch_line_breaks(cmd.get_program(), cmd.get_args())?;
-            let tree = ProcessTree::spawn(|| cmd.spawn()).map_err(|err| {
+            let tree = cmd.$spawn_method().map_err(|err| {
                 AgentError::Spawn(format!("spawning `{}`: {err}", binary.display()))
             })?;
             let mut child = match processes {
@@ -866,7 +985,7 @@ macro_rules! define_spawn_piped {
 
 define_spawn_piped!(
     spawn_piped_sync,
-    std::process::Command,
+    spawn_sync,
     std::process::Child,
     std::process::ChildStdin,
     std::process::ChildStdout,
@@ -875,7 +994,7 @@ define_spawn_piped!(
 
 define_spawn_piped!(
     spawn_piped_async,
-    smol::process::Command,
+    spawn_async,
     smol::process::Child,
     smol::process::ChildStdin,
     smol::process::ChildStdout,
@@ -956,7 +1075,7 @@ mod tests {
     #[test]
     fn stopping_a_harness_stops_the_work_it_started_out_of_its_group() {
         const ROLE: &str = "TCODE_TEST_TREE_ROLE";
-        let this_test = |mut child: std::process::Command, role: &str| {
+        let this_test = |child: &mut std::process::Command, role: &str| {
             child
                 .args([
                     "--exact",
@@ -965,7 +1084,6 @@ mod tests {
                     "--nocapture",
                 ])
                 .env(ROLE, role);
-            child
         };
         let exe = std::env::current_exe().unwrap();
         let wait_for_stdin = || std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
@@ -976,10 +1094,9 @@ mod tests {
             }
             Ok("harness") => {
                 use std::os::unix::process::CommandExt as _;
-                let mut work = this_test(command(exe), "work")
-                    .process_group(0)
-                    .spawn()
-                    .unwrap();
+                let mut cmd = command(exe);
+                this_test(&mut cmd, "work");
+                let mut work = cmd.process_group(0).spawn().unwrap();
                 println!("work {}", work.id());
                 let _ = wait_for_stdin();
                 let _ = work.kill();
@@ -989,13 +1106,13 @@ mod tests {
             _ => {}
         }
 
-        let mut harness = ProcessTree::spawn(|| {
-            this_test(harness_command(exe), "harness")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-        })
-        .unwrap();
+        let mut cmd = harness_command(&exe);
+        this_test(&mut cmd, "harness");
+        let mut harness = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn_sync()
+            .unwrap();
         let _stdin = harness.stdin.take();
         let mut output = BufReader::new(harness.stdout.take().unwrap()).lines();
         let work = output
@@ -1020,7 +1137,7 @@ mod tests {
     fn a_harness_asked_to_stop_is_left_to_exit_and_the_work_it_leaves_is_killed_after() {
         use std::os::unix::process::ExitStatusExt as _;
         const ROLE: &str = "TCODE_TEST_GRACEFUL_ROLE";
-        let this_test = |mut child: std::process::Command, role: &str| {
+        let this_test = |child: &mut std::process::Command, role: &str| {
             child
                 .args([
                     "--exact",
@@ -1029,7 +1146,6 @@ mod tests {
                     "--nocapture",
                 ])
                 .env(ROLE, role);
-            child
         };
         let exe = std::env::current_exe().unwrap();
         let wait_for_stdin = || std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
@@ -1039,7 +1155,9 @@ mod tests {
                 return;
             }
             Ok("harness") => {
-                let mut work = this_test(command(exe), "work").spawn().unwrap();
+                let mut cmd = command(exe);
+                this_test(&mut cmd, "work");
+                let mut work = cmd.spawn().unwrap();
                 println!("work {}", work.id());
                 let _ = work.wait();
                 return;
@@ -1047,13 +1165,13 @@ mod tests {
             _ => {}
         }
 
-        let mut harness = ProcessTree::spawn(|| {
-            this_test(harness_command(exe), "harness")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-        })
-        .unwrap();
+        let mut cmd = harness_command(&exe);
+        this_test(&mut cmd, "harness");
+        let mut harness = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn_sync()
+            .unwrap();
         let _stdin = harness.stdin.take();
         let mut output = BufReader::new(harness.stdout.take().unwrap()).lines();
         let work = output
@@ -1096,7 +1214,7 @@ mod tests {
                 ])
                 .env(ROLE, "1")
                 .stdin(std::process::Stdio::piped());
-            ProcessTree::spawn(|| child.spawn()).unwrap()
+            child.spawn_sync().unwrap()
         };
         let processes = SessionProcesses::default();
         let mut running = processes.hold(harness());

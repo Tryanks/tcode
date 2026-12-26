@@ -192,13 +192,16 @@ async fn run_process(command: &UpdateCommand, timeout: Duration) -> Result<Strin
     use smol::io::AsyncReadExt as _;
 
     let name = command.summary();
-    let mut process = crate::process::async_command(&command.program);
+    let mut process = crate::process::command(&command.program);
     process
         .args(&command.args)
         .envs(command.env.iter().cloned())
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT")
-        .current_dir(&command.cwd)
+        .current_dir(&command.cwd);
+    let (process, _scope) = crate::process::scope_command(process);
+    let mut process = smol::process::Command::from(process);
+    process
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

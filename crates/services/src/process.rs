@@ -1,3 +1,5 @@
+pub use agent::{ChildScope, ScopedProgram, isolate_children, scope_command, scoped_program};
+
 pub fn resolve_program<S: AsRef<std::ffi::OsStr>>(program: S) -> std::ffi::OsString {
     let program = program.as_ref();
     if !cfg!(windows) {

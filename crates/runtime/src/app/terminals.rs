@@ -310,9 +310,28 @@ impl AppState {
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
             let result = host_cx
-                .unblock(move || match command {
-                    Some(command) => term::Terminal::spawn_shell_command(cwd, &command),
-                    None => term::Terminal::spawn(cwd),
+                .unblock(move || {
+                    let (shell, args) = match command {
+                        Some(command) => term::shell_command(&command),
+                        None => term::user_shell(),
+                    };
+                    let label = term::shell_label(&shell);
+                    let scoped = tcode_services::process::scoped_program(
+                        shell,
+                        args,
+                        Some(&cwd),
+                        Vec::new(),
+                    );
+                    term::Terminal::spawn_with_guard(
+                        cwd,
+                        scoped.program,
+                        scoped.args,
+                        label,
+                        scoped.environment,
+                        scoped
+                            .scope
+                            .map(|scope| Box::new(scope) as Box<dyn Send + Sync>),
+                    )
                 })
                 .await;
             host_cx.enqueue(move |state, cx| {

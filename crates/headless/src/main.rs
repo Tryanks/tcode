@@ -160,6 +160,9 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         set_password(&remote_data_dir, &password, false).map_err(|error| error.to_string())?;
     }
     check_bind(browser_listen, &remote_data_dir).map_err(|error| error.to_string())?;
+    if let Some(slice) = tcode_services::process::isolate_children() {
+        println!("Agent scopes: {slice}");
+    }
     let machines = tcode_client::machines::MachineLink::new();
     let speech_model = tcode_speech::ModelStore::new(&remote_data_dir);
     let mut services = HostServices {
