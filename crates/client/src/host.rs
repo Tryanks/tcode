@@ -149,6 +149,8 @@ pub struct ClientPreferences {
     pub five_hour_usage_spent_before_reset_hours: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_usage_spent_before_reset_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_shows_remaining: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_layout: Option<tcode_core::settings::SidebarLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

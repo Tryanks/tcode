@@ -1753,10 +1753,19 @@ usage:
   resets_in: "リセットまで %{duration}"
   resets_now: "まもなくリセット"
   recommended: "%{used} 使用済み、推奨は %{percent} まで"
+  recommended_remaining: "残り %{remaining}、推奨は %{percent} を残す"
+  remaining: "残り %{percent}"
   pace:
     ahead: "ペースより速い"
     even: "ペースどおり"
     under: "ペースに余裕あり"
+  show:
+    section: "表示"
+    title: "上限の表示"
+    used: "使用済み"
+    used_description: "空の状態から、使うほど増えます"
+    remaining: "残り"
+    remaining_description: "満タンの状態から、使うほど減ります"
   spend_by:
     section: "使用量の目盛り"
     five_hour: "5 時間の上限を使い切る時期"

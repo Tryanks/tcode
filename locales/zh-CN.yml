@@ -1746,10 +1746,19 @@ usage:
   resets_in: "%{duration}后重置"
   resets_now: "即将重置"
   recommended: "已使用 %{used}，推荐用到 %{percent}"
+  recommended_remaining: "剩余 %{remaining}，推荐保留 %{percent}"
+  remaining: "剩余 %{percent}"
   pace:
     ahead: "用得偏快"
     even: "节奏正常"
     under: "用得偏慢"
+  show:
+    section: "显示"
+    title: "额度显示为"
+    used: "已用量"
+    used_description: "从空开始，随使用增长"
+    remaining: "剩余量"
+    remaining_description: "从满格开始，随使用减少"
   spend_by:
     section: "用量刻度"
     five_hour: "5 小时额度用完时间"

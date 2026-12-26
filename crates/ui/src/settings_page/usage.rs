@@ -107,6 +107,11 @@ impl SettingsPage {
             v_flex().w_full().gap(crate::material::section_gap(cx)),
             section.child(cards.render(v_flex().w_full())),
             crate::settings_rows::settings_group(
+                tr!("usage.show.section"),
+                vec![self.usage_show_row(cx)],
+                cx,
+            ),
+            crate::settings_rows::settings_group(
                 tr!("usage.spend_by.section"),
                 vec![
                     self.spend_by_row(
@@ -131,6 +136,49 @@ impl SettingsPage {
                 cx,
             )
         )
+    }
+
+    fn usage_show_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let remaining = DevicePreferences::usage_shows_remaining(cx);
+        let option =
+            |value: bool, id: &'static str, label: String, description: String| SelectRowOption {
+                value,
+                id: id.into(),
+                label: label.into(),
+                description: Some(description.into()),
+                selected: value == remaining,
+            };
+        let (used, left) = (tr_s!("usage.show.used"), tr_s!("usage.show.remaining"));
+        crate::settings_rows::SelectRow::new(
+            "usage-show",
+            tr!("usage.show.title"),
+            if remaining {
+                left.clone()
+            } else {
+                used.clone()
+            },
+            vec![
+                option(
+                    false,
+                    "usage-show-used",
+                    used,
+                    tr_s!("usage.show.used_description"),
+                ),
+                option(
+                    true,
+                    "usage-show-remaining",
+                    left,
+                    tr_s!("usage.show.remaining_description"),
+                ),
+            ],
+            |remaining, _, cx| DevicePreferences::set_usage_shows_remaining(remaining, cx),
+        )
+        .reset(crate::settings_rows::reset_action(
+            "reset-usage-show",
+            remaining,
+            |_, _, cx| DevicePreferences::set_usage_shows_remaining(false, cx),
+        ))
+        .render_with(self.flip_row("usage-show", cx), cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -324,7 +372,7 @@ impl SettingsPage {
                 div()
                     .flex_none()
                     .text_meta_mono(compact, cx)
-                    .child(crate::usage::percent_label(window.used_percent))
+                    .child(crate::usage::amount_label(window, cx))
             ),
             crate::usage::window_bar(ss!("usage-window-{label}"), window, now, cx)
         )

@@ -256,6 +256,14 @@ impl DevicePreferences {
         });
     }
 
+    pub(crate) fn usage_shows_remaining(cx: &App) -> bool {
+        Self::saved(cx).is_some_and(|saved| saved.usage_shows_remaining)
+    }
+
+    pub(crate) fn set_usage_shows_remaining(remaining: bool, cx: &mut App) {
+        Self::update(cx, |saved| saved.usage_shows_remaining = remaining);
+    }
+
     pub(crate) fn tray(cx: &App) -> bool {
         Self::saved(cx).is_some_and(|saved| saved.tray)
     }
