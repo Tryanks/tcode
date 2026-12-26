@@ -215,7 +215,7 @@ jobs:
           mkdir "$RUNNER_TEMP/released"
           tar -xzf "$RUNNER_TEMP/released.tar.gz" -C "$RUNNER_TEMP/released"
           TCODE_RELEASED_0_5_9="$(find "$RUNNER_TEMP/released" -type f -name tcode-headless)" \
-            cargo nextest run -p tcode-traverse --test released --locked --run-ignored only
+            cargo nextest run --workspace --locked --run-ignored only -E 'binary_id(=tcode-traverse::released)'
 
   macos-clippy:
     name: macOS arm64 / clippy
