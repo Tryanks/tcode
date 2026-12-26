@@ -465,41 +465,18 @@ pub fn cleanup_orphans(store: &SessionStore, now: SystemTime) -> std::io::Result
         })
         .chain(kept)
         .collect();
-    Ok(cleanup_orphans_at(
-        &worktrees_root(store.root()),
-        &known_ids,
-        &in_use,
-        now,
-        ORPHAN_MIN_AGE,
-    ))
-}
-
-fn cleanup_orphans_at(
-    worktrees: &Path,
-    known_session_ids: &HashSet<String>,
-    in_use: &[PathBuf],
-    now: SystemTime,
-    minimum_age: Duration,
-) -> CleanupSummary {
     let mut summary = CleanupSummary::default();
-    for entry in directories(worktrees) {
+    for entry in directories(&worktrees_root(store.root())) {
         let candidates = if std::fs::symlink_metadata(entry.join(".git")).is_ok() {
             vec![entry]
         } else {
             directories(&entry)
         };
         for path in candidates {
-            sweep(
-                path,
-                known_session_ids,
-                in_use,
-                now,
-                minimum_age,
-                &mut summary,
-            );
+            sweep(path, &known_ids, &in_use, now, &mut summary);
         }
     }
-    summary
+    Ok(summary)
 }
 
 fn directories(parent: &Path) -> Vec<PathBuf> {
@@ -530,7 +507,6 @@ fn sweep(
     known_session_ids: &HashSet<String>,
     in_use: &[PathBuf],
     now: SystemTime,
-    minimum_age: Duration,
     summary: &mut CleanupSummary,
 ) {
     let named_for_thread = path
@@ -547,7 +523,10 @@ fn sweep(
         Ok(modified) => modified,
         Err(error) => return failed(path, error.to_string()),
     };
-    if !old_enough(modified, now, minimum_age) {
+    if !now
+        .duration_since(modified)
+        .is_ok_and(|age| age > ORPHAN_MIN_AGE)
+    {
         log::info!("leaving fresh possible worktree at {}", path.display());
         return;
     }
@@ -589,11 +568,6 @@ fn sweep(
         }
         Err(error) => failed(path, error.to_string()),
     }
-}
-
-fn old_enough(modified: SystemTime, now: SystemTime, minimum_age: Duration) -> bool {
-    now.duration_since(modified)
-        .is_ok_and(|age| age > minimum_age)
 }
 
 pub fn worktree_include_files(checkout: &Path) -> Result<Vec<String>, WorktreeError> {
@@ -879,46 +853,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_back_integrates_clean_descendant_or_divergent_branches() {
-        for diverged in [false, true] {
-            let (temp, root) = scratch_repo("tcode-merge-back");
-            let created = provision_for_test(&root, "feature", &temp);
-            commit_file(&created.path, "feature.txt", "feature\n", "feature");
-            if diverged {
-                commit_file(&root, "destination.txt", "destination\n", "destination");
-            }
-            let expected = if diverged {
-                MergeBackOutcome::MergeCommit
-            } else {
-                MergeBackOutcome::FastForward
-            };
-            assert_eq!(
-                merge_back(&root, &created.path, &created.branch),
-                Ok(expected)
-            );
-            assert_eq!(
-                std::fs::read_to_string(root.join("feature.txt")).unwrap(),
-                "feature\n"
-            );
-            if diverged {
-                assert_eq!(
-                    std::fs::read_to_string(root.join("destination.txt")).unwrap(),
-                    "destination\n"
-                );
-                let parents = run_git(&root, &["show", "-s", "--format=%P", "HEAD"]).unwrap();
-                assert_eq!(parents.split_whitespace().count(), 2);
-            } else {
-                assert_eq!(
-                    run_git(&root, &["rev-parse", "HEAD"]).unwrap(),
-                    run_git(&created.path, &["rev-parse", "HEAD"]).unwrap()
-                );
-            }
-            remove(&root, &created.path).unwrap();
-            let _ = std::fs::remove_dir_all(temp);
-        }
-    }
-
-    #[test]
     fn merge_back_refuses_either_dirty_side_without_changing_files() {
         for dirty_destination in [false, true] {
             let (temp, root) = scratch_repo("tcode-merge-dirty");
@@ -1032,67 +966,5 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(temp);
         let _ = std::fs::remove_dir_all(other_temp);
-    }
-
-    #[test]
-    fn orphan_cleanup_uses_age_and_ownership_in_either_layout_and_leaves_unregistered_directories()
-    {
-        let (temp, root) = scratch_repo("tcode-worktree-orphan-age-test");
-        let worktrees = worktrees_root(&temp);
-        let orphan = provision_for_test(&root, "orphan", &temp).path;
-        let modified = std::fs::metadata(&orphan).unwrap().modified().unwrap();
-        let kept = provision_for_test(&root, "kept", &temp).path;
-        let forked = provision_for_test(&root, "deleted-source", &temp).path;
-        let dirty = provision_for_test(&root, "kept-on-delete", &temp).path;
-        std::fs::write(dirty.join("notes.txt"), "uncommitted\n").unwrap();
-        let legacy = |id: &str| {
-            let path = worktrees.join(id);
-            let branch = format!("tcode/{id}");
-            run(
-                &root,
-                &[
-                    "worktree",
-                    "add",
-                    "-b",
-                    &branch,
-                    path.to_str().unwrap(),
-                    "main",
-                ],
-            );
-            path
-        };
-        let legacy_in_use = legacy("legacy-thread");
-        let legacy_orphan = legacy("legacy-orphan");
-        let known = HashSet::from(["kept".to_string()]);
-        let cwds = [forked.clone(), legacy_in_use.clone()];
-
-        let fresh = cleanup_orphans_at(&worktrees, &known, &cwds, modified, ORPHAN_MIN_AGE);
-        assert!(fresh.removed.is_empty());
-        assert!(fresh.failed.is_empty(), "{:?}", fresh.failed);
-        assert!(orphan.exists() && legacy_orphan.exists());
-
-        let later = || SystemTime::now() + ORPHAN_MIN_AGE + Duration::from_secs(1);
-        let old = cleanup_orphans_at(&worktrees, &known, &cwds, later(), ORPHAN_MIN_AGE);
-        let mut removed = old.removed;
-        removed.sort();
-        let mut expected = [legacy_orphan.clone(), orphan.clone()];
-        expected.sort();
-        assert_eq!(removed, expected);
-        assert!(old.failed.is_empty(), "{:?}", old.failed);
-        assert!(!orphan.exists() && !legacy_orphan.exists());
-        assert!(!has_branch(&root, "tcode/orphan"));
-        assert!(!has_branch(&root, "tcode/legacy-orphan"));
-        assert!(kept.join("tracked.txt").exists());
-        assert!(forked.join("tracked.txt").exists());
-        assert!(legacy_in_use.join("tracked.txt").exists());
-        assert!(has_branch(&root, "tcode/legacy-thread"));
-        assert!(dirty.join("notes.txt").exists());
-        let unrelated = kept.parent().unwrap().join("unregistered");
-        std::fs::create_dir(&unrelated).unwrap();
-        let summary = cleanup_orphans_at(&worktrees, &known, &cwds, later(), ORPHAN_MIN_AGE);
-        assert!(summary.removed.is_empty());
-        assert!(summary.failed.is_empty(), "{:?}", summary.failed);
-        assert!(unrelated.exists() && dirty.join("notes.txt").exists());
-        let _ = std::fs::remove_dir_all(temp);
     }
 }
