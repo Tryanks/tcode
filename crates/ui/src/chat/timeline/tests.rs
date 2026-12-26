@@ -776,11 +776,7 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
         ChatView::new(store, window_state, Some(session_id), window, cx)
     });
     cx.simulate_resize(gpui::size(px(393.), px(852.)));
-    let draw = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-    };
+    let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     assert!(list.is_following_tail());

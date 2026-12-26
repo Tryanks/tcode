@@ -1011,11 +1011,11 @@ mod tests {
     ) -> String {
         use gpui::{Modifiers, MouseButton};
         cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |root, cx| {
             let state = root.markdown.read(cx);
             let document = &state.selection.as_ref().unwrap().document;
@@ -1031,7 +1031,7 @@ mod tests {
         cx.update(super::super::init);
         let text = text.to_string();
         let (view, cx) = cx.add_window_view(|_, cx| SelectAllRoot::new(&text, cx));
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         (view, cx)
     }
 

@@ -1585,9 +1585,7 @@ mod tests {
                 let input = cx.new(|cx| crate::widgets::input::InputState::new(window, cx));
                 Viewer(DiffList::new(vec![file], Vec::new(), cx), input)
             });
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             for (selector, source) in [
                 ("diff-line-old-copy.rs-1", old),
                 ("diff-line-new-copy.rs-1", new),
@@ -1604,9 +1602,7 @@ mod tests {
                     Some(source.trim_end_matches('\n').into())
                 );
             }
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             let editor = cx
                 .debug_bounds("review-editor")
                 .expect("line-anchored review input");

@@ -473,9 +473,7 @@ mod tests {
                 window.refresh();
             });
             cx.run_until_parked();
-            cx.update(|window, cx| {
-                _ = window.draw(cx);
-            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             let bar = cx.debug_bounds("terminal-key-bar");
             assert_eq!(bar.is_some(), visible, "mobile={mobile}, focused={focused}");
         }

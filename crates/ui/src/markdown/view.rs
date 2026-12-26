@@ -531,7 +531,7 @@ mod tests {
     }
 
     fn draw_win(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     fn drag_select(
@@ -696,9 +696,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| RightClickRoot::new(cx));
         let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
 
         let link_pos = view.read_with(cx, |root, cx| {
             let link = root
@@ -770,9 +768,7 @@ mod tests {
         cx.update(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
 
         let (text_pos, link_pos) = view.read_with(cx, |root, cx| {
             let state = root.markdown.read(cx);
@@ -787,9 +783,7 @@ mod tests {
         cx.simulate_mouse_down(text_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(text_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
         let bubbled = view.read_with(cx, |root, _| *root.bubbled_right_clicks.borrow());
         assert_eq!(bubbled, 0, "right-click on plain text must not propagate");
         let markdown_focus =
@@ -802,17 +796,13 @@ mod tests {
 
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
         let markdown = view.read_with(cx, |root, _| root.markdown.clone());
         assert_eq!(selected_in(&markdown, cx), "Alpha beta\nclick");
         cx.simulate_mouse_down(text_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(text_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
         assert_eq!(
@@ -825,9 +815,7 @@ mod tests {
         cx.simulate_mouse_down(link_pos, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(link_pos, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
         let bubbled = view.read_with(cx, |root, _| *root.bubbled_right_clicks.borrow());
         assert_eq!(bubbled, 0, "right-click on a link must not propagate");
         let focused = cx.update(|window, cx| window.focused(cx));

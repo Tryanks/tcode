@@ -1397,7 +1397,7 @@ mod tests {
             });
             cx.simulate_keystrokes("tab");
             let image_focus = cx.update(|window, cx| {
-                _ = window.draw(cx);
+                window.draw(cx).clear(cx);
                 window.focused(cx).expect("tab stop")
             });
             let key = "enter";
@@ -1422,7 +1422,7 @@ mod tests {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.close_dialog(cx);
-                _ = window.draw(cx);
+                window.draw(cx).clear(cx);
             });
         }
 

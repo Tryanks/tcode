@@ -573,9 +573,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         crate::sidebar::SessionsSidebar::new(vec![workspace.clone()], window_state, cx)
     });
     cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(800.)));
-    cx.update(|window, cx| {
-        let _ = window.draw(cx);
-    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("project-header-shared").is_some());
     assert!(cx.debug_bounds("sidebar-thread-shared-thread").is_some());
     *host.scope.borrow_mut() = Scope::Space {
