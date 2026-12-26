@@ -113,13 +113,9 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
         shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
         settle(cx);
     };
-    let tap_field = |cx: &mut VisualTestContext| {
-        let card = bounds("composer-card", cx);
-        tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
-    };
     deliver_thread(&shell, &host, "thread-a", false, cx);
     settle(cx);
-    tap_field(cx);
+    tap_composer_field(cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-a"],
@@ -195,7 +191,7 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
     }
     deliver_thread(&shell, &host, "thread-a", false, cx);
     resize(cx, 1200.);
-    tap_field(cx);
+    tap_composer_field(cx);
     keys("end x enter", cx);
     draw(cx);
     assert_eq!(

@@ -212,6 +212,7 @@ fn wait_baseline(
 #[gpui::test]
 fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContext) {
     let _g = locale();
+    reduce_motion(cx);
     let (mut local, cx) = mount_local_host("model-picker-focus", cx, None, |root, disk| {
         let proj = tcode_core::project::Project::from_root(root.join("project"));
         let mut meta = tcode_core::project::SessionMeta::new(
@@ -251,16 +252,13 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
             assert_eq!(route(&shell, cx), Route::Chat);
             assert!(bound("sidebar-feature-hosts", cx));
             assert!(!bound("compact-threads-page", cx));
-            click("toggle-sidebar", cx);
-            settle(cx);
+            click_settle("toggle-sidebar", cx);
         }
-        click("model-picker", cx);
-        draw(cx);
-        let compact = shell.read_with(cx, |s, cx| s.compact(cx));
+        click_settle("model-picker", cx);
         assert_eq!(
             bound("touch-picker-sheet", cx),
-            compact,
-            "mobile={mobile} width={width}: a compact window opens a sheet"
+            mobile,
+            "only the phone opens a sheet at width {width}"
         );
         if !mobile {
             assert!(bound("model-fav-0", cx), "the picker lists the model");
@@ -271,13 +269,22 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
                 "width={width}: off a phone the search raises the keyboard"
             );
             keys("backspace backspace backspace", cx);
+            settle(cx);
+            assert!(
+                bound("model-fav-0", cx),
+                "clearing search restores the model"
+            );
         }
         keys("escape", cx);
-        draw(cx);
-        draw(cx);
+        settle(cx);
+        let picker = if mobile {
+            "touch-picker-sheet"
+        } else {
+            "model-fav-0"
+        };
         assert!(
-            !bound("touch-picker-sheet", cx),
-            "mobile={mobile} width={width}: Escape reaches the picker through its focus"
+            !bound(picker, cx),
+            "Escape closes the picker at width {width} with mobile={mobile}"
         );
     }
     local.shutdown(cx);
@@ -373,11 +380,12 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     } else {
         "ctrl-z"
     };
-    click("composer-card", cx);
-    keys("x", cx);
+    tap_composer_field(cx);
+    cx.simulate_input("x");
     draw(cx);
     keys(undo_key, cx);
-    draw(cx);
+    local.driver.round_trip(cx);
+    assert!(cx.update(|w, cx| w.has_notification::<crate::sidebar::ThreadUndo>(cx)));
     assert!(store.read_with(cx, |s, _| {
         s.sidebar_sessions()
             .iter()
@@ -469,11 +477,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         assert_eq!(a.split.read(cx).sizes()[0], px(300.));
         assert_eq!(a.sidebar_width.get(), px(300.));
     });
-    let tap_composer = |cx: &mut VisualTestContext| {
-        let card = bounds("composer-card", cx);
-        tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
-    };
-    tap_composer(cx);
+    tap_composer_field(cx);
     cx.simulate_input("half a thought");
     draw(cx);
     let _ = sent(&host);
@@ -504,7 +508,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
             "resizing must not detach or reconnect: {p:?}"
         );
     }
-    tap_composer(cx);
+    tap_composer_field(cx);
     keys("enter", cx);
     draw(cx);
     assert_eq!(

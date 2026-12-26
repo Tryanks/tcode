@@ -435,6 +435,11 @@ fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<S
     })
 }
 
+fn tap_composer_field(cx: &mut VisualTestContext) {
+    let card = bounds("composer-card", cx);
+    tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+}
+
 fn type_into(pane: &Entity<ThreadPanel>, cx: &mut VisualTestContext) {
     let bounds = pane.read_with(cx, |pane, _| pane.bounds());
     let card = cx.debug_bounds("composer-card").expect("a composer");

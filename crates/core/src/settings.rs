@@ -1361,8 +1361,14 @@ mod tests {
 
     #[test]
     fn custom_providers_get_distinct_colors_until_the_palette_is_full() {
-        let mut settings = Settings::default();
-        for i in 0..PROVIDER_COLOR_PALETTE.len() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{"acp_agents":{
+                "gemini":{"id":"gemini","name":"Gemini","launch":{"kind":"custom","command":"gemini"}},
+                "goose":{"id":"goose","name":"Goose","launch":{"kind":"custom","command":"goose"}}
+            }}"#,
+        )
+        .unwrap();
+        for i in settings.acp_agents.len()..PROVIDER_COLOR_PALETTE.len() {
             settings.profiles.insert(
                 format!("profile-{i}"),
                 ProviderProfile {
@@ -1374,9 +1380,11 @@ mod tests {
         let colors: BTreeSet<_> = settings
             .profiles
             .keys()
+            .map(String::as_str)
+            .chain(["acp:gemini", "acp:goose"])
             .map(|id| settings.provider_color(id))
             .collect();
-        assert_eq!(colors.len(), settings.profiles.len());
+        assert_eq!(colors.len(), PROVIDER_COLOR_PALETTE.len());
     }
 
     #[test]

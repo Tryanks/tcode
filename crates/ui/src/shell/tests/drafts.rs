@@ -112,8 +112,7 @@ fn new_thread_from_projects(
             "the draft raises the keyboard only off a phone"
         );
         if mobile {
-            let card = bounds("composer-card", cx);
-            tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+            tap_composer_field(cx);
             assert_eq!(
                 typed_reaches(&host, cx),
                 ["draft"],

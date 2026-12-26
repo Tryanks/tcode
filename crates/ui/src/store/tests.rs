@@ -1452,27 +1452,6 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn last_visited_changes_preserve_other_visits(cx: &mut TestAppContext) {
-    use std::collections::HashMap;
-    let (workspace, _outgoing, _incoming, _link) =
-        crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-    workspace.update(cx, |store, cx| {
-        store.settings_replica.last_visited = HashMap::from([("old".into(), 1)]);
-        store.receive(
-            envelope(
-                Topic::Settings,
-                ServerEvent::LastVisitedChanged(HashMap::from([("new".into(), 2)])),
-            ),
-            cx,
-        );
-        assert_eq!(
-            store.settings_replica.last_visited,
-            HashMap::from([("old".into(), 1), ("new".into(), 2)])
-        );
-    });
-}
-
-#[gpui::test]
 fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     use tcode_core::session::{Author, StoredEvent};
     let (workspace, _outgoing, _incoming, _link) = crate::test_client::manual_store(
@@ -1673,8 +1652,6 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
     workspace.update(cx, |store, cx| {
         store.receive(upsert("left", 100), cx);
         store.receive(upsert("shown", 100), cx);
-        store.settings_replica.last_visited =
-            std::collections::HashMap::from([("left".into(), 50), ("shown".into(), 50)]);
 
         store.set_conversation_on_screen(true, cx);
         store.show_alone("left".into(), cx);
@@ -1694,6 +1671,21 @@ fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext
 
         store.receive(upsert("shown", 120), cx);
         assert_eq!(reads(), [("shown".to_string(), 120)]);
+
+        for (id, through) in [("left", 110), ("shown", 120)] {
+            store.receive(
+                envelope(
+                    Topic::Settings,
+                    ServerEvent::LastVisitedChanged([(id.to_owned(), through)].into()),
+                ),
+                cx,
+            );
+        }
+        store.show_alone("left".into(), cx);
+        store.receive(session_snapshot("left", 0, vec![reply(1)]), cx);
+        assert_eq!(reads(), [], "the other visit did not erase this one");
+        store.receive(upsert("left", 130), cx);
+        assert_eq!(reads(), [("left".to_string(), 130)]);
     });
 }
 
