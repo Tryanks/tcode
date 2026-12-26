@@ -43,6 +43,7 @@ use gpui::{
     Task, img, rgb,
 };
 use gpui_base::PopoverState;
+use gpui_base::dock::AnyDrag;
 use gpui_base::input::{MoveDown, MoveUp};
 
 pub(crate) const CONTEXT: &str = "Composer";
@@ -145,6 +146,7 @@ fn draft_placeholder(compact: bool) -> Cow<'static, str> {
 pub struct Composer {
     compact: bool,
     column_shift: Pixels,
+    card_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     below_card: Rc<Cell<Pixels>>,
     workspace_store: Entity<WorkspaceStore>,
     session_id: Option<String>,
@@ -402,6 +404,7 @@ impl Composer {
         Self {
             compact,
             column_shift: px(0.),
+            card_bounds: Rc::default(),
             below_card: Rc::default(),
             session_id,
             workspace_store,
@@ -1817,15 +1820,11 @@ impl Composer {
         } else {
             crate::chat::CONTENT_MIN_PADDING
         });
-        let card_bottom = Rc::new(Cell::new(px(0.)));
-        let under_card = gpui::canvas(
-            clone_move!(card_bottom => move |bounds, _, _| card_bottom.set(bounds.top())),
-            |_, _, _, _| {},
-        )
-        .w_full()
-        .h_0();
+        let card = card.on_prepaint(
+            clone_move!(bounds = self.card_bounds => move |rect, _, _| bounds.set(rect)),
+        );
         let extent = gpui::canvas(
-            clone_move!(below_card = self.below_card => move |bounds, _, _| below_card.set(bounds.bottom() - card_bottom.get())),
+            clone_move!(below_card = self.below_card, card = self.card_bounds => move |bounds, _, _| below_card.set(bounds.bottom() - card.get().bottom())),
             |_, _, _, _| {},
         )
         .fill_abs();
@@ -1853,7 +1852,7 @@ impl Composer {
                     .px(PANEL_SHADOW_ROOM)
                     .overflow_y_scroll_area()
                     .children(panels),
-                kids!(v_flex().w_full().flex_none(), card, under_card, ..drawer),
+                kids!(v_flex().w_full().flex_none(), card, ..drawer),
                 ..checkout.map(|checkout| div().w_full().flex_none().child(checkout))
             ),
             extent,
@@ -2270,6 +2269,16 @@ impl Composer {
                         cx.notify();
                     }
                 }))
+                .drag_over::<AnyDrag>(clone_move!(composer => move |style, item, window, cx| {
+                    if let Some(thread) = crate::sidebar::thread_carried(item)
+                        && composer.read(cx).thread_for_drop(thread, window, cx).is_some()
+                    {
+                        let accent = cx.theme().primary;
+                        style.border_color(accent).bg(top.blend(accent.opacity(0.08)))
+                    } else {
+                        style
+                    }
+                }))
                 .on_drop(
                     move |paths: &ExternalPaths, window: &mut Window, cx: &mut App| {
                         let paths: Vec<PathBuf> = paths.paths().to_vec();
@@ -2523,6 +2532,7 @@ impl Render for ComposerField {
                             token.is_selected(),
                             cx,
                         )
+                        .dbg("composer-mention")
                         .h(token.line_height());
                         crate::widgets::menu::DropdownMenu::dropdown_menu(
                             chip,

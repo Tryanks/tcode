@@ -548,6 +548,37 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
 }
 
 #[gpui::test]
+fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    for other_host in [true, false] {
+        let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+        let (a, b) = two_host_keys();
+        let (row, source) = if other_host {
+            serve_mention_composer(&hosts[&a].host, false);
+            settle(cx);
+            ("sidebar-thread-host-b/thread-2", b)
+        } else {
+            ("sidebar-thread-host-a/thread-2", a.clone())
+        };
+        let card = bounds("composer-card", cx);
+        let edge = gpui::point(card.right() - px(2.), card.center().y);
+        drag_row(row, edge, cx);
+        assert!(bound("pane-drop-indicator", cx));
+        cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
+        draw(cx);
+        serve_thread(&hosts[&source].host, "thread-2");
+        settle(cx);
+        assert_eq!(pane_hosts(&shell, cx), [a, source]);
+        assert_eq!(
+            pane_threads(&shell, cx),
+            [Some("thread-1".into()), Some("thread-2".into())]
+        );
+        assert!(!bound("composer-mention", cx));
+    }
+}
+
+#[gpui::test]
 fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);

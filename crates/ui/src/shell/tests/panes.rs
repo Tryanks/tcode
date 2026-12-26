@@ -1,6 +1,132 @@
 use super::*;
 
 #[gpui::test]
+fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mut TestAppContext) {
+    let _g = locale();
+    for draft in [false, true] {
+        let (shell, host, cx) = mount_panes(cx);
+        serve_mention_composer(&host, draft);
+        let mut pinned = codex_meta(PANES_CWD, "pinned", 3);
+        pinned.pinned_at = Some(3);
+        pinned.title = "发布 [计划]".into();
+        let mut other = codex_meta(PANES_CWD, "thread-2", 1);
+        other.settled_at = draft.then_some(1);
+        other.project_id = Some("sample".into());
+        let (index, outside) = crate::test_client::host_index(
+            vec![codex_meta(PANES_CWD, "thread-1", 2), other, pinned],
+            vec![project("sample", "Sample", PANES_CWD, 1)],
+            Default::default(),
+        );
+        host.send1(Topic::Index, ServerEvent::IndexSnapshot(index));
+        settle(cx);
+        assert_eq!(bound("new-thread-title", cx), draft);
+        if draft {
+            click_settle("settled-recent", cx);
+            let query = std::iter::from_fn(|| host.outgoing.try_recv().ok())
+                .map(|line| decode_client_line(&line).unwrap())
+                .find(|msg| {
+                    matches!(
+                        msg.payload,
+                        ClientPayload::Query(tcode_protocol::Query::SettledSessions { .. })
+                    )
+                })
+                .expect("the settled shelf requests its page");
+            answer_query(
+                &host,
+                query.id,
+                Ok(tcode_protocol::QueryResponse::SettledSessions(
+                    tcode_protocol::SessionPage {
+                        sessions: outside,
+                        ..Default::default()
+                    },
+                )),
+            );
+            settle(cx);
+        }
+        click("composer-card", cx);
+        cx.simulate_input("see after");
+        settle(cx);
+        let card = bounds("composer-card", cx);
+        let start = gpui::point(card.left() + px(16.), card.top() + px(24.));
+        drag_row("sidebar-thread-thread-2", start, cx);
+        assert!(bound("drag-ghost-thread-thread-2", cx));
+        assert!(!bound("pane-drop-indicator", cx));
+        cx.simulate_mouse_up(start, MouseButton::Left, Default::default());
+        settle(cx);
+        assert!(card.contains(&bounds("composer-mention", cx).center()));
+        keys("backspace backspace", cx);
+        settle(cx);
+        assert!(!bound("composer-mention", cx));
+        keys("right right right right", cx);
+        let foot = gpui::point(card.center().x, card.bottom() - px(2.));
+        let pinned = bounds("sidebar-thread-pinned", cx).center();
+        cx.simulate_mouse_down(pinned, MouseButton::Left, Default::default());
+        draw(cx);
+        cx.simulate_mouse_move(
+            pinned + gpui::point(px(20.), px(0.)),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        draw(cx);
+        assert!(bound("drag-ghost-thread-pinned", cx));
+        assert!(
+            !bound("pane-drop-indicator", cx),
+            "the last drop cleared the dock preview"
+        );
+        cx.simulate_mouse_move(foot, Some(MouseButton::Left), Default::default());
+        settle(cx);
+        assert!(!bound("pane-drop-indicator", cx));
+        cx.simulate_mouse_up(foot, MouseButton::Left, Default::default());
+        settle(cx);
+        assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
+        assert!(!sent(&host).iter().any(|payload| matches!(
+            payload,
+            ClientPayload::Command(
+                Command::SendTurn { .. }
+                    | Command::PinSession { .. }
+                    | Command::UnpinSession { .. }
+                    | Command::ReorderPinned { .. }
+                    | Command::SettleSession { .. }
+                    | Command::UnsettleSession { .. }
+            )
+        )));
+        cx.simulate_input("more ");
+        settle(cx);
+        click_settle("composer-mention", cx);
+        assert!(bound("tcode-popup-menu", cx));
+        keys("escape", cx);
+        settle(cx);
+        click("send-message", cx);
+        assert_eq!(
+            turns_sent(&host),
+            [(
+                "thread-1".into(),
+                r"see [@发布 \[计划\]](tcode-thread://pinned) more after".into()
+            )]
+        );
+    }
+}
+
+#[gpui::test]
+fn a_zoomed_composer_accepts_thread_mentions(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, host, cx) = mount_panes(cx);
+    serve_mention_composer(&host, false);
+    choose_from_palette(&shell, &PaneLayout::Columns.label(), cx);
+    settle(cx);
+    keys("secondary-shift-enter", cx);
+    settle(cx);
+    assert!(bound("zoomed-pane", cx));
+    let to = bounds("composer-card", cx).center();
+    drag_row("sidebar-thread-thread-2", to, cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    settle(cx);
+    assert!(bound("composer-mention", cx));
+    assert!(bound("zoomed-pane", cx));
+    assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
+}
+
+#[gpui::test]
 fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     for beside in [true, false] {
@@ -11,7 +137,14 @@ fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContex
         } else {
             pane.center()
         };
-        drag_row("sidebar-thread-thread-2", to, cx);
+        serve_mention_composer(&host, false);
+        settle(cx);
+        let card = bounds("composer-card", cx);
+        drag_row("sidebar-thread-thread-2", card.center(), cx);
+        assert!(!bound("pane-drop-indicator", cx));
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+        settle(cx);
+        assert!(bound("pane-drop-indicator", cx));
 
         cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
         draw(cx);

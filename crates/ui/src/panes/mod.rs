@@ -630,6 +630,14 @@ impl Render for ThreadPanel {
             .when(waiting || self.zoom.overlaid, |pane| {
                 pane.track_focus(&self.focus_handle)
             })
+            .when(self.zoom.overlaid, |pane| {
+                let group = self.group();
+                pane.on_drop(move |item: &gpui_base::dock::AnyDrag, window, cx| {
+                    if let Some(group) = &group {
+                        group.read(cx).context(cx).drop_item(item.clone(), None, window, cx);
+                    }
+                })
+            })
             .when(waiting, |pane| pane.key_context(WAITING_CONTEXT))
             .on_prepaint(move |painted, window, _| {
                 bounds.set(painted.intersect(&window.content_mask().bounds));

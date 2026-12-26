@@ -234,6 +234,21 @@ impl AppShell {
             return;
         };
         let into = column.drop_landing.take();
+        if let Some((composer, title)) = pane
+            .read(cx)
+            .chat()
+            .read(cx)
+            .thread_drop_target(&thread, window, cx)
+        {
+            let title = title.to_owned();
+            composer.update(cx, |composer, cx| {
+                composer.insert_dropped_thread(thread.session_id, &title, window, cx)
+            });
+            return;
+        }
+        if column.zoom.pane().is_some() {
+            return;
+        }
         match target.placement() {
             Some(placement) => {
                 if !self.open_in_new_pane(thread, &pane, &[placement], window, cx) {
@@ -251,42 +266,29 @@ impl AppShell {
     }
 
     pub(super) fn drop_target(&self, window: &Window, cx: &App) -> Option<gpui::Bounds<Pixels>> {
-        self.column.as_ref()?.panes(cx).iter().find_map(|pane| {
-            let indicator = pane
-                .read(cx)
-                .group()?
-                .read(cx)
-                .context(cx)
-                .drop_indicator()?;
+        let column = self.column.as_ref()?;
+        let thread = self.sidebar.read(cx).dragged_session()?;
+        if column.zoom.pane().is_some() || self.pane_showing(thread, cx).is_some() {
+            return None;
+        }
+        column.panes(cx).iter().find_map(|pane| {
+            let panel = pane.read(cx);
+            let indicator = panel.group()?.read(cx).context(cx).drop_indicator()?;
+            if !indicator.bounds().contains(&window.mouse_position())
+                || panel
+                    .chat()
+                    .read(cx)
+                    .thread_drop_target(thread, window, cx)
+                    .is_some()
+            {
+                return None;
+            }
             let (bounds, to) = (indicator.bounds(), indicator.to());
-            self.drop_lands(bounds, indicator.placement(), window, cx)
+            indicator
+                .placement()
+                .is_none_or(|placement| self.split_allowed(pane, placement, window, cx))
                 .then(|| gpui::Bounds::new(bounds.origin + to.origin(), to.size()))
         })
-    }
-
-    pub(super) fn drop_lands(
-        &self,
-        bounds: gpui::Bounds<Pixels>,
-        placement: Option<gpui_base::Placement>,
-        window: &Window,
-        cx: &App,
-    ) -> bool {
-        let Some(column) = self.column.as_ref() else {
-            return false;
-        };
-        let Some(thread) = self.sidebar.read(cx).dragged_session() else {
-            return false;
-        };
-        if column.zoom.pane().is_some() || self.pane_showing(thread, cx).is_some() {
-            return false;
-        }
-        column
-            .panes(cx)
-            .into_iter()
-            .find(|pane| pane.read(cx).bounds().contains(&bounds.center()))
-            .is_some_and(|pane| {
-                placement.is_none_or(|placement| self.split_allowed(&pane, placement, window, cx))
-            })
     }
 
     pub(super) fn close_pane(
