@@ -555,7 +555,7 @@ fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppC
         let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
         let (a, b) = two_host_keys();
         let (row, source) = if other_host {
-            serve_mention_composer(&hosts[&a].host, false);
+            serve_mention_composer(&hosts[&a].host, "thread-1", false);
             settle(cx);
             ("sidebar-thread-host-b/thread-2", b)
         } else {

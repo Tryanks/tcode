@@ -5,7 +5,7 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mu
     let _g = locale();
     for draft in [false, true] {
         let (shell, host, cx) = mount_panes(cx);
-        serve_mention_composer(&host, draft);
+        serve_mention_composer(&host, "thread-1", draft);
         let mut pinned = codex_meta(PANES_CWD, "pinned", 3);
         pinned.pinned_at = Some(3);
         pinned.title = "发布 [计划]".into();
@@ -108,10 +108,43 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mu
 }
 
 #[gpui::test]
+fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent(cx: &mut TestAppContext) {
+    let _g = locale();
+    for width in [2000., 1000.] {
+        let (shell, host, cx) = mount_lead_with_agent(cx);
+        serve_mention_composer(&host, "thread-1", false);
+        let store = store_of(&shell, cx);
+        let lead = store.read_with(cx, |s, cx| {
+            crate::shell::side_host_for(&s.thread_key("thread-1"), cx)
+        });
+        open_agent_in(&store, "agent-1", lead, cx);
+        serve_thread(&host, "agent-1");
+        serve_mention_composer(&host, "agent-1", false);
+        resize(cx, width);
+        settle(cx);
+        let agent = bounds("chat-side-header", cx).center().x;
+        let to = gpui::point(agent, bounds("composer-card", cx).center().y);
+        drag_row("sidebar-thread-thread-2", to, cx);
+        assert!(!bound("pane-drop-indicator", cx));
+        cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        settle(cx);
+        assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
+        keys("enter", cx);
+        assert_eq!(
+            turns_sent(&host),
+            [(
+                "agent-1".into(),
+                "[@thread-2](tcode-thread://thread-2)".into()
+            )]
+        );
+    }
+}
+
+#[gpui::test]
 fn a_zoomed_composer_accepts_thread_mentions(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    serve_mention_composer(&host, false);
+    serve_mention_composer(&host, "thread-1", false);
     choose_from_palette(&shell, &PaneLayout::Columns.label(), cx);
     settle(cx);
     keys("secondary-shift-enter", cx);
@@ -137,7 +170,7 @@ fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContex
         } else {
             pane.center()
         };
-        serve_mention_composer(&host, false);
+        serve_mention_composer(&host, "thread-1", false);
         settle(cx);
         let card = bounds("composer-card", cx);
         drag_row("sidebar-thread-thread-2", card.center(), cx);

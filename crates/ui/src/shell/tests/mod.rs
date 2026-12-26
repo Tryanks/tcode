@@ -822,8 +822,8 @@ fn panes_index(archived: &[&str]) -> (Topic, ServerEvent) {
     ev_index(sessions.to_vec(), Vec::new())
 }
 
-fn serve_mention_composer(host: &MountedShell, draft: bool) {
-    let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
+fn serve_mention_composer(host: &MountedShell, id: &str, draft: bool) {
+    let mut status = session_status(id, std::path::Path::new(PANES_CWD));
     status.draft = draft;
     status.control = Some(tcode_protocol::ControlStatus {
         self_settle: None,

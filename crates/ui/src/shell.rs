@@ -376,6 +376,26 @@ pub(crate) fn pane_command(pane: Entity<ThreadPanel>, command: PaneCommand, cx: 
     });
 }
 
+pub(crate) fn drop_on_pane_of(
+    chat: &Entity<ChatView>,
+    item: &gpui_base::dock::AnyDrag,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let group = current_shell(cx).and_then(|shell| {
+        let panes = shell.read(cx).column.as_ref()?.panes(cx);
+        let pane = panes.iter().find(|pane| pane.read(cx).chat() == *chat)?;
+        pane.read(cx).group()
+    });
+    if let Some(group) = group {
+        let context = group.read(cx).context(cx);
+        let placement = context
+            .drop_indicator()
+            .and_then(|indicator| indicator.placement());
+        context.drop_item(item.clone(), placement, window, cx);
+    }
+}
+
 pub(crate) fn focus_pane_composer(window: &mut Window, cx: &mut App) {
     let Some(shell) = current_shell(cx) else {
         return;

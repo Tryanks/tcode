@@ -350,6 +350,17 @@ impl ChatView {
         self.side.host.as_ref().and_then(SideHost::session_id)
     }
 
+    pub(super) fn side_chat(&self) -> Option<&Entity<ChatView>> {
+        let host = self.side.host.as_ref()?;
+        Some(&host.thread.as_ref()?.chat)
+    }
+
+    pub(super) fn side_covers(&self, cx: &App) -> bool {
+        self.side.host.is_some()
+            && self.side.slot == SideMode::Overlay
+            && !self.window_state.read(cx).compact
+    }
+
     pub(super) fn side_targets(&self) -> impl Iterator<Item = &SideTarget> {
         [&self.side.host, &self.side.leaving]
             .into_iter()
@@ -951,9 +962,16 @@ impl ChatView {
         content: AnyElement,
         morph: Option<Morphing>,
         live: bool,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> crate::motion::expand::Morph {
-        let surface = crate::material::card_raised(cx).occlude().p_0().gap_0();
+        let lead = cx.entity();
+        let surface = crate::material::card_raised(cx)
+            .occlude()
+            .on_drop(move |item: &gpui_base::dock::AnyDrag, window, cx| {
+                crate::shell::drop_on_pane_of(&lead, item, window, cx)
+            })
+            .p_0()
+            .gap_0();
         let surface = crate::motion::expand::Morph::new(
             surface,
             crate::material::radius_card(cx),
@@ -1046,7 +1064,7 @@ impl ChatView {
         content: AnyElement,
         morph: Option<Morphing>,
         live: bool,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let sheet = div()
             .absolute()
