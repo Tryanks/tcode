@@ -634,6 +634,9 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
         draw(cx);
         let send = cx.debug_bounds("send-message").expect("send button");
         cx.simulate_click(send.center(), Modifiers::default());
+        assert!(driver.link.pending_commands().iter().any(|(_, command)| {
+            matches!(command, Command::SendTurn { session_id: target, .. } if target == &session_id)
+        }), "the click sent the message for {case:?}");
         driver.wait_until(cx, "the send's outcome", |cx| {
             store.read_with(cx, |store, cx| {
                 let deliveries = store.delivery_messages_for(Some(&session_id), cx);

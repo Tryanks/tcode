@@ -220,12 +220,16 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     answer_git_diff(
         &host,
         read,
-        &created_files(&[("added.rs", 20), ("long.rs", 100)]),
+        &created_files(&[("added.rs", 20), ("long.rs", line), ("next.rs", 60)]),
     );
     settle(cx);
     assert!(
         !bound("diff-line-new-added.rs-1", cx),
         "the file listed above is out of view"
+    );
+    assert!(
+        bound("diff-line-new-next.rs-1", cx),
+        "the new file just below the reading position has arrived"
     );
     let after = cx
         .debug_bounds(selector(line))
