@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::test_support::cmd;
 
 #[test]
 fn archive_and_unarchive_apply_exact_timestamp_cascades() {
@@ -17,8 +18,8 @@ fn archive_and_unarchive_apply_exact_timestamp_cascades() {
     }
     let state = cx.new_entity(TestClientState::new(store.clone()));
 
-    state.update(cx, |s, cx| {
-        s.archive_session("parent", cx);
+    state.cmd_ok(cx, cmd::archive("parent"));
+    let archived_at = state.read(|s| {
         let archived_at = s
             .sessions
             .iter()
@@ -31,22 +32,21 @@ fn archive_and_unarchive_apply_exact_timestamp_cascades() {
                 .iter()
                 .all(|m| m.archived_at == Some(archived_at))
         );
-        let gc = s
-            .sessions
-            .iter_mut()
-            .find(|m| m.id == "grandchild")
-            .unwrap();
-        gc.archived_at = Some(archived_at + 1);
-        let gc = gc.clone();
-        s.persist_meta(&gc, cx);
-
-        s.unarchive_session("parent", cx);
+        archived_at
+    });
+    let unarchive = |id: &str| Command::UnarchiveSession {
+        session_id: id.into(),
+    };
+    state.cmd_ok(cx, unarchive("grandchild"));
+    cx.clock.advance(Duration::from_secs(1));
+    state.cmd_ok(cx, cmd::archive("grandchild"));
+    state.cmd_ok(cx, unarchive("parent"));
+    state.read(|s| {
         let at = |id: &str| s.sessions.iter().find(|m| m.id == id).unwrap().archived_at;
         assert_eq!(at("parent"), None);
         assert_eq!(at("child"), None);
         assert_eq!(at("grandchild"), Some(archived_at + 1));
     });
-    cx.run_until_parked();
     let persisted = store.load_index().unwrap();
     assert!(
         persisted
@@ -334,7 +334,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             (attachments.len(), attachments[0].data_base64.as_str()),
             (1, "AQID")
         );
-        cx.run_until_parked();
         assert!(
             scripted.commands.try_recv().is_err() && providers.count() == launches,
             "duplicate requests coalesce"

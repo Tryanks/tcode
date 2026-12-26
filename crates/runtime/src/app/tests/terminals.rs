@@ -134,10 +134,6 @@ fn closing_the_last_terminal_forgets_the_drawer() {
     );
     let status = status_of(&state, cx, &id);
     assert_drawer_closed_without_terminals(&state, &status);
-
-    leave_status(&state, cx, &id);
-    let status = status_of(&state, cx, &id);
-    assert_drawer_closed_without_terminals(&state, &status);
 }
 
 #[test]

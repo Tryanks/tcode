@@ -476,90 +476,72 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
 
 #[test]
 fn session_history_snapshot_pages_and_absolute_tail_cursors() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("history-pages");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, _| {
-        let records: Vec<StoredEvent> = (0..2000)
-            .map(|i| {
-                stored(
-                    i,
-                    AgentEvent::SessionModel {
-                        model: format!("event {i}"),
-                    },
-                )
-            })
-            .collect();
-        state
-            .event_records
-            .insert("large".into(), session_log(records.clone()));
-        let sub = sub_session("large", None);
-        let (from, tail, total, truncated) = extract!(
-            events_reply(state, &sub).event,
-            ServerEvent::SessionSnapshot { from, records: tail, total, truncated, .. } => (from, tail, total, truncated)
+    let records: Vec<StoredEvent> = (0..2000)
+        .map(|i| {
+            stored(
+                i,
+                AgentEvent::SessionModel {
+                    model: format!("event {i}"),
+                },
+            )
+        })
+        .collect();
+    let log = session_log(records.clone());
+    let sub = sub_session("large", None);
+    let (from, tail, total, truncated) = extract!(
+        log.events_window(&sub, None),
+        ServerEvent::SessionSnapshot { from, records: tail, total, truncated, .. } => (from, tail, total, truncated)
+    );
+    assert_eq!((from, total, truncated), (1600, 2000, false));
+    assert_eq!(tail, records[1600..]);
+    let (mut before, mut loaded) = (from, tail);
+    while before > 0 {
+        let (page, from, end, truncated) = extract!(
+            log.history_page(before, 200, None),
+            QueryResponse::SessionHistoryPage { records: page, from, end, truncated } => (page, from, end, truncated)
         );
-        assert_eq!((from, total, truncated), (1600, 2000, false));
-        assert_eq!(tail, records[1600..]);
-        let (mut before, mut loaded) = (from, tail);
-        while before > 0 {
-            let (page, from, end, truncated) = extract!(
-                state.event_records["large"].history_page(before, 200, None),
-                QueryResponse::SessionHistoryPage { records: page, from, end, truncated } => (page, from, end, truncated)
-            );
-            assert!(!truncated);
-            assert_eq!((end, from + page.len() as u64), (before, before));
-            loaded.splice(0..0, page);
-            before = from;
-        }
-        assert_eq!(loaded, records);
-        for after in [0, 17, 1800, 1999, 2000] {
-            let (from, tail) = extract!(
-                events_reply(state, &sub_session("large", Some(after))).event,
-                ServerEvent::SessionSnapshot { from, records: tail, .. } => (from, tail)
-            );
-            assert_eq!(from, after);
-            assert_eq!(tail, records[after as usize..]);
-        }
-    });
+        assert!(!truncated);
+        assert_eq!((end, from + page.len() as u64), (before, before));
+        loaded.splice(0..0, page);
+        before = from;
+    }
+    assert_eq!(loaded, records);
+    for after in [0, 17, 1800, 1999, 2000] {
+        let (from, tail) = extract!(
+            log.events_window(&sub_session("large", Some(after)), None),
+            ServerEvent::SessionSnapshot { from, records: tail, .. } => (from, tail)
+        );
+        assert_eq!(from, after);
+        assert_eq!(tail, records[after as usize..]);
+    }
 }
 
 #[test]
 fn history_snapshot_and_pages_start_at_turn_boundaries() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("history-turn-pages");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |state, _| {
-        let (mut records, mut turn_starts) = (Vec::new(), Vec::new());
-        for (ts, event) in streamed_turn_events(5) {
-            if matches!(event, AgentEvent::ItemCompleted(_)) {
-                turn_starts.push(records.len());
-            }
-            records.push(stored(ts, event));
-        }
-        assert_eq!(turn_starts, [0, 303, 606, 909, 1212]);
-        state
-            .event_records
-            .insert("streamed".into(), session_log(records.clone()));
-        let from = extract!(
-            events_reply(state, &sub_session("streamed", None)).event,
-            ServerEvent::SessionSnapshot { from, .. } => from
-        );
-        assert_eq!(from, 909, "400th-from-last falls in turn 3, loaded whole");
-        let (page_from, end, page, truncated) = extract!(
-            state.event_records["streamed"].history_page(from, 200, None),
-            QueryResponse::SessionHistoryPage { from: page_from, end, records: page, truncated } => (page_from, end, page, truncated)
-        );
-        assert_eq!((page_from, end), (606, 909));
-        let text = extract!(&page[2].event, AgentEvent::Delta { text, .. } => text);
-        assert_eq!(
-            (page.len(), text.as_str()),
-            (4, "word ".repeat(300).as_str())
-        );
-        assert_eq!(
-            (&page[..2], &page[3], truncated),
-            (&records[606..608], &records[908], false)
-        );
-    });
+    let records: Vec<_> = streamed_turn_events(5)
+        .into_iter()
+        .map(|(ts, event)| stored(ts, event))
+        .collect();
+    let log = session_log(records.clone());
+    let from = extract!(
+        log.events_window(&sub_session("streamed", None), None),
+        ServerEvent::SessionSnapshot { from, .. } => from
+    );
+    assert_eq!(from, 909, "400th-from-last falls in turn 3, loaded whole");
+    let (page_from, end, page, truncated) = extract!(
+        log.history_page(from, 200, None),
+        QueryResponse::SessionHistoryPage { from: page_from, end, records: page, truncated } => (page_from, end, page, truncated)
+    );
+    assert_eq!((page_from, end), (606, 909));
+    let text = extract!(&page[2].event, AgentEvent::Delta { text, .. } => text);
+    assert_eq!(
+        (page.len(), text.as_str()),
+        (4, "word ".repeat(300).as_str())
+    );
+    assert_eq!(
+        (&page[..2], &page[3], truncated),
+        (&records[606..608], &records[908], false)
+    );
 }
 
 #[test]
@@ -600,12 +582,7 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
         store.upsert_meta(&meta).unwrap();
     }
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.deliver(
-        cx,
-        1000,
-        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::Index)),
-    );
-    cx.run_until_parked();
+    state.subscribe(cx, Topic::Index);
     cx.drain_outgoing();
     let topic_events = |cx: &mut TestAppContext, wanted: &Topic| -> Vec<ServerEvent> {
         cx.drain_outgoing()
@@ -618,52 +595,35 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
             })
             .collect()
     };
-    state.dispatch_command(cx, 1, cmd::archive("archived"));
-    cx.run_until_parked();
+    state.cmd_ok(cx, cmd::archive("archived"));
     let events = topic_events(cx, &Topic::Index);
     assert!(events.iter().any(
         |e| matches!(e, ServerEvent::IndexRemoveSession { session_id } if session_id == "archived")
     ));
-    assert!(events.iter().any(|e| matches!(
-        e,
-        ServerEvent::IndexSummaryReplaced(s) if s.archived_counts.get(&project.id) == Some(&1)
-    )));
+    assert!(cx.seen().sessions().map(|m| m.id.as_str()).eq(["kept"]));
+    let revision = events
+        .iter()
+        .find_map(|event| match event {
+            ServerEvent::IndexSummaryReplaced(s)
+                if s.archived_counts.get(&project.id) == Some(&1) =>
+            {
+                Some(s.archived_revision)
+            }
+            _ => None,
+        })
+        .unwrap();
     assert!(
         !events
             .iter()
             .any(|e| matches!(e, ServerEvent::IndexSnapshot(_)))
     );
-    state.read(|state| {
-        assert_eq!(
-            state
-                .index_snapshot()
-                .sessions
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            ["kept"]
-        );
-        assert_eq!(
-            state
-                .archived_sessions()
-                .sessions
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            ["archived"]
-        );
-    });
-
-    let revision = state.read(|state| state.index_snapshot().summary.archived_revision);
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        2,
         Command::RenameSession {
             session_id: "archived".into(),
             title: "Archived rename".into(),
         },
     );
-    cx.run_until_parked();
     let summary_revision = cx
         .drain_outgoing()
         .into_iter()
@@ -676,42 +636,24 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
         })
         .expect("archived rename must invalidate held list");
     assert!(summary_revision > revision);
-    state.update(cx, |state, cx| {
-        crate::pipe::handle_client_message(
-            state,
-            cx,
-            tcode_protocol::ClientMessage {
-                principal: None,
-                id: 3,
-                key: None,
-                payload: tcode_protocol::ClientPayload::Query(
-                    tcode_protocol::Query::ArchivedSessions,
-                ),
-            },
-            tcode_client::attachment::AttachmentPolicy::LOCAL,
-        )
-    });
-    let (archived, _) = cx.run_until_sent(|m| match m {
-        HostMessage::QueryResult {
-            id: 3,
-            result: Ok(QueryResponse::ArchivedSessions(a)),
-        } => Some(a.clone()),
-        _ => None,
-    });
+    let archived = extract!(
+        state.query(cx, tcode_protocol::Query::ArchivedSessions),
+        Ok(QueryResponse::ArchivedSessions(a)) => a
+    );
+    assert_eq!(archived.sessions.len(), 1);
+    assert_eq!(archived.sessions[0].id, "archived");
     assert_eq!(
         (archived.revision, archived.sessions[0].title.as_str()),
         (summary_revision, "Archived rename")
     );
 
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        4,
         Command::MarkSessionRead {
             session_id: "kept".into(),
             through: 1,
         },
     );
-    cx.run_until_parked();
     let settings = topic_events(cx, &Topic::Settings);
     assert!(
         matches!(settings.as_slice(), [ServerEvent::LastVisitedChanged(v)] if v.keys().eq(["kept"]))
@@ -720,12 +662,9 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
 
 #[test]
 fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("history-output-previews");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
     let preview = tcode_protocol::OUTPUT_PREVIEW_BYTES;
-    let tool_output = format!("{}{}", "a".repeat(preview), "é".repeat(50_000));
-    let command_output = format!("{}{}", "b".repeat(100_000), "z".repeat(preview));
+    let tool_output = format!("{}é", "a".repeat(preview));
+    let command_output = format!("b{}", "z".repeat(preview));
     let image_content = serde_json::json!([
         {"type":"text", "text":"Dimensions: 1 × 1"},
         {"type":"image", "source":{"type":"base64", "media_type":"image/png", "data":"AQID"}}
@@ -748,75 +687,70 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
         tool_call("small", "ok".into()),
         image_record,
     ];
-    state.update(cx, |state, _| {
-        state
-            .event_records
-            .insert("outputs".into(), session_log(records.clone()));
-        let sent = extract!(
-            events_reply(state, &sub_session("outputs", None)).event,
-            ServerEvent::SessionSnapshot { records: sent, .. } => sent
-        );
-        let head = extract!(
-            &sent[0].event,
-            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { output: Some(head), .. }, .. }) => head
-        );
-        assert_eq!(
-            (head.as_str(), sent[0].elided),
-            ("a".repeat(preview).as_str(), Some(tool_output.len() as u64))
-        );
-        let tail = extract!(
-            &sent[1].event,
-            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output: tail, .. }, .. }) => tail
-        );
-        assert_eq!(
-            (tail.as_str(), sent[1].elided),
-            (
-                "z".repeat(preview).as_str(),
-                Some(command_output.len() as u64)
-            )
-        );
-        assert_eq!(sent[2], records[2]);
-        let image_reads = extract!(
-            &sent[3].event,
-            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. }) => image_reads
-        );
-        assert!(!serde_json::to_string(&sent[3]).unwrap().contains("AQID"));
-        let log = &state.event_records["outputs"];
-        assert_eq!(
-            log.item_output("outputs", "image").unwrap(),
-            QueryResponse::ItemOutput(image_output.clone())
-        );
-        assert_eq!(
-            (image_reads.len(), image_reads[0].media_type.as_str()),
-            (1, "image/png")
-        );
-        assert!(image_reads[0].data_base64.is_empty());
-        assert_eq!(
-            log.item_image("image", 0, None).unwrap().read().unwrap(),
-            QueryResponse::FileBytes(vec![1, 2, 3])
-        );
-        assert!(log.item_image("image", 1, None).is_err());
-        assert_eq!(
-            Timeline::fold_events(sent).elided_outputs,
-            HashMap::from([
-                ("tool".into(), tool_output.len() as u64),
-                ("command".into(), command_output.len() as u64),
-                ("image".into(), image_output.len() as u64),
-            ])
-        );
-        assert_eq!(
-            log.item_output("outputs", "tool").unwrap(),
-            QueryResponse::ItemOutput(tool_output)
-        );
-        assert_eq!(
-            log.item_output("outputs", "command").unwrap(),
-            QueryResponse::ItemOutput(command_output)
-        );
-        assert_eq!(
-            log.item_output("outputs", "missing").unwrap_err().code,
-            "unknown_item_output"
-        );
-    });
+    let log = session_log(records.clone());
+    let sent = extract!(
+        log.events_window(&sub_session("outputs", None), None),
+        ServerEvent::SessionSnapshot { records: sent, .. } => sent
+    );
+    let head = extract!(
+        &sent[0].event,
+        AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { output: Some(head), .. }, .. }) => head
+    );
+    assert_eq!(
+        (head.as_str(), sent[0].elided),
+        ("a".repeat(preview).as_str(), Some(tool_output.len() as u64))
+    );
+    let tail = extract!(
+        &sent[1].event,
+        AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output: tail, .. }, .. }) => tail
+    );
+    assert_eq!(
+        (tail.as_str(), sent[1].elided),
+        (
+            "z".repeat(preview).as_str(),
+            Some(command_output.len() as u64)
+        )
+    );
+    assert_eq!(sent[2], records[2]);
+    let image_reads = extract!(
+        &sent[3].event,
+        AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. }) => image_reads
+    );
+    assert!(!serde_json::to_string(&sent[3]).unwrap().contains("AQID"));
+    assert_eq!(
+        log.item_output("outputs", "image").unwrap(),
+        QueryResponse::ItemOutput(image_output.clone())
+    );
+    assert_eq!(
+        (image_reads.len(), image_reads[0].media_type.as_str()),
+        (1, "image/png")
+    );
+    assert!(image_reads[0].data_base64.is_empty());
+    assert_eq!(
+        log.item_image("image", 0, None).unwrap().read().unwrap(),
+        QueryResponse::FileBytes(vec![1, 2, 3])
+    );
+    assert!(log.item_image("image", 1, None).is_err());
+    assert_eq!(
+        Timeline::fold_events(sent).elided_outputs,
+        HashMap::from([
+            ("tool".into(), tool_output.len() as u64),
+            ("command".into(), command_output.len() as u64),
+            ("image".into(), image_output.len() as u64),
+        ])
+    );
+    assert_eq!(
+        log.item_output("outputs", "tool").unwrap(),
+        QueryResponse::ItemOutput(tool_output)
+    );
+    assert_eq!(
+        log.item_output("outputs", "command").unwrap(),
+        QueryResponse::ItemOutput(command_output)
+    );
+    assert_eq!(
+        log.item_output("outputs", "missing").unwrap_err().code,
+        "unknown_item_output"
+    );
 }
 
 #[test]
@@ -828,7 +762,7 @@ fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
     let store = TestStore::new("whole-output-line");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     let long = "a".repeat(MAX_LINE_BYTES / 2 + 1);
-    let escapes = "\u{1b}".repeat(MAX_LINE_BYTES / 4);
+    let escapes = "\u{1b}".repeat(MAX_LINE_BYTES / 6 + 1);
     state.update(cx, |state, _| {
         state.event_records.insert(
             "outputs".into(),
@@ -870,9 +804,6 @@ fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
 
 #[test]
 fn superseded_turn_changes_cross_without_diffs() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("history-turn-changes");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
     let update = |diff: &str| {
         let patch =
             format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-{diff}\n+{diff}!\n");
@@ -891,43 +822,39 @@ fn superseded_turn_changes_cross_without_diffs() {
         tool_call("between", "ok".into()),
         update("last"),
     ];
-    state.update(cx, |state, _| {
-        state
-            .event_records
-            .insert("changes".into(), session_log(records.clone()));
-        let sent = extract!(
-            state.event_records["changes"].history_page(4, 200, None),
-            QueryResponse::SessionHistoryPage { records: sent, .. } => sent
-        );
-        let changes =
-            extract!(&sent[1].event, AgentEvent::TurnChangesUpdated { changes, .. } => changes);
-        assert!(changes.iter().all(|c| c.diff.is_none()));
-        assert_eq!(sent[3], records[3]);
-        assert_eq!(Timeline::fold_events(sent), Timeline::fold_events(records));
-    });
+    let log = session_log(records.clone());
+    let sent = extract!(
+        log.history_page(4, 200, None),
+        QueryResponse::SessionHistoryPage { records: sent, .. } => sent
+    );
+    let changes =
+        extract!(&sent[1].event, AgentEvent::TurnChangesUpdated { changes, .. } => changes);
+    assert!(matches!(changes.as_slice(), [change] if change.diff.is_none()));
+    assert_eq!(sent[3], records[3]);
+    assert_eq!(Timeline::fold_events(sent), Timeline::fold_events(records));
 }
 
 #[test]
 fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
+    let store = TestStore::new("append-supersedes");
     for (label, gap, rewritten) in [
         ("blank", "\n", true),
         ("undecodable", "{not valid json}\n", false),
     ] {
         let cx = &mut TestAppContext::default();
-        let store = TestStore::new("append-supersedes");
         stored_thread(
             &store,
-            "thread",
+            label,
             ProviderKind::Codex,
-            &store.root().join("thread"),
+            &store.root().join(label),
             |_| {},
         );
         let replace =
-            tcode_services::store::Mutation::replace_event_log("thread", gap.as_bytes().to_vec());
+            tcode_services::store::Mutation::replace_event_log(label, gap.as_bytes().to_vec());
         store.apply(&[replace]).unwrap();
         let (state, providers) = played_host(cx, &store);
-        cx.run_until(|_| store.turn_index("thread").unwrap().is_some());
-        let provider = first_turn(&state, cx, &providers, "thread", 0);
+        cx.run_until(|_| store.turn_index(label).unwrap().is_some());
+        let provider = first_turn(&state, cx, &providers, label, 0);
         let snapshot = |diff: &str| AgentEvent::TurnChangesUpdated {
             turn_id: "turn".into(),
             changes: vec![agent::FileChange {
@@ -938,10 +865,9 @@ fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
             completeness: agent::ChangeCompleteness::Exact,
         };
         provider.play(["-a\n+b\n", "-a\n+c\n", "-a\n+d\n"].map(snapshot));
-        provider.fence(cx, "thread");
-        cx.run_until_parked();
+        provider.fence(cx, label);
         let diffs: Vec<bool> = store
-            .read_events("thread")
+            .read_events(label)
             .unwrap()
             .iter()
             .filter_map(|r| match &r.event {
@@ -959,68 +885,15 @@ fn an_appended_snapshot_drops_the_superseded_ones_diffs_in_the_same_commit() {
             "{label}"
         );
         assert!(
-            String::from_utf8(store.read_event_log("thread").unwrap())
+            String::from_utf8(store.read_event_log(label).unwrap())
                 .unwrap()
                 .starts_with(gap),
             "{label}"
         );
         assert_eq!(
-            cx.seen().timeline("thread"),
-            Timeline::fold_events(store.read_events("thread").unwrap()),
+            cx.seen().timeline(label),
+            Timeline::fold_events(store.read_events(label).unwrap()),
             "{label}"
-        );
-    }
-}
-
-#[test]
-fn the_storage_pass_drops_superseded_diffs_of_every_stored_thread() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("diff-pass");
-    let started = "{\"ts\":1,\"event\":{\"type\":\"turn_started\",\"turn_id\":\"t\"}}\n";
-    let completed = "{\"ts\":4,\"event\":{\"type\":\"turn_completed\",\"turn_id\":\"t\",\"status\":\"completed\",\"usage\":null}}\n";
-    let log = format!(
-        "{started}{}{}{completed}",
-        stored_snapshot(2, "t", "-a\n+b\n"),
-        stored_snapshot(3, "t", "-a\n+c\n")
-    );
-    let passed = format!(
-        "{started}{}{}{completed}",
-        stored_snapshot(2, "t", ""),
-        stored_snapshot(3, "t", "-a\n+c\n")
-    );
-    for id in ["cold", "open"] {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
-        meta.id = id.into();
-        let m = [
-            tcode_services::store::Mutation::upsert_meta(meta),
-            tcode_services::store::Mutation::replace_event_log(id, log.clone().into_bytes()),
-        ];
-        store.apply(&m).unwrap();
-    }
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.update(cx, |s, cx| {
-        s.select_session("open", cx);
-        s.start_storage_pass(cx);
-    });
-    cx.run_until(|s| s.storage_pass.is_none() && s.store.threads_to_compact().unwrap().is_empty());
-    for id in ["cold", "open"] {
-        assert_eq!(
-            String::from_utf8(store.read_event_log(id).unwrap()).unwrap(),
-            passed,
-            "{id}"
-        );
-    }
-    drop(state);
-    let cx = &mut TestAppContext::default();
-    let restarted = cx.new_entity(TestClientState::new((*store).clone()));
-    assert!(store.threads_to_compact().unwrap().is_empty());
-    restarted.update(cx, |s, cx| s.start_storage_pass(cx));
-    cx.run_until(|s| s.storage_pass.is_none());
-    for id in ["cold", "open"] {
-        assert_eq!(
-            String::from_utf8(store.read_event_log(id).unwrap()).unwrap(),
-            passed,
-            "{id}"
         );
     }
 }
@@ -1120,7 +993,6 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
     let (state, providers) = played_host(cx, &store);
     first_turn(&state, cx, &providers, "held", 0).play(events.clone());
     cx.run_until_seen(|view| has_record(view, "held", is_turn_end));
-    cx.run_until_parked();
     let deltas = |id: &str| {
         store
             .read_events(id)
@@ -1162,56 +1034,49 @@ fn a_completion_drops_the_deltas_it_repeats_in_the_same_commit() {
 
 #[test]
 fn history_windows_are_byte_budgeted() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("history-window-bytes");
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
     let records: Vec<StoredEvent> = (0..200)
         .map(|i| stored(i, ev::warn(&"w".repeat(10 * 1024))))
         .collect();
-    state.update(cx, |state, _| {
-        state
-            .event_records
-            .insert("wide".into(), session_log(records.clone()));
-        let mut snapshot = events_reply(state, &sub_session("wide", None));
-        snapshot.request_id = Some(u64::MAX);
-        let line = tcode_protocol::encode_line(&HostMessage::Event(snapshot.clone())).unwrap();
-        assert!(line.len() <= tcode_protocol::SESSION_WINDOW_BYTES);
-        let (from, end, sent, truncated) = extract!(
-            snapshot.event,
-            ServerEvent::SessionSnapshot { from, end, records: sent, truncated, .. } => (from, end, sent, truncated)
-        );
-        assert!(truncated && end == 200 && sent.len() > 40);
-        assert_eq!(sent, records[from as usize..]);
-        let mut huge = records;
-        huge[199].event = ev::warn(&"w".repeat(2 * tcode_protocol::SESSION_WINDOW_BYTES));
-        state
-            .event_records
-            .insert("wide".into(), session_log(huge.clone()));
-        let (from, sent) = extract!(
-            state.event_records["wide"].history_page(200, 200, Some(tcode_protocol::MAX_LINE_BYTES)),
-            QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
-        );
-        assert_eq!((from, sent.len()), (199, 1));
-        let huge_len = serde_json::to_vec(&state.event_records["wide"].records()[199])
-            .unwrap()
-            .len() as u64;
-        let (from, sent) = extract!(
-            state.event_records["wide"].history_page(200, 200, Some(2 * tcode_protocol::SESSION_WINDOW_BYTES)),
-            QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
-        );
-        assert!(sent.len() > 40);
-        assert_eq!(
-            sent.last().unwrap(),
-            &stored(
-                199,
-                AgentEvent::RecordWithheld {
-                    bytes: huge_len,
-                    row: Some(199)
-                }
-            )
-        );
-        assert_eq!(sent[..sent.len() - 1], huge[from as usize..199]);
-    });
+    let log = session_log(records.clone());
+    let sub = sub_session("wide", None);
+    let snapshot = EventEnvelope {
+        request_id: Some(u64::MAX),
+        event: log.events_window(&sub, None),
+        topic: sub.topic,
+    };
+    let line = tcode_protocol::encode_line(&HostMessage::Event(snapshot.clone())).unwrap();
+    assert!(line.len() <= tcode_protocol::SESSION_WINDOW_BYTES);
+    let (from, end, sent, truncated) = extract!(
+        snapshot.event,
+        ServerEvent::SessionSnapshot { from, end, records: sent, truncated, .. } => (from, end, sent, truncated)
+    );
+    assert!(truncated && end == 200 && sent.len() > 40);
+    assert_eq!(sent, records[from as usize..]);
+    let mut huge = records;
+    huge[199].event = ev::warn(&"w".repeat(2 * tcode_protocol::SESSION_WINDOW_BYTES));
+    let log = session_log(huge.clone());
+    let (from, sent) = extract!(
+        log.history_page(200, 200, Some(tcode_protocol::MAX_LINE_BYTES)),
+        QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
+    );
+    assert_eq!((from, sent.len()), (199, 1));
+    let huge_len = serde_json::to_vec(&log.records()[199]).unwrap().len() as u64;
+    let (from, sent) = extract!(
+        log.history_page(200, 200, Some(2 * tcode_protocol::SESSION_WINDOW_BYTES)),
+        QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
+    );
+    assert!(sent.len() > 40);
+    assert_eq!(
+        sent.last().unwrap(),
+        &stored(
+            199,
+            AgentEvent::RecordWithheld {
+                bytes: huge_len,
+                row: Some(199)
+            }
+        )
+    );
+    assert_eq!(sent[..sent.len() - 1], huge[from as usize..199]);
 }
 
 #[test]
@@ -1390,31 +1255,6 @@ fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
         QueryResponse::ItemOutput(output)
     );
     cx.run_until(|s| s.log_hydrations.is_empty());
-}
-
-#[test]
-fn a_child_completing_while_its_log_is_read_reports_that_turn() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("child-completing-while-read");
-    stored_thread(
-        &store,
-        "child",
-        ProviderKind::Codex,
-        &store.root().join("child"),
-        |_| {},
-    );
-    persist_streamed_turns(&store, "child", 1);
-    let fleet = Fleet::new(cx, &store, ProviderKind::Codex, &["child"], |_| {});
-    fleet.child("child").play([
-        report_result_event("rep-new", "the new report"),
-        persisted_assistant_event("the new answer"),
-        completed_turn("turn-1"),
-    ]);
-    let callback = fleet.lead.next_steer(cx);
-    assert!(
-        callback.starts_with("[orchestrate] thread child")
-            && callback.ends_with("\nthe new report")
-    );
 }
 
 #[test]

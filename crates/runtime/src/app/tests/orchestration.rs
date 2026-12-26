@@ -177,7 +177,6 @@ fn only_report_result_reaches_the_lead_and_a_silent_child_is_reminded_then_falle
 #[test]
 fn a_child_waking_itself_reports_to_its_lead_once() {
     use tcode_core::settlement::AgentReport;
-    const RECORDING: &str = include_str!("../fixtures/monitor_wakeups_child.jsonl");
 
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-orchestrate-monitor-wakeups");
@@ -186,34 +185,18 @@ fn a_child_waking_itself_reports_to_its_lead_once() {
             m.title = "改写样例说明（10 条）".into();
         }
     });
-    let records: Vec<StoredEvent> = RECORDING
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    let last_turn = records
-        .iter()
-        .rev()
-        .find_map(|r| match &r.event {
-            AgentEvent::TurnCompleted { turn_id, .. } => Some(turn_id.clone()),
-            _ => None,
-        })
-        .unwrap();
     let child = fleet.child("child");
-    for record in records
-        .into_iter()
-        .skip_while(|r| !matches!(&r.event, AgentEvent::TurnStarted { .. }))
-        .skip(1)
-    {
-        let monitor_started = matches!(&record.event, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. }) if name == "Monitor");
-        if matches!(&record.event, AgentEvent::TurnCompleted { turn_id, .. } if *turn_id == last_turn)
-        {
-            child.play([AgentEvent::BackgroundTasksChanged { count: 0 }]);
-        }
-        child.play([record.event]);
-        if monitor_started {
-            child.play([AgentEvent::BackgroundTasksChanged { count: 1 }]);
-        }
-    }
+    child.play([
+        AgentEvent::BackgroundTasksChanged { count: 1 },
+        completed_turn("turn-1"),
+        ev::turn_started("turn-2"),
+        ev::assistant("progress", "Four of 10 done."),
+        completed_turn("turn-2"),
+        ev::turn_started("turn-3"),
+        report_result_event("rep", "<report>"),
+        AgentEvent::BackgroundTasksChanged { count: 0 },
+        completed_turn("turn-3"),
+    ]);
     let callbacks = fleet.callbacks(cx, &["child"]);
     assert_eq!(callbacks.len(), 1);
     assert!(

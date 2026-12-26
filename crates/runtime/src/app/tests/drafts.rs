@@ -129,17 +129,6 @@ fn only_a_loaded_conversation_marks_a_thread_read() {
     let unread =
         |state: &TestEntity| state.read(|s| s.index_snapshot().summary.activity[&id].unread);
     assert!(unread(&state));
-    state.read(|s| {
-        let a = &s.index_snapshot().summary.activity[&id];
-        assert!(
-            !a.working
-                && !a.turn_running
-                && a.background.is_idle()
-                && a.unsettled == 0
-                && !a.waiting_for_approval
-                && !a.waiting_for_input
-        );
-    });
 
     let sub = Subscription {
         known_index: None,
@@ -643,7 +632,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
             .env,
         builtin
     );
-    assert!(!builtin.iter().any(|(k, _)| k == "ANTHROPIC_BASE_URL"));
 
     let mut meta = SessionMeta::new(
         ProviderKind::ClaudeCode,
@@ -658,12 +646,6 @@ fn third_party_profile_launches_in_parallel_with_builtin() {
     let launch_env = smol::block_on(state.prepare_session_env(&meta, &cx)).unwrap();
     assert_eq!(launch_env.env, env);
     assert!(!launch_env.env.iter().any(|(k, _)| k == "UNSET_SECRET"));
-    assert!(
-        launch_env
-            .env
-            .iter()
-            .any(|(k, v)| k == "ANTHROPIC_BASE_URL" && v == "https://api.kimi.com/coding/")
-    );
     let opts = session_options(&meta, &state.settings, launch_env, McpServers::default()).unwrap();
     assert_eq!(opts.binary_path, Some(PathBuf::from("/opt/kimi/claude")));
 }

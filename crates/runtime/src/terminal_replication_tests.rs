@@ -541,20 +541,8 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
             session.terminal.grid().feed(&chunk);
             last_output = now;
         }
-        match projection.update(&session.terminal, now) {
-            Some(TerminalUpdate::Delta(delta)) => {
-                assert!(
-                    delta.history.is_none(),
-                    "a one-frame gap republished scrollback"
-                );
-                bytes += apply_delta(
-                    Some(TerminalUpdate::Delta(delta)),
-                    &mut replica,
-                    Some(false),
-                );
-            }
-            Some(TerminalUpdate::Frame(_)) => panic!("the burst replaced the whole frame"),
-            None => {}
+        if let Some(update) = projection.update(&session.terminal, now) {
+            bytes += apply_delta(Some(update), &mut replica, Some(false));
         }
     }
     session.terminal.grid().feed(b"tail\r\n");

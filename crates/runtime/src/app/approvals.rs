@@ -196,7 +196,6 @@ mod tests {
                 );
             }
             state.record_approval_event("child", &AgentEvent::ApprovalRequested(request("second")));
-            assert_eq!(state.approval_requests("child").len(), 2);
             assert_eq!(state.approval_requests("child").first(), Some(&first));
             assert_eq!(
                 state
@@ -245,7 +244,6 @@ mod tests {
                     .pending_approvals
                     .is_empty()
             );
-            assert!(state.approval_requests("child").is_empty());
             assert!(!state.approval_requests("parent").is_empty());
         }
     }

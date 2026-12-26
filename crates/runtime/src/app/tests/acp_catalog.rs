@@ -333,9 +333,6 @@ fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
             ..tcode_protocol::SpacePolicy::unrestricted()
         },
     };
-    state
-        .query_as(cx, member.clone(), tcode_protocol::Query::Ping)
-        .unwrap();
     let refused = state
         .command_as(cx, member.clone(), choose_agent("thread", AGENT, None))
         .unwrap_err();

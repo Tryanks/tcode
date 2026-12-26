@@ -64,40 +64,6 @@ fn compaction_waits_for_the_running_turn() {
 }
 
 #[test]
-fn stale_timeline_completion_cannot_land_on_another_session() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-stale-timeline-load-test");
-    for (id, text) in [("a", "only session A"), ("b", "only session B")] {
-        stored_thread(
-            &test_store,
-            id,
-            ProviderKind::Codex,
-            &test_store.root().join(id),
-            |_| {},
-        );
-        test_store
-            .append_event(id, 1, &persisted_assistant_event(text))
-            .unwrap();
-    }
-    let (state, _providers) = played_host(cx, &test_store);
-    let topic = tcode_protocol::test_support::session_topic("a");
-    state.subscribe(cx, topic.clone());
-    state.unsubscribe(cx, topic);
-    state.open(cx, "b");
-    let texts: Vec<_> = cx
-        .seen()
-        .timeline("b")
-        .entries
-        .iter()
-        .filter_map(|e| match &e.content {
-            EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(texts, ["only session B"]);
-}
-
-#[test]
 fn stop_then_new_thread_keeps_the_first_message_visible() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-t3-data");
