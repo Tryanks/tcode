@@ -882,21 +882,22 @@ mod tests {
                 favorite: false,
             },
         ];
+        let candidate = |entry: &Entry| AgentCandidate {
+            model_name: entry.model_name.into(),
+            model_id: entry.model_id.map(str::to_owned),
+            provider_key: entry.provider_key,
+            provider_name: entry.provider_name.into(),
+            profile_name: entry.profile_name.map(str::to_owned),
+            acp_agent_name: None,
+            acp_agent_id: None,
+            favorite: entry.favorite,
+            is_default: false,
+        };
         let rank = |query: &str| {
-            rank_agents(&entries, query, |entry| AgentCandidate {
-                model_name: entry.model_name.into(),
-                model_id: entry.model_id.map(str::to_owned),
-                provider_key: entry.provider_key,
-                provider_name: entry.provider_name.into(),
-                profile_name: entry.profile_name.map(str::to_owned),
-                acp_agent_name: None,
-                acp_agent_id: None,
-                favorite: entry.favorite,
-                is_default: false,
-            })
-            .into_iter()
-            .map(|index| entries[index].id)
-            .collect::<Vec<_>>()
+            rank_agents(&entries, query, candidate)
+                .into_iter()
+                .map(|index| entries[index].id)
+                .collect::<Vec<_>>()
         };
 
         assert!(rank("").is_empty());
@@ -917,5 +918,17 @@ mod tests {
         assert!(rank("clop").is_empty());
         assert!(rank("opus5.6").is_empty());
         assert!(rank("..").is_empty());
+
+        let mut names: Vec<_> = (0..AGENT_MENTION_LIMIT)
+            .map(|index| format!("GPT-5.{index}"))
+            .collect();
+        names.push("GPT".into());
+        let capped = rank_agents(&names, "gpt", |name| AgentCandidate {
+            model_name: name.clone(),
+            model_id: Some(name.to_lowercase()),
+            ..candidate(&entries[2])
+        });
+        assert_eq!(capped.len(), AGENT_MENTION_LIMIT);
+        assert_eq!(names[capped[0]], "GPT");
     }
 }
