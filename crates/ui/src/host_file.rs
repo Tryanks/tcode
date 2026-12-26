@@ -4,6 +4,7 @@ use std::path::Path;
 use tcode_protocol::OriginalTarget;
 
 use crate::overlay::Notification;
+use crate::save_file::Purpose;
 use crate::store::{ImageHost, images::HostImages};
 use crate::widgets::Button;
 
@@ -19,7 +20,19 @@ pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut A
     }
 }
 
+pub(crate) fn open_attachment(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+    if HostImages::link(host, cx).is_some_and(|link| link.is_remote()) {
+        fetch(host, path, Purpose::Open, window, cx);
+    } else {
+        cx.open_with_system(path);
+    }
+}
+
 pub(crate) fn download(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+    fetch(host, path, Purpose::Save, window, cx);
+}
+
+fn fetch(host: ImageHost, path: &Path, purpose: Purpose, window: &mut Window, cx: &mut App) {
     let name = crate::save_file::file_name(&path.to_string_lossy(), "file");
     let key = SharedString::from(uuid::Uuid::new_v4().to_string());
     let link = HostImages::link(host, cx);
@@ -52,7 +65,7 @@ pub(crate) fn download(host: ImageHost, path: &Path, window: &mut Window, cx: &m
         };
         let received = async {
             let link = link.ok_or("the machine is no longer connected")?;
-            crate::save_file::receive(link, target, &name, started, cx).await
+            crate::save_file::receive(link, target, &name, purpose, started, cx).await
         };
         let stopped = async {
             if cancelled.recv().await.is_err() {
