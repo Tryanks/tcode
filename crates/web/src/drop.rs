@@ -1,8 +1,7 @@
-use tcode_client::host::{DroppedEntry, DroppedFiles, PickedFile};
-use tcode_core::attachments::MAX_UPLOAD_BYTES;
+use tcode_client::host::{DroppedFiles, PickedEntry};
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
-use crate::host::{js_error, window};
+use crate::host::{read_file, window};
 
 enum PendingDrop {
     Directory(String),
@@ -35,7 +34,10 @@ pub(crate) fn install(canvas_id: String, sender: async_channel::Sender<DroppedFi
         wasm_bindgen_futures::spawn_local(async move {
             let mut entries = Vec::with_capacity(pending.len());
             for item in pending {
-                entries.push(read_pending(item).await);
+                entries.push(match item {
+                    PendingDrop::Directory(name) => PickedEntry::Directory { name },
+                    PendingDrop::File(file) => read_file(file).await,
+                });
             }
             let _ = sender.try_send(DroppedFiles { position, entries });
         });
@@ -123,29 +125,6 @@ fn directory_name(item: &web_sys::DataTransferItem) -> Option<String> {
         })
         .unwrap_or_else(|| "folder".to_owned());
     Some(name)
-}
-
-async fn read_pending(item: PendingDrop) -> DroppedEntry {
-    match item {
-        PendingDrop::Directory(name) => DroppedEntry::Directory { name },
-        PendingDrop::File(file) => {
-            let name = file.name();
-            if file.size() > MAX_UPLOAD_BYTES as f64 {
-                return DroppedEntry::TooLarge { name };
-            }
-            match wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await {
-                Ok(buffer) => DroppedEntry::File(PickedFile {
-                    name,
-                    mime: file.type_(),
-                    bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-                }),
-                Err(error) => DroppedEntry::Unreadable {
-                    name,
-                    error: js_error(error),
-                },
-            }
-        }
-    }
 }
 
 fn drop_position(event: &web_sys::DragEvent, canvas_id: &str) -> Option<(f32, f32)> {

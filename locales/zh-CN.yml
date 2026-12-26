@@ -838,7 +838,7 @@ settings:
     placeholder: "我的设备"
   remote_attachment_limit:
     title: "互联网传输附件上限 (MB)"
-    description: "超过此大小的图片在互联网直连时会先询问，经中继时不会发送。局域网连接不受限制。"
+    description: "超过此大小的附件在互联网直连时需要确认，无法通过中继发送。局域网连接不受此限制。"
   system_notifications:
     title: "系统通知"
     description: "当没有 Tcode 窗口处于活动状态、且有线程开始等待你的批准时，同时发送一条系统通知。点击通知会打开该线程。"

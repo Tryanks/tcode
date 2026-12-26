@@ -18,7 +18,7 @@ use jni::{
     refs::Global,
     strings::JNIStr,
 };
-use tcode_client::host::{DeviceFailure, HostFuture, PickedFile};
+use tcode_client::host::{DeviceFailure, HostFuture, PickedEntry, PickedFile};
 use tcode_client::speech::{Microphone, MicrophoneRecorder, Opening, SpeechError};
 use tcode_traverse::NativeClientHost;
 
@@ -55,8 +55,8 @@ enum BridgeEvent {
 }
 
 struct PickRequest {
-    images: Vec<PickedFile>,
-    done: async_channel::Sender<Result<Vec<PickedFile>, DeviceFailure>>,
+    images: Vec<PickedEntry>,
+    done: async_channel::Sender<Result<Vec<PickedEntry>, DeviceFailure>>,
 }
 
 type PickRequests = Rc<RefCell<HashMap<u64, PickRequest>>>;
@@ -331,7 +331,7 @@ fn picker(
     picks: PickRequests,
     method: &'static JNIStr,
     what: &'static str,
-) -> impl Fn() -> HostFuture<'static, Result<Vec<PickedFile>, DeviceFailure>> {
+) -> impl Fn() -> HostFuture<'static, Result<Vec<PickedEntry>, DeviceFailure>> {
     move || {
         let (done, receiver) = async_channel::bounded(1);
         let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
@@ -421,7 +421,7 @@ pub(crate) fn native_host(
                 camera.start_camera(request_id);
                 reply(receiver)
             })
-            .with_image_picker(picker(
+            .with_media_picker(picker(
                 bridge.clone(),
                 picks.clone(),
                 jni_str!("gpuiPickImages"),
@@ -473,7 +473,7 @@ pub(crate) fn native_host(
                 }
                 BridgeEvent::ImagePicked { request_id, image } => {
                     if let Some(request) = picks.borrow_mut().get_mut(&request_id) {
-                        request.images.push(image);
+                        request.images.push(PickedEntry::Bytes(image));
                     } else {
                         log::warn!("image for unknown Android picker request {request_id}");
                     }

@@ -586,33 +586,6 @@ impl Composer {
             .detach();
     }
 
-    pub(in super::super) fn pick_images_from_library(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let host = cx.global::<crate::remote::ClientAttachment>().host();
-        self.sync_images_session(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = host.pick_images().await;
-            let _ = this.update_in(cx, |composer, window, cx| match picked {
-                Ok(images) => {
-                    for image in images {
-                        composer.add_image_bytes(image.name, image.mime, image.bytes, window, cx);
-                    }
-                }
-                Err(error) => window.notify_error(
-                    tr!(
-                        "attach.pick_failed",
-                        error = crate::i18n::device_failure(&error)
-                    ),
-                    cx,
-                ),
-            });
-        })
-        .detach();
-    }
-
     pub(in super::super) fn add_image_bytes(
         &mut self,
         name: String,

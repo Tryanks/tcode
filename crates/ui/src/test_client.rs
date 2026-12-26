@@ -10,7 +10,8 @@ use gpui::{Task, TestAppContext, VisualTestContext};
 use tcode_client::{
     ConnectionState, HostLink,
     host::{
-        ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, PickedFile, Transport,
+        ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, PickedEntry,
+        PickedFile, Transport,
     },
     outbox::Storage,
     pairing::{PairError, PairInvite, PairedHost},
@@ -44,6 +45,7 @@ pub(crate) struct TestHost {
     pub recorder: Option<Rc<dyn tcode_client::speech::VoiceRecorder>>,
     pub outbox: Option<Arc<dyn Storage>>,
     pub drops: Option<async_channel::Receiver<DroppedFiles>>,
+    pub media: Option<async_channel::Receiver<Vec<PickedEntry>>>,
     pub photos: Option<async_channel::Sender<PickedFile>>,
     pub hosts: RefCell<Vec<PairedHost>>,
     pub preferences: RefCell<ClientPreferences>,
@@ -88,6 +90,7 @@ impl Default for TestHost {
             recorder: None,
             outbox: None,
             drops: None,
+            media: None,
             photos: None,
             hosts: RefCell::new(Vec::new()),
             preferences: RefCell::new(ClientPreferences::default()),
@@ -190,6 +193,20 @@ impl ClientHost for TestHost {
     }
     fn dropped_files(&self) -> Option<async_channel::Receiver<DroppedFiles>> {
         self.drops.clone()
+    }
+    fn supports_media_picker(&self) -> bool {
+        self.media.is_some()
+    }
+    fn pick_media(
+        &self,
+    ) -> HostFuture<'_, Result<Vec<PickedEntry>, tcode_client::host::DeviceFailure>> {
+        let media = self.media.as_ref().expect("a media picker");
+        Box::pin(async move {
+            Ok(media
+                .recv()
+                .await
+                .expect("the picker returns its selection"))
+        })
     }
     fn supports_image_saving(&self) -> bool {
         self.photos.is_some()

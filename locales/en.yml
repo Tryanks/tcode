@@ -838,7 +838,7 @@ settings:
     placeholder: "My device"
   remote_attachment_limit:
     title: "Attachment limit over the internet (MB)"
-    description: "Images larger than this ask before going over a direct internet path and are never sent through a relay. Local network connections are not limited."
+    description: "Larger attachments require confirmation over a direct internet connection and cannot be sent through a relay. This limit does not apply on a local network."
   system_notifications:
     title: "System notifications"
     description: "When no Tcode window is active and a thread starts waiting for your approval, also post a system notification. Clicking it opens the thread."
