@@ -1095,15 +1095,15 @@ pub(crate) mod tests {
         let dir = TempDir::new("abandoned-stop");
         let root = dir.path();
         let stuck = root.join("ignores-signals");
-        let pid_file = root.join("ignores-signals.pid");
-        let fifo = std::ffi::CString::new(pid_file.as_os_str().as_encoded_bytes()).unwrap();
+        let ready = root.join("ready");
+        let fifo = std::ffi::CString::new(ready.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: `fifo` is a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         std::fs::write(
             &stuck,
             format!(
-                "#!/bin/sh\ntrap '' HUP INT TERM\necho $$ > '{pid}'\nexec sleep 120\n",
-                pid = pid_file.display()
+                "#!/bin/sh\ntrap '' HUP INT TERM\n: > '{ready}'\nwhile read -r line; do :; done\n",
+                ready = ready.display()
             ),
         )
         .unwrap();
@@ -1121,11 +1121,7 @@ pub(crate) mod tests {
                 &Default::default(),
             ))
         });
-        let harness: libc::pid_t = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        std::fs::File::open(ready).unwrap();
 
         let (entered, busy) = async_channel::bounded(1);
         let (release, released) = async_channel::bounded::<()>(1);
@@ -1146,27 +1142,10 @@ pub(crate) mod tests {
             "the host was still busy"
         );
         drop(stop);
-        loop {
-            // SAFETY: `info` is a valid, writable siginfo.
-            let waited = unsafe {
-                let mut info: libc::siginfo_t = std::mem::zeroed();
-                libc::waitid(
-                    libc::P_PID,
-                    harness as libc::id_t,
-                    &mut info,
-                    libc::WEXITED | libc::WNOWAIT,
-                )
-            };
-            let error = std::io::Error::last_os_error();
-            if waited == 0 || error.raw_os_error() == Some(libc::ECHILD) {
-                break;
-            }
-            assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{error}");
-        }
+        assert!(catalog.join().unwrap().is_err());
 
         release.send_blocking(()).unwrap();
         working.join().unwrap().unwrap();
-        assert!(catalog.join().unwrap().is_err());
         host.stopped.recv_blocking().unwrap();
     }
 
