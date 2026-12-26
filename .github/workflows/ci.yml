@@ -213,12 +213,12 @@ jobs:
           Measure-TestConsoles 'suite'
           foreach ($pass in 1..5) {
               $out = Join-Path $env:RUNNER_TEMP "terminal-sample-$pass.log"
-              cargo nextest run --workspace --tests --locked --no-fail-fast -E 'binary_id(=tcode-runtime) & test(/^app::tests::terminal_plugin::/)' *> $out
+              cargo nextest run --workspace --tests --locked --no-fail-fast -E 'binary_id(=tcode-runtime) & test(/^app::tests::(terminal_plugin|terminals)::/)' *> $out
               if ($LASTEXITCODE -ne 0) {
                   Get-Content -LiteralPath $out -Tail 50
                   throw "Terminal sample $pass failed"
               }
-              $results = @(Select-String -Path $out -Pattern 'terminal_plugin')
+              $results = @(Select-String -Path $out -Pattern 'app::tests::(terminal_plugin|terminals)::')
               Write-Output "Terminal sample $pass passed with $($results.Count) case lines"
               Measure-TestConsoles "sample-$pass"
           }

@@ -355,6 +355,8 @@ impl TestAppContext {
                 .expect("test domain diff must be initialized"),
             &mut host_cx,
         );
+        #[cfg(windows)]
+        state.terminals.track(&state.host);
     }
 
     pub(super) fn run_until(&mut self, mut done: impl FnMut(&TestClientState) -> bool) {
@@ -810,34 +812,40 @@ impl TestEntity {
     }
 }
 
-pub(super) struct TestClientState {
-    pub(super) host: AppState,
-    pub(super) selected: Option<String>,
-}
+#[cfg(windows)]
+#[derive(Default)]
+struct TestTerminals(Vec<smol::channel::Receiver<term::TermEvent>>);
 
 #[cfg(windows)]
-impl Drop for TestClientState {
-    fn drop(&mut self) {
-        let host = &mut self.host;
-        let events: Vec<_> = host
-            .residents
-            .live
-            .values_mut()
-            .map(|session| &mut session.terminal_workspace)
-            .chain(host.terminal_workspaces.values_mut())
-            .flat_map(|workspace| workspace.terminals.drain(..))
-            .map(|entry| {
-                entry.terminal.kill();
-                entry.terminal.events()
-            })
-            .collect();
-        host.terminal_registry.replace_from([]);
-        for terminal in events {
-            while terminal.recv_blocking().is_ok() {}
+impl TestTerminals {
+    fn track(&mut self, host: &AppState) {
+        for id in host.terminal_projections.keys() {
+            let Some(terminal) = host.terminal_handle(*id) else {
+                continue;
+            };
+            let events = terminal.events();
+            if !self.0.iter().any(|known| known.same_channel(&events)) {
+                self.0.push(events);
+            }
         }
     }
 }
 
+#[cfg(windows)]
+impl Drop for TestTerminals {
+    fn drop(&mut self) {
+        for events in &self.0 {
+            while events.recv_blocking().is_ok() {}
+        }
+    }
+}
+
+pub(super) struct TestClientState {
+    pub(super) host: AppState,
+    #[cfg(windows)]
+    terminals: TestTerminals,
+    pub(super) selected: Option<String>,
+}
 impl std::ops::Deref for TestClientState {
     type Target = AppState;
     fn deref(&self) -> &AppState {
@@ -853,6 +861,8 @@ impl TestClientState {
     pub(super) fn new(store: SessionStore) -> Self {
         Self {
             host: AppState::new(store).unwrap(),
+            #[cfg(windows)]
+            terminals: TestTerminals::default(),
             selected: None,
         }
     }
