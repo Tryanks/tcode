@@ -171,6 +171,9 @@ pub struct ActiveSession {
     pub(super) turn_policy: Option<tcode_protocol::SpacePolicy>,
     pub(super) turn_in_flight: bool,
     pub(super) turn_woken_by_control: bool,
+    pub(super) models_waited: u32,
+    pub(super) models_lost: Option<bool>,
+    pub(super) continued_after_models_lost: bool,
     pub(super) interrupt_requested: bool,
     pub(super) interrupt_requested_at: Option<u64>,
     pub(super) requested_command: Option<SessionCommand>,
@@ -253,7 +256,7 @@ impl ActiveSession {
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
-                turn_woken_by_control interrupt_requested interrupt_requested_at requested_command side_questions
+                turn_woken_by_control models_waited models_lost continued_after_models_lost interrupt_requested interrupt_requested_at requested_command side_questions
                 background_task_count background idle_since provider_options terminal_workspace standby _pump
             ]
         }
@@ -651,6 +654,8 @@ impl ActiveSession {
     pub(super) fn mark_dead(&mut self) {
         self.stop_continuing();
         self.runtime = Runtime::Idle;
+        self.models_waited = 0;
+        self.models_lost = None;
         self.delivery_in_flight = None;
         self.settings_apply_in_flight = None;
         self.turn_in_flight = false;

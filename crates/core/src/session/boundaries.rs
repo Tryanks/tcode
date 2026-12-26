@@ -358,6 +358,7 @@ impl TurnBoundaries {
             | AgentEvent::TurnRetry { .. }
             | AgentEvent::TurnAccepted { .. }
             | AgentEvent::ContinuationDeclined
+            | AgentEvent::ModelsLost { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }
             | AgentEvent::SettingsApplied { .. }

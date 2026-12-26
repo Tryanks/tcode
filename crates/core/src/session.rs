@@ -46,6 +46,14 @@ fn synthetic_entry_id(
 
 pub const RESUME_PROMPT: &str = "Continue from where you left off.";
 
+const STOPPED_MID_TURN: &str = "which stopped your last turn before it finished. Continue the task from where you left \
+     off. Any command or tool call that was running may have partly run or not run at all: \
+     check the current state before repeating it.";
+
+pub fn models_lost_prompt() -> String {
+    format!("The harness lost its model list and was restarted, {STOPPED_MID_TURN}")
+}
+
 pub fn cut_off_prompt(cut_off: &CutOff) -> String {
     let opening = match cut_off.cause {
         CutOffCause::Quit | CutOffCause::Restart => "Tcode was closed while you were working",
@@ -55,9 +63,7 @@ pub fn cut_off_prompt(cut_off: &CutOff) -> String {
         "which stopped the work you had running in the background. Your last turn had already \
          finished. Check what that work completed, and run again only what you still need."
     } else {
-        "which stopped your last turn before it finished. Continue the task from where you left \
-         off. Any command or tool call that was running may have partly run or not run at all: \
-         check the current state before repeating it."
+        STOPPED_MID_TURN
     };
     format!("{opening}, {rest}")
 }
@@ -1409,6 +1415,7 @@ impl Timeline {
             }
             AgentEvent::TurnAccepted { .. }
             | AgentEvent::ContinuationDeclined
+            | AgentEvent::ModelsLost { .. }
             | AgentEvent::WorktreeRequested { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }

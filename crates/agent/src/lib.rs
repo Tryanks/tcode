@@ -1805,6 +1805,7 @@ pub enum AgentError {
     Protocol(String),
     Provider(String),
     SignedOut(String),
+    ModelsNotLoaded(String),
     Io(std::io::Error),
 }
 
@@ -1823,6 +1824,7 @@ impl std::fmt::Display for AgentError {
             Self::Provider(message) | Self::SignedOut(message) => {
                 write!(formatter, "provider reported error: {message}")
             }
+            Self::ModelsNotLoaded(message) => formatter.write_str(message),
             Self::Io(error) => error.fmt(formatter),
         }
     }
@@ -2154,6 +2156,7 @@ crate::wire::wire_types! {
         Error { message: String, fatal: bool },
         UsageLimitReached { resets_at: u64 },
         ContinuationDeclined,
+        ModelsLost { progressed: bool },
         SessionClosed { reason: Option<String> },
     }
     pub struct PlanStep @eq { step: String, status: PlanStepStatus }

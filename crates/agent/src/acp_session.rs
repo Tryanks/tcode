@@ -501,11 +501,20 @@ impl Setup<'_> {
         if select.current_value.0.as_ref() == model {
             return None;
         }
+        self.write_model(session_id, option.id.clone(), model).await
+    }
+
+    pub(crate) async fn write_model(
+        &self,
+        session_id: &acp::SessionId,
+        option_id: acp::SessionConfigId,
+        model: &str,
+    ) -> Option<Vec<acp::SessionConfigOption>> {
         match self
             .connection
             .call(acp::SetSessionConfigOptionRequest::new(
                 session_id.clone(),
-                option.id.clone(),
+                option_id,
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(model)),
             ))
             .await
