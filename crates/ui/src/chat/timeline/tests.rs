@@ -1230,7 +1230,7 @@ fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.update(|window, cx| _ = window.draw(cx));
     };
-    let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll| {
+    let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll: bool| {
         if !after_scroll {
             cx.simulate_mouse_move(from, None, none);
             draw_without_refresh(cx);
