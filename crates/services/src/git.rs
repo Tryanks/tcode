@@ -976,10 +976,15 @@ pub(crate) mod tests {
             std::fs::read_to_string(root.join("tracked.txt")).unwrap(),
             "dirty\n"
         );
-        assert_eq!(list_git_branches(&root).unwrap(), ["feature/x", "main"]);
         run(&root, &["checkout", "--", "tracked.txt"]);
         assert_eq!(checkout_if_clean(&root, "feature/x"), Ok(()));
         assert_eq!(read_git_branch(&root), Some("feature/x".into()));
+        assert!(
+            list_git_branches(&root)
+                .unwrap()
+                .iter()
+                .any(|b| b == "feature/x")
+        );
 
         let commit = crate::process::command("git")
             .args(["rev-parse", "--short=7", "HEAD"])

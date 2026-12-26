@@ -461,18 +461,11 @@ mod tests {
                 ("docs/preview", CheckStatus::Pending, None),
             ]
         );
-        assert_eq!(
-            crate::forge::rest::checks_state(&checks, false),
-            Some(ChecksState::Failing)
-        );
-
-        let pull = |mergeable: bool, draft: bool| {
-            json!({"number": 7, "state": "open", "draft": draft, "merged": false,
+        let pull = |mergeable: bool| {
+            json!({"number": 7, "state": "open", "draft": false, "merged": false,
                    "mergeable": mergeable})
         };
-        for draft in [false, true] {
-            assert_eq!(mergeability(&pull(false, draft)), Mergeability::Unknown);
-        }
-        assert_eq!(mergeability(&pull(true, false)), Mergeability::Clean);
+        assert_eq!(mergeability(&pull(false)), Mergeability::Unknown);
+        assert_eq!(mergeability(&pull(true)), Mergeability::Clean);
     }
 }

@@ -1348,14 +1348,9 @@ pub struct LineHit {
     pub after: Vec<String>,
 }
 
-pub fn search_in_item(
-    output: &str,
-    query: &str,
-    context_lines: usize,
-    max_hits: usize,
-) -> Vec<LineHit> {
+pub fn search_in_item(output: &str, query: &str, context_lines: usize) -> Vec<LineHit> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() || max_hits == 0 {
+    if query.is_empty() {
         return Vec::new();
     }
     let lines: Vec<&str> = output.lines().collect();
@@ -1376,9 +1371,6 @@ pub fn search_in_item(
                 .map(|line| (*line).to_owned())
                 .collect(),
         });
-        if hits.len() == max_hits {
-            break;
-        }
     }
     hits
 }
