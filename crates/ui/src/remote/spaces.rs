@@ -594,20 +594,8 @@ pub(crate) struct ShareTarget {
     pub project_name: String,
 }
 
-pub(crate) fn share_items(
-    menu: PopupMenu,
-    target: &ShareTarget,
-    thread: bool,
-    cx: &App,
-) -> PopupMenu {
+pub(crate) fn share_items(menu: PopupMenu, target: &ShareTarget, cx: &App) -> PopupMenu {
     let mut menu = menu.separator();
-    if thread {
-        menu = menu.menu_with_enable(
-            quoted("spaces.share.project", &target.project_name),
-            gpui::NoAction,
-            false,
-        );
-    }
     if target.spaces.read(cx).state.is_none() {
         menu = menu.menu_with_enable(ts!("share.loading"), gpui::NoAction, false);
     }

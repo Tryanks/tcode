@@ -458,6 +458,8 @@ sidebar:
   unsettle: "未完了に戻す"
   ctx_pin: "スレッドをピン留め"
   ctx_unpin: "スレッドのピン留めを解除"
+  ctx_reorder: "並び順"
+  ctx_copy_export: "コピーとエクスポート"
   ctx_move_up: "上に移動"
   ctx_move_down: "下に移動"
   ctx_arrange: "スレッドを整理…"
@@ -1737,6 +1739,8 @@ terminal:
   exited_code: "プロセスが終了しました（%{code}）"
   exited: "プロセスが終了しました"
   starting: "ターミナルを起動中…"
+menu:
+  back_from: "「%{menu}」から戻る"
 edit_menu:
   cut: "切り取り"
   copy: "コピー"
@@ -1754,10 +1758,19 @@ usage:
   resets_in: "リセットまで %{duration}"
   resets_now: "まもなくリセット"
   recommended: "%{used} 使用済み、推奨は %{percent} まで"
+  recommended_remaining: "残り %{remaining}、推奨は %{percent} を残す"
+  remaining: "残り %{percent}"
   pace:
     ahead: "ペースより速い"
     even: "ペースどおり"
     under: "ペースに余裕あり"
+  show:
+    section: "表示"
+    title: "上限の表示"
+    used: "使用済み"
+    used_description: "空の状態から、使うほど増えます"
+    remaining: "残り"
+    remaining_description: "満タンの状態から、使うほど減ります"
   spend_by:
     section: "使用量の目盛り"
     five_hour: "5 時間の上限を使い切る時期"
@@ -2272,7 +2285,6 @@ spaces:
     regenerate: "リンクも再生成する"
   share:
     to: "「%{name}」に共有"
-    project: "プロジェクト「%{name}」を共有"
     new: "新しい共有スペースを作成して共有…"
     badge: "%{names} で共有中"
     loading: "共有スペースを読み込み中…"
@@ -3532,6 +3544,8 @@ panes:
   focus_down: "下のペインにフォーカス"
   focus_next: "次のペインにフォーカス"
   focus_previous: "前のペインにフォーカス"
+  swap: "ペインを入れ替え"
+  move: "スレッドをペインに移動"
   swap_left: "左のペインと入れ替え"
   swap_right: "右のペインと入れ替え"
   swap_up: "上のペインと入れ替え"

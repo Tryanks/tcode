@@ -458,6 +458,8 @@ sidebar:
   unsettle: "Un-settle"
   ctx_pin: "Pin thread"
   ctx_unpin: "Unpin thread"
+  ctx_reorder: "Reorder"
+  ctx_copy_export: "Copy and export"
   ctx_move_up: "Move up"
   ctx_move_down: "Move down"
   ctx_arrange: "Arrange threads…"
@@ -1737,6 +1739,8 @@ terminal:
   exited_code: "process exited (%{code})"
   exited: "process exited"
   starting: "Starting terminal…"
+menu:
+  back_from: "Back from %{menu}"
 edit_menu:
   cut: "Cut"
   copy: "Copy"
@@ -1754,10 +1758,19 @@ usage:
   resets_in: "Resets in %{duration}"
   resets_now: "Resets now"
   recommended: "%{used} used, aim for %{percent}"
+  recommended_remaining: "%{remaining} left, aim to keep %{percent}"
+  remaining: "%{percent} left"
   pace:
     ahead: "Ahead of pace"
     even: "On pace"
     under: "Under pace"
+  show:
+    section: "DISPLAY"
+    title: "Show limits as"
+    used: "Used"
+    used_description: "Starts empty and fills up as you use the limit"
+    remaining: "Remaining"
+    remaining_description: "Starts full and runs down as you use the limit"
   spend_by:
     section: "USAGE MARKER"
     five_hour: "Use up the 5-hour limit"
@@ -2272,7 +2285,6 @@ spaces:
     regenerate: "Also regenerate the link"
   share:
     to: "Share to «%{name}»"
-    project: "Share project «%{name}»"
     new: "New space and share…"
     badge: "Shared in %{names}"
     loading: "Loading spaces…"
@@ -3532,6 +3544,8 @@ panes:
   focus_down: "Focus pane below"
   focus_next: "Focus next pane"
   focus_previous: "Focus previous pane"
+  swap: "Swap panes"
+  move: "Move thread to pane"
   swap_left: "Swap with pane on the left"
   swap_right: "Swap with pane on the right"
   swap_up: "Swap with pane above"

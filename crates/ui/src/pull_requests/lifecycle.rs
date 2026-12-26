@@ -306,17 +306,7 @@ impl Offer {
                             );
                         }
                         if action.merge_methods.len() >= 2 {
-                            menu = menu.label(t!("actions.merge_method"));
-                            for method in &action.merge_methods {
-                                menu = menu.menu_with_check(
-                                    method_label(*method),
-                                    self.method == Some(*method),
-                                    ChooseMergeMethod {
-                                        key: self.key.clone(),
-                                        method: *method,
-                                    },
-                                );
-                            }
+                            menu = self.merge_method_items(menu, &action.merge_methods);
                         }
                     }
                 }
@@ -401,19 +391,28 @@ impl Offer {
             && action.merge_methods.len() >= 2
             && stack.merge(Some(action)) != Avail::Hidden
         {
-            menu = menu.label(t!("actions.merge_method"));
-            for method in &action.merge_methods {
-                menu = menu.menu_with_check(
-                    method_label(*method),
-                    self.method == Some(*method),
-                    ChooseMergeMethod {
-                        key: self.key.clone(),
-                        method: *method,
-                    },
-                );
-            }
+            menu = self.merge_method_items(menu, &action.merge_methods);
         }
         menu
+    }
+
+    fn merge_method_items(&self, menu: PopupMenu, methods: &[PullRequestMergeMethod]) -> PopupMenu {
+        menu.submenu_with_detail(
+            t!("actions.merge_method"),
+            self.method.map(|method| segment_label(method).into()),
+            |menu| {
+                methods.iter().fold(menu, |menu, method| {
+                    menu.menu_with_check(
+                        method_label(*method),
+                        self.method == Some(*method),
+                        ChooseMergeMethod {
+                            key: self.key.clone(),
+                            method: *method,
+                        },
+                    )
+                })
+            },
+        )
     }
 }
 
