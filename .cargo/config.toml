@@ -16,3 +16,20 @@ RUST_MIN_STACK = "8388608"
 # that happens to build it, and on Windows against the static C runtime the
 # Rust side links.
 TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+
+[profile.dev.package]
+image = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+jpeg-decoder = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+pbkdf2 = { opt-level = 3 }
+hmac = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+zstd = { opt-level = 3 }
+zstd-safe = { opt-level = 3 }
+zstd-sys = { opt-level = 3 }
+turso_core = { opt-level = 3 }
+turso_parser = { opt-level = 3 }
+gpui-fast = { opt-level = 1 }
