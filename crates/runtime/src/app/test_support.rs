@@ -814,6 +814,30 @@ pub(super) struct TestClientState {
     pub(super) host: AppState,
     pub(super) selected: Option<String>,
 }
+
+#[cfg(windows)]
+impl Drop for TestClientState {
+    fn drop(&mut self) {
+        let host = &mut self.host;
+        let events: Vec<_> = host
+            .residents
+            .live
+            .values_mut()
+            .map(|session| &mut session.terminal_workspace)
+            .chain(host.terminal_workspaces.values_mut())
+            .flat_map(|workspace| workspace.terminals.drain(..))
+            .map(|entry| {
+                entry.terminal.kill();
+                entry.terminal.events()
+            })
+            .collect();
+        host.terminal_registry.replace_from([]);
+        for terminal in events {
+            while terminal.recv_blocking().is_ok() {}
+        }
+    }
+}
+
 impl std::ops::Deref for TestClientState {
     type Target = AppState;
     fn deref(&self) -> &AppState {

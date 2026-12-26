@@ -211,7 +211,7 @@ jobs:
               Write-Output "Test console count $sample $seen"
           }
           Measure-TestConsoles 'suite'
-          foreach ($pass in 1..2) {
+          foreach ($pass in 1..5) {
               $out = Join-Path $env:RUNNER_TEMP "terminal-sample-$pass.log"
               cargo nextest run --workspace --tests --locked --no-fail-fast -E 'binary_id(=tcode-runtime) & test(/^app::tests::terminal_plugin::/)' *> $out
               if ($LASTEXITCODE -ne 0) {
