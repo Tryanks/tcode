@@ -478,7 +478,7 @@ fn a_launch_registers_tcodes_servers_and_gives_its_instructions() {
     };
     let files =
         LaunchFiles::write(&[server], Some("Link every pull request.\nThen stop.")).unwrap();
-    let extension_path = files.extension.as_ref().unwrap().path().to_owned();
+    let extension_path = files.extension.path().to_owned();
     let instructions_path = files.instructions.as_ref().unwrap().path().to_owned();
     let extension = std::fs::read_to_string(&extension_path).unwrap();
     let constant = |name: &str| -> Value {
@@ -501,4 +501,36 @@ fn a_launch_registers_tcodes_servers_and_gives_its_instructions() {
     );
     drop(files);
     assert!(!extension_path.exists() && !instructions_path.exists());
+}
+
+#[test]
+fn a_refused_request_says_when_the_limit_resets() {
+    for (refusal, expected) in [
+        (
+            r#"{"at":1000000,"error":{"type":"usage_limit_reached","resets_at":9000}}"#,
+            Some(9000),
+        ),
+        (
+            r#"{"at":1000000,"headers":{"x-codex-primary-used-percent":"100","x-codex-primary-reset-at":"5000","x-codex-secondary-used-percent":"20","x-codex-secondary-reset-at":"8000"}}"#,
+            Some(5000),
+        ),
+        (
+            r#"{"at":1000000,"headers":{"retry-after":"7200"}}"#,
+            Some(8200),
+        ),
+        (r#"{"at":1000000,"headers":{"retry-after":"20"}}"#, None),
+    ] {
+        let status = json!({"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":REFUSAL_STATUS,"statusText":refusal});
+        let mut mapper = PiMapper::new();
+        mapper.on_message(&json!({"type":"agent_start"}));
+        mapper.refusal = refusal_status(&status).unwrap();
+        mapper.on_message(&json!({"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"limit"}}));
+        let events = mapper.on_message(&json!({"type":"agent_end","willRetry":false}));
+        assert_ev!(events.first(), Some(AgentEvent::Error { .. }));
+        let reset = events.iter().find_map(|event| match event {
+            AgentEvent::UsageLimitReached { resets_at } => Some(*resets_at),
+            _ => None,
+        });
+        assert_eq!(reset, expected, "{refusal}");
+    }
 }

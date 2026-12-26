@@ -1,5 +1,32 @@
 use super::*;
 
+const RATE_LIMIT_WINDOWS: [&str; 2] = ["primary", "secondary"];
+
+fn merge_rate_limits(known: &mut Value, update: &Value) {
+    if known.get("limitId") != update.get("limitId") {
+        *known = update.clone();
+        return;
+    }
+    for window in RATE_LIMIT_WINDOWS {
+        if let Some(value) = update.get(window).filter(|value| !value.is_null()) {
+            known[window] = value.clone();
+        }
+    }
+}
+
+fn full_window_reset(limits: &Value) -> Option<u64> {
+    RATE_LIMIT_WINDOWS
+        .into_iter()
+        .filter_map(|window| limits.get(window))
+        .filter(|window| {
+            window
+                .f64_at("usedPercent")
+                .is_some_and(|used| used >= 100.0)
+        })
+        .filter_map(|window| window.u64_at("resetsAt"))
+        .max()
+}
+
 impl Actor {
     pub(super) async fn handle_notification(&mut self, method: &str, params: &Value) {
         if matches!(
@@ -73,6 +100,11 @@ impl Actor {
                         .await;
                 }
             }
+            "account/rateLimits/updated" => {
+                if let Some(update) = params.get("rateLimits") {
+                    merge_rate_limits(&mut self.rate_limits, update);
+                }
+            }
             "turn/completed" => {
                 self.background_terminal_read =
                     Some(self.clock.now() + BACKGROUND_TERMINAL_TURN_END_READ);
@@ -98,6 +130,14 @@ impl Actor {
                         .await;
                 } else {
                     self.clear_retry().await;
+                }
+                if status == TurnStatus::Failed
+                    && turn.str_ptr("/error/codexErrorInfo") == Some("usageLimitExceeded")
+                    && let Some(resets_at) = full_window_reset(&self.rate_limits)
+                {
+                    self.events
+                        .emit(AgentEvent::UsageLimitReached { resets_at })
+                        .await;
                 }
                 self.active_turn = None;
                 if let Some((request_id, _)) = self.async_questions.take() {

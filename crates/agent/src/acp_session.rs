@@ -195,6 +195,14 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         Vec::new()
     }
 
+    fn usage_limit_reset(
+        &self,
+        _connection: &Connection,
+        _model: Option<String>,
+    ) -> impl Future<Output = Option<u64>> + Send {
+        async { None }
+    }
+
     fn steer(
         &self,
         _session: &Session,
@@ -1467,7 +1475,7 @@ async fn connected_actor<D: Dialect>(
                     let mut state = state.lock_recover();
                     state.prompts_in_flight = state.prompts_in_flight.saturating_sub(1);
                 }
-                finish_turn(dialect, state, events, outcome).await;
+                finish_turn(&connection, dialect, state, events, outcome).await;
                 if suspending && prompts_settled() {
                     break None;
                 }
@@ -1910,12 +1918,13 @@ async fn cancel_pending(state: &Arc<Mutex<State>>, events: &Sender<AgentEvent>) 
 }
 
 async fn finish_turn<D: Dialect>(
+    connection: &Connection,
     dialect: &Arc<D>,
     state: &Arc<Mutex<State>>,
     events: &Sender<AgentEvent>,
     outcome: TurnOutcome,
 ) {
-    let completion = {
+    let (completion, failed_model) = {
         let mut state = state.lock_recover();
         if state.turn.as_deref() != Some(outcome.turn_id.as_str())
             || state.prompt_generation != outcome.generation
@@ -1923,13 +1932,34 @@ async fn finish_turn<D: Dialect>(
             return;
         }
         let end = dialect.turn_end(&mut state, outcome.result);
+        let failed = end.status == TurnStatus::Failed && end.message.is_some();
         let mut events = dialect.before_turn_complete(&state, &outcome.turn_id, end.status);
         events.extend(state.complete_turn(&outcome.turn_id, end));
-        events
+        (events, failed.then(|| state.options.current_model()))
     };
     for event in completion {
         let _ = events.send(event).await;
     }
+    if let Some(model) = failed_model {
+        let (dialect, state, events) = (dialect.clone(), state.clone(), events.clone());
+        let lookup = connection.clone();
+        let _ = connection.spawn(async move {
+            let reset = dialect.usage_limit_reset(&lookup, model).await;
+            if let Some(resets_at) = reset.filter(|at| *at > crate::now_unix_millis() / 1000)
+                && state.lock_recover().prompt_generation == outcome.generation
+            {
+                let _ = events
+                    .send(AgentEvent::UsageLimitReached { resets_at })
+                    .await;
+            }
+            Ok(())
+        });
+    }
+}
+
+pub(crate) fn unix_secs(rfc3339: &str) -> Option<u64> {
+    let at = chrono::DateTime::parse_from_rfc3339(rfc3339).ok()?;
+    u64::try_from(at.timestamp()).ok()
 }
 
 pub(crate) fn prompt_status(

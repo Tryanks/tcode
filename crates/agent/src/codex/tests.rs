@@ -164,6 +164,7 @@ fn test_actor() -> (TestActor, Receiver<AgentEvent>) {
             usage_by_turn: HashMap::new(),
             active_turn: None,
             retry: None,
+            rate_limits: Value::Null,
             last_turn_options: None,
             interrupted: false,
             moved_to: None,
@@ -2256,6 +2257,54 @@ fn a_thread_says_whether_it_can_be_reverted() {
             .await;
             assert_eq!(opened.unrevertable, unrevertable);
             assert!(opened.warnings.is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_turn_stopped_by_the_usage_limit_names_the_last_full_window_to_reset() {
+    with_actor(async |mut actor, events| {
+        for (limits, error, expected) in [
+            (
+                r#"{"limitId":"codex","primary":{"usedPercent":40,"resetsAt":100},"secondary":{"usedPercent":100,"resetsAt":900}}"#,
+                "usageLimitExceeded",
+                Some(900),
+            ),
+            (
+                r#"{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":200},"secondary":null}"#,
+                "usageLimitExceeded",
+                Some(900),
+            ),
+            (
+                r#"{"limitId":"other","primary":{"usedPercent":100,"resetsAt":300},"secondary":null}"#,
+                "usageLimitExceeded",
+                Some(300),
+            ),
+            (
+                r#"{"limitId":"other","primary":{"usedPercent":100,"resetsAt":300},"secondary":null}"#,
+                "badRequest",
+                None,
+            ),
+            (
+                r#"{"limitId":"other","primary":{"usedPercent":60,"resetsAt":300},"secondary":null}"#,
+                "usageLimitExceeded",
+                None,
+            ),
+        ] {
+            actor
+                .notify(
+                    "account/rateLimits/updated",
+                    json!({"rateLimits": j(limits)}),
+                )
+                .await;
+            actor.turn_started("turn").await;
+            actor.notify("turn/completed", json!({"threadId":"thread-1","turn":{"id":"turn","status":"failed","error":{"message":"stopped","codexErrorInfo":error}}})).await;
+            let reset =
+                std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+                    AgentEvent::UsageLimitReached { resets_at } => Some(resets_at),
+                    _ => None,
+                });
+            assert_eq!(reset, expected, "{error} with {limits}");
         }
     });
 }
