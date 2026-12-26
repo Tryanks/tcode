@@ -2145,7 +2145,7 @@ fn render_context_meter_pane(
                         div()
                             .mono(cx)
                             .text_color(muted)
-                            .child(crate::usage::percent_label(limit.used_percent))
+                            .child(crate::usage::amount_label(limit, cx))
                     ),
                     crate::usage::window_bar(glide(&format!("limit-{index}")), limit, now, cx)
                 )

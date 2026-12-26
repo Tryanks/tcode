@@ -1749,10 +1749,19 @@ usage:
   resets_in: "Resets in %{duration}"
   resets_now: "Resets now"
   recommended: "%{used} used, aim for %{percent}"
+  recommended_remaining: "%{remaining} left, aim to keep %{percent}"
+  remaining: "%{percent} left"
   pace:
     ahead: "Ahead of pace"
     even: "On pace"
     under: "Under pace"
+  show:
+    section: "DISPLAY"
+    title: "Show limits as"
+    used: "Used"
+    used_description: "Starts empty and fills up as you use the limit"
+    remaining: "Remaining"
+    remaining_description: "Starts full and runs down as you use the limit"
   spend_by:
     section: "USAGE MARKER"
     five_hour: "Use up the 5-hour limit"
