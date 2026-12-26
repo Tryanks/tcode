@@ -52,12 +52,14 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.MimeTypeMap;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
@@ -273,7 +275,7 @@ public final class GpuiActivity extends NativeActivity {
     private native void nativeQrScanCompleted(long requestId, int status, String value);
     private native void nativeImagePicked(long requestId, String name, String mime, byte[] bytes);
     private native void nativeImagePickFinished(long requestId, int status, String error);
-    private native void nativeImageSaved(long requestId, String error);
+    private native void nativeSaveFinished(long requestId, String error);
     private native void nativeNetworkChanged();
     private native void nativeMicrophoneAnswered(long requestId, boolean allowed);
     private native void nativeScrollCaptureSearch(long request);
@@ -570,6 +572,10 @@ public final class GpuiActivity extends NativeActivity {
         return getFilesDir().getAbsolutePath();
     }
 
+    public String gpuiCacheDir() {
+        return getCacheDir().getAbsolutePath();
+    }
+
     /** The user-facing device name: the Settings name, else the marketing name, else make and model. */
     public String gpuiDeviceModel() {
         String name = Settings.Global.getString(getContentResolver(), "device_name");
@@ -757,33 +763,53 @@ public final class GpuiActivity extends NativeActivity {
         }, "tcode-image-pick").start();
     }
 
+    private interface Contents {
+        void writeTo(OutputStream out) throws IOException;
+    }
+
     public void gpuiSaveImage(long requestId, String name, String mime, byte[] bytes) {
+        save(requestId,
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                Environment.DIRECTORY_PICTURES + "/Tcode", name, mime, out -> out.write(bytes));
+    }
+
+    public void gpuiSaveFile(long requestId, String path) {
+        File file = new File(path);
+        String name = file.getName();
+        String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String known = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        save(requestId,
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                Environment.DIRECTORY_DOWNLOADS, name,
+                known == null ? "application/octet-stream" : known,
+                out -> Files.copy(file.toPath(), out));
+    }
+
+    private void save(long requestId, Uri collection, String directory, String name, String mime,
+            Contents contents) {
         new Thread(() -> {
-            Uri image = null;
+            Uri saved = null;
             try {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                 values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_PICTURES + "/Tcode");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, directory);
                 values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                image = getContentResolver().insert(
-                        MediaStore.Images.Media.getContentUri(
-                                MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
-                if (image == null) throw new IOException("MediaStore");
-                try (OutputStream out = getContentResolver().openOutputStream(image)) {
-                    if (out == null) throw new IOException("cannot open " + image);
-                    out.write(bytes);
+                saved = getContentResolver().insert(collection, values);
+                if (saved == null) throw new IOException("MediaStore");
+                try (OutputStream out = getContentResolver().openOutputStream(saved)) {
+                    if (out == null) throw new IOException("cannot open " + saved);
+                    contents.writeTo(out);
                 }
                 values.clear();
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                getContentResolver().update(image, values, null, null);
-                nativeImageSaved(requestId, null);
+                getContentResolver().update(saved, values, null, null);
+                nativeSaveFinished(requestId, null);
             } catch (IOException | RuntimeException error) {
-                if (image != null) getContentResolver().delete(image, null, null);
-                nativeImageSaved(requestId, errorMessage(error));
+                if (saved != null) getContentResolver().delete(saved, null, null);
+                nativeSaveFinished(requestId, errorMessage(error));
             }
-        }, "tcode-image-save").start();
+        }, "tcode-save").start();
     }
 
     private byte[] readAll(Uri uri) throws java.io.IOException {

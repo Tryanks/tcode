@@ -759,6 +759,7 @@ impl Composer {
             })
             .menu(remove.clone(), ComposerMenu::FileRemove(index))
         })
+        .touch(crate::window_seam::is_mobile(cx))
         .into_any_element()
     }
 }

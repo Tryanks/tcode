@@ -1169,7 +1169,7 @@ impl ChatView {
                     )
                 });
             let menu = match &cwd {
-                Some(cwd) => menu.separator().path_items(&cwd.to_string_lossy(), None),
+                Some(cwd) => menu.separator().folder_items(&cwd.to_string_lossy(), None),
                 None => menu,
             };
             menu.when(moving, |menu| {

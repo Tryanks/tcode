@@ -4,6 +4,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 use crate::highlight::HighlightTheme;
 use crate::recent_cache::RecentCache;
 use crate::widgets::copy::copy_button;
+use crate::widgets::menu::ContextMenuExt as _;
 use gpui::{
     AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
     Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListOffset, ListState,
@@ -1457,6 +1458,7 @@ fn render_code_block(
         .to_string()
         .into();
     let context_view = view.clone();
+    let lang = code.lang.clone();
     let is_math = super::math::is_math(code.lang.as_deref());
     let copy = (first && !is_math).then(|| {
         let copied = view.read(cx).copied.is(&options.path);
@@ -1475,7 +1477,11 @@ fn render_code_block(
             },
             cx,
         )
-        .motion(&buttons);
+        .motion(&buttons)
+        .context_menu(clone_move!(lang, whole_code => move |menu, _, cx| {
+            super::view::code_items(menu, &whole_code, lang.as_deref(), cx)
+        }))
+        .touch(crate::window_seam::is_mobile(cx));
         let corner = div()
             .absolute()
             .block_mouse_except_scroll()
@@ -1495,7 +1501,10 @@ fn render_code_block(
                 MouseButton::Right,
                 update_cb!(context_view => |state, cx| {
                     state.set_pending_context(
-                        Some(PendingContextTarget::CodeBlock(whole_code.to_string())),
+                        Some(PendingContextTarget::CodeBlock {
+                            code: whole_code.to_string(),
+                            lang: lang.clone(),
+                        }),
                         cx,
                     )
                 }),

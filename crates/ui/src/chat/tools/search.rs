@@ -174,5 +174,6 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
         })
         .on_click(move |_, window, cx| crate::host_file::open(host, &open, window, cx))
         .context_menu(move |menu, _, _| menu.path_items(&menu_path, Some(&menu_base)))
+        .touch(crate::window_seam::is_mobile(cx))
         .into_any_element()
 }

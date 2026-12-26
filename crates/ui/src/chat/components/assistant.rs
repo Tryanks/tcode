@@ -150,6 +150,7 @@ impl EndingActions {
         &self,
         hover: &crate::motion::ListHover,
         motion: &crate::motion::owned::Owned,
+        text: &Arc<str>,
         on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
@@ -181,7 +182,12 @@ impl EndingActions {
             .touch_in_row(self.compact)
             .track_focus(&focus)
             .motion(motion)
-            .dbg(selector);
+            .dbg(selector)
+            .context_menu({
+                let items = message_items(text.clone(), "message.md");
+                move |menu, window, cx| items(menu, window, cx)
+            })
+            .touch(crate::window_seam::is_mobile(cx));
         let fork = fork_action(
             &self.id,
             self.fork.clone(),
@@ -246,9 +252,10 @@ fn fork_action(
         })
 }
 
-pub(crate) fn copy_message_items(text: Arc<str>) -> MenuExtension {
-    Rc::new(move |menu: PopupMenu, _: &mut Window, _: &mut App| {
+pub(crate) fn message_items(text: Arc<str>, file: &'static str) -> MenuExtension {
+    Rc::new(move |menu: PopupMenu, _: &mut Window, cx: &mut App| {
         menu.menu(tr_s!("chat.copy_message"), CopyText(text.to_string()))
+            .save_text(tr_s!("chat.save_message"), file, text.to_string(), cx)
     })
 }
 
@@ -258,7 +265,7 @@ fn answer_menu_items(
     fork: Option<TurnFork>,
     quote: Option<QuoteMenu>,
 ) -> MenuExtension {
-    let copy = copy_message_items(text);
+    let message = message_items(text, "message.md");
     let id = id.to_owned();
     Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
         let quoted = quote.as_ref().filter(|quote| {
@@ -280,7 +287,7 @@ fn answer_menu_items(
             }
             None => menu,
         };
-        let menu = copy(menu, window, cx);
+        let menu = message(menu, window, cx);
         match &fork {
             Some(fork) => menu.separator().menu_with_enable(
                 tr_s!("fork.action"),
@@ -344,6 +351,7 @@ pub(crate) fn assistant(
         menu_items(menu, window, cx)
     };
 
+    let copy_menu = margin_menu.clone();
     let hover_key = hover_key(id);
     let fold_id = ss!("assistant-actions-{id}");
     let fork_id = id.to_owned();
@@ -372,7 +380,9 @@ pub(crate) fn assistant(
                         copy_button(&key, copied, compact, on_copy, cx)
                             .touch_in_row(compact)
                             .motion(&motion)
-                            .dbg(format!("copy-{key}")),
+                            .dbg(format!("copy-{key}"))
+                            .context_menu(copy_menu)
+                            .touch(crate::window_seam::is_mobile(cx)),
                         ..fork_action(&fork_id, fork.clone(), None, compact, &motion, window, cx,)
                     );
                     fold.fold(

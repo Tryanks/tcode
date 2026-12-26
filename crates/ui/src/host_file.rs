@@ -1,52 +1,184 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
-use tcode_protocol::{OriginalTarget, ProtocolError};
+use tcode_protocol::OriginalTarget;
 
 use crate::overlay::Notification;
-use crate::remote::ClientAttachment;
 use crate::store::{ImageHost, images::HostImages};
+use crate::widgets::Button;
+
+struct Download;
 
 pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
-    let Some(link) = HostImages::link(host, cx).filter(|link| link.is_remote()) else {
+    if !HostImages::link(host, cx).is_some_and(|link| link.is_remote()) {
         cx.open_with_system(path);
         return;
-    };
-    let client = cx.global::<ClientAttachment>().host();
-    if !client.supports_artifact_delivery() {
-        return;
     }
-    let name = path
-        .to_string_lossy()
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let mut transfer = link.read_original(OriginalTarget::File {
+    if crate::save_file::delivers(cx) {
+        download(host, path, window, cx);
+    }
+}
+
+pub(crate) fn download(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+    let name = crate::save_file::file_name(&path.to_string_lossy(), "file");
+    let key = SharedString::from(uuid::Uuid::new_v4().to_string());
+    let link = HostImages::link(host, cx);
+    let target = OriginalTarget::File {
         path: path.to_path_buf(),
-    });
+    };
     let handle = window.window_handle();
+    let (cancel, cancelled) = async_channel::bounded::<()>(1);
     cx.spawn(async move |cx| {
-        let read = async {
-            let mime = transfer.metadata().await?.mime.clone();
-            Ok::<_, ProtocolError>((transfer.read_to_end().await?, mime))
-        }
-        .await;
-        let _ = handle.update(cx, |_, window, cx| {
-            let delivered = read
-                .map_err(|error| error.message)
-                .and_then(|(bytes, mime)| {
-                    let mime = mime.as_deref().unwrap_or("application/octet-stream");
-                    client.deliver_artifact(&name, mime, &bytes)
+        let started = {
+            let (name, key) = (name.clone(), key.clone());
+            move |length: u64, cx: &mut gpui::AsyncApp| {
+                let note = Notification::info(tr!(
+                    "export.downloading",
+                    name = name,
+                    size = crate::thread_export::format_size(length)
+                ))
+                .id1::<Download>(key)
+                .autohide(false)
+                .action(move |_, _, _| {
+                    let cancel = cancel.clone();
+                    Button::new("cancel-download")
+                        .label(tr!("export.cancel"))
+                        .on_click(move |_, _, _| {
+                            let _ = cancel.try_send(());
+                        })
                 });
-            let notification = match delivered {
-                Ok(()) => Notification::success(tr!("export.downloaded", name = name)),
+                let _ = handle.update(cx, |_, window, cx| window.push_notification(note, cx));
+            }
+        };
+        let received = async {
+            let link = link.ok_or("the machine is no longer connected")?;
+            crate::save_file::receive(link, target, &name, started, cx).await
+        };
+        let stopped = async {
+            if cancelled.recv().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            Ok(None)
+        };
+        let outcome = futures_lite::future::or(stopped, received).await;
+        let _ = handle.update(cx, |_, window, cx| {
+            let note = match outcome {
+                Ok(Some(saved)) => Notification::success(tr!("export.downloaded", name = saved)),
+                Ok(None) => return window.remove_notification1::<Download>(key, cx),
                 Err(error) => {
                     Notification::error(tr!("errors.download_file", name = name, error = error))
                 }
             };
-            window.push_notification(notification, cx);
+            window.push_notification(note.id1::<Download>(key), cx);
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use tcode_client::original::{
+        OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader, error,
+    };
+
+    use super::*;
+
+    struct Blocks {
+        left: std::vec::IntoIter<&'static [u8]>,
+        breaks: bool,
+    }
+
+    impl OriginalReader for Blocks {
+        fn read(&mut self) -> OriginalFuture<'_, Option<Vec<u8>>> {
+            let block = match self.left.next() {
+                None if self.breaks => Err(error("the connection was lost")),
+                block => Ok(block.map(<[u8]>::to_vec)),
+            };
+            Box::pin(async move { block })
+        }
+        fn cancel(&mut self) {}
+    }
+
+    struct Machine;
+
+    impl OriginalOpener for Machine {
+        fn open(&self, target: OriginalTarget) -> OriginalFuture<'static, OpenedOriginal> {
+            let breaks = target
+                == OriginalTarget::File {
+                    path: "/host/broken.zip".into(),
+                };
+            Box::pin(async move {
+                Ok(OpenedOriginal {
+                    metadata: tcode_protocol::OriginalMetadata {
+                        len: 10,
+                        mime: None,
+                        dimensions: None,
+                    },
+                    reader: Box::new(Blocks {
+                        left: vec![&b"first"[..], b"later"].into_iter(),
+                        breaks,
+                    }),
+                })
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_download_that_breaks_off_leaves_no_file(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (_, cx) = crate::test_client::open_empty_root(cx);
+        let (to_host, _control) = async_channel::unbounded();
+        let (_replies, from_host) = async_channel::unbounded();
+        let link = tcode_client::HostLink::new_local(to_host, from_host, Some(Arc::new(Machine)));
+        let host = cx.update(|_, cx| HostImages::open(link, cx));
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).expect("a directory to download into");
+        let destination = directory.join("saved.zip");
+        let mut fetch = |path: &str| {
+            cx.update(|window, cx| download(host, Path::new(path), window, cx));
+            cx.run_until_parked();
+            assert!(cx.did_prompt_for_new_path(), "a download asks where to");
+            cx.simulate_new_path_selection(|_| Some(destination.clone()));
+            cx.run_until_parked();
+            std::fs::read(&destination).ok()
+        };
+
+        assert_eq!(
+            fetch("/host/whole.zip").as_deref(),
+            Some(&b"firstlater"[..])
+        );
+        assert_eq!(fetch("/host/broken.zip"), None);
+        std::fs::remove_dir_all(&directory).expect("remove the directory");
+    }
+
+    #[gpui::test]
+    fn a_phone_is_handed_only_whole_downloads(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        let (scratch, kept) = cx.update(crate::test_client::PhoneFiles::attach);
+        let (_, cx) = crate::test_client::open_empty_root(cx);
+        let (to_host, _control) = async_channel::unbounded();
+        let (_replies, from_host) = async_channel::unbounded();
+        let link = tcode_client::HostLink::new_local(to_host, from_host, Some(Arc::new(Machine)));
+        let host = cx.update(|_, cx| HostImages::open(link, cx));
+        let mut fetch = |path: &str| {
+            cx.update(|window, cx| download(host, Path::new(path), window, cx));
+            cx.run_until_parked();
+            assert_eq!(
+                std::fs::read_dir(&scratch).expect("the scratch").count(),
+                0,
+                "nothing stays on the phone twice"
+            );
+            kept.try_recv().ok()
+        };
+
+        assert_eq!(
+            fetch("/host/whole.zip"),
+            Some(("whole.zip".into(), b"firstlater".to_vec()))
+        );
+        assert_eq!(fetch("/host/broken.zip"), None);
+        std::fs::remove_dir(&scratch).expect("remove the scratch");
+    }
 }

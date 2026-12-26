@@ -33,6 +33,8 @@ crate::actions!(tcode_menu =>
         pub host: Option<crate::store::HostKey>,
     }
     pub struct RevealPath(pub String);
+    pub struct DownloadPath(pub String);
+    pub struct SaveText { pub name: String, pub text: String }
 );
 
 #[derive(Action, Clone, PartialEq)]
@@ -89,6 +91,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("down", SelectDown, Some(CONTEXT)),
     ]);
+}
+
+fn current_host(cx: &App) -> crate::store::ImageHost {
+    crate::shell::current_store(cx).map_or(crate::store::ImageHost::NONE, |store| {
+        store.read(cx).image_host()
+    })
 }
 
 enum MenuItem {
@@ -254,16 +262,20 @@ impl PopupMenu {
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
         let elsewhere = store.is_some_and(|store| store.is_remote());
-        let delivers = store.is_some_and(|store| store.supports_artifact_delivery());
+        let saves_image = self.items.iter().any(|item| {
+            matches!(item, MenuItem::Item { action, .. } if action.as_any().is::<SaveImage>())
+        });
+        let downloads = elsewhere && !saves_image && crate::save_file::supported(cx);
         self.items.retain_mut(|item| {
             let MenuItem::Item { label, action, .. } = item else {
                 return true;
             };
-            if elsewhere
-                && (action.as_any().is::<RevealPath>()
-                    || (action.as_any().is::<OpenPath>() && !delivers))
+            if elsewhere && (action.as_any().is::<RevealPath>() || action.as_any().is::<OpenPath>())
             {
                 return false;
+            }
+            if action.as_any().is::<DownloadPath>() {
+                return downloads;
             }
             let Some(open) = action.as_any().downcast_ref::<OpenPathInZed>() else {
                 return true;
@@ -305,7 +317,31 @@ impl PopupMenu {
             )
         })
     }
+    pub(crate) fn save_text(
+        self,
+        label: impl Into<SharedString>,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        cx: &App,
+    ) -> Self {
+        self.when(crate::save_file::supported(cx), |menu| {
+            menu.menu(
+                label,
+                SaveText {
+                    name: name.into(),
+                    text: text.into(),
+                },
+            )
+        })
+    }
     pub fn path_items(self, path: &str, base_dir: Option<&Path>) -> Self {
+        self.menu(
+            crate::tr_s!("chat.download_file"),
+            DownloadPath(path.to_string()),
+        )
+        .folder_items(path, base_dir)
+    }
+    pub fn folder_items(self, path: &str, base_dir: Option<&Path>) -> Self {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
@@ -472,13 +508,15 @@ impl Render for PopupMenu {
         .on_action(|action: &SaveImage, window, cx| {
             crate::image_save::save(action.image.clone(), &action.title, window, cx)
         })
+        .on_action(|action: &SaveText, window, cx| {
+            crate::save_file::save_text(&action.name, &action.text, window, cx)
+        })
         .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
         .on_action(|action: &OpenPath, window, cx| {
-            let host = crate::shell::current_store(cx)
-                .map_or(crate::store::ImageHost::NONE, |store| {
-                    store.read(cx).image_host()
-                });
-            crate::host_file::open(host, Path::new(&action.0), window, cx)
+            crate::host_file::open(current_host(cx), Path::new(&action.0), window, cx)
+        })
+        .on_action(|action: &DownloadPath, window, cx| {
+            crate::host_file::download(current_host(cx), Path::new(&action.0), window, cx)
         })
         .on_action(|action: &OpenPathInZed, window, cx| {
             crate::remote::open_path_in_zed(

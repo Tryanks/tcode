@@ -100,6 +100,7 @@ pub(crate) enum Shown {
     Page {
         state: Entity<HtmlState>,
         html: Arc<str>,
+        title: String,
     },
 }
 
@@ -125,7 +126,9 @@ pub(crate) fn visualization(
         )
         .into_any_element(),
         Shown::Unreadable(why) => note(why),
-        Shown::Page { state, html } => {
+        Shown::Page { state, html, title } => {
+            let name = title.replace(['/', '\\'], "-");
+            let name = crate::save_file::file_name(&name, "visualization");
             let mut view = HtmlView::new(&state);
             if let Some(width) = viewport_width {
                 view = view.viewport_width(width);
@@ -136,13 +139,16 @@ pub(crate) fn visualization(
                 .dbg(selector)
                 .full_min()
                 .child(view)
-                .context_menu(move |menu, _, _| {
-                    menu.menu_with_icon(
-                        tr_s!("chat.copy_html"),
-                        IconName::Copy,
-                        CopyText(html.to_string()),
-                    )
+                .context_menu(move |menu, _, cx| {
+                    menu.menu(tr_s!("chat.copy_html"), CopyText(html.to_string()))
+                        .save_text(
+                            tr_s!("chat.save_html"),
+                            format!("{name}.html"),
+                            html.to_string(),
+                            cx,
+                        )
                 })
+                .touch(crate::window_seam::is_mobile(cx))
                 .into_any_element()
         }
     }
