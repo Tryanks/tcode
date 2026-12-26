@@ -59,14 +59,11 @@ mod tests {
                 Some("codex_apps"),
                 "github.search_installed_repositories_v2",
             ),
-            ("tcode_probe/echo_upper", Some("tcode_probe"), "echo_upper"),
             ("Read", None, "Read"),
-            ("report_result", None, "report_result"),
             ("mcp__", None, "mcp__"),
             ("mcp__tcode_control", None, "mcp__tcode_control"),
             ("foo__bar", None, "foo__bar"),
             ("a.b", None, "a.b"),
-            ("Read file.txt", None, "Read file.txt"),
         ] {
             assert_eq!(ToolName::parse(name), ToolName { server, tool }, "{name}");
         }

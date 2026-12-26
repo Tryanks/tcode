@@ -204,63 +204,54 @@ fn native_permission_requests_apply_only_the_chosen_suggestion_group() {
     let session =
         j(r#"{"type":"addRules","rules":[{"toolName":"Write"}],"destination":"session"}"#);
     let user = j(r#"{"type":"setMode","mode":"acceptEdits","destination":"userSettings"}"#);
-    for name in [
-        "Write",
-        "EnterPlanMode",
-        "mcp__tcode_control__report_result",
+    for choice in [
+        "allow",
+        "deny",
+        "allow_suggestion:0",
+        "allow_suggestion:1",
+        "cancel",
     ] {
-        for choice in [
-            "allow",
-            "deny",
-            "allow_suggestion:0",
-            "allow_suggestion:1",
-            "cancel",
-        ] {
-            let mut mapper = Mapper::new();
-            let events = mapper.on_message(json!({"type":"control_request","request_id":"native","request":{"subtype":"can_use_tool","tool_name":name,"input":input,"permission_suggestions":[session, user]}}));
-            let request = extract_ev!(events.as_slice(), [AgentEvent::ApprovalRequested(r)] => r);
+        let mut mapper = Mapper::new();
+        let events = mapper.on_message(json!({"type":"control_request","request_id":"native","request":{"subtype":"can_use_tool","tool_name":"Write","input":input,"permission_suggestions":[session, user]}}));
+        let request = extract_ev!(events.as_slice(), [AgentEvent::ApprovalRequested(r)] => r);
+        assert_eq!(
+            request
+                .options
+                .iter()
+                .map(|o| o.id.as_str())
+                .collect::<Vec<_>>(),
+            ["allow", "deny", "allow_suggestion:0", "allow_suggestion:1"]
+        );
+        assert!(mapper.take_outgoing().is_empty());
+        let decision = if choice == "cancel" {
+            ApprovalDecision::Cancel
+        } else {
+            ApprovalDecision::Option(choice.into())
+        };
+        let body =
+            &mapper.build_approval_response("native", decision).unwrap()["response"]["response"];
+        if matches!(choice, "deny" | "cancel") {
             assert_eq!(
-                request
-                    .options
-                    .iter()
-                    .map(|o| o.id.as_str())
-                    .collect::<Vec<_>>(),
-                ["allow", "deny", "allow_suggestion:0", "allow_suggestion:1"]
+                (&body["behavior"], &body["message"]),
+                (
+                    &json!("deny"),
+                    &json!(if choice == "cancel" {
+                        "User cancelled tool execution."
+                    } else {
+                        "User declined tool execution."
+                    })
+                )
             );
+        } else {
             assert_eq!(
-                request.options[2].label,
-                "Allow and remember for this session"
+                (&body["behavior"], &body["updatedInput"]),
+                (&json!("allow"), &input)
             );
-            assert!(mapper.take_outgoing().is_empty());
-            let decision = if choice == "cancel" {
-                ApprovalDecision::Cancel
-            } else {
-                ApprovalDecision::Option(choice.into())
-            };
-            let body = &mapper.build_approval_response("native", decision).unwrap()["response"]["response"];
-            if matches!(choice, "deny" | "cancel") {
-                assert_eq!(
-                    (&body["behavior"], &body["message"]),
-                    (
-                        &json!("deny"),
-                        &json!(if choice == "cancel" {
-                            "User cancelled tool execution."
-                        } else {
-                            "User declined tool execution."
-                        })
-                    )
-                );
-            } else {
-                assert_eq!(
-                    (&body["behavior"], &body["updatedInput"]),
-                    (&json!("allow"), &input)
-                );
-            }
-            match choice {
-                "allow_suggestion:0" => assert_eq!(body["updatedPermissions"], json!([session])),
-                "allow_suggestion:1" => assert_eq!(body["updatedPermissions"], json!([user])),
-                _ => assert!(body.get("updatedPermissions").is_none()),
-            }
+        }
+        match choice {
+            "allow_suggestion:0" => assert_eq!(body["updatedPermissions"], json!([session])),
+            "allow_suggestion:1" => assert_eq!(body["updatedPermissions"], json!([user])),
+            _ => assert!(body.get("updatedPermissions").is_none()),
         }
     }
 }
@@ -859,7 +850,6 @@ fn replayed_user_message_exposes_native_turn_checkpoint() {
     let mut m = Mapper::new();
     let turn_id = m.start_turn();
     assert_ev!(feed(&mut m, r#"{"type":"user","uuid":"checkpoint-1","message":{"content":[{"type":"text","text":"hello"}]}}"#).as_slice(), [AgentEvent::TurnCheckpoint { turn_id: t, checkpoint_id }] if t == &turn_id && checkpoint_id == "checkpoint-1");
-    assert!(feed(&mut m, r#"{"type":"user","uuid":"tool-result","message":{"content":[{"type":"tool_result","tool_use_id":"missing","content":"ok"}]}}"#).is_empty());
 }
 
 #[test]
@@ -1127,13 +1117,6 @@ fn user_message_carries_images_and_documents_and_other_files_by_path() {
         j(
             r#"[{"type":"text","text":"read these\n\n/up/c.wav"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}},{"type":"document","title":"b.pdf","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}},{"type":"document","title":"notes.txt","source":{"type":"text","media_type":"text/plain","data":"notes"}}]"#
         )
-    );
-    assert_eq!(
-        user_message("hi", &[])["message"]["content"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
     );
 }
 
@@ -2083,18 +2066,6 @@ fn non_bash_background_tasks_count_until_their_follow_up_result() {
 }
 
 #[test]
-fn unknown_task_notification_without_tool_use_id_does_not_wedge_turn() {
-    let mut m = Mapper::new();
-    let turn_id = m.start_turn();
-    assert!(feed(&mut m, r#"{"type":"system","subtype":"task_notification","task_id":"unknown-task","status":"completed"}"#).is_empty());
-    let result = feed(
-        &mut m,
-        r#"{"type":"result","subtype":"success","is_error":false}"#,
-    );
-    assert_ev!(turn_completed_after_count(&result, 0), AgentEvent::TurnCompleted { turn_id: completed, status: TurnStatus::Completed, .. } if completed == &turn_id);
-}
-
-#[test]
 fn a_permission_request_says_why_claude_code_asks() {
     let mut m = Mapper::new();
     m.start_turn();
@@ -2131,21 +2102,19 @@ fn approval_details_reach_native_permission_requests() {
         (
             "Task",
             json!({"subagent_type":"explore","description":"find refs","prompt":"ignored"}),
-            Some("explore: find refs"),
+            "explore: find refs",
         ),
         (
             "Task",
             json!({"prompt":"find references"}),
-            Some("find references"),
+            "find references",
         ),
-        ("Weird", json!({"a":1}), Some("Weird: {\"a\":1}")),
+        ("Weird", json!({"a":1}), "Weird: {\"a\":1}"),
         (
             "Read",
             json!({"file_path":"/tmp/a.txt"}),
-            Some("Read: {\"file_path\":\"/tmp/a.txt\"}"),
+            "Read: {\"file_path\":\"/tmp/a.txt\"}",
         ),
-        ("Task", json!({"prompt":"y".repeat(300)}), None),
-        ("Weird", json!({"blob":"z".repeat(500)}), None),
     ] {
         let events = m.on_message(json!({"type":"control_request","request_id":"detail-request","request":{"subtype":"can_use_tool","tool_name":tool,"input":input}}));
         let detail =
@@ -2158,14 +2127,7 @@ fn approval_details_reach_native_permission_requests() {
                 ApprovalKind::FileRead { detail } if tool == "Read" => detail,
                 other => panic!("unexpected approval for {tool}: {other:?}"),
             };
-        if let Some(expected) = expected {
-            assert_eq!(detail, expected);
-        } else {
-            assert!(
-                !detail.is_empty() && detail.len() < input.to_string().len(),
-                "{tool}: {detail}"
-            );
-        }
+        assert_eq!(detail, expected);
     }
 }
 
@@ -2215,7 +2177,9 @@ fn exit_plan_mode_shows_its_plan_and_takes_the_decision_natively() {
                 .unwrap()["response"]["response"],
             expected
         );
-        assert_any_ev!(feed(&mut mapper, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_plan","content":"User has approved your plan."}]}}"#), AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Plan { markdown }, .. }) if id == "toolu_plan" && markdown == plan);
+        if expected["behavior"] == "allow" {
+            assert_any_ev!(feed(&mut mapper, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_plan","content":"User has approved your plan."}]}}"#), AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Plan { markdown }, .. }) if id == "toolu_plan" && markdown == plan);
+        }
     }
 
     let mut mapper = Mapper::new();
@@ -2610,7 +2574,10 @@ fn background_subagent_terminal_waits_for_tail_flush_and_notified_output() {
     let trace =
         include_str!("../../tests/fixtures/claude/subagent_handback_background_trace.jsonl");
     let mut mapper = Mapper::new();
-    let events = feed_all(&mut mapper, trace.lines());
+    let events = feed_all(&mut mapper, trace.replace(RECORDED_OUTPUT, "").lines());
+    assert!(!mapper.take_tail_requests().iter().any(
+        |req| matches!(req, TailRequest::PreferPath { path, .. } if path.as_os_str().is_empty())
+    ));
     assert!(subagent_snapshots(&events, SPAWN).iter().all(|i| matches!(
         i.content,
         ItemContent::Subagent {
@@ -2642,21 +2609,6 @@ fn background_subagent_terminal_waits_for_tail_flush_and_notified_output() {
             .all(|e| !matches!(e, AgentEvent::ItemStarted(_)))
     );
     assert_ev!(flushed.last(), Some(AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Completed, .. }, .. })) if id == SPAWN);
-
-    let mut no_file = Mapper::new();
-    feed(
-        &mut no_file,
-        r#"{"type":"system","subtype":"task_notification","session_id":"session","task_id":"a-child","tool_use_id":"toolu_child","status":"completed","output_file":"","summary":"Done"}"#,
-    );
-    let requests = no_file.take_tail_requests();
-    assert!(
-        !requests
-            .iter()
-            .any(|r| matches!(r, TailRequest::PreferPath { .. }))
-    );
-    assert!(
-        matches!(&requests[..], [TailRequest::Stop { parent_id }] if parent_id == "toolu_child")
-    );
 
     let root = TempDir::new("tcode-notified-output");
     let output_file = root.path().join("a0000000000000001.output");

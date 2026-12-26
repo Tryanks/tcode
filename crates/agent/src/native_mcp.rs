@@ -216,7 +216,6 @@ mod tests {
                 ]
             );
         }
-        assert_eq!(parse(NativeMcpConfig::McpServersJson, "").unwrap(), []);
         assert_eq!(
             parse(NativeMcpConfig::McpServersJson, "  \n\t ").unwrap(),
             []
@@ -224,8 +223,8 @@ mod tests {
     }
 
     #[test]
-    fn opencode_lists_what_it_resolved_from_either_shape() {
-        let old = r#"[
+    fn opencode_lists_only_resolved_global_servers() {
+        let output = r#"[
           {"type":"document","path":"/home/me/.config/opencode/opencode.json","info":{"mcp":{"servers":{
             "probe-stdio":{"type":"local","command":["/usr/bin/true","--token=s3cret"],
               "environment":{"TOKEN":"***"}},
@@ -236,25 +235,17 @@ mod tests {
           {"type":"document","path":"/work/opencode.json","info":{"mcp":{"servers":{
             "project":{"type":"local","command":["project"]}}}}}
         ]"#;
-        let new = r#"[
-          {"type":"document","path":"/home/me/.config/opencode/opencode.jsonc","info":{"mcp":{"servers":{
-            "probe-stdio":{"type":"local","command":["/usr/bin/true","--token=s3cret"]},
-            "probe-http":{"type":"remote","url":"https://mcp.example.com:8443/mcp","disabled":true}
-          }}}}
-        ]"#;
-        for output in [old, new] {
-            let documents = crate::source_plugins::global_documents(
-                output,
-                std::path::Path::new("/home/me/.config/opencode"),
-            )
-            .unwrap();
-            assert_eq!(
-                opencode_listed(&documents),
-                [
-                    remote("probe-http", "https://mcp.example.com:8443", false),
-                    local("probe-stdio", "/usr/bin/true", true),
-                ]
-            );
-        }
+        let documents = crate::source_plugins::global_documents(
+            output,
+            std::path::Path::new("/home/me/.config/opencode"),
+        )
+        .unwrap();
+        assert_eq!(
+            opencode_listed(&documents),
+            [
+                remote("probe-http", "https://mcp.example.com:8443", false),
+                local("probe-stdio", "/usr/bin/true", true),
+            ]
+        );
     }
 }

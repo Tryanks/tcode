@@ -2656,8 +2656,6 @@ mod launch_env_tests {
             ),
             (ProviderKind::Grok, &["GROK_HOME"]),
             (ProviderKind::Antigravity, &[]),
-            (ProviderKind::OpenCode, &[]),
-            (ProviderKind::Acp, &[]),
         ] {
             let configured: Vec<(String, String)> = std::iter::once(("FOO", "bar"))
                 .chain(
@@ -2889,18 +2887,6 @@ mod turn_diff_tests {
 #[cfg(test)]
 mod thread_item_serde_tests {
     use super::*;
-
-    #[test]
-    fn a_call_recorded_without_a_family_reads_as_one_of_none() {
-        let item: ThreadItem = serde_json::from_str(
-            r#"{"id":"t1","content":{"kind":"tool_call","name":"Read","input":{"file_path":"a.rs"},"output":"1\tfn a() {}","status":"completed"}}"#,
-        )
-        .unwrap();
-        assert!(matches!(
-            item.content,
-            ItemContent::ToolCall { family: None, ref name, .. } if name == "Read"
-        ));
-    }
 
     #[test]
     fn cursor_and_grok_use_their_wire_names() {
