@@ -1231,7 +1231,7 @@ fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
     let end = point(cell.right() - px(1.), start.y);
     let draw_without_refresh = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     };
     let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll: bool| {
         if !after_scroll {
