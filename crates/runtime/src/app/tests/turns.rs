@@ -523,9 +523,11 @@ fn a_message_waits_for_the_harness_to_load_its_models_and_is_then_sent() {
     state.open(cx, "thread");
     state.send(cx, "thread", "Go");
     cx.run_until_seen(waits_for_models);
-    for _ in 0..3 {
+    for attempt in 2..=4 {
         cx.clock.advance(Duration::from_secs(30));
-        cx.run_until_parked();
+        cx.run_until(|s| {
+            providers.count() > 0 || s.resident("thread").unwrap().models_waited == attempt
+        });
     }
     assert_eq!(providers.count(), 0);
 
