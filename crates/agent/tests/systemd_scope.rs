@@ -1,10 +1,12 @@
 #![cfg(feature = "process")]
 
+#[cfg(unix)]
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 
 #[test]
 fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
     const ROLE: &str = "TCODE_TEST_SYSTEMD_SCOPE_ROLE";
+    #[cfg(unix)]
     const FIFO: &str = "TCODE_TEST_SYSTEMD_SCOPE_FIFO";
 
     match std::env::var(ROLE).as_deref() {
@@ -55,7 +57,8 @@ fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
                 .find_map(|line| line.strip_prefix("0::"))
                 .unwrap_or("")
                 .trim();
-            println!("cwd={}", std::env::current_dir().unwrap().to_string_lossy());
+            let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+            println!("cwd={}", cwd.to_string_lossy());
             println!(
                 "marker={}",
                 std::env::var("TCODE_SCOPE_MARKER").unwrap_or_default()
@@ -69,9 +72,10 @@ fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
 
     let isolated_slice = agent::isolate_children();
 
-    let (mut missing, missing_scope) = agent::scope_command(agent::command(
-        "/nonexistent/tcode-missing-binary-for-scope",
-    ));
+    let missing_path = std::env::temp_dir()
+        .join("tcode-missing-dir-for-scope")
+        .join("tcode-missing-binary-for-scope");
+    let (mut missing, missing_scope) = agent::scope_command(agent::command(missing_path));
     assert!(missing_scope.is_none());
     assert_eq!(
         missing.spawn().unwrap_err().kind(),
@@ -90,7 +94,7 @@ fn child_isolation_preserves_io_exit_errors_and_reaps_double_forked_orphans() {
             "--quiet",
             "--nocapture",
         ])
-        .current_dir(&canonical_dir)
+        .current_dir(&work_dir)
         .env(ROLE, "leader")
         .env("TCODE_SCOPE_MARKER", "kept");
 
