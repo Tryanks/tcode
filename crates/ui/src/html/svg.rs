@@ -2,6 +2,7 @@ use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -237,52 +238,106 @@ pub(crate) fn draws_nothing(raw_svg: &str) -> bool {
     zero("width") || zero("height")
 }
 
-pub(crate) fn symbols_of(raw_svg: &str) -> Vec<(String, String)> {
-    let bytes = raw_svg.as_bytes();
-    let mut symbols = Vec::new();
+fn tags(xml: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut at = 0;
-    while let Some(found) = find_ascii_case_insensitive(&bytes[at..], b"<symbol") {
-        let start = at + found;
-        let Some(open) = open_tag_end(&raw_svg[start..]) else {
-            break;
-        };
-        let Some(close) = find_ascii_case_insensitive(&bytes[start..], b"</symbol>") else {
-            break;
-        };
-        let end = start + close + "</symbol>".len();
-        if let Some(id) = read_svg_attr(&raw_svg[start..start + open], "id") {
-            symbols.push((id.to_owned(), raw_svg[start..end].to_owned()));
+    std::iter::from_fn(move || {
+        loop {
+            let start = at + xml[at..].find('<')?;
+            let rest = &xml[start..];
+            if rest.starts_with("<!--") {
+                at = start + rest.find("-->")? + 3;
+                continue;
+            }
+            if rest.starts_with("<![CDATA[") {
+                at = start + rest.find("]]>")? + 3;
+                continue;
+            }
+            let gt = open_tag_end(rest)?;
+            at = start + gt + 1;
+            if !rest.starts_with("<!") && !rest.starts_with("<?") {
+                return Some((start, &rest[..gt]));
+            }
         }
-        at = end;
-    }
-    symbols
+    })
 }
 
-pub(crate) fn with_symbols<'a>(raw_svg: &'a str, symbols: &[(String, String)]) -> Cow<'a, str> {
-    if symbols.is_empty() || !raw_svg.contains("href") {
-        return Cow::Borrowed(raw_svg);
+pub(crate) fn named_elements(raw_svg: &str) -> Vec<(&str, Range<usize>)> {
+    let mut named = Vec::new();
+    let mut open = Vec::new();
+    for (start, tag) in tags(raw_svg) {
+        let end = start + tag.len() + 1;
+        if tag.starts_with("</") {
+            if let Some(Some(index)) = open.pop() {
+                let (_, element): &mut (&str, Range<usize>) = &mut named[index];
+                element.end = end;
+            }
+            continue;
+        }
+        let closed = tag.ends_with('/');
+        let index = read_svg_attr(tag, "id").map(|id| {
+            named.push((id, start..if closed { end } else { start }));
+            named.len() - 1
+        });
+        if !closed {
+            open.push(index);
+        }
     }
-    let wanted: String = symbols
-        .iter()
-        .filter(|(id, _)| {
-            [format!("\"#{id}\""), format!("'#{id}'")]
-                .iter()
-                .any(|reference| raw_svg.contains(reference.as_str()))
-                && ![format!("id=\"{id}\""), format!("id='{id}'")]
-                    .iter()
-                    .any(|own| raw_svg.contains(own.as_str()))
-        })
-        .map(|(_, symbol)| symbol.as_str())
-        .collect();
-    match open_tag_end(raw_svg) {
+    named.retain(|(_, element)| !element.is_empty());
+    named
+}
+
+fn references(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('#').filter_map(|(at, _)| {
+        let before = text[..at]
+            .trim_end_matches(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''));
+        let follows = |before: &str, name: &str| {
+            before
+                .len()
+                .checked_sub(name.len())
+                .and_then(|start| before.get(start..))
+                .is_some_and(|end| end.eq_ignore_ascii_case(name))
+        };
+        let refers = follows(before, "url(")
+            || before
+                .strip_suffix('=')
+                .is_some_and(|before| follows(before.trim_end(), "href"));
+        let id = &text[at + 1..];
+        let end = id.find(['"', '\'', ')']).filter(|_| refers)?;
+        Some(id[..end].trim_end())
+    })
+}
+
+pub(crate) fn with_referenced<'a, 'p>(
+    raw_svg: Cow<'a, str>,
+    styles: [&str; 2],
+    element: impl Fn(&str) -> Option<&'p str>,
+) -> Cow<'a, str> {
+    let mut wanted = String::new();
+    {
+        let ids = |svg| named_elements(svg).into_iter().map(|(id, _)| id);
+        let mut held: HashSet<&str> = ids(&raw_svg).collect();
+        let mut unread = vec![&*raw_svg, styles[0], styles[1]];
+        while let Some(text) = unread.pop() {
+            for id in references(text) {
+                if !held.contains(id)
+                    && let Some(element) = element(id)
+                {
+                    held.extend(ids(element));
+                    wanted.push_str(element);
+                    unread.push(element);
+                }
+            }
+        }
+    }
+    match open_tag_end(&raw_svg) {
         Some(gt) if !wanted.is_empty() && raw_svg.as_bytes()[gt - 1] != b'/' => {
             Cow::Owned(format!(
-                "{}<defs>{wanted}</defs>{}",
+                r#"{}<defs xmlns:xlink="http://www.w3.org/1999/xlink">{wanted}</defs>{}"#,
                 &raw_svg[..=gt],
                 &raw_svg[gt + 1..]
             ))
         }
-        _ => Cow::Borrowed(raw_svg),
+        _ => raw_svg,
     }
 }
 
@@ -313,32 +368,12 @@ pub(crate) fn with_css_size<'a>(
 }
 
 fn with_text_fill(xml: &str, color: &str) -> String {
-    let bytes = xml.as_bytes();
     let mut out = String::with_capacity(xml.len() + 64);
     let mut copied = 0;
     let mut filled: Vec<bool> = Vec::new();
-    let mut at = 0;
-    while let Some(found) = bytes[at..].iter().position(|&b| b == b'<') {
-        let start = at + found;
-        let rest = &xml[start..];
-        if rest.starts_with("<!--") {
-            at = rest.find("-->").map_or(bytes.len(), |end| start + end + 3);
-            continue;
-        }
-        if rest.starts_with("<![CDATA[") {
-            at = rest.find("]]>").map_or(bytes.len(), |end| start + end + 3);
-            continue;
-        }
-        let Some(gt) = open_tag_end(rest) else {
-            break;
-        };
-        let tag = &rest[..gt];
-        at = start + gt + 1;
+    for (start, tag) in tags(xml) {
         if tag.starts_with("</") {
             filled.pop();
-            continue;
-        }
-        if tag.starts_with("<!") || tag.starts_with("<?") {
             continue;
         }
         let name_end = tag[1..]
@@ -732,12 +767,39 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_svg_draws_a_symbol_of_another(cx: &mut TestAppContext) {
-        let html = r##"<style>.i{width:8px;height:8px}</style>
-            <svg width="0" height="0" style="position:absolute"><symbol id="dot" viewBox="0 0 1 1"><rect width="1" height="1" fill="#ff0000"/></symbol></svg>
-            <svg class="i"><use href="#dot"/></svg>"##;
-        let drawn = pixels(html, cx);
-        assert!(drawn.chunks(4).all(|pixel| pixel[3] == 255), "{drawn:?}");
+    fn an_svg_draws_what_another_defines(cx: &mut TestAppContext) {
+        let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let gradient =
+            r##"<linearGradient id="red"><stop stop-color="#ff0000"/></linearGradient>"##;
+        for (defined, drawn) in [
+            (
+                r##"<symbol id="dot" viewBox="0 0 1 1"><rect width="1" height="1" fill="#ff0000"/></symbol>"##.to_owned(),
+                r##"<use href="#dot"/>"##,
+            ),
+            (
+                format!(r#"<defs><image id="shot" x="-4" y="-4" width="16" height="16" href="{red}"/></defs>"#),
+                r##"<use href="#shot"/>"##,
+            ),
+            (
+                format!(r##"<defs>{gradient}<g id="card"><rect width="8" height="8" fill="url(#red)"/></g></defs>"##),
+                r##"<use xlink:href="#card" xmlns:xlink="http://www.w3.org/1999/xlink"/>"##,
+            ),
+            (
+                format!("<defs>{gradient}</defs>"),
+                r#"<rect class="filled" width="8" height="8"/>"#,
+            ),
+        ] {
+            let html = format!(
+                r##"<style>.filled{{fill:url(#red)}}</style>
+                <svg width="0" height="0" style="position:absolute">{defined}</svg>
+                <svg width="8" height="8">{drawn}</svg>"##
+            );
+            let pixels = pixels(&html, &mut cx.new_app());
+            assert!(
+                pixels.chunks(4).all(|pixel| pixel == [0, 0, 255, 255]),
+                "{html}: {pixels:?}"
+            );
+        }
     }
 
     #[gpui::test]
