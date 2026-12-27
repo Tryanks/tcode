@@ -164,7 +164,10 @@ struct Shared {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     ThisMachine,
-    Remote,
+    Device {
+        id: EndpointId,
+        connection: usize,
+    },
 }
 
 pub struct TraverseHost {
@@ -1651,6 +1654,10 @@ impl Shared {
         roster(&self.state.lock().unwrap().identity, &device.to_string())
     }
 
+    fn operates(&self, device: EndpointId) -> bool {
+        operates(&self.state.lock().unwrap().identity, &device)
+    }
+
     fn peers(&self) -> Vec<GroupMachine> {
         let id = self.endpoint.id().to_string();
         let state = self.state.lock().unwrap();
@@ -1669,8 +1676,9 @@ impl Shared {
         action: &GroupAction,
         roles: MachineRoles,
         origin: Origin,
+        host: &str,
     ) -> io::Result<Option<MachineRoles>> {
-        let host = self.host_name();
+        let remote = origin != Origin::ThisMachine;
         let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
         let unlocked = || {
             if roles.invisible {
@@ -1684,7 +1692,7 @@ impl Shared {
         let closing = |on: bool, already: bool| {
             if on
                 && !already
-                && origin == Origin::Remote
+                && remote
                 && !self.own_interfaces.lock().unwrap().any()
             {
                 Err(refused(format!(
@@ -1695,7 +1703,7 @@ impl Shared {
             }
         };
         let opening = |off: bool| {
-            if off && roles.invisible && origin == Origin::Remote {
+            if off && roles.invisible && remote {
                 Err(refused(format!(
                     "«{host}» is invisible to the group; only the machine itself turns that off"
                 )))
@@ -1768,21 +1776,37 @@ impl Shared {
         }))
     }
 
-    fn set_roles(&self, roles: MachineRoles) -> io::Result<()> {
+    fn set_roles(&self, action: &GroupAction, origin: Origin) -> io::Result<bool> {
         let mut state = self.state.lock().unwrap();
         let before = state.identity.roles;
+        let host = state.identity.host_name.clone();
+        if let Origin::Device { id, .. } = origin
+            && !operates(&state.identity, &id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("this device no longer operates «{host}»"),
+            ));
+        }
+        let Some(roles) = self.changed_roles(action, before, origin, &host)? else {
+            return Ok(false);
+        };
         self.mutate_identity(&mut state, |identity| {
             identity.roles = roles;
             Ok(())
         })?;
         if before.device_access() != roles.device_access() {
+            let asking = match origin {
+                Origin::Device { connection, .. } => Some(connection),
+                Origin::ThisMachine => None,
+            };
             for id in full_device_ids(&state.identity) {
-                close_device(&mut state, &id, 5, b"access changed");
+                close_device_except(&mut state, &id, asking, 5, b"access changed");
             }
         }
         drop(state);
         self.group_wake.notify_one();
-        Ok(())
+        Ok(true)
     }
 
     fn group_action(self: &Arc<Self>, action: GroupAction, origin: Origin) -> io::Result<()> {
@@ -1793,9 +1817,8 @@ impl Shared {
             GroupAction::Leave => return self.leave_group(),
             action => action,
         };
-        let roles = self.state.lock().unwrap().identity.roles;
-        if let Some(roles) = self.changed_roles(&action, roles, origin)? {
-            return self.set_roles(roles);
+        if self.set_roles(&action, origin)? {
+            return Ok(());
         }
         let by = self.endpoint.id().to_string();
         let addr = self.snapshot();
@@ -2408,14 +2431,38 @@ fn hosted_device(state: &State, device: &DeviceRecord) -> HostedDevice {
 }
 
 fn close_device(state: &mut State, id: &str, code: u32, reason: &[u8]) {
-    let connections = id
-        .parse::<EndpointId>()
-        .ok()
-        .and_then(|id| state.live.remove(&id))
-        .unwrap_or_default();
-    for connection in connections {
+    close_device_except(state, id, None, code, reason);
+}
+
+fn close_device_except(
+    state: &mut State,
+    id: &str,
+    kept: Option<usize>,
+    code: u32,
+    reason: &[u8],
+) {
+    let Ok(id) = id.parse::<EndpointId>() else {
+        return;
+    };
+    let connections = state.live.remove(&id).unwrap_or_default();
+    let (kept, closed): (Vec<_>, Vec<_>) = connections
+        .into_iter()
+        .partition(|connection| Some(connection.stable_id()) == kept);
+    for connection in closed {
         connection.close(code.into(), reason);
     }
+    if !kept.is_empty() {
+        state.live.insert(id, kept);
+    }
+}
+
+fn operates(identity: &HostIdentity, device: &EndpointId) -> bool {
+    let device = device.to_string();
+    identity
+        .devices
+        .iter()
+        .any(|known| known.id == device && known.access == DeviceGrant::Full)
+        && identity.roles.device_access() == GroupDeviceAccess::Operate
 }
 
 pub(crate) fn revoke_error(error: io::Error) -> ProtocolError {
@@ -2858,21 +2905,30 @@ impl StreamTask {
         let attachment = self.shared.mux.attach(principal, self.policy);
         let scope = self.connection.remote_id().to_string();
         let (outbound, outbound_rx) = async_channel::unbounded::<String>();
+        let origin = Origin::Device {
+            id: self.connection.remote_id(),
+            connection: self.connection.stable_id(),
+        };
         let writer = async {
             loop {
                 let line = tokio::select! {
-                    line = attachment.from_host.recv() => line,
-                    line = outbound_rx.recv() => line,
+                    line = attachment.from_host.recv() => line.map_err(|_| {
+                        io::Error::new(io::ErrorKind::ConnectionAborted, "host attachment closed")
+                    })?,
+                    line = outbound_rx.recv() => match line {
+                        Ok(line) => line,
+                        Err(_) => return Ok(true),
+                    },
                 };
-                let line = line.map_err(|_| {
-                    io::Error::new(io::ErrorKind::ConnectionAborted, "host attachment closed")
-                })?;
                 send.write_line(&line).await?;
             }
         };
         let reader = async {
             let mut _following: Option<Following> = None;
             while let Some(line) = reader.read_line(wire::MAX_LINE).await? {
+                if self.connection.close_reason().is_some() {
+                    break;
+                }
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -2889,16 +2945,28 @@ impl StreamTask {
                     let only_full =
                         || ProtocolError::out_of_scope("hosting is available only to full devices");
                     let reply = match payload {
-                        ClientPayload::Query(tcode_protocol::Query::Hosting { action }) => {
+                        ClientPayload::Query(tcode_protocol::Query::Hosting { action })
+                            if full =>
+                        {
+                            let reply = tcode_protocol::encode_line(&HostMessage::QueryResult {
+                                id,
+                                result: self
+                                    .shared
+                                    .hosting(action, origin)
+                                    .map(tcode_protocol::QueryResponse::Hosting),
+                            })
+                            .map_err(|error| io::Error::other(error.message))?;
+                            let _ = outbound.send(reply).await;
+                            if !self.shared.operates(self.connection.remote_id()) {
+                                outbound.close();
+                                std::future::pending::<()>().await;
+                            }
+                            continue;
+                        }
+                        ClientPayload::Query(tcode_protocol::Query::Hosting { .. }) => {
                             Some(HostMessage::QueryResult {
                                 id,
-                                result: if full {
-                                    self.shared
-                                        .hosting(action, Origin::Remote)
-                                        .map(tcode_protocol::QueryResponse::Hosting)
-                                } else {
-                                    Err(only_full())
-                                },
+                                result: Err(only_full()),
                             })
                         }
                         ClientPayload::Subscribe(Subscription {
@@ -2908,7 +2976,7 @@ impl StreamTask {
                             let events = self.shared.hosting_listeners.subscribe();
                             let reply = tcode_protocol::encode_line(&hosting_reply(
                                 id,
-                                self.shared.hosting(HostingAction::State, Origin::Remote),
+                                self.shared.hosting(HostingAction::State, origin),
                             ))
                             .map_err(|error| io::Error::other(error.message))?;
                             let outbound = outbound.clone();
@@ -2967,7 +3035,7 @@ impl StreamTask {
                     io::Error::new(io::ErrorKind::ConnectionAborted, "host attachment closed")
                 })?;
             }
-            Ok(())
+            Ok(false)
         };
         let result = tokio::select! {
             result = futures_lite::future::race(reader, writer) => result,
@@ -2977,6 +3045,12 @@ impl StreamTask {
         };
         attachment.to_host.close();
         send.finish();
+        if let Ok(true) = result {
+            send.stopped().await;
+            self.connection.close(5_u32.into(), b"access changed");
+            return Ok(());
+        }
+        let result = result.map(drop);
         if result
             .as_ref()
             .is_err_and(|error| error.kind() == io::ErrorKind::InvalidData)

@@ -349,14 +349,22 @@ fn view_only_and_invisibility_hold_without_a_group_and_a_device_cannot_close_a_m
             window: false,
             browser: true,
         });
+    let view_only = |id: u64, on: bool| {
+        format!(
+            "{}\n",
+            serde_json::json!({"id": id, "payload": {"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": {"type": "set_view_only", "content": on}}}}}})
+        )
+    };
     transport
         .to_host
-        .send_blocking(format!(
-            "{}\n",
-            serde_json::json!({"id": 4, "payload": {"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": {"type": "set_view_only", "content": true}}}}}})
-        ))
+        .send_blocking(view_only(4, true) + &view_only(40, false))
         .unwrap();
     wait_reconnecting(&transport);
+    let answer = std::iter::from_fn(|| transport.from_host.try_recv().ok())
+        .map(|line| serde_json::from_str::<Value>(line.trim_end()).unwrap())
+        .find(|val| val["content"]["id"].as_u64() == Some(4))
+        .expect("the change was answered before the connection closed");
+    assert!(answer["content"]["result"].get("Ok").is_some(), "{answer}");
     assert!(desk.state().group.is_none() && desk.state().roles.unwrap().view_only);
     wait_state(&transport, up);
     assert!(!command_accepted(&transport, 5));
