@@ -1,9 +1,10 @@
 use control_mcp::{RespondApprovalParams, RespondInputParams};
 use tcode_client::machines::{RELATION_ENDED, RETRY_LATER};
-use tcode_core::control::{OwedOp, RemoteChildState, TurnRef, action};
+use tcode_core::control::{OwedOp, RemoteChildState, RemoteParent, TurnRef, action};
 use tcode_protocol::{MachineRequest, MachineResponse};
 
 use super::MachinePeer;
+use super::owed::REFUSED;
 use super::threads::agent_cx;
 use crate::app::control::{Caller, RemoteCaller};
 use crate::app::*;
@@ -12,6 +13,13 @@ type Replied = Result<MachineResponse, ProtocolError>;
 
 fn ended(message: &str) -> Replied {
     Err(ProtocolError::new(RELATION_ENDED, message))
+}
+
+fn earlier(turn: &TurnRef, than: &TurnRef) -> bool {
+    match (turn.started_at, than.started_at) {
+        (Some(turn), Some(than)) => turn < than,
+        _ => turn.index < than.index,
+    }
 }
 
 struct Callback {
@@ -70,11 +78,20 @@ impl AppState {
                 report,
             } => self.report_taken_by_lead(&child_thread_id, report, cx),
             MachineRequest::ChildOp {
+                id,
                 thread_id,
                 lead_thread_id,
                 op,
-                ..
-            } => self.child_op(peer, &thread_id, &lead_thread_id, op, cx),
+            } => {
+                return self.child_op_once_loaded(
+                    peer.clone(),
+                    id,
+                    thread_id,
+                    lead_thread_id,
+                    op,
+                    host_cx,
+                );
+            }
             MachineRequest::Moved { thread_id, machine } => {
                 self.thread_moved(&thread_id, &machine, cx);
                 Ok(MachineResponse::Done)
@@ -185,7 +202,9 @@ impl AppState {
         let machine = child.machine.clone();
         if let Some(turn) = callback.turn.clone() {
             self.mutate_remote_child(&lead.id, &machine, &child.thread_id, cx, |kept| {
-                kept.turn = Some(turn);
+                if kept.turn.as_ref().is_none_or(|kept| !earlier(&turn, kept)) {
+                    kept.turn = Some(turn);
+                }
             });
         }
         let Some(report) = callback.report else {
@@ -300,30 +319,120 @@ impl AppState {
         }
     }
 
-    fn child_op(
-        &mut self,
+    fn lead_of(
+        &self,
         peer: &MachinePeer,
         thread: &str,
         lead: &str,
-        op: OwedOp,
-        cx: &mut HostCx,
-    ) -> Replied {
+    ) -> Result<(SessionMeta, RemoteParent), Replied> {
         if let Some(moved) = self.moved_from_here(thread) {
-            return moved;
+            return Err(moved);
         }
         let Some(child) = self.find_meta(thread) else {
-            return ended("that thread is no longer here");
+            return Err(ended("that thread is no longer here"));
         };
         let Some(parent) = child
             .remote_parent
             .clone()
             .filter(|parent| parent.thread_id == lead)
         else {
-            return ended("that thread is not a subagent of yours");
+            return Err(ended("that thread is not a subagent of yours"));
         };
-        if self.resident(thread).is_none() {
-            self.load_background_session(child.clone(), cx);
+        if parent.machine != peer.id {
+            return Err(Err(ProtocolError::new(
+                RETRY_LATER,
+                "that thread is the subagent of a thread on another machine",
+            )));
         }
+        Ok((child, parent))
+    }
+
+    fn child_op_once_loaded(
+        &mut self,
+        peer: MachinePeer,
+        id: String,
+        thread: String,
+        lead: String,
+        op: OwedOp,
+        cx: &mut HostCx,
+    ) -> HostTask<Replied> {
+        let key = format!("{}:{id}", peer.id);
+        if let Some(done) = self.machine_work.child_ops.get(&key) {
+            return cx.ready(done.clone());
+        }
+        let child = match self.lead_of(&peer, &thread, &lead) {
+            Ok((child, _)) => child,
+            Err(replied) => return cx.ready(replied),
+        };
+        if self.resident(&thread).is_none() {
+            self.load_background_session(child, cx);
+        }
+        let Some(loaded) = self.timeline_settled(&thread) else {
+            let answer = self.child_op(&peer, &key, &thread, &lead, op, &mut agent_cx(cx));
+            return cx.ready(answer);
+        };
+        let host_cx = cx.clone();
+        cx.spawn_background(async move {
+            let _ = loaded.recv().await;
+            host_cx
+                .enqueue_and_wait(move |state, cx| {
+                    state.child_op(&peer, &key, &thread, &lead, op, &mut agent_cx(cx))
+                })
+                .await
+                .unwrap_or_else(|()| {
+                    Err(ProtocolError::new(
+                        RETRY_LATER,
+                        "this machine stopped before it took that",
+                    ))
+                })
+        })
+    }
+
+    fn child_op(
+        &mut self,
+        peer: &MachinePeer,
+        key: &str,
+        thread: &str,
+        lead: &str,
+        op: OwedOp,
+        cx: &mut HostCx,
+    ) -> Replied {
+        if let Some(done) = self.machine_work.child_ops.get(key) {
+            return done.clone();
+        }
+        let (child, parent) = match self.lead_of(peer, thread, lead) {
+            Ok(found) => found,
+            Err(replied) => return replied,
+        };
+        if self.resident(thread).is_none() || self.timeline_loads.contains_key(thread) {
+            return Err(ProtocolError::new(
+                RETRY_LATER,
+                "that thread's history is still loading; send it again later",
+            ));
+        }
+        let answer = self.apply_child_op(peer, &child, &parent, lead, op, cx);
+        if answer
+            .as_ref()
+            .is_ok_and(|done| matches!(done, MachineResponse::Done | MachineResponse::Lapsed))
+            || answer.as_ref().is_err_and(|error| error.code == REFUSED)
+        {
+            self.machine_work
+                .child_ops
+                .insert(key.to_owned(), answer.clone());
+        }
+        answer
+    }
+
+    fn apply_child_op(
+        &mut self,
+        peer: &MachinePeer,
+        child: &SessionMeta,
+        parent: &RemoteParent,
+        lead: &str,
+        op: OwedOp,
+        cx: &mut HostCx,
+    ) -> Replied {
+        let thread = child.id.as_str();
         let caller = Caller {
             thread_id: lead.to_owned(),
             project_id: None,
@@ -338,6 +447,7 @@ impl AppState {
             }),
         };
         let lapsed = Ok(MachineResponse::Lapsed);
+        let refused = |error: String| ProtocolError::new(REFUSED, error);
         let bound = |state: &Self, turn: &Option<TurnRef>| state.turn_holds(thread, turn);
         match op {
             OwedOp::Interrupt { turn } => {
@@ -361,11 +471,17 @@ impl AppState {
                 if child.is_settled() || !bound(self, &turn) {
                     return lapsed;
                 }
-                self.settle_session(thread, cx);
+                if self.settle_session(thread, cx).is_none() {
+                    return lapsed;
+                }
                 self.audit(&caller, thread, action::SETTLE, None, cx);
             }
             OwedOp::Answer { approval, args } => {
-                let refused = |error: String| ProtocolError::new("refused", error);
+                if args["thread_id"].as_str() != Some(thread) {
+                    return Err(refused(format!(
+                        "that answer names another thread than {thread}"
+                    )));
+                }
                 let answered = if approval {
                     let params: RespondApprovalParams =
                         serde_json::from_value(args).map_err(|e| refused(e.to_string()))?;

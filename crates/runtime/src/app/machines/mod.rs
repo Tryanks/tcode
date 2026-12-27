@@ -37,6 +37,7 @@ pub(crate) struct MachineWork {
     owed: BTreeMap<String, Owed>,
     owed_loaded: bool,
     heard: HashSet<String>,
+    child_ops: HashMap<String, Result<MachineResponse, ProtocolError>>,
     older: HashSet<String>,
     this_machine: Option<String>,
     check: Option<HostTask<()>>,
