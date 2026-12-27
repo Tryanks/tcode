@@ -1023,6 +1023,28 @@ fn push_escaped_inline(markdown: &mut String, text: &str) {
     }
 }
 
+pub(super) fn browser_completion(text: &str) -> Option<String> {
+    let value = text
+        .trim_start_matches(['\r', '\n'])
+        .strip_prefix("::browser-complete{title=")?
+        .trim_end()
+        .strip_suffix('}')?;
+    if !value.starts_with('"') || !value.ends_with('"') {
+        return None;
+    }
+    let title: String = serde_json::from_str(value).ok()?;
+    (!title.trim().is_empty() && !title.contains(char::is_control)).then_some(title)
+}
+
+pub(super) fn assistant_markdown(text: &str) -> Cow<'_, str> {
+    let Some(title) = browser_completion(text) else {
+        return Cow::Borrowed(text);
+    };
+    let mut markdown = String::with_capacity(title.len());
+    push_escaped_inline(&mut markdown, title.trim());
+    Cow::Owned(markdown)
+}
+
 pub(crate) fn plain_text_as_markdown(text: &str) -> String {
     let mut markdown = String::with_capacity(text.len());
     let mut index = 0;
