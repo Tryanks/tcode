@@ -384,7 +384,7 @@ fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut Test
     hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
     let mut app = crate::test_client::project_at("solo-app", std::path::Path::new(PANES_CWD));
     app.name = "Ledger".into();
-    app.former_id = Some("nas-app".into());
+    app.former_ids = vec!["nas-app".into()];
     hosts[&remote("solo")]
         .host
         .send([ev_index(Vec::new(), vec![app])]);

@@ -6,7 +6,7 @@ mod db;
 mod log_read;
 mod migrate;
 mod moves;
-pub use moves::{MoveIn, MovedFrom};
+pub use moves::MoveIn;
 mod moving;
 mod projection;
 mod queue;
@@ -258,7 +258,7 @@ enum MoveOp {
     Arrived {
         id: String,
         project_id: String,
-        from: Option<moves::MovedFrom>,
+        from_machine: String,
     },
     PutOwed {
         id: String,
@@ -383,11 +383,11 @@ impl Mutation {
         Self(Op::Move(MoveOp::RemoveRecord(id.to_owned())))
     }
 
-    pub fn record_move_in(id: &str, project_id: &str, from: Option<moves::MovedFrom>) -> Self {
+    pub fn record_move_in(id: &str, project_id: &str, from_machine: &str) -> Self {
         Self(Op::Move(MoveOp::Arrived {
             id: id.to_owned(),
             project_id: project_id.to_owned(),
-            from,
+            from_machine: from_machine.to_owned(),
         }))
     }
 

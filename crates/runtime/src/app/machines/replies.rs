@@ -43,6 +43,21 @@ impl AppState {
         cx: &mut HostCx,
     ) -> HostTask<Replied> {
         let host_cx = cx;
+        let thread = match &request {
+            MachineRequest::Callback { thread_id, .. }
+            | MachineRequest::ChildOp { thread_id, .. }
+            | MachineRequest::Moved { thread_id, .. } => Some(thread_id),
+            MachineRequest::ReportTaken {
+                child_thread_id, ..
+            } => Some(child_thread_id),
+            _ => None,
+        };
+        if thread.is_some_and(|id| self.current_meta(id).is_some() && self.thread_moving(id)) {
+            return host_cx.ready(Err(ProtocolError::new(
+                RETRY_LATER,
+                "that thread is moving to another machine; send it again later",
+            )));
+        }
         let cx = &mut agent_cx(host_cx);
         let answer = match request {
             MachineRequest::Callback {

@@ -514,6 +514,9 @@ impl AppState {
             ));
         };
         let project = self.require_project(project_id)?;
+        if self.project_moving(project_id) || self.thread_moving(session_id) {
+            return Err(crate::app::machines::moves::project_moving());
+        }
         if meta.archived_at.is_some() {
             return Err(ProtocolError::new(
                 "archived_session",
