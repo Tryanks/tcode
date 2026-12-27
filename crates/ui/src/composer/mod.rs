@@ -2572,7 +2572,8 @@ impl Render for ComposerField {
                             cx,
                         )
                         .dbg("composer-mention")
-                        .h(token.line_height());
+                        .h(token.line_height())
+                        .max_w(px(crate::mention_chip::MAX_WIDTH).min(token.available_width()));
                         crate::widgets::menu::DropdownMenu::dropdown_menu(
                             chip,
                             crate::mention_chip::menu(

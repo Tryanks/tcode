@@ -588,6 +588,81 @@ fn another_machines_thread_is_mentioned_with_its_machine(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_composer(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_host_keys();
+    let mut long = codex_meta(PANES_CWD, "thread-2", 1);
+    long.title =
+        "thread-2 start a Haiku subagent that reads the repository layout and reports back".into();
+    hosts[&b].host.send([ev_index(vec![long], Vec::new())]);
+    serve_mention_composer(&hosts[&a].host, "thread-1", false);
+    settle(cx);
+    let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
+    type_into(&pane, cx);
+    cx.simulate_input("@thread-2");
+    settle(cx);
+    click("menu-row-1", cx);
+    settle(cx);
+    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    settle(cx);
+    let card = bounds("composer-card", cx);
+    let machine = bounds("mention-machine", cx);
+    assert!(
+        machine.right() <= card.right(),
+        "the machine ({machine:?}) stays inside the composer ({card:?})"
+    );
+}
+
+#[gpui::test]
+fn every_mention_row_keeps_its_title_inside_a_narrow_menu(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_host_keys();
+    let long = |id: &str| {
+        let mut meta = codex_meta(PANES_CWD, id, 1);
+        meta.title =
+            format!("{id} subagent result reporting via the repository layout and mention menu");
+        meta
+    };
+    hosts[&a].host.send([ev_index(
+        vec![codex_meta(PANES_CWD, "thread-1", 2), long("thread-3")],
+        Vec::new(),
+    )]);
+    hosts[&b]
+        .host
+        .send([ev_index(vec![long("thread-2")], Vec::new())]);
+    serve_mention_composer(&hosts[&a].host, "thread-1", false);
+    settle(cx);
+    let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
+    type_into(&pane, cx);
+    cx.simulate_input("@thread-");
+    settle(cx);
+    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    settle(cx);
+    let rows: Vec<_> = (0..8)
+        .filter_map(|index| {
+            let row = cx.debug_bounds(Box::leak(format!("menu-row-{index}").into_boxed_str()))?;
+            let title = cx.debug_bounds(Box::leak(
+                format!("menu-row-{index}-title").into_boxed_str(),
+            ))?;
+            Some((index, row, title))
+        })
+        .collect();
+    assert!(rows.len() >= 2, "both threads are offered: {rows:?}");
+    for (index, row, title) in rows {
+        assert!(
+            title.right() <= row.right(),
+            "row {index}'s title ({title:?}) stays inside its row ({row:?})"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it(
     cx: &mut TestAppContext,
 ) {
