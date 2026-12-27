@@ -451,6 +451,7 @@ pub(crate) fn paired_host(host_id: &str, name: &str) -> PairedHost {
         space_id: None,
         space_name: None,
         hidden: None,
+        removals: None,
     }
 }
 

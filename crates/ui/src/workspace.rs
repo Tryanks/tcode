@@ -308,6 +308,7 @@ mod tests {
             space_id: space.then(|| "s".into()),
             space_name: space.then(|| "Shared".into()),
             hidden: None,
+            removals: None,
         }
     }
 

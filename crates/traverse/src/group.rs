@@ -514,6 +514,8 @@ pub struct RosterMachine {
     pub hidden: Option<Hidden>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -991,6 +993,13 @@ impl GroupState {
                     accepts_updates: machine.build.as_ref().map(|build| build.updates),
                     hidden: machine.hidden,
                     revision: machine.hidden.map(|_| machine.revision),
+                    removed: Some(
+                        machine
+                            .standing
+                            .removals
+                            .values()
+                            .fold(0, |sum: u64, count| sum.saturating_add(*count)),
+                    ),
                 })
                 .collect(),
         }

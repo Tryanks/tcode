@@ -4,7 +4,7 @@ use std::{
     sync::Mutex,
 };
 
-use tcode_client::pairing::{HiddenClaim, MAX_ADDRS, PairedHost, valid_host_id};
+use tcode_client::pairing::{HeardRemovals, HiddenClaim, MAX_ADDRS, PairedHost, valid_host_id};
 
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
     let hosts: Vec<PairedHost> =
@@ -67,7 +67,15 @@ pub fn apply_roster(
         }
         let claim = hidden_claim(machine);
         match hosts.iter_mut().find(|host| host.host_id == machine.id) {
+            Some(host)
+                if machine.member
+                    && machine
+                        .removed
+                        .is_some_and(|count| host.missed_removal(&roster.id, count)) => {}
             Some(host) if machine.member => {
+                if let Some(count) = machine.removed {
+                    host.hear_removals(&roster.id, count);
+                }
                 host.hear_hidden(Some(&roster.id), claim);
                 host.group_id = Some(roster.id.clone());
                 host.group_name = Some(roster.name.clone());
@@ -89,6 +97,9 @@ pub fn apply_roster(
                 }
             }
             Some(host) => {
+                if let Some(count) = machine.removed {
+                    host.hear_removals(&roster.id, count);
+                }
                 if host.group_id.as_deref() == Some(roster.id.as_str()) {
                     host.group_id = None;
                     host.group_name = None;
@@ -109,6 +120,10 @@ pub fn apply_roster(
                 label: machine.label.clone(),
                 version: machine.version.clone(),
                 hidden: claim,
+                removals: machine.removed.map(|count| HeardRemovals {
+                    group: roster.id.clone(),
+                    count,
+                }),
             }),
             None => {}
         }
@@ -221,6 +236,7 @@ mod tests {
             label: None,
             version: None,
             hidden: None,
+            removals: None,
         }
     }
 
@@ -314,5 +330,34 @@ mod tests {
             Some((tcode_protocol::Hidden::No, 1)),
             "pairing again directly keeps the claim"
         );
+    }
+
+    #[test]
+    fn a_machine_removed_stays_out_until_a_roster_that_saw_the_removal_lists_it_again() {
+        const NAS: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
+        const STALE: &str = "29e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
+        let home = |member: bool, removed: u64| -> crate::group::Roster {
+            serde_json::from_value(serde_json::json!({
+                "id": "AAAAAAAAAAAAAAAAAAAAAA", "name": "Home", "machines": [
+                    {"id": NAS, "name": "NAS", "member": member, "removed": removed}
+                ]
+            }))
+            .unwrap()
+        };
+        let mut hosts = Vec::new();
+        apply_roster(&mut hosts, MACHINE_ID, Some(&home(true, 0)), None);
+        let grouped = |hosts: &[PairedHost]| hosts[0].group_id.is_some();
+        assert!(grouped(&hosts));
+
+        apply_roster(&mut hosts, MACHINE_ID, Some(&home(false, 1)), None);
+        assert!(!grouped(&hosts));
+        apply_roster(&mut hosts, STALE, Some(&home(true, 0)), None);
+        assert!(
+            !grouped(&hosts),
+            "a member that has not heard of the removal does not bring it back"
+        );
+
+        apply_roster(&mut hosts, MACHINE_ID, Some(&home(true, 1)), None);
+        assert!(grouped(&hosts), "a re-admission that saw the removal does");
     }
 }

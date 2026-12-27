@@ -786,6 +786,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
         space_id: None,
         space_name: None,
         hidden: None,
+        removals: None,
     };
     client.remember_host(host.clone()).unwrap();
     struct NoTunnels;

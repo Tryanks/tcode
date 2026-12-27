@@ -708,6 +708,7 @@ mod tests {
                 label: None,
                 version: None,
                 hidden: None,
+                removals: None,
             })
             .unwrap();
         let (locked, received) = std::sync::mpsc::channel();
@@ -847,6 +848,7 @@ mod tests {
             label: None,
             version: None,
             hidden: None,
+            removals: None,
         };
         assert_eq!(host.remember_host(machine).unwrap_err().file, "hosts.json");
         assert_eq!(host.remove_host(MACHINE_ID).unwrap_err().file, "hosts.json");

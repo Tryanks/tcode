@@ -33,6 +33,14 @@ pub struct PairedHost {
     pub version: Option<tcode_protocol::BuildVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<HiddenClaim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removals: Option<HeardRemovals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeardRemovals {
+    pub group: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +58,24 @@ impl HiddenClaim {
 impl PairedHost {
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.name)
+    }
+
+    pub fn hear_removals(&mut self, group: &str, count: u64) {
+        match &mut self.removals {
+            Some(known) if known.group == group => known.count = known.count.max(count),
+            _ => {
+                self.removals = Some(HeardRemovals {
+                    group: group.to_owned(),
+                    count,
+                })
+            }
+        }
+    }
+
+    pub fn missed_removal(&self, group: &str, count: u64) -> bool {
+        self.removals
+            .as_ref()
+            .is_some_and(|known| known.group == group && known.count > count)
     }
 
     pub fn hear_hidden(&mut self, group: Option<&str>, heard: Option<HiddenClaim>) {
@@ -156,6 +182,7 @@ impl PairInvite {
             label: None,
             version: None,
             hidden: None,
+            removals: None,
         }
     }
 }
@@ -319,6 +346,7 @@ mod tests {
             label: None,
             version: None,
             hidden: None,
+            removals: None,
         };
         let mut hosts = vec![host("desk", "first"), host("laptop", "laptop")];
         remember_host(&mut hosts, host("desk", "second"));
