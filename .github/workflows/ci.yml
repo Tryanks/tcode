@@ -170,15 +170,12 @@ jobs:
       - *install-linux-dependencies
 
       # Two slots per CPU: most tests wait on child processes rather than compute.
-      - name: Set build and test concurrency
+      - name: Set nextest test concurrency
         shell: python
         run: |
           import os
           with open(os.environ["GITHUB_ENV"], "a") as env_file:
               env_file.write(f"NEXTEST_TEST_THREADS={os.cpu_count() * 2}\n")
-              # A job-level CARGO_BUILD_JOBS would also change the Rust cache key.
-              if os.environ["RUNNER_OS"] == "macOS":
-                  env_file.write("CARGO_BUILD_JOBS=2\n")
 
       - name: Run tests
         if: runner.os != 'Linux'
