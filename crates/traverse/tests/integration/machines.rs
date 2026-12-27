@@ -1,17 +1,15 @@
 use serde_json::Value;
-use tcode_client::ConnectionFailure;
 use tcode_client::host::Transport;
 use tcode_client::machines::{MACHINE_REFUSES, NOT_MEMBER};
 use tcode_client::pairing::{PairInvite, PairedHost, parse_pair_url};
+use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{
     GroupAction, Inbound, MachineRequest, MachineResponse, PROTOCOL_VERSION, ProtocolError,
 };
 use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
 
-use crate::common::{
-    self, TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state,
-};
+use crate::common::{self, TestDir, offline_device as device, up, wait_reconnecting, wait_state};
 use crate::real_host::{Machine, machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
@@ -349,14 +347,22 @@ fn view_only_and_invisibility_hold_without_a_group_and_a_device_cannot_close_a_m
             window: false,
             browser: true,
         });
+    let view_only = |id: u64, on: bool| {
+        format!(
+            "{}\n",
+            serde_json::json!({"id": id, "payload": {"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": {"type": "set_view_only", "content": on}}}}}})
+        )
+    };
     transport
         .to_host
-        .send_blocking(format!(
-            "{}\n",
-            serde_json::json!({"id": 4, "payload": {"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": {"type": "set_view_only", "content": true}}}}}})
-        ))
+        .send_blocking(view_only(4, true) + &view_only(40, false))
         .unwrap();
     wait_reconnecting(&transport);
+    let answer = std::iter::from_fn(|| transport.from_host.try_recv().ok())
+        .map(|line| serde_json::from_str::<Value>(line.trim_end()).unwrap())
+        .find(|val| val["content"]["id"].as_u64() == Some(4))
+        .expect("the change was answered before the connection closed");
+    assert!(answer["content"]["result"].get("Ok").is_some(), "{answer}");
     assert!(desk.state().group.is_none() && desk.state().roles.unwrap().view_only);
     wait_state(&transport, up);
     assert!(!command_accepted(&transport, 5));
@@ -383,5 +389,15 @@ fn view_only_and_invisibility_hold_without_a_group_and_a_device_cannot_close_a_m
     assert_eq!(ping["content"]["result"]["Ok"]["type"], "pong");
 
     desk.group(GroupAction::SetInvisible(true));
-    wait_rejected(&transport, ConnectionFailure::AccessClosed);
+    wait_state(&transport, |state| {
+        matches!(
+            state,
+            ConnectionState::Reconnecting {
+                reason: Some(ConnectionFailure::AccessClosed),
+                ..
+            }
+        )
+    });
+    desk.group(GroupAction::SetInvisible(false));
+    wait_state(&transport, up);
 }

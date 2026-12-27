@@ -295,6 +295,10 @@ impl LineWriter {
     pub fn finish(&mut self) {
         let _ = self.send.finish();
     }
+
+    pub async fn stopped(&mut self) {
+        let _ = self.send.stopped().await;
+    }
 }
 
 fn compress_line(deflate: &mut Compress, line: &str, output: &mut Vec<u8>) -> io::Result<()> {

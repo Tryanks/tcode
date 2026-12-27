@@ -65,12 +65,10 @@ pub fn apply_roster(
         if Some(machine.id.as_str()) == local {
             continue;
         }
-        let claim = machine
-            .hidden
-            .zip(machine.revision)
-            .map(|(hidden, revision)| HiddenClaim { hidden, revision });
+        let claim = hidden_claim(machine);
         match hosts.iter_mut().find(|host| host.host_id == machine.id) {
             Some(host) if machine.member => {
+                host.hear_hidden(Some(&roster.id), claim);
                 host.group_id = Some(roster.id.clone());
                 host.group_name = Some(roster.name.clone());
                 host.name.clone_from(&machine.name);
@@ -89,13 +87,6 @@ pub fn apply_roster(
                         host.addrs.push(addr.clone());
                     }
                 }
-                if let Some(claim) = claim
-                    && host
-                        .hidden
-                        .is_none_or(|known| claim.revision > known.revision)
-                {
-                    host.hidden = Some(claim);
-                }
             }
             Some(host) => {
                 if host.group_id.as_deref() == Some(roster.id.as_str()) {
@@ -104,26 +95,31 @@ pub fn apply_roster(
                     host.label = None;
                 }
             }
-            None if machine.member && !claim.is_some_and(|claim| claim.hides_from_devices()) => {
-                hosts.push(PairedHost {
-                    host_id: machine.id.clone(),
-                    name: machine.name.clone(),
-                    space_id: None,
-                    space_name: None,
-                    traverse: machine.traverse.clone(),
-                    relay: machine.relay.clone(),
-                    addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
-                    last_connected_unix: None,
-                    group_id: Some(roster.id.clone()),
-                    group_name: Some(roster.name.clone()),
-                    label: machine.label.clone(),
-                    version: machine.version.clone(),
-                    hidden: claim,
-                })
-            }
+            None if machine.member => hosts.push(PairedHost {
+                host_id: machine.id.clone(),
+                name: machine.name.clone(),
+                space_id: None,
+                space_name: None,
+                traverse: machine.traverse.clone(),
+                relay: machine.relay.clone(),
+                addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
+                last_connected_unix: None,
+                group_id: Some(roster.id.clone()),
+                group_name: Some(roster.name.clone()),
+                label: machine.label.clone(),
+                version: machine.version.clone(),
+                hidden: claim,
+            }),
             None => {}
         }
     }
+}
+
+pub(crate) fn hidden_claim(machine: &crate::group::RosterMachine) -> Option<HiddenClaim> {
+    machine
+        .hidden
+        .zip(machine.revision)
+        .map(|(hidden, revision)| HiddenClaim { hidden, revision })
 }
 
 fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
@@ -250,28 +246,36 @@ mod tests {
     }
 
     #[test]
-    fn a_device_keeps_the_last_hidden_claim_and_never_adds_a_hidden_machine() {
+    fn a_device_keeps_each_group_s_last_hidden_claim_and_the_route_to_a_hidden_machine() {
         const OTHER: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
-        let roster = |machines: serde_json::Value| -> crate::group::Roster {
+        let roster = |group: &str, machines: serde_json::Value| -> crate::group::Roster {
             serde_json::from_value(serde_json::json!({
-                "id": "AAAAAAAAAAAAAAAAAAAAAA", "name": "Home", "machines": machines
+                "id": group, "name": "Home", "machines": machines
             }))
             .unwrap()
         };
+        let home = |machines| roster("AAAAAAAAAAAAAAAAAAAAAA", machines);
         let mut hosts = vec![machine(MACHINE_ID)];
         apply_roster(
             &mut hosts,
             MACHINE_ID,
-            Some(&roster(serde_json::json!([
+            Some(&home(serde_json::json!([
                 {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "from_devices", "revision": 4},
                 {"id": OTHER, "name": "NAS", "member": true, "hidden": "from_group", "revision": 2}
             ]))),
             None,
         );
-        assert_eq!(hosts.len(), 1, "a hidden member is not added");
-        let claim = |hosts: &[PairedHost]| hosts[0].hidden.map(|c| (c.hidden, c.revision));
+        let claim = |hosts: &[PairedHost], id: &str| {
+            let host = hosts.iter().find(|host| host.host_id == id).unwrap();
+            host.hidden.map(|c| (c.hidden, c.revision))
+        };
         assert_eq!(
-            claim(&hosts),
+            claim(&hosts, OTHER),
+            Some((tcode_protocol::Hidden::FromGroup, 2)),
+            "a hidden member is kept, with its claim"
+        );
+        assert_eq!(
+            claim(&hosts, MACHINE_ID),
             Some((tcode_protocol::Hidden::FromDevices, 4))
         );
 
@@ -279,20 +283,36 @@ mod tests {
             serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true}]),
             serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 3}]),
         ] {
-            apply_roster(&mut hosts, MACHINE_ID, Some(&roster(older)), None);
+            apply_roster(&mut hosts, MACHINE_ID, Some(&home(older)), None);
             assert_eq!(
-                claim(&hosts),
+                claim(&hosts, MACHINE_ID),
                 Some((tcode_protocol::Hidden::FromDevices, 4))
             );
         }
         apply_roster(
             &mut hosts,
             MACHINE_ID,
-            Some(&roster(serde_json::json!([
-                {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 5}
-            ]))),
+            Some(&roster(
+                "BBBBBBBBBBBBBBBBBBBBBB",
+                serde_json::json!([
+                    {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 1}
+                ]),
+            )),
             None,
         );
-        assert_eq!(claim(&hosts), Some((tcode_protocol::Hidden::No, 5)));
+        assert_eq!(
+            claim(&hosts, MACHINE_ID),
+            Some((tcode_protocol::Hidden::No, 1)),
+            "a claim made in one group does not hold in another"
+        );
+
+        let mut paired = machine(MACHINE_ID);
+        paired.group_id = Some("BBBBBBBBBBBBBBBBBBBBBB".into());
+        tcode_client::pairing::remember_host(&mut hosts, paired);
+        assert_eq!(
+            claim(&hosts, MACHINE_ID),
+            Some((tcode_protocol::Hidden::No, 1)),
+            "pairing again directly keeps the claim"
+        );
     }
 }

@@ -58,7 +58,7 @@ impl ConnectionFailure {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Self::AuthenticationRejected | Self::ProtocolMismatch(_) | Self::AccessClosed
+            Self::AuthenticationRejected | Self::ProtocolMismatch(_)
         )
     }
 

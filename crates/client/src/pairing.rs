@@ -51,6 +51,18 @@ impl PairedHost {
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.name)
     }
+
+    pub fn hear_hidden(&mut self, group: Option<&str>, heard: Option<HiddenClaim>) {
+        if self.group_id.as_deref() != group {
+            self.hidden = heard;
+        } else if let Some(heard) = heard
+            && self
+                .hidden
+                .is_none_or(|known| heard.revision > known.revision)
+        {
+            self.hidden = Some(heard);
+        }
+    }
 }
 
 fn traverse_list<'de, D: serde::Deserializer<'de>>(
@@ -107,7 +119,12 @@ impl std::fmt::Display for PairError {
 
 impl std::error::Error for PairError {}
 
-pub fn remember_host(hosts: &mut Vec<PairedHost>, host: PairedHost) {
+pub fn remember_host(hosts: &mut Vec<PairedHost>, mut host: PairedHost) {
+    if let Some(known) = hosts.iter().find(|known| known.host_id == host.host_id) {
+        let mut kept = known.clone();
+        kept.hear_hidden(host.group_id.as_deref(), host.hidden);
+        host.hidden = kept.hidden;
+    }
     hosts.retain(|existing| existing.host_id != host.host_id);
     hosts.push(host);
 }

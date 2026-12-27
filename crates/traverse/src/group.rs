@@ -534,6 +534,8 @@ pub struct JoiningMachine {
     pub addrs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<JoiningDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Hidden>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -732,6 +734,16 @@ impl GroupState {
         }
         .next(Membership::Removed, by);
         true
+    }
+
+    pub fn declare_hidden(&mut self, id: &str, hidden: Option<Hidden>) {
+        if let Some(known) = self.machines.iter_mut().find(|known| known.id == id)
+            && hidden.is_some()
+            && known.hidden != hidden
+        {
+            known.hidden = hidden;
+            known.revision += 1;
+        }
     }
 
     pub fn admit_device(
