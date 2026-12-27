@@ -424,6 +424,36 @@ fn a_machine_invisible_to_the_group_is_not_among_the_machines_a_thread_lists() {
 }
 
 #[test]
+fn a_machine_that_takes_no_updates_from_elsewhere_still_takes_them_from_its_own_interface() {
+    use tcode_client::attachment::AttachmentPolicy;
+    let pair = pair("updates");
+    let ask = |policy| {
+        let connection = pair
+            .laptop
+            .machine
+            .mux
+            .attach(tcode_protocol::Principal::Full, policy);
+        let client = tcode_client::HostLink::new(connection.to_host, connection.from_host);
+        let pump = client.clone();
+        smol::spawn(async move { pump.pump().await }).detach();
+        let request = tcode_protocol::UpdateRequest {
+            version: "9.9.9".into(),
+            when: String::new(),
+        };
+        let asked = smol::block_on(client.query(tcode_protocol::Query::UpdateTo(request)));
+        client.close();
+        asked.map(drop).map_err(|error| error.code)
+    };
+    assert_eq!(ask(AttachmentPolicy::network()), Ok(()));
+
+    pair.laptop
+        .machine
+        .group(GroupAction::SetAcceptUpdates(false));
+    assert_eq!(ask(AttachmentPolicy::network()), Err("updates_off".into()));
+    assert_eq!(ask(AttachmentPolicy::own_interface()), Ok(()));
+}
+
+#[test]
 fn a_cancel_issued_while_the_machine_is_unreachable_reaches_it_when_it_returns() {
     let mut pair = pair("cancel");
     let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
