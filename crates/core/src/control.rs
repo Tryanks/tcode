@@ -210,6 +210,76 @@ crate::serde_types! {
         /// The other machine has not yet heard that `report_taken` was taken, and keeps the
         /// report until it does.
         ? report_taken_unsent: bool,
+        /// The child's latest turn this machine heard of, which an operation sent late is bound to.
+        ? turn: Option<TurnRef>,
+    }
+
+    /// A `start_thread_on_machine` for a subagent, kept from before it is sent until its answer
+    /// names the thread, so a report from a thread whose start answer was lost is still known.
+    pub struct RemoteDispatch @eq {
+        machine: String,
+        request_id: String,
+        title: String,
+        /// Unix seconds.
+        sent_at: u64,
+    }
+
+    /// One turn of a thread, as that thread's own machine numbers it.
+    pub struct TurnRef @eq {
+        index: u64,
+        ? started_at: Option<u64>,
+    }
+
+    /// What one machine owes a thread on another machine of the group, kept until that machine
+    /// has it, says the relation ended, or is removed from the group.
+    pub struct Owed @eq {
+        id: String,
+        machine: String,
+        /// The thread on `machine` it goes to.
+        to_thread: String,
+        /// The thread on this machine it comes from.
+        from_thread: String,
+        item: OwedItem,
+    }
+
+    pub enum OwedItem @eq @tag("type") {
+        /// A subagent's question or approval request, for its lead; `request` is what an answer names.
+        Asks {
+            text: String,
+            request: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        /// A subagent stopped other than by its lead: deleted, archived, or cut off by its machine.
+        State {
+            state: RemoteChildState,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        /// `from_thread` now lives on machine `to`.
+        Moved { to: String },
+        /// From a lead to its subagent.
+        Op { op: OwedOp },
+    }
+
+    /// An operation a lead owes its subagent. A bound turn is the child's latest turn the lead
+    /// knew of when it could not send at once: delivered later, it applies only while that turn
+    /// is still the child's latest. No turn means the child's first.
+    pub enum OwedOp @eq @tag("type") {
+        Interrupt {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        Cancel {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        Settle {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        /// A `respond_input` (or, with `approval`, `respond_approval`) naming the request it answers.
+        Answer { approval: bool, args: serde_json::Value },
     }
 
     pub enum RemoteChildState @copy @eq @snake {

@@ -212,11 +212,12 @@ fn moves_follow_accept_projects_and_invisibility_replies_always_come_back_and_a_
     );
     join(&a, &b);
     let to_a = a.id();
-    let project = || MachineRequest::MoveStatus {
+    let project = || MachineRequest::MoveCommit {
         move_id: "move".into(),
     };
     let reply = || MachineRequest::ReportTaken {
         child_thread_id: "child".into(),
+        report: None,
     };
 
     assert!(!refused(b.call(&to_a, project())) && !refused(b.call(&to_a, reply())));

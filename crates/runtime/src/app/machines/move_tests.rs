@@ -439,6 +439,7 @@ fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
             size: 1,
             sha256: String::new(),
         }],
+        project_id: None,
     };
     let known = smol::block_on(desk.link.call(&laptop.id(), req));
     assert_eq!(known.map_err(|e| e.code), Err("thread_exists".into()));

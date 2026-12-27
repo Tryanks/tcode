@@ -468,6 +468,7 @@ impl AppState {
         }
         if matches!(event, AgentEvent::TurnStarted { .. }) {
             self.self_settle_turn_started(session_id, cx);
+            self.tell_lead_turn_started(session_id, cx);
             self.promote_queued_steers(session_id, cx);
         }
         if let AgentEvent::ItemStarted(item) = &event {

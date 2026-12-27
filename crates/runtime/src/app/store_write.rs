@@ -29,6 +29,7 @@ pub(super) enum StoreWrite {
         kept_worktrees: Vec<PathBuf>,
     },
     RemoveProject(String),
+    Owed(Vec<Mutation>),
     Fork {
         src: String,
         bound: Option<CloneBound>,
@@ -124,6 +125,7 @@ impl StoreWrite {
                 )
                 .collect(),
             StoreWrite::RemoveProject(id) => vec![Mutation::remove_project(id)],
+            StoreWrite::Owed(mutations) => mutations.clone(),
             StoreWrite::Fork {
                 src, bound, meta, ..
             } => vec![
@@ -150,7 +152,7 @@ impl StoreWrite {
             StoreWrite::UpsertMeta { initial: true, .. } | StoreWrite::ReplaceQueue { .. } => {
                 (|error| RuntimeError::PersistSession { error }, None)
             }
-            StoreWrite::UpsertMeta { initial: false, .. } => {
+            StoreWrite::UpsertMeta { initial: false, .. } | StoreWrite::Owed(_) => {
                 (|error| RuntimeError::PersistSessionIndex { error }, None)
             }
             StoreWrite::UpsertProject(_) => (|error| RuntimeError::PersistProject { error }, None),
@@ -470,6 +472,7 @@ impl StoreWriter {
             | StoreWrite::ReplaceQueue { .. }
             | StoreWrite::RemoveSessions { .. }
             | StoreWrite::RemoveProject(_)
+            | StoreWrite::Owed(_)
             | StoreWrite::Fork { .. } => unreachable!("database writes are batched"),
         }
     }
