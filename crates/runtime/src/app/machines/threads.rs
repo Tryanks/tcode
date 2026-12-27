@@ -1,5 +1,5 @@
 use control_mcp::ControlOp;
-use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
+use tcode_protocol::{MachineCaller, MachineResponse};
 
 use super::MachinePeer;
 use crate::app::control::{Answer, Caller, RemoteCaller};
@@ -9,7 +9,7 @@ fn failed(message: String) -> ProtocolError {
     ProtocolError::new("control_failed", message)
 }
 
-fn agent_cx(cx: &HostCx) -> HostCx {
+pub(super) fn agent_cx(cx: &HostCx) -> HostCx {
     let mut cx = cx.clone();
     cx.principal = tcode_protocol::Principal::Full;
     cx.origin = Some(MessageOrigin::Agent);
@@ -66,82 +66,5 @@ impl AppState {
             };
             result.map(MachineResponse::Control).map_err(failed)
         })
-    }
-
-    pub(super) fn machine_reply(
-        &mut self,
-        peer: &MachinePeer,
-        request: MachineRequest,
-        cx: &mut HostCx,
-    ) -> HostTask<Result<MachineResponse, ProtocolError>> {
-        let host_cx = cx;
-        let cx = &mut agent_cx(host_cx);
-        let answer = match request {
-            MachineRequest::Callback {
-                thread_id,
-                from_thread_id,
-                from_title,
-                text,
-                report,
-                state,
-                watch,
-            } => self.receive_callback(
-                peer,
-                super::remote::Callback {
-                    thread_id,
-                    from_thread_id,
-                    from_title,
-                    text,
-                    report,
-                    state,
-                    watch,
-                },
-                cx,
-            ),
-            MachineRequest::ReportTaken { child_thread_id } => {
-                self.report_taken_by_lead(peer, &child_thread_id, cx)
-            }
-            other => Err(ProtocolError::out_of_scope(format!(
-                "{:?} is not a reply",
-                other.kind()
-            ))),
-        };
-        host_cx.ready(answer)
-    }
-
-    fn report_taken_by_lead(
-        &mut self,
-        peer: &MachinePeer,
-        child_id: &str,
-        cx: &mut HostCx,
-    ) -> Result<MachineResponse, ProtocolError> {
-        let Some(mut child) = self.find_meta(child_id).filter(|meta| {
-            meta.remote_parent
-                .as_ref()
-                .is_some_and(|parent| parent.machine == peer.id)
-        }) else {
-            return Err(ProtocolError::out_of_scope(
-                "no thread here was started by a thread on that machine",
-            ));
-        };
-        let sent = self.machine_work.reports_sent.get(child_id).cloned();
-        let Some(report) = child
-            .expectation
-            .as_ref()
-            .and_then(|expectation| expectation.undelivered_id.clone())
-            .filter(|report| sent.as_ref() == Some(report))
-        else {
-            return Ok(MachineResponse::Done);
-        };
-        if let Some(expectation) = child.expectation.as_mut() {
-            expectation.undelivered = None;
-            expectation.undelivered_id = None;
-        }
-        child.updated_at = cx.clock().unix_secs();
-        self.store_meta(child, cx);
-        self.machine_work
-            .queued_there
-            .remove(&super::leads::report_key(child_id, &report));
-        Ok(MachineResponse::Done)
     }
 }

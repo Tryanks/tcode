@@ -164,6 +164,8 @@ pub const NOT_MEMBER: &str = "not_member";
 pub const MACHINE_REMOVED: &str = "machine_removed";
 pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MACHINE_REFUSES: &str = "machine_refuses";
+pub const RELATION_ENDED: &str = "relation_ended";
+pub const RETRY_LATER: &str = "retry_later";
 
 fn stopped() -> ProtocolError {
     ProtocolError::new(NO_GROUP, "this machine is not hosting a machine group")

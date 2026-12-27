@@ -33,7 +33,7 @@ pub(crate) struct Moves {
     aborting: HashMap<String, Journal>,
     aborts_waiting: bool,
     pub(super) moved_threads: HashMap<String, String>,
-    pub(super) arrived: HashMap<String, String>,
+    pub(super) arrived: HashMap<String, tcode_services::store::MoveIn>,
     pub(super) committing: HashSet<String>,
     ended: Vec<EndedProjectMove>,
     next_run: u64,
@@ -1054,6 +1054,7 @@ impl Driver {
                     git: parts.iter().any(|part| part.name == disk::CODE_BUNDLE),
                     thread_ids: journal.thread_ids.clone(),
                     parts: parts.clone(),
+                    project_id: Some(journal.project_id.clone()),
                 },
             )
             .await?;

@@ -171,14 +171,6 @@ impl AppState {
         .map(|reason| format!("{MACHINE_REFUSES}: {reason}"))
     }
 
-    fn inbound_keeps_watch(&self, machine: &str, target: &SessionMeta) -> bool {
-        match self.machine_roles().effective_inbound() {
-            Inbound::Off | Inbound::ReadOnly => false,
-            Inbound::Dispatch => started_by_machine(target, machine),
-            Inbound::All => true,
-        }
-    }
-
     pub(crate) fn follow_machine_roles(&mut self, cx: &mut HostCx) {
         let Ok(link) = self.machine_link() else {
             return;
@@ -193,30 +185,17 @@ impl AppState {
     }
 
     fn machine_roles_changed(&mut self, cx: &mut HostCx) {
-        self.end_watches_out_of_reach(cx);
+        let inbound = self.machine_roles().effective_inbound();
+        self.end_remote_watches(
+            |target, watch| match inbound {
+                Inbound::Off | Inbound::ReadOnly => false,
+                Inbound::Dispatch => started_by_machine(target, &watch.machine),
+                Inbound::All => true,
+            },
+            cx,
+        );
         if !self.machine_roles().remote_updates() {
             self.drop_remote_update_intent();
-        }
-    }
-
-    fn end_watches_out_of_reach(&mut self, cx: &mut HostCx) {
-        let ended: Vec<SessionMeta> = self
-            .sessions
-            .iter()
-            .filter_map(|held| {
-                let mut meta = held.clone();
-                for watch in &mut meta.remote_watches {
-                    if watch.fired.is_none() && !self.inbound_keeps_watch(&watch.machine, held) {
-                        watch.fired = Some(String::new());
-                    }
-                }
-                (meta.remote_watches != held.remote_watches).then_some(meta)
-            })
-            .collect();
-        for meta in ended {
-            let id = meta.id.clone();
-            self.store_meta(meta, cx);
-            self.send_watch_firings(Some(&id), cx);
         }
     }
 
