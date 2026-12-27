@@ -248,4 +248,51 @@ mod tests {
         assert!(!written.contains("0000beef"), "{written}");
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn a_device_keeps_the_last_hidden_claim_and_never_adds_a_hidden_machine() {
+        const OTHER: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
+        let roster = |machines: serde_json::Value| -> crate::group::Roster {
+            serde_json::from_value(serde_json::json!({
+                "id": "AAAAAAAAAAAAAAAAAAAAAA", "name": "Home", "machines": machines
+            }))
+            .unwrap()
+        };
+        let mut hosts = vec![machine(MACHINE_ID)];
+        apply_roster(
+            &mut hosts,
+            MACHINE_ID,
+            Some(&roster(serde_json::json!([
+                {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "from_devices", "revision": 4},
+                {"id": OTHER, "name": "NAS", "member": true, "hidden": "from_group", "revision": 2}
+            ]))),
+            None,
+        );
+        assert_eq!(hosts.len(), 1, "a hidden member is not added");
+        let claim = |hosts: &[PairedHost]| hosts[0].hidden.map(|c| (c.hidden, c.revision));
+        assert_eq!(
+            claim(&hosts),
+            Some((tcode_protocol::Hidden::FromDevices, 4))
+        );
+
+        for older in [
+            serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true}]),
+            serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 3}]),
+        ] {
+            apply_roster(&mut hosts, MACHINE_ID, Some(&roster(older)), None);
+            assert_eq!(
+                claim(&hosts),
+                Some((tcode_protocol::Hidden::FromDevices, 4))
+            );
+        }
+        apply_roster(
+            &mut hosts,
+            MACHINE_ID,
+            Some(&roster(serde_json::json!([
+                {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 5}
+            ]))),
+            None,
+        );
+        assert_eq!(claim(&hosts), Some((tcode_protocol::Hidden::No, 5)));
+    }
 }
