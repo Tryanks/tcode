@@ -227,3 +227,35 @@ fn leaving_while_a_member_is_offline_reaches_it_when_it_returns() {
     desk.shutdown();
     laptop.shutdown();
 }
+
+#[test]
+fn a_desktop_joins_together_with_its_own_window() {
+    let (nas_dir, desk_dir) = (dir("window-nas"), dir("window-desk"));
+    let (nas, _ns) = machine(&nas_dir, "NAS");
+    let (desk, _ds) = machine(&desk_dir, "Desk");
+    group(
+        &nas,
+        GroupAction::Create {
+            name: "Home".into(),
+        },
+    );
+    desk.set_own_interfaces(tcode_protocol::OwnInterfaces {
+        window: true,
+        browser: false,
+    });
+    group(
+        &desk,
+        GroupAction::Join {
+            link: nas.new_invitation().url(),
+            address: Some("127.0.0.1".into()),
+        },
+    );
+    let desk_id = desk.endpoint_id();
+    let devices = state(&nas).group.unwrap().devices;
+    assert!(
+        devices
+            .iter()
+            .any(|device| device.window && device.brought_by.as_deref() == Some(desk_id.as_str())),
+        "{devices:?}"
+    );
+}

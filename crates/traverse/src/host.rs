@@ -1446,8 +1446,13 @@ impl HostingHandle {
     }
 
     pub fn set_own_interfaces(&self, interfaces: OwnInterfaces) {
+        #[cfg(feature = "native")]
+        if interfaces.window {
+            crate::native_host::ensure_window_device(&self.0.data_dir);
+        }
         *self.0.own_interfaces.lock().unwrap() = interfaces;
         self.0.hosting_changed.notify_one();
+        self.0.group_wake.notify_one();
     }
 
     pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
@@ -2255,7 +2260,25 @@ impl Shared {
         };
         let rebuilt = !build_current && group.state.set_build(&this.id, version, updates);
         let updated = group.state.update_own(&this);
-        if (rebuilt || updated)
+        let window = match local_device(&self.data_dir) {
+            Ok(Some((id, claim))) if group.state.device(&id.to_string()).is_none() => {
+                let (name, platform) = claim.normalized();
+                group.state.admit_device(
+                    &id.to_string(),
+                    &name,
+                    platform.as_deref(),
+                    &this.id,
+                    Some((&this.id, true)),
+                );
+                true
+            }
+            Ok(_) => false,
+            Err(error) => {
+                log::warn!("could not read this window's device identity: {error}");
+                false
+            }
+        };
+        if (rebuilt || updated || window)
             && let Err(error) = self.commit(&mut state, previous)
         {
             log::warn!("could not record this machine's group entry: {error}");
