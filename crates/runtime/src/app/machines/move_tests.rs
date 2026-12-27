@@ -504,7 +504,7 @@ fn a_project_move_drops_the_exited_tabs_of_moved_threads() {
 fn an_agent_in_a_moved_thread_reaches_its_project_by_the_old_id_and_is_told_where_older_threads_stayed()
  {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
-    let seeded = seed(&desk_dir.0, 1024);
+    let seeded = seed(&desk_dir.0);
     let stayed = SessionMeta::new(ProviderKind::Codex, desk_dir.0.clone(), None);
     let store = SessionStore::open_at(desk_dir.0.join("store")).unwrap();
     store.upsert_meta(&stayed).unwrap();
