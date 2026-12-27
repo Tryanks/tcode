@@ -632,31 +632,18 @@ impl AppShell {
             };
         let sidebar = self.sidebar.clone();
         let back = back.or_else(|| Some(self.machines_action(cx)));
-        let new_thread_label = compact_label("new_thread");
-        let new_thread = if self.links.len() > 1 {
-            let trigger = crate::material::toolbar_icon_button(
-                "compact-new-thread",
-                IconName::Plus,
-                new_thread_label,
-                true,
-            )
-            .dbg("compact-new-thread");
-            div()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.sidebar.read(cx).new_thread_chooser(trigger, true, cx))
-                .into_any_element()
-        } else {
-            nav_icon_button("compact-new-thread", new_thread_label, IconName::Plus)
-                .dbg("compact-new-thread")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_thread(cx);
-                }))
-                .into_any_element()
-        };
+        let new_thread = nav_icon_button(
+            "compact-new-thread",
+            compact_label("new_thread"),
+            IconName::Plus,
+        )
+        .dbg("compact-new-thread")
+        .on_click(cx.listener(|this, _, _, cx| this.start_thread(cx)))
+        .into_any_element();
         let starts = self
             .links
             .iter()
-            .any(|link| !link.store.read(cx).view_only());
+            .any(|link| link.store.read(cx).can_start_thread(self.links.len() > 1));
         let actions = starts
             .then_some(new_thread)
             .into_iter()
@@ -736,11 +723,8 @@ impl AppShell {
         let Some(store) = self.link_of(&action.0.host).map(|link| link.store.clone()) else {
             return;
         };
-        let Some(project) = store.read(cx).project(&action.0.project_id).cloned() else {
-            return;
-        };
         store.update(cx, |store, cx| {
-            store.start_draft(project.id, project.root, cx)
+            store.start_draft_in(Some(action.0.project_id.clone()), cx)
         });
     }
 
@@ -756,25 +740,17 @@ impl AppShell {
         }
     }
 
-    pub(super) fn start_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.current_link(cx) else {
-            return;
-        };
-        let projects = link.store.read(cx).projects();
-        let Some(project) = projects.first().cloned().filter(|_| projects.len() == 1) else {
-            let mobile = crate::window_seam::is_mobile(cx);
-            self.window_state.update(cx, |state, cx| {
-                if mobile {
-                    state.open_palette_without_keyboard(cx);
-                } else {
-                    state.open_palette(cx);
-                }
+    fn start_thread(&mut self, cx: &mut Context<Self>) {
+        if let [link] = self.links.as_slice()
+            && let Some(project) = link.store.read(cx).sole_project().cloned()
+        {
+            link.store.update(cx, |store, cx| {
+                store.start_draft(project.id, project.root, cx)
             });
             return;
-        };
-        link.store.update(cx, |store, cx| {
-            store.start_draft(project.id.clone(), project.root.clone(), cx)
-        });
+        }
+        self.window_state
+            .update(cx, |state, cx| state.open_project_picker(None, cx));
     }
 
     pub(super) fn render_thread_page(

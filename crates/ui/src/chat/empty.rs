@@ -50,7 +50,7 @@ impl ChatView {
     }
 
     pub(super) fn open_project_picker(&self, cx: &mut Context<Self>) {
-        let from = crate::window_state::PickerFrom {
+        let from = crate::store::DraftTarget {
             host: self.workspace_store.read(cx).host_key(),
             project_id: self
                 .location(cx)
@@ -58,7 +58,7 @@ impl ChatView {
                 .map(|project| project.id),
         };
         self.window_state
-            .update(cx, |state, cx| state.open_project_picker(from, cx));
+            .update(cx, |state, cx| state.open_project_picker(Some(from), cx));
     }
 
     pub(super) fn slogan_seed(&mut self) -> u64 {
