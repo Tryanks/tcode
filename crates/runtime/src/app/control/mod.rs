@@ -412,7 +412,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn answered(&self, key: &str) -> Option<serde_json::Value> {
+    pub(in crate::app) fn answered(&self, key: &str) -> Option<serde_json::Value> {
         self.control
             .answered
             .iter()
@@ -420,7 +420,7 @@ impl AppState {
             .map(|(_, value)| value.clone())
     }
 
-    pub(super) fn remember_answer(&mut self, key: String, value: serde_json::Value) {
+    pub(in crate::app) fn remember_answer(&mut self, key: String, value: serde_json::Value) {
         self.control.answered.push_front((key, value));
         self.control.answered.truncate(CONTROL_ACTIVITY_LIMIT);
     }
