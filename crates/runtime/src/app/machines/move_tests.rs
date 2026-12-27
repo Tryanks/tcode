@@ -772,3 +772,107 @@ fn a_project_moved_twice_is_still_found_by_the_id_it_had_first() {
         );
     }
 }
+
+#[test]
+fn a_subagent_whose_project_moves_stays_its_leads_subagent_on_the_machine_it_moved_to() {
+    let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
+    let seeded = seed(&desk_dir.0);
+    let other_root = desk_dir.0.join("code").join("other");
+    std::fs::create_dir_all(&other_root).unwrap();
+    let mut other = Project::from_root(other_root.clone());
+    other.id = "desk-other".into();
+    let mut lead = SessionMeta::new(ProviderKind::Codex, other_root, None);
+    lead.title = "Lead".into();
+    lead.project_id = Some(other.id.clone());
+    let mut child = SessionMeta::new(ProviderKind::Codex, seeded.project.root.clone(), None);
+    child.title = "Acknowledge subagent reply".into();
+    child.project_id = Some(seeded.project.id.clone());
+    child.parent_session_id = Some(lead.id.clone());
+    child.started_by = Some(tcode_core::control::StartedBy {
+        thread_id: lead.id.clone(),
+        request_id: "child-1".into(),
+        machine: None,
+    });
+    child.expectation = Some(tcode_core::project::ChildExpectation {
+        state: tcode_core::settlement::AgentReport::Reported,
+        undelivered: Some("Done: it builds.".into()),
+        ..tcode_core::project::ChildExpectation::opened(1)
+    });
+    let store = SessionStore::open_at(desk_dir.0.join("store")).unwrap();
+    let mut seed = vec![
+        Mutation::upsert_project(other),
+        Mutation::upsert_meta(lead.clone()),
+        Mutation::upsert_meta(child.clone()),
+    ];
+    for event in [ev::turn_started("turn-1"), ev::turn_done("turn-1")] {
+        seed.push(Mutation::append_event(&child.id, 1, &event).unwrap());
+    }
+    store.apply(&seed).unwrap();
+    store.close().unwrap();
+    let harness = scripted_provider(ProviderKind::Codex);
+    let services = HostServices {
+        provider_launcher: harness.launcher.clone(),
+        ..Default::default()
+    };
+    let desk = Machine::start_with(&desk_dir.0, "Desk", services);
+    let laptop = Machine::start(&laptop_dir.0, "Laptop");
+    pair_for_moves(&desk, &laptop);
+    harness.launches.recv_blocking().unwrap();
+    let owed = |machine: &Machine| {
+        machine
+            .listed()
+            .1
+            .into_iter()
+            .find(|meta| meta.id == child.id)
+            .and_then(|meta| meta.expectation?.undelivered)
+    };
+    assert_eq!(owed(&desk).as_deref(), Some("Done: it builds."));
+
+    move_to(&desk, &laptop, &laptop_dir.0.join("code").join("app")).unwrap();
+    desk.moves_until(|m| !m.is_empty());
+    desk.moves_until(|m| m.is_empty());
+
+    let (_, threads) = desk.listed();
+    let kept = threads.iter().find(|meta| meta.id == lead.id).unwrap();
+    assert!(threads.iter().all(|meta| meta.id != child.id));
+    let [remote] = kept.remote_children.as_slice() else {
+        panic!("the lead knows {:?}", kept.remote_children)
+    };
+    assert_eq!(
+        (
+            remote.machine.as_str(),
+            remote.thread_id.as_str(),
+            remote.title.as_str(),
+            remote.request_id.as_str(),
+            remote.subagent,
+            remote.state,
+        ),
+        (
+            laptop.id().as_str(),
+            child.id.as_str(),
+            "Acknowledge subagent reply",
+            "child-1",
+            true,
+            tcode_core::control::RemoteChildState::Reported,
+        )
+    );
+    let (_, threads) = laptop.listed();
+    let arrived = threads.iter().find(|meta| meta.id == child.id).unwrap();
+    assert_eq!(
+        (arrived.parent_session_id.as_ref(), &arrived.remote_parent),
+        (
+            None,
+            &Some(tcode_core::control::RemoteParent {
+                machine: desk.id(),
+                thread_id: lead.id.clone(),
+                title: "Lead".into(),
+            })
+        )
+    );
+
+    let told = begin_turn(&harness, "lead-1");
+    assert!(told.contains("Done: it builds."), "{told}");
+    while owed(&laptop).is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

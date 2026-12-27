@@ -7,6 +7,8 @@ use tcode_client::machines::{
     MACHINE_REFUSES, MACHINE_REMOVED, MACHINE_UNREACHABLE, MachineLink, NO_GROUP, NOT_MEMBER,
     PROTOCOL_MISMATCH,
 };
+use tcode_core::control::{RemoteChild, RemoteChildState, RemoteParent};
+use tcode_core::settlement::AgentReport;
 use tcode_core::ui::ConversationDestination;
 use tcode_protocol::{
     Command, EndedProjectMove, MachineRequest, MachineResponse, MoveBlocker, MoveOutcome, MovePart,
@@ -759,11 +761,122 @@ impl AppState {
         );
     }
 
+    fn left_lead(&self, meta: &SessionMeta, moving: &[String]) -> Option<SessionMeta> {
+        meta.parent_session_id
+            .as_ref()
+            .filter(|lead| !moving.contains(lead))
+            .and_then(|lead| self.find_meta(lead))
+    }
+
+    fn lead_left_behind(
+        &self,
+        mut meta: SessionMeta,
+        moving: &[String],
+        here: &str,
+        move_id: &str,
+    ) -> SessionMeta {
+        let Some(lead) = self.left_lead(&meta, moving) else {
+            return meta;
+        };
+        meta.parent_session_id = None;
+        meta.remote_parent = Some(RemoteParent {
+            machine: here.to_owned(),
+            thread_id: lead.id,
+            title: lead.title,
+        });
+        if let Some(started_by) = &mut meta.started_by {
+            started_by.machine = Some(here.to_owned());
+        }
+        if let Some(expectation) = &mut meta.expectation
+            && expectation.undelivered.is_some()
+        {
+            expectation.undelivered_id = Some(moved_report(move_id, &meta.id));
+        }
+        meta
+    }
+
+    fn hand_children_over(&mut self, journal: &Journal, cx: &mut HostCx) {
+        let now = cx.clock().unix_secs();
+        let handed: Vec<(String, SessionMeta)> = journal
+            .thread_ids
+            .iter()
+            .filter_map(|id| self.find_meta(id))
+            .filter_map(|meta| Some((self.left_lead(&meta, &journal.thread_ids)?.id, meta)))
+            .collect();
+        for (lead, child) in handed {
+            let report = moved_report(&journal.move_id, &child.id);
+            let reported = child
+                .expectation
+                .as_ref()
+                .map_or(AgentReport::None, |expectation| expectation.state);
+            let held = child
+                .expectation
+                .as_ref()
+                .is_some_and(|expectation| expectation.undelivered.is_some());
+            let state = if child.is_settled() {
+                RemoteChildState::Settled
+            } else if child.cancelled_at.is_some() {
+                RemoteChildState::Cancelled
+            } else {
+                match reported {
+                    AgentReport::Failed => RemoteChildState::Failed,
+                    AgentReport::Reported | AgentReport::Unreported => RemoteChildState::Reported,
+                    AgentReport::None | AgentReport::Expected if child.cut_off.is_some() => {
+                        RemoteChildState::Interrupted
+                    }
+                    AgentReport::None | AgentReport::Expected => RemoteChildState::Running,
+                }
+            };
+            let taken = !held && !reported.pending() && reported != AgentReport::None;
+            let remote = RemoteChild {
+                machine: journal.machine.clone(),
+                thread_id: child.id.clone(),
+                title: child.title.clone(),
+                request_id: child
+                    .started_by
+                    .as_ref()
+                    .map_or_else(|| child.id.clone(), |by| by.request_id.clone()),
+                subagent: true,
+                state,
+                updated_at: now,
+                pending: None,
+                report_taken: taken.then(|| report.clone()),
+                report_taken_unsent: taken,
+                turn: None,
+                heard: Vec::new(),
+            };
+            self.change_meta(&lead, cx, |meta| {
+                meta.remote_children
+                    .retain(|known| known.thread_id != remote.thread_id);
+                meta.remote_children.push(remote);
+            });
+            if let Some(resident) = self.resident_mut(&lead) {
+                let handovers = resident
+                    .queue
+                    .iter_mut()
+                    .flat_map(|message| &mut message.reports)
+                    .chain(
+                        resident
+                            .pending_steers
+                            .iter_mut()
+                            .flat_map(|steer| &mut steer.reports),
+                    );
+                for handover in handovers {
+                    if handover.child == child.id && handover.remote.is_none() {
+                        handover.remote = Some((journal.machine.clone(), report.clone()));
+                    }
+                }
+            }
+        }
+        self.send_report_taken_to(Some(&journal.machine), cx);
+    }
+
     fn let_moved_project_go(
         &mut self,
         journal: &Journal,
         cx: &mut HostCx,
     ) -> Option<HostTask<Result<(), ProtocolError>>> {
+        self.hand_children_over(journal, cx);
         for id in &journal.thread_ids {
             self.moves
                 .moved_threads
@@ -809,6 +922,10 @@ pub(in crate::app) fn project_moving() -> ProtocolError {
         PROJECT_MOVING,
         "This project is moving to another machine; wait for the move to end or cancel it.",
     )
+}
+
+fn moved_report(move_id: &str, child: &str) -> String {
+    format!("moved:{move_id}:{child}")
 }
 
 fn already_moving() -> ProtocolError {
@@ -1134,12 +1251,24 @@ impl Driver {
         if let Some(parts) = reused {
             return Ok(parts);
         }
-        let ids = journal.thread_ids.clone();
+        let here = self
+            .link
+            .machines(false)
+            .await
+            .map_err(stop_for)?
+            .into_iter()
+            .find(|info| info.this_machine)
+            .ok_or(Stop::Unreachable(MovePause::NoGroup))?
+            .id;
+        let (ids, move_id) = (journal.thread_ids.clone(), journal.move_id.clone());
         let (barrier, threads) = self
             .host
             .enqueue_and_wait(move |app, cx| {
-                let threads: Vec<SessionMeta> =
-                    ids.iter().filter_map(|id| app.find_meta(id)).collect();
+                let threads: Vec<SessionMeta> = ids
+                    .iter()
+                    .filter_map(|id| app.find_meta(id))
+                    .map(|meta| app.lead_left_behind(meta, &ids, &here, &move_id))
+                    .collect();
                 (app.store_write_barrier(cx), threads)
             })
             .await

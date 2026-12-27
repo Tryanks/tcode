@@ -115,6 +115,17 @@ impl TimelineView {
                     .thread_id
                     .as_deref()
                     .and_then(|id| store.thread_meta(id));
+                if meta.is_none()
+                    && let Some(machine) = self.moved_away(start.thread_id.as_deref(), cx)
+                {
+                    return self.machine_card(
+                        tools::threads::Start {
+                            machine: Some(&machine),
+                            ..start
+                        },
+                        cx,
+                    );
+                }
                 let requested = start
                     .provider
                     .and_then(tcode_core::settings::provider_from_key);
@@ -177,6 +188,17 @@ impl TimelineView {
                 }
             }
         })
+    }
+
+    fn moved_away(&self, thread: Option<&str>, cx: &App) -> Option<String> {
+        let (thread, lead) = (thread?, self.session_id.as_deref()?);
+        self.workspace_store
+            .read(cx)
+            .thread_meta(lead)?
+            .remote_children
+            .iter()
+            .find(|child| child.thread_id == thread)
+            .map(|child| child.machine.clone())
     }
 
     fn machine_card(&self, start: tools::threads::Start<'_>, cx: &App) -> Option<ThreadCard> {
