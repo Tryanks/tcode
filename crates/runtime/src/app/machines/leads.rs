@@ -208,6 +208,7 @@ impl AppState {
         let Some(parent) = meta.remote_parent.clone() else {
             return;
         };
+        let turn = self.latest_turn(child);
         let request = MachineRequest::Callback {
             thread_id: parent.thread_id.clone(),
             from_thread_id: child.to_owned(),
@@ -219,8 +220,9 @@ impl AppState {
             id: None,
             request_id: meta.started_by.as_ref().map(|by| by.request_id.clone()),
             asks: None,
-            turn: self.latest_turn(child),
+            turn: turn.clone(),
         };
+        let child = child.to_owned();
         self.call_machine(
             &parent.machine,
             Some(format!("turn:{child}")),
@@ -228,8 +230,13 @@ impl AppState {
             false,
             cx,
             move |state, answer, cx| {
-                if let Heard::Moved(machine) = heard(&answer) {
-                    state.thread_moved(&parent.thread_id, &machine, cx);
+                match heard(&answer) {
+                    Heard::Moved(machine) => state.thread_moved(&parent.thread_id, &machine, cx),
+                    Heard::Ended | Heard::Removed => return,
+                    _ => {}
+                }
+                if state.latest_turn(&child) != turn {
+                    state.tell_lead_turn_started(&child, cx);
                 }
             },
         );
