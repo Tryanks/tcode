@@ -38,6 +38,15 @@ impl AppState {
                     .map_err(|error| failed(format!("invalid attachments: {error}")))?,
                 None => Vec::new(),
             };
+            if args["attachments"]
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty())
+            {
+                return Err(failed(
+                    "attachments from another machine arrive as their bytes, not as paths here"
+                        .to_owned(),
+                ));
+            }
             let mut op = ControlOp::parse(&tool, args).map_err(failed)?;
             self.name_moved_projects(&mut op);
             if let Some(refusal) = self.inbound_refusal(&peer.id, &op) {

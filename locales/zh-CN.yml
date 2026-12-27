@@ -2338,7 +2338,7 @@ group:
   intro: "主机组把你的多台主机连在一起，设备与其中任意一台配对后即可打开全部主机。"
   risk: "主机组是同一个人的多台主机。组内每台主机都能为其他主机接纳设备，它的线程也能在各主机设置允许的范围内使用其他主机。"
   inbound:
-    section: "来自其他主机的线程"
+    section: "入站"
     title: "其他主机上的线程在本机能做什么"
     footnote: "这里只约束自行行动的线程，从不限制你本人。本机自己的线程能否使用 tcode_control 和组内其他主机，在“设置 → 控制”里设置。"
     off:
@@ -2374,11 +2374,11 @@ group:
     confirm_title: "只允许其他设备查看 %{machine}？"
     confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
-    title: "可以从别处更新这台机器"
-    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。"
+    title: "可以从别处更新本机"
+    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机时不接受。"
   invisible:
     title: "对主机组隐身"
-    description: "这台主机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
+    description: "本机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
     locked: "本机对主机组隐身时，此项保持关闭。"
     confirm_title: "让 %{machine} 对主机组隐身？"
     confirm: "这台设备和你的其他设备将与 %{machine} 断开，且无法从这里关闭此项。"
@@ -2387,7 +2387,7 @@ group:
     browser: "要关闭它，请打开 %{machine} 的浏览器页面，进入“设置 → 主机组”。"
     both: "要关闭它，请在 %{machine} 自己的窗口或浏览器页面里打开“设置 → 主机组”。"
   members:
-    inbound: "来自其他主机的线程：%{level}"
+    inbound: "入站：%{level}"
     legacy_threads: "接受其他主机分派的线程"
     legacy_no_threads: "不接受其他主机分派的线程"
     unsaid: "尚未告知接受哪些，可能在运行较旧的 Tcode"

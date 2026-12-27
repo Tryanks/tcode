@@ -1185,7 +1185,10 @@ impl RemotePanel {
         let mut column = v_flex().gap(section_gap(cx));
         let others: Vec<PairedHost> = hosts
             .iter()
-            .filter(|host| Some(host.host_id.as_str()) != local_machine_id.as_deref())
+            .filter(|host| {
+                Some(host.host_id.as_str()) != local_machine_id.as_deref()
+                    && crate::workspace::listed(host)
+            })
             .cloned()
             .collect();
         let latest = self.latest_tcode(cx);

@@ -697,7 +697,6 @@ impl Shared {
 
     fn revise(&self, identity: &mut HostIdentity) {
         identity.policy_revision += 1;
-        self.publish_roles(identity.roles);
         self.hosting_changed.notify_one();
     }
 
@@ -752,6 +751,7 @@ impl Shared {
             state.identity = previous;
             return Err(error);
         }
+        self.publish_roles(state.identity.roles);
         Ok(out)
     }
 
@@ -1269,21 +1269,26 @@ impl Shared {
         self.revise(&mut state.identity);
         let machines_before = member_machines(&previous);
         let labels_before = machine_labels(&previous);
+        let hidden_before = hidden_machines(&previous);
         let group_before = previous.group.as_ref().map(|group| group.state.clone());
         if let Err(error) = state.identity.save() {
             state.identity = previous;
             return Err(error);
         }
+        self.publish_roles(state.identity.roles);
         for id in &removed {
             close_device(state, id, 3, b"revoked");
         }
-        if member_machines(&state.identity) != machines_before {
+        if member_machines(&state.identity) != machines_before
+            || hidden_machines(&state.identity) != hidden_before
+        {
             for id in full_device_ids(&state.identity) {
                 close_device(state, &id, 4, b"group changed");
             }
         }
         if member_machines(&state.identity) != machines_before
             || machine_labels(&state.identity) != labels_before
+            || hidden_machines(&state.identity) != hidden_before
         {
             self.write_local_hosts(
                 state
@@ -1498,6 +1503,15 @@ fn machine_labels(identity: &HostIdentity) -> Vec<(String, Option<String>)> {
                 machine.label.as_ref().and_then(|label| label.text.clone()),
             )
         })
+        .collect()
+}
+
+fn hidden_machines(identity: &HostIdentity) -> Vec<(String, Option<Hidden>)> {
+    identity
+        .group
+        .iter()
+        .flat_map(|group| &group.state.machines)
+        .map(|machine| (machine.id.clone(), machine.hidden))
         .collect()
 }
 

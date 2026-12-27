@@ -111,7 +111,7 @@ impl AppState {
                 let reached = answer.is_ok();
                 let left = answer
                     .as_ref()
-                    .is_err_and(|error| error.code == tcode_client::machines::NOT_MEMBER);
+                    .is_err_and(|error| error.code == tcode_client::machines::MACHINE_REMOVED);
                 let answer = answer.and_then(|response| match response {
                     MachineResponse::Control(value) => Ok(value),
                     other => Err(ProtocolError {
