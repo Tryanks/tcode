@@ -1,5 +1,5 @@
 use serde_json::Value;
-use tcode_client::ConnectionFailure;
+use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_client::host::Transport;
 use tcode_client::machines::{MACHINE_REFUSES, NOT_MEMBER};
 use tcode_client::pairing::{PairInvite, PairedHost, parse_pair_url};
@@ -10,7 +10,7 @@ use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
 
 use crate::common::{
-    self, TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state,
+    self, TestDir, offline_device as device, up, wait_reconnecting, wait_state,
 };
 use crate::real_host::{Machine, machine_key, raw};
 
@@ -391,5 +391,15 @@ fn view_only_and_invisibility_hold_without_a_group_and_a_device_cannot_close_a_m
     assert_eq!(ping["content"]["result"]["Ok"]["type"], "pong");
 
     desk.group(GroupAction::SetInvisible(true));
-    wait_rejected(&transport, ConnectionFailure::AccessClosed);
+    wait_state(&transport, |state| {
+        matches!(
+            state,
+            ConnectionState::Reconnecting {
+                reason: Some(ConnectionFailure::AccessClosed),
+                ..
+            }
+        )
+    });
+    desk.group(GroupAction::SetInvisible(false));
+    wait_state(&transport, up);
 }
