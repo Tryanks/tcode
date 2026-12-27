@@ -1,16 +1,16 @@
-mod common;
 use std::{
     net::SocketAddr,
     time::{Duration, Instant},
 };
 
-use common::{TestDir, silent_mux, start_host as start_named_host};
 use futures_lite::StreamExt as _;
 use iroh::address_lookup::AddressLookup as _;
 use tcode_traverse::{
     TraverseHost,
     lan::{self, Browse, LanLookup, LanOptions},
 };
+
+use crate::common::{self, TestDir, silent_mux, start_host as start_named_host};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-lan", tag)

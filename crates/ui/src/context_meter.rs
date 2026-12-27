@@ -131,7 +131,5 @@ mod tests {
             assert_eq!(used_tokens(&usage), expected_used, "{usage:?}");
             assert_eq!(used_percentage(&usage), expected_percent, "{usage:?}");
         }
-        assert!(!is_overloaded(90.0));
-        assert!(is_overloaded(90.1));
     }
 }

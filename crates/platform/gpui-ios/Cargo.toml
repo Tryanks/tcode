@@ -7,15 +7,7 @@ publish = false
 description = "iOS platform backend for gpui-fast (Metal via gpui_apple)"
 
 [dependencies]
-gpui-mobile-pacing = { path = "../frame-pacing" }
-gpui-mobile-touch = { path = "../touch" }
 gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
-anyhow = "1"
-log = "0.4"
-parking_lot = "0.12"
-futures = "0.3"
-raw-window-handle = "0.6"
-smallvec = "1"
 unicode-segmentation = "1"
 
 [dev-dependencies]
@@ -23,6 +15,14 @@ gpui = { package = "gpui-fast", version = "0.1.20", features = ["test-support"],
 gpui-base = { version = "0.12.0", default-features = false, features = ["gpui-fast"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+gpui-mobile-pacing = { path = "../frame-pacing" }
+gpui-mobile-touch = { path = "../touch" }
+anyhow = "1"
+log = "0.4"
+parking_lot = "0.12"
+futures = "0.3"
+raw-window-handle = "0.6"
+smallvec = "1"
 core-foundation = "0.10"
 core-graphics = "0.25"
 core-text = "22"

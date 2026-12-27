@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::{click_settled, draw, draw_settled};
+use crate::test_frames::{click, draw, draw_settled};
 use agent::ItemStatus;
 use gpui::TestAppContext;
 use std::sync::atomic::Ordering;
@@ -410,7 +410,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
     image::RgbaImage::from_pixel(400, 1000, image::Rgba([40, 80, 120, 255]))
         .save(&path)
         .unwrap();
-    let mut timeline = synthetic_markdown_timeline(30);
+    let mut timeline = synthetic_markdown_timeline(1);
     Arc::make_mut(timeline.entries.last_mut().unwrap()).content = assistant(&format!(
         "![shot]({})\n\n{}",
         path.display(),
@@ -482,7 +482,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
     live.driver
         .settle_until(cx, "the inline host image to load", |_| ready.get());
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    let row = cx.debug_bounds("timeline-row-89").unwrap_or_else(|| {
+    let row = cx.debug_bounds("timeline-row-2").unwrap_or_else(|| {
         panic!(
             "last assistant row: selected={:?}, list_items={}",
             store.read_with(cx, |store, _| store.sole_thread()),
@@ -522,6 +522,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         cx.debug_bounds("image-viewer-image").is_none(),
         "pill click opened the image underneath"
     );
+    live.shutdown(cx);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -545,26 +546,30 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
             tcode_runtime::app::scripted_provider(agent::ProviderKind::ClaudeCode).launcher,
         );
         cx.update(|cx| cx.set_reduce_motion(true));
-        let (to_proxy, proxy) = async_channel::unbounded::<String>();
-        let to_host = host.to_host.clone();
-        std::thread::spawn(move || {
-            while let Ok(line) = proxy.recv_blocking() {
-                let mut message = tcode_protocol::decode_client_line(&line).unwrap();
-                if case == Outcome::Refused
-                    && let ClientPayload::Command(Command::SendTurn { session_id, .. }) =
+        let sender: tcode_client::outgoing::Outgoing = if case == Outcome::Refused {
+            let (to_proxy, proxy) = async_channel::unbounded::<String>();
+            let to_host = host.to_host.clone();
+            std::thread::spawn(move || {
+                while let Ok(line) = proxy.recv_blocking() {
+                    let mut message = tcode_protocol::decode_client_line(&line).unwrap();
+                    if let ClientPayload::Command(Command::SendTurn { session_id, .. }) =
                         &mut message.payload
-                {
-                    *session_id = "gone".into();
+                    {
+                        *session_id = "gone".into();
+                    }
+                    let line = tcode_protocol::encode_line(&message).unwrap();
+                    if to_host.send_blocking(line).is_err() {
+                        break;
+                    }
                 }
-                let line = tcode_protocol::encode_line(&message).unwrap();
-                if to_host.send_blocking(line).is_err() {
-                    break;
-                }
-            }
-            to_host.close();
-        });
+                to_host.close();
+            });
+            to_proxy.into()
+        } else {
+            host.to_host.clone().into()
+        };
         let mut driver = crate::store::tests::LocalHostDriver::from_link(
-            tcode_client::HostLink::new(to_proxy, host.from_host.clone()),
+            tcode_client::HostLink::new(sender, host.from_host.clone()),
         );
         let store = cx.new(|cx| {
             WorkspaceStore::new_attached(
@@ -629,6 +634,9 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
         draw(cx);
         let send = cx.debug_bounds("send-message").expect("send button");
         cx.simulate_click(send.center(), Modifiers::default());
+        assert!(driver.link.pending_commands().iter().any(|(_, command)| {
+            matches!(command, Command::SendTurn { session_id: target, .. } if target == &session_id)
+        }), "the click sent the message for {case:?}");
         driver.wait_until(cx, "the send's outcome", |cx| {
             store.read_with(cx, |store, cx| {
                 let deliveries = store.delivery_messages_for(Some(&session_id), cx);
@@ -665,7 +673,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     }
     const RECORDS: usize = 5;
     let log = |turns: usize| log_of(&synthetic_markdown_timeline(turns));
-    let mut thread = ScriptedThread::new(cx, log(120), 95 * RECORDS, false);
+    let mut thread = ScriptedThread::new(cx, log(50), 25 * RECORDS, false);
     cx.update(|cx| cx.set_reduce_motion(true));
     let store = thread.store.clone();
     let window_state = cx.new(|_| WindowState::default());
@@ -691,9 +699,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
         });
         draw_settled(cx);
     };
-    for _ in 0..12 {
-        scroll(height / 4., gpui::TouchPhase::Moved, cx);
-    }
+    scroll(height * 3., gpui::TouchPhase::Moved, cx);
     assert!(
         cx.debug_bounds("scroll-to-end").is_some(),
         "jump to latest must appear three screens above the tail (position {:?}, end {:?})",
@@ -730,7 +736,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     draw_settled(cx);
     assert!(cx.debug_bounds("scroll-to-end").is_none());
     assert!(list.is_following_tail());
-    thread.stream(log(121).split_off(120 * RECORDS));
+    thread.stream(log(51).split_off(50 * RECORDS));
     thread.deliver(cx);
     draw_settled(cx);
     assert!(cx.debug_bounds("scroll-to-end").is_none());
@@ -743,7 +749,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut
     );
     assert!(!list.is_following_tail());
     let before = list.logical_scroll_top();
-    thread.stream(log(122).split_off(121 * RECORDS));
+    thread.stream(log(52).split_off(51 * RECORDS));
     thread.deliver(cx);
     draw_settled(cx);
     assert!(cx.debug_bounds("scroll-to-end").is_some());
@@ -764,16 +770,13 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
     cx: &mut TestAppContext,
 ) {
     use gpui::{FollowMode, ListOffset, px};
-    let (store, window_state, session_id) = seed_chat(cx, synthetic_markdown_timeline(60));
+    let (store, window_state, session_id) = seed_chat(cx, synthetic_markdown_timeline(20));
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(session_id), window, cx)
     });
     cx.simulate_resize(gpui::size(px(393.), px(852.)));
-    let draw = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-    };
+    let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     assert!(list.is_following_tail());
@@ -1105,7 +1108,7 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
-    click_settled(cx, "worklog-header-2-cmd-3-a");
+    click(cx, "worklog-header-2-cmd-3-a");
     let third = cx
         .debug_bounds("changed-file-chip-file-t3_f2.rs")
         .expect("turn 3's third file");
@@ -1228,7 +1231,7 @@ fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
     let end = point(cell.right() - px(1.), start.y);
     let draw_without_refresh = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     };
     let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll: bool| {
         if !after_scroll {

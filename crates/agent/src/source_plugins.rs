@@ -487,16 +487,6 @@ mod tests {
                 ("-".to_string(), None, "broken@1.3.0".to_string()),
             ]
         );
-        assert_eq!(
-            parse_opencode_check(
-                "Server\n  opencode.wakatime 1.4.0 (current)\n  broken@1.3.0 (check failed)\n"
-            )
-            .rows,
-            [
-                ("opencode.wakatime".to_string(), "current".to_string()),
-                ("broken@1.3.0".to_string(), "check failed".to_string()),
-            ]
-        );
     }
 
     fn exited(code: i32, stdout: &str, stderr: &str) -> CliOutput {

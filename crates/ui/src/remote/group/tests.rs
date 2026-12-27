@@ -8,7 +8,7 @@ use super::*;
 use crate::remote::RemoteController;
 use crate::store::WorkspaceAttachment;
 use crate::test_client::{ScratchDir, ScriptedHost};
-use crate::test_frames::{click_settled, draw_settled};
+use crate::test_frames::{click, draw_settled};
 
 struct Probe(Entity<GroupSection>);
 
@@ -60,7 +60,7 @@ fn an_invisible_machine_outside_any_group_turns_invisibility_off_in_its_own_wind
     assert!(state.roles.is_some_and(|roles| roles.invisible));
     draw_settled(cx);
 
-    click_settled(cx, "group-invisible");
+    click(cx, "group-invisible");
     assert!(
         roles(cx).roles.is_some_and(|roles| !roles.invisible),
         "the machine's own window turns invisibility off without a group"
@@ -144,10 +144,10 @@ fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContex
     draw_settled(cx);
     let _ = host.drain_outgoing();
 
-    click_settled(cx, "group-machine-remove-studio");
-    click_settled(cx, "group-remove-device-studio-window");
-    click_settled(cx, "group-remove-device-tablet");
-    click_settled(cx, "group-remove-machine-ok");
+    click(cx, "group-machine-remove-studio");
+    click(cx, "group-remove-device-studio-window");
+    click(cx, "group-remove-device-tablet");
+    click(cx, "group-remove-machine-ok");
     host.poll();
     let asked: Vec<HostingAction> = host
         .drain_outgoing()

@@ -108,6 +108,8 @@ pub(crate) use chat_queries::Arrival;
 pub(crate) use chat_queries::{Attention, MessageSource, SubThreadState};
 mod command_output;
 mod deletion;
+mod drafts;
+pub(crate) use drafts::{DraftTarget, draft_choices};
 mod history;
 pub(crate) use history::Receipt;
 mod providers;
@@ -1143,10 +1145,6 @@ impl WorkspaceStore {
         self.host.discard_failed(key);
     }
 
-    pub fn queued_outgoing(&self) -> usize {
-        self.host.queued_outgoing()
-    }
-
     pub fn baseline_ready(&self) -> bool {
         self.baseline_ready_for(None)
             && self
@@ -1864,12 +1862,14 @@ impl WorkspaceStore {
     }
 
     pub fn projects(&self) -> Vec<Project> {
+        self.regular_projects().cloned().collect()
+    }
+
+    fn regular_projects(&self) -> impl Iterator<Item = &Project> {
         self.index_replica
             .1
             .iter()
             .filter(|project| !project.quick_chat)
-            .cloned()
-            .collect()
     }
 
     pub fn is_project_collapsed(&self, project_id: &str) -> bool {

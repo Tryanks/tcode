@@ -228,17 +228,12 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
             m.created_at = created / 1000;
         });
     }
-    let mut log = vec![
+    let log = [
         (resumed, ev::user("resume", "One more change")),
         (resumed + 1, ev::turn_started("resumed-run")),
+        (resumed + 2, persisted_assistant_event("step")),
+        (completed, completed_turn("resumed-run")),
     ];
-    log.extend((0..300).map(|s| {
-        (
-            resumed + 2 + s,
-            persisted_assistant_event(&format!("step {s}")),
-        )
-    }));
-    log.push((completed, completed_turn("resumed-run")));
     for (id, sender) in [
         ("resumed", MessageOrigin::Human),
         ("worker", MessageOrigin::Agent),

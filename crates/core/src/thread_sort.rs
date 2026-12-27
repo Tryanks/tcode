@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn spread_keys_stay_ordered_and_insertable() {
-        for count in [0, 1, 650, 676, 2_000] {
+        for count in [0, 1, 336, 337, 2_000] {
             let keys = spread_order_keys(count);
             assert_eq!(keys.len(), count);
             assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{count}");

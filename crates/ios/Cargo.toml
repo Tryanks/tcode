@@ -8,7 +8,7 @@ publish = false
 name = "tcode_ios"
 crate-type = ["staticlib", "rlib"]
 
-[dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
 gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
 gpui-ios = { path = "../platform/gpui-ios" }
 log = "0.4"

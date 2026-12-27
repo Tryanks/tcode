@@ -1182,8 +1182,13 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     reduce_motion(cx);
     let (key_a, key_b) = two_host_keys();
     let (a, b) = two_stores(&shell, cx);
-    hosts[&key_a].come_up(&a, Vec::new(), None, cx);
-    hosts[&key_b].come_up(&b, vec![panes_project("on-b")], None, cx);
+    for (key, store, at) in [(&key_a, &a, 100), (&key_b, &b, 200)] {
+        let project = panes_project("shared");
+        hosts[key].come_up(store, vec![project.clone()], None, cx);
+        let mut meta = codex_meta(PANES_CWD, "thread", at);
+        meta.project_id = Some(project.id.clone());
+        hosts[key].host.send([ev_index(vec![meta], vec![project])]);
+    }
     settle(cx);
     assert_eq!(store_of(&shell, cx), a);
     assert_eq!(shell.read_with(cx, |s, cx| s.page_thread(cx)), None);
@@ -1192,22 +1197,60 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
 
     click("compact-new-thread", cx);
     settle(cx);
-    assert!(bound("tcode-popup-menu", cx), "a chooser");
-    assert!(!shell.read_with(cx, |s, cx| s.window_state.read(cx).palette_open));
-    assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A is asked nothing");
-    assert_eq!(sent(&hosts[&key_b].host), Vec::new(), "B is asked nothing");
+    let recent = bounds("picker-project-host-b/shared", cx);
+    assert!(recent.top() < bounds("picker-project-host-a/shared", cx).top());
+    for host in hosts.values() {
+        assert!(drafts_asked(host).is_empty(), "wait for the user's choice");
+    }
 
-    click("menu-item-5", cx);
+    tap(recent.center(), cx);
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
     ack_draft_matching(
         &hosts[&key_b].host,
         "draft",
-        |p| matches!(p, ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "on-b"),
+        |p| matches!(p, ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "shared"),
     );
     cx.run_until_parked();
     settle(cx);
     assert_eq!(store_of(&shell, cx), b, "the column goes to B");
     assert_eq!(pane_threads(&shell, cx), [Some("draft".into())]);
+}
+
+#[gpui::test]
+fn the_flat_plus_starts_in_the_most_recent_writable_project(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
+    hosts[&key_a].come_up_as(&a, vec![panes_project("read-only")], None, true, cx);
+    let projects = vec![panes_project("first"), panes_project("recent")];
+    hosts[&key_b].come_up(&b, projects.clone(), None, cx);
+    let thread = |project: &str, at| {
+        let mut meta = codex_meta(PANES_CWD, project, at);
+        meta.project_id = Some(project.into());
+        meta
+    };
+    hosts[&key_a].host.send([ev_index(
+        vec![thread("read-only", 300)],
+        vec![panes_project("read-only")],
+    )]);
+    hosts[&key_b].host.send([(
+        Topic::Index,
+        ServerEvent::IndexSnapshot(IndexSnapshot {
+            summary: tcode_protocol::IndexSummary {
+                outside_updated_at: [("recent".into(), 200)].into(),
+                ..Default::default()
+            },
+            sessions: vec![thread("first", 100)],
+            projects,
+        }),
+    )]);
+    settle(cx);
+    heard(&hosts[&key_a], cx);
+    heard(&hosts[&key_b], cx);
+    click("new-flat-thread", cx);
+    assert!(drafts_asked(&hosts[&key_a]).is_empty());
+    assert_eq!(drafts_asked(&hosts[&key_b]), [Some("recent".to_owned())]);
 }
 
 #[gpui::test]

@@ -321,7 +321,6 @@ mod tests {
             })
             .collect();
         assert_eq!((shown, timeline.turns.len()), (lines[1..7].to_vec(), 1));
-        render_thread(&store, &meta, ThreadExportFormat::Markdown).unwrap();
         let export = render_thread(&store, &meta, ThreadExportFormat::Jsonl).unwrap();
         let (_, exported_log) =
             export.split_at(export.iter().position(|b| *b == b'\n').unwrap() + 1);

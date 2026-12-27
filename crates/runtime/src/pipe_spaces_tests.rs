@@ -195,23 +195,6 @@ fn refused_by_policy<T: std::fmt::Debug>(reply: Result<T, ProtocolError>) {
 }
 
 #[test]
-fn a_space_members_scope_carries_the_hosts_home() {
-    let host = SpaceFixture::new();
-    let (member_link, member_events) = host.pipe.attach(host.member("one"));
-    member_link
-        .subscribe(Subscription::new(Topic::Scope))
-        .unwrap();
-    let scope = next_event(&member_events, |e| {
-        e.topic == Topic::Scope && e.request_id.is_some()
-    });
-    let home = crate::app::extract!(
-        scope.event,
-        ServerEvent::ScopeSnapshot { scope: Scope::Space { .. }, home, .. } => home
-    );
-    assert_eq!(home, Some(host.home));
-}
-
-#[test]
 fn space_index_and_scope_project_only_the_members_projects() {
     let host = SpaceFixture::new();
     let member = host.member("one");
@@ -246,10 +229,11 @@ fn space_index_and_scope_project_only_the_members_projects() {
     let scope = next_event(&member_events, |e| {
         e.topic == Topic::Scope && e.request_id.is_some()
     });
-    let (projects, providers) = crate::app::extract!(
+    let (projects, providers, home) = crate::app::extract!(
         &scope.event,
-        ServerEvent::ScopeSnapshot { scope: Scope::Space { projects, providers, .. }, .. } => (projects, providers)
+        ServerEvent::ScopeSnapshot { scope: Scope::Space { projects, providers, .. }, home, .. } => (projects, providers, home)
     );
+    assert_eq!(home.as_ref(), Some(&host.home));
     assert_eq!(projects, std::slice::from_ref(&host.a));
     let profile = providers
         .iter()

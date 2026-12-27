@@ -3,6 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use gtk::prelude::*;
+use rustix::io::{FdFlags, fcntl_setfd};
 use wayland_nest::{Crop, Event, Nest, Placement, ViewId, evdev_key, modifier, run_gtk};
 use webkit2gtk::WebViewExt as _;
 
@@ -50,6 +51,8 @@ pub struct Page {
 impl Page {
     pub fn open() -> Self {
         let session = Session::start();
+        fcntl_setfd(std::io::stdout(), FdFlags::CLOEXEC).unwrap();
+        fcntl_setfd(std::io::stderr(), FdFlags::CLOEXEC).unwrap();
         // SAFETY: the session's connection and surface outlive the test.
         let nest = unsafe { Nest::start(session.display()) }.expect("start the nest");
         nest.start_gtk().expect("start GTK on the nest");

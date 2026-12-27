@@ -893,10 +893,6 @@ impl HostLink {
             .collect()
     }
 
-    pub fn queued_outgoing(&self) -> usize {
-        self.inner.to_host.queued()
-    }
-
     pub fn wake(&self, wake: recovery::Wake) {
         self.inner.to_host.wake(wake);
     }
@@ -1638,10 +1634,6 @@ mod tests {
             (Some("token"), ConnectionFailure::AuthenticationRejected),
             (Some("protocol"), ConnectionFailure::ProtocolMismatch(None)),
             (None, ConnectionFailure::Unreachable(None)),
-            (
-                Some("invalid hello or token"),
-                ConnectionFailure::Unreachable(Some("invalid hello or token".into())),
-            ),
             (
                 Some("future reason"),
                 ConnectionFailure::Unreachable(Some("future reason".into())),

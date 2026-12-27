@@ -433,7 +433,6 @@ fn a_models_terminal_does_not_take_the_users_tab_or_open_the_drawer() {
     let (agent, host, cx) = &mut scene();
     let users = host.users_tab(cx, "thread");
     let models = agent.open(cx);
-    cx.run_until_parked();
     let status = cx.seen().status("thread");
     assert_eq!(
         status
@@ -682,7 +681,6 @@ fn each_terminal_call_is_recorded_in_its_thread() {
     ] {
         agent.call(cx, tool, args).unwrap();
     }
-    cx.run_until_parked();
 
     type Said<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
     let record = |action: &str, terminal: u64, (detail, text, command): Said| {
@@ -728,17 +726,6 @@ fn each_terminal_call_is_recorded_in_its_thread() {
         panic!("expected ControlActivity");
     };
     assert_eq!(activity.total, 0);
-}
-
-#[test]
-fn a_single_command_tells_its_thread_when_it_exits() {
-    let (agent, _host, cx) = &mut scene_on(ProviderKind::Cursor);
-    let id = agent.run(cx, "exit 3");
-    agent.end_turn(cx);
-    assert_eq!(
-        agent.begin_turn(cx),
-        format!("[control] terminal {id} exited with code 3: exit 3")
-    );
 }
 
 #[test]

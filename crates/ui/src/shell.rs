@@ -1165,7 +1165,7 @@ impl Render for AppShell {
             let state = self.window_state.read(cx);
             (
                 state.palette_mounted(),
-                state.palette_focuses_query,
+                state.palette_focuses_query(),
                 state.palette_leaving(),
             )
         };

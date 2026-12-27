@@ -982,16 +982,20 @@ mod tests {
 
     #[test]
     fn an_original_over_the_attachment_limit_is_shrunk_on_any_link() {
+        use image::ImageEncoder as _;
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
         let edge = MAX_EDGE_PX + 1;
-        let noise = encoded(
-            image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(edge, edge, |x, y| {
-                let mixed = (x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77))
-                    .wrapping_mul(0xC2B2_AE3D);
-                let [_, r, g, b] = (mixed ^ (mixed >> 15)).to_be_bytes();
-                image::Rgb([r, g, b])
-            })),
-            image::ImageFormat::Png,
-        );
+        let pixels = image::RgbImage::from_fn(edge, edge, |x, y| {
+            let mixed = (x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77))
+                .wrapping_mul(0xC2B2_AE3D);
+            let [_, r, g, b] = (mixed ^ (mixed >> 15)).to_be_bytes();
+            image::Rgb([r, g, b])
+        });
+        let mut noise = Vec::new();
+        PngEncoder::new_with_quality(&mut noise, CompressionType::Fast, FilterType::NoFilter)
+            .write_image(&pixels, edge, edge, image::ExtendedColorType::Rgb8)
+            .unwrap();
         assert!(noise.len() as u64 > MAX_BYTES);
         assert!(
             fit_for_upload("image/png", noise, false)

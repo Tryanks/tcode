@@ -1,10 +1,10 @@
-mod common;
-use common::{
-    Silent, TestDir, next, offline_device as device, silent_host, start_host, up, wait_state,
-};
 use tcode_client::pairing::{PairInvite, PairedHost, pair_url, parse_pair_url};
 use tcode_protocol::{GroupAction, HostingAction, HostingState};
 use tcode_traverse::{DeviceIdentity, TraverseHost};
+
+use crate::common::{
+    self, Silent, TestDir, next, offline_device as device, silent_host, start_host, up, wait_state,
+};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-group", tag)

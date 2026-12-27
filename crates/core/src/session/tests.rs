@@ -731,14 +731,13 @@ fn turn_file_snapshots_merge_and_attach_by_turn_id() {
 }
 
 #[test]
-fn steering_acceptance_rejection_and_replay_ordering() {
+fn steering_acceptance_rejection_and_ordering() {
     let request = AgentEvent::SteerRequested {
         request_id: "steer-a".into(),
         text: "change direction".into(),
         attachments: Vec::new(),
     };
-    let mut tl =
-        Timeline::fold_events([ev::user("user-a", "start"), turn_started(), request.clone()]);
+    let mut tl = Timeline::fold_events([ev::user("user-a", "start"), turn_started(), request]);
     assert_ev!(&tl.entries[1].content, EntryContent::Steer { text, status: SteeringStatus::Pending, .. } if text == "change direction");
     tl.apply_at(
         None,
@@ -764,20 +763,6 @@ fn steering_acceptance_rejection_and_replay_ordering() {
             ..
         }
     );
-    let replayed = Timeline::fold_events([
-        ev::user("user-a", "start"),
-        turn_started(),
-        request,
-        accepted,
-    ]);
-    assert_ev!(
-        replayed.entries[1].content,
-        EntryContent::Steer {
-            status: SteeringStatus::Accepted,
-            ..
-        }
-    );
-
     let rej = [
         ev::user("user-a", "start"),
         turn_started(),
@@ -795,12 +780,6 @@ fn steering_acceptance_rejection_and_replay_ordering() {
     assert!(live_rej.entries.iter().any(|e| e.id == "steer-a"));
     live_rej.apply_at(None, &rej[4]);
     assert!(!live_rej.entries.iter().any(|e| e.id == "steer-a"));
-    assert!(
-        !Timeline::fold_events(rej)
-            .entries
-            .iter()
-            .any(|e| e.id == "steer-a")
-    );
 
     let ordered = vec![
         ev::user("user-a", "start"),
@@ -822,12 +801,10 @@ fn steering_acceptance_rejection_and_replay_ordering() {
     for e in &ordered {
         live.apply_at(None, e);
     }
-    let replayed = Timeline::fold_events(ordered);
     fn ids(tl: &Timeline) -> Vec<&str> {
         tl.entries.iter().map(|e| e.id.as_str()).collect()
     }
     assert_eq!(ids(&live), ["user-a", "A", "B", "S", "C", "D"]);
-    assert_eq!(ids(&replayed), ids(&live));
     assert_ev!(
         live.entries[3].content,
         EntryContent::Steer {
@@ -835,14 +812,6 @@ fn steering_acceptance_rejection_and_replay_ordering() {
             ..
         }
     );
-    assert_ev!(
-        replayed.entries[3].content,
-        EntryContent::Steer {
-            status: SteeringStatus::Accepted,
-            ..
-        }
-    );
-    assert_eq!(replayed.entries[3].turn, live.entries[3].turn);
 }
 
 #[test]

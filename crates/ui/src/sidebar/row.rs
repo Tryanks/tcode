@@ -370,13 +370,6 @@ impl SessionsSidebar {
                     .clip_min()
                     .when(compact, |label| label.dbg(format!("compact-project-{project}")))
                     .child(fade_text(project))
-            }), ..shows.host.clone().map(|host| {
-                div()
-                    .dbg(format!("flat-host-{name}"))
-                    .min_w_0()
-                    .flex_shrink(1000.)
-                    .overflow_hidden()
-                    .child(fade_text(host))
             }))
             .spacer(), ..Self::follow_up_glyph(meta, name, window, cx), ..if compact {
                 crate::pull_requests::badge(&meta.pull_requests, true, cx)
@@ -541,7 +534,11 @@ impl SessionsSidebar {
                     .flex_auto()
                     .clip_min()
                     .dbg(format!("row-model-{name}"))
-                    .child(model)
+                    .child(model),
+                if let Some(host) = shows.host.clone() => fade_box(host)
+                    .flex_initial()
+                    .ml(px(4.))
+                    .dbg(format!("flat-host-{name}"))
             )
         );
         kids!(

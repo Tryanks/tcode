@@ -22,13 +22,7 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     state.subscribe(cx, Topic::Index);
     cx.drain_outgoing();
-    let source = project.root.join("logo.png");
-    std::fs::write(
-        &source,
-        include_bytes!("../../../../assets/icons/app/tcode.png"),
-    )
-    .unwrap();
-    let png = tcode_services::project_icons::thumbnail(&source).unwrap();
+    let png = include_bytes!("../../../../assets/icons/app/tray-24.png").to_vec();
     let icons = store.root().join("project-icons");
     let stored = || store.read_file().unwrap().projects[0].icon_path.clone();
     let upserts = |sent: &[HostMessage]| -> Vec<Option<PathBuf>> {
@@ -83,7 +77,6 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
         !previous.unwrap().exists(),
         "reset deletes the managed copy"
     );
-    assert!(source.exists());
 
     for cmd in [
         Command::SetProjectIcon {

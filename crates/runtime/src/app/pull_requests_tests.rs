@@ -125,7 +125,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     .map(|provider| {
         let meta = SessionMeta::new(provider, PathBuf::from("/tmp/synthetic-checkout"), None);
         store.upsert_meta(&meta).unwrap();
-        (provider, meta.id)
+        meta.id
     });
     let scripted = scripted_provider(ProviderKind::ClaudeCode);
     let mut services = crate::pipe::HostServices {
@@ -156,7 +156,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     let preview = preview_mcp::tool_descriptions().remove(0);
     let visualize = visualize_mcp::tool_descriptions().remove(0);
     let terminal = terminal_mcp::tool_descriptions();
-    for (_, id) in &threads {
+    for id in &threads {
         pipe.sub(Topic::SessionStatus {
             session_id: id.clone(),
         });
@@ -174,7 +174,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
         let launch = scripted.launches.recv_blocking().unwrap();
         sorted(launch.mcp_servers.into_iter().map(|s| s.name).collect())
     };
-    let [(_, first), _, (_, later), (_, without_preview)] = &threads;
+    let [first, _, later, without_preview] = &threads;
     let all = [
         "tcode_control",
         "tcode_preview",

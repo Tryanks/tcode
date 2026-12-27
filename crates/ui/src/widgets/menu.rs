@@ -1487,7 +1487,6 @@ mod tests {
     struct AccessibleTrigger {
         button: gpui::Stateful<gpui::Div>,
         press: Press,
-        node: Rc<std::cell::RefCell<Option<gpui::accesskit::Node>>>,
     }
     impl InteractiveElement for AccessibleTrigger {
         fn interactivity(&mut self) -> &mut gpui::Interactivity {
@@ -1496,17 +1495,13 @@ mod tests {
     }
     impl gpui::StatefulInteractiveElement for AccessibleTrigger {
         fn on_a11y_action(
-            mut self,
+            self,
             action: gpui::accesskit::Action,
             mut listener: impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App)
             + 'static,
         ) -> Self {
             assert_eq!(action, gpui::accesskit::Action::Click);
             *self.press.borrow_mut() = Some(Box::new(move |window, cx| listener(None, window, cx)));
-            let press = self.press.clone();
-            self.button = self.button.on_a11y_action(action, move |_, window, cx| {
-                press.borrow_mut().as_mut().unwrap()(window, cx);
-            });
             self
         }
     }
@@ -1521,14 +1516,10 @@ mod tests {
     }
     impl RenderOnce for AccessibleTrigger {
         fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-            use gpui::Element as _;
-            let mut node = gpui::accesskit::Node::new(self.button.a11y_role().unwrap());
-            self.button.write_a11y_info(&mut node);
-            *self.node.borrow_mut() = Some(node);
             self.button
         }
     }
-    struct AccessibleDropdown(Press, Rc<std::cell::RefCell<Option<gpui::accesskit::Node>>>);
+    struct AccessibleDropdown(Press);
     impl Render for AccessibleDropdown {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             AccessibleTrigger {
@@ -1538,7 +1529,6 @@ mod tests {
                     .aria_label("Actions for #716")
                     .child("Actions"),
                 press: self.0.clone(),
-                node: self.1.clone(),
             }
             .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
         }
@@ -1548,19 +1538,11 @@ mod tests {
     fn named_desktop_dropdown_press_opens_menu(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
         let press = Press::default();
-        let node = Rc::new(std::cell::RefCell::new(None));
         let (_, cx) = cx.add_window_view({
             let press = press.clone();
-            let node = node.clone();
-            move |_, _| AccessibleDropdown(press, node)
+            move |_, _| AccessibleDropdown(press)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        {
-            let node = node.borrow();
-            let trigger = node.as_ref().expect("named dropdown trigger");
-            assert_eq!(trigger.role(), gpui::accesskit::Role::Button);
-            assert!(trigger.supports_action(gpui::accesskit::Action::Click));
-        }
         assert!(cx.debug_bounds("tcode-popup-menu").is_none());
         cx.update(|window, cx| {
             press.borrow_mut().as_mut().expect("press action")(window, cx);

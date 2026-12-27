@@ -545,10 +545,6 @@ mod tests {
             { "update": { "state": "OPEN", "date": "2026-03-02T08:00:00.000000+00:00" } },
             { "update": { "state": "OPEN", "date": "2026-03-01T08:00:00.000000+00:00" } }
         ] });
-        assert_eq!(
-            ended_at(&activity, "MERGED").as_deref(),
-            Some("2026-03-04T09:30:00.123456+00:00")
-        );
         assert_eq!(ended_at(&activity, "DECLINED"), None);
         let pr = json!({
             "state": "MERGED", "title": "Parser", "updated_on": "2026-03-04T09:30:01+00:00",

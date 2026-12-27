@@ -5,6 +5,7 @@ use agent::test_support::ev;
 use control_mcp::{SendMessageParams, SendMode};
 use serde_json::json;
 use tcode_core::control::{ControlScope, FollowUp};
+use tcode_services::store::Mutation;
 
 const HOUR_MS: u64 = 3_600_000;
 
@@ -287,6 +288,7 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
         m.title = "a long title naming the thread ".repeat(25)
     });
     let turns = 200;
+    let mut rows = Vec::new();
     for n in 0..turns {
         let ts = 10 * n + 1;
         for (at, event) in [
@@ -300,9 +302,10 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
             ),
             (ts + 2, ev::turn_done("t")),
         ] {
-            store.append_event("target", at, &event).unwrap();
+            rows.push(Mutation::append_event("target", at, &event).unwrap());
         }
     }
+    store.apply(&rows).unwrap();
     let (state, _providers) = host(cx, &store, &[]);
     let search = |cursor: Option<String>| {
         ControlOp::Search(SearchParams {

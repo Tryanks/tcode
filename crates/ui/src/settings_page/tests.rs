@@ -90,7 +90,7 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
             page.update(cx, |page, cx| {
                 page.confirm_delete_archived(id, id, window, cx)
             });
-            _ = window.draw(cx);
+            window.draw(cx).clear(cx);
             window.dispatch_action(
                 Box::new(gpui_base::actions::Confirm { secondary: false }),
                 cx,
@@ -458,11 +458,7 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
             });
             cx.notify();
         });
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
+        draw(cx);
         for selector in [
             "settings-device-caption",
             "settings-machine-caption",
@@ -502,11 +498,7 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
         if folded {
             let toggle = cx.debug_bounds("settings-advanced-toggle").unwrap();
             cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
+            draw(cx);
             assert!(cx.debug_bounds("settings-nav-computer-use").is_some());
             assert!(cx.debug_bounds("settings-nav-browser").is_none());
         }

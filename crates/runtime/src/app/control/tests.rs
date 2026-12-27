@@ -114,14 +114,14 @@ fn a_threads_own_agent_names_it_until_the_user_does() {
     let thread = first_turn(&state, cx, &providers, "t", 0);
     let control =
         McpClient::connect_server(&thread.options, agent::McpRegistration::SERVER_NAME_CONTROL);
-    assert_eq!(control.listed(), ["set_title"]);
+    let listed = control.listed();
+    assert_eq!(listed, ["set_title"]);
     thread.fence(cx, "t");
     assert_eq!(title(cx), "Go");
     assert!(!cx.seen().title_generating("t"));
     let disclosed = cx.seen().status("t").injected_tools.clone().unwrap();
     assert!(
-        control
-            .listed()
+        listed
             .iter()
             .all(|name| disclosed.tools.iter().any(|(shown, _)| shown == name))
     );

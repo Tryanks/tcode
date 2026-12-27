@@ -12,7 +12,7 @@ pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.refresh();
-        let _ = window.draw(cx);
+        window.draw(cx).clear(cx);
     });
 }
 
@@ -102,11 +102,6 @@ pub(crate) fn draw_ticks(cx: &mut VisualTestContext, ticks: usize) {
     for _ in 0..ticks {
         draw(cx);
     }
-}
-
-pub(crate) fn click_settled(cx: &mut VisualTestContext, selector: &'static str) {
-    click_draw(cx, selector);
-    draw_settled(cx);
 }
 
 pub(crate) fn long_press_at(cx: &mut VisualTestContext, position: Point<Pixels>) {

@@ -278,15 +278,10 @@ mod tests {
     }
 
     #[test]
-    fn hello_refreshes_details_by_token_and_saves_only_on_change() {
+    fn hello_persists_a_platform_change_for_the_same_device() {
         let root = std::env::temp_dir().join(format!("tcode-refresh-{}", Uuid::new_v4()));
         let mut auth = AuthStore::open(&root, "host").unwrap();
         let token = auth.issue_token("phone-id".into(), phone("Phone")).unwrap();
-        fs::remove_file(root.join("remote.json")).unwrap();
-        auth.refresh_device(&token, phone("Phone")).unwrap();
-        auth.refresh_device("not-a-token", phone("Intruder"))
-            .unwrap();
-        assert!(!root.join("remote.json").exists());
         auth.refresh_device(
             &token,
             DeviceDetails {

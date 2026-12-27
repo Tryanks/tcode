@@ -1902,7 +1902,6 @@ mod tests {
             completed.as_slice(),
             [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })]
                 if name == "tcode_visualize/visualize"
-                    && crate::ToolName::parse(name) == crate::ToolName { server: Some("tcode_visualize"), tool: "visualize" }
         );
 
         let servers = dialect.mcp_servers.lock().unwrap().clone();

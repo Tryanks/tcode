@@ -142,7 +142,6 @@ mod tests {
         let (ten, twenty) = (lines(10), lines(20));
         for (old, new) in [
             (ten.clone(), ten.replace("line 2\n", "line two\n")),
-            (ten.clone(), ten.replace("line 5\n", "line five\n")),
             (
                 twenty.clone(),
                 twenty

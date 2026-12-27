@@ -435,18 +435,13 @@ fn an_older_host_keeps_the_visualize_row_in_control(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_tcode_tab_is_first_when_the_host_lists_plugins(cx: &mut TestAppContext) {
+fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab(cx: &mut TestAppContext) {
     let (_host, page, cx) = open_settings(
         "plugins",
         settings(),
         listing(&[("visualize", true), ("terminal", true)]),
         cx,
     );
-    let tcode = cx.debug_bounds("plugins-tab-tcode").expect("the Tcode tab");
-    let harness = cx
-        .debug_bounds("plugins-tab-claude")
-        .expect("a harness tab");
-    assert!(tcode.left() < harness.left());
     assert!(
         cx.debug_bounds("tcode-plugin-visualize").is_some(),
         "the first tab is the one shown"

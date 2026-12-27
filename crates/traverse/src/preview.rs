@@ -325,6 +325,7 @@ fn bind_loopback(url: &Url) -> io::Result<Vec<std::net::TcpListener>> {
         let v4 = std::net::TcpListener::bind("127.0.0.1:0")?;
         match std::net::TcpListener::bind(("::1", v4.local_addr()?.port())) {
             Ok(v6) => return Ok(vec![v4, v6]),
+            Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => return Ok(vec![v4]),
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => continue,
             Err(error) => return Err(error),
         }

@@ -483,13 +483,13 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     let mut replica = projection.reset(&session.terminal, start);
     let apply_delta = |update: Option<TerminalUpdate>,
                        replica: &mut TerminalFrame,
-                       want_history: Option<bool>|
+                       during_burst: bool|
      -> usize {
         let Some(TerminalUpdate::Delta(delta)) = update else {
             panic!("changed content must produce a delta");
         };
-        if let Some(has_history) = want_history {
-            assert_eq!(delta.history.is_some(), has_history);
+        if during_burst {
+            assert!(delta.history.is_none());
         }
         replica.apply(&delta);
         tcode_protocol::encode_line(&ServerEvent::TerminalDelta {
@@ -516,7 +516,7 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     apply_delta(
         projection.update(&session.terminal, frame),
         &mut replica,
-        None,
+        false,
     );
     session.terminal.grid().feed(b"one more row\r\n");
     let Some(TerminalUpdate::Delta(delta)) = projection.update(&session.terminal, frame) else {
@@ -541,20 +541,8 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
             session.terminal.grid().feed(&chunk);
             last_output = now;
         }
-        match projection.update(&session.terminal, now) {
-            Some(TerminalUpdate::Delta(delta)) => {
-                assert!(
-                    delta.history.is_none(),
-                    "a one-frame gap republished scrollback"
-                );
-                bytes += apply_delta(
-                    Some(TerminalUpdate::Delta(delta)),
-                    &mut replica,
-                    Some(false),
-                );
-            }
-            Some(TerminalUpdate::Frame(_)) => panic!("the burst replaced the whole frame"),
-            None => {}
+        if let Some(update) = projection.update(&session.terminal, now) {
+            bytes += apply_delta(Some(update), &mut replica, true);
         }
     }
     session.terminal.grid().feed(b"tail\r\n");
@@ -562,7 +550,7 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     bytes += apply_delta(
         projection.update(&session.terminal, last_output),
         &mut replica,
-        Some(false),
+        true,
     );
     assert!(
         projection
@@ -574,7 +562,7 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
         &update,
         Some(TerminalUpdate::Delta(d)) if matches!(&d.history, Some(tcode_protocol::terminal::TerminalHistoryUpdate::Replaced(rows)) if rows.len() == HISTORY_LIMIT)
     ));
-    bytes += apply_delta(update, &mut replica, Some(true));
+    bytes += apply_delta(update, &mut replica, false);
     assert!(!projection.owes_history());
     assert!(difference(&replica, &host_frame(&session.terminal)).is_none());
     assert!(

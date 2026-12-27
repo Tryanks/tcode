@@ -209,14 +209,6 @@ pub(crate) fn host_down(store: &WorkspaceStore) -> bool {
     crate::remote::connection_failure(store.connection_state()).is_some()
 }
 
-struct HostProjects {
-    host: HostKey,
-    title: SharedString,
-    full: bool,
-    starts: bool,
-    projects: Vec<(ProjectKey, tcode_core::project::Project)>,
-}
-
 fn host_section(
     menu: crate::widgets::menu::PopupMenu,
     sectioned: bool,

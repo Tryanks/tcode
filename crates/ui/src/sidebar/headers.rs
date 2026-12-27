@@ -224,63 +224,31 @@ impl SessionsSidebar {
             )
     }
 
-    pub(super) fn host_projects(&self, cx: &App) -> Rc<Vec<HostProjects>> {
-        let sectioned = self.sectioned();
-        Rc::new(
-            self.hosts
-                .iter()
-                .filter_map(|host| {
-                    let store = host.store.read(cx);
-                    if sectioned && host_down(store) {
-                        return None;
-                    }
-                    let projects = store
-                        .projects()
-                        .into_iter()
-                        .map(|project| {
-                            let key = ProjectKey {
-                                host: host.key.clone(),
-                                project_id: project.id.clone(),
-                            };
-                            (key, project)
-                        })
-                        .collect();
-                    Some(HostProjects {
-                        host: host.key.clone(),
-                        title: store.host_title(),
-                        full: store.may_operate(),
-                        starts: !store.view_only(),
-                        projects,
-                    })
-                })
-                .collect(),
-        )
-    }
-
-    pub(crate) fn new_thread_chooser(
-        &self,
-        trigger: Button,
-        touch: bool,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
-        let hosts = self.host_projects(cx);
-        let sectioned = self.sectioned();
-        trigger
-            .dropdown_menu(move |menu, _, _| {
-                hosts
-                    .iter()
-                    .filter(|host| host.starts)
-                    .fold(menu, |menu, host| {
-                        let menu = host_section(menu, sectioned, &host.title)
-                            .when(host.full, |menu| {
-                                menu.menu(t!("quick_chat"), QuickChat(host.host.clone()))
-                            });
-                        host.projects.iter().fold(menu, |menu, (key, project)| {
-                            menu.menu(project.name.clone(), StartDraftForProject(key.clone()))
-                        })
-                    })
-            })
-            .touch(touch)
+    fn start_flat_thread(&self, cx: &mut Context<Self>) {
+        let target = match &self.project_filter {
+            Some(filter) => crate::store::DraftTarget {
+                host: filter.host.clone(),
+                project_id: Some(filter.project_id.clone()),
+            },
+            None if let [host] = self.hosts.as_slice()
+                && let Some(project) = host.store.read(cx).sole_project() =>
+            {
+                crate::store::DraftTarget {
+                    host: host.key.clone(),
+                    project_id: Some(project.id.clone()),
+                }
+            }
+            None => {
+                let stores = self.hosts.iter().map(|host| host.store.read(cx));
+                let Some(choice) = crate::store::draft_choices(stores).into_iter().next() else {
+                    return;
+                };
+                choice.target
+            }
+        };
+        if let Some(store) = self.store_of(&target.host) {
+            store.update(cx, |store, cx| store.start_draft_in(target.project_id, cx));
+        }
     }
 
     pub(super) fn render_flat_header(
@@ -289,7 +257,6 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let sectioned = self.sectioned();
-        let hosts = self.host_projects(cx);
         let active_filter = self.project_filter.clone();
         let filter_icon_color = crate::motion::step(
             "sidebar-filter-icon",
@@ -301,7 +268,16 @@ impl SessionsSidebar {
             window,
             cx,
         );
-        let filter_hosts = hosts.clone();
+        let hosts: Vec<_> = self
+            .hosts
+            .iter()
+            .map(|host| host.store.read(cx))
+            .filter(|store| !sectioned || !host_down(store))
+            .collect();
+        let filter_hosts: Vec<_> = hosts
+            .iter()
+            .map(|store| (store.host_key(), store.host_title(), store.projects()))
+            .collect();
         let filter_for_menu = active_filter.clone();
         let filter_button = Button::new("filter-sidebar-project")
             .ghost_xs()
@@ -314,66 +290,53 @@ impl SessionsSidebar {
                     filter_for_menu.is_none(),
                     FilterProject(None),
                 );
-                for host in filter_hosts.iter() {
-                    menu = host_section(menu, sectioned, &host.title);
-                    for (key, project) in &host.projects {
+                for (host, title, projects) in &filter_hosts {
+                    menu = host_section(menu, sectioned, title);
+                    for project in projects {
+                        let key = ProjectKey {
+                            host: host.clone(),
+                            project_id: project.id.clone(),
+                        };
                         menu = menu.menu_with_check(
                             project.name.clone(),
-                            filter_for_menu.as_ref() == Some(key),
-                            FilterProject(Some(key.clone())),
+                            filter_for_menu.as_ref() == Some(&key),
+                            FilterProject(Some(key)),
                         );
                     }
                 }
                 menu
             });
 
-        let mut projects = hosts
+        let new_thread = hosts
             .iter()
-            .filter(|host| host.starts)
-            .flat_map(|host| &host.projects);
-        let draft_project = match &active_filter {
-            Some(filter) => projects.find(|(key, _)| key == filter),
-            None if !sectioned => projects.next().filter(|_| projects.next().is_none()),
-            None => None,
-        }
-        .cloned();
-        let new_thread = Button::new("new-flat-thread")
-            .ghost_xs()
-            .compact()
-            .icon(IconName::Plus);
-        let new_thread = if !hosts.iter().any(|host| host.starts) {
-            None
-        } else if let Some((key, project)) = draft_project {
-            let tooltip = hosts
-                .iter()
-                .find(|host| host.host == key.host)
-                .filter(|_| sectioned)
-                .map_or(t!("create_thread"), |host| {
-                    t!("create_thread_on", host = host.title.clone())
-                });
-            let cwd = project.root;
-            new_thread
-                .tooltip(tooltip)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(store) = this.store_of(&key.host) {
-                        store.update(cx, |store, cx| {
-                            store.start_draft(key.project_id.clone(), cwd.clone(), cx);
-                        });
-                    }
-                }))
-                .into_any_element()
-                .into()
-        } else {
-            Some(
-                self.new_thread_chooser(new_thread.tooltip(t!("create_thread")), false, cx)
-                    .into_any_element(),
-            )
-        };
+            .any(|store| {
+                store.can_start_thread(sectioned)
+                    && active_filter.as_ref().is_none_or(|filter| {
+                        filter.host == store.host_key()
+                            && store.project(&filter.project_id).is_some()
+                    })
+            })
+            .then(|| {
+                let tooltip = active_filter
+                    .as_ref()
+                    .filter(|_| sectioned)
+                    .and_then(|filter| self.store_of(&filter.host))
+                    .map_or_else(
+                        || t!("create_thread"),
+                        |store| t!("create_thread_on", host = store.read(cx).host_title()),
+                    );
+                Button::new_dbg("new-flat-thread")
+                    .ghost_xs()
+                    .compact()
+                    .icon(IconName::Plus)
+                    .tooltip(tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| this.start_flat_thread(cx)))
+            });
 
-        let full: Vec<(HostKey, SharedString)> = hosts
+        let full: Vec<_> = hosts
             .iter()
-            .filter(|host| host.full)
-            .map(|host| (host.host.clone(), host.title.clone()))
+            .filter(|store| store.may_operate())
+            .map(|store| (store.host_key(), store.host_title()))
             .collect();
         let add_project = match full.as_slice() {
             [] => None,

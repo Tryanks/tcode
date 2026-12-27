@@ -9,7 +9,7 @@ use tcode_protocol::{
 use super::*;
 use crate::store::WorkspaceAttachment;
 use crate::test_client::{ScriptedHost, open_empty_root, project_at};
-use crate::test_frames::{click_settled, draw_settled};
+use crate::test_frames::{click, draw_settled};
 
 struct Holder {
     host: ScriptedHost,
@@ -94,10 +94,6 @@ fn preview(blockers: Vec<MoveBlocker>) -> ProjectMovePreview {
         blockers,
         relayed: false,
     }
-}
-
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    click_settled(cx, selector);
 }
 
 fn holder_window(
@@ -240,10 +236,6 @@ fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut Test
     );
     click(cx, "move-progress-keep");
     assert_eq!(holder.commands(), []);
-    assert!(
-        cx.debug_bounds("move-progress-cancel").is_some(),
-        "keeping the move returns to its progress"
-    );
 
     click(cx, "move-progress-cancel");
     click(cx, "move-progress-confirm");

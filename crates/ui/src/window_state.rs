@@ -3,7 +3,7 @@ use gpui::{EventEmitter, WindowBackgroundAppearance};
 use serde::{Deserialize, Serialize};
 
 use crate::device::DevicePreferences;
-use crate::store::{HostKey, ThreadKey};
+use crate::store::{DraftTarget, HostKey, ThreadKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,10 +161,9 @@ impl Destination {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PickerFrom {
-    pub host: HostKey,
-    pub project_id: Option<String>,
+pub(crate) enum PaletteMode {
+    Commands,
+    Projects(Option<DraftTarget>),
 }
 
 pub struct WindowState {
@@ -173,8 +172,7 @@ pub struct WindowState {
     history: Vec<Destination>,
     pub palette_open: bool,
     palette_leaving: bool,
-    pub palette_focuses_query: bool,
-    pub palette_picker: Option<PickerFrom>,
+    pub(crate) palette_mode: PaletteMode,
     pub quit_prompt_open: bool,
     pub pending_settings_section: Option<String>,
     pub settings_host: Option<HostKey>,
@@ -188,8 +186,7 @@ impl Default for WindowState {
             history: vec![Destination::Threads],
             palette_open: false,
             palette_leaving: false,
-            palette_focuses_query: true,
-            palette_picker: None,
+            palette_mode: PaletteMode::Commands,
             quit_prompt_open: false,
             pending_settings_section: None,
             settings_host: None,
@@ -405,23 +402,29 @@ impl WindowState {
     }
 
     pub fn open_palette(&mut self, cx: &mut Context<Self>) {
-        self.show_palette(true, cx);
+        self.show_palette(PaletteMode::Commands, cx);
     }
 
-    pub fn open_palette_without_keyboard(&mut self, cx: &mut Context<Self>) {
-        self.show_palette(false, cx);
+    pub(crate) fn open_project_picker(
+        &mut self,
+        current: Option<DraftTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_palette(PaletteMode::Projects(current), cx);
     }
 
-    pub fn open_project_picker(&mut self, from: PickerFrom, cx: &mut Context<Self>) {
-        self.show_palette(true, cx);
-        self.palette_picker = Some(from);
+    pub(crate) fn picking_project(&self) -> bool {
+        matches!(self.palette_mode, PaletteMode::Projects(_))
     }
 
-    fn show_palette(&mut self, focuses_query: bool, cx: &mut Context<Self>) {
-        self.palette_picker = None;
+    pub(crate) fn palette_focuses_query(&self) -> bool {
+        !self.compact || !self.picking_project()
+    }
+
+    fn show_palette(&mut self, mode: PaletteMode, cx: &mut Context<Self>) {
+        self.palette_mode = mode;
         self.palette_open = true;
         self.palette_leaving = false;
-        self.palette_focuses_query = focuses_query;
         cx.notify();
     }
 
