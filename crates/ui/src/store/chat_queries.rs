@@ -662,9 +662,16 @@ impl WorkspaceStore {
             .filter(|_| !self.view_only)?;
         let mut rewind = status.rewind.clone()?;
         let absolute = self.absolute_turn_for(session_id, turn);
-        let (checkpoint_id, later_turns, started, returns) = self.with_timeline_for(
+        let (checkpoint_id, later_turns, started, returns, undo_open) = self.with_timeline_for(
             session_id,
             |timeline| {
+                let undo_open = timeline.entries.iter().any(|entry| {
+                    matches!(
+                        &entry.content,
+                        tcode_core::session::EntryContent::Rewound(rewound)
+                            if rewound.undo_token.is_some()
+                    )
+                });
                 let returns = match steer {
                     None => timeline.rewind_return(turn, absolute),
                     Some(_) => timeline.left_session(turn).map(|_| None),
@@ -714,6 +721,7 @@ impl WorkspaceStore {
                     later,
                     meta.start_ts,
                     returns.map(|(harness, left)| (harness, left.is_some())),
+                    undo_open,
                 ))
             },
             cx,
@@ -768,6 +776,7 @@ impl WorkspaceStore {
             checkpoint_id,
             modes,
             later_turns,
+            undo_open,
             delegated_after,
             queued: status.queued_messages.len(),
             turn_running: status.activity.turn_running,

@@ -106,6 +106,11 @@ fn summary(panel: &Panel) -> String {
         .into_owned();
     }
     match target.rewind.later_history {
+        LaterHistory::HiddenUntilNextSend if target.undo_open => counted(
+            "rewind.summary.hidden_final_one",
+            "rewind.summary.hidden_final",
+            count,
+        ),
         LaterHistory::HiddenUntilNextSend => {
             counted("rewind.summary.hidden_one", "rewind.summary.hidden", count)
         }
@@ -444,10 +449,11 @@ fn preview_block(
                 )
             });
             let skipped = (files.skipped_links > 0).then(|| {
-                div()
-                    .text_token(xs)
-                    .text_color(muted)
-                    .child(t!("preview.skipped_links", count = files.skipped_links))
+                div().text_token(xs).text_color(muted).child(counted(
+                    "rewind.preview.skipped_links_one",
+                    "rewind.preview.skipped_links",
+                    files.skipped_links as usize,
+                ))
             });
             kids!(
                 v_flex().w_full().gap_1(),

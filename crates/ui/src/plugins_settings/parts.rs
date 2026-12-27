@@ -474,7 +474,8 @@ pub(super) fn source_kind_label(kind: PluginSourceKind) -> String {
 pub(super) fn diagnostic_label(key: &str) -> String {
     match key {
         "details" | "details_error" | "message" | "update_outcome" | "old_version"
-        | "new_version" => tr_s!(format!("providers.plugins.diagnostic.{key}")),
+        | "new_version" | "install_policy" | "auth_policy" | "availability" | "disabled_reason"
+        | "apps_needing_auth" => tr_s!(format!("providers.plugins.diagnostic.{key}")),
         other => other.to_string(),
     }
 }

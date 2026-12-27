@@ -173,31 +173,39 @@ pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<Me
 }
 
 pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
+    let mut items = idle_menu_items(status);
+    if is_busy {
+        for item in &mut items {
+            item.disabled = true;
+            item.hint = Some(GitHint::InProgress);
+        }
+    }
+    items
+}
+
+fn idle_menu_items(status: &GitStatus) -> Vec<MenuItem> {
     if !status.is_repo {
         return vec![MenuItem {
             action: GitAction::InitializeGit,
-            disabled: is_busy,
+            disabled: false,
             hint: None,
         }];
     }
 
     let mut items = Vec::new();
     let dirty = status.has_working_tree_changes;
-    let can_commit = !is_busy && dirty && !status.detached;
+    let can_commit = dirty && !status.detached;
     items.push(MenuItem::gated(GitAction::Commit, can_commit, || {
         commit_disabled_hint(status)
     }));
 
-    let can_push = !is_busy
-        && status.has_upstream
-        && status.ahead > 0
-        && status.behind == 0
-        && !status.detached;
+    let can_push =
+        status.has_upstream && status.ahead > 0 && status.behind == 0 && !status.detached;
     items.push(MenuItem::gated(GitAction::Push, can_push, || {
         push_disabled_hint(status)
     }));
 
-    let can_pull = !is_busy && status.has_upstream && status.behind > 0 && !status.diverged();
+    let can_pull = status.has_upstream && status.behind > 0 && !status.diverged();
     if status.has_upstream {
         items.push(MenuItem::gated(GitAction::Pull, can_pull, || {
             pull_disabled_hint(status)
@@ -205,7 +213,7 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
     }
 
     if !status.has_upstream && status.has_origin_remote {
-        let can_publish = !is_busy && status.branch.is_some();
+        let can_publish = status.branch.is_some();
         items.push(MenuItem::gated(
             GitAction::PublishBranch,
             can_publish,
@@ -227,6 +235,8 @@ fn commit_disabled_hint(status: &GitStatus) -> GitHint {
 fn push_disabled_hint(status: &GitStatus) -> GitHint {
     if status.detached {
         GitHint::Detached
+    } else if !status.has_upstream && !status.has_origin_remote {
+        GitHint::NoRemote
     } else if !status.has_upstream {
         GitHint::NoUpstream
     } else if status.diverged() {

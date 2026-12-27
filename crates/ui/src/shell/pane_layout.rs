@@ -963,7 +963,7 @@ impl AppShell {
         };
         if layout == PaneLayout::SpreadAgents {
             let left_out = self.spread_agents(cx).map_or(0, |agents| {
-                agents.len().saturating_sub(crate::panes::MAX_PANES - 1)
+                agents.len().saturating_sub(plan.1.len().saturating_sub(1))
             });
             if left_out > 0 {
                 window.notify_info(

@@ -844,8 +844,11 @@ impl Target {
                 Lifecycle::DisableAutoMerge => {
                     Notification::info(t!("result.auto_merge_off", number = number))
                 }
-                Lifecycle::UpdateBranch | Lifecycle::UpdateRebase => Notification::success(t!(
-                    "result.updated_body"
+                Lifecycle::UpdateBranch => Notification::success(t!("result.updated_body"))
+                    .title(t!("result.updated", head = head, base = base)),
+                Lifecycle::UpdateRebase => Notification::success(t!(
+                    "result.rebased_body",
+                    head = head
                 ))
                 .title(t!("result.updated", head = head, base = base)),
                 _ => Notification::success(t!("result.merged", number = number)),
@@ -934,7 +937,8 @@ impl Target {
             }
             PullRequestActionResult::RebaseStarted if updating => Notification::success(t!(
                 "result.rebase_started_body",
-                host_name = self.host_name.clone()
+                host_name = self.host_name.clone(),
+                head = head
             ))
             .title(t!("result.rebase_started", head = head)),
             PullRequestActionResult::Partial { .. }
@@ -1284,11 +1288,12 @@ impl Render for MergeDialog {
             v_flex().gap_1p5(),
             self.fact("pull_requests.merge.host", key.host.clone(), cx),
             repo_fact_row(&key.repository, Some(compact), cx),
-            self.fact(
-                "pull_requests.merge.pull_request",
+            fact_row(
+                target.offer.noun.title.clone(),
                 div()
                     .overflow_hidden()
                     .child(fade_text(format!("#{number} {}", target.title))),
+                Some(compact),
                 cx,
             ),
             self.fact(
@@ -1447,8 +1452,12 @@ impl Render for MergeDialog {
                     "behind",
                     IconName::ArrowUpDown,
                     muted,
-                    ts!(
-                        "merge.behind",
+                    crate::tr_s!(
+                        if behind == 1 {
+                            "pull_requests.merge.behind_one"
+                        } else {
+                            "pull_requests.merge.behind"
+                        },
                         count = behind,
                         base = target.base_branch.clone()
                     ),

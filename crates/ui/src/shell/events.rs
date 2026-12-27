@@ -20,7 +20,7 @@ impl AppShell {
                 project_id: Some(project_id),
                 cwd,
                 ..
-            }) => {
+            }) if store.read(cx).project_root(project_id).as_deref() == Some(cwd.as_path()) => {
                 crate::change_project_root_dialog::open_missing_directory(
                     store.clone(),
                     project_id.clone(),
