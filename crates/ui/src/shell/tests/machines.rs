@@ -160,6 +160,7 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
             pending: None,
             report_taken: None,
             report_taken_unsent: false,
+            turn: None,
         }];
         hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
         let mut summary = tcode_protocol::IndexSummary::default();
