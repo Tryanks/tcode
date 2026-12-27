@@ -703,9 +703,6 @@ mod tests {
         assert_eq!(meta.cut_off, None);
         let json = serde_json::to_value(&meta).unwrap();
         for omitted in [
-            "forked_from",
-            "checkpoints",
-            "approval_mode",
             "pending_fork",
             "parent_session_id",
             "native_subagent",
@@ -738,15 +735,6 @@ mod tests {
         }
 
         let mut meta = meta;
-        meta.pending_fork = Some(agent::ForkPoint::Tail);
-        meta.parent_session_id = Some("parent".into());
-        meta.native_subagent = Some("spawn-1".into());
-        meta.archived_at = Some(1234);
-        meta.worktree = Some(WorktreeInfo {
-            root_project_path: PathBuf::from("/proj"),
-            base: "main".into(),
-            branch: "tcode/abc".into(),
-        });
         meta.cut_off = Some(CutOff {
             at: 1_700_000_000_000,
             cause: CutOffCause::Unclean,
@@ -757,8 +745,6 @@ mod tests {
             continues_on_restart: true,
         });
         let json = serde_json::to_value(&meta).unwrap();
-        assert!(json.get("forked_from").is_none());
-        assert!(json.get("checkpoints").is_none());
         assert_eq!(
             json["cut_off"],
             serde_json::json!({

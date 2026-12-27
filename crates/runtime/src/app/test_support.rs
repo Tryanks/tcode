@@ -346,6 +346,8 @@ impl TestAppContext {
                 .expect("test domain diff must be initialized"),
             &mut host_cx,
         );
+        #[cfg(windows)]
+        state.terminals.track(&state.host);
     }
 
     pub(super) fn run_until(&mut self, mut done: impl FnMut(&TestClientState) -> bool) {
@@ -801,8 +803,38 @@ impl TestEntity {
     }
 }
 
+#[cfg(windows)]
+#[derive(Default)]
+struct TestTerminals(Vec<smol::channel::Receiver<term::TermEvent>>);
+
+#[cfg(windows)]
+impl TestTerminals {
+    fn track(&mut self, host: &AppState) {
+        for id in host.terminal_projections.keys() {
+            let Some(terminal) = host.terminal_handle(*id) else {
+                continue;
+            };
+            let events = terminal.events();
+            if !self.0.iter().any(|known| known.same_channel(&events)) {
+                self.0.push(events);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TestTerminals {
+    fn drop(&mut self) {
+        for events in &self.0 {
+            while events.recv_blocking().is_ok() {}
+        }
+    }
+}
+
 pub(super) struct TestClientState {
     pub(super) host: AppState,
+    #[cfg(windows)]
+    terminals: TestTerminals,
     pub(super) selected: Option<String>,
 }
 impl std::ops::Deref for TestClientState {
@@ -820,6 +852,8 @@ impl TestClientState {
     pub(super) fn new(store: SessionStore) -> Self {
         Self {
             host: AppState::new(store).unwrap(),
+            #[cfg(windows)]
+            terminals: TestTerminals::default(),
             selected: None,
         }
     }

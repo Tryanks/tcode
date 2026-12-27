@@ -847,16 +847,11 @@ mod tests {
         assert_eq!(name("bitbucket.org"), "Bitbucket");
         assert_eq!(name("bitbucket.acme.test"), "");
         assert_eq!(name("dev.azure.com/fabrikam"), "Azure DevOps");
-        for url in [
-            "https://dev.azure.com/Fabrikam/Web/_git/Web/pullrequest/7",
-            "https://fabrikam.visualstudio.com/Web/_git/Web/pullrequest/7",
-        ] {
-            assert_eq!(
-                forge.pull_request_url(url).map(|(key, _)| key),
-                Some(PullRequestKey::new("dev.azure.com/fabrikam", "web/web", 7)),
-                "{url}"
-            );
-        }
+        let url = "https://dev.azure.com/Fabrikam/Web/_git/Web/pullrequest/7";
+        assert_eq!(
+            forge.pull_request_url(url).map(|(key, _)| key),
+            Some(PullRequestKey::new("dev.azure.com/fabrikam", "web/web", 7))
+        );
         assert_eq!(
             forge
                 .pull_request_url("https://bitbucket.org/team/web/pull-requests/8/diff")

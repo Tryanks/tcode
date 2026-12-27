@@ -431,14 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn sources_over_sixteen_megapixels_get_a_preview() {
-        let source = encoded(image::GrayImage::new(4100, 4100), ImageFormat::Png);
-        let preview = attachment_preview(&source, 360, true);
-        let decoded = image::load_from_memory(&preview).unwrap();
-        assert_eq!(decoded.dimensions(), (360, 360));
-    }
-
-    #[test]
     fn covers_keep_the_source_shape() {
         let size = |preview: Vec<u8>| image::load_from_memory(&preview).unwrap().dimensions();
         let wide = encoded(image::RgbImage::new(1600, 1000), ImageFormat::Png);

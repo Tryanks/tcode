@@ -531,13 +531,7 @@ pub(crate) mod tests {
             state: cx.new(|_| HtmlState::new(html)),
             width: 640.0,
         });
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
-        }
+        crate::test_frames::draw_ticks(cx, 2);
         cx.run_until_parked();
         (host, cx)
     }

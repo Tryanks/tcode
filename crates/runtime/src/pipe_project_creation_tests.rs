@@ -315,7 +315,7 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
     link.subscribe(Subscription::new(status_topic(&first)))
         .unwrap();
     let index = Subscription::new(Topic::Index);
-    let events = super::p4b_tests::observed_events(&link);
+    let events = link.events();
     link.subscribe(index.clone()).unwrap();
     type_text(&link, &first, "half a thought");
     super::tests::next_event(&events, |event| {
@@ -344,7 +344,7 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
 
     let host = spawn();
     let link = host.link();
-    let events = super::p4b_tests::observed_events(&link);
+    let events = link.events();
     assert_eq!(listed(&link, &events), expected);
     let delete = || {
         link.command_blocking(Command::DeleteSession {

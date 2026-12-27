@@ -578,10 +578,9 @@ mod tests {
             "devices": []
         }))
         .unwrap();
-        assert_eq!(older.machine(B).unwrap().accepts, None);
-
         assert!(ours.merge(older));
         let m = ours.machine(B).unwrap();
+        assert_eq!(m.accepts, None);
         assert_eq!(
             (
                 m.name.as_str(),

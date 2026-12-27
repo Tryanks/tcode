@@ -412,12 +412,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failing_cli_is_what_it_said() {
-        let environment = std::env::vars().collect();
         let failure = super::run_cli(
             "/bin/sh".into(),
             &["-c", "echo partial; echo 'config is torn' >&2; exit 3"],
             None,
-            &environment,
+            &Default::default(),
             &[],
             true,
         )

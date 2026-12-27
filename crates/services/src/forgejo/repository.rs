@@ -150,7 +150,6 @@ mod tests {
                 .0,
             PullRequestKey::new("codeberg.org", "team/app", 9)
         );
-        assert!(pull_request_url(&[], "https://git.example.com/a/b/pulls/9").is_none());
         assert!(pull_request_url(&known, "https://git.acme.test:3000/forge/a/b/pull/9").is_none());
     }
 

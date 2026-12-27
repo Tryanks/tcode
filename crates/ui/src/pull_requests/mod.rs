@@ -2215,8 +2215,9 @@ pub fn open_link_dialog(
 mod tests {
     use super::*;
 
-    #[gpui::test]
-    fn a_dismissed_number_names_no_link_time(_cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn a_dismissed_number_names_no_link_time() {
+        let _locale = crate::settings::TestLocaleGuard::acquire();
         let link = ThreadPullRequestLink {
             key: PullRequestKey::new("github.com", "owner/project", 7),
             source: PullRequestSource::Dismissed,

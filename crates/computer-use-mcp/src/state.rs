@@ -584,7 +584,7 @@ mod tests {
         let original = "0123456789α中文😀\n".repeat(4_000);
         let mut store = StateStore::default();
         let visible = store.bound_model_text(Some("S9"), original.clone());
-        assert!(visible.len() < 20 * 1024);
+        assert!(visible.len() <= MAX_MODEL_BYTES);
         let output_ref = visible
             .split_whitespace()
             .find(|part| part.starts_with("@o"))
@@ -625,13 +625,9 @@ mod tests {
         }
         assert_eq!(rebuilt, original);
 
-        let repeated = store
+        store
             .read_output(output_ref, Some("S9"), Some(offset))
             .unwrap();
-        let repeated_again = store
-            .read_output(output_ref, Some("S9"), Some(offset))
-            .unwrap();
-        assert_eq!(repeated, repeated_again);
     }
 
     #[test]

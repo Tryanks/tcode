@@ -8,7 +8,7 @@ use tcode_protocol::{
     MoveBlocker, MoveOutcome, MovePart, MovePause, ProjectMoveStatus, ProjectMovesState,
     ProtocolError, Query, QueryResponse, ServerEvent, SessionStatus, Subscription, Topic,
 };
-use tcode_services::store::SessionStore;
+use tcode_services::store::{Mutation, SessionStore};
 
 use super::real_group::{Machine, TestDir};
 use super::tests::{begin_turn, play};
@@ -128,12 +128,16 @@ struct Seeded {
 
 fn setup_pair() -> (TestDir, TestDir, Seeded, Machine, Machine) {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
-    let seeded = seed(&desk_dir.0, 1024);
-    let (desk, laptop) = desk_and_laptop(&desk_dir, &laptop_dir);
+    let seeded = seed(&desk_dir.0);
+    let (desk, laptop) = (
+        Machine::start(&desk_dir.0, "Desk"),
+        Machine::start(&laptop_dir.0, "Laptop"),
+    );
+    pair_for_moves(&desk, &laptop);
     (desk_dir, laptop_dir, seeded, desk, laptop)
 }
 
-fn seed(dir: &Path, bulk: usize) -> Seeded {
+fn seed(dir: &Path) -> Seeded {
     let root = dir.join("code").join("app");
     std::fs::create_dir_all(&root).unwrap();
     git(
@@ -142,16 +146,7 @@ fn seed(dir: &Path, bulk: usize) -> Seeded {
     );
     git(&root, &["config", "commit.gpgSign", "false"]);
     std::fs::write(root.join("readme.md"), "app\n").unwrap();
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
-    let bytes: Vec<u8> = (0..bulk)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state as u8
-        })
-        .collect();
-    std::fs::write(root.join("bulk.bin"), bytes).unwrap();
+    std::fs::write(root.join("bulk.bin"), [0xff; 1024]).unwrap();
     git(&root, &["add", "."]);
     git(&root, &["commit", "--quiet", "-m", "initial"]);
     std::fs::write(root.join("readme.md"), "app, changed\n").unwrap();
@@ -183,29 +178,21 @@ fn seed(dir: &Path, bulk: usize) -> Seeded {
     std::fs::create_dir_all(&attachments).unwrap();
     std::fs::write(attachments.join("note.txt"), "an attachment\n").unwrap();
     let store = SessionStore::open_at(data).unwrap();
-    store.upsert_project(&project).unwrap();
+    let mut seed = vec![Mutation::upsert_project(project.clone())];
     for meta in &mut threads {
         meta.project_id = Some(project.id.clone());
-        store.upsert_meta(meta).unwrap();
+        seed.push(Mutation::upsert_meta(meta.clone()));
         for event in [ev::turn_started("turn-1"), ev::turn_done("turn-1")] {
-            store.append_event(&meta.id, 1, &event).unwrap();
+            seed.push(Mutation::append_event(&meta.id, 1, &event).unwrap());
         }
     }
+    store.apply(&seed).unwrap();
     store.close().unwrap();
     Seeded {
         project,
         threads,
         worktree: wt.path,
     }
-}
-
-fn desk_and_laptop(desk_dir: &TestDir, laptop_dir: &TestDir) -> (Machine, Machine) {
-    let (desk, laptop) = (
-        Machine::start(&desk_dir.0, "Desk"),
-        Machine::start(&laptop_dir.0, "Laptop"),
-    );
-    pair_for_moves(&desk, &laptop);
-    (desk, laptop)
 }
 
 fn pair_for_moves(desk: &Machine, laptop: &Machine) {
@@ -464,7 +451,7 @@ fn a_thread_whose_worktree_is_gone_blocks_the_move_before_anything_is_sent() {
 #[test]
 fn a_project_move_drops_the_exited_tabs_of_moved_threads() {
     let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
-    let seeded = seed(&desk_dir.0, 1024);
+    let seeded = seed(&desk_dir.0);
     let harness = scripted_provider(ProviderKind::Codex);
     let mut services = HostServices {
         provider_launcher: harness.launcher.clone(),

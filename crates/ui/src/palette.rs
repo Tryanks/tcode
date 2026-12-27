@@ -1555,7 +1555,6 @@ mod tests {
         });
         let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
-        cx.run_until_parked();
         while requests.try_recv().is_ok() {}
         let (palette, window_state) = cx.update(|_, cx| {
             let harness = harness.read(cx);

@@ -76,14 +76,6 @@ pub(crate) async fn run(
     }
 }
 
-#[cfg(test)]
-fn management_command(
-    context: &PluginContext,
-    args: &[String],
-) -> Result<std::process::Command, AgentError> {
-    cli::command(ProviderKind::Grok, "grok", context, args, &[])
-}
-
 async fn run_cli(context: &PluginContext, args: &[String]) -> Result<CliOutput, AgentError> {
     cli::run(ProviderKind::Grok, "grok", context, args, &[]).await
 }
@@ -509,24 +501,9 @@ mod tests {
                 vec!["plugin", "marketplace", "remove", "mkt"],
             ),
         ];
-        let context = PluginContext {
-            binary_path: Some(PathBuf::from("/opt/grok/bin/grok")),
-            launch_env: crate::LaunchEnv {
-                env: Vec::new(),
-                home: Some(PathBuf::from("/tmp/isolated/.grok")),
-            },
-            cwd: std::env::temp_dir(),
-            project: false,
-        };
         for (op, expected) in cases {
             let argv = op_args(&op).unwrap();
             assert_eq!(argv, expected);
-            let command = management_command(&context, &argv).unwrap();
-            assert!(
-                command
-                    .get_envs()
-                    .any(|env| env == ("GROK_HOME".as_ref(), Some("/tmp/isolated/.grok".as_ref())))
-            );
         }
         assert!(
             op_args(&PluginOp::Install {

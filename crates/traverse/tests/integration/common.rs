@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -49,6 +48,13 @@ pub fn silent_mux() -> (HostMux, SilentChannels) {
 pub fn silent_host() -> Silent {
     let (mux, channels) = silent_mux();
     Silent { mux, channels }
+}
+
+pub fn numeric_loopback() -> std::net::TcpListener {
+    std::net::TcpListener::bind("[::1]:0").unwrap_or_else(|error| {
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrNotAvailable);
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+    })
 }
 
 pub fn start_host(mux: HostMux, dir: &TestDir, name: &str, bind_port: Option<u16>) -> TraverseHost {

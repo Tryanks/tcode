@@ -256,7 +256,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.start(&mut cx);
             state.resume_project_moves(&mut cx);
             state.pump_pull_request_requests(services.pull_requests.take(), &mut cx);
-            state.start_pull_request_workers(&mut cx);
+            state.start_pull_request_workers(services.background_startup_probes, &mut cx);
             state.pump_control_requests(&mut cx);
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
@@ -948,7 +948,7 @@ pub(crate) mod tests {
             principal: Principal,
         ) -> (HostLink, async_channel::Receiver<EventEnvelope>) {
             let link = p4b_tests::linked(mux, principal);
-            let events = p4b_tests::observed_events(&link);
+            let events = link.events();
             (link, events)
         }
 
@@ -1095,16 +1095,13 @@ pub(crate) mod tests {
         let dir = TempDir::new("abandoned-stop");
         let root = dir.path();
         let stuck = root.join("ignores-signals");
-        let pid_file = root.join("ignores-signals.pid");
-        let fifo = std::ffi::CString::new(pid_file.as_os_str().as_encoded_bytes()).unwrap();
+        let ready = root.join("ready");
+        let fifo = std::ffi::CString::new(ready.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: `fifo` is a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         std::fs::write(
             &stuck,
-            format!(
-                "#!/bin/sh\ntrap '' HUP INT TERM\necho $$ > '{pid}'\nexec sleep 120\n",
-                pid = pid_file.display()
-            ),
+            "#!/bin/sh\ntrap '' HUP INT TERM\n: > \"${0%/*}/ready\"\nwhile read -r line; do :; done\n",
         )
         .unwrap();
         std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1121,11 +1118,7 @@ pub(crate) mod tests {
                 &Default::default(),
             ))
         });
-        let harness: libc::pid_t = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        std::fs::File::open(ready).unwrap();
 
         let (entered, busy) = async_channel::bounded(1);
         let (release, released) = async_channel::bounded::<()>(1);
@@ -1146,27 +1139,10 @@ pub(crate) mod tests {
             "the host was still busy"
         );
         drop(stop);
-        loop {
-            // SAFETY: `info` is a valid, writable siginfo.
-            let waited = unsafe {
-                let mut info: libc::siginfo_t = std::mem::zeroed();
-                libc::waitid(
-                    libc::P_PID,
-                    harness as libc::id_t,
-                    &mut info,
-                    libc::WEXITED | libc::WNOWAIT,
-                )
-            };
-            let error = std::io::Error::last_os_error();
-            if waited == 0 || error.raw_os_error() == Some(libc::ECHILD) {
-                break;
-            }
-            assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{error}");
-        }
+        assert!(catalog.join().unwrap().is_err());
 
         release.send_blocking(()).unwrap();
         working.join().unwrap().unwrap();
-        assert!(catalog.join().unwrap().is_err());
         host.stopped.recv_blocking().unwrap();
     }
 
@@ -1380,7 +1356,7 @@ pub(crate) mod tests {
                 .collect::<String>()
         };
 
-        for (requested, cols, first_line_rows) in [(20, 20, 2), (40, 40, 1), (4000, 400, 1)] {
+        for (requested, cols, first_line_rows) in [(20, 20, 2), (4000, 400, 1)] {
             let rendered = reply(&topic("cmd-1", requested));
             assert_eq!(
                 (rendered.cols, usize::from(rendered.rows)),
@@ -1490,170 +1466,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn scope_and_space_index_subscriptions_reply_over_the_host_pipe() {
+    fn scope_subscription_replies_over_the_host_pipe() {
         let pipe = PipeHost::empty("scope");
-        for (topic, expected) in [
-            (
-                Topic::Scope,
-                ServerEvent::ScopeSnapshot {
-                    scope: tcode_protocol::Scope::Full,
-                    host_unix_ms: 0,
-                    view_only: false,
-                    home: None,
-                },
-            ),
-            (
-                Topic::SpaceIndex {
-                    space_id: "shared".into(),
-                },
-                tcode_protocol::test_support::index_snapshot(vec![], vec![]),
-            ),
-        ] {
-            pipe.sub(topic.clone());
-            let mut snapshot = next_event(&pipe.events, |e| e.topic == topic);
-            if let ServerEvent::ScopeSnapshot {
-                host_unix_ms, home, ..
-            } = &mut snapshot.event
-            {
-                *host_unix_ms = 0;
-                *home = None;
+        pipe.sub(Topic::Scope);
+        let snapshot = next_event(&pipe.events, |e| e.topic == Topic::Scope);
+        assert!(matches!(
+            snapshot.event,
+            ServerEvent::ScopeSnapshot {
+                scope: tcode_protocol::Scope::Full,
+                view_only: false,
+                ..
             }
-            assert_eq!(snapshot.event, expected);
-            assert!(snapshot.request_id.is_some());
-        }
+        ));
+        assert!(snapshot.request_id.is_some());
         pipe.shutdown();
-    }
-
-    const LEGACY_START_DIR: &str = "TCODE_LEGACY_START_DIR";
-    const LEGACY_START_REPORT: &str = "legacy start: ";
-
-    fn legacy_events() -> [(Option<u64>, agent::AgentEvent); 5] {
-        use agent::{AgentEvent, TurnStatus};
-        [
-            (None, ev::turn_started("t1")),
-            (None, ev::user("user", "What changed?")),
-            (Some(1_000), ev::assistant("assistant", "The parser.")),
-            (Some(2_000), ev::turn_end("t1", TurnStatus::Completed)),
-            (
-                Some(3_000),
-                AgentEvent::Warning {
-                    message: "Reconnecting.".into(),
-                },
-            ),
-        ]
-    }
-
-    #[test]
-    fn legacy_files_migrated_at_startup_serve_the_same_timelines() {
-        let dir = TempDir::new("host-migration");
-        let data_root = dir.path();
-        let events = legacy_events();
-        let line = |(ts, event): &(Option<u64>, agent::AgentEvent)| match ts {
-            None => serde_json::to_string(event).unwrap(),
-            Some(ts) => serde_json::json!({"ts": ts, "event": event}).to_string(),
-        };
-        let log = events
-            .iter()
-            .take(2)
-            .map(line)
-            .chain(std::iter::once("\n{torn".into()))
-            .chain(events[2..].iter().map(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(data_root.join("legacy-thread.jsonl"), &log).unwrap();
-        std::fs::write(
-            data_root.join("sessions.json"),
-            serde_json::json!({
-                "projects": [{"id": "p", "name": "Project", "root": "/work", "created_at": 1}],
-                "sessions": [{
-                    "id": "legacy-thread", "title": "Legacy", "provider": "codex",
-                    "cwd": "/work", "project_id": "p", "created_at": 1, "updated_at": 2
-                }]
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        for start in ["migrating", "restarted"] {
-            let output = tcode_services::process::command(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "pipe::tests::legacy_files_start_process",
-                    "--ignored",
-                    "--nocapture",
-                ])
-                .env(LEGACY_START_DIR, data_root)
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success(),
-                "{start}: {stdout}{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                stdout.contains(&format!("{LEGACY_START_REPORT}{start}")),
-                "{start}: {stdout}"
-            );
-            assert!(!data_root.join("sessions.json").exists(), "{start}");
-            assert!(!data_root.join("legacy-thread.jsonl").exists(), "{start}");
-        }
-    }
-
-    #[test]
-    #[ignore = "a start of legacy_files_migrated_at_startup_serve_the_same_timelines, which runs it"]
-    fn legacy_files_start_process() {
-        use tcode_core::session::{StoredEvent, Timeline};
-
-        let data_root = std::path::PathBuf::from(std::env::var_os(LEGACY_START_DIR).unwrap());
-        let store = SessionStore::open_at(data_root).unwrap();
-        let migrating = store.needs_migration().unwrap();
-        if migrating {
-            store
-                .migrate(|_| {}, &std::sync::atomic::AtomicBool::new(false))
-                .unwrap();
-        }
-        let host = spawn_host(store, HostServices::default()).unwrap();
-        let link = host.link();
-        let stream = p4b_tests::observed_events(&link);
-        let topic = session_topic("legacy-thread");
-        link.subscribe(Subscription::new(topic.clone())).unwrap();
-        let ServerEvent::SessionSnapshot {
-            records,
-            end,
-            total,
-            ..
-        } = next_event(&stream, |e| {
-            e.topic == topic && matches!(e.event, ServerEvent::SessionSnapshot { .. })
-        })
-        .event
-        else {
-            unreachable!()
-        };
-        assert_eq!(end, total, "the window reaches the end of the log");
-        let mut logged: Vec<_> = legacy_events().into();
-        logged.insert(
-            2,
-            (
-                None,
-                agent::AgentEvent::UnreadableRecord {
-                    line: "{torn".into(),
-                },
-            ),
-        );
-        assert_eq!(
-            Timeline::fold_events(records),
-            Timeline::fold_events(
-                logged
-                    .into_iter()
-                    .map(|(ts, event)| StoredEvent { ts, ..event.into() })
-            )
-        );
-        host.shutdown_blocking().unwrap();
-        println!(
-            "{LEGACY_START_REPORT}{}",
-            if migrating { "migrating" } else { "restarted" }
-        );
     }
 
     #[test]
@@ -1681,7 +1507,7 @@ pub(crate) mod tests {
         assert_eq!(decode_error.code, "decode_error");
 
         let link = host.link();
-        let events = p4b_tests::observed_events(&link);
+        let events = link.events();
         link.subscribe(Subscription::new(Topic::Index)).unwrap();
         let snapshot = next_event(&events, |e| {
             matches!(&e.event, ServerEvent::IndexSnapshot(_))

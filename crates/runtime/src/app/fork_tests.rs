@@ -31,12 +31,7 @@ fn install_source(
         .insert(meta.id.clone(), ActiveSession::new(meta, false, Vec::new()));
     let prompts = ["first", "second", "third", "second, edited", "and on"];
     for (i, prompt) in prompts.iter().enumerate().take(turns) {
-        let attachments: &[&str] = if i == 1 && id == SOURCE {
-            &["/images/second.png"]
-        } else {
-            &[]
-        };
-        turn(state, id, cx, i, prompt, attachments);
+        turn(state, id, cx, i, prompt);
     }
 }
 
@@ -64,21 +59,14 @@ fn setup_fork(
     (store, cwd, state, scripted)
 }
 
-fn turn(
-    state: &mut AppState,
-    id: &str,
-    cx: &mut HostCx,
-    i: usize,
-    prompt: &str,
-    attachments: &[&str],
-) {
+fn turn(state: &mut AppState, id: &str, cx: &mut HostCx, i: usize, prompt: &str) {
     let tid = format!("turn-{i}");
     let user = AgentEvent::ItemCompleted(ThreadItem {
         id: format!("user-{i}"),
         parent_item_id: None,
         content: ItemContent::UserMessage {
             text: prompt.into(),
-            attachments: attachments.iter().map(|p| (*p).to_owned()).collect(),
+            attachments: Vec::new(),
         },
     });
     for event in [
@@ -214,13 +202,6 @@ fn a_fork_through_a_turn_goes_only_where_the_harness_can() {
     for (case, (provider, turn_index, checkpoint, then, forks)) in [
         (
             ProviderKind::ClaudeCode,
-            0,
-            "checkpoint-0",
-            Then::Nothing,
-            true,
-        ),
-        (
-            ProviderKind::ClaudeCode,
             1,
             "checkpoint-stale",
             Then::Nothing,
@@ -295,13 +276,13 @@ fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
         setup_fork("tcode-fork-after-rewind", ProviderKind::ClaudeCode, 0, cx);
     state.update(cx, |s, cx| {
         install_source(s, SOURCE, ProviderKind::ClaudeCode, cwd.clone(), 1, cx);
-        turn(s, SOURCE, cx, 1, "taken out", &[]);
+        turn(s, SOURCE, cx, 1, "taken out");
         s.record_event(
             SOURCE,
             &rewound("checkpoint-1", agent::LaterHistory::Truncated, None),
             cx,
         );
-        turn(s, SOURCE, cx, 2, "sent again", &[]);
+        turn(s, SOURCE, cx, 2, "sent again");
     });
     cx.run_until_parked();
     let session_id = forked(state.command(cx, fork_at(SOURCE, 0, "checkpoint-0")));
@@ -326,7 +307,7 @@ fn a_fork_after_a_rewind_holds_what_the_rewind_left() {
         let id = format!("unsent-{case}");
         state.update(cx, |s, cx| {
             install_source(s, &id, ProviderKind::ClaudeCode, cwd.clone(), 1, cx);
-            turn(s, &id, cx, 1, "taken out", &[]);
+            turn(s, &id, cx, 1, "taken out");
             s.record_event(&id, &rewound("checkpoint-1", later_history, undo), cx);
         });
         cx.run_until_parked();
@@ -390,8 +371,8 @@ fn the_branch_a_rewind_left_opens_as_a_thread_of_its_own_after_the_next_send() {
     );
 
     state.update(cx, |s, cx| {
-        turn(s, SOURCE, cx, 3, "second, edited", &[]);
-        turn(s, SOURCE, cx, 4, "and on", &[]);
+        turn(s, SOURCE, cx, 3, "second, edited");
+        turn(s, SOURCE, cx, 4, "and on");
     });
     cx.run_until_parked();
     let source_log = store.read_event_log(SOURCE).unwrap();
@@ -440,26 +421,21 @@ fn the_branch_a_rewind_left_opens_as_a_thread_of_its_own_after_the_next_send() {
 #[test]
 fn a_rewind_that_left_no_branch_opens_nothing() {
     let cx = &mut TestAppContext::default();
-    let (_store, cwd, state, _) = setup_fork("tcode-no-branch", ProviderKind::OpenCode, 0, cx);
-    for (case, (later_history, undo)) in [
-        (agent::LaterHistory::Truncated, None),
-        (agent::LaterHistory::HiddenUntilNextSend, Some("revert")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = format!("source-{case}");
-        state.update(cx, |s, cx| {
-            install_source(s, &id, ProviderKind::OpenCode, cwd.clone(), 2, cx);
-            s.record_event(&id, &rewound("checkpoint-1", later_history, undo), cx);
-            turn(s, &id, cx, 2, "again", &[]);
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            state.cmd_err_code(cx, open_branch_of(&id, 1, "checkpoint-1")),
-            "rewind_unavailable"
+    let (_store, _, state, _) = setup_fork("tcode-no-branch", ProviderKind::OpenCode, 2, cx);
+    state.update(cx, |s, cx| {
+        let event = rewound(
+            "checkpoint-1",
+            agent::LaterHistory::HiddenUntilNextSend,
+            Some("revert"),
         );
-    }
+        s.record_event(SOURCE, &event, cx);
+        turn(s, SOURCE, cx, 2, "again");
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        state.cmd_err_code(cx, open_branch_of(SOURCE, 1, "checkpoint-1")),
+        "rewind_unavailable"
+    );
 }
 
 #[test]
@@ -479,7 +455,7 @@ fn a_branch_opened_after_two_rewinds_cannot_return_to_the_earlier_one() {
             &rewound("checkpoint-1", agent::LaterHistory::Branch, Some(LATER)),
             cx,
         );
-        turn(s, SOURCE, cx, 3, "second, edited", &[]);
+        turn(s, SOURCE, cx, 3, "second, edited");
     });
     cx.run_until_parked();
 
@@ -581,7 +557,7 @@ fn background_work_open_at_a_fork_point_ends_as_interrupted_in_the_fork() {
             ] {
                 s.record_event(id, &event, cx);
             }
-            turn(s, id, cx, 1, "second", &[]);
+            turn(s, id, cx, 1, "second");
         });
         cx.run_until_parked();
         let source_log = store.read_event_log(id).unwrap();

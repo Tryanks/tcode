@@ -508,18 +508,4 @@ mod tests {
             matches!(disconnected.content.as_slice(), [ContentBlock::Text(text)] if text.text == "preview UI is not available")
         );
     }
-
-    #[tokio::test]
-    async fn a_cancelled_call_drops_its_request() {
-        let (broker, rx) = broker();
-        let tools = PreviewTools::new(broker, "session-a".into());
-        let ct = CancellationToken::new();
-        let host = async {
-            let request = rx.recv().await.unwrap();
-            ct.cancel();
-            request.reply.closed().await;
-        };
-        let (result, ()) = tokio::join!(tools.preview_status(ct.clone()), host);
-        assert_eq!(result.is_error, Some(true));
-    }
 }

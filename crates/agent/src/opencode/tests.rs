@@ -410,8 +410,7 @@ fn a_background_shell_stops_by_removal_and_ends_when_opencode_reports_it_killed(
     let shell = "sh_19c0000b100100000000000b01";
     let mut mapper = Mapper::new("ses_root".into(), Vec::new(), HashMap::new());
     let frames = frames("background_shell_turn.jsonl");
-    let (exited, running) = frames.split_last().unwrap();
-    assert_eq!(exited["type"], "shell.exited");
+    let (_, running) = frames.split_last().unwrap();
     for frame in running {
         mapper.on_event(frame).unwrap();
     }

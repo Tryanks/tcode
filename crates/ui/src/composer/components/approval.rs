@@ -502,10 +502,10 @@ mod tests {
         } else {
             size(px(1280.), px(800.))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
-            _ = window.draw(cx);
+            window.draw(cx).clear(cx);
         });
         cx
     }

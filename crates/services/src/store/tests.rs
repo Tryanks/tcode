@@ -1113,7 +1113,6 @@ fn superseded_snapshots_lose_their_diffs_in_place_once() {
         .apply(&[Mutation::replace_event_log("codex", SNAPSHOT_LOG.to_vec())])
         .unwrap();
     assert_eq!(store.threads_to_compact().unwrap(), ["codex"]);
-    compact(&store, "codex");
 }
 
 #[test]

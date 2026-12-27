@@ -809,15 +809,6 @@ fn tool_call(id: &str, output: String) -> StoredEvent {
     )
 }
 
-fn stored_snapshot(ts: u64, turn: &str, diff: &str) -> String {
-    format!(
-        "{{\"ts\":{ts},\"event\":{{\"type\":\"turn_changes_updated\",\"turn_id\":\"{turn}\",\
-         \"changes\":[{{\"path\":\"f\",\"kind\":\"modify\",\"diff\":{}}}],\
-         \"completeness\":\"exact\"}}}}\n",
-        serde_json::to_string(&Some(diff).filter(|diff| !diff.is_empty())).unwrap()
-    )
-}
-
 fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
     let records: Vec<_> = records.into_iter().collect();
     let rows = (0..records.len() as u64).collect();
@@ -826,17 +817,6 @@ fn session_log(records: impl IntoIterator<Item = StoredEvent>) -> SessionLog {
         records,
         rows,
     })
-}
-
-fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope {
-    let Topic::SessionEvents { session_id } = &subscription.topic else {
-        panic!("a subscription to a session's events")
-    };
-    EventEnvelope {
-        request_id: None,
-        topic: subscription.topic.clone(),
-        event: state.event_records[session_id].events_window(subscription, None),
-    }
 }
 
 fn open_stored_session(store: &SessionStore, id: &str) -> SessionMeta {

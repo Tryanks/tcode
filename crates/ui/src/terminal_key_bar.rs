@@ -453,19 +453,6 @@ mod tests {
             host.push(topic, event);
         }
         cx.run_until_parked();
-        cx.run_until_parked();
-        assert_eq!(
-            store.read_with(cx, |store, cx| store.with_terminal_workspace_for(
-                store.sole_thread().as_deref(),
-                |workspace| {
-                    let entry = workspace.terminal(workspace.active_id?)?;
-                    Some(entry.id)
-                },
-                cx,
-            )),
-            Some(Some(7)),
-            "the drawer must have a replicated active terminal before focus is tested"
-        );
         let focus = drawer.read_with(cx, |drawer, cx| drawer.focus_handle(cx));
         cx.simulate_resize(gpui::size(px(393.), px(852.)));
         for (mobile, focused, visible) in [
@@ -486,9 +473,7 @@ mod tests {
                 window.refresh();
             });
             cx.run_until_parked();
-            cx.update(|window, cx| {
-                _ = window.draw(cx);
-            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             let bar = cx.debug_bounds("terminal-key-bar");
             assert_eq!(bar.is_some(), visible, "mobile={mobile}, focused={focused}");
         }

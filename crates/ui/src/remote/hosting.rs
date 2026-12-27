@@ -494,7 +494,7 @@ impl Render for HostingPanel {
         let access = crate::motion::shown_if("remote-access-gap", hosting, window, cx)
             .map(|shown| shown.fold(div().h(gap)));
         kids!(
-            v_flex().full_min().dbg("hosting-settings"),
+            v_flex().full_min(),
             self.render_machine(compact, window, cx),
             ..access,
             self.access.clone()
