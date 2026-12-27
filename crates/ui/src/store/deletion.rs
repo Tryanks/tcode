@@ -74,7 +74,7 @@ impl WorkspaceStore {
             .max(1)
     }
 
-    pub fn worktree_orphaned_by_delete(&self, session_id: &str) -> Option<WorktreeInfo> {
+    pub fn worktree_orphaned_by_delete(&self, session_id: &str) -> Option<PathBuf> {
         let (meta, shared) = if let Some(meta) = self
             .index_replica
             .0
@@ -92,9 +92,8 @@ impl WorkspaceStore {
                 &archived.worktree_shared,
             )
         };
-        (!shared.contains(session_id))
-            .then(|| meta.worktree.clone())
-            .flatten()
-            .or_else(|| meta.other_worktrees.first().map(|owned| owned.info.clone()))
+        (!shared.contains(session_id) && meta.worktree.is_some())
+            .then(|| meta.cwd.clone())
+            .or_else(|| meta.other_worktrees.first().map(|owned| owned.path.clone()))
     }
 }

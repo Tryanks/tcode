@@ -92,7 +92,7 @@ fn resolve_reference(
         return Err(ProtocolError {
             code: "pull_request_unknown_host".into(),
             message: format!(
-                "Tcode does not know what kind of host {host} is; choose its kind in Source Control settings."
+                "Tcode does not know what kind of host {host} is; choose its kind in Git Platforms settings."
             ),
         });
     }

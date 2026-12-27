@@ -47,20 +47,12 @@ pub(super) struct Attribution {
 
 impl Attribution {
     fn index(&mut self, owner: &str, record: &StoredEvent) {
-        let entry_id = match &record.event {
-            agent::AgentEvent::ControlAction(control) => {
-                self.index_action(owner, record.ts, control);
-                return;
-            }
-            agent::AgentEvent::ItemStarted(item)
-            | agent::AgentEvent::ItemUpdated(item)
-            | agent::AgentEvent::ItemCompleted(item)
-                if matches!(item.content, agent::ItemContent::UserMessage { .. }) =>
-            {
-                &item.id
-            }
-            agent::AgentEvent::SteerRequested { request_id, .. } => request_id,
-            _ => return,
+        if let agent::AgentEvent::ControlAction(control) = &record.event {
+            self.index_action(owner, record.ts, control);
+            return;
+        }
+        let Some(entry_id) = record.user_entry_id() else {
+            return;
         };
         if matches!(record.origin, None | Some(MessageOrigin::Human)) {
             self.distinct_authors.insert(
@@ -71,10 +63,10 @@ impl Attribution {
             );
         }
         self.authors
-            .entry(entry_id.clone())
+            .entry(entry_id.to_owned())
             .or_insert_with(|| record.author.clone());
         if let Some(origin) = record.origin {
-            self.origins.entry(entry_id.clone()).or_insert(origin);
+            self.origins.entry(entry_id.to_owned()).or_insert(origin);
         }
         let text = match &record.event {
             agent::AgentEvent::ItemCompleted(agent::ThreadItem {
@@ -85,13 +77,15 @@ impl Attribution {
             _ => return,
         };
         if self.first_message.is_none() {
-            self.first_message = Some(entry_id.clone());
+            self.first_message = Some(entry_id.to_owned());
         }
         if let Some(delivery) = &record.delivery {
             if let Some(message_id) = &delivery.message_id {
-                self.arrivals.insert(message_id.clone(), entry_id.clone());
+                self.arrivals
+                    .insert(message_id.clone(), entry_id.to_owned());
             }
-            self.deliveries.insert(entry_id.clone(), delivery.clone());
+            self.deliveries
+                .insert(entry_id.to_owned(), delivery.clone());
         }
         if record.origin != Some(MessageOrigin::Agent) || self.senders.contains_key(entry_id) {
             return;
@@ -102,7 +96,7 @@ impl Attribution {
             (None, None) => self.unpaired.pop().map(Sent::Thread),
         };
         if let Some(sent) = sent {
-            self.senders.insert(entry_id.clone(), sent);
+            self.senders.insert(entry_id.to_owned(), sent);
         }
     }
 

@@ -857,6 +857,7 @@ fn dispatch_query(
         SearchSessionContent { query limit } => { let task = app.search_session_content(query, limit, cx); cx.spawn_background(async move { Ok(QueryResponse::SessionContentHits(task.await)) }) };
         ReadItemOutput { session_id item_id } => app.item_output(&session_id, item_id, policy.line_limit(), cx);
         ThreadAnchorTurn { session_id position } => app.thread_anchor_turn(&session_id, position, cx);
+        ThreadMessages { session_id query } => app.thread_messages(&session_id, query, cx);
         ThreadTurnMarks { session_id } => app.thread_turn_marks(&session_id, cx);
         ReadItemImage { session_id item_id image_index max_bytes } => app.item_image(&session_id, item_id, image_index, policy.read_limit(max_bytes), cx);
         ReadItemImagePreview { session_id item_id image_index width height } => app.item_image_preview(&session_id, item_id, image_index, width, height, cx);

@@ -106,12 +106,14 @@ fn reason_text(reason: &str) -> String {
         "read-only" => "chat.reason.read_only",
         "draft" => "chat.reason.draft",
         "not your subagent" => "chat.reason.not_your_subagent",
-        _ if reason.starts_with("the provider is still getting ready") => {
-            "chat.reason.still_preparing"
-        }
+        _ if still_preparing(reason) => "chat.reason.still_preparing",
         _ => return reason.to_owned(),
     };
     tr_s!(key)
+}
+
+fn still_preparing(reason: &str) -> bool {
+    reason.starts_with("the provider is still getting ready")
 }
 
 pub(in crate::chat) struct PhraseFacts<'a> {
@@ -360,7 +362,11 @@ impl TimelineView {
         let expanded = self.expanded.contains(&key);
         let at = entry.ts.map(|at| format_local_time(at).into());
         let failure = call.failure.clone().map(|failure| Phrase {
-            text: tr_s!("chat.sent.skipped", reason = failure).into(),
+            text: match call.kind {
+                OutboundKind::Send => tr_s!("chat.sent.skipped", reason = failure),
+                _ => tr_s!("chat.sent.failed", reason = failure),
+            }
+            .into(),
             tone: Some(StatusTone::Danger),
         });
         let count = call.targets.len();
@@ -511,11 +517,34 @@ impl TimelineView {
             }
             OutboundKind::Interrupt | OutboundKind::Cancel => {
                 let interrupt = call.kind == OutboundKind::Interrupt;
-                let outcome = call
+                let took = |target: &Target| match &target.outcome {
+                    Some(Outcome::Applied(Some(reason))) if interrupt => {
+                        reason != "nothing was running" && !still_preparing(reason)
+                    }
+                    Some(Outcome::Applied(_)) => true,
+                    Some(Outcome::NotApplied(_)) | None => false,
+                };
+                let first = call.targets.first().map(|target| &target.outcome);
+                let mixed = call
                     .targets
-                    .first()
-                    .and_then(|target| target.outcome.clone());
+                    .iter()
+                    .any(|target| Some(&target.outcome) != first);
+                let reached: Vec<bool> = call.targets.iter().map(took).collect();
+                let lead = match mixed {
+                    true => call.targets.iter().find(|target| took(target)),
+                    false => call.targets.first(),
+                };
+                let outcome = lead.and_then(|target| target.outcome.clone());
                 let (sentence, phrase, tone) = match (interrupt, &outcome) {
+                    (_, None) if mixed => (
+                        if interrupt {
+                            tr_s!("chat.not_interrupted_because", title = ACTOR)
+                        } else {
+                            tr_s!("chat.not_cancelled", title = ACTOR)
+                        },
+                        None,
+                        None,
+                    ),
                     (true, Some(Outcome::Applied(Some(reason)))) if reason == "interrupted" => (
                         tr_s!("chat.interrupted_other", title = ACTOR),
                         None,
@@ -526,6 +555,14 @@ impl TimelineView {
                     {
                         (tr_s!("chat.not_interrupted", title = ACTOR), None, None)
                     }
+                    (true, Some(Outcome::Applied(Some(reason)))) if still_preparing(reason) => (
+                        tr_s!("chat.not_interrupted_because", title = ACTOR),
+                        Some(Phrase {
+                            text: reason_text(reason).into(),
+                            tone: None,
+                        }),
+                        None,
+                    ),
                     (true, Some(Outcome::Applied(reason))) => (
                         tr_s!("chat.interrupted_other", title = ACTOR),
                         reason.as_deref().map(|reason| Phrase {
@@ -561,7 +598,30 @@ impl TimelineView {
                         None,
                     ),
                 };
-                let titles = titles(cx);
+                let mut titles = titles(cx);
+                let mut phrase = phrase;
+                if mixed && reached.contains(&true) {
+                    let mut reached = reached.iter();
+                    titles.retain(|_| reached.next().is_some_and(|reached| *reached));
+                    let rest = count - titles.len();
+                    phrase = Some(Phrase {
+                        text: crate::i18n::counted(
+                            if interrupt {
+                                "chat.others_not_interrupted_one"
+                            } else {
+                                "chat.others_not_cancelled_one"
+                            },
+                            if interrupt {
+                                "chat.others_not_interrupted"
+                            } else {
+                                "chat.others_not_cancelled"
+                            },
+                            rest,
+                        )
+                        .into(),
+                        tone: None,
+                    });
+                }
                 let (sentence, titles) = if titles.len() > 2 {
                     (
                         sentence.replace(ACTOR, &tr_s!("chat.sent.threads", count = titles.len())),

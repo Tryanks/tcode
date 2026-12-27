@@ -1233,13 +1233,12 @@ impl PullRequestView {
         );
         if collapsed {
             if !inline && self.can_resolve(thread) && self.writable(cx) {
-                let place = thread.path.clone();
                 card = card.child(
                     h_flex()
                         .px(px(material::CARD_INSET))
                         .pb_1()
                         .justify_end()
-                        .child(self.resolve_button(thread, &place, cx)),
+                        .child(self.resolve_button(thread, cx)),
                 );
             }
             return card.into_any_element();
@@ -1381,10 +1380,6 @@ impl PullRequestView {
         }
         let compact = self.compact(cx);
         let slot = Slot::Reply(thread.id.clone());
-        let place = thread.anchor.as_ref().map_or_else(
-            || thread.path.clone(),
-            |anchor| format!("{}:{}", thread.path, anchor.end_line),
-        );
         let line = thread
             .anchor
             .as_ref()
@@ -1465,7 +1460,7 @@ impl PullRequestView {
         });
         let resolve = self
             .can_resolve(thread)
-            .then(|| self.resolve_button(thread, &place, cx));
+            .then(|| self.resolve_button(thread, cx));
         Some(
             h_flex()
                 .px(px(material::CARD_INSET))
@@ -1481,12 +1476,26 @@ impl PullRequestView {
     fn resolve_button(
         &self,
         thread: &PullRequestReviewThread,
-        place: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let resolved = thread.resolved;
         let id = thread.id.clone();
         let busy = self.busy(&format!("resolve {id}"));
+        let path = &thread.path;
+        let tooltip = match (&thread.anchor, resolved) {
+            (Some(anchor), false) => {
+                t!("compose.resolve_label", path = path, line = anchor.end_line)
+            }
+            (Some(anchor), true) => {
+                t!(
+                    "compose.unresolve_label",
+                    path = path,
+                    line = anchor.end_line
+                )
+            }
+            (None, false) => t!("compose.resolve_label_file", path = path),
+            (None, true) => t!("compose.unresolve_label_file", path = path),
+        };
         Button::new(ss!("pr-thread-resolve-{id}"))
             .ghost_xs()
             .loading(busy)
@@ -1500,11 +1509,7 @@ impl PullRequestView {
             } else {
                 "pull_requests.compose.resolve"
             }))
-            .tooltip(t!(
-                "compose.resolve_label",
-                path = thread.path.clone(),
-                line = place.rsplit(':').next().unwrap_or_default().to_owned()
-            ))
+            .tooltip(tooltip)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.resolve(id.clone(), !resolved, window, cx)
             }))

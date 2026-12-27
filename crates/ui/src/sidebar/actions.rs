@@ -590,7 +590,11 @@ impl SessionsSidebar {
             cx,
             crate::overlay::ConfirmSpec::new(
                 tr!("sidebar.archive_all_title"),
-                tr!("sidebar.archive_all_description", count = count),
+                crate::i18n::counted(
+                    "sidebar.archive_all_description_one",
+                    "sidebar.archive_all_description",
+                    count,
+                ),
                 tr!("sidebar.archive_all_action"),
                 move |window, cx| {
                     let requests: Vec<_> = session_ids
@@ -624,7 +628,11 @@ impl SessionsSidebar {
                                 for (reason, count) in refused {
                                     window.push_notification(
                                         Notification::warning(tr!(
-                                            "sidebar.archive_all_refused",
+                                            if count == 1 {
+                                                "sidebar.archive_all_refused_one"
+                                            } else {
+                                                "sidebar.archive_all_refused"
+                                            },
                                             count = count,
                                             reason = reason
                                         )),

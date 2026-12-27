@@ -125,9 +125,10 @@ impl Attachment {
             cx.defer(move |cx| {
                 let _ = store.update(cx, |_, cx| {
                     cx.emit(tcode_protocol::RuntimeNotification::Error(
-                        tcode_protocol::RuntimeError::External(crate::tr_s!(
+                        tcode_protocol::RuntimeError::External(crate::i18n::counted(
+                            "errors.outbox_set_aside_one",
                             "errors.outbox_set_aside",
-                            count = unreadable_writes
+                            unreadable_writes,
                         )),
                     ));
                 });

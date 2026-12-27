@@ -25,3 +25,10 @@ pub fn git_hint_key(hint: GitHint) -> &'static str {
         GitHint::NoAhead => "git.hint.no_ahead",
     }
 }
+
+pub fn git_menu_hint_key(action: GitAction, hint: GitHint) -> &'static str {
+    match (action, hint) {
+        (GitAction::Pull, GitHint::UpToDate) => "git.hint.no_behind",
+        _ => git_hint_key(hint),
+    }
+}

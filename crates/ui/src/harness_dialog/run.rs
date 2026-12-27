@@ -204,15 +204,16 @@ impl HarnessDialog {
             Err(error) => vec![self.row(ts!("native_mcp_failed"), Some(error.clone()), None, cx)],
         };
         let name = harness_name(self.store.read(cx), &self.harness);
+        let help = if self.lists_accounts(cx) {
+            t!("native_mcp_help_default", name = name)
+        } else {
+            t!("native_mcp_help", name = name)
+        };
         Some(
             kids!(
                 v_flex().w_full().dbg("harness-native-mcp"),
                 self.group(Some(ts!("native_mcp")), rows, cx),
-                crate::settings_rows::footnote(
-                    t!("native_mcp_help", name = name),
-                    self.compact(),
-                    cx,
-                )
+                crate::settings_rows::footnote(help, self.compact(), cx)
             )
             .into_any_element(),
         )
@@ -254,14 +255,6 @@ impl HarnessDialog {
                 }))
                 .into_any_element(),
             );
-        }
-        if !description.mcp_servers {
-            rows.push(self.row(
-                ts!("mcp"),
-                Some(tr_s!("providers.mcp_unavailable")),
-                None,
-                cx,
-            ));
         }
         if description.native_computer_use {
             rows.push(self.row(

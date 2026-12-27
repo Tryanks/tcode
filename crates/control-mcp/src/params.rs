@@ -320,7 +320,7 @@ param_types! {
     struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
     struct SetTitleParams @schema { title: String => "At most 40 characters." }
     struct HandOverParams @schema { note: String => "What the other model needs to go on and cannot read from the conversation: the goal, what is decided and why, the steps, the checks; or what you tried and where it failed." }
-    struct SetModelGuideParams @schema { guide: String => "The guide, in English: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
+    struct SetModelGuideParams @schema { guide: String => "The guide: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
 }
 
 // ---- observe responses ----

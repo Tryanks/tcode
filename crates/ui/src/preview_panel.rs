@@ -52,6 +52,8 @@ fn normalize_url(input: &str) -> String {
             .any(|scheme| trimmed.starts_with(scheme))
     {
         trimmed.to_string()
+    } else if trimmed.bytes().all(|byte| byte.is_ascii_digit()) && trimmed.parse::<u16>().is_ok() {
+        format!("http://localhost:{trimmed}")
     } else {
         format!("http://{trimmed}")
     }
@@ -369,7 +371,12 @@ impl PreviewPanel {
             cx.open_url(&url);
         } else {
             use crate::overlay::OverlayExt as _;
-            window.notify_error(tr!("preview.external_unavailable"), cx);
+            let failed = if self.active_url(cx).is_some() {
+                "preview.external_unavailable"
+            } else {
+                "preview.external_empty"
+            };
+            window.notify_error(tr!(failed), cx);
         }
     }
 
