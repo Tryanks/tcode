@@ -242,6 +242,10 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     )
     .map_err(|error| format!("could not listen for browsers: {error}"))?;
     server.set_update_way(update_way);
+    traverse_host.set_own_interfaces(tcode_protocol::OwnInterfaces {
+        window: false,
+        browser: STATIC_BUNDLE.is_some(),
+    });
     println!("Machine id: {}", traverse_host.endpoint_id());
     println!("UDP port: {port}");
     if relayed {

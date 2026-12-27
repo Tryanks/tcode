@@ -61,14 +61,14 @@ pub use event::{
 pub use query::{
     AgentAccess, AgentGrant, AgentScope, ControlActivityFilter, ControlActivityPage,
     ControlActivityThread, DeviceAccess, DirectoryListing, ExternalHistory, ExternalThread,
-    GitDiffResult, GitDiffScope, GitFileText, GroupAction, GroupDeviceAccess, GroupInfo,
-    GroupMachineInfo, HostedDevice, HostingAction, HostingState, IconImageEntry,
-    MAX_STORED_OUTPUT_COLS, MAX_THREAD_EXPORT_BYTES, ModelGrant, OUTPUT_PREVIEW_BYTES, PathEntry,
-    PathInfo, PathKind, Query, QueryResponse, RecentDir, SESSION_HISTORY_RECORDS,
-    SESSION_WINDOW_BYTES, STORED_OUTPUT_ROWS, SessionContentHits, SessionSearchHit, SourceTool,
-    SpaceAction, SpaceApproval, SpaceInfo, SpacePolicy, TraverseLookupState, TraverseLookupStatus,
-    TraverseManifestState, TraverseManifestStatus, TraverseRelayStatus, TraverseSourceStatus,
-    WorkspaceListing,
+    GitDiffResult, GitDiffScope, GitFileText, GroupAction, GroupDeviceAccess, GroupDeviceInfo,
+    GroupInfo, GroupMachineInfo, Hidden, HostedDevice, HostingAction, HostingState, IconImageEntry,
+    Inbound, MAX_STORED_OUTPUT_COLS, MAX_THREAD_EXPORT_BYTES, MachineRoles, ModelGrant,
+    OUTPUT_PREVIEW_BYTES, OwnInterfaces, PathEntry, PathInfo, PathKind, Query, QueryResponse,
+    RecentDir, SESSION_HISTORY_RECORDS, SESSION_WINDOW_BYTES, STORED_OUTPUT_ROWS,
+    SessionContentHits, SessionSearchHit, SourceTool, SpaceAction, SpaceApproval, SpaceInfo,
+    SpacePolicy, TraverseLookupState, TraverseLookupStatus, TraverseManifestState,
+    TraverseManifestStatus, TraverseRelayStatus, TraverseSourceStatus, WorkspaceListing,
 };
 pub use terminal::{TerminalDelta, TerminalFrame};
 pub use wire::{

@@ -1,12 +1,12 @@
 use std::sync::atomic::AtomicU64;
 
 use tcode_client::machines::{
-    MACHINE_REFUSES, MACHINE_UNREACHABLE, MachineCall, MachineInfo, NO_GROUP, NOT_MEMBER,
-    PROTOCOL_MISMATCH,
+    MACHINE_REFUSES, MACHINE_REMOVED, MACHINE_UNREACHABLE, MachineCall, MachineInfo, NO_GROUP,
+    NOT_MEMBER, PROTOCOL_MISMATCH,
 };
 use tcode_protocol::{
-    ClientMessage, ClientPayload, GroupDeviceAccess, HostMessage, MachineRequest,
-    MachineRequestKind, MachineResponse, Query, QueryResponse, UpdateReply, UpdateRequest,
+    ClientMessage, ClientPayload, HostMessage, MachineRequest, MachineRequestKind, MachineResponse,
+    Query, QueryResponse, UpdateReply, UpdateRequest,
 };
 
 use super::*;
@@ -212,13 +212,15 @@ impl Shared {
         let Some(group) = &state.identity.group else {
             return Err(error(NO_GROUP, "this machine is not in a group"));
         };
-        match group
-            .state
-            .machine(machine_id)
-            .filter(|machine| machine.entry.is_member())
-        {
-            Some(machine) if machine.id != self.endpoint.id().to_string() => Ok(machine.clone()),
-            Some(_) => Err(error(NOT_MEMBER, "that is this machine")),
+        match group.state.machine(machine_id) {
+            Some(machine) if machine.id == self.endpoint.id().to_string() => {
+                Err(error(NOT_MEMBER, "that is this machine"))
+            }
+            Some(machine) if machine.is_member() => Ok(machine.clone()),
+            Some(_) => Err(error(
+                MACHINE_REMOVED,
+                "that machine was removed from this machine's group",
+            )),
             None => Err(error(
                 NOT_MEMBER,
                 "that machine is not a member of this machine's group",
@@ -235,7 +237,7 @@ impl Shared {
         group
             .state
             .machine(remote)
-            .filter(|machine| machine.entry.is_member())
+            .filter(|machine| machine.is_member())
             .map(|machine| machine.name.clone())
     }
 
@@ -253,27 +255,20 @@ impl Shared {
         let state = self.state.lock().unwrap();
         let identity = &state.identity;
         let host = &identity.host_name;
-        let accepts = identity.accepts();
-        let (taken, what) = match kind {
-            MachineRequestKind::Ping | MachineRequestKind::Reply => return Ok(()),
-            MachineRequestKind::Thread => (accepts.threads, "Accept threads"),
-            MachineRequestKind::Project => (accepts.projects, "Accept projects"),
-        };
-        if taken {
-            return Ok(());
+        match kind {
+            MachineRequestKind::Ping | MachineRequestKind::Reply | MachineRequestKind::Thread => {
+                Ok(())
+            }
+            MachineRequestKind::Project if identity.roles.takes_projects() => Ok(()),
+            MachineRequestKind::Project if identity.roles.invisible => Err(error(
+                MACHINE_REFUSES,
+                format!("«{host}» is invisible to the group and takes no projects"),
+            )),
+            MachineRequestKind::Project => Err(error(
+                MACHINE_REFUSES,
+                format!("Accept projects is off on «{host}»"),
+            )),
         }
-        Err(error(
-            MACHINE_REFUSES,
-            match identity.group_device_access() {
-                GroupDeviceAccess::Operate => format!("{what} is off on «{host}»"),
-                GroupDeviceAccess::View => {
-                    format!("«{host}» lets the group's other devices only view it")
-                }
-                GroupDeviceAccess::None => {
-                    format!("«{host}» is not open to the group's other devices")
-                }
-            },
-        ))
     }
 
     pub(super) async fn machine_request(
@@ -394,6 +389,8 @@ impl Shared {
                     accepts_projects: machine.accepts.map(|accepts| accepts.projects),
                     accepts_updates: machine.build.as_ref().map(|build| build.updates),
                     version: machine.build.as_ref().map(|build| build.version.clone()),
+                    inbound: machine.inbound,
+                    hidden: machine.hidden,
                     reachable: None,
                     protocol_ok: None,
                     relayed: None,

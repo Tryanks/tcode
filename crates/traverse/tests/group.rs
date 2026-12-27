@@ -155,3 +155,75 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
     assert!(admits(&desktop, &second));
     desktop.shutdown();
 }
+
+#[test]
+fn a_lost_device_removed_on_one_member_is_refused_by_every_member() {
+    let (desk_dir, nas_dir, phone_dir) = (dir("lost-desk"), dir("lost-nas"), dir("lost-phone"));
+    let (desk, _ds) = machine(&desk_dir, "Desk");
+    let (nas, _ns) = machine(&nas_dir, "NAS");
+    group(
+        &desk,
+        GroupAction::Create {
+            name: "Home".into(),
+        },
+    );
+    group(
+        &nas,
+        GroupAction::Join {
+            link: desk.new_invitation().url(),
+            address: Some("127.0.0.1".into()),
+        },
+    );
+    let phone = device(&phone_dir, "Phone");
+    pair(&desk.new_invitation().url(), &phone);
+    eventually(&nas, "the NAS admit the phone", || admits(&nas, &phone));
+
+    nas.hosting(HostingAction::RevokeDevice(phone.endpoint_id().to_string()))
+        .unwrap();
+    assert!(!admits(&nas, &phone));
+    eventually(&desk, "the desk drop the phone", || !admits(&desk, &phone));
+    let to_desk = tcode_traverse::connect(&saved(&phone, &desk), &phone);
+    common::wait_rejected(
+        &to_desk,
+        tcode_client::ConnectionFailure::AuthenticationRejected,
+    );
+    to_desk.to_host.close();
+}
+
+#[test]
+fn leaving_while_a_member_is_offline_reaches_it_when_it_returns() {
+    let (desk_dir, laptop_dir) = (dir("leave-desk"), dir("leave-laptop"));
+    let (desk, desk_mux) = machine(&desk_dir, "Desk");
+    let (laptop, _ls) = machine(&laptop_dir, "Laptop");
+    group(
+        &desk,
+        GroupAction::Create {
+            name: "Home".into(),
+        },
+    );
+    group(
+        &laptop,
+        GroupAction::Join {
+            link: desk.new_invitation().url(),
+            address: Some("127.0.0.1".into()),
+        },
+    );
+    let laptop_id = laptop.endpoint_id();
+    desk.shutdown();
+    drop(desk_mux);
+
+    group(&laptop, GroupAction::Leave);
+    assert!(state(&laptop).group.is_none());
+
+    let (desk, _ds) = machine(&desk_dir, "Desk");
+    eventually(&desk, "the desk hear the laptop left", || {
+        state(&desk)
+            .group
+            .unwrap()
+            .machines
+            .iter()
+            .all(|machine| machine.id != laptop_id)
+    });
+    desk.shutdown();
+    laptop.shutdown();
+}

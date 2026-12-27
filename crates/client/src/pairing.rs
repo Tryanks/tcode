@@ -31,6 +31,20 @@ pub struct PairedHost {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<tcode_protocol::BuildVersion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<HiddenClaim>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenClaim {
+    pub hidden: tcode_protocol::Hidden,
+    pub revision: u64,
+}
+
+impl HiddenClaim {
+    pub fn hides_from_devices(&self) -> bool {
+        self.hidden != tcode_protocol::Hidden::No
+    }
 }
 
 impl PairedHost {
@@ -124,6 +138,7 @@ impl PairInvite {
             group_name: None,
             label: None,
             version: None,
+            hidden: None,
         }
     }
 }
@@ -286,6 +301,7 @@ mod tests {
             group_name: None,
             label: None,
             version: None,
+            hidden: None,
         };
         let mut hosts = vec![host("desk", "first"), host("laptop", "laptop")];
         remember_host(&mut hosts, host("desk", "second"));

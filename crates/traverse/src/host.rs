@@ -18,15 +18,16 @@ use tcode_client::pairing::{
     MAX_ADDRS, PairInvite, TRAVERSE_OFF, TRAVERSE_OFFICIAL, encode_secret, pair_url, parse_pair_url,
 };
 use tcode_protocol::{
-    BuildVersion, DeviceAccess, GroupAction, GroupDeviceAccess, GroupInfo, GroupMachineInfo,
-    HostedDevice, HostingAction, HostingState, PathInfo, Principal, ProtocolError, SpaceAction,
-    SpaceInfo, TraverseRelayStatus, TraverseSourceStatus,
+    BuildVersion, DeviceAccess, GroupAction, GroupDeviceAccess, GroupDeviceInfo, GroupInfo,
+    GroupMachineInfo, Hidden, HostedDevice, HostingAction, HostingState, Inbound, MachineRoles,
+    OwnInterfaces, PathInfo, Principal, ProtocolError, SpaceAction, SpaceInfo, TraverseRelayStatus,
+    TraverseSourceStatus,
 };
 
 use crate::{
     group::{
         ALPN_GROUP, DeviceVersion, GroupLine, GroupMachine, GroupRecord, GroupRejection,
-        GroupState, JoiningDevice, JoiningMachine, MAX_GROUP_LINE, Membership, Roster,
+        GroupState, JoiningDevice, JoiningMachine, LeftGroup, MAX_GROUP_LINE, Roster,
     },
     identity::{
         DEVICE_FILE, DeviceGrant, DeviceRecord, HostIdentity, SpaceRecord, constant_time_eq,
@@ -154,9 +155,16 @@ struct Shared {
     hosting_listeners: Broadcaster<HostingState>,
     outbound: Mutex<HashMap<String, Connection>>,
     update: Mutex<tcode_protocol::UpdateWay>,
+    own_interfaces: Mutex<OwnInterfaces>,
     #[cfg(feature = "ssh")]
     ssh: Mutex<Option<crate::ssh::Server>>,
     tasks: Tasks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    ThisMachine,
+    Remote,
 }
 
 pub struct TraverseHost {
@@ -265,11 +273,13 @@ impl TraverseHost {
                 update: Mutex::new(tcode_protocol::UpdateWay::new(
                     tcode_protocol::UpdateMode::NotifyOnly,
                 )),
+                own_interfaces: Mutex::new(OwnInterfaces::default()),
                 #[cfg(feature = "ssh")]
                 ssh: Mutex::new(None),
                 tasks: Tasks::new(),
             });
             shared.observe_spaces(&shared.state.lock().unwrap());
+            shared.publish_roles(shared.state.lock().unwrap().identity.roles);
             for (index, loader) in shared.loaders.iter().enumerate() {
                 let weak = Arc::downgrade(&shared);
                 shared.tasks.spawn(loader.refresh_loop(move |manifest| {
@@ -372,7 +382,11 @@ impl TraverseHost {
     }
 
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
-        self.shared.hosting(action)
+        self.shared.hosting(action, Origin::ThisMachine)
+    }
+
+    pub fn set_own_interfaces(&self, interfaces: OwnInterfaces) {
+        self.hosting_handle().set_own_interfaces(interfaces);
     }
 
     pub fn hosting_events(&self) -> async_channel::Receiver<HostingState> {
@@ -488,6 +502,8 @@ pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
         spaces,
         traverse: _,
         group,
+        roles,
+        own_interfaces,
     } = a;
     *enabled == b.enabled
         && *host_id == b.host_id
@@ -496,6 +512,8 @@ pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
         && *devices == b.devices
         && *spaces == b.spaces
         && *group == b.group
+        && *roles == b.roles
+        && *own_interfaces == b.own_interfaces
 }
 
 async fn watch_hosting(shared: std::sync::Weak<Shared>) {
@@ -519,7 +537,7 @@ async fn watch_hosting(shared: std::sync::Weak<Shared>) {
             last = None;
             continue;
         }
-        let Ok(state) = shared.hosting(HostingAction::State) else {
+        let Ok(state) = shared.hosting(HostingAction::State, Origin::ThisMachine) else {
             continue;
         };
         if last.as_ref().is_some_and(|last| same_hosting(last, &state)) {
@@ -679,7 +697,14 @@ impl Shared {
 
     fn revise(&self, identity: &mut HostIdentity) {
         identity.policy_revision += 1;
+        self.publish_roles(identity.roles);
         self.hosting_changed.notify_one();
+    }
+
+    fn publish_roles(&self, roles: MachineRoles) {
+        if let Some(link) = self.mux.machine_link() {
+            link.set_roles(roles);
+        }
     }
 
     fn current_invitation(
@@ -994,7 +1019,7 @@ impl Shared {
             .find(|device| device.id == remote.to_string())
             .ok_or(HelloRejection::Unpaired)?;
         match &device.access {
-            DeviceGrant::Full => match state.identity.group_device_access() {
+            DeviceGrant::Full => match state.identity.roles.device_access() {
                 GroupDeviceAccess::Operate => Ok(Principal::Full),
                 GroupDeviceAccess::View => Ok(Principal::Viewer {
                     device_id: device.id.clone(),
@@ -1030,15 +1055,12 @@ impl Shared {
         let previous = state.identity.clone();
         let by = self.endpoint.id().to_string();
         if let Some(group) = &mut state.identity.group
-            && let Some(device) = group
+            && group
                 .state
                 .device(id)
-                .filter(|device| device.entry.is_member())
+                .is_some_and(|device| device.is_member())
         {
-            let (name, platform) = (device.name.clone(), device.platform.clone());
-            group
-                .state
-                .set_device(id, &name, platform.as_deref(), Membership::Removed, &by);
+            group.state.remove_device(id, &by);
             return self.commit(&mut state, previous).inspect_err(|error| {
                 log::error!("could not persist the revocation: {error}");
             });
@@ -1052,7 +1074,11 @@ impl Shared {
         Ok(())
     }
 
-    fn hosting(self: &Arc<Self>, action: HostingAction) -> Result<HostingState, ProtocolError> {
+    fn hosting(
+        self: &Arc<Self>,
+        action: HostingAction,
+        origin: Origin,
+    ) -> Result<HostingState, ProtocolError> {
         let mut created_space_id = None;
         match action {
             HostingAction::Spaces(action) => {
@@ -1076,7 +1102,7 @@ impl Shared {
             }
             HostingAction::RevokeDevice(id) => self.revoke(&id).map_err(revoke_error)?,
             HostingAction::Group(action) => {
-                self.group_action(action).map_err(|error| {
+                self.group_action(action, origin).map_err(|error| {
                     ProtocolError::new("group_update_failed", error.to_string())
                 })?;
             }
@@ -1104,6 +1130,8 @@ impl Shared {
                 .collect(),
             traverse: self.traverse_status(),
             group: self.group_info(&state, &addr),
+            roles: Some(state.identity.roles),
+            own_interfaces: Some(*self.own_interfaces.lock().unwrap()),
         })
     }
 
@@ -1224,13 +1252,9 @@ impl Shared {
         else {
             return;
         };
-        group.state.set_device(
-            id,
-            &device.name,
-            device.platform.as_deref(),
-            Membership::Member,
-            &by,
-        );
+        group
+            .state
+            .admit_device(id, &device.name, device.platform.as_deref(), &by, None);
     }
 
     fn commit(&self, state: &mut State, previous: HostIdentity) -> io::Result<()> {
@@ -1241,8 +1265,7 @@ impl Shared {
                 return Err(error);
             }
         };
-        let accept = self.allow_pairing && state.identity.pairing_enabled;
-        let removed = state.identity.apply_group(accept, local.as_deref());
+        let removed = state.identity.apply_group(local.as_deref());
         self.revise(&mut state.identity);
         let machines_before = member_machines(&previous);
         let labels_before = machine_labels(&previous);
@@ -1411,7 +1434,12 @@ pub struct HostingHandle(Arc<Shared>);
 
 impl HostingHandle {
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
-        self.0.hosting(action)
+        self.0.hosting(action, Origin::ThisMachine)
+    }
+
+    pub fn set_own_interfaces(&self, interfaces: OwnInterfaces) {
+        *self.0.own_interfaces.lock().unwrap() = interfaces;
+        self.0.hosting_changed.notify_one();
     }
 
     pub fn set_update_way(&self, update: tcode_protocol::UpdateWay) {
@@ -1450,7 +1478,7 @@ fn roster(identity: &HostIdentity, device: &str) -> Option<Roster> {
     group
         .state
         .device(device)
-        .is_some_and(|device| device.entry.is_member())
+        .is_some_and(|device| device.is_member())
         .then(|| group.state.roster())
 }
 
@@ -1522,8 +1550,16 @@ fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
 
 impl Shared {
     fn this_machine(&self, identity: &HostIdentity, addr: &EndpointAddrSnapshot) -> GroupMachine {
+        let declared = identity
+            .group
+            .as_ref()
+            .and_then(|group| group.state.machine(&addr.id))
+            .and_then(|known| known.hidden);
+        let hidden = identity.roles.hidden();
         GroupMachine {
             accepts: Some(identity.accepts()),
+            inbound: Some(identity.roles.effective_inbound()),
+            hidden: (declared.is_some() || hidden != Hidden::No).then_some(hidden),
             ..GroupMachine::new(
                 addr.id.clone(),
                 identity.host_name.clone(),
@@ -1536,6 +1572,7 @@ impl Shared {
 
     fn group_info(&self, state: &State, addr: &EndpointAddrSnapshot) -> Option<GroupInfo> {
         let group = state.identity.group.as_ref()?;
+        let roles = &state.identity.roles;
         Some(GroupInfo {
             id: group.state.id.clone(),
             name: group.state.name.clone(),
@@ -1551,6 +1588,21 @@ impl Shared {
                     accepts_projects: machine.accepts.map(|accepts| accepts.projects),
                     accepts_updates: machine.build.as_ref().map(|build| build.updates),
                     version: machine.build.as_ref().map(|build| build.version.clone()),
+                    inbound: machine.inbound,
+                    hidden: machine.hidden,
+                })
+                .collect(),
+            devices: group
+                .state
+                .devices
+                .iter()
+                .filter(|device| device.is_member())
+                .map(|device| GroupDeviceInfo {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                    platform: device.platform.clone(),
+                    brought_by: device.brought_by.clone(),
+                    window: device.window,
                 })
                 .collect(),
             declined: group
@@ -1574,10 +1626,10 @@ impl Shared {
                         .map(|version| version.protocol_version),
                 })
                 .collect(),
-            accept_threads: state.identity.accepts().threads,
-            accept_projects: state.identity.accepts().projects,
-            accept_updates: state.identity.accept_updates,
-            device_access: state.identity.device_access,
+            accept_threads: roles.takes_threads(),
+            accept_projects: roles.takes_projects(),
+            accept_updates: roles.accept_updates,
+            device_access: roles.device_access(),
         })
     }
 
@@ -1598,7 +1650,128 @@ impl Shared {
             .collect()
     }
 
-    fn group_action(self: &Arc<Self>, action: GroupAction) -> io::Result<()> {
+    fn changed_roles(
+        &self,
+        action: &GroupAction,
+        roles: MachineRoles,
+        origin: Origin,
+    ) -> io::Result<Option<MachineRoles>> {
+        let host = self.host_name();
+        let refused = |message: String| io::Error::new(io::ErrorKind::PermissionDenied, message);
+        let unlocked = || {
+            if roles.invisible {
+                Err(refused(format!(
+                    "«{host}» is invisible to the group; turn that off on the machine itself first"
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        let closing = |on: bool, already: bool| {
+            if on
+                && !already
+                && origin == Origin::Remote
+                && !self.own_interfaces.lock().unwrap().any()
+            {
+                Err(refused(format!(
+                    "«{host}» has no window or browser entry of its own to undo this from"
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        let opening = |off: bool| {
+            if off && roles.invisible && origin == Origin::Remote {
+                Err(refused(format!(
+                    "«{host}» is invisible to the group; only the machine itself turns that off"
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        Ok(Some(match *action {
+            GroupAction::SetInbound(inbound) => {
+                unlocked()?;
+                MachineRoles { inbound, ..roles }
+            }
+            GroupAction::SetAcceptThreads(accept) => {
+                unlocked()?;
+                let inbound = match (accept, roles.inbound) {
+                    (false, _) => Inbound::Off,
+                    (true, Inbound::Off) => Inbound::Dispatch,
+                    (true, Inbound::ReadOnly) => {
+                        return Err(refused(format!(
+                            "«{host}» lets other machines' threads only read it; change that from a newer Tcode"
+                        )));
+                    }
+                    (true, inbound) => inbound,
+                };
+                MachineRoles { inbound, ..roles }
+            }
+            GroupAction::SetListed(listed) => {
+                unlocked()?;
+                MachineRoles { listed, ..roles }
+            }
+            GroupAction::SetAcceptProjects(accept_projects) => {
+                unlocked()?;
+                MachineRoles {
+                    accept_projects,
+                    ..roles
+                }
+            }
+            GroupAction::SetAcceptUpdates(accept_updates) => {
+                unlocked()?;
+                MachineRoles {
+                    accept_updates,
+                    ..roles
+                }
+            }
+            GroupAction::SetViewOnly(view_only) => {
+                closing(view_only, roles.view_only)?;
+                MachineRoles { view_only, ..roles }
+            }
+            GroupAction::SetInvisible(invisible) => {
+                closing(invisible, roles.invisible)?;
+                opening(!invisible)?;
+                MachineRoles { invisible, ..roles }
+            }
+            GroupAction::SetDeviceAccess(access) => {
+                let (view_only, invisible) = match access {
+                    GroupDeviceAccess::Operate => (false, false),
+                    GroupDeviceAccess::View => (true, false),
+                    GroupDeviceAccess::None => (roles.view_only, true),
+                };
+                closing(view_only, roles.view_only)?;
+                closing(invisible, roles.invisible)?;
+                opening(!invisible)?;
+                MachineRoles {
+                    view_only,
+                    invisible,
+                    ..roles
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    fn set_roles(&self, roles: MachineRoles) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let before = state.identity.roles;
+        self.mutate_identity(&mut state, |identity| {
+            identity.roles = roles;
+            Ok(())
+        })?;
+        if before.device_access() != roles.device_access() {
+            for id in full_device_ids(&state.identity) {
+                close_device(&mut state, &id, 5, b"access changed");
+            }
+        }
+        drop(state);
+        self.group_wake.notify_one();
+        Ok(())
+    }
+
+    fn group_action(self: &Arc<Self>, action: GroupAction, origin: Origin) -> io::Result<()> {
         let action = match action {
             GroupAction::Join { link, address } => {
                 return self.join_group(&link, address.as_deref());
@@ -1606,13 +1779,15 @@ impl Shared {
             GroupAction::Leave => return self.leave_group(),
             action => action,
         };
+        let roles = self.state.lock().unwrap().identity.roles;
+        if let Some(roles) = self.changed_roles(&action, roles, origin)? {
+            return self.set_roles(roles);
+        }
         let by = self.endpoint.id().to_string();
         let addr = self.snapshot();
         let mut state = self.state.lock().unwrap();
         let previous = state.identity.clone();
         let mut removed = None;
-        let mut switched = false;
-        let mut access_changed = false;
         let no_group = || io::Error::new(io::ErrorKind::NotFound, "this machine is not in a group");
         match action {
             GroupAction::Create { name } => {
@@ -1624,42 +1799,26 @@ impl Shared {
                 }
                 let local = local_device(&self.data_dir)?;
                 let mut group = GroupState::new(new_secret(), group_name(name)?);
-                group.set_machine(
-                    self.this_machine(&state.identity, &addr),
-                    Membership::Member,
-                    &by,
-                );
+                group.admit_machine(self.this_machine(&state.identity, &addr), &by);
                 state.identity.group = Some(GroupRecord {
                     state: group,
                     declined: Vec::new(),
                 });
                 self.bring_devices(&mut state.identity, local);
             }
-            GroupAction::RemoveMachine(id) => {
-                if id == by {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "leave the group to remove this machine",
-                    ));
-                }
-                let group = state.identity.group.as_mut().ok_or_else(no_group)?;
-                let machine = group
-                    .state
-                    .machine(&id)
-                    .filter(|machine| machine.entry.is_member())
-                    .cloned()
-                    .ok_or_else(|| missing("machine"))?;
-                group
-                    .state
-                    .set_machine(machine.clone(), Membership::Removed, &by);
-                removed = Some(machine);
+            GroupAction::RemoveMachine(machine) => {
+                removed = Some(self.remove_machine(&mut state.identity, &machine, &[], &by)?);
+            }
+            GroupAction::RemoveMachineAndDevices { machine, devices } => {
+                removed =
+                    Some(self.remove_machine(&mut state.identity, &machine, &devices, &by)?);
             }
             GroupAction::Admit(id) => {
                 let group = state.identity.group.as_mut().ok_or_else(no_group)?;
                 let device = group
                     .state
                     .device(&id)
-                    .filter(|device| device.entry.is_member())
+                    .filter(|device| device.is_member())
                     .cloned()
                     .ok_or_else(|| missing("group device"))?;
                 group.declined.retain(|declined| declined.id != id);
@@ -1681,57 +1840,70 @@ impl Shared {
                     return Err(missing("machine"));
                 }
             }
-            GroupAction::SetAcceptThreads(_)
-            | GroupAction::SetAcceptProjects(_)
-            | GroupAction::SetAcceptUpdates(_)
-            | GroupAction::SetDeviceAccess(_) => {
-                state.identity.group.as_ref().ok_or_else(no_group)?;
-                match action {
-                    GroupAction::SetAcceptThreads(accept) => state.identity.accept_threads = accept,
-                    GroupAction::SetAcceptProjects(accept) => {
-                        state.identity.accept_projects = accept
-                    }
-                    GroupAction::SetAcceptUpdates(accept) => state.identity.accept_updates = accept,
-                    GroupAction::SetDeviceAccess(access) => {
-                        access_changed = state.identity.device_access != access;
-                        state.identity.device_access = access;
-                    }
-                    _ => unreachable!(),
-                }
-                switched = true;
-            }
-            GroupAction::Join { .. } | GroupAction::Leave => unreachable!(),
+            _ => unreachable!("joining, leaving and roles are handled above"),
         }
         self.commit(&mut state, previous)?;
-        if access_changed {
-            for id in full_device_ids(&state.identity) {
-                close_device(&mut state, &id, 5, b"access changed");
-            }
-        }
         drop(state);
-        if switched {
-            self.group_wake.notify_one();
-        }
         if let Some(machine) = removed {
             self.tasks.spawn(self.clone().sync_with(machine));
         }
         Ok(())
     }
 
+    fn remove_machine(
+        &self,
+        identity: &mut HostIdentity,
+        machine: &str,
+        devices: &[String],
+        by: &str,
+    ) -> io::Result<GroupMachine> {
+        if machine == by {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "leave the group to remove this machine",
+            ));
+        }
+        let group = identity.group.as_mut().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "this machine is not in a group")
+        })?;
+        let known = group
+            .state
+            .machine(machine)
+            .filter(|known| known.is_member())
+            .cloned()
+            .ok_or_else(|| missing("machine"))?;
+        group.state.remove_machine(machine, by);
+        for device in devices {
+            if group.state.device(device).is_some_and(|d| d.is_member()) {
+                group.state.remove_device(device, by);
+            }
+        }
+        Ok(known)
+    }
+
     fn bring_devices(&self, identity: &mut HostIdentity, local: Option<(EndpointId, DeviceClaim)>) {
+        let by = self.endpoint.id().to_string();
         for id in full_device_ids(identity) {
-            self.introduce(identity, &id);
+            let Some(device) = identity.devices.iter().find(|device| device.id == id) else {
+                continue;
+            };
+            let (name, platform) = (device.name.clone(), device.platform.clone());
+            if let Some(group) = &mut identity.group {
+                group
+                    .state
+                    .admit_device(&id, &name, platform.as_deref(), &by, Some((&by, false)));
+            }
         }
         if let Some((id, claim)) = local
             && let Some(group) = &mut identity.group
         {
             let (name, platform) = claim.normalized();
-            group.state.set_device(
+            group.state.admit_device(
                 &id.to_string(),
                 &name,
                 platform.as_deref(),
-                Membership::Member,
-                &self.endpoint.id().to_string(),
+                &by,
+                Some((&by, true)),
             );
         }
     }
@@ -1778,6 +1950,7 @@ impl Shared {
                     id: device.id.clone(),
                     name: device.name.clone(),
                     platform: device.platform.clone(),
+                    window: false,
                 })
                 .collect();
             if let Some((device_id, claim)) = local_device(&self.data_dir)? {
@@ -1786,6 +1959,7 @@ impl Shared {
                     id: device_id.to_string(),
                     name,
                     platform,
+                    window: true,
                 });
             }
             let this = self.this_machine(&state.identity, &addr);
@@ -1822,8 +1996,9 @@ impl Shared {
             ));
         }
         let previous = state.identity.clone();
-        let mut joined = joined;
+        let mut joined = GroupState::adopt(joined, &id);
         joined.learn_hints(&invite.host_id, hints.relay, hints.addrs);
+        state.identity.left.retain(|left| left.id != joined.id);
         state.identity.group = Some(GroupRecord {
             state: joined,
             declined: Vec::new(),
@@ -1833,22 +2008,25 @@ impl Shared {
 
     fn leave_group(self: &Arc<Self>) -> io::Result<()> {
         let id = self.endpoint.id().to_string();
-        let leaving = {
-            let state = self.state.lock().unwrap();
+        let (leaving, peers) = {
+            let mut state = self.state.lock().unwrap();
             let Some(group) = &state.identity.group else {
                 return Ok(());
             };
             let mut leaving = group.state.clone();
-            if let Some(this) = leaving.machine(&id).cloned() {
-                leaving.set_machine(this, Membership::Removed, &id);
-            }
-            leaving
+            leaving.remove_machine(&id, &id);
+            let peers: Vec<GroupMachine> = group
+                .state
+                .member_machines()
+                .filter(|machine| machine.id != id)
+                .cloned()
+                .collect();
+            let previous = state.identity.clone();
+            let gone = leaving.roster();
+            self.leave_record(&mut state.identity, &leaving, &id);
+            self.clear_group_membership(&mut state, previous, Some(gone))?;
+            (leaving, peers)
         };
-        let peers: Vec<GroupMachine> = leaving
-            .member_machines()
-            .filter(|machine| machine.id != id)
-            .cloned()
-            .collect();
         run_blocking(async {
             let line = GroupLine::Sync { state: leaving };
             let tells: Vec<_> = peers
@@ -1870,10 +2048,19 @@ impl Shared {
                 let _ = tell.await;
             }
         });
-        let mut state = self.state.lock().unwrap();
-        let previous = state.identity.clone();
-        let gone = previous.group.as_ref().map(|group| group.state.roster());
-        self.clear_group_membership(&mut state, previous, gone)
+        Ok(())
+    }
+
+    fn leave_record(&self, identity: &mut HostIdentity, group: &GroupState, id: &str) {
+        let Some(row) = group.machine(id) else {
+            return;
+        };
+        identity.left.retain(|left| left.id != group.id);
+        identity.left.push(LeftGroup {
+            id: group.id.clone(),
+            name: group.name.clone(),
+            row: row.clone(),
+        });
     }
 
     fn forget_group(&self, identity: &mut HostIdentity) {
@@ -1950,15 +2137,22 @@ impl Shared {
         if theirs.id != group.state.id {
             return Ok(());
         }
+        let local = local_device(&self.data_dir)?.map(|(device, _)| device.to_string());
         let previous = state.identity.clone();
         let Some(group) = &mut state.identity.group else {
             return Ok(());
         };
-        let changed = group.state.merge(theirs);
+        let changed = group.state.merge(theirs, &id);
         let hinted = group.state.learn_hints(peer, hints.relay, hints.addrs);
         if !group.state.is_member_machine(&id) {
-            let gone = group.state.roster();
-            return self.clear_group_membership(state, previous, Some(gone));
+            let gone = group.state.clone();
+            let revoked = state.identity.apply_group(local.as_deref());
+            self.leave_record(&mut state.identity, &gone, &id);
+            self.clear_group_membership(state, previous, Some(gone.roster()))?;
+            for device in revoked {
+                close_device(state, &device, 3, b"revoked");
+            }
+            return Ok(());
         }
         if changed {
             self.commit(state, previous)
@@ -1982,53 +2176,24 @@ impl Shared {
         let Some(known) = group.state.machine(&this.id) else {
             return;
         };
+        if !known.is_member() {
+            return;
+        }
         let version = self.version();
-        let updates = state.identity.accept_updates;
+        let updates = state.identity.roles.remote_updates();
         let build_current = known
             .build
             .as_ref()
             .is_some_and(|build| build.version == version && build.updates == updates);
-        if !known.entry.is_member() {
-            return;
-        }
-        if !build_current {
-            let previous = state.identity.clone();
-            if let Some(group) = &mut state.identity.group {
-                group.state.set_build(&this.id, version, updates);
-            }
-            if let Err(error) = self.commit(&mut state, previous) {
-                log::warn!("could not record this machine's version: {error}");
-            }
-        }
-        let Some(known) = state
-            .identity
-            .group
-            .as_ref()
-            .and_then(|group| group.state.machine(&this.id))
-        else {
+        let previous = state.identity.clone();
+        let Some(group) = &mut state.identity.group else {
             return;
         };
-        if (
-            &known.name,
-            &known.traverse,
-            &known.relay,
-            &known.addrs,
-            &known.accepts,
-        ) == (
-            &this.name,
-            &this.traverse,
-            &this.relay,
-            &this.addrs,
-            &this.accepts,
-        ) {
-            return;
-        }
-        let previous = state.identity.clone();
-        let by = this.id.clone();
-        if let Some(group) = &mut state.identity.group {
-            group.state.set_machine(this, Membership::Member, &by);
-        }
-        if let Err(error) = self.commit(&mut state, previous) {
+        let rebuilt = !build_current && group.state.set_build(&this.id, version, updates);
+        let updated = group.state.update_own(&this);
+        if (rebuilt || updated)
+            && let Err(error) = self.commit(&mut state, previous)
+        {
             log::warn!("could not record this machine's group entry: {error}");
         }
     }
@@ -2067,7 +2232,7 @@ impl Shared {
             }
         }
         addrs.truncate(MAX_ADDRS);
-        group.state.set_machine(
+        group.state.admit_machine(
             GroupMachine::new(
                 remote.to_owned(),
                 machine.name.trim().to_owned(),
@@ -2075,19 +2240,18 @@ impl Shared {
                 machine.relay.clone().or(hints.relay),
                 addrs,
             ),
-            Membership::Member,
             &by,
         );
         for device in &machine.devices {
             if group.state.device(&device.id).is_some() {
                 continue;
             }
-            group.state.set_device(
+            group.state.admit_device(
                 &device.id,
                 device.name.trim(),
                 device.platform.as_deref(),
-                Membership::Member,
                 &by,
+                Some((remote, device.window)),
             );
         }
         if let Err(error) = self.commit(&mut state, previous) {
@@ -2105,24 +2269,28 @@ impl Shared {
     fn accept_sync(&self, remote: &str, theirs: GroupState, hints: Hints) -> GroupLine {
         let rejected = |reason| GroupLine::Rejected { reason };
         let mut state = self.state.lock().unwrap();
-        let Some(group) = &state.identity.group else {
-            return rejected(GroupRejection::NotMember);
+        let current = state
+            .identity
+            .group
+            .as_ref()
+            .filter(|group| group.state.id == theirs.id);
+        let Some(group) = current else {
+            let left = state.identity.left.iter().find(|left| left.id == theirs.id);
+            return match left {
+                Some(left) => GroupLine::Sync {
+                    state: GroupState {
+                        machines: vec![left.row.clone()],
+                        ..GroupState::new(left.id.clone(), left.name.clone())
+                    },
+                },
+                None => rejected(GroupRejection::NotMember),
+            };
         };
-        if theirs.id != group.state.id {
+        if group.state.machine(remote).is_none() {
             return rejected(GroupRejection::NotMember);
         }
-        match group.state.machine(remote) {
-            None => return rejected(GroupRejection::NotMember),
-            Some(machine) if !machine.entry.is_member() => {
-                return GroupLine::Sync {
-                    state: GroupState {
-                        machines: vec![machine.clone()],
-                        devices: Vec::new(),
-                        ..GroupState::new(group.state.id.clone(), group.state.name.clone())
-                    },
-                };
-            }
-            Some(_) => {}
+        if let Some(told) = group.state.told_to_removed(remote) {
+            return GroupLine::Sync { state: told };
         }
         if let Err(error) = self.absorb(&mut state, remote, theirs, hints) {
             log::error!("could not record the group state from {remote}: {error}");
@@ -2712,7 +2880,7 @@ impl StreamTask {
                                 id,
                                 result: if full {
                                     self.shared
-                                        .hosting(action)
+                                        .hosting(action, Origin::Remote)
                                         .map(tcode_protocol::QueryResponse::Hosting)
                                 } else {
                                     Err(only_full())
@@ -2726,7 +2894,7 @@ impl StreamTask {
                             let events = self.shared.hosting_listeners.subscribe();
                             let reply = tcode_protocol::encode_line(&hosting_reply(
                                 id,
-                                self.shared.hosting(HostingAction::State),
+                                self.shared.hosting(HostingAction::State, Origin::Remote),
                             ))
                             .map_err(|error| io::Error::other(error.message))?;
                             let outbound = outbound.clone();
@@ -2847,22 +3015,31 @@ impl StreamTask {
         mut send: SendStream,
     ) -> io::Result<()> {
         let remote = self.connection.remote_id();
+        let remote_updates = self
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .identity
+            .roles
+            .remote_updates();
         let caller = match self.shared.member_machine(&remote.to_string()) {
-            Some(machine_name) => {
-                if self.shared.state.lock().unwrap().identity.accept_updates {
-                    Ok(Principal::Machine {
-                        machine_id: remote.to_string(),
-                        machine_name,
-                    })
-                } else {
-                    Err(tcode_protocol::UpdateReply::OFF)
-                }
-            }
+            Some(machine_name) => Ok(Principal::Machine {
+                machine_id: remote.to_string(),
+                machine_name,
+            }),
             None => match self.shared.principal(remote) {
                 Ok(Principal::Full) => Ok(Principal::Full),
                 _ => Err(tcode_protocol::UpdateReply::NOT_ALLOWED),
             },
-        };
+        }
+        .and_then(|principal| {
+            if remote_updates {
+                Ok(principal)
+            } else {
+                Err(tcode_protocol::UpdateReply::OFF)
+            }
+        });
         let mut reply = match caller {
             Ok(principal) => machines::ask_update(&self.shared.mux, principal, request).await,
             Err(reason) => tcode_protocol::UpdateReply::refused(reason),
