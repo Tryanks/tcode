@@ -161,7 +161,6 @@ impl MachineUpdates {
         cx.notify();
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(super) fn answered(&mut self, machines: Vec<String>, cx: &mut Context<Self>) -> Task<()> {
         let (done, answered) = async_channel::bounded(1);
         self.awaiting.push((machines, done));

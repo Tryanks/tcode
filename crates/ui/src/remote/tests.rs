@@ -339,3 +339,16 @@ fn a_member_not_listed_on_devices_is_left_off_the_machines_page(cx: &mut TestApp
         );
     }
 }
+
+#[gpui::test]
+fn a_machine_closed_to_devices_reads_as_closed_not_offline(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let host = crate::test_client::ScriptedHost::remote("nas", "NAS", cx);
+    host.link
+        .set_connection_state(tcode_client::ConnectionState::Offline {
+            reason: tcode_client::ConnectionFailure::AccessClosed,
+        });
+    cx.run_until_parked();
+    let line = cx.update(|cx| connection_label(host.store.read(cx), cx));
+    assert_eq!(line, "Invisible to the group");
+}

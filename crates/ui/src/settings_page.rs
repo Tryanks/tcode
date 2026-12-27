@@ -101,6 +101,8 @@ enum Section {
     Spaces,
     #[cfg(feature = "remote-hosting")]
     MachineSpaces,
+    #[cfg(not(target_family = "wasm"))]
+    MachineGroup,
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Group,
     #[cfg(feature = "remote-hosting")]
@@ -122,6 +124,8 @@ const SECTIONS: &[Section] = &[
     Section::Traverse,
     #[cfg(feature = "remote-hosting")]
     Section::MachineSpaces,
+    #[cfg(not(target_family = "wasm"))]
+    Section::MachineGroup,
     Section::Voice,
     Section::Threads,
     Section::Control,
@@ -293,6 +297,8 @@ impl Section {
             Self::Spaces => m!("spaces", Users, "settings.spaces", device_or_machine()),
             #[cfg(feature = "remote-hosting")]
             Self::MachineSpaces => m!("machine-spaces", Users, "settings.spaces", G::Machine),
+            #[cfg(not(target_family = "wasm"))]
+            Self::MachineGroup => m!("machine-group", HardDrive, "settings.group", G::Machine),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
             Self::Group => m!("group", HardDrive, "settings.group", device_or_machine()),
             #[cfg(feature = "remote-hosting")]
@@ -320,6 +326,8 @@ impl Section {
             Self::Traverse => cx.hosting,
             #[cfg(feature = "remote-hosting")]
             Self::MachineSpaces => cx.remote_attachment,
+            #[cfg(not(target_family = "wasm"))]
+            Self::MachineGroup => cx.remote_attachment,
             Self::Voice => cx.voice,
             _ => true,
         }
@@ -398,6 +406,8 @@ pub struct SettingsPage {
     source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     remote: RemotePanels,
+    #[cfg(not(target_family = "wasm"))]
+    machine_group: Entity<crate::remote::GroupSection>,
     title_model_picker: Entity<ProviderModelPicker>,
     device_name_input: SettingsInput,
     section: Section,
@@ -635,6 +645,10 @@ impl SettingsPage {
         });
         #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
         let remote = RemotePanels::new(&store, window, cx);
+        #[cfg(not(target_family = "wasm"))]
+        let machine_group = cx.new(|cx| {
+            crate::remote::GroupSection::new(store.clone(), crate::remote::spaces::for_store, cx)
+        });
         let home_url_input = cx.new(|cx| InputState::new(window, cx));
         let network_proxy_input = cx.new(|cx| InputState::new(window, cx));
         let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
@@ -688,6 +702,8 @@ impl SettingsPage {
             source_control_panel,
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
             remote,
+            #[cfg(not(target_family = "wasm"))]
+            machine_group,
             title_model_picker,
             device_name_input: SettingsInput {
                 state: device_name_input.clone(),
@@ -1217,6 +1233,8 @@ impl SettingsPage {
             Section::Spaces => v_flex().child(self.remote.spaces.clone()),
             #[cfg(feature = "remote-hosting")]
             Section::MachineSpaces => v_flex().child(self.remote.machine_spaces.clone()),
+            #[cfg(not(target_family = "wasm"))]
+            Section::MachineGroup => v_flex().child(self.machine_group.clone()),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
             Section::Group => v_flex().child(self.remote.group.clone()),
             #[cfg(feature = "remote-hosting")]

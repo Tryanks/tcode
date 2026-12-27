@@ -27,7 +27,6 @@ mod traverse;
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod group;
 mod qr;
 pub(crate) mod spaces;
@@ -35,7 +34,6 @@ mod updates;
 
 #[cfg(target_family = "wasm")]
 pub(crate) use access::AccessSection;
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
 pub use hosting::{HostingPanel, RemoteController, machine_name};
@@ -330,7 +328,6 @@ fn sync_countdown<V: 'static>(
     }
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn footnote_with_docs(
     text: impl Into<SharedString>,
     anchor: &str,
@@ -918,7 +915,7 @@ impl RemotePanel {
             part("reason"),
             reason
                 .as_ref()
-                .map(|reason| failure_description(reason, Some(&host), needs_pairing)),
+                .map(|reason| failure_description(reason, Some(host), needs_pairing)),
             window,
             cx,
         )
@@ -1845,7 +1842,6 @@ pub(crate) fn version_label(app_version: &str, protocol_version: u32) -> String 
     }
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn device_label(name: &str, platform: Option<&str>) -> String {
     match platform {
         Some(platform) => format!("{name} · {platform}"),
@@ -1911,6 +1907,9 @@ fn connection_line(
         ConnectionState::Reconnecting { .. } => {
             tr_s!("remote.state.reconnecting")
         }
+        ConnectionState::Offline {
+            reason: reason @ tcode_client::ConnectionFailure::AccessClosed,
+        } => failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown),
         ConnectionState::Offline { reason } => format!(
             "{} · {}",
             tr!("remote.path.offline"),
@@ -1984,6 +1983,10 @@ fn failure_description(
         tcode_client::ConnectionFailure::Unreachable(Some(cause)) => {
             tr_s!("remote.failure.unreachable_cause", reason = cause)
         }
+        tcode_client::ConnectionFailure::AccessClosed if host.is_some_and(closed_as_older) => {
+            tr_s!("remote.failure.closed_older_hint")
+        }
+        tcode_client::ConnectionFailure::AccessClosed => tr_s!("remote.failure.closed_hint"),
         reason => failure_label(reason, host, pair_again_shown),
     }
 }

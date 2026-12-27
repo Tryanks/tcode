@@ -2083,8 +2083,10 @@ remote:
     machine_too_old: "这台主机运行的是 %{version}，对本应用来说太旧 · 请更新主机上的 Tcode"
     app_too_old: "这台主机运行的是 %{version}，对本应用来说太新 · 请更新本应用"
     host_closed: "主机已关闭连接"
-    closed: "对主机组隐身 · 只能在那台主机上关闭"
-    closed_older: "其他设备不能打开它 · 只能在那台主机上更改"
+    closed: "对主机组隐身"
+    closed_hint: "对主机组隐身 · 只能在那台主机上关闭"
+    closed_older: "不允许其他设备打开"
+    closed_older_hint: "其他设备不能打开它 · 只能在那台主机上更改"
   state:
     connected: "已连接"
     reconnecting: "正在重新连接"
@@ -2376,7 +2378,7 @@ group:
     confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
     title: "可以从别处更新本机"
-    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机时不接受。"
+    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机或本机对主机组隐身时不接受。"
   invisible:
     title: "对主机组隐身"
     description: "本机照常使用组内其他主机，但你的设备和其他主机上的线程不再列出它，它也拒绝它们的一切请求。"
@@ -2399,6 +2401,8 @@ group:
     devices: "同时从所有主机移除这些设备："
     window: "%{device} · %{machine} 自己的窗口"
     brought: "%{device} · 由 %{machine} 带入"
+    paired: "%{device} · %{when}配对"
+    id: "%{device} · %{id}"
   failed: "无法更新主机组：%{error}"
   leave: "退出主机组"
   leave_title: "退出「%{name}」？"
@@ -2444,7 +2448,7 @@ group:
       downloaded: "Tcode %{version} 已在那台 Mac 的「下载」文件夹中，请在那里打开安装"
       now: "立即重启"
       refused:
-        off: "它不允许组内主机为它更新"
+        off: "它不接受从别处更新"
         not_allowed: "它不允许本设备更新它"
         too_old: "它运行的 Tcode 太旧，无法从这里更新；请在那台主机上更新"
         busy: "它正在安装另一个更新"

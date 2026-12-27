@@ -1036,6 +1036,33 @@ fn open_remove_machine(
     } else {
         Vec::new()
     };
+    let paired: std::collections::HashMap<String, u64> = spaces
+        .read(cx)
+        .devices()
+        .iter()
+        .map(|device| (device.id.clone(), device.created_unix))
+        .collect();
+    let now = crate::time::now_local(cx);
+    let devices: Vec<(String, String)> = devices
+        .iter()
+        .map(|(id, label)| {
+            let shared = devices.iter().filter(|(_, other)| other == label).count() > 1;
+            let label = match paired.get(id) {
+                Some(at) if shared => ts!(
+                    "remove_machine.paired",
+                    device = label.as_str(),
+                    when = crate::time::format_moment(*at, now)
+                ),
+                _ if shared => ts!(
+                    "remove_machine.id",
+                    device = label.as_str(),
+                    id = id.chars().take(8).collect::<String>()
+                ),
+                _ => label.clone(),
+            };
+            (id.clone(), label)
+        })
+        .collect();
     let chosen: Rc<std::cell::RefCell<std::collections::BTreeSet<String>>> =
         Rc::new(std::cell::RefCell::new(
             group
@@ -1165,6 +1192,7 @@ pub(crate) fn confirm_group_removal(
     );
 }
 
+#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .text_secondary(compact, cx)
@@ -1172,7 +1200,6 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl Into
         .child(t!("invitation_note", name = group.to_owned()))
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn act(spaces: &Entity<Spaces>, action: GroupAction, window: &mut Window, cx: &mut App) {
     let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
     report("group.failed", task, window, cx);

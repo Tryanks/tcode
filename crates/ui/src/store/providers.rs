@@ -343,7 +343,6 @@ impl WorkspaceStore {
         self.providers_replica.tcode_update.clone()
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn update_machine(
         &self,
         machine: Option<&str>,
