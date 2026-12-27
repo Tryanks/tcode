@@ -69,7 +69,15 @@ pub(crate) fn row_summary(
     let line = if !enabled {
         tr_s!("providers.status.disabled")
     } else if profiles.len() > 1 {
-        tr_s!("providers.harness.profile_count", count = profiles.len())
+        let key = if profiles
+            .iter()
+            .any(|(profile, _)| profile.is_endpoint_profile())
+        {
+            "providers.harness.profile_count"
+        } else {
+            "providers.harness.account_count"
+        };
+        tr_s!(key, count = profiles.len())
     } else {
         builtin
             .auth

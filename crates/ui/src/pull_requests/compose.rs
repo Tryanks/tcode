@@ -100,9 +100,11 @@ pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str
             number = number,
             new = super::short(actual)
         ),
-        PullRequestRejection::LayerNotOpen { number, .. }
-        | PullRequestRejection::LayerDraft { number } => {
+        PullRequestRejection::LayerNotOpen { number, .. } => {
             t!("stack.changed_state", number = number)
+        }
+        PullRequestRejection::LayerDraft { number } => {
+            t!("stack.changed_draft", number = number)
         }
         PullRequestRejection::NoPushAccess { numbers } => t!(
             "stack.result_no_push",
@@ -131,7 +133,7 @@ pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str
 pub(super) fn uncertain_body(host_name: &str) -> String {
     ts!(
         "result.uncertain_body",
-        message = t!("result.connection_lost").into_owned(),
+        message = t!("result.no_clear_answer").into_owned(),
         host_name = host_name
     )
 }
@@ -204,7 +206,7 @@ fn toast(
                 PullRequestActionResult::Rejected(rejection) => {
                     rejection_reason(rejection, host_name)
                 }
-                _ => ts!("result.connection_lost"),
+                _ => ts!("result.no_clear_answer"),
             };
             if let Write::Review(_) = write {
                 return Some(

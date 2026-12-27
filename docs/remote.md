@@ -144,6 +144,12 @@ earlier releases, are read as they are and turned into those settings once:
   machine whose **Accept new devices** is off, which is also wider than
   before.
 
+A `tcode-headless` built without `web` has neither a window nor a browser
+page, so nothing can turn **Other devices may only view** or **Invisible to
+the group** off on it. If such a machine carried one of them over from an
+earlier Tcode, stop it, set `view_only` and `invisible` under `roles` in
+`traverse.json` to `false`, and start it again.
+
 An older build reads only the versions it knows, so it refuses a file this
 build wrote. Loading a version 2 file migrates existing paired devices to
 explicit full access and starts with no spaces. Existing devices do not become
@@ -959,8 +965,11 @@ requests from the group are refused.
 
 Version 0.5.9 and older have no updater. Install 0.6.0 over them by hand, once.
 
-Turn off **Let the group's machines update Tcode here** on its group page to
-refuse requests from the group.
+Turn off **Can be updated from elsewhere** in **Settings → Machine group** on
+a machine to refuse every request to update it that does not come from its
+own window, its browser page or its own automatic updates. A machine that
+only lets other devices view it, or is invisible to the group, refuses them
+too.
 
 ### Build with browser support
 

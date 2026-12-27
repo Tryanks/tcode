@@ -435,16 +435,10 @@ impl Composer {
         if let Err(error) = validate_attachment(name, &image.mime, size) {
             return Some(attach_error_message(&error).into());
         }
+        let link = self.workspace_store.read(cx).attachment_link();
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
-        (self.image_verdict(size, cx) == TransferVerdict::Reject).then(|| {
-            tr_s!(
-                "attach.relay_rejected",
-                name = name,
-                size = format_size(size),
-                limit = format_size(limit)
-            )
-            .into()
-        })
+        (transfer_verdict(link, size, limit) == TransferVerdict::Reject)
+            .then(|| crate::attachments::transfer_rejected_message(link, name, size, limit).into())
     }
 
     fn admit_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {

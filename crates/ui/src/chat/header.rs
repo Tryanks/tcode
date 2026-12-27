@@ -1488,7 +1488,7 @@ impl ChatView {
                             .aria_label(label)
                             .text_color(muted);
                         if let Some(hint) = item.hint {
-                            let text: SharedString = tr!(git_hint_key(hint)).into();
+                            let text: SharedString = tr!(git_menu_hint_key(action, hint)).into();
                             row = row.with_text_tooltip(text);
                         }
                         row.into_any_element()

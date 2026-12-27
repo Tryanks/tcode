@@ -669,11 +669,11 @@ impl PullRequestView {
                     .id(ss!("pr-viewed-unknown-{file}"))
                     .flex_none()
                     .child(crate::muted_icon(IconName::CircleQuestionMark, cx))
-                    .with_text_tooltip(tr!(if unreadable {
-                        "pull_requests.files.viewed_unreadable"
+                    .with_text_tooltip(if unreadable {
+                        t!("files.viewed_unreadable")
                     } else {
-                        "pull_requests.files.viewed_unknown"
-                    }))
+                        t!("files.viewed_unknown", host_name = self.host_name(cx))
+                    })
                     .into_any_element(),
                 cx,
             ));
@@ -765,7 +765,7 @@ impl PullRequestView {
                     .is_some_and(|viewed| !viewed.complete);
             let host_marks = self.capabilities().map(|host| host.host_viewed_marks);
             let tooltip = if unknown || host_marks.is_none() {
-                t!("files.viewed_unknown")
+                t!("files.viewed_unknown", host_name = self.host_name(cx))
             } else if host_marks == Some(true) {
                 t!(
                     "files.viewed_owner_anonymous",

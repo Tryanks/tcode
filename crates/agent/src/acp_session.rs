@@ -802,8 +802,7 @@ impl Session {
     ) -> Option<Map<String, Value>> {
         let (answer, answered) = smol::channel::bounded(1);
         let request_id = self.with_state(|state| {
-            state.input_seq += 1;
-            let request_id = format!("acp-input-{}", state.input_seq);
+            let request_id = format!("acp-input-{}", uuid::Uuid::new_v4());
             state.inputs.insert(request_id.clone(), answer);
             request_id
         });
@@ -2630,9 +2629,7 @@ pub(crate) struct State {
     tools: HashMap<String, ToolState>,
     text: Option<TextStream>,
     approvals: HashMap<String, Sender<ApprovalDecision>>,
-    approval_seq: u64,
     inputs: HashMap<String, Sender<Map<String, Value>>>,
-    input_seq: u64,
     terminal_seq: u64,
     terminals: HashMap<String, Arc<Terminal>>,
     usage: Option<TokenUsage>,
@@ -2670,8 +2667,7 @@ impl State {
 
     fn begin_approval(&mut self) -> (String, Option<String>, Receiver<ApprovalDecision>) {
         let (responder, decided) = smol::channel::bounded(1);
-        self.approval_seq += 1;
-        let id = format!("acp-approval-{}", self.approval_seq);
+        let id = format!("acp-approval-{}", uuid::Uuid::new_v4());
         self.approvals.insert(id.clone(), responder);
         (id, self.turn().map(str::to_owned), decided)
     }

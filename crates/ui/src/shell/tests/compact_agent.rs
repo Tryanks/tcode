@@ -272,3 +272,60 @@ fn a_command_of_an_agent_beside_its_lead_opens_over_the_agent(cx: &mut TestAppCo
     assert!(!bound("terminal-window-7", cx));
     assert!(bound("chat-side-header", cx));
 }
+
+#[gpui::test]
+fn phone_message_index_jumps_and_returns_to_the_reading_position(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, host, cx, reading) = mount_lead_scrolled(cx);
+    click_settle("thread-message-directory", cx);
+    let answer = |query: &str| {
+        host.drain_observed();
+        let id = host
+            .observed
+            .borrow()
+            .iter()
+            .find_map(|line| match &line.payload {
+                ClientPayload::Query(tcode_protocol::Query::ThreadMessages {
+                    session_id,
+                    query: asked,
+                }) if session_id == "thread-1" && asked == query => Some(line.id),
+                _ => None,
+            })
+            .expect("the index of the open thread");
+        let messages = (0..24)
+            .map(|i| tcode_protocol::MessageMark {
+                number: i + 1,
+                turn: i,
+                entry_id: format!("message-{i}"),
+                text: format!("Keep reading position {i} ").repeat(4),
+                ts: None,
+                attachments: 0,
+            })
+            .filter(|mark| mark.text.contains(query))
+            .collect();
+        answer_query(
+            &host,
+            id,
+            Ok(tcode_protocol::QueryResponse::ThreadMessages(messages)),
+        );
+    };
+    answer("");
+    settle(cx);
+    click_settle("directory-search", cx);
+    cx.simulate_input("position 2");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    draw(cx);
+    answer("position 2");
+    settle(cx);
+    assert!(bounds("message-mark-3", cx).right() <= px(WIDTH));
+    click_settle("message-mark-3", cx);
+    let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
+    let viewport = chat
+        .read_with(cx, |c, _| c.timeline())
+        .read_with(cx, |c, _| c.capture_viewport().unwrap());
+    let landed = bounds("user-bubble-message-2", cx);
+    assert!(landed.top() >= viewport.top() && landed.bottom() < viewport.bottom());
+    click_settle("return-to-reading", cx);
+    reading.assert_kept(cx);
+    assert!(!bound("return-to-reading", cx));
+}

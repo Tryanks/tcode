@@ -1910,10 +1910,14 @@ impl Actor {
         let Some(id) = event.str_at("id") else {
             return;
         };
-        let request_id = format!("guardian:{id}");
-        if self.guardian_denials.contains_key(&request_id) {
+        if self
+            .guardian_denials
+            .values()
+            .any(|held| held["event"]["id"].as_str() == Some(id))
+        {
             return;
         }
+        let request_id = format!("guardian:{}", uuid::Uuid::new_v4());
         self.guardian_denials.insert(
             request_id.clone(),
             json!({
@@ -2440,7 +2444,29 @@ impl Actor {
         let Some(id) = params.get("requestId") else {
             return;
         };
-        let request_id = request_id_string(id);
+        let rpc = request_id_string(id);
+        let asked = |held: &Value| request_id_string(held) == rpc;
+        let Some(request_id) = self
+            .approvals
+            .iter()
+            .find(|(_, approval)| asked(&approval.rpc_id))
+            .map(|(key, _)| key)
+            .or_else(|| {
+                self.user_inputs
+                    .iter()
+                    .find(|(_, held)| asked(held))
+                    .map(|(key, _)| key)
+            })
+            .or_else(|| {
+                self.elicitations
+                    .iter()
+                    .find(|(_, elicitation)| asked(&elicitation.rpc_id))
+                    .map(|(key, _)| key)
+            })
+            .cloned()
+        else {
+            return;
+        };
         let event = if let Some(approval) = self.approvals.remove(&request_id) {
             self.events
                 .emit(AgentEvent::ApprovalResolved {

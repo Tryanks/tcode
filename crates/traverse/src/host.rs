@@ -1859,7 +1859,7 @@ impl Shared {
         self.commit(&mut state, previous)?;
         drop(state);
         if let Some(machine) = removed {
-            self.tasks.spawn(self.clone().sync_with(machine));
+            self.tasks.spawn(self.clone().push_removal(machine));
         }
         Ok(())
     }
@@ -2010,9 +2010,16 @@ impl Shared {
             ));
         }
         let previous = state.identity.clone();
-        let mut joined = GroupState::adopt(joined, &id);
+        let mut joined = GroupState::adopt(joined, &id, &invite.host_id);
         joined.learn_hints(&invite.host_id, hints.relay, hints.addrs);
-        state.identity.left.retain(|left| left.id != joined.id);
+        if let Some(index) = state
+            .identity
+            .left
+            .iter()
+            .position(|left| left.id == joined.id)
+        {
+            joined.rejoin(state.identity.left.remove(index), &id);
+        }
         state.identity.group = Some(GroupRecord {
             state: joined,
             declined: Vec::new(),
@@ -2066,15 +2073,11 @@ impl Shared {
     }
 
     fn leave_record(&self, identity: &mut HostIdentity, group: &GroupState, id: &str) {
-        let Some(row) = group.machine(id) else {
+        let Some(left) = LeftGroup::new(group, id) else {
             return;
         };
         identity.left.retain(|left| left.id != group.id);
-        identity.left.push(LeftGroup {
-            id: group.id.clone(),
-            name: group.name.clone(),
-            row: row.clone(),
-        });
+        identity.left.push(left);
     }
 
     fn forget_group(&self, identity: &mut HostIdentity) {
@@ -2134,6 +2137,41 @@ impl Shared {
             }
             Ok((reply, _)) => log::debug!("group member {} answered {reply:?}", peer.id),
             Err(error) => log::debug!("could not reach group member {}: {error}", peer.id),
+        }
+    }
+
+    async fn push_removal(self: Arc<Self>, peer: GroupMachine) {
+        let Some(told) = self
+            .state
+            .lock()
+            .unwrap()
+            .identity
+            .group
+            .as_ref()
+            .and_then(|group| {
+                let unknown = GroupState::new(group.state.id.clone(), group.state.name.clone());
+                group.state.told_to_removed(&peer.id, &unknown)
+            })
+        else {
+            return;
+        };
+        let devices = GroupState {
+            machines: Vec::new(),
+            ..told.clone()
+        };
+        let lines = (!devices.devices.is_empty())
+            .then_some(devices)
+            .into_iter()
+            .chain([told]);
+        for state in lines {
+            let line = GroupLine::Sync { state };
+            if let Err(error) = self
+                .dial_group(&peer.id, peer.relay.as_deref(), &peer.addrs, &line)
+                .await
+            {
+                log::debug!("could not tell {} it was removed: {error}", peer.id);
+                return;
+            }
         }
     }
 
@@ -2280,6 +2318,32 @@ impl Shared {
         }
     }
 
+    fn tell_removed(&self, state: &mut State, remote: &str, theirs: &GroupState) -> GroupLine {
+        let by = self.endpoint.id().to_string();
+        let previous = state.identity.clone();
+        let Some(group) = &mut state.identity.group else {
+            return GroupLine::Rejected {
+                reason: GroupRejection::NotMember,
+            };
+        };
+        if group.state.reassert_removals(theirs, &by)
+            && let Err(error) = self.commit(state, previous)
+        {
+            log::error!("could not record the removal told to {remote}: {error}");
+        }
+        state
+            .identity
+            .group
+            .as_ref()
+            .and_then(|group| group.state.told_to_removed(remote, theirs))
+            .map_or(
+                GroupLine::Rejected {
+                    reason: GroupRejection::NotMember,
+                },
+                |told| GroupLine::Sync { state: told },
+            )
+    }
+
     fn accept_sync(&self, remote: &str, theirs: GroupState, hints: Hints) -> GroupLine {
         let rejected = |reason| GroupLine::Rejected { reason };
         let mut state = self.state.lock().unwrap();
@@ -2291,20 +2355,12 @@ impl Shared {
         let Some(group) = current else {
             let left = state.identity.left.iter().find(|left| left.id == theirs.id);
             return match left {
-                Some(left) => GroupLine::Sync {
-                    state: GroupState {
-                        machines: vec![left.row.clone()],
-                        ..GroupState::new(left.id.clone(), left.name.clone())
-                    },
-                },
+                Some(left) => GroupLine::Sync { state: left.told() },
                 None => rejected(GroupRejection::NotMember),
             };
         };
-        if group.state.machine(remote).is_none() {
-            return rejected(GroupRejection::NotMember);
-        }
-        if let Some(told) = group.state.told_to_removed(remote) {
-            return GroupLine::Sync { state: told };
+        if !group.state.is_member_machine(remote) {
+            return self.tell_removed(&mut state, remote, &theirs);
         }
         if let Err(error) = self.absorb(&mut state, remote, theirs, hints) {
             log::error!("could not record the group state from {remote}: {error}");

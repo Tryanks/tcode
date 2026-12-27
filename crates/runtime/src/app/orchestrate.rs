@@ -350,7 +350,7 @@ impl AppState {
         envelope: Envelope,
         cx: &mut HostCx,
     ) -> String {
-        let message = if meta.provider.caps().mcp_servers {
+        let message = if self.settings.control.enabled && meta.provider.caps().mcp_servers {
             format!("{message}{CHILD_REPORT_FOOTER}")
         } else {
             message
@@ -424,11 +424,22 @@ impl AppState {
         parent_id: &str,
         cx: &mut HostCx,
     ) -> tcode_protocol::SettleChildrenResult {
+        let space = cx
+            .space
+            .as_ref()
+            .map(|space| self.space_scopes.get(space).cloned().unwrap_or_default());
         let children: Vec<_> = self
             .sessions
             .iter()
             .filter(|meta| {
                 meta.is_dispatched() && meta.parent_session_id.as_deref() == Some(parent_id)
+            })
+            .filter(|meta| {
+                space.as_ref().is_none_or(|projects| {
+                    meta.project_id
+                        .as_ref()
+                        .is_some_and(|project| projects.contains(project))
+                })
             })
             .filter_map(|meta| {
                 self.agent_status(meta)
@@ -660,8 +671,13 @@ impl AppState {
         if !self.thread_quiescent(child_id) {
             return;
         }
-        let has_mcp = child.provider.caps().mcp_servers && mcp_servers_attached;
-        if !expectation.reminded && has_mcp {
+        let reports = mcp_servers_attached
+            && self
+                .control_offering(&child)
+                .tools
+                .iter()
+                .any(|(name, _)| name == control_mcp::REPORT_RESULT);
+        if !expectation.reminded && reports {
             expectation.reminded = true;
             self.set_child_expectation(child_id, Some(expectation), cx);
             if let Err(error) = self.deliver_to_child(child_id, CHILD_REPORT_REMINDER.into(), cx) {
@@ -836,6 +852,7 @@ impl AppState {
             Lead::Here(parent_id) => {
                 self.deliver_orchestrate_callback_to_parent(parent_id, text, cx)
             }
+            Lead::Elsewhere(_) if cx.space.is_some() => {}
             Lead::Elsewhere(parent) => self.send_callback_to_lead(child, parent, request, text, cx),
         }
     }
@@ -890,11 +907,11 @@ impl AppState {
     pub(super) fn settle_reports(&self, reports: &[ReportHandover], now: u64) -> Vec<SessionMeta> {
         let mut settled: Vec<SessionMeta> = Vec::new();
         for report in reports {
-            if let Some((machine, id)) = &report.remote {
+            if let Some((_, id)) = &report.remote {
                 let holds = |meta: &SessionMeta| {
                     meta.remote_children
                         .iter()
-                        .any(|child| child.machine == *machine && child.thread_id == report.child)
+                        .any(|child| child.thread_id == report.child)
                 };
                 let lead = match settled.iter().position(holds) {
                     Some(index) => &mut settled[index],
@@ -912,7 +929,7 @@ impl AppState {
                     }
                 };
                 for child in &mut lead.remote_children {
-                    if child.machine == *machine && child.thread_id == report.child {
+                    if child.thread_id == report.child {
                         child.report_taken = Some(id.clone());
                         child.report_taken_unsent = true;
                     }

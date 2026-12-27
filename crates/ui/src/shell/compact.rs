@@ -15,10 +15,60 @@ fn page_surface(window: &mut Window, cx: &mut App) -> Div {
     )
 }
 
-fn nav_bar(
-    back: Option<AnyElement>,
+fn nav_heading(
     title: SharedString,
     subtitle: Option<AnyElement>,
+    directory: Option<Entity<crate::chat::TimelineView>>,
+    cx: &App,
+) -> AnyElement {
+    let heading = v_flex()
+        .min_w_0()
+        .px(cx.theme().tokens.spacing.sm)
+        .items_center()
+        .justify_center()
+        .child(
+            h_flex()
+                .max_w_full()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .clip_min()
+                        .text_title(cx)
+                        .child(fade_text(title.clone())),
+                )
+                .when(directory.is_some(), |row| {
+                    row.child(
+                        Icon::new(IconName::ListOrdered)
+                            .size(px(14.))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                }),
+        )
+        .children(subtitle);
+    match directory {
+        None => heading.into_any_element(),
+        Some(timeline) => crate::material::accessible_clickable(
+            heading,
+            "thread-message-directory",
+            gpui::Role::Button,
+            format!("{title}, {}", tr!("chat.message_directory")),
+            cx,
+        )
+        .dbg("thread-message-directory")
+        .h_full()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            timeline.update(cx, |view, cx| view.open_directory(window, cx))
+        })
+        .into_any_element(),
+    }
+}
+
+fn nav_bar(
+    back: Option<AnyElement>,
+    heading: AnyElement,
     actions: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
@@ -53,15 +103,7 @@ fn nav_bar(
                 ..back,
                 window_caption::drag_region(div().flex_1().h_full())
             ),
-            kids!(
-                v_flex().min_w_0().px(dense).items_center().justify_center(),
-                div()
-                    .max_w_full()
-                    .clip_min()
-                    .text_title(cx)
-                    .child(fade_text(title)),
-                ..subtitle
-            ),
+            heading,
             kids!(
                 h_flex()
                     .flex_1()
@@ -458,8 +500,7 @@ impl AppShell {
             page_surface(window, cx).dbg("hosts-page"),
             nav_bar(
                 back,
-                tr!("hosts.title").into(),
-                None,
+                nav_heading(tr!("hosts.title").into(), None, None, cx),
                 self.column
                     .as_ref()
                     .map(|_| self.palette_action(cx))
@@ -484,8 +525,7 @@ impl AppShell {
             page_surface(window, cx),
             nav_bar(
                 back,
-                tr!("hosts.pair.page_title").into(),
-                None,
+                nav_heading(tr!("hosts.pair.page_title").into(), None, None, cx),
                 vec![],
                 window,
                 cx,
@@ -558,7 +598,13 @@ impl AppShell {
         });
         kids!(
             page_surface(window, cx),
-            nav_bar(back, title, None, vec![self.palette_action(cx)], window, cx,),
+            nav_bar(
+                back,
+                nav_heading(title, None, None, cx),
+                vec![self.palette_action(cx)],
+                window,
+                cx,
+            ),
             body
         )
         .into_any_element()
@@ -588,7 +634,13 @@ impl AppShell {
         let body = sidebar.update(cx, |sidebar, cx| sidebar.render_arrange(window, cx));
         kids!(
             page_surface(window, cx).dbg("compact-arrange-page"),
-            nav_bar(None, "".into(), None, vec![done], window, cx),
+            nav_bar(
+                None,
+                nav_heading("".into(), None, None, cx),
+                vec![done],
+                window,
+                cx
+            ),
             body
         )
         .into_any_element()
@@ -604,7 +656,13 @@ impl AppShell {
             let body = self.no_hosts(cx);
             return kids!(
                 page_surface(window, cx).dbg("compact-threads-page"),
-                nav_bar(back, tr!("mobile.threads").into(), None, vec![], window, cx,),
+                nav_bar(
+                    back,
+                    nav_heading(tr!("mobile.threads").into(), None, None, cx),
+                    vec![],
+                    window,
+                    cx,
+                ),
                 body
             )
             .into_any_element();
@@ -669,8 +727,12 @@ impl AppShell {
             page_surface(window, cx).dbg("compact-threads-page"),
             nav_bar(
                 back,
-                title,
-                subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                nav_heading(
+                    title,
+                    subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                    None,
+                    cx
+                ),
                 actions,
                 window,
                 cx,
@@ -828,6 +890,17 @@ impl AppShell {
                 (project, None) => project,
             }
         };
+        let directory = active
+            .as_ref()
+            .filter(|(_, _, draft)| !draft)
+            .and_then(|_| {
+                let chat = match &kept {
+                    Some(kept) => kept.chat.clone(),
+                    None => self.column.as_ref()?.chat(cx),
+                };
+                let timeline = chat.read(cx).timeline();
+                timeline.read(cx).has_directory(cx).then_some(timeline)
+            });
         let title = active
             .map(|(title, _, draft)| {
                 if draft {
@@ -847,8 +920,12 @@ impl AppShell {
             page_surface(window, cx).dbg("compact-thread-page"),
             nav_bar(
                 Some(back),
-                title.into(),
-                subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                nav_heading(
+                    title.into(),
+                    subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                    directory,
+                    cx
+                ),
                 vec![
                     self.palette_action(cx),
                     nav_icon_button("compact-panels", tr_s!("chat.panels"), IconName::PanelRight)
@@ -1015,7 +1092,13 @@ impl AppShell {
 
         kids!(
             page_surface(window, cx),
-            nav_bar(back, tr!("chat.panels").into(), None, vec![], window, cx,),
+            nav_bar(
+                back,
+                nav_heading(tr!("chat.panels").into(), None, None, cx),
+                vec![],
+                window,
+                cx,
+            ),
             div()
                 .flex_none()
                 .px(px(crate::material::COMPACT_PAGE_INSET))
@@ -1056,7 +1139,13 @@ impl AppShell {
         let (title, actions) = view.update(cx, |view, cx| (view.nav_title(), view.nav_actions(cx)));
         kids!(
             page_surface(window, cx),
-            nav_bar(back, title, None, actions, window, cx),
+            nav_bar(
+                back,
+                nav_heading(title, None, None, cx),
+                actions,
+                window,
+                cx
+            ),
             div().grow_min_h().child(view)
         )
         .into_any_element()
@@ -1083,7 +1172,7 @@ impl AppShell {
         let (title, body) = page.unwrap_or_else(|| (tr!("terminal.title").into(), crate::empty()));
         kids!(
             page_surface(window, cx),
-            nav_bar(back, title, None, vec![], window, cx),
+            nav_bar(back, nav_heading(title, None, None, cx), vec![], window, cx),
             div().grow_min_h().child(body)
         )
         .into_any_element()

@@ -430,14 +430,15 @@ fn permission_profile_list_uses_cwd_and_preserves_availability() {
 fn requests_codex_settles_itself_are_reported_resolved() {
     with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thread-1","turnId":"turn-1","itemId":"cmd-1","startedAtMs":1,"environmentId":null,"command":"cargo test","cwd":"/workspace"}}"#).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) if r.id == "7");
+        let approval =
+            extract_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) => r.id);
         actor.line_s(r#"{"id":"q-8","method":"item/tool/requestUserInput","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"ask-1","isBlocking":true,"autoResolutionMs":null,"questions":[{"id":"db","header":"DB","question":"Which DB?","isOther":false,"isSecret":false,"options":null}]}}"#).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, .. } if request_id == "q-8");
+        let question = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, .. } => request_id);
         for request_id in [json!(7), json!("q-8")] {
             actor.line(json!({"method":"serverRequest/resolved","params":{"threadId":"thread-1","requestId":request_id}})).await;
         }
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel } if request_id == "7");
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, answers } if request_id == "q-8" && answers.is_empty());
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: ApprovalDecision::Cancel } if *request_id == approval);
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, answers } if *request_id == question && answers.is_empty());
         actor.line_s(r#"{"method":"serverRequest/resolved","params":{"threadId":"thread-1","requestId":7}}"#).await;
         assert!(events.try_recv().is_err() && written(&mut actor).await.is_empty());
     });
@@ -1840,7 +1841,6 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
         let (request_id, questions) = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, questions, .. } => (request_id, questions));
         assert_eq!(
             (
-                request_id.as_str(),
                 questions.len(),
                 questions[0].id.as_str(),
                 questions[0].options[0].label.as_str(),
@@ -1850,22 +1850,12 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
                 questions[1].question.as_str(),
                 questions[1].options.is_empty()
             ),
-            (
-                "55",
-                2,
-                "os",
-                "macOS",
-                false,
-                "free",
-                "",
-                "Any notes?",
-                true
-            )
+            (2, "os", "macOS", false, "free", "", "Any notes?", true)
         );
         actor
-            .respond_input("55", j(r#"{"os":"macOS","free":["a","b"]}"#))
+            .respond_input(&request_id, j(r#"{"os":"macOS","free":["a","b"]}"#))
             .await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, .. } if request_id == "55");
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id: resolved, .. } if *resolved == request_id);
         let resp = sent(&mut actor).await;
         assert_eq!(
             (
@@ -1884,14 +1874,8 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
         actor.line_s(r#"{"id":81,"method":"mcpServer/elicitation/request","params":{"serverName":"calendar","threadId":"thread-1","mode":"form","message":"Fill this in","requestedSchema":{"type":"object","properties":{"name":{"type":"string","title":"Name"},"age":{"type":"integer","description":"Your age?"},"active":{"type":"boolean"},"choice":{"type":"string","oneOf":[{"const":"wire-a","title":"Choice A"},{"const":"wire-b","title":"Choice B"}]},"tags":{"type":"array","items":{"anyOf":[{"const":"red-wire","title":"Red"},{"const":"blue-wire","title":"Blue"}]}},"named":{"type":"string","enum":["wire-1","wire-2"],"enumNames":["First","Second"]},"bare":{"type":"string","enum":["x","y"]}}}}}"#).await;
         let (request_id, questions) = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, questions, .. } => (request_id, questions));
         assert_eq!(
-            (
-                request_id.as_str(),
-                questions.iter().map(|q| q.id.as_str()).collect::<Vec<_>>()
-            ),
-            (
-                "81",
-                vec!["name", "age", "active", "choice", "tags", "named", "bare"]
-            )
+            questions.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+            vec!["name", "age", "active", "choice", "tags", "named", "bare"]
         );
         let expected: [(&str, Option<&str>, &[&str], bool); 7] = [
             ("calendar: Name", Some("Fill this in"), &[], false),
@@ -1934,8 +1918,8 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
                 assert_eq!(q.question, p);
             }
         }
-        actor.respond_input("81", j(r#"{"name":"Ada","age":"42","active":"Yes","choice":"Choice B","tags":["Red","Blue"],"named":"Second","bare":"y"}"#)).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, .. } if request_id == "81");
+        actor.respond_input(&request_id, j(r#"{"name":"Ada","age":"42","active":"Yes","choice":"Choice B","tags":["Red","Blue"],"named":"Second","bare":"y"}"#)).await;
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id: resolved, .. } if *resolved == request_id);
         let resp = sent(&mut actor).await;
         assert_eq!(
             resp,
@@ -1950,10 +1934,10 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
 fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
     with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":82,"method":"mcpServer/elicitation/request","params":{"threadId":"thread-1","turnId":"turn-1","serverName":"numbers","mode":"form","_meta":null,"message":"How many?","requestedSchema":{"type":"object","properties":{"count":{"type":"integer","title":"Count"},"note":{"type":"string","title":"Note"}},"required":["count"]}}}"#).await;
-        let _ = events.try_recv().unwrap();
+        let asked = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, .. } => request_id);
         let respond = async |actor: &mut TestActor, count: &str| {
             actor
-                .respond_input("82", json!({"count": count, "note": "weekly"}))
+                .respond_input(&asked, json!({"count": count, "note": "weekly"}))
                 .await;
         };
         respond(&mut actor, "1,000").await;
@@ -1968,12 +1952,12 @@ fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
                     .map(|q| q.prefill.as_deref())
                     .collect::<Vec<_>>()
             ),
-            ("82", vec![Some("1,000"), Some("weekly")])
+            (asked.as_str(), vec![Some("1,000"), Some("weekly")])
         );
         assert!(events.try_recv().is_err());
 
         respond(&mut actor, "1000").await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, .. } if request_id == "82");
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, .. } if *request_id == asked);
         assert_eq!(
             sent(&mut actor).await,
             j(r#"{"id":82,"result":{"action":"accept","content":{"count":1000,"note":"weekly"}}}"#)
@@ -1989,16 +1973,14 @@ fn elicitation_url_cancels_or_accepts_without_content() {
             (84, "I've opened the link", "accept"),
         ] {
             actor.line(json!({"id":id,"method":"mcpServer/elicitation/request","params":{"serverName":"oauth","threadId":"thread-1","mode":"url","elicitationId":format!("elicit-{id}"),"message":"Authorize access","url":"https://example.test/authorize"}})).await;
-            let questions = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { questions, .. } => questions);
+            let (asked, questions) = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, questions, .. } => (request_id, questions));
             assert!(
                 questions[0]
                     .question
                     .contains("https://example.test/authorize")
                     && questions[0].id == "url"
             );
-            actor
-                .respond_input(&id.to_string(), json!({"url": answer}))
-                .await;
+            actor.respond_input(&asked, json!({"url": answer})).await;
             let _ = events.try_recv().unwrap();
             let resp = sent(&mut actor).await;
             assert_eq!(
@@ -2058,9 +2040,9 @@ fn maps_fixture_approval_response() {
             (ApprovalDecision::Cancel, "cancel"),
         ] {
             actor.line_s(approval_line).await;
-            assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(ApprovalRequest { id, .. }) if id == "41");
-            actor.respond_approval("41", decision.clone()).await;
-            assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: r } if request_id == "41" && *r == decision);
+            let asked = extract_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(ApprovalRequest { id, .. }) => id);
+            actor.respond_approval(&asked, decision.clone()).await;
+            assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalResolved { request_id, decision: r } if *request_id == asked && *r == decision);
             assert_eq!(
                 sent(&mut actor).await,
                 json!({"id":41, "result":{"decision":wire}})
@@ -2287,5 +2269,26 @@ fn a_turn_stopped_by_the_usage_limit_names_the_last_full_window_to_reset() {
                 });
             assert_eq!(reset, expected, "{error} with {limits}");
         }
+    });
+}
+
+#[test]
+fn an_answer_to_a_prompt_before_a_restart_does_not_answer_the_prompt_after_it() {
+    let asks = r#"{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thread-1","turnId":"turn-1","itemId":"cmd-1","startedAtMs":1,"environmentId":null,"command":"cargo test","cwd":"/workspace"}}"#;
+    let (mut actor, events) = test_actor();
+    let before = smol::block_on(async {
+        actor.line_s(asks).await;
+        extract_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) => r.id)
+    });
+    drop(actor);
+    with_actor(async |mut actor, events| {
+        actor.line_s(asks).await;
+        let after =
+            extract_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) => r.id);
+        assert_ne!(after, before);
+        actor
+            .respond_approval(&before, ApprovalDecision::Option("accept".into()))
+            .await;
+        assert!(written(&mut actor).await.is_empty());
     });
 }

@@ -7,6 +7,8 @@ use super::MachinePeer;
 use crate::app::store_write::StoreWrite;
 use crate::app::*;
 
+pub(super) const REFUSED: &str = "refused";
+
 pub(super) enum Heard {
     Taken,
     Lapsed(Option<String>),
@@ -59,12 +61,10 @@ fn older_form(owed: &Owed, caller: MachineCaller) -> Option<MachineRequest> {
     };
     let thread = &owed.to_thread;
     let (tool, args) = match op {
-        OwedOp::Interrupt { .. } | OwedOp::Cancel { .. } => (
+        OwedOp::Interrupt { .. } => return None,
+        OwedOp::Cancel { .. } => (
             "control_thread",
-            serde_json::json!({ "changes": [{
-                "thread_id": thread,
-                "op": if matches!(op, OwedOp::Cancel { .. }) { "cancel" } else { "interrupt" },
-            }] }),
+            serde_json::json!({ "changes": [{ "thread_id": thread, "op": "cancel" }] }),
         ),
         OwedOp::Settle { .. } => (
             "update_threads",
@@ -88,7 +88,7 @@ fn older_form(owed: &Owed, caller: MachineCaller) -> Option<MachineRequest> {
 
 impl AppState {
     pub(super) fn load_owed(&mut self, cx: &mut HostCx) {
-        if std::mem::replace(&mut self.machine_work.owed_loaded, true) {
+        if self.machine_work.owed_loaded {
             return;
         }
         let bodies = match self.store.owed() {
@@ -98,15 +98,20 @@ impl AppState {
                 return;
             }
         };
+        self.machine_work.owed_loaded = true;
         for body in bodies {
             match serde_json::from_slice::<Owed>(&body) {
                 Ok(owed) => {
-                    self.machine_work.owed.insert(owed.id.clone(), owed);
+                    self.machine_work
+                        .owed
+                        .entry(owed.id.clone())
+                        .or_insert(owed);
                 }
                 Err(error) => log::warn!("an owed reply this build cannot read: {error}"),
             }
         }
         self.forget_unbound_ops(cx);
+        self.end_remote_watches(|_, watch| watch.fired.is_none(), cx);
     }
 
     fn forget_unbound_ops(&mut self, cx: &mut HostCx) {
@@ -181,7 +186,26 @@ impl AppState {
         if op {
             self.mirror_pending(&lead, &machine, &thread, cx);
         }
-        self.send_owed(&id, cx, delivered);
+        let written = self.store_write_barrier(cx);
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let stored = written
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("the session store writer stopped".into()));
+            host_cx.enqueue(move |state, cx| match stored {
+                Ok(()) => state.send_owed(&id, cx, delivered),
+                Err(error) => {
+                    if let Some(delivered) = delivered {
+                        delivered(
+                            state,
+                            Delivery::Queued(ProtocolError::new("store", error)),
+                            cx,
+                        );
+                    }
+                }
+            });
+        });
     }
 
     pub(super) fn send_owed_to(&mut self, machine: Option<&str>, cx: &mut HostCx) {
@@ -190,6 +214,7 @@ impl AppState {
             .owed
             .values()
             .filter(|owed| machine.is_none_or(|machine| owed.machine == machine))
+            .filter(|owed| !self.machine_work.queued_there.contains(&owed.id))
             .map(|owed| owed.id.clone())
             .collect();
         for id in due {
@@ -201,7 +226,35 @@ impl AppState {
         let Some(owed) = self.machine_work.owed.get(id).cloned() else {
             return;
         };
+        if matches!(owed.item, OwedItem::Moved { .. })
+            && self.current_meta(&owed.from_thread).is_none()
+        {
+            self.forget_owed(id, cx);
+            return;
+        }
         let older = self.machine_work.older.contains(&owed.machine);
+        if older
+            && matches!(
+                owed.item,
+                OwedItem::Op {
+                    op: OwedOp::Interrupt { .. }
+                }
+            )
+        {
+            self.forget_owed(id, cx);
+            if let Some(delivered) = delivered {
+                delivered(
+                    self,
+                    Delivery::Refused(format!(
+                        "machine {} runs an older Tcode, which cannot hold an interrupt to the \
+                         turn it was issued for; update Tcode there to interrupt it from here",
+                        owed.machine
+                    )),
+                    cx,
+                );
+            }
+            return;
+        }
         let request = match older {
             true => older_form(&owed, self.machine_caller(&owed.from_thread, None)),
             false => None,
@@ -233,7 +286,11 @@ impl AppState {
 
     fn owed_request(&self, owed: &Owed) -> MachineRequest {
         let from = self.current_meta(&owed.from_thread);
-        let callback = |text: String, state, asks: Option<String>, turn: Option<TurnRef>| {
+        let callback = |text: String,
+                        state,
+                        asks: Option<String>,
+                        turn: Option<TurnRef>,
+                        request_id: &Option<String>| {
             MachineRequest::Callback {
                 thread_id: owed.to_thread.clone(),
                 from_thread_id: owed.from_thread.clone(),
@@ -243,9 +300,10 @@ impl AppState {
                 state,
                 watch: None,
                 id: Some(owed.id.clone()),
-                request_id: from
-                    .and_then(|meta| meta.started_by.as_ref())
-                    .map(|by| by.request_id.clone()),
+                request_id: request_id.clone().or_else(|| {
+                    from.and_then(|meta| meta.started_by.as_ref())
+                        .map(|by| by.request_id.clone())
+                }),
                 asks,
                 turn,
             }
@@ -255,10 +313,54 @@ impl AppState {
                 text,
                 request,
                 turn,
-            } => callback(text.clone(), None, Some(request.clone()), turn.clone()),
-            OwedItem::State { state, turn } => {
-                callback(String::new(), Some(*state), None, turn.clone())
+                request_id,
+            } => callback(
+                text.clone(),
+                None,
+                Some(request.clone()),
+                turn.clone(),
+                request_id,
+            ),
+            OwedItem::State {
+                state,
+                turn,
+                request_id,
+            } => callback(String::new(), Some(*state), None, turn.clone(), request_id),
+            OwedItem::Report {
+                text,
+                report,
+                title,
+                state,
+                turn,
+                request_id,
+            } => {
+                let mut request = callback(text.clone(), *state, None, turn.clone(), request_id);
+                if let MachineRequest::Callback {
+                    from_title,
+                    report: sent,
+                    id,
+                    ..
+                } = &mut request
+                {
+                    *from_title = title.clone();
+                    *sent = Some(report.clone());
+                    *id = Some(report.clone());
+                }
+                request
             }
+            OwedItem::Watch { watch, title, text } => MachineRequest::Callback {
+                thread_id: owed.to_thread.clone(),
+                from_thread_id: owed.from_thread.clone(),
+                from_title: title.clone(),
+                text: text.clone(),
+                report: None,
+                state: None,
+                watch: Some(watch.clone()),
+                id: None,
+                request_id: None,
+                asks: None,
+                turn: None,
+            },
             OwedItem::Moved { to } => MachineRequest::Moved {
                 thread_id: owed.from_thread.clone(),
                 machine: to.clone(),
@@ -273,11 +375,28 @@ impl AppState {
     }
 
     fn owed_heard(&mut self, owed: &Owed, heard: Heard, cx: &mut HostCx) -> Delivery {
+        let to_lead = matches!(
+            owed.item,
+            OwedItem::Asks { .. } | OwedItem::State { .. } | OwedItem::Report { .. }
+        );
         match heard {
-            Heard::Ended if !matches!(owed.item, OwedItem::Op { .. }) => {
-                self.lead_relation_ended(&owed.from_thread, cx);
+            Heard::Ended if to_lead => {
+                if self.find_meta(&owed.from_thread).is_some_and(|meta| {
+                    meta.remote_parent.as_ref().is_some_and(|parent| {
+                        parent.machine == owed.machine && parent.thread_id == owed.to_thread
+                    })
+                }) {
+                    self.lead_relation_ended(&owed.from_thread, cx);
+                }
                 self.forget_owed(&owed.id, cx);
                 Delivery::Refused("the lead there is gone".into())
+            }
+            Heard::Taken | Heard::Lapsed(_) if matches!(owed.item, OwedItem::Report { .. }) => {
+                if let OwedItem::Report { report, .. } = &owed.item {
+                    self.machine_work.queued_there.insert(owed.id.clone());
+                    self.report_queued_there(&owed.from_thread, report);
+                }
+                Delivery::Applied
             }
             Heard::Taken | Heard::Lapsed(_) | Heard::Ended => {
                 let delivery = match heard {
@@ -304,6 +423,12 @@ impl AppState {
                 "machine_version",
                 "that machine runs an older Tcode; it is sent when it is updated",
             )),
+            Heard::Kept(error)
+                if error.code == REFUSED && matches!(owed.item, OwedItem::Op { .. }) =>
+            {
+                self.forget_owed(&owed.id, cx);
+                Delivery::Refused(error.message)
+            }
             Heard::Kept(error) => Delivery::Queued(error),
         }
     }

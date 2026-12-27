@@ -12,7 +12,7 @@ mod replies;
 mod tests;
 mod threads;
 
-use tcode_client::machines::{MACHINE_REMOVED, MachineLink, NO_GROUP};
+use tcode_client::machines::{MACHINE_REMOVED, MACHINE_UNREACHABLE, MachineLink, NO_GROUP};
 use tcode_core::control::{Owed, RemoteChild, RemoteChildState};
 use tcode_protocol::{MachineRequest, MachineResponse};
 
@@ -32,11 +32,12 @@ const SEND_AGAIN_EVERY: Duration = Duration::from_secs(10 * 60);
 pub(crate) struct MachineWork {
     in_flight: HashMap<String, bool>,
     queued_there: HashSet<String>,
-    reports_sent: HashMap<String, String>,
+    reports_sent: HashMap<String, Vec<String>>,
     interrupted_there: HashSet<String>,
     owed: BTreeMap<String, Owed>,
     owed_loaded: bool,
-    heard: HashSet<String>,
+    child_ops: HashMap<String, Result<MachineResponse, ProtocolError>>,
+    unreached: HashSet<String>,
     older: HashSet<String>,
     this_machine: Option<String>,
     check: Option<HostTask<()>>,
@@ -73,10 +74,12 @@ impl AppState {
         request: MachineRequest,
         cx: &mut HostCx,
     ) -> HostTask<Result<MachineResponse, ProtocolError>> {
-        if matches!(request, MachineRequest::Ping) {
+        let pinged = matches!(request, MachineRequest::Ping);
+        if pinged {
             self.forget_reports_queued_on(&peer.id);
         }
-        if !self.this_machine_is(peer) {
+        let back = self.machine_work.unreached.remove(&peer.id);
+        if (pinged || back) && !self.this_machine_is(peer) {
             self.send_machine_work(Some(&peer.id), false, cx);
         }
         match request {
@@ -143,6 +146,14 @@ impl AppState {
                 let removed = answer
                     .as_ref()
                     .is_err_and(|error| error.code == MACHINE_REMOVED);
+                if answer
+                    .as_ref()
+                    .is_err_and(|error| error.code == MACHINE_UNREACHABLE)
+                {
+                    state.machine_work.unreached.insert(machine.clone());
+                } else {
+                    state.machine_work.unreached.remove(&machine);
+                }
                 done(state, answer, cx);
                 state.machine_answered(&machine, reached, removed, contact, cx);
                 if again && !removed {
@@ -215,7 +226,6 @@ impl AppState {
         self.send_report_taken_to(machine, cx);
         self.send_reports_to_leads(machine, cx);
         self.send_interruptions_to_leads(machine, cx);
-        self.send_watch_firings_to(machine, cx);
     }
 
     fn learn_this_machine(&mut self, cx: &mut HostCx) {
@@ -291,6 +301,13 @@ impl AppState {
                     .is_some_and(|parent| parent.machine == machine)
             })
             .map(|meta| format!("report:{}:", meta.id))
+            .chain(
+                self.machine_work
+                    .owed
+                    .values()
+                    .filter(|owed| owed.machine == machine)
+                    .map(|owed| owed.id.clone()),
+            )
             .collect();
         self.machine_work
             .queued_there

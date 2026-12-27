@@ -10,9 +10,7 @@ use tcode_client::{
 };
 use tcode_core::{
     git::{GitFileEntry, MenuItem, QuickAction, menu_items, quick_action},
-    project::{
-        Project, ProjectGroup, SessionMeta, WorktreeInfo, descendant_session_ids, group_sessions,
-    },
+    project::{Project, ProjectGroup, SessionMeta, descendant_session_ids, group_sessions},
     provider_models::{ResolvedModel, picker_models, resolve_models},
     provider_status::ProviderSnapshot,
     session::{ReviewComment, StoredEvent, Timeline},
@@ -392,6 +390,7 @@ pub struct RewindTarget {
     pub returns: bool,
     pub in_progress: bool,
     pub later_turns: usize,
+    pub undo_open: bool,
     pub delegated_after: usize,
     pub queued: usize,
     pub turn_running: bool,

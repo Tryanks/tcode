@@ -682,9 +682,14 @@ impl HostEditor {
         let help = self.token_help(platform, cx);
         let fields = self.token_fields(platform, cx);
         let theme_gap = cx.theme().tokens.spacing.lg;
+        let create = if platform.kind.takes_email() {
+            ts!("connect_step_token_choice")
+        } else {
+            ts!("connect_step_token", host = &self.host)
+        };
         kids!(
             v_flex().w_full().gap(theme_gap),
-            Self::step(1, ts!("connect_step_token", host = &self.host), help, cx,),
+            Self::step(1, create, help, cx),
             Self::step(2, ts!("token_field"), fields, cx),
             ..platform.sign_in().map(|(tool, command)| {
                 self.command_card(ts!("cli_alternative", tool = &tool), command, false, cx)

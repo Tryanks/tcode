@@ -772,6 +772,63 @@ fn a_report_reaches_a_lead_that_lost_the_receipt_of_its_dispatch() {
 }
 
 #[test]
+fn a_report_and_a_watch_firing_reach_the_lead_after_their_thread_is_deleted() {
+    let mut pair = pair("deleted-owed");
+    let caller = MachineCaller {
+        thread_id: "lead".into(),
+        title: "Lead".into(),
+        request_id: Some("build-1".into()),
+    };
+    let args = json!({
+        "project_id": LAPTOP_PROJECT, "provider": "codex", "subagent": true,
+        "title": "Check the laptop build", "message": "Build it.", "request_id": "build-1",
+    });
+    let reached = MachineRequest::Control {
+        caller,
+        tool: "start_thread".into(),
+        args,
+    };
+    let Ok(MachineResponse::Control(started)) =
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+    else {
+        panic!("the laptop did not start the thread");
+    };
+    let child = started["thread_id"].as_str().unwrap().to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    let watch = json!({ "thread_ids": [child], "events": ["turn_completed"] });
+    let watched = on_machine(&pair, "notify_when", watch).unwrap();
+    assert_eq!(watched["thread_ids"], json!([child]));
+    pair.laptop.machine.stop_hosting();
+
+    let lost = start_subagent(&pair, "build-1").unwrap_err();
+    assert!(lost.contains("unreachable"), "{lost}");
+    play(
+        &pair.laptop.harness,
+        [ev::turn_end("child-1", agent::TurnStatus::Failed)],
+    );
+    pair.laptop.index.thread(&child, |m| {
+        m.expectation
+            .as_ref()
+            .is_some_and(|e| e.undelivered.is_some())
+    });
+    pair.laptop
+        .machine
+        .command(Command::DeleteSession {
+            session_id: child.clone(),
+            remove_worktree: false,
+        })
+        .unwrap();
+    pair.laptop.index.until(|t| !t.contains_key(&child));
+    pair.laptop.machine.start_hosting();
+
+    lead_is_told(&pair.desk.harness, &["the turn failed", "turn_completed"]);
+    let kept = remote_child(&mut pair.desk.index, |k| {
+        k.thread_id == child && k.state == RemoteChildState::Failed
+    });
+    assert_eq!(kept.request_id, "build-1");
+}
+
+#[test]
 fn a_report_reaches_its_lead_after_the_project_moves_to_a_third_machine() {
     let mut pair = pair("third");
     let box_dir = super::real_group::TestDir::new("third-box");
@@ -880,4 +937,383 @@ fn a_shared_space_member_s_batch_settle_leaves_subagents_on_other_machines_alone
     remote_child(&mut pair.desk.index, |k| {
         k.state == RemoteChildState::Settled && k.pending.is_none()
     });
+}
+
+#[test]
+fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
+    let pair = pair("third-op");
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    let other_dir = super::real_group::TestDir::new("third-op-other");
+    let other = super::real_group::Machine::start(&other_dir.0, "Other");
+    let invitation = pair
+        .desk
+        .machine
+        .endpoint
+        .as_ref()
+        .unwrap()
+        .new_invitation()
+        .url();
+    other.group(GroupAction::Join {
+        link: invitation,
+        address: Some("127.0.0.1".into()),
+    });
+    let other_id = other.id();
+    while !smol::block_on(pair.laptop.machine.link.machines(false))
+        .unwrap()
+        .iter()
+        .any(|m| m.id == other_id)
+    {}
+
+    let cancel = MachineRequest::ChildOp {
+        id: "op-1".into(),
+        thread_id: child.clone(),
+        lead_thread_id: "lead".into(),
+        op: tcode_core::control::OwedOp::Cancel { turn: None },
+    };
+    let answer = smol::block_on(other.link.call(&pair.laptop_id, cancel));
+    assert!(
+        !matches!(answer, Ok(MachineResponse::Done)),
+        "another machine cancelled the desk's subagent: {answer:?}"
+    );
+}
+
+#[test]
+fn dispatch_only_lets_a_machine_steer_an_ordinary_thread_it_started_but_not_fork_it() {
+    let pair = pair("dispatch-ordinary");
+    let args = json!({
+        "machine": pair.laptop_id, "project_id": LAPTOP_PROJECT, "provider": "codex",
+        "message": "Build it here.", "request_id": "ordinary-1",
+    });
+    let started = pair.tools.call("start_thread_on_machine", args).unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "ordinary-1");
+    let set = |inbound| pair.laptop.machine.group(GroupAction::SetInbound(inbound));
+    let change = |op: &str| json!({ "changes": [{ "thread_id": started, "op": op }] });
+
+    set(Inbound::ReadOnly);
+    let refused = on_machine(&pair, "control_thread", change("interrupt")).unwrap_err();
+    assert!(refused.contains(MACHINE_REFUSES), "{refused}");
+
+    set(Inbound::Dispatch);
+    let (outcome, reason) = item(on_machine(&pair, "control_thread", change("fork")).unwrap());
+    assert_eq!(outcome, "skipped");
+    assert!(reason.starts_with(MACHINE_REFUSES), "{reason}");
+    assert_eq!(
+        item(on_machine(&pair, "control_thread", change("interrupt")).unwrap()).0,
+        "applied"
+    );
+}
+
+#[test]
+fn what_a_lead_owes_its_subagent_passes_an_inbound_that_is_off_item_by_item() {
+    let mut pair = pair("owed-off");
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    pair.laptop
+        .machine
+        .group(GroupAction::SetInbound(Inbound::Off));
+
+    let mixed = on_machine(
+        &pair,
+        "control_thread",
+        json!({ "changes": [
+            { "thread_id": child, "op": "interrupt" },
+            { "thread_id": "laptop-own", "op": "compact" },
+        ] }),
+    )
+    .unwrap();
+    let results = mixed["results"].as_array().unwrap();
+    assert_eq!(
+        (&results[0]["outcome"], &results[1]["outcome"]),
+        (&json!("applied"), &json!("failed"))
+    );
+    assert!(
+        results[1]["reason"]
+            .as_str()
+            .unwrap()
+            .contains(MACHINE_REFUSES)
+    );
+    while !matches!(
+        next_command(&pair.laptop.harness),
+        SessionCommand::Interrupt
+    ) {}
+
+    play(
+        &pair.laptop.harness,
+        [ev::turn_end("child-1", agent::TurnStatus::Failed)],
+    );
+    lead_is_told(&pair.desk.harness, &[child.as_str()]);
+    remote_child(&mut pair.desk.index, |k| {
+        k.state == RemoteChildState::Failed
+    });
+    let settled = on_machine(
+        &pair,
+        "update_threads",
+        json!({ "changes": [{ "thread_id": child, "op": "settle" }] }),
+    )
+    .unwrap();
+    assert_eq!(item(settled), ("applied".to_owned(), String::new()));
+    pair.laptop.index.thread(&child, |m| m.settled_at.is_some());
+}
+
+#[test]
+fn an_answer_the_subagent_s_machine_refuses_is_refused_not_kept_to_send_again() {
+    let mut pair = pair("answer-refused");
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    play(
+        &pair.laptop.harness,
+        [ev::approval(
+            "approve-1",
+            "make",
+            &[("allow", "Allow", agent::ApprovalOptionKind::AllowOnce)],
+        )],
+    );
+    pair.laptop
+        .index
+        .status(&child, |s| !s.pending_approvals.is_empty());
+
+    let answer = on_machine(
+        &pair,
+        "respond_approval",
+        json!({ "thread_id": child, "approval_id": "approve-1", "option": "never-offered" }),
+    );
+    assert!(
+        answer.as_ref().unwrap_err().starts_with("refused"),
+        "{answer:?}"
+    );
+    assert_eq!(children(&pair.tools)[0]["pending"], Value::Null);
+}
+
+#[test]
+fn an_interrupt_retried_with_its_request_id_does_not_stop_a_turn_begun_after_it() {
+    let mut pair = pair("retried-interrupt");
+    let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    remote_child(&mut pair.desk.index, |k| k.turn.is_some());
+    let args = json!({ "machine": pair.laptop_id, "request_id": "stop-1",
+        "changes": [{ "thread_id": child, "op": "interrupt" }] });
+
+    let first = pair.tools.call("control_thread", args.clone()).unwrap();
+    assert_eq!(item(first.clone()), ("applied".to_owned(), String::new()));
+    while !matches!(
+        next_command(&pair.laptop.harness),
+        SessionCommand::Interrupt
+    ) {}
+    play(
+        &pair.laptop.harness,
+        [ev::turn_end("child-1", agent::TurnStatus::Interrupted)],
+    );
+    pair.laptop
+        .machine
+        .command(Command::SendTurn {
+            session_id: child.clone(),
+            text: "Go on".into(),
+            attachment_paths: Vec::new(),
+        })
+        .unwrap();
+    begin_turn(&pair.laptop.harness, "child-2");
+    remote_child(&mut pair.desk.index, |k| {
+        k.turn.as_ref().is_some_and(|turn| turn.index == 1)
+    });
+
+    let again = pair.tools.call("control_thread", args).unwrap();
+    assert_eq!(again, first);
+    while let Ok(command) = pair.laptop.harness.commands.try_recv() {
+        assert!(
+            !matches!(command, SessionCommand::Interrupt),
+            "the retried interrupt stopped the later turn"
+        );
+    }
+}
+
+#[test]
+fn a_cancel_reaches_a_subagent_in_a_later_turn_after_its_machine_restarted() {
+    let Pair {
+        desk: mut desk_site,
+        laptop,
+        laptop_id,
+        tools,
+        dirs,
+        ..
+    } = pair("cold-cancel");
+    let started = tools.call(
+        "start_thread_on_machine",
+        json!({
+            "machine": laptop_id, "project_id": LAPTOP_PROJECT, "provider": "codex",
+            "subagent": true, "title": "Check the laptop build", "message": "Build it.",
+            "request_id": "build-1",
+        }),
+    );
+    let child = started.unwrap()["thread_id"].as_str().unwrap().to_owned();
+    begin_turn(&laptop.harness, "child-1");
+    play(
+        &laptop.harness,
+        [ev::turn_end("child-1", agent::TurnStatus::Failed)],
+    );
+    lead_is_told(&desk_site.harness, &[child.as_str()]);
+    laptop
+        .machine
+        .command(Command::SendTurn {
+            session_id: child.clone(),
+            text: "Go on".into(),
+            attachment_paths: Vec::new(),
+        })
+        .unwrap();
+    begin_turn(&laptop.harness, "child-2");
+    remote_child(&mut desk_site.index, |k| {
+        k.turn.as_ref().is_some_and(|turn| turn.index == 1)
+    });
+    drop(laptop);
+
+    let _laptop = site(&dirs.1, "Laptop");
+    let own = json!({ "machine": laptop_id, "thread_id": "laptop-own" });
+    while tools.call("get_thread", own.clone()).is_err() {}
+    let cancelled = tools
+        .call(
+            "control_thread",
+            json!({ "machine": laptop_id, "changes": [{ "thread_id": child, "op": "cancel" }] }),
+        )
+        .unwrap();
+    assert_eq!(item(cancelled), ("applied".to_owned(), String::new()));
+}
+
+#[test]
+fn a_retried_batch_names_nothing_the_machine_no_longer_reaches() {
+    let pair = pair("retry-reach");
+    let send = || {
+        on_machine(
+            &pair,
+            "send_message",
+            json!({
+                "thread_ids": ["laptop-own"], "text": "Status?", "mode": "queue",
+                "request_id": "ask-1",
+            }),
+        )
+        .unwrap()
+    };
+    assert_eq!(send()["results"][0]["title"], "Lead");
+
+    pair.laptop
+        .machine
+        .group(GroupAction::SetInbound(Inbound::Dispatch));
+    let retried = &send()["results"][0];
+    assert_eq!(retried["title"], Value::Null);
+    assert!(
+        retried["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with(MACHINE_REFUSES)
+    );
+}
+
+#[test]
+fn a_message_scheduled_beyond_what_a_machine_can_hold_is_refused_there() {
+    let pair = pair("far-future");
+    let sent = on_machine(
+        &pair,
+        "send_message",
+        json!({
+            "thread_ids": ["laptop-own"], "text": "Later.",
+            "mode": { "schedule": { "at": u64::MAX } },
+        }),
+    )
+    .unwrap();
+    let (outcome, reason) = item(sent);
+    assert_eq!(outcome, "skipped");
+    assert!(
+        reason.contains("later than this machine can hold"),
+        "{reason}"
+    );
+    on_machine(&pair, "get_thread", json!({ "thread_id": "laptop-own" })).unwrap();
+}
+
+#[test]
+fn attachments_from_another_machine_are_kept_all_or_none() {
+    use base64::Engine as _;
+    let pair = pair("attachments-whole");
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let request = MachineRequest::Control {
+        caller: MachineCaller {
+            thread_id: "lead".into(),
+            title: "Lead".into(),
+            request_id: None,
+        },
+        tool: "send_message".into(),
+        args: json!({
+            "thread_ids": ["laptop-own"], "text": "See these.", "mode": "queue",
+            (super::threads::SENT_ATTACHMENTS): [
+                { "media_type": "image/png", "data_base64": encode(b"\x89PNG\r\n\x1a\n"), "source_path": "one.png" },
+                { "media_type": "image/png", "data_base64": "not base64!", "source_path": "two.png" },
+            ],
+        }),
+    };
+    let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, request));
+    assert!(answer.is_err(), "{answer:?}");
+    let dir =
+        tcode_services::user_files::attachment_dir(&pair.dirs.1.0.join("store"), "laptop-own");
+    let kept = std::fs::read_dir(&dir).map_or(0, |files| files.count());
+    assert_eq!(kept, 0, "{}", dir.display());
+}
+
+#[test]
+fn a_space_member_s_batch_settle_leaves_the_lead_s_private_children_alone() {
+    let dir = super::real_group::TestDir::new("space-private");
+    seed_real(&dir, "desk-project", Some("lead"));
+    seed_real(&dir, "private-project", None);
+    let store = tcode_services::store::SessionStore::open_at(dir.0.join("store")).unwrap();
+    let mut child = SessionMeta::new(ProviderKind::Codex, dir.0.join("private-project"), None);
+    child.id = "private-child".into();
+    child.parent_session_id = Some("lead".into());
+    child.project_id = Some("private-project".into());
+    store.upsert_meta(&child).unwrap();
+    drop(store);
+    let desk = site(&dir, "Desk");
+
+    let member = desk.machine.mux.attach(
+        tcode_protocol::Principal::Space {
+            policy_revision: 1,
+            space_id: "space-a".into(),
+            space_name: "Team A".into(),
+            project_ids: vec!["desk-project".into()],
+            device_id: "member".into(),
+            device_name: "Member".into(),
+            policy: tcode_protocol::SpacePolicy::unrestricted(),
+        },
+        tcode_client::attachment::AttachmentPolicy::LOCAL,
+    );
+    let member = tcode_client::HostLink::new(member.to_host, member.from_host);
+    let pump = member.clone();
+    smol::spawn(async move { pump.pump().await }).detach();
+    let settled = member
+        .command_blocking(Command::SettleChildren {
+            session_id: "lead".into(),
+        })
+        .unwrap();
+    let tcode_protocol::CommandResponse::ChildrenSettled(settled) = settled else {
+        panic!("{settled:?}");
+    };
+    assert!(
+        settled
+            .settled
+            .iter()
+            .chain(&settled.skipped)
+            .all(|child| child.thread_id != "private-child"),
+        "{settled:?}"
+    );
 }

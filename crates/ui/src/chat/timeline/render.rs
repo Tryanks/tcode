@@ -168,10 +168,12 @@ impl TimelineView {
                     else {
                         unreachable!();
                     };
-                    let (markdown, copy_text) = self.md_states.get(&entry.id).map_or_else(
-                        || (None, Arc::from(text.as_str())),
-                        |md| (Some(md.state.clone()), md.synced.clone()),
-                    );
+                    let completion = crate::chat::model::browser_completion(text);
+                    let md = self.md_states.get(&entry.id);
+                    let markdown = md.map(|md| md.state.clone());
+                    let copy_text = md
+                        .filter(|_| completion.is_none())
+                        .map_or_else(|| Arc::from(text.as_str()), |md| md.synced.clone());
                     let copy_key = format!("assistant:{}", entry.id);
                     let copied = self.copied.is(&copy_key);
                     let mark = copy_key;
@@ -200,7 +202,7 @@ impl TimelineView {
                         components::assistant::AssistantData {
                             image_host: self.workspace_store.read(cx).image_host(),
                             id: &entry.id,
-                            text,
+                            browser_title: completion.as_deref().map(str::trim),
                             copy_text: copy_text.clone(),
                             summarized: *summarized,
                             cwd,
@@ -1174,6 +1176,7 @@ impl TimelineView {
                 steering,
                 compact: self.window_state.read(cx).compact,
                 pinned,
+                located: self.located.as_deref() == Some(entry_id),
                 copied,
                 expanded,
                 markdown,

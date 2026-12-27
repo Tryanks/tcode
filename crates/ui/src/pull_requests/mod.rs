@@ -543,24 +543,25 @@ pub(super) fn resumes(retry_at: u64, now: u64) -> String {
     }
 }
 
-fn sync_error(link: &ThreadPullRequestLink, host_name: &str, host_now: u64) -> String {
+fn sync_error(link: &ThreadPullRequestLink, store: &WorkspaceStore, host_now: u64) -> String {
+    let host = &link.key.host;
     match link.sync_error.as_ref() {
-        Some(PullRequestSyncError::NoCredential | PullRequestSyncError::HostDisabled) => {
-            ts!("notice_no_credential", host = link.key.host.clone())
-        }
+        Some(PullRequestSyncError::NoCredential) => ts!("notice_no_credential", host = host),
+        Some(PullRequestSyncError::HostDisabled) => ts!("notice_host_disabled", host = host),
         Some(PullRequestSyncError::RateLimited { retry_at }) => ts!(
             "notice_rate_limited",
-            host_name = host_name,
+            host_name = host_name(store, host),
             when = resumes(*retry_at, host_now)
         ),
         Some(PullRequestSyncError::NotFound) => ts!(
             "error_not_found",
+            pr = Noun::at(store, host).title,
             reference = format!("#{}", link.key.number)
         ),
         Some(PullRequestSyncError::Failed) => {
             ts!("notice_failed")
         }
-        None => ts!("waiting_for_host", host_name = host_name),
+        None => ts!("waiting_for_host", host_name = host_name(store, host)),
     }
 }
 crate::actions!(tcode_pull_requests @partial =>
@@ -681,7 +682,10 @@ pub(crate) struct Noun {
 
 impl Noun {
     pub(crate) fn of(terms: &HostTerms) -> Self {
-        let key = host_key(terms);
+        let key = match host_key(terms) {
+            key if key.is_empty() => "unknown".to_owned(),
+            key => key,
+        };
         Self {
             pr: tr_s!(&format!("pull_requests.noun.{key}")),
             title: tr_s!(&format!("pull_requests.noun_title.{key}")),
@@ -1013,7 +1017,7 @@ impl PullRequestsPanel {
                     0,
                     sync_error(
                         link,
-                        &host_name(self.store.read(cx), &key.host),
+                        self.store.read(cx),
                         self.store.read(cx).host_now_secs(cx),
                     ),
                 );
@@ -2006,12 +2010,8 @@ fn list_entries(
                     link.sync_error,
                     Some(PullRequestSyncError::RateLimited { .. })
                 );
-                (credential || rate_limited).then(|| {
-                    (
-                        sync_error(link, &host_name(store, &host), store.host_now_secs(cx)),
-                        credential,
-                    )
-                })
+                (credential || rate_limited)
+                    .then(|| (sync_error(link, store, store.host_now_secs(cx)), credential))
             });
         if let Some((text, credential)) = notice {
             entries.push((

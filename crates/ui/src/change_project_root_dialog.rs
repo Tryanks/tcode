@@ -245,7 +245,11 @@ impl Render for ChangeProjectRootDialog {
                     )), ..crate::motion::shown_if("change-project-root-working", self.busy, window, cx).map(
                     |working| {
                         working.fold(crate::typography::secondary(
-                            t!("change_project_root_working"),
+                            t_if!(
+                                self.move_files,
+                                "change_project_root_working_move",
+                                "change_project_root_working"
+                            ),
                             false,
                             cx,
                         ))

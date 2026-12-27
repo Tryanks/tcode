@@ -64,7 +64,13 @@ impl ToolView for Search<'_> {
             .filter(|_| call.status == agent::ItemStatus::Completed)
             .map(<[SearchHit]>::len)
             .filter(|count| *count > 0)
-            .map(|count| Chip::Count(tr_s!("tools.results", count = count)));
+            .map(|count| {
+                Chip::Count(crate::i18n::counted(
+                    "tools.results_one",
+                    "tools.results",
+                    count,
+                ))
+            });
         Header::new(icon, verb).argument(argument).chip(count)
     }
 

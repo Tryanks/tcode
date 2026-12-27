@@ -530,9 +530,10 @@ impl TimelineView {
 
 fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
     match &entry.content {
-        EntryContent::Item(
-            ItemContent::AssistantMessage { text, .. } | ItemContent::Plan { markdown: text },
-        ) => Some(text.clone()),
+        EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => {
+            Some(crate::chat::model::assistant_markdown(text).into_owned())
+        }
+        EntryContent::Item(ItemContent::Plan { markdown }) => Some(markdown.clone()),
         content => {
             let (text, _, _) = user_content(content)?;
             Some(plain_text_as_markdown(text))
@@ -642,6 +643,40 @@ mod tests {
     use crate::chat::tests::*;
     use crate::test_frames::draw_settled;
     use gpui::TestAppContext;
+
+    #[test]
+    fn browser_completion_displays_only_a_standalone_assistant_title() {
+        use crate::chat::model::tests::{assistant, entry, user_item};
+
+        let visible = |content| {
+            let markdown = entry_markdown(&entry("message", content)).unwrap();
+            crate::markdown::parse::parse_document(&markdown)
+                .root
+                .visible_text()
+                .text
+        };
+        let marker = r#"::browser-complete{title="Confirmed missing native app registration"}"#;
+        assert_eq!(
+            visible(assistant(marker)),
+            "Confirmed missing native app registration"
+        );
+        assert_eq!(visible(user_item(marker)), marker);
+        assert_eq!(visible(assistant(&format!("    {marker}"))), marker);
+        assert_eq!(
+            visible(assistant(
+                r#"::browser-complete{title="Checked \"**保存**\""}"#
+            )),
+            "Checked \"**保存**\""
+        );
+        for literal in [
+            format!("Example: {marker}"),
+            format!("{marker}\nMore text"),
+            r#"::browser-complete{title="unfinished"#.into(),
+            r#"::browser-complete{title=" "}"#.into(),
+        ] {
+            assert_eq!(visible(assistant(&literal)), literal);
+        }
+    }
 
     #[gpui::test]
     fn in_flight_markdown_update_finishes_with_latest_text(cx: &mut TestAppContext) {
