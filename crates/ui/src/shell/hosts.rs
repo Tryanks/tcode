@@ -136,7 +136,7 @@ impl AppShell {
                 &store,
                 pending.thread.session_id,
                 None,
-                |_, _, _| {},
+                |_, _, _, _| {},
                 window,
                 cx,
             );

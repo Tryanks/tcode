@@ -349,7 +349,7 @@ impl AppState {
     pub(crate) fn handle_control_call(
         &mut self,
         thread_id: String,
-        op: ControlOp,
+        mut op: ControlOp,
         machine: Option<String>,
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
         cx: &mut HostCx,
@@ -375,10 +375,13 @@ impl AppState {
                 let caller = self.caller_of(&meta);
                 match machine {
                     Some(machine) => self.forward_control_op(&caller, machine, op, cx),
-                    None => match self.authorize_control(&caller, &op) {
-                        Ok(()) => self.dispatch_control_op(&caller, op, cx),
-                        Err(refusal) => Answer::Now(Err(refusal)),
-                    },
+                    None => {
+                        self.name_moved_projects(&mut op);
+                        match self.authorize_control(&caller, &op) {
+                            Ok(()) => self.dispatch_control_op(&caller, op, cx),
+                            Err(refusal) => Answer::Now(Err(refusal)),
+                        }
+                    }
                 }
             }
             (None, None) => Answer::Now(Err("unknown thread".into())),
@@ -422,6 +425,14 @@ impl AppState {
         self.control.answered.truncate(CONTROL_ACTIVITY_LIMIT);
     }
 
+    pub(in crate::app) fn name_moved_projects(&self, op: &mut ControlOp) {
+        for id in op.project_ids_mut() {
+            if let Some(project) = tcode_core::project::mentioned_project(&self.projects, id) {
+                *id = project.id.clone();
+            }
+        }
+    }
+
     pub(in crate::app) fn authorize_control(
         &self,
         caller: &Caller,
@@ -461,7 +472,7 @@ impl AppState {
         let Some(meta) = self.find_meta(target) else {
             return Err(match self.moved_thread_machine(target) {
                 Some(machine) => TargetRefusal::Moved(machine.to_owned()),
-                None => TargetRefusal::Unknown,
+                None => TargetRefusal::Unknown(self.caller_lived_on(caller)),
             });
         };
         if !self.open_to(caller, &meta) {
@@ -471,6 +482,20 @@ impl AppState {
             });
         }
         Ok(meta)
+    }
+
+    fn caller_lived_on(&self, caller: &Caller) -> Vec<String> {
+        if caller.machine.is_some() {
+            return Vec::new();
+        }
+        let mut machines = self
+            .find_meta(&caller.thread_id)
+            .map(|meta| meta.lived_on)
+            .unwrap_or_default();
+        machines.reverse();
+        let mut seen = HashSet::new();
+        machines.retain(|machine| seen.insert(machine.clone()));
+        machines
     }
 
     pub(super) fn batch_target(
@@ -658,7 +683,7 @@ impl AppState {
 }
 
 enum TargetRefusal {
-    Unknown,
+    Unknown(Vec<String>),
     OutsideSpace,
     NotReached(String),
     Moved(String),
@@ -667,7 +692,10 @@ enum TargetRefusal {
 impl TargetRefusal {
     fn whole_call(&self, target: &str) -> String {
         match self {
-            Self::Unknown => format!("unknown thread: {target}"),
+            Self::Unknown(lived_on) if !lived_on.is_empty() => {
+                format!("unknown thread: {target}; {}", lived_before(lived_on))
+            }
+            Self::Unknown(_) => format!("unknown thread: {target}"),
             Self::Moved(machine) => {
                 format!("thread {target} moved to machine {machine} of the group")
             }
@@ -680,7 +708,10 @@ impl TargetRefusal {
 
     fn per_item(&self) -> String {
         match self {
-            Self::Unknown => "unknown_thread".to_owned(),
+            Self::Unknown(lived_on) if !lived_on.is_empty() => {
+                format!("unknown_thread: {}", lived_before(lived_on))
+            }
+            Self::Unknown(_) => "unknown_thread".to_owned(),
             Self::Moved(machine) => format!("thread_moved: to machine {machine}"),
             Self::OutsideSpace => "outside_space: this turn runs in a space".to_owned(),
             Self::NotReached(reason) => {
@@ -688,6 +719,14 @@ impl TargetRefusal {
             }
         }
     }
+}
+
+fn lived_before(machines: &[String]) -> String {
+    format!(
+        "this thread's project moved here from machine {}, where a thread its history names may \
+         still be: pass that machine to reach it there",
+        machines.join(", then before that from ")
+    )
 }
 
 impl AppState {

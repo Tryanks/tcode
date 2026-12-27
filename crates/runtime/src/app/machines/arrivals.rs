@@ -245,6 +245,7 @@ impl AppState {
             quick_chat: false,
             icon_path: None,
             permission_defaults: Default::default(),
+            former_id: staged.project_id.clone(),
             created_at: cx.clock().unix_secs(),
         };
         let settings = self.settings.clone();

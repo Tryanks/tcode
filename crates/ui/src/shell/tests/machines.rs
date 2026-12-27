@@ -284,3 +284,115 @@ fn a_link_to_a_machine_not_open_here_opens_it_and_then_the_thread(cx: &mut TestA
         Some(nas.read_with(cx, |s, _| s.thread_key("far")))
     );
 }
+
+fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -> u64 {
+    host.drain_observed();
+    host.observed
+        .borrow()
+        .iter()
+        .find_map(|message| match &message.payload {
+            ClientPayload::Query(query) if wanted(query) => Some(message.id),
+            _ => None,
+        })
+        .expect("the window asks the conversation's machine")
+}
+
+#[gpui::test]
+fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversation_came_from(
+    cx: &mut TestAppContext,
+) {
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false), saved_machine("nas", true)],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    let solo_host = &hosts[&remote("solo")].host;
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    let mut near = codex_meta(PANES_CWD, "near", 1);
+    near.lived_on = vec!["nas".into()];
+    solo_host.send([ev_index(vec![near], Vec::new())]);
+    serve_status(solo_host, "near", false);
+    solo_host.send([ev_snap(
+        "near",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done(
+                "said",
+                "Before the move it read [@far](tcode-thread://far).",
+            ),
+            turn_done("turn-1"),
+        ],
+    )]);
+    store_show(&solo, "near", cx);
+    await_loaded(&shell, "near", cx);
+    settle(cx);
+
+    click("markdown-mention", cx);
+    settle(cx);
+    let family = asked(
+        solo_host,
+        |query| matches!(query, tcode_protocol::Query::ThreadFamily { session_id } if session_id == "far"),
+    );
+    answer_query(
+        solo_host,
+        family,
+        Err(tcode_protocol::ProtocolError::new(
+            "thread_not_found",
+            "no thread far",
+        )),
+    );
+    settle(cx);
+    let moved = asked(
+        solo_host,
+        |query| matches!(query, tcode_protocol::Query::MovedThread { thread_id } if thread_id == "far"),
+    );
+    answer_query(
+        solo_host,
+        moved,
+        Ok(tcode_protocol::QueryResponse::MovedThread(None)),
+    );
+    settle(cx);
+    assert!(linked(&shell, cx).contains(&remote("nas")));
+    let nas = store_on(&shell, "nas", cx);
+    hosts[&remote("nas")].come_up(&nas, Vec::new(), None, cx);
+    hosts[&remote("nas")]
+        .host
+        .send([ev_index(vec![codex_meta(PANES_CWD, "far", 1)], Vec::new())]);
+    serve_thread(&hosts[&remote("nas")].host, "far");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.page_thread(cx)),
+        Some(nas.read_with(cx, |s, _| s.thread_key("far")))
+    );
+}
+
+#[gpui::test]
+fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut TestAppContext) {
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false)],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    let mut app = crate::test_client::project_at("solo-app", std::path::Path::new(PANES_CWD));
+    app.name = "Ledger".into();
+    app.former_id = Some("nas-app".into());
+    hosts[&remote("solo")]
+        .host
+        .send([ev_index(Vec::new(), vec![app])]);
+    settle(cx);
+    let before_the_move = tcode_core::mention::MentionRef::Project {
+        id: "nas-app".into(),
+        machine: None,
+    };
+    let named = cx.update(|_, cx| crate::mention_chip::detail(&before_the_move, Some(&solo), cx));
+    assert_eq!(named, "Ledger");
+}

@@ -1150,6 +1150,7 @@ pub(crate) fn project_at(id: &str, root: &std::path::Path) -> Project {
         quick_chat: false,
         icon_path: None,
         permission_defaults: Default::default(),
+        former_id: None,
         created_at: 0,
     }
 }

@@ -61,6 +61,18 @@ impl WorkspaceStore {
             .or_else(|| moves.drafts.get(session_id).map(String::as_str))
     }
 
+    pub(crate) fn machines_lived_on(&self) -> Vec<String> {
+        let mut machines = Vec::new();
+        for meta in self.sidebar_sessions() {
+            for machine in meta.lived_on.iter().rev() {
+                if !machines.contains(machine) {
+                    machines.push(machine.clone());
+                }
+            }
+        }
+        machines
+    }
+
     pub(crate) fn watch_project_move(&mut self, project_id: &str) {
         *self
             .project_moves

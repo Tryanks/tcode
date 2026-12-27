@@ -115,7 +115,7 @@ pub(crate) fn detail(
         }
         MentionRef::Project { id, .. } => on_machine(
             store
-                .and_then(|store| store.project(id))
+                .and_then(|store| store.mentioned_project(id))
                 .map(|project| project.name.clone())
                 .unwrap_or_else(|| id.clone()),
         ),
@@ -185,26 +185,23 @@ pub(crate) fn menu(
             }
             MentionRef::Project { id, .. } => {
                 let of_host = crate::address::resolve(&target, conversation, cx).store;
-                let root = of_host.as_ref().and_then(|store| {
-                    store
-                        .read(cx)
-                        .project(id)
-                        .map(|project| project.root.to_string_lossy().into_owned())
+                let project = of_host.as_ref().and_then(|store| {
+                    let store = store.read(cx);
+                    Some((store.host_key(), store.mentioned_project(id)?.clone()))
                 });
                 let zed = of_host
                     .as_ref()
                     .and_then(|store| crate::remote::ZedEntry::of(store.read(cx), cx));
-                let host = of_host
+                let here = matches!(project, Some((crate::store::HostKey::Local, _)));
+                let root = project
                     .as_ref()
-                    .filter(|store| store.read(cx).project(id).is_some())
-                    .map(|store| store.read(cx).host_key());
-                let here = matches!(host, Some(crate::store::HostKey::Local));
-                menu.when_some(host, |menu, host| {
+                    .map(|(_, project)| project.root.to_string_lossy().into_owned());
+                menu.when_some(project, |menu, (host, project)| {
                     menu.menu(
                         crate::tr_s!("mention.new_thread"),
                         crate::sidebar::StartDraftForProject(crate::sidebar::ProjectKey {
                             host,
-                            project_id: id.clone(),
+                            project_id: project.id,
                         }),
                     )
                 })
