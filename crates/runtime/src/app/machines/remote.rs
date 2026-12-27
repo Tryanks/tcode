@@ -1,7 +1,8 @@
-use control_mcp::params::RunOp;
+use control_mcp::params::{RunOp, ThreadOp};
 use control_mcp::{
-    ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams, Outcome, RunResult,
-    SendResponse, StartThreadOnMachineParams, StartThreadResponse,
+    BatchResponse, ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams,
+    Outcome, RunResult, SendResponse, StartThreadOnMachineParams, StartThreadResponse,
+    UpdateThreadsParams,
 };
 use tcode_client::machines::{MACHINE_UNREACHABLE, MachineInfo, MachineLink, NO_GROUP};
 use tcode_core::control::{
@@ -70,9 +71,33 @@ impl AppState {
         + Send
         + 'static,
     ) -> Answer {
+        self.forward_unless_refused(caller, machine, op, attachments, cx, finish, |_, _| {})
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_unless_refused(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        op: ControlOp,
+        attachments: Vec<Attachment>,
+        cx: &mut HostCx,
+        finish: impl FnOnce(
+            &mut AppState,
+            &MachineInfo,
+            Forwarded,
+            &mut HostCx,
+        ) -> Result<serde_json::Value, String>
+        + Send
+        + 'static,
+        not_sent: impl FnOnce(&mut AppState, &mut HostCx) + Send + 'static,
+    ) -> Answer {
         let link = match self.may_reach_machines(caller) {
             Ok(link) => link,
-            Err(refusal) => return Answer::Now(Err(refusal)),
+            Err(refusal) => {
+                not_sent(self, cx);
+                return Answer::Now(Err(refusal));
+            }
         };
         let mut args = op.args();
         let request_id = args["request_id"].as_str().map(str::to_owned);
@@ -80,7 +105,10 @@ impl AppState {
         if sends_attachments {
             args[super::threads::SENT_ATTACHMENTS] = match serde_json::to_value(attachments) {
                 Ok(attachments) => attachments,
-                Err(error) => return Answer::Now(Err(error.to_string())),
+                Err(error) => {
+                    not_sent(self, cx);
+                    return Answer::Now(Err(error.to_string()));
+                }
             };
         }
         let request = MachineRequest::Control {
@@ -102,7 +130,12 @@ impl AppState {
             let info = match info {
                 Ok(info) => info,
                 Err(refusal) => {
-                    let _ = sent.send(Err(refusal)).await;
+                    let refusal = finish_on_host(host_cx, move |state, cx| {
+                        not_sent(state, cx);
+                        Err(refusal)
+                    })
+                    .await;
+                    let _ = sent.send(refusal).await;
                     return;
                 }
             };
@@ -187,7 +220,10 @@ impl AppState {
                 )
             }
             ControlOp::ControlThread(params) => {
-                self.forward_control_thread(caller, machine, params, cx)
+                self.route_control_thread(caller, machine, params, cx)
+            }
+            ControlOp::UpdateThreads(params) => {
+                self.route_update_threads(caller, machine, params, cx)
             }
             ControlOp::NotifyWhen(params) => {
                 let events = params.events.clone();
@@ -264,6 +300,10 @@ impl AppState {
             })
     }
 
+    fn owes_children_there(&self, caller: &Caller) -> bool {
+        caller.space.is_none() && self.settings.control.machines
+    }
+
     fn owed_op_call(
         &mut self,
         caller: &Caller,
@@ -271,102 +311,263 @@ impl AppState {
         op: &ControlOp,
         cx: &mut HostCx,
     ) -> Option<Answer> {
-        if caller.space.is_some() || !self.settings.control.machines {
+        if !self.owes_children_there(caller) {
             return None;
         }
         let lead = caller.thread_id.clone();
         let own =
             |state: &Self, thread: &str| state.own_remote_child(&lead, machine, thread).is_some();
         match op {
-            ControlOp::ControlThread(params)
-                if !params.changes.is_empty()
-                    && params.changes.iter().all(|change| {
-                        matches!(change.op, RunOp::Cancel | RunOp::Interrupt)
-                            && own(self, &change.thread_id)
-                    }) =>
-            {
-                let changes = params.changes.clone();
-                let (sent, answer) = smol::channel::bounded(1);
-                let results = std::sync::Arc::new(std::sync::Mutex::new(vec![None; changes.len()]));
-                for (at, change) in changes.iter().enumerate() {
-                    let op = match change.op {
-                        RunOp::Cancel => RemoteChildOp::Cancel,
-                        _ => RemoteChildOp::Interrupt,
-                    };
-                    let (kept, sending) = (results.clone(), sent.clone());
-                    let target = change.thread_id.clone();
-                    let machine_id = machine.to_owned();
-                    let refused = self.owe_child_op(
-                        &lead,
-                        machine,
-                        &change.thread_id,
-                        op,
-                        cx,
-                        Box::new(move |_, delivery, _| {
-                            let result = run_result(&target, &machine_id, delivery);
-                            let mut results = kept.lock().unwrap();
-                            results[at] = Some(result);
-                            if results.iter().all(Option::is_some) {
-                                let results = results.drain(..).flatten().collect();
-                                let _ = sending.try_send(
-                                    serde_json::to_value(ControlThreadResponse { results })
-                                        .map_err(|error| error.to_string()),
-                                );
-                            }
-                        }),
-                    );
-                    if let Err(error) = refused {
-                        let mut results = results.lock().unwrap();
-                        results[at] = Some(run_result(
-                            &change.thread_id,
-                            machine,
-                            Delivery::Refused(error.message),
-                        ));
-                        if results.iter().all(Option::is_some) {
-                            let results = results.drain(..).flatten().collect();
-                            let _ = sent.try_send(
-                                serde_json::to_value(ControlThreadResponse { results })
-                                    .map_err(|error| error.to_string()),
-                            );
-                        }
-                    }
-                }
-                Some(Answer::Later(cx.spawn_background(async move {
-                    answer
-                        .recv()
-                        .await
-                        .unwrap_or_else(|_| Err("the host stopped before the call finished".into()))
-                })))
-            }
-            ControlOp::RespondInput(params)
-                if params.question_id.is_some() && own(self, &params.thread_id) =>
-            {
+            ControlOp::RespondInput(params) if own(self, &params.thread_id) => {
+                let Some(asked) = &params.question_id else {
+                    return Some(Answer::Now(Err(format!(
+                        "refused: name question_id: an answer to your subagent {} on machine \
+                         {machine} is bound to the question it answers",
+                        params.thread_id
+                    ))));
+                };
                 let args = serde_json::to_value(params).ok()?;
-                Some(self.owe_answer(&lead, machine, &params.thread_id, false, args, cx))
+                let key = format!("answer:{lead}:{machine}:{}:{asked}", params.thread_id);
+                Some(self.owe_answer(&lead, machine, &params.thread_id, false, key, args, cx))
             }
-            ControlOp::RespondApproval(params)
-                if params.approval_id.is_some() && own(self, &params.thread_id) =>
-            {
+            ControlOp::RespondApproval(params) if own(self, &params.thread_id) => {
+                let Some(asked) = &params.approval_id else {
+                    return Some(Answer::Now(Err(format!(
+                        "refused: name approval_id: an answer to your subagent {} on machine \
+                         {machine} is bound to the approval it answers",
+                        params.thread_id
+                    ))));
+                };
                 let args = serde_json::to_value(params).ok()?;
-                Some(self.owe_answer(&lead, machine, &params.thread_id, true, args, cx))
+                let key = format!("answer:{lead}:{machine}:{}:{asked}", params.thread_id);
+                Some(self.owe_answer(&lead, machine, &params.thread_id, true, key, args, cx))
             }
             _ => None,
         }
     }
 
+    fn route_control_thread(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        params: ControlThreadParams,
+        cx: &mut HostCx,
+    ) -> Answer {
+        let lead = caller.thread_id.clone();
+        let owed: Vec<Option<RemoteChildOp>> = params
+            .changes
+            .iter()
+            .map(|change| {
+                let op = match change.op {
+                    RunOp::Cancel => RemoteChildOp::Cancel,
+                    RunOp::Interrupt => RemoteChildOp::Interrupt,
+                    _ => return None,
+                };
+                self.own_remote_child(&lead, &machine, &change.thread_id)
+                    .map(|_| op)
+            })
+            .collect();
+        if !self.owes_children_there(caller) || owed.iter().all(Option::is_none) {
+            return self.forward_control_thread(caller, machine, params, cx);
+        }
+        let ControlThreadParams {
+            changes,
+            request_id,
+        } = params;
+        let remember = request_id
+            .as_ref()
+            .map(|id| format!("{lead}/control_thread@{machine}/{id}"));
+        if let Some(answer) = remember.as_deref().and_then(|key| self.answered(key)) {
+            return Answer::Now(Ok(answer));
+        }
+        let (gather, answer) = Gather::new(
+            changes.len(),
+            remember,
+            |results| {
+                serde_json::to_value(ControlThreadResponse { results }).map_err(|e| e.to_string())
+            },
+            cx,
+        );
+        let mut rest = Vec::new();
+        for (at, (change, op)) in changes.into_iter().zip(owed).enumerate() {
+            match op {
+                Some(op) => self.owe_item(
+                    &lead,
+                    &machine,
+                    at,
+                    change.thread_id,
+                    op,
+                    &gather,
+                    cx,
+                    |result| RunResult {
+                        result,
+                        new_thread_id: None,
+                    },
+                ),
+                None => rest.push((at, change)),
+            }
+        }
+        if !rest.is_empty() {
+            let (at, changes): (Vec<usize>, Vec<_>) = rest.into_iter().unzip();
+            let targets = changes.iter().map(|c| c.thread_id.clone()).collect();
+            let forwarded = self.forward_control_thread(
+                caller,
+                machine,
+                ControlThreadParams {
+                    changes,
+                    request_id,
+                },
+                cx,
+            );
+            gather.forwarded(
+                forwarded,
+                at,
+                targets,
+                cx,
+                |value| {
+                    serde_json::from_value::<ControlThreadResponse>(value)
+                        .ok()
+                        .map(|response| response.results)
+                },
+                |result| RunResult {
+                    result,
+                    new_thread_id: None,
+                },
+            );
+        }
+        answer
+    }
+
+    fn route_update_threads(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        params: UpdateThreadsParams,
+        cx: &mut HostCx,
+    ) -> Answer {
+        let lead = caller.thread_id.clone();
+        let owed: Vec<bool> = params
+            .changes
+            .iter()
+            .map(|change| {
+                matches!(change.op, ThreadOp::Settle)
+                    && self
+                        .own_remote_child(&lead, &machine, &change.thread_id)
+                        .is_some()
+            })
+            .collect();
+        if !self.owes_children_there(caller)
+            || params.dry_run == Some(true)
+            || !owed.contains(&true)
+        {
+            return self.forward(
+                caller,
+                machine,
+                ControlOp::UpdateThreads(params),
+                Vec::new(),
+                cx,
+                |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
+            );
+        }
+        let UpdateThreadsParams { changes, dry_run } = params;
+        let (gather, answer) = Gather::new(
+            changes.len(),
+            None,
+            |results| serde_json::to_value(BatchResponse { results }).map_err(|e| e.to_string()),
+            cx,
+        );
+        let mut rest = Vec::new();
+        for (at, (change, owed)) in changes.into_iter().zip(owed).enumerate() {
+            if owed {
+                self.owe_item(
+                    &lead,
+                    &machine,
+                    at,
+                    change.thread_id,
+                    RemoteChildOp::Settle,
+                    &gather,
+                    cx,
+                    |result| result,
+                );
+            } else {
+                rest.push((at, change));
+            }
+        }
+        if !rest.is_empty() {
+            let (at, changes): (Vec<usize>, Vec<_>) = rest.into_iter().unzip();
+            let targets = changes.iter().map(|c| c.thread_id.clone()).collect();
+            let forwarded = self.forward(
+                caller,
+                machine,
+                ControlOp::UpdateThreads(UpdateThreadsParams { changes, dry_run }),
+                Vec::new(),
+                cx,
+                |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
+            );
+            gather.forwarded(
+                forwarded,
+                at,
+                targets,
+                cx,
+                |value| {
+                    serde_json::from_value::<BatchResponse>(value)
+                        .ok()
+                        .map(|response| response.results)
+                },
+                |result| result,
+            );
+        }
+        answer
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn owe_item<T: Send + 'static>(
+        &mut self,
+        lead: &str,
+        machine: &str,
+        at: usize,
+        thread: String,
+        op: RemoteChildOp,
+        gather: &Gather<T>,
+        cx: &mut HostCx,
+        wrap: fn(control_mcp::BatchResult) -> T,
+    ) {
+        let (kept, target, machine_id) = (gather.clone(), thread.clone(), machine.to_owned());
+        let refused = self.owe_child_op(
+            lead,
+            machine,
+            &thread,
+            op,
+            cx,
+            Box::new(move |state, delivery, _| {
+                kept.put(
+                    state,
+                    at,
+                    wrap(run_result(&target, &machine_id, delivery).result),
+                );
+            }),
+        );
+        if let Err(error) = refused {
+            let result = run_result(&thread, machine, Delivery::Refused(error.message)).result;
+            gather.put(self, at, wrap(result));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn owe_answer(
         &mut self,
         lead: &str,
         machine: &str,
         thread: &str,
         approval: bool,
+        id: String,
         args: serde_json::Value,
         cx: &mut HostCx,
     ) -> Answer {
         let (sent, answer) = smol::channel::bounded(1);
         let (target, machine_id) = (thread.to_owned(), machine.to_owned());
         let owed = Owed {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             machine: machine.to_owned(),
             to_thread: thread.to_owned(),
             from_thread: lead.to_owned(),
@@ -495,8 +696,8 @@ impl AppState {
                 });
             }
         };
-        let forget_now = forget_dispatch.clone();
-        let answer = self.forward(
+        let not_sent = forget_dispatch.clone();
+        self.forward_unless_refused(
             caller,
             machine.clone(),
             ControlOp::StartThread(start),
@@ -531,11 +732,12 @@ impl AppState {
                     "worktree_branch": started.worktree_branch,
                 }))
             },
-        );
-        if subagent && matches!(answer, Answer::Now(Err(_))) {
-            forget_now(self, cx);
-        }
-        answer
+            move |state, cx| {
+                if subagent {
+                    not_sent(state, cx);
+                }
+            },
+        )
     }
 
     pub(super) fn remember_remote_child(
@@ -930,5 +1132,105 @@ fn no_group(error: ProtocolError) -> String {
         "refused: this machine is in no group".into()
     } else {
         error.message
+    }
+}
+
+type Respond<T> = fn(Vec<T>) -> Result<serde_json::Value, String>;
+
+struct Gathered<T> {
+    results: Vec<Option<T>>,
+    remember: Option<String>,
+    sent: Option<smol::channel::Sender<Result<serde_json::Value, String>>>,
+    respond: Respond<T>,
+}
+
+struct Gather<T>(std::sync::Arc<std::sync::Mutex<Gathered<T>>>);
+
+impl<T> Clone for Gather<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Send + 'static> Gather<T> {
+    fn new(
+        items: usize,
+        remember: Option<String>,
+        respond: Respond<T>,
+        cx: &HostCx,
+    ) -> (Self, Answer) {
+        let (sent, answer) = smol::channel::bounded(1);
+        let gather = Self(std::sync::Arc::new(std::sync::Mutex::new(Gathered {
+            results: (0..items).map(|_| None).collect(),
+            remember,
+            sent: Some(sent),
+            respond,
+        })));
+        let answer = Answer::Later(cx.spawn_background(async move {
+            answer
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("the host stopped before the call finished".into()))
+        }));
+        (gather, answer)
+    }
+
+    fn put(&self, state: &mut AppState, at: usize, result: T) {
+        let mut held = self.0.lock().unwrap();
+        held.results[at] = Some(result);
+        if !held.results.iter().all(Option::is_some) {
+            return;
+        }
+        let Some(sent) = held.sent.take() else {
+            return;
+        };
+        let results = held.results.drain(..).flatten().collect();
+        let value = (held.respond)(results);
+        if let (Some(key), Ok(value)) = (held.remember.take(), &value) {
+            state.remember_answer(key, value.clone());
+        }
+        let _ = sent.try_send(value);
+    }
+
+    fn forwarded(
+        &self,
+        forwarded: Answer,
+        at: Vec<usize>,
+        targets: Vec<String>,
+        cx: &mut HostCx,
+        read: fn(serde_json::Value) -> Option<Vec<T>>,
+        wrap: fn(control_mcp::BatchResult) -> T,
+    ) {
+        let gather = self.clone();
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let answer = match forwarded {
+                Answer::Now(answer) => answer,
+                Answer::Later(task) => task.await,
+            };
+            host_cx.enqueue(move |state, _| {
+                let failed = |reason: String| -> Vec<T> {
+                    targets
+                        .iter()
+                        .map(|target| {
+                            wrap(control_mcp::BatchResult {
+                                target: target.clone(),
+                                outcome: Outcome::Failed,
+                                reason: Some(reason.clone()),
+                                side_effects: None,
+                            })
+                        })
+                        .collect()
+                };
+                let results = match answer.map(read) {
+                    Ok(Some(results)) if results.len() == at.len() => results,
+                    Ok(_) => failed("the machine's answer was not understood".into()),
+                    Err(error) => failed(error),
+                };
+                for (at, result) in at.into_iter().zip(results) {
+                    gather.put(state, at, result);
+                }
+            });
+        });
     }
 }

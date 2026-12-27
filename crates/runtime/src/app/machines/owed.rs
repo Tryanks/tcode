@@ -7,6 +7,8 @@ use super::MachinePeer;
 use crate::app::store_write::StoreWrite;
 use crate::app::*;
 
+pub(super) const REFUSED: &str = "refused";
+
 pub(super) enum Heard {
     Taken,
     Lapsed(Option<String>),
@@ -59,12 +61,10 @@ fn older_form(owed: &Owed, caller: MachineCaller) -> Option<MachineRequest> {
     };
     let thread = &owed.to_thread;
     let (tool, args) = match op {
-        OwedOp::Interrupt { .. } | OwedOp::Cancel { .. } => (
+        OwedOp::Interrupt { .. } => return None,
+        OwedOp::Cancel { .. } => (
             "control_thread",
-            serde_json::json!({ "changes": [{
-                "thread_id": thread,
-                "op": if matches!(op, OwedOp::Cancel { .. }) { "cancel" } else { "interrupt" },
-            }] }),
+            serde_json::json!({ "changes": [{ "thread_id": thread, "op": "cancel" }] }),
         ),
         OwedOp::Settle { .. } => (
             "update_threads",
@@ -202,6 +202,28 @@ impl AppState {
             return;
         };
         let older = self.machine_work.older.contains(&owed.machine);
+        if older
+            && matches!(
+                owed.item,
+                OwedItem::Op {
+                    op: OwedOp::Interrupt { .. }
+                }
+            )
+        {
+            self.forget_owed(id, cx);
+            if let Some(delivered) = delivered {
+                delivered(
+                    self,
+                    Delivery::Refused(format!(
+                        "machine {} runs an older Tcode, which cannot hold an interrupt to the \
+                         turn it was issued for; update Tcode there to interrupt it from here",
+                        owed.machine
+                    )),
+                    cx,
+                );
+            }
+            return;
+        }
         let request = match older {
             true => older_form(&owed, self.machine_caller(&owed.from_thread, None)),
             false => None,
@@ -304,6 +326,12 @@ impl AppState {
                 "machine_version",
                 "that machine runs an older Tcode; it is sent when it is updated",
             )),
+            Heard::Kept(error)
+                if error.code == REFUSED && matches!(owed.item, OwedItem::Op { .. }) =>
+            {
+                self.forget_owed(&owed.id, cx);
+                Delivery::Refused(error.message)
+            }
             Heard::Kept(error) => Delivery::Queued(error),
         }
     }
