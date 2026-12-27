@@ -2019,7 +2019,13 @@ impl Shared {
             machine: joining,
         };
         let (reply, hints) =
-            run_blocking(self.dial_group(&invite.host_id, invite.relay.as_deref(), &typed, &line))?;
+            run_blocking(self.dial_group(&invite.host_id, invite.relay.as_deref(), &typed, &line))
+                .map_err(|error| match error.kind() {
+                    io::ErrorKind::AddrNotAvailable => invalid(
+                        "could not find that machine from its invitation; enter its IP address",
+                    ),
+                    _ => error,
+                })?;
         let joined = match reply {
             GroupLine::Joined { state } => state,
             GroupLine::Rejected { reason } => return Err(rejection_error(reason)),
@@ -2146,7 +2152,16 @@ impl Shared {
                 .endpoint
                 .connect(addr, ALPN_GROUP)
                 .await
-                .map_err(|error| io::Error::other(format!("{error:#}")))?;
+                .map_err(|error| {
+                    let kind = match error {
+                        iroh::endpoint::ConnectError::Connect {
+                            source: iroh::endpoint::ConnectWithOptsError::NoAddress { .. },
+                            ..
+                        } => io::ErrorKind::AddrNotAvailable,
+                        _ => io::ErrorKind::Other,
+                    };
+                    io::Error::new(kind, format!("{error:#}"))
+                })?;
             let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
             wire::finish_line(&mut send, line).await?;
             let mut reader = wire::reader(recv);
