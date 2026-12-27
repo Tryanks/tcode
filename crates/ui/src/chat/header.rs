@@ -1106,8 +1106,20 @@ impl ChatView {
                 .flex_initial()
                 .min_w_0()
                 .text_color(foreground),
+            ..self.crumb_machine(cx).map(|machine| {
+                div()
+                    .dbg("chat-crumb-machine")
+                    .flex_none()
+                    .text_color(muted)
+                    .child(format!("· {machine}"))
+            }),
             div().flex_none().text_color(muted).child("/")
         )
+    }
+
+    fn crumb_machine(&self, cx: &App) -> Option<SharedString> {
+        let store = self.workspace_store.read(cx);
+        (store.is_remote() && crate::shell::several_hosts(cx)).then(|| store.host_title())
     }
 
     fn title_menu(

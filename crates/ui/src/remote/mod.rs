@@ -896,6 +896,7 @@ impl RemotePanel {
         host: &PairedHost,
         current: bool,
         local_group: Option<&str>,
+        group_managed: bool,
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1002,7 +1003,12 @@ impl RemotePanel {
                 );
             })
         })
-        .child(self.host_menu(host, current, self.labels(host, local_group, cx), cx));
+        .child(self.host_menu(
+            host,
+            current,
+            self.labels(host, local_group, group_managed, cx),
+            cx,
+        ));
         row.into_any_element()
     }
 
@@ -1041,7 +1047,7 @@ impl RemotePanel {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(offered, |slot| {
                 slot.child(
-                    Button::new(ss!("host-menu-{host_id}"))
+                    Button::new_dbg(ss!("host-menu-{host_id}"))
                         .ghost()
                         .icon(IconName::Ellipsis)
                         .aria_label(label)
@@ -1134,7 +1140,7 @@ impl RemotePanel {
         };
         crate::motion::keyed(id, rows, window, cx, |_, row, window, cx| match row {
             Some((host, current)) => {
-                self.host_row(host, *current, local_group_id, compact, window, cx)
+                self.host_row(host, *current, local_group_id, false, compact, window, cx)
             }
             None => match unreadable {
                 Some(error) => {
@@ -1270,6 +1276,10 @@ impl RemotePanel {
                 window,
                 cx,
             );
+            let group_managed = members.iter().any(|host| {
+                self.store_of(&HostKey::Remote(host.host_id.clone()), cx)
+                    .is_some_and(|store| store.read(cx).can_manage_host())
+            });
             let member_items: Vec<(SharedString, (PairedHost, bool))> = members
                 .into_iter()
                 .map(|host| {
@@ -1285,7 +1295,15 @@ impl RemotePanel {
                 window,
                 cx,
                 |_, (host, current), window, cx| {
-                    self.host_row(host, *current, local_group_id, compact, window, cx)
+                    self.host_row(
+                        host,
+                        *current,
+                        local_group_id,
+                        group_managed,
+                        compact,
+                        window,
+                        cx,
+                    )
                 },
             );
             yours.push(
@@ -1744,11 +1762,18 @@ impl RemotePanel {
         );
     }
 
-    fn labels(&self, host: &PairedHost, local_group: Option<&str>, cx: &App) -> bool {
+    fn labels(
+        &self,
+        host: &PairedHost,
+        local_group: Option<&str>,
+        group_managed: bool,
+        cx: &App,
+    ) -> bool {
         cfg!(any(feature = "remote-hosting", target_family = "wasm"))
             && host.space_id.is_none()
             && host.group_id.as_deref().is_some_and(|group_id| {
                 (local_group == Some(group_id) && hosting(cx))
+                    || group_managed
                     || self
                         .store_of(&HostKey::Remote(host.host_id.clone()), cx)
                         .is_some_and(|store| store.read(cx).can_manage_host())
@@ -1757,12 +1782,8 @@ impl RemotePanel {
 
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     fn on_set_label(&mut self, action: &SetHostLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(host) = self
-            .client(cx)
-            .load_hosts()
-            .ok()
-            .and_then(|hosts| hosts.into_iter().find(|host| host.host_id == action.0))
-        else {
+        let hosts = self.client(cx).load_hosts().unwrap_or_default();
+        let Some(host) = hosts.iter().find(|host| host.host_id == action.0).cloned() else {
             return;
         };
         let Some(group_id) = host.group_id.clone() else {
@@ -1777,12 +1798,20 @@ impl RemotePanel {
         });
         #[cfg(not(feature = "remote-hosting"))]
         let local: Option<Entity<spaces::Spaces>> = None;
-        let Some(spaces) = local.or_else(|| {
-            let store = self
-                .store_of(&HostKey::Remote(host.host_id.clone()), cx)?
-                .clone();
-            spaces::for_store(&store, cx)
-        }) else {
+        let stores: Vec<_> = std::iter::once(host.host_id.clone())
+            .chain(
+                hosts
+                    .iter()
+                    .filter(|other| {
+                        other.space_id.is_none() && other.group_id.as_deref() == Some(&group_id)
+                    })
+                    .map(|other| other.host_id.clone()),
+            )
+            .filter_map(|id| self.store_of(&HostKey::Remote(id), cx).cloned())
+            .collect();
+        let Some(spaces) =
+            local.or_else(|| stores.iter().find_map(|store| spaces::for_store(store, cx)))
+        else {
             return;
         };
         let (name, label) = spaces

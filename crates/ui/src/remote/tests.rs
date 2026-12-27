@@ -353,3 +353,25 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
     let line = cx.update(|cx| connection_label(host.store.read(cx), cx));
     assert_eq!(line, "Invisible to the group");
 }
+
+#[gpui::test]
+fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let member = |id: &str| PairedHost {
+        group_id: Some("home".into()),
+        group_name: Some("Home".into()),
+        ..paired_host(id, id)
+    };
+    let den = crate::test_client::ScriptedHost::remote("den", "den", cx);
+    let phone = TestHost::named("Phone", "phone").with_hosts(vec![member("studio"), member("den")]);
+    let (panel, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![den.store.clone()], cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("host-menu-den").is_some());
+    assert!(
+        cx.debug_bounds("host-menu-studio").is_some(),
+        "studio's name can be set through den, which this window has open"
+    );
+}

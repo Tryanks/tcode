@@ -91,6 +91,7 @@ impl Composer {
                     .map(|e| MenuRow {
                         primary: e.basename.clone(),
                         secondary: e.parent.clone(),
+                        machine: None,
                         icon: MenuIcon::Mention(path_mention(&e.rel_path, e.is_dir)),
                         accept: MenuAccept::InsertMention {
                             target: path_mention(&e.rel_path, e.is_dir),
@@ -116,6 +117,7 @@ impl Composer {
                         .map(|c| MenuRow {
                             primary: format!("${}", c.name),
                             secondary: c.description.clone().unwrap_or_default(),
+                            machine: None,
                             icon: MenuIcon::Skill,
                             accept: MenuAccept::InsertSkill(c.name.clone()),
                             group: Some("composer.group_skills"),
@@ -163,6 +165,7 @@ impl Composer {
                     .map(|(name, desc, accept)| MenuRow {
                         primary: format!("/{name}"),
                         secondary: tr_s!(desc, provider = harness),
+                        machine: None,
                         icon: MenuIcon::Command,
                         accept,
                         group: Some("composer.group_builtin"),
@@ -182,6 +185,7 @@ impl Composer {
                     .map(|c| MenuRow {
                         primary: format!("/{}", c.name),
                         secondary: c.description.clone().unwrap_or_default(),
+                        machine: None,
                         icon: MenuIcon::Command,
                         accept: MenuAccept::InsertCommand(c.name.clone()),
                         group: Some("composer.group_provider"),
@@ -283,14 +287,10 @@ impl Composer {
             .then(|| crate::address::machine_of(home, cx))
             .flatten()
             .map(|machine| crate::machines::machine(&machine, cx).name);
-        let secondary = match elsewhere {
-            Some(machine) if secondary.is_empty() => machine,
-            Some(machine) => format!("{secondary} · {machine}"),
-            None => secondary,
-        };
         MenuRow {
             primary,
             secondary,
+            machine: elsewhere,
             icon: MenuIcon::Mention(crate::address::written(target.clone(), home, None, cx)),
             accept: MenuAccept::InsertMention {
                 target: crate::address::written(target, home, Some(&self.workspace_store), cx),
@@ -657,7 +657,13 @@ fn menu_row_key(row: &MenuRow) -> u64 {
         MenuAccept::InsertMention { target, .. } => Some(target.url()),
         _ => None,
     };
-    crate::hash_key(&(&row.primary, &row.secondary, row.group, target))
+    crate::hash_key(&(
+        &row.primary,
+        &row.secondary,
+        &row.machine,
+        row.group,
+        target,
+    ))
 }
 
 fn render_menu_row(
@@ -673,10 +679,15 @@ fn render_menu_row(
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg").text_color(muted),
         MenuIcon::Mention(target) => crate::mention_chip::icon(target, None, cx),
     };
+    let secondary = match &row.machine {
+        Some(machine) if row.secondary.is_empty() => machine.clone(),
+        Some(machine) => format!("{} · {machine}", row.secondary),
+        None => row.secondary.clone(),
+    };
     let accessible_label = ts!(
         "trigger_option",
         primary = row.primary.clone(),
-        secondary = row.secondary.clone()
+        secondary = secondary
     );
     kids!(crate::material::menu_item_frame(
         compact,
@@ -693,10 +704,17 @@ fn render_menu_row(
     .w_full()
     .items_center()
     .text_body(compact, cx)
-    .cursor_pointer(), icon, div().flex_none().child(fade_text(row.primary.clone())), if !row.secondary.is_empty() => div()
-                .grow_clip()
+    .cursor_pointer(), icon, div()
+                .when(row.machine.is_none(), |title| title.flex_none())
+                .when(row.machine.is_some(), |title| title.clip_min())
+                .child(fade_text(row.primary.clone())), if !row.secondary.is_empty() => div()
+                .when(row.machine.is_none(), |secondary| secondary.grow_clip())
+                .when(row.machine.is_some(), |secondary| secondary.clip_min())
                 .text_color(muted)
-                .child(fade_text(row.secondary.clone())))
+                .child(fade_text(row.secondary.clone())), if let Some(machine) = row.machine.clone() => div()
+                .flex_none()
+                .text_color(muted)
+                .child(if row.secondary.is_empty() { machine } else { format!("· {machine}") }))
     .on_mouse_move(cx.listener(move |this, _, _, cx| {
         if this.menu_highlight != index {
             this.menu_highlight = index;

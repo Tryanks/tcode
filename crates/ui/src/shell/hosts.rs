@@ -1215,8 +1215,12 @@ impl AppShell {
             .partition(|(_, _, machine)| machine.is_some());
         for (pane, session_id, machine) in moved {
             if let Some(machine) = machine {
-                if store.read(cx).moved_draft(&session_id) {
-                    self.pane_draft_moved(&pane, machine, window, cx);
+                if let Some(project) = store
+                    .read(cx)
+                    .moved_draft_project(&session_id)
+                    .map(str::to_owned)
+                {
+                    self.pane_draft_moved(&pane, machine, project, window, cx);
                 } else {
                     self.pane_thread_moved(&pane, &session_id, machine, window, cx);
                 }

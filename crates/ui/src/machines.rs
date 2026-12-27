@@ -82,6 +82,11 @@ pub(crate) fn saved(id: &str, cx: &App) -> Option<tcode_client::pairing::PairedH
         .cloned()
 }
 
+pub(crate) fn is_local(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .is_some_and(|directory| directory.read(cx).local() == Some(id))
+}
+
 pub(crate) fn invisible(id: &str, cx: &App) -> bool {
     crate::shell::machine_directory(cx).is_some_and(|directory| {
         let directory = directory.read(cx);

@@ -243,3 +243,85 @@ fn a_machine_with_its_own_window_brings_it_into_the_group_even_with_no_paired_de
     });
     assert!(brought.window && brought.devices.is_empty());
 }
+
+#[gpui::test]
+fn another_machines_group_page_does_not_call_that_machine_this_one(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let cx = mount(host.store.clone(), cx);
+    let mut state = roles_only("home");
+    state.group = Some(GroupInfo {
+        id: "group".into(),
+        name: "Desk".into(),
+        machines: vec![machine("home", true), machine("studio", false)],
+        declined: Vec::new(),
+        accept_threads: true,
+        accept_projects: true,
+        accept_updates: true,
+        device_access: GroupDeviceAccess::Operate,
+        devices: Vec::new(),
+    });
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(state)),
+    );
+    host.poll();
+    draw_settled(cx);
+    assert!(cx.debug_bounds("group-machine-home").is_some());
+    assert!(cx.debug_bounds("group-machine-this-home").is_none());
+}
+
+#[gpui::test]
+fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let cx = mount(host.store.clone(), cx);
+    let mut state = roles_only("home");
+    state.group = Some(GroupInfo {
+        id: "group".into(),
+        name: "Desk".into(),
+        machines: vec![machine("home", true), machine("studio", false)],
+        declined: Vec::new(),
+        accept_threads: true,
+        accept_projects: true,
+        accept_updates: true,
+        device_access: GroupDeviceAccess::Operate,
+        devices: vec![
+            device("home-window", Some("home"), true),
+            device("studio-window", Some("studio"), true),
+            device("desktop", Some("home"), false),
+        ],
+    });
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(state)),
+    );
+    host.poll();
+    draw_settled(cx);
+
+    click(cx, "group-machine-remove-studio");
+    draw_settled(cx);
+    assert!(
+        cx.debug_bounds("group-remove-device-home-window").is_none(),
+        "the window of the machine doing the removal is not offered for removal"
+    );
+    assert!(
+        cx.debug_bounds("group-remove-device-studio-window")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("group-remove-device-desktop").is_some());
+}

@@ -162,9 +162,24 @@ impl GroupSection {
         (self.resolve)(&self.store, cx)
     }
 
+    fn remote_name(&self, cx: &App) -> Option<String> {
+        let store = self.store.read(cx);
+        store.is_remote().then(|| store.host_title().to_string())
+    }
+
+    fn marks_this(&self, machine: &GroupMachineInfo, cx: &App) -> bool {
+        if self.store.read(cx).is_remote() {
+            crate::machines::is_local(&machine.id, cx)
+        } else {
+            machine.this_machine
+        }
+    }
+
     fn unavailable_line(&self, cx: &App) -> SharedString {
         let store = self.store.read(cx);
-        if store.is_remote() {
+        if store.is_remote() && store.view_only() {
+            tr!("machines.access.composer", machine = store.host_title()).into()
+        } else if store.is_remote() {
             super::connection_detail(store, cx).into()
         } else {
             tr!("remote.hosting_off").into()
@@ -468,7 +483,11 @@ impl GroupSection {
             Some(roles) => self.role_rows(in_group, pairing, roles, compact, cx),
             None => vec![empty_row(t!("roles.too_old"), cx).into_any_element()],
         };
-        settings_group(t!("roles.section"), rows, cx)
+        let caption = match self.remote_name(cx) {
+            Some(machine) => t!("roles.section_of", machine = machine),
+            None => t!("roles.section"),
+        };
+        settings_group(caption, rows, cx)
             .dbg("group-roles")
             .into_any_element()
     }
@@ -477,10 +496,26 @@ impl GroupSection {
         let Some(spaces) = self.spaces(cx) else {
             return;
         };
+        let (title, description, confirm) = match self.remote_name(cx) {
+            Some(machine) => (
+                ts!(
+                    "leave_title_of",
+                    machine = machine.as_str(),
+                    name = group.name.clone()
+                ),
+                ts!("leave_description_of", machine = machine.as_str()),
+                ts!("leave_of", machine = machine.as_str()),
+            ),
+            None => (
+                ts!("leave_title", name = group.name.clone()),
+                ts!("leave_description"),
+                ts!("leave"),
+            ),
+        };
         super::confirm_destructive(
-            ts!("leave_title", name = group.name.clone()),
-            ts!("leave_description"),
-            ts!("leave"),
+            title,
+            description,
+            confirm,
             move |window, cx| act(&spaces, GroupAction::Leave, window, cx),
             window,
             cx,
@@ -558,6 +593,12 @@ impl GroupSection {
             .filter(|machine| standing[&machine.id].2.is_some())
             .cloned()
             .collect();
+        let marked: std::collections::HashSet<String> = group
+            .machines
+            .iter()
+            .filter(|machine| self.marks_this(machine, cx))
+            .map(|machine| machine.id.clone())
+            .collect();
         let machines = group
             .machines
             .iter()
@@ -571,12 +612,8 @@ impl GroupSection {
                 let remove = machine.clone();
                 let rename = machine.clone();
                 let group = group.clone();
-                let secondary = |text: SharedString| {
-                    div()
-                        .text_secondary(compact, cx)
-                        .overflow_hidden()
-                        .child(fade_text(text))
-                };
+                let secondary =
+                    |text: SharedString| div().min_w_0().text_secondary(compact, cx).child(text);
                 let id = machine.id.clone();
                 let (line, waiting, update_to) =
                     standing.get(&machine.id).cloned().unwrap_or_default();
@@ -599,7 +636,8 @@ impl GroupSection {
                                         version.protocol_version,
                                     )
                                     .into(),
-                                )), if let Some(line) = line => secondary(line)), if machine.this_machine => div()
+                                )), if let Some(line) = line => secondary(line)), if marked.contains(&machine.id) => div()
+                                .dbg(format!("group-machine-this-{id}"))
                                 .flex_none()
                                 .text_secondary(compact, cx)
                                 .child(fade_text(t!("machines.this"))), if let Some(version) = update_to => Button::new(ss!("group-machine-update-{}", machine.id))
@@ -778,6 +816,15 @@ impl GroupSection {
         )
         .into_any_element();
         let leave = group.clone();
+        let remote = self.remote_name(cx);
+        let leave_label: SharedString = match &remote {
+            Some(machine) => t!("leave_of", machine = machine.clone()).into(),
+            None => t!("leave").into(),
+        };
+        let note: SharedString = match &remote {
+            Some(machine) => t!("detail_note_of", machine = machine.clone()).into(),
+            None => t!("detail_note").into(),
+        };
         let (fill, on_hover) = crate::motion::hover_fill(
             crate::motion::Clock::Element,
             "group-leave",
@@ -791,7 +838,7 @@ impl GroupSection {
             group_row(cx),
             "group-leave",
             gpui::Role::Button,
-            t!("leave"),
+            leave_label.clone(),
             cx,
         )
         .dbg("group-leave")
@@ -800,7 +847,7 @@ impl GroupSection {
         .on_hover(on_hover)
         .text_body(compact, cx)
         .text_color(cx.theme().danger_foreground)
-        .child(fade_text(t!("leave")))
+        .child(fade_text(leave_label))
         .on_click(cx.listener(move |section, _, window, cx| {
             section.leave(&leave, window, cx);
         }))
@@ -809,7 +856,7 @@ impl GroupSection {
         kids!(
             v_flex().w_full(),
             settings_group(t!("section"), vec![name], cx).child(super::footnote_with_docs(
-                t!("detail_note"),
+                note,
                 "machine-groups",
                 compact,
                 cx,
@@ -1032,10 +1079,21 @@ fn open_remove_machine(
         .iter()
         .map(|machine| (machine.id.clone(), machine.title().to_owned()))
         .collect();
+    let acting = group
+        .machines
+        .iter()
+        .find(|machine| machine.this_machine)
+        .map(|machine| machine.id.clone());
+    let here = cx
+        .try_global::<super::ClientAttachment>()
+        .and_then(|attachment| attachment.host().device_id().ok());
     let devices: Vec<(String, String)> = if modern {
         group
             .devices
             .iter()
+            .filter(|device| {
+                !(device.window && device.brought_by.is_some() && device.brought_by == acting)
+            })
             .map(|device| {
                 let label = super::device_label(&device.name, device.platform.as_deref());
                 let brought = device
@@ -1043,6 +1101,9 @@ fn open_remove_machine(
                     .as_ref()
                     .map(|by| names.get(by).cloned().unwrap_or_else(|| by.clone()));
                 let label = match (device.window, brought) {
+                    _ if here.as_deref() == Some(device.id.as_str()) => {
+                        ts!("remove_machine.this_device", device = label)
+                    }
                     (true, Some(by)) => ts!("remove_machine.window", device = label, machine = by),
                     (false, Some(by)) => {
                         ts!("remove_machine.brought", device = label, machine = by)

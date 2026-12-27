@@ -2384,47 +2384,48 @@ group:
   risk: "主机组是同一个人的多台主机。组内每台主机都能为其他主机接纳设备，它的线程也能在各主机设置允许的范围内使用其他主机。"
   inbound:
     section: "入站"
-    title: "其他主机上的线程在本机能做什么"
-    footnote: "这里只约束自行行动的线程，从不限制你本人。本机自己的线程能否使用 tcode_control 和组内其他主机，在“设置 → 控制”里设置。"
+    title: "其他主机上的线程在这台主机能做什么"
+    footnote: "这里只约束自行行动的线程，从不限制你本人。这台主机自己的线程能否使用 tcode_control 和组内其他主机，在“设置 → 控制”里设置。"
     off:
       title: "关闭"
-      description: "其他主机上的线程看不到也用不了本机。它们的主机列表里会显示本机不接受。"
+      description: "其他主机上的线程看不到也用不了这台主机。它们的主机列表里会显示这台主机不接受。"
     read_only:
       title: "只读"
-      description: "可以读取本机的项目、线程和设置，不能启动、更改或监视任何东西。"
+      description: "可以读取这台主机的项目、线程和设置，不能启动、更改或监视任何东西。"
     dispatch:
       title: "只接派工"
-      description: "可以在本机启动线程，并查看、发消息、回答和收尾它们自己启动的线程。其他线程对它们不可见。"
+      description: "可以在这台主机启动线程，并查看、发消息、回答和收尾它们自己启动的线程。其他线程对它们不可见。"
     all:
       title: "全部"
-      description: "本机线程能做的一切都可以做，规则与本机线程相同。"
+      description: "这台主机线程能做的一切都可以做，规则与这台主机线程相同。"
   roles:
     section: "本机的角色"
-    confirm: "打开"
-    only_there: "只有本机自己的窗口或浏览器页面能关闭此项。"
-    no_interface: "本机没有自己的窗口或浏览器页面，打开后将无处关闭，因此不能从其他设备打开。"
-    too_old: "本机运行的 Tcode 较旧，无法显示这些设置。更新后才能更改。"
+    section_of: "%{machine} 的角色"
+    confirm: "开启"
+    only_there: "只有这台主机自己的窗口或浏览器页面能关闭此项。"
+    no_interface: "这台主机没有自己的窗口或浏览器页面，打开后将无处关闭，因此不能从其他设备打开。"
+    too_old: "这台主机运行的 Tcode 较旧，无法显示这些设置。更新后才能更改。"
   listed:
     title: "在其他设备上列出"
     description: "关闭后，它不会出现在其他设备的主机列表、主机组视图、侧边栏、搜索和 @ 菜单里。指向它的链接仍可打开，其他主机上的线程仍能看到它。"
   accept_projects:
     title: "接受移入的项目"
-    description: "关闭后，不能把项目移到本机，本机也会拒绝新的移入。"
+    description: "关闭后，不能把项目移到这台主机，这台主机也会拒绝新的移入。"
   invitations:
     title: "发邀请"
-    description: "本机的邀请可用于配对设备、把主机加入主机组和分享空间链接。"
+    description: "这台主机的邀请可用于配对设备、把主机加入主机组和分享空间链接。"
   view_only:
     title: "其他设备只能查看"
-    description: "你的其他设备可以打开本机，查看项目和线程，但不能发起或继续对话，也不能做任何更改。不影响其他主机上的线程。"
+    description: "你的其他设备可以打开这台主机，查看项目和线程，但不能发起或继续对话，也不能做任何更改。不影响其他主机上的线程。"
     confirm_title: "只允许其他设备查看 %{machine}？"
     confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
-    title: "可以从别处更新本机"
-    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机或本机对主机组隐身时不接受。"
+    title: "可以从别处更新这台主机"
+    description: "其他主机和设备可以要求这台主机把 Tcode 更新到它们指定的版本。其他设备只能查看这台主机或这台主机对主机组隐身时不接受。"
   invisible:
     title: "对主机组隐身"
-    description: "本机照常使用组内其他主机，但你的设备和其他主机上的线程不再列出它，它也拒绝它们的一切请求。"
-    locked: "本机对主机组隐身时，此项保持关闭。"
+    description: "这台主机照常使用组内其他主机，但你的设备和其他主机上的线程不再列出它，它也拒绝它们的一切请求。"
+    locked: "这台主机对主机组隐身时，此项保持关闭。"
     confirm_title: "让 %{machine} 对主机组隐身？"
     confirm: "这台设备和你的其他设备将与 %{machine} 断开，且无法从这里关闭此项。"
   recovery:
@@ -2445,11 +2446,16 @@ group:
     brought: "%{device} · 由 %{machine} 带入"
     paired: "%{device} · %{when}配对"
     id: "%{device} · %{id}"
+    this_device: "%{device} · 本设备"
   failed: "无法更新主机组：%{error}"
   leave: "退出主机组"
   leave_title: "退出「%{name}」？"
   leave_description: "其他主机不再通过本机接纳设备，已与本机配对的设备不受影响。"
+  leave_of: "让 %{machine} 退出主机组"
+  leave_title_of: "让 %{machine} 退出«%{name}»？"
+  leave_description_of: "其他主机不再通过 %{machine} 接纳设备，已与 %{machine} 配对的设备不受影响。"
   detail_note: "用本机的邀请配对设备或另一台主机，即可把它加入主机组。"
+  detail_note_of: "用 %{machine} 的邀请配对设备或另一台主机，即可把它加入主机组。"
   invitation_note: "用这个邀请配对的设备或主机会加入「%{name}」。"
   summary:
     machine_one: "1 台主机"
@@ -2470,10 +2476,10 @@ group:
     not_a_group_link: "这不是主机组中主机的邀请。"
     joined: "已加入「%{name}」"
   brought:
-    title: "组里的每一台主机都会接纳以下已与本机配对的设备："
-    none: "本机还没有配对任何设备，因此不会带入任何设备。"
-    window_title: "组里的每一台主机都会接纳本机自己的窗口，以及以下已与本机配对的设备："
-    window_none: "本机自己的窗口会随本机加入主机组。本机还没有配对任何设备，因此不会带入其他设备。"
+    title: "组里的每一台主机都会接纳以下已与这台主机配对的设备："
+    none: "这台主机还没有配对任何设备，因此不会带入任何设备。"
+    window_title: "组里的每一台主机都会接纳这台主机自己的窗口，以及以下已与这台主机配对的设备："
+    window_none: "这台主机自己的窗口会随这台主机加入主机组。这台主机还没有配对任何设备，因此不会带入其他设备。"
   machines:
     section: "主机"
     this: "本机"
@@ -2502,8 +2508,8 @@ group:
         notify_only: "它无法自行更新；请在那台主机上更新"
         other: "未能更新：%{reason}"
   declined:
-    section: "其他主机已接纳、本机尚未接纳"
-    description: "升级前，本机拒收了其他主机接纳的这些设备。可以在本机接纳，或从主机组的所有主机移除。"
+    section: "其他主机已接纳、这台主机尚未接纳"
+    description: "升级前，这台主机拒收了其他主机接纳的这些设备。可以在这台主机接纳，或从主机组的所有主机移除。"
     admit: "接纳"
     remove: "从主机组移除"
   remove_device:
@@ -4068,6 +4074,8 @@ machines:
     machines_one: "1 台主机"
     machines: "%{count} 台主机"
   move:
+    machine_takes_no_projects: "它已关闭“接受移入的项目”。请在那台主机的“设置 → 主机组”里开启。"
+    machine_invisible: "它对主机组隐身。请在那台主机自己的“设置 → 主机组”里关闭。"
     menu_item: "移到主机…"
     show_move: "查看迁移…"
     title: "把“%{project}”移到主机"
