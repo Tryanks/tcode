@@ -11,7 +11,7 @@ crate::wire::wire_types! {
         ChildOp { id: String, thread_id: String, lead_thread_id: String, op: tcode_core::control::OwedOp },
         Moved { thread_id: String, machine: String },
         MovePreflight { project_name: String, ? root: String, thread_ids: Vec<String> },
-        MoveBegin { move_id: String, project_name: String, root: String, git: bool, thread_ids: Vec<String>, parts: Vec<MovePart>, ? project_id: String },
+        MoveBegin { move_id: String, project_name: String, root: String, git: bool, thread_ids: Vec<String>, parts: Vec<MovePart>, ? project_id: String, * former_ids: String },
         MoveChunk { move_id: String, part: String, offset: u64, #[serde(with = "crate::wire::base64_bytes")] bytes: Vec<u8> },
         MoveCommit { move_id: String },
         MoveAbort { move_id: String },

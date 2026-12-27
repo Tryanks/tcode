@@ -13,13 +13,7 @@ use super::{SessionStore, activity, canonical_decoded, turn_index};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveIn {
     pub project_id: String,
-    pub from: Option<MovedFrom>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MovedFrom {
-    pub machine: String,
-    pub project_id: String,
+    pub from_machine: Option<String>,
 }
 
 pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> {
@@ -27,7 +21,7 @@ pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> 
         "CREATE TABLE IF NOT EXISTS project_moves (id TEXT PRIMARY KEY, body BLOB NOT NULL)",
         "CREATE TABLE IF NOT EXISTS moves_in (id TEXT PRIMARY KEY, project_id TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS moved_threads (id TEXT PRIMARY KEY, machine TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS moves_in_from (id TEXT PRIMARY KEY, machine TEXT NOT NULL, project_id TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS moves_in_source (id TEXT PRIMARY KEY, machine TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS owed (id TEXT PRIMARY KEY, body BLOB NOT NULL)",
     ] {
         db.execute(connection, table, ())?;
@@ -95,23 +89,15 @@ impl SessionStore {
             let mut moves = HashMap::new();
             st.query(
                 connection,
-                "SELECT moves_in.id, moves_in.project_id, moves_in_from.machine, \
-                 moves_in_from.project_id FROM moves_in \
-                 LEFT JOIN moves_in_from ON moves_in_from.id = moves_in.id",
+                "SELECT moves_in.id, moves_in.project_id, moves_in_source.machine FROM moves_in \
+                 LEFT JOIN moves_in_source ON moves_in_source.id = moves_in.id",
                 (),
                 |row| {
-                    let from = match (text(row, 2), text(row, 3)) {
-                        (Ok(machine), Ok(project_id)) => Some(MovedFrom {
-                            machine,
-                            project_id,
-                        }),
-                        _ => None,
-                    };
                     moves.insert(
                         text(row, 0)?,
                         MoveIn {
                             project_id: text(row, 1)?,
-                            from,
+                            from_machine: text(row, 2).ok(),
                         },
                     );
                     Ok(())
@@ -168,21 +154,18 @@ pub(super) fn apply(st: &Storage, connection: &Connection, op: &super::MoveOp) -
         MoveOp::Arrived {
             id,
             project_id,
-            from,
+            from_machine,
         } => {
             st.execute(
                 connection,
                 "INSERT INTO moves_in (id, project_id) VALUES (?1, ?2)",
                 (id.as_str(), project_id.as_str()),
             )?;
-            match from {
-                Some(from) => st.execute(
-                    connection,
-                    "INSERT INTO moves_in_from (id, machine, project_id) VALUES (?1, ?2, ?3)",
-                    (id.as_str(), from.machine.as_str(), from.project_id.as_str()),
-                )?,
-                None => Default::default(),
-            }
+            st.execute(
+                connection,
+                "INSERT INTO moves_in_source (id, machine) VALUES (?1, ?2)",
+                (id.as_str(), from_machine.as_str()),
+            )?
         }
         MoveOp::PutOwed { id, body } => st.execute(
             connection,

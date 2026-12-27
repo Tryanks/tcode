@@ -351,6 +351,9 @@ impl AppState {
                 project.id
             ));
         }
+        if self.project_moving(&project.id) {
+            return Err(crate::app::machines::moves::project_moving().message);
+        }
         let isolate = match params.workspace {
             Some(Workspace::Worktree) if !subagent => {
                 return Err(
