@@ -49,7 +49,7 @@ pub enum MachineCall {
 pub struct MachineLink {
     serving: Arc<Mutex<Option<async_channel::Sender<MachineCall>>>>,
     served: Arc<Mutex<Vec<async_channel::Sender<()>>>>,
-    roles: Arc<Mutex<(MachineRoles, Vec<async_channel::Sender<()>>)>>,
+    roles: Arc<Mutex<(MachineRoles, Vec<async_channel::Sender<MachineRoles>>)>>,
 }
 
 impl MachineLink {
@@ -89,16 +89,15 @@ impl MachineLink {
             return;
         }
         held.0 = roles;
-        held.1
-            .retain(|watcher| watcher.try_send(()).is_ok() || !watcher.is_closed());
+        held.1.retain(|watcher| watcher.try_send(roles).is_ok());
     }
 
     pub fn roles(&self) -> MachineRoles {
         self.roles.lock().unwrap().0
     }
 
-    pub fn role_changes(&self) -> async_channel::Receiver<()> {
-        let (sender, receiver) = async_channel::bounded(1);
+    pub fn role_changes(&self) -> async_channel::Receiver<MachineRoles> {
+        let (sender, receiver) = async_channel::unbounded();
         self.roles.lock().unwrap().1.push(sender);
         receiver
     }
@@ -169,4 +168,30 @@ pub const RETRY_LATER: &str = "retry_later";
 
 fn stopped() -> ProtocolError {
     ProtocolError::new(NO_GROUP, "this machine is not hosting a machine group")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_role_change_reaches_a_listener_that_wakes_after_it_was_undone() {
+        let link = MachineLink::new();
+        let all = MachineRoles {
+            inbound: Inbound::All,
+            ..MachineRoles::default()
+        };
+        link.set_roles(all);
+        let changes = link.role_changes();
+        let off = MachineRoles {
+            inbound: Inbound::Off,
+            ..all
+        };
+        link.set_roles(off);
+        link.set_roles(all);
+        let seen: Vec<Inbound> = std::iter::from_fn(|| changes.try_recv().ok())
+            .map(|roles| roles.inbound)
+            .collect();
+        assert_eq!(seen, [Inbound::Off, Inbound::All]);
+    }
 }

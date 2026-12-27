@@ -514,6 +514,9 @@ impl AppState {
             ));
         };
         let project = self.require_project(project_id)?;
+        if self.project_moving(project_id) || self.thread_moving(session_id) {
+            return Err(crate::app::machines::moves::project_moving());
+        }
         if meta.archived_at.is_some() {
             return Err(ProtocolError::new(
                 "archived_session",
@@ -1500,7 +1503,9 @@ impl AppState {
         for id in &ids {
             self.close_orchestrator_children(id, cx);
         }
-        self.remote_children_gone(ids.iter().map(|id| &**id), cx);
+        if cx.space.is_none() {
+            self.remote_children_gone(ids.iter().map(|id| &**id), cx);
+        }
         let changed: Vec<_> = self
             .sessions
             .iter()
@@ -1584,6 +1589,7 @@ impl AppState {
             .cloned()
             .collect();
         self.remote_children_gone(ids.iter().map(String::as_str), cx);
+        self.remote_threads_deleted(ids, cx);
         for id in ids {
             if let Some(draft) = self.resident(id).filter(|active| active.holds_draft_text()) {
                 self.deleted_drafts.push(draft.meta.clone());

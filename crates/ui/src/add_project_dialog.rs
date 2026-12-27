@@ -1032,8 +1032,12 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
             true,
         ),
         Primary::Recent(recent) => (
-            ts!(
-                "summary_recent",
+            crate::tr_s!(
+                if recent.threads.len() == 1 {
+                    "sidebar.summary_recent_one"
+                } else {
+                    "sidebar.summary_recent"
+                },
                 path = recent.path.display(),
                 count = recent.threads.len(),
                 tools = tool_counts(&recent.threads)

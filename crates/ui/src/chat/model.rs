@@ -91,22 +91,7 @@ pub(crate) fn limit_resume_action(
     }
 }
 
-pub(crate) type UserContent<'a> = (&'a str, Option<SteeringStatus>, &'a [String]);
-
-pub(crate) fn user_content(content: &EntryContent) -> Option<UserContent<'_>> {
-    match content {
-        EntryContent::Item(ItemContent::UserMessage { text, attachments }) => {
-            Some((text, None, attachments))
-        }
-        EntryContent::Steer {
-            text,
-            status,
-            attachments,
-        } => Some((text, Some(*status), attachments)),
-        EntryContent::Feedback { text } => Some((text, None, &[])),
-        _ => None,
-    }
-}
+pub(crate) use tcode_core::session::user_content;
 
 pub(crate) fn latest_message_ids(
     entries: &[Arc<TimelineEntry>],
@@ -1021,6 +1006,28 @@ fn push_escaped_inline(markdown: &mut String, text: &str) {
             markdown.push(ch);
         }
     }
+}
+
+pub(super) fn browser_completion(text: &str) -> Option<String> {
+    let value = text
+        .trim_start_matches(['\r', '\n'])
+        .strip_prefix("::browser-complete{title=")?
+        .trim_end()
+        .strip_suffix('}')?;
+    if !value.starts_with('"') || !value.ends_with('"') {
+        return None;
+    }
+    let title: String = serde_json::from_str(value).ok()?;
+    (!title.trim().is_empty() && !title.contains(char::is_control)).then_some(title)
+}
+
+pub(super) fn assistant_markdown(text: &str) -> Cow<'_, str> {
+    let Some(title) = browser_completion(text) else {
+        return Cow::Borrowed(text);
+    };
+    let mut markdown = String::with_capacity(title.len());
+    push_escaped_inline(&mut markdown, title.trim());
+    Cow::Owned(markdown)
 }
 
 pub(crate) fn plain_text_as_markdown(text: &str) -> String {

@@ -1443,3 +1443,68 @@ fn an_unindexed_cold_thread_opens_through_hydration() {
     assert_eq!(page, whole.history_page(window.1, 200, None));
     assert!(store.turn_index("legacy").unwrap().is_none());
 }
+
+#[test]
+fn message_index_finds_accepted_additions_in_the_same_turn_beyond_the_preview() {
+    use agent::test_support::ev;
+    use tcode_core::session::MessageOrigin;
+    use tcode_services::store::Mutation;
+
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("message-index");
+    open_stored_session(&store, "thread");
+    let steer = |id: &str| AgentEvent::SteerRequested {
+        request_id: id.into(),
+        text: format!("{}末尾标记", "继续".repeat(150)),
+        attachments: vec![],
+    };
+    for (i, event) in [
+        ev::turn_started("t"),
+        ev::user("ask", "继续"),
+        steer("agent"),
+        AgentEvent::SteerAccepted {
+            request_id: "agent".into(),
+        },
+        steer("mine"),
+        AgentEvent::SteerAccepted {
+            request_id: "mine".into(),
+        },
+        ev::assistant("reply", "末尾标记"),
+        steer("pending"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut record = stored(i as u64, event);
+        if record.user_entry_id() == Some("agent") {
+            record.origin = Some(MessageOrigin::Agent);
+        }
+        store
+            .apply(&[Mutation::append_record("thread", &record, |_| None).unwrap()])
+            .unwrap();
+    }
+    let state = cx.new_entity(TestClientState::new((*store).clone()));
+    let mut messages = |query: &str| {
+        let response = state.query(
+            cx,
+            tcode_protocol::Query::ThreadMessages {
+                session_id: "thread".into(),
+                query: query.into(),
+            },
+        );
+        extract!(response, Ok(QueryResponse::ThreadMessages(rows)) => rows)
+    };
+    let all = messages("");
+    let [question, addition] = all.as_slice() else {
+        panic!("expected just the human question and accepted addition");
+    };
+    assert_eq!(question.entry_id, "ask");
+    assert_eq!(addition.entry_id, "mine");
+    assert_eq!(question.turn, addition.turn);
+    assert!(!addition.text.contains("末尾标记"));
+    let found = messages("末尾标记");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].number, 2);
+    assert_eq!(found[0].entry_id, "mine");
+    assert!(found[0].text.contains("末尾标记"));
+}

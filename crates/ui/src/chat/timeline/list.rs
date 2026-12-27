@@ -384,25 +384,70 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown = self
-            .motion
-            .shown("scroll-to-end-pill", shown.then_some(()), window, cx)?;
-        let pill = floating_backing(crate::material::radius_button(cx), cx).child(
-            Button::new("scroll-to-end")
-                .motion(&self.motion)
-                .dbg("scroll-to-end")
-                .outline_sm()
-                .icon(IconName::ChevronDown)
-                .label(tr!("chat.scroll_end"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.list_scroll.scroll_to(
-                        &this.list_state,
-                        crate::motion::ScrollTarget::End,
-                        cx,
-                    );
-                    cx.notify();
-                })),
-        );
+        let compact = self.window_state.read(cx).compact;
+        let back = compact && self.reading_origin.is_some();
+        let shown = self.motion.shown(
+            "scroll-to-end-pill",
+            (shown || back).then_some(()),
+            window,
+            cx,
+        )?;
+        let end = Button::new("scroll-to-end")
+            .motion(&self.motion)
+            .dbg("scroll-to-end")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.reading_origin = None;
+                this.located = None;
+                this.list_scroll
+                    .scroll_to(&this.list_state, crate::motion::ScrollTarget::End, cx);
+                cx.notify();
+            }));
+        let pill = floating_backing(crate::material::radius_button(cx), cx);
+        let pill = if compact {
+            pill.child(
+                h_flex()
+                    .items_center()
+                    .when(self.has_directory(cx), |row| {
+                        row.child(
+                            crate::material::toolbar_icon_button(
+                                "open-message-directory",
+                                IconName::ListOrdered,
+                                tr_s!("chat.message_directory"),
+                                true,
+                            )
+                            .dbg("open-message-directory")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_directory(window, cx)),
+                            ),
+                        )
+                    })
+                    .when(back, |row| {
+                        row.child(
+                            Button::new("return-to-reading")
+                                .dbg("return-to-reading")
+                                .ghost()
+                                .touch(true)
+                                .icon(IconName::Undo2)
+                                .label(tr!("chat.directory_origin"))
+                                .on_click(cx.listener(|this, _, _, cx| this.return_to_reading(cx))),
+                        )
+                    })
+                    .when(!back || !self.at_end(), |row| {
+                        row.child(
+                            end.ghost()
+                                .touch(true)
+                                .icon(IconName::ArrowDown)
+                                .label(tr!("chat.directory_latest")),
+                        )
+                    }),
+            )
+        } else {
+            pill.child(
+                end.outline_sm()
+                    .icon(IconName::ChevronDown)
+                    .label(tr!("chat.scroll_end")),
+            )
+        };
         Some(
             div()
                 .absolute()

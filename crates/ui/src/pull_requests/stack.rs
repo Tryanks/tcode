@@ -1030,16 +1030,35 @@ pub(super) fn answer_toast(
                 .title(ts!("result_rebase_stopped", number = failed_number)),
                 _ => {
                     let body = match reason {
-                        StackRebaseFailure::Conflict => ts!(
-                            "result_rebase_conflict_body",
-                            pushed = stayed,
-                            number = failed_number,
-                            untouched = if untouched.is_empty() {
+                        StackRebaseFailure::Conflict => {
+                            let untouched = if untouched.is_empty() {
                                 String::new()
                             } else {
                                 ts!("result_untouched", list = list(untouched))
+                            };
+                            let below = answer
+                                .layers
+                                .iter()
+                                .position(|layer| layer == failed)
+                                .and_then(|index| index.checked_sub(1))
+                                .map(|index| answer.layers[index]);
+                            match below {
+                                Some(below) => ts!(
+                                    "result_rebase_conflict_body",
+                                    pushed = stayed,
+                                    number = failed_number,
+                                    below = below,
+                                    untouched = untouched
+                                ),
+                                None => ts!(
+                                    "result_rebase_conflict_base_body",
+                                    pushed = stayed,
+                                    number = failed_number,
+                                    base = answer.base,
+                                    untouched = untouched
+                                ),
                             }
-                        ),
+                        }
                         StackRebaseFailure::LeaseRefused => ts!(
                             "result_rebase_lease_body",
                             branch = branch_of(answer, *failed),
@@ -1250,9 +1269,11 @@ fn notice_text(result: &PullRequestActionResult, machine: &str) -> Option<String
             ts!("changed_head", number = number, new = short(actual))
         }
         PullRequestRejection::StackChanged => ts!("changed_layers"),
-        PullRequestRejection::LayerNotOpen { number, .. }
-        | PullRequestRejection::LayerDraft { number } => {
+        PullRequestRejection::LayerNotOpen { number, .. } => {
             ts!("changed_state", number = number)
+        }
+        PullRequestRejection::LayerDraft { number } => {
+            ts!("changed_draft", number = number)
         }
         PullRequestRejection::NoPushAccess { numbers } => {
             ts!("rebase_blocked_access", layers = list(numbers))
@@ -1845,24 +1866,29 @@ impl Render for StackDialog {
                             })
                         ));
                     }
-                    let mut notes: Vec<(SharedString, MergeNote)> = vec![(
-                        "merge".into(),
+                    let mut notes: Vec<(SharedString, MergeNote)> = vec![if state.merge_queue {
                         (
-                            IconName::GitMerge,
-                            theme.info_foreground,
-                            ts!("note_merge", count = count, base = state.base),
-                        ),
-                    )];
-                    if state.merge_queue {
-                        notes.push((
                             "queue".into(),
                             (
                                 IconName::ListOrdered,
                                 theme.info_foreground,
                                 ts!("note_queue"),
                             ),
-                        ));
-                    }
+                        )
+                    } else {
+                        (
+                            "merge".into(),
+                            (
+                                IconName::GitMerge,
+                                theme.info_foreground,
+                                crate::i18n::counted(
+                                    "pull_requests.stack.note_merge_one",
+                                    "pull_requests.stack.note_merge",
+                                    count,
+                                ),
+                            ),
+                        )
+                    }];
                     for b in &blockers {
                         notes.push((
                             ss!("blocker-{b}"),
@@ -2156,7 +2182,10 @@ fn step_parts(
             })
             .into_any_element(),
             match reason {
-                StackRebaseFailure::Conflict => ts!("step_conflict"),
+                StackRebaseFailure::Conflict => match below {
+                    Some(below) => ts!("step_conflict", number = below),
+                    None => ts!("step_conflict_base", base = base),
+                },
                 StackRebaseFailure::LeaseRefused => ts!("step_lease"),
                 StackRebaseFailure::PushUnconfirmed => ts!("step_unknown"),
                 StackRebaseFailure::Stopped => ts!("step_stopped"),
@@ -2280,12 +2309,19 @@ fn progress_view(
                 .collect()
         };
         let pushed = numbers(|step| matches!(step, StackRebaseStep::Pushed { .. }));
-        let mut rest = vec![failed];
-        rest.extend(numbers(|step| matches!(step, StackRebaseStep::NotStarted)));
-        let state = if pushed.is_empty() {
-            ts!("recovery_none", rest = list(&rest))
-        } else {
-            ts!("recovery_state", pushed = list(&pushed), rest = list(&rest))
+        let mut rest = numbers(|step| matches!(step, StackRebaseStep::NotStarted));
+        if !matches!(reason, StackRebaseFailure::PushUnconfirmed) {
+            rest.insert(0, failed);
+        }
+        let state = match (pushed.is_empty(), rest.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(ts!("recovery_none", rest = list(&rest))),
+            (false, true) => Some(ts!("recovery_pushed", pushed = list(&pushed))),
+            (false, false) => Some(ts!(
+                "recovery_state",
+                pushed = list(&pushed),
+                rest = list(&rest)
+            )),
         };
         let layer = last.iter().position(|layer| layer.number == failed);
         let branch = layer
@@ -2340,7 +2376,7 @@ fn progress_view(
         );
         let wash = kids!(
             warning_wash(cx),
-            div().child(state),
+            ..state.map(|state| div().child(state)),
             div().child(advice),
             kids!(
                 h_flex().gap_2().items_center(),

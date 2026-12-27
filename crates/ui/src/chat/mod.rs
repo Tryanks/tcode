@@ -49,7 +49,7 @@ use tcode_core::ui::RightTab;
 
 use crate::commit_dialog::CommitDialog;
 use crate::composer::Composer;
-use crate::git::{git_action_label_key, git_hint_key};
+use crate::git::{git_action_label_key, git_hint_key, git_menu_hint_key};
 use crate::store::WorkspaceStore;
 use crate::terminal_drawer::TerminalDrawer;
 use crate::window_caption;

@@ -87,9 +87,12 @@ macro_rules! menu_items {
 pub(crate) use menu_items;
 
 pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
-    if !matches!(crate::remote::open_in_editor(path, cx), Some(Ok(()))) {
-        window.notify_error(crate::tr!("errors.zed_cli_missing"), cx);
-    }
+    let error = match crate::remote::open_in_editor(path, cx) {
+        Some(Ok(())) => return,
+        Some(Err(error)) => error,
+        None => crate::tr_s!("errors.zed_cli_missing"),
+    };
+    window.notify_error(crate::tr!("editor.zed.open_failed", error = error), cx);
 }
 
 pub fn init(cx: &mut App) {

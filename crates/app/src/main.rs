@@ -861,7 +861,13 @@ fn main() {
     let native_client = Rc::new(
         NativeClientHost::new(data_dir.clone(), machine_name())
             .with_editor_opener(|path| {
-                tcode_services::desktop::open_in_zed(path).map_err(|error| error.to_string())
+                tcode_services::desktop::open_in_zed(path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        tcode_ui::tr!("errors.zed_cli_missing").into_owned()
+                    } else {
+                        error.to_string()
+                    }
+                })
             })
             .with_machine_editor(editor::ZedRemote::new(data_dir.clone()))
             .with_model_speech(tcode_speech::model_speech(

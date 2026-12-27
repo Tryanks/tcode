@@ -43,6 +43,21 @@ impl AppState {
         cx: &mut HostCx,
     ) -> HostTask<Replied> {
         let host_cx = cx;
+        let thread = match &request {
+            MachineRequest::Callback { thread_id, .. }
+            | MachineRequest::ChildOp { thread_id, .. }
+            | MachineRequest::Moved { thread_id, .. } => Some(thread_id),
+            MachineRequest::ReportTaken {
+                child_thread_id, ..
+            } => Some(child_thread_id),
+            _ => None,
+        };
+        if thread.is_some_and(|id| self.current_meta(id).is_some() && self.thread_moving(id)) {
+            return host_cx.ready(Err(ProtocolError::new(
+                RETRY_LATER,
+                "that thread is moving to another machine; send it again later",
+            )));
+        }
         let cx = &mut agent_cx(host_cx);
         let answer = match request {
             MachineRequest::Callback {
@@ -76,7 +91,7 @@ impl AppState {
             MachineRequest::ReportTaken {
                 child_thread_id,
                 report,
-            } => self.report_taken_by_lead(&child_thread_id, report, cx),
+            } => self.report_taken_by_lead(peer, &child_thread_id, report, cx),
             MachineRequest::ChildOp {
                 id,
                 thread_id,
@@ -93,15 +108,29 @@ impl AppState {
                 );
             }
             MachineRequest::Moved { thread_id, machine } => {
-                self.thread_moved(&thread_id, &machine, cx);
-                Ok(MachineResponse::Done)
+                if machine == peer.id {
+                    self.thread_moved(&thread_id, &machine, cx);
+                    Ok(MachineResponse::Done)
+                } else {
+                    ended("only the machine a thread moved to says where it lives")
+                }
             }
             other => Err(ProtocolError::out_of_scope(format!(
                 "{:?} is not a reply",
                 other.kind()
             ))),
         };
-        host_cx.ready(answer)
+        let written = self.store_write_barrier(host_cx);
+        host_cx.spawn_background(async move {
+            match written.recv().await {
+                Ok(Ok(())) => answer,
+                Ok(Err(error)) => Err(ProtocolError::new(RETRY_LATER, error)),
+                Err(_) => Err(ProtocolError::new(
+                    RETRY_LATER,
+                    "this machine's session store has stopped",
+                )),
+            }
+        })
     }
 
     fn moved_from_here(&self, thread: &str) -> Option<Replied> {
@@ -163,23 +192,38 @@ impl AppState {
         }
         let matches = |child: &tcode_core::control::RemoteChild| {
             child.thread_id == callback.from_thread_id
+                && child.state != RemoteChildState::MachineLeft
                 && (child.machine == peer.id
                     || callback.request_id.as_ref() == Some(&child.request_id))
         };
         let mut child = lead.remote_children.iter().find(|c| matches(c)).cloned();
+        let dispatched = callback.request_id.as_ref().and_then(|request_id| {
+            let sent = |dispatch: &&tcode_core::control::RemoteDispatch| {
+                dispatch.request_id == *request_id
+            };
+            let mut sent_there = lead.remote_dispatches.iter().filter(sent);
+            sent_there
+                .clone()
+                .find(|dispatch| dispatch.machine == peer.id)
+                .or_else(|| sent_there.next())
+                .cloned()
+        });
         if child.is_none()
-            && let Some(request_id) = &callback.request_id
-            && lead
-                .remote_dispatches
+            && !lead
+                .remote_children
                 .iter()
-                .any(|dispatch| dispatch.machine == peer.id && dispatch.request_id == *request_id)
+                .any(|child| child.thread_id == callback.from_thread_id)
+            && let Some(dispatch) = dispatched
         {
+            self.change_meta(&lead.id, cx, |meta| {
+                meta.remote_dispatches.retain(|held| *held != dispatch);
+            });
             self.remember_remote_child(
                 &lead.id,
                 &peer.id,
                 &callback.from_thread_id,
                 &callback.from_title,
-                request_id,
+                &dispatch.request_id,
                 cx,
             );
             child = self
@@ -192,10 +236,18 @@ impl AppState {
                 "no thread here knows that thread of yours yet; send it again later",
             ));
         };
-        if callback
-            .id
-            .as_ref()
-            .is_some_and(|id| callback.report.is_none() && self.machine_work.heard.contains(id))
+        let heard_key = callback.id.as_ref().map(|id| match &callback.turn {
+            Some(turn) => format!(
+                "{id}@{}:{}",
+                turn.index,
+                turn.started_at.map(|at| at.to_string()).unwrap_or_default()
+            ),
+            None => id.clone(),
+        });
+        if callback.report.is_none()
+            && heard_key
+                .as_ref()
+                .is_some_and(|key| child.heard.contains(key))
         {
             return Ok(MachineResponse::Done);
         }
@@ -219,8 +271,10 @@ impl AppState {
             if !callback.text.is_empty() {
                 self.deliver_orchestrate_callback_to_parent(&lead.id, text, cx);
             }
-            if let Some(id) = callback.id {
-                self.machine_work.heard.insert(id);
+            if let Some(key) = heard_key {
+                self.mutate_remote_child(&lead.id, &machine, &child.thread_id, cx, |kept| {
+                    kept.heard.push(key);
+                });
             }
             return Ok(MachineResponse::Done);
         };
@@ -231,7 +285,7 @@ impl AppState {
             self.send_report_taken_to(Some(&machine), cx);
             return Ok(MachineResponse::Done);
         }
-        let remote = Some((machine.clone(), report));
+        let remote = Some((machine.clone(), report.clone()));
         let queued = self.resident(&lead.id).is_some_and(|session| {
             session
                 .queue
@@ -244,7 +298,11 @@ impl AppState {
                         .flat_map(|steer| &steer.reports),
                 )
                 .any(|handover| {
-                    handover.child == callback.from_thread_id && handover.remote == remote
+                    handover.child == callback.from_thread_id
+                        && handover
+                            .remote
+                            .as_ref()
+                            .is_some_and(|(_, queued)| *queued == report)
                 })
         });
         if queued {
@@ -273,6 +331,7 @@ impl AppState {
 
     fn report_taken_by_lead(
         &mut self,
+        peer: &MachinePeer,
         child_id: &str,
         report: Option<String>,
         cx: &mut HostCx,
@@ -280,13 +339,39 @@ impl AppState {
         if let Some(moved) = self.moved_from_here(child_id) {
             return moved;
         }
+        let owed = report
+            .clone()
+            .or_else(|| self.report_sent_first(child_id))
+            .map(|report| super::leads::report_key(child_id, &report))
+            .filter(|key| {
+                self.machine_work
+                    .owed
+                    .get(key)
+                    .is_some_and(|owed| owed.machine == peer.id)
+            });
+        if let Some(owed) = owed {
+            self.report_acknowledged(child_id, report);
+            self.machine_work.queued_there.remove(&owed);
+            self.forget_owed(&owed, cx);
+            return Ok(MachineResponse::Done);
+        }
         let Some(mut child) = self
             .find_meta(child_id)
             .filter(|meta| meta.remote_parent.is_some())
         else {
             return ended("no thread here was started by a thread on that machine");
         };
-        let taken = report.or_else(|| self.machine_work.reports_sent.get(child_id).cloned());
+        if child
+            .remote_parent
+            .as_ref()
+            .is_some_and(|parent| parent.machine != peer.id)
+        {
+            return Err(ProtocolError::new(
+                RETRY_LATER,
+                "that thread's lead lives on another machine here; send it again later",
+            ));
+        }
+        let taken = self.report_acknowledged(child_id, report);
         let Some(report) = child
             .expectation
             .as_ref()

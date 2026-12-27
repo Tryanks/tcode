@@ -449,7 +449,7 @@ impl Unknown {
         ForgeError {
             kind: ForgeErrorKind::UnknownKind,
             description: format!(
-                "Tcode does not know what kind of host {host} is; choose its kind in Source Control settings."
+                "Tcode does not know what kind of host {host} is; choose its kind in Git Platforms settings."
             ),
         }
     }

@@ -3,6 +3,7 @@ use crate::markdown::SelectionGesture;
 use crate::motion::STEP;
 use gpui::WeakEntity;
 
+mod directory;
 mod expansion;
 mod glide;
 mod list;
@@ -54,6 +55,7 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) motion: crate::motion::owned::Owned,
     pub(in crate::chat) list_state: ListState,
     spine: Entity<spine::SpineView>,
+    reading_origin: Option<directory::ReadingOrigin>,
     followed: crate::scroll::FollowedList,
     pub(in crate::chat) timeline_stale: bool,
     timeline_revision: Option<u64>,
@@ -151,6 +153,9 @@ impl TimelineView {
             let timeline = timeline.clone();
             window.defer(cx, move |_, cx| {
                 let _ = timeline.update(cx, |timeline, cx| {
+                    if timeline.window_state.read(cx).compact && timeline.located.take().is_some() {
+                        cx.notify();
+                    }
                     timeline.set_markdown_visible_rows(visible_rows, cx);
                 });
             });
@@ -174,6 +179,7 @@ impl TimelineView {
             cx.new(|_| spine::SpineView::new(workspace_store.clone(), session_id.clone(), scene));
         let mut this = Self {
             spine,
+            reading_origin: None,
             workspace_store,
             window_state,
             session_id,
@@ -258,6 +264,7 @@ impl TimelineView {
             .update(cx, |spine, cx| spine.set_session(session_id.clone(), cx));
         self.session_id = session_id;
         self.pending_locate = None;
+        self.reading_origin = None;
         self.timeline_stale = true;
         cx.notify();
     }
@@ -583,11 +590,8 @@ impl TimelineView {
                 .filter(|row| row.top() < viewport.bottom() && row.bottom() > viewport.top())
         };
         let last = self.rows.len().checked_sub(1)?;
-        let (reach, offset) = (
-            self.list_state.max_offset_for_scrollbar().y,
-            self.list_state.scroll_px_offset_for_scrollbar().y,
-        );
-        let at_end = self.list_state.is_following_tail() || reach + offset <= px(1.);
+        let offset = self.list_state.scroll_px_offset_for_scrollbar().y;
+        let at_end = self.at_end();
         let at_start = offset >= px(-1.);
         let index = if at_end {
             last
@@ -1005,6 +1009,12 @@ impl TimelineView {
             self.markdown_scroll_top = Some(self.rows.len());
         }
 
+        if self
+            .reading_origin
+            .is_some_and(|origin| origin.resolve(self, cx).is_none())
+        {
+            self.reading_origin = None;
+        }
         let requested_row = requested_turn.and_then(|turn| rows_of_turn(&self.rows, turn).next());
         if let (Some(turn), Some(row)) = (requested_turn, requested_row) {
             self.jump_to_row(row, !session_changed, cx);

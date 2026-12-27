@@ -216,10 +216,11 @@ param_types! {
         ? cwd: String => "Relative cwd inside the project root.",
         ? workspace: Workspace => "local or worktree (subagents only).",
         ? subagent: bool => "Start as this thread's subagent (default false).",
-        provider: String => "Provider id from list_providers on that machine.",
+        ? provider: String => "Provider id from list_providers on that machine; omit only with collaboration.",
         ? acp_agent: String => "ACP agent id on that machine; only for provider=acp.",
         ? model: String => "Model id from list_providers on that machine (refused for acp).",
         ? profile: String => "Profile id on that machine.",
+        ? collaboration: String => "Collaboration id on that machine; omit provider, model, profile and subagent. The new thread leads it there.",
         ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (never permission mode).",
         ? title: String => "Thread title; omit to auto-title.",
         message: String => "First message text.",
@@ -236,11 +237,11 @@ impl StartThreadOnMachineParams {
             cwd: self.cwd,
             workspace: self.workspace,
             subagent: self.subagent,
-            provider: Some(self.provider),
+            provider: self.provider,
             acp_agent: self.acp_agent,
             model: self.model,
             profile: self.profile,
-            collaboration: None,
+            collaboration: self.collaboration,
             options: self.options,
             title: self.title,
             message: self.message,
@@ -319,7 +320,7 @@ param_types! {
     struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
     struct SetTitleParams @schema { title: String => "At most 40 characters." }
     struct HandOverParams @schema { note: String => "What the other model needs to go on and cannot read from the conversation: the goal, what is decided and why, the steps, the checks; or what you tried and where it failed." }
-    struct SetModelGuideParams @schema { guide: String => "The guide, in English: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
+    struct SetModelGuideParams @schema { guide: String => "The guide: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
 }
 
 // ---- observe responses ----

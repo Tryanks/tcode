@@ -531,7 +531,11 @@ impl PullRequestView {
                 material::bar("pr-review-bar", material::Bar::Toolbar, compact, cx),
                 cx,
             )
-            .aria_label(t!("review.bar_label", count = count))
+            .aria_label(crate::i18n::counted(
+                "pull_requests.review.bar_label_one",
+                "pull_requests.review.bar_label",
+                count,
+            ))
             .items_center()
             .bg(cx.theme().muted)
             .text_secondary(compact, cx)
@@ -765,17 +769,22 @@ impl PullRequestView {
     }
 
     fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self
-            .draft(cx)
-            .map_or(0, |draft| draft.comments.len())
-            .to_string();
+        let count = self.draft(cx).map_or(0, |draft| draft.comments.len());
         let host_name = self.host_name(cx);
         let view = cx.entity();
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
                 t!("review.discard_title"),
-                t!("review.discard_desc", count = count, host_name = host_name),
+                crate::tr!(
+                    match count {
+                        0 => "pull_requests.review.discard_desc_none",
+                        1 => "pull_requests.review.discard_desc_one",
+                        _ => "pull_requests.review.discard_desc",
+                    },
+                    count = count,
+                    host_name = host_name
+                ),
                 t!("review.discard_confirm"),
                 move |window, cx| {
                     view.update(cx, |view, cx| {
@@ -1001,7 +1010,11 @@ impl PullRequestView {
                     .items_center()
                     .text_secondary(self.compact(cx), cx),
                 Icon::new(IconName::MessageSquare),
-                fade_text(t!("review.pending_line", count = count)),
+                fade_text(crate::i18n::counted(
+                    "pull_requests.review.pending_line_one",
+                    "pull_requests.review.pending_line",
+                    count,
+                )),
                 Button::new("pr-review-line-finish")
                     .ghost_xs()
                     .label(t!("review.finish"))

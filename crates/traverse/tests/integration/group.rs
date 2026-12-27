@@ -1,10 +1,13 @@
+use serde_json::{Value, json};
 use tcode_client::pairing::{PairInvite, PairedHost, pair_url, parse_pair_url};
 use tcode_protocol::{GroupAction, HostingAction, HostingState};
-use tcode_traverse::{DeviceIdentity, TraverseHost};
+use tcode_traverse::group::{ALPN_GROUP, MAX_GROUP_LINE};
+use tcode_traverse::{DeviceIdentity, TraverseHost, wire};
 
 use crate::common::{
     self, Silent, TestDir, next, offline_device as device, silent_host, start_host, up, wait_state,
 };
+use crate::real_host::{machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
     TestDir::new("tcode-group", tag)
@@ -208,10 +211,19 @@ fn leaving_while_a_member_is_offline_reaches_it_when_it_returns() {
             address: Some("127.0.0.1".into()),
         },
     );
+    let phone_dir = dir("leave-phone");
+    let phone = device(&phone_dir, "Phone");
+    pair(&desk.new_invitation().url(), &phone);
+    eventually(&laptop, "the laptop admit the phone", || {
+        admits(&laptop, &phone)
+    });
     let laptop_id = laptop.endpoint_id();
     desk.shutdown();
     drop(desk_mux);
 
+    laptop
+        .hosting(HostingAction::RevokeDevice(phone.endpoint_id().to_string()))
+        .unwrap();
     group(&laptop, GroupAction::Leave);
     assert!(state(&laptop).group.is_none());
 
@@ -224,8 +236,102 @@ fn leaving_while_a_member_is_offline_reaches_it_when_it_returns() {
             .iter()
             .all(|machine| machine.id != laptop_id)
     });
+    assert!(
+        !admits(&desk, &phone),
+        "a revocation made just before leaving still reaches the group"
+    );
     desk.shutdown();
     laptop.shutdown();
+}
+
+fn as_older_machine(from: &iroh::Endpoint, to: &TraverseHost, line: Value) -> Value {
+    let addr = iroh::EndpointAddr::from_parts(
+        to.endpoint_id().parse().unwrap(),
+        [iroh::TransportAddr::Ip(std::net::SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            to.addr().port,
+        )))],
+    );
+    tcode_traverse::block_on(async {
+        let connection = from.connect(addr, ALPN_GROUP).await.unwrap();
+        let (mut send, recv) = connection.open_bi().await.unwrap();
+        send.write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        send.finish().unwrap();
+        let mut reader = wire::reader(recv);
+        let reply = wire::read_line(&mut reader, MAX_GROUP_LINE)
+            .await
+            .unwrap()
+            .unwrap();
+        connection.close(0_u32.into(), b"done");
+        serde_json::from_str(&reply).unwrap()
+    })
+}
+
+#[test]
+fn an_older_machine_removed_with_a_device_hears_the_device_first_and_its_removal_above_its_own_refresh()
+ {
+    let (desk_dir, old_dir, phone_dir) = (dir("older-desk"), dir("older-old"), dir("older-phone"));
+    let (desk, _ds) = machine(&desk_dir, "Desk");
+    let (old, _os) = machine(&old_dir, "Old");
+    group(
+        &desk,
+        GroupAction::Create {
+            name: "Home".into(),
+        },
+    );
+    group(
+        &old,
+        GroupAction::Join {
+            link: desk.new_invitation().url(),
+            address: Some("127.0.0.1".into()),
+        },
+    );
+    let phone = device(&phone_dir, "Phone");
+    pair(&desk.new_invitation().url(), &phone);
+    let (old_id, phone_id) = (old.endpoint_id(), phone.endpoint_id().to_string());
+    let home = state(&desk).group.unwrap().id;
+    old.shutdown();
+    group(
+        &desk,
+        GroupAction::RemoveMachineAndDevices {
+            machine: old_id.clone(),
+            devices: vec![phone_id.clone()],
+        },
+    );
+
+    let entry = |state: &str, counter: u64, by: &str| json!({"state": state, "counter": counter, "by": by, "changed_unix": 1});
+    let sync = |phone: Value| {
+        json!({"type": "sync", "state": {"id": home, "name": "Home",
+            "machines": [{"id": old_id, "name": "Old", "entry": entry("member", 50, &old_id)}],
+            "devices": [{"id": phone_id, "name": "Phone", "entry": phone}]}})
+    };
+    let as_old = raw(machine_key(&old_dir));
+
+    let first = as_older_machine(&as_old, &desk, sync(entry("member", 50, &old_id)));
+    assert_eq!(
+        first["state"]["machines"],
+        json!([]),
+        "an older machine forgets its group before it drops devices told with its removal"
+    );
+    let told = first["state"]["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|device| device["id"] == phone_id.as_str())
+        .unwrap()["entry"]
+        .clone();
+    assert_eq!(told["state"], "removed");
+    assert!(told["counter"].as_u64().unwrap() > 50);
+
+    let second = as_older_machine(&as_old, &desk, sync(told));
+    let removed = &second["state"]["machines"][0];
+    assert_eq!(removed["id"], old_id.as_str());
+    assert_eq!(removed["entry"]["state"], "removed");
+    assert!(removed["entry"]["counter"].as_u64().unwrap() > 50);
+    tcode_traverse::block_on(as_old.close());
+    desk.shutdown();
 }
 
 #[test]

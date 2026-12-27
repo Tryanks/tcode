@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tcode_client::machines::{
-    MACHINE_REFUSES, MACHINE_UNREACHABLE, MachineLink, NO_GROUP, NOT_MEMBER, PROTOCOL_MISMATCH,
+    MACHINE_REFUSES, MACHINE_REMOVED, MACHINE_UNREACHABLE, MachineLink, NO_GROUP, NOT_MEMBER,
+    PROTOCOL_MISMATCH,
 };
 use tcode_core::ui::ConversationDestination;
 use tcode_protocol::{
@@ -34,7 +35,7 @@ pub(crate) struct Moves {
     aborts_waiting: bool,
     pub(super) moved_threads: HashMap<String, String>,
     pub(super) arrived: HashMap<String, tcode_services::store::MoveIn>,
-    pub(super) committing: HashSet<String>,
+    pub(super) committing: HashMap<String, String>,
     ended: Vec<EndedProjectMove>,
     next_run: u64,
     unreadable: Option<UnreadableFile>,
@@ -63,6 +64,8 @@ struct Journal {
     project_root: PathBuf,
     thread_ids: Vec<String>,
     stage: Stage,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    former_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +407,7 @@ impl AppState {
                     project_root: project.root.clone(),
                     thread_ids: threads.iter().map(|meta| meta.id.clone()).collect(),
                     stage: Stage::Sending,
+                    former_ids: project.former_ids.clone(),
                 };
                 app.stop_moving_providers(&journal.thread_ids, cx);
                 app.insert_outgoing(journal, MovePhase::Preparing);
@@ -570,7 +574,7 @@ impl AppState {
                 .await
                 .err()
             };
-            let keep_trying = !aborted && !force && recorded.is_ok();
+            let keep_trying = !aborted && recorded.is_ok();
             if !keep_trying {
                 let (store, id) = (store.clone(), journal.move_id.clone());
                 if let Err(error) = host
@@ -934,11 +938,9 @@ async fn abort(link: &MachineLink, journal: &Journal) -> bool {
         )
         .await
     {
-        Ok(_) => true,
-        Err(error) => !matches!(
-            error.code.as_str(),
-            MACHINE_UNREACHABLE | NO_GROUP | MACHINE_REFUSES
-        ),
+        Ok(MachineResponse::Done) => true,
+        Ok(_) => false,
+        Err(error) => error.code == MACHINE_REMOVED,
     }
 }
 
@@ -1055,6 +1057,7 @@ impl Driver {
                     thread_ids: journal.thread_ids.clone(),
                     parts: parts.clone(),
                     project_id: Some(journal.project_id.clone()),
+                    former_ids: journal.former_ids.clone(),
                 },
             )
             .await?;

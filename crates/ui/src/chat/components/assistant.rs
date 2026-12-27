@@ -90,7 +90,7 @@ impl MdState {
 pub(crate) struct AssistantData<'a> {
     pub(crate) image_host: crate::store::ImageHost,
     pub(crate) id: &'a str,
-    pub(crate) text: &'a str,
+    pub(crate) browser_title: Option<&'a str>,
     pub(crate) copy_text: Arc<str>,
     pub(crate) summarized: bool,
     pub(crate) cwd: &'a Path,
@@ -310,7 +310,7 @@ pub(crate) fn assistant(
     let AssistantData {
         image_host,
         id,
-        text,
+        browser_title,
         copy_text,
         summarized,
         cwd,
@@ -324,9 +324,13 @@ pub(crate) fn assistant(
         hover,
         motion,
     } = data;
-    let menu_items = answer_menu_items(id, copy_text, fork.clone(), quote);
+    let menu_items = answer_menu_items(id, copy_text.clone(), fork.clone(), quote);
     let content = markdown.map_or_else(
-        || div().child(text.to_string()).into_any_element(),
+        || {
+            div()
+                .child(browser_title.unwrap_or(&copy_text).to_owned())
+                .into_any_element()
+        },
         |markdown| {
             MarkdownView::new(&markdown)
                 .compact_headings(true)
@@ -337,16 +341,32 @@ pub(crate) fn assistant(
                 .into_any_element()
         },
     );
-    let message = kids!(v_flex()
-        .w_full()
-        .items_start()
-        .gap(px(MESSAGE_GAP)), div()
-                .w_full()
-                .text_token(&crate::typography::chat_prose(cx))
-                .child(content), if summarized => div()
-                    .text_xs_tok(cx)
-                    .muted_fg(cx)
-                    .child(tr!("chat.message_summarized")));
+    let body = if browser_title.is_some() {
+        h_flex()
+            .w_full()
+            .gap_2()
+            .text_secondary(compact, cx)
+            .child(
+                Icon::new(IconName::Check)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(div().flex_1().min_w_0().child(content))
+    } else {
+        div()
+            .w_full()
+            .text_token(&crate::typography::chat_prose(cx))
+            .child(content)
+    };
+    let message = kids!(
+        v_flex().w_full().items_start().gap(px(MESSAGE_GAP)),
+        body,
+        if summarized => div()
+            .text_xs_tok(cx)
+            .muted_fg(cx)
+            .child(tr!("chat.message_summarized"))
+    );
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         menu_items(menu, window, cx)
     };

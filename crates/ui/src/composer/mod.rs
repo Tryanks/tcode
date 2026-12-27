@@ -135,11 +135,11 @@ struct DraftTextSync {
     pending_echoes: std::collections::VecDeque<String>,
 }
 
-fn draft_placeholder(compact: bool) -> Cow<'static, str> {
+fn draft_placeholder(compact: bool, lists_skills: bool) -> Cow<'static, str> {
     if compact {
         tr!("mobile.message")
     } else {
-        t!("placeholder")
+        t_if!(lists_skills, "placeholder", "placeholder_no_skills")
     }
 }
 
@@ -1104,7 +1104,14 @@ impl Composer {
             if let SlashIntent::Goal(GoalIntent::Edit) = command {
                 match current_goal {
                     Some(goal) => self.edit_goal(&goal.objective, window, cx),
-                    None => window.notify_info(t!("goal_usage"), cx),
+                    None => window.notify_info(
+                        t_if!(
+                            goal_offered.is_some_and(|control| control.pause),
+                            "goal_usage",
+                            "goal_usage_no_pause"
+                        ),
+                        cx,
+                    ),
                 }
                 return;
             }
@@ -1541,7 +1548,7 @@ impl Composer {
                     }
                     DesktopAction::Steer => arrow(
                         "steer-turn",
-                        "composer.steer_tooltip",
+                        "composer.queue_message",
                         Some(ts!(
                             "queue_hint",
                             shortcut = format_secondary_shortcut("enter", cx)
@@ -1813,7 +1820,13 @@ impl Composer {
         } else if composer_state.pending_plan.is_some() {
             t!("plan_feedback_placeholder")
         } else {
-            draft_placeholder(self.compact)
+            draft_placeholder(
+                self.compact,
+                composer_state
+                    .provider_commands
+                    .iter()
+                    .any(|command| command.kind == agent::ProviderCommandKind::Skill),
+            )
         };
 
         let card = self.render_card(subagent, desired_placeholder, control_row, window, cx);

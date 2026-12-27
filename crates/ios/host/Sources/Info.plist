@@ -34,7 +34,7 @@
     <key>NSBonjourServices</key>
     <array><string>_tcode._udp</string></array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>直接连接同一网络中已配对的 Tcode 执行端。</string>
+    <string>Connect directly to paired Tcode machines on the same network.</string>
     <key>NSCameraUsageDescription</key>
     <string>Scan a QR code to pair with a Tcode host.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
