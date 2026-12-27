@@ -500,6 +500,11 @@ async fn pair_exchange(
                 host.space_name = space_name;
                 host.group_id = group.as_ref().map(|roster| roster.id.clone());
                 host.group_name = group.as_ref().map(|roster| roster.name.clone());
+                host.hidden = group
+                    .iter()
+                    .flat_map(|roster| &roster.machines)
+                    .find(|machine| machine.id == host.host_id)
+                    .and_then(crate::hosts::hidden_claim);
                 learn_addresses(&mut host, &connection);
                 if group.is_some() {
                     persist_roster(device, &host.host_id, group.as_ref());
