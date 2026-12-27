@@ -115,7 +115,7 @@ fn control_enabled(data_dir: &Path) -> bool {
             .unwrap_or(true),
         Err(error) => {
             log::warn!("reading settings.json while upgrading {HOST_FILE}: {error}");
-            true
+            false
         }
     }
 }

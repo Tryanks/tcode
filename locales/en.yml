@@ -2382,7 +2382,7 @@ group:
     confirm: "This device and your other devices will only be able to view %{machine}, and can't turn this off from here."
   accept_updates:
     title: "Can be updated from elsewhere"
-    description: "Other machines and devices may ask this machine to update Tcode to a version they name."
+    description: "Other machines and devices may ask this machine to update Tcode to a version they name. Not while other devices may only view it."
   invisible:
     title: "Invisible to the group"
     description: "This machine keeps using the group's other machines, but the other machines and devices can't see it or use it."

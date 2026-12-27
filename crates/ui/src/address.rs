@@ -94,12 +94,23 @@ pub(crate) fn open_thread(
 }
 
 pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<WorkspaceStore>> {
+    let grouped = |store: &Entity<WorkspaceStore>| {
+        store.read(cx).scope().is_full()
+            && machine_of(store, cx).is_some()
+            && store
+                .read(cx)
+                .remote_host_id()
+                .is_none_or(|id| crate::machines::group_member(id, cx))
+    };
+    if !grouped(store) {
+        return Vec::new();
+    }
     crate::shell::open_stores(cx)
         .into_iter()
         .filter(|peer| {
-            let peer = peer.read(cx);
-            peer.scope().is_full()
+            grouped(peer)
                 && peer
+                    .read(cx)
                     .remote_host_id()
                     .is_none_or(|id| crate::machines::listed(id, cx))
         })

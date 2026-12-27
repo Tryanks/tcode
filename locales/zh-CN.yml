@@ -2374,11 +2374,11 @@ group:
     confirm_title: "只允许其他设备查看 %{machine}？"
     confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
-    title: "可以从别处更新这台机器"
-    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。"
+    title: "可以从别处更新本机"
+    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机时不接受。"
   invisible:
     title: "对主机组隐身"
-    description: "这台主机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
+    description: "本机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
     locked: "本机对主机组隐身时，此项保持关闭。"
     confirm_title: "让 %{machine} 对主机组隐身？"
     confirm: "这台设备和你的其他设备将与 %{machine} 断开，且无法从这里关闭此项。"

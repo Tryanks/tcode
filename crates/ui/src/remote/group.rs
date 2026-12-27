@@ -105,7 +105,7 @@ impl GroupSection {
         if machine.this_machine && !self.store.read(cx).is_remote() {
             return None;
         }
-        let accepts = machine.this_machine || machine.accepts_updates != Some(false);
+        let accepts = machine.accepts_updates != Some(false);
         offer(machine.version.as_ref()?, accepts, latest?)
     }
 
