@@ -166,3 +166,80 @@ fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContex
         "the devices it brought start checked, and the list sent is what is checked when confirmed"
     );
 }
+
+fn roles_only(host_id: &str) -> HostingState {
+    HostingState {
+        created_space_id: None,
+        enabled: true,
+        expires_in_secs: 0,
+        host_id: host_id.into(),
+        host_name: host_id.into(),
+        invite: None,
+        devices: Vec::new(),
+        spaces: Vec::new(),
+        traverse: Vec::new(),
+        roles: Some(MachineRoles::fresh()),
+        own_interfaces: Some(OwnInterfaces {
+            window: true,
+            browser: false,
+        }),
+        group: None,
+    }
+}
+
+#[gpui::test]
+fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    host.link
+        .set_connection_state(tcode_client::ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: Some(tcode_client::ConnectionFailure::AccessClosed),
+        });
+    host.poll();
+    cx.run_until_parked();
+    let section =
+        cx.new(|cx| GroupSection::new(host.store.clone(), super::super::spaces::for_store, cx));
+    let (shown, connection) = cx.update(|cx| {
+        (
+            section.read(cx).unavailable_line(cx),
+            crate::remote::connection_detail(host.store.read(cx), cx),
+        )
+    });
+    assert_eq!(shown.as_ref(), connection);
+    assert_eq!(connection, tr!("remote.failure.closed_hint"));
+}
+
+#[gpui::test]
+fn a_machine_with_its_own_window_brings_it_into_the_group_even_with_no_paired_device(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    let cx = mount(host.store.clone(), cx);
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(roles_only("home"))),
+    );
+    host.poll();
+    draw_settled(cx);
+    let brought = cx.update(|_, cx| {
+        let spaces = super::super::spaces::for_store(&host.store, cx).expect("spaces");
+        brought(&spaces, cx)
+    });
+    assert!(brought.window && brought.devices.is_empty());
+}

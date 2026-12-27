@@ -162,6 +162,15 @@ impl GroupSection {
         (self.resolve)(&self.store, cx)
     }
 
+    fn unavailable_line(&self, cx: &App) -> SharedString {
+        let store = self.store.read(cx);
+        if store.is_remote() {
+            super::connection_detail(store, cx).into()
+        } else {
+            tr!("remote.hosting_off").into()
+        }
+    }
+
     fn act(&mut self, action: GroupAction, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spaces) = self.spaces(cx) {
             act(&spaces, action, window, cx);
@@ -839,10 +848,11 @@ impl gpui::Render for GroupSection {
                 (spaces.roles(), spaces.accepting())
             })
             .unwrap_or_default();
+        let off_line = self.unavailable_line(cx);
         let off = crate::motion::shown_if("group-off", state.is_none(), window, cx).map(|shown| {
             shown.fold(settings_group(
                 t!("section"),
-                vec![empty_row(tr!("remote.hosting_off"), cx).into_any_element()],
+                vec![empty_row(off_line, cx).into_any_element()],
                 cx,
             ))
         });
@@ -873,19 +883,26 @@ impl gpui::Render for GroupSection {
     }
 }
 
-fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
-    spaces
-        .read(cx)
+struct Brought {
+    window: bool,
+    devices: Vec<String>,
+}
+
+fn brought(spaces: &Entity<Spaces>, cx: &App) -> Rc<Brought> {
+    let spaces = spaces.read(cx);
+    let window = spaces.roles().is_some_and(|(_, own)| own.window);
+    let devices = spaces
         .devices()
         .iter()
         .filter(|device| {
             device.access == DeviceAccess::Full && tcode_client::pairing::valid_host_id(&device.id)
         })
         .map(|device| super::device_label(&device.name, device.platform.as_deref()))
-        .collect()
+        .collect();
+    Rc::new(Brought { window, devices })
 }
 
-fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElement {
+fn brought_warning(brought: &Brought, compact: bool, cx: &App) -> impl IntoElement {
     kids!(
         notice(crate::material::StatusTone::Warning, cx)
             .flex_col()
@@ -895,12 +912,14 @@ fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElem
         div()
             .text_caption(cx)
             .text_color(cx.theme().warning_foreground)
-            .child(if devices.is_empty() {
-                t!("brought.none")
-            } else {
-                t!("brought.title")
+            .child(match (brought.window, brought.devices.is_empty()) {
+                (false, true) => t!("brought.none"),
+                (false, false) => t!("brought.title"),
+                (true, true) => t!("brought.window_none"),
+                (true, false) => t!("brought.window_title"),
             }),
-        ..devices
+        ..brought
+            .devices
             .iter()
             .map(|label| div().child(format!("• {label}")))
     )
@@ -1036,6 +1055,33 @@ fn open_remove_machine(
     } else {
         Vec::new()
     };
+    let paired: std::collections::HashMap<String, u64> = spaces
+        .read(cx)
+        .devices()
+        .iter()
+        .map(|device| (device.id.clone(), device.created_unix))
+        .collect();
+    let now = crate::time::now_local(cx);
+    let devices: Vec<(String, String)> = devices
+        .iter()
+        .map(|(id, label)| {
+            let shared = devices.iter().filter(|(_, other)| other == label).count() > 1;
+            let label = match paired.get(id) {
+                Some(at) if shared => ts!(
+                    "remove_machine.paired",
+                    device = label.as_str(),
+                    when = crate::time::format_moment(*at, now)
+                ),
+                _ if shared => ts!(
+                    "remove_machine.id",
+                    device = label.as_str(),
+                    id = id.chars().take(8).collect::<String>()
+                ),
+                _ => label.clone(),
+            };
+            (id.clone(), label)
+        })
+        .collect();
     let chosen: Rc<std::cell::RefCell<std::collections::BTreeSet<String>>> =
         Rc::new(std::cell::RefCell::new(
             group
@@ -1165,6 +1211,7 @@ pub(crate) fn confirm_group_removal(
     );
 }
 
+#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .text_secondary(compact, cx)
@@ -1172,7 +1219,6 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl Into
         .child(t!("invitation_note", name = group.to_owned()))
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn act(spaces: &Entity<Spaces>, action: GroupAction, window: &mut Window, cx: &mut App) {
     let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
     report("group.failed", task, window, cx);

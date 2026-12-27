@@ -98,7 +98,7 @@ impl TimelineView {
             });
             let title = titled(meta.map(|meta| meta.title.as_str()), fallback)
                 .unwrap_or_else(|| tr_s!("chat.unknown_thread"));
-            let on_open = Some({
+            let on_open = (!machine.invisible).then(|| {
                 let (machine, thread) = (machine.id.clone(), id.to_owned());
                 Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     crate::machines::open_thread(&machine, &thread, None, window, cx);
@@ -581,6 +581,7 @@ impl TimelineView {
         let body = callback_body(callback).map(|text| match &callback.event {
             CallbackEvent::Approval => Body::Inline {
                 state: self.keyed_markdown(format!("{key}-body"), &text, window, cx),
+                image_host: self.workspace_store.read(cx).image_host(),
                 text,
             },
             _ => Body::Text(text),
@@ -747,6 +748,7 @@ impl TimelineView {
             if approval {
                 Body::Inline {
                     state: self.keyed_markdown(format!("{key}-body"), &detail, window, cx),
+                    image_host: self.workspace_store.read(cx).image_host(),
                     text: detail,
                 }
             } else {

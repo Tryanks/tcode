@@ -46,10 +46,12 @@ pub(crate) fn resolve(
 }
 
 pub(crate) fn conversation_of(host: ImageHost, cx: &App) -> Option<Entity<WorkspaceStore>> {
+    if host == ImageHost::NONE {
+        return None;
+    }
     crate::shell::open_stores(cx)
         .into_iter()
-        .find(|store| host != ImageHost::NONE && store.read(cx).image_host() == host)
-        .or_else(|| crate::shell::current_store(cx))
+        .find(|store| store.read(cx).image_host() == host)
 }
 
 pub(crate) fn absolute(
@@ -69,17 +71,52 @@ pub(crate) fn open_action(
     let MentionRef::Thread { id, position, .. } = target else {
         return None;
     };
-    Some(match resolve(target, conversation, cx).machine {
+    let place = resolve(target, conversation, cx);
+    Some(match place.machine {
         Some(machine) => Box::new(crate::markdown::OpenMachineThreadAnchor {
             machine,
             thread_id: id.clone(),
             position: *position,
         }),
-        None => Box::new(crate::markdown::OpenThreadAnchor {
-            thread_id: id.clone(),
-            position: *position,
-        }),
+        None if place.store?.read(cx).host_key() == HostKey::Local => {
+            Box::new(crate::markdown::OpenThreadAnchor {
+                thread_id: id.clone(),
+                position: *position,
+            })
+        }
+        None => return None,
     })
+}
+
+pub(crate) fn project_action(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> Option<crate::sidebar::StartDraftForProject> {
+    let MentionRef::Project { id, .. } = target else {
+        return None;
+    };
+    let place = resolve(target, conversation, cx);
+    let key = match place.store {
+        Some(store) => {
+            let store = store.read(cx);
+            crate::sidebar::ProjectKey {
+                host: store.host_key(),
+                project_id: store.mentioned_project(id)?.id.clone(),
+            }
+        }
+        None => {
+            let machine = place.machine?;
+            if !crate::machines::openable(&machine, cx) {
+                return None;
+            }
+            crate::sidebar::ProjectKey {
+                host: HostKey::Remote(machine),
+                project_id: id.clone(),
+            }
+        }
+    };
+    Some(crate::sidebar::StartDraftForProject(key))
 }
 
 pub(crate) fn open_thread(

@@ -2132,7 +2132,10 @@ remote:
     machine_too_old: "This machine runs %{version}, too old for this app · Update Tcode on the machine"
     app_too_old: "This machine runs %{version}, too new for this app · Update this app"
     host_closed: "The machine closed the connection"
-    closed: "Invisible to the group · Turn it off on that machine itself"
+    closed: "Invisible to the group"
+    closed_hint: "Invisible to the group · Turn it off on that machine itself"
+    closed_older: "Closed to other devices"
+    closed_older_hint: "Other devices may not open it · Change that on the machine itself"
   state:
     connected: "Connected"
     reconnecting: "Reconnecting"
@@ -2424,10 +2427,10 @@ group:
     confirm: "This device and your other devices will only be able to view %{machine}, and can't turn this off from here."
   accept_updates:
     title: "Can be updated from elsewhere"
-    description: "Other machines and devices may ask this machine to update Tcode to a version they name. Not while other devices may only view it."
+    description: "Other machines and devices may ask this machine to update Tcode to a version they name. Not while other devices may only view it or it is invisible to the group."
   invisible:
     title: "Invisible to the group"
-    description: "This machine keeps using the group's other machines, but the other machines and devices can't see it or use it."
+    description: "This machine keeps using the group's other machines, but your devices and other machines' threads no longer list it, and it refuses whatever they ask of it."
     locked: "Off while this machine is invisible to the group."
     confirm_title: "Make %{machine} invisible to the group?"
     confirm: "This device and your other devices will be disconnected from %{machine}, and can't turn this off from here."
@@ -2447,6 +2450,8 @@ group:
     devices: "Also remove these devices from every machine:"
     window: "%{device} · %{machine}'s own window"
     brought: "%{device} · brought by %{machine}"
+    paired: "%{device} · paired %{when}"
+    id: "%{device} · %{id}"
   failed: "Could not update the group: %{error}"
   leave: "Leave group"
   leave_title: "Leave «%{name}»?"
@@ -2474,6 +2479,8 @@ group:
   brought:
     title: "Every machine in the group will admit these devices, which are paired with this machine now:"
     none: "No devices are paired with this machine yet, so none are brought into the group."
+    window_title: "Every machine in the group will admit this machine's own window and these devices, which are paired with this machine now:"
+    window_none: "This machine's own window comes into the group with it. No devices are paired with this machine yet, so no others are brought."
   machines:
     section: "MACHINES"
     this: "This machine"
@@ -2492,7 +2499,7 @@ group:
       downloaded: "Tcode %{version} is in that Mac's Downloads folder; open it there to install"
       now: "Restart now"
       refused:
-        off: "It doesn't let the group update it"
+        off: "It doesn't accept updates from elsewhere"
         not_allowed: "It doesn't let this device update it"
         too_old: "It runs a Tcode too old to update from here; update it on that machine"
         busy: "It is already installing another update"
@@ -4053,6 +4060,7 @@ html:
   image_too_large: "This image is too large to draw: %{width} × %{height} pixels."
 
 machines:
+  invisible: "%{machine} is invisible to the group, so it can't be opened from here"
   dispatch:
     on_machine: "%{actor} on %{machine}"
     unreachable: "Cannot be reached"
@@ -4185,5 +4193,6 @@ machines:
     from: "Moved in from %{machine}"
 mention:
   open: "Open"
+  project_missing: "The linked project isn't on that machine."
   new_thread: "New thread"
   copy_link: "Copy link"

@@ -390,7 +390,8 @@ impl MarkdownState {
     pub(super) fn open_link(view: &Entity<Self>, url: &str, window: &mut Window, cx: &mut App) {
         let state = view.read(cx);
         let (target, host) = (state.resolve_link(url, cx), state.image_host);
-        target.open(host, window, cx);
+        let conversation = state.conversation(cx);
+        target.open(host, conversation.as_ref(), window, cx);
     }
 
     pub(super) fn image_source(&self, uri: &SharedUri) -> ImageSource {

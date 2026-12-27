@@ -196,15 +196,19 @@ pub(crate) fn menu(
                 let root = project
                     .as_ref()
                     .map(|(_, project)| project.root.to_string_lossy().into_owned());
-                menu.when_some(project, |menu, (host, project)| {
-                    menu.menu(
-                        crate::tr_s!("mention.new_thread"),
-                        crate::sidebar::StartDraftForProject(crate::sidebar::ProjectKey {
-                            host,
-                            project_id: project.id,
-                        }),
-                    )
-                })
+                let invisible = crate::address::resolve(&target, conversation, cx)
+                    .machine
+                    .filter(|machine| crate::machines::invisible(machine, cx))
+                    .map(|machine| {
+                        crate::machines::invisible_note(
+                            &crate::machines::machine(&machine, cx).name,
+                        )
+                    });
+                menu.when_some(
+                    crate::address::project_action(&target, conversation, cx),
+                    |menu, open| menu.menu(crate::tr_s!("mention.new_thread"), open),
+                )
+                .when_some(invisible, |menu, note| menu.label(note))
                 .when_some(root, |menu, root| {
                     menu.when_some(zed, |menu, zed| {
                         menu.menu(

@@ -2125,7 +2125,10 @@ remote:
     machine_too_old: "这台主机运行的是 %{version}，对本应用来说太旧 · 请更新主机上的 Tcode"
     app_too_old: "这台主机运行的是 %{version}，对本应用来说太新 · 请更新本应用"
     host_closed: "主机已关闭连接"
-    closed: "对主机组隐身 · 只能在那台主机上关闭"
+    closed: "对主机组隐身"
+    closed_hint: "对主机组隐身 · 只能在那台主机上关闭"
+    closed_older: "不允许其他设备打开"
+    closed_older_hint: "其他设备不能打开它 · 只能在那台主机上更改"
   state:
     connected: "已连接"
     reconnecting: "正在重新连接"
@@ -2417,10 +2420,10 @@ group:
     confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
     title: "可以从别处更新本机"
-    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机时不接受。"
+    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。其他设备只能查看本机或本机对主机组隐身时不接受。"
   invisible:
     title: "对主机组隐身"
-    description: "本机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
+    description: "本机照常使用组内其他主机，但你的设备和其他主机上的线程不再列出它，它也拒绝它们的一切请求。"
     locked: "本机对主机组隐身时，此项保持关闭。"
     confirm_title: "让 %{machine} 对主机组隐身？"
     confirm: "这台设备和你的其他设备将与 %{machine} 断开，且无法从这里关闭此项。"
@@ -2440,6 +2443,8 @@ group:
     devices: "同时从所有主机移除这些设备："
     window: "%{device} · %{machine} 自己的窗口"
     brought: "%{device} · 由 %{machine} 带入"
+    paired: "%{device} · %{when}配对"
+    id: "%{device} · %{id}"
   failed: "无法更新主机组：%{error}"
   leave: "退出主机组"
   leave_title: "退出「%{name}」？"
@@ -2467,6 +2472,8 @@ group:
   brought:
     title: "组里的每一台主机都会接纳以下已与本机配对的设备："
     none: "本机还没有配对任何设备，因此不会带入任何设备。"
+    window_title: "组里的每一台主机都会接纳本机自己的窗口，以及以下已与本机配对的设备："
+    window_none: "本机自己的窗口会随本机加入主机组。本机还没有配对任何设备，因此不会带入其他设备。"
   machines:
     section: "主机"
     this: "本机"
@@ -2485,7 +2492,7 @@ group:
       downloaded: "Tcode %{version} 已在那台 Mac 的「下载」文件夹中，请在那里打开安装"
       now: "立即重启"
       refused:
-        off: "它不允许组内主机为它更新"
+        off: "它不接受从别处更新"
         not_allowed: "它不允许本设备更新它"
         too_old: "它运行的 Tcode 太旧，无法从这里更新；请在那台主机上更新"
         busy: "它正在安装另一个更新"
@@ -4046,6 +4053,7 @@ html:
   image_too_large: "此图片过大，无法绘制：%{width} × %{height} 像素。"
 
 machines:
+  invisible: "%{machine} 已对主机组隐身，无法从这里打开"
   dispatch:
     on_machine: "%{machine} 上的 %{actor}"
     unreachable: "联系不上"
@@ -4177,6 +4185,7 @@ machines:
   moved_in:
     from: "从 %{machine} 移入"
 mention:
+  project_missing: "链接的项目不在那台主机上。"
   open: "打开"
   new_thread: "新建对话"
   copy_link: "复制链接"

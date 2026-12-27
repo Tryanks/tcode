@@ -220,20 +220,12 @@ pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceSco
     workspace.scope = Some(scope);
 }
 
-pub(crate) fn fold_left(workspace: &mut WorkspacePreference) {
-    for host_id in std::mem::take(&mut workspace.left) {
-        match workspace
+pub(crate) fn collapsed(workspace: &WorkspacePreference, host_id: &str) -> bool {
+    workspace.left.iter().any(|left| left == host_id)
+        || workspace
             .hosts
-            .iter_mut()
-            .find(|listed| listed.host_id == host_id)
-        {
-            Some(listed) => listed.collapsed = true,
-            None => workspace.hosts.push(WorkspaceHost {
-                host_id,
-                collapsed: true,
-            }),
-        }
-    }
+            .iter()
+            .any(|listed| listed.host_id == host_id && listed.collapsed)
 }
 
 pub(crate) fn shift(
@@ -262,10 +254,7 @@ pub(crate) fn shift(
         .cloned()
         .collect();
     for key in order {
-        let collapsed = workspace
-            .hosts
-            .iter()
-            .any(|listed| listed.host_id == key.name() && listed.collapsed);
+        let collapsed = collapsed(workspace, key.name());
         kept.push(WorkspaceHost {
             host_id: key.name().to_owned(),
             collapsed,
@@ -275,6 +264,9 @@ pub(crate) fn shift(
 }
 
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
+    if !collapsed {
+        workspace.left.retain(|left| left != host.name());
+    }
     match workspace
         .hosts
         .iter_mut()
@@ -509,35 +501,45 @@ mod tests {
     fn a_member_disconnected_before_the_update_reads_as_collapsed_in_its_place(
         cx: &mut gpui::TestAppContext,
     ) {
-        let saved: tcode_client::host::ClientPreferences = serde_json::from_str(
+        let preferences: tcode_client::host::ClientPreferences = serde_json::from_str(
             r#"{
                 "workspace": {
                     "scope": {"kind": "group", "group_id": "home"},
-                    "hosts": [{"host_id": "studio"}, {"host_id": "local"}, {"host_id": "attic"}],
-                    "left": ["attic", "lab"]
+                    "hosts": [{"host_id": "studio"}],
+                    "left": ["kiln"]
                 }
             }"#,
         )
         .unwrap();
         let client =
-            std::rc::Rc::new(crate::test_client::TestHost::default().with_preferences(saved));
+            std::rc::Rc::new(crate::test_client::TestHost::default().with_preferences(preferences));
         cx.update(|cx| crate::device::DevicePreferences::install(client, cx));
         let workspace = cx
             .update(|cx| crate::device::DevicePreferences::workspace(cx))
             .expect("the arrangement is kept");
-        let host = |id: &str, collapsed: bool| WorkspaceHost {
-            host_id: id.into(),
-            collapsed,
+        let machines: Vec<PairedHost> = ["studio", "attic", "lab", "kiln"]
+            .into_iter()
+            .map(|id| saved(id, Some("home"), false))
+            .collect();
+        let order: Vec<String> = members(&Device {
+            saved: &machines,
+            preference: Some(&workspace),
+            last_host_id: None,
+            local: false,
+            local_machine_id: None,
+            local_group_id: None,
+            fixed_machine: false,
+        })
+        .iter()
+        .map(|member| member.key().name().to_owned())
+        .collect();
+        assert_eq!(order, ["studio", "attic", "lab", "kiln"]);
+        let collapsed = |id: &str| {
+            cx.update(|cx| {
+                crate::device::DevicePreferences::host_collapsed(&HostKey::Remote(id.into()), cx)
+            })
         };
-        assert_eq!(
-            workspace.hosts,
-            [
-                host("studio", false),
-                host("local", false),
-                host("attic", true),
-                host("lab", true),
-            ]
-        );
-        assert!(workspace.left.is_empty());
+        assert!(collapsed("kiln"));
+        assert!(!collapsed("attic"));
     }
 }

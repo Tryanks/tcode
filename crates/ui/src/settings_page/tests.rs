@@ -487,6 +487,11 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
         );
         #[cfg(not(feature = "remote-hosting"))]
         let _ = machine_spaces;
+        assert_eq!(
+            cx.debug_bounds("settings-nav-machine-group").is_some(),
+            capabilities.remote_attachment,
+            "{capabilities:?}: a machine reached from this device has its own group page"
+        );
         assert!(
             cx.debug_bounds("settings-advanced-toggle").is_some(),
             "{capabilities:?}: advanced disclosure remains available in either state"

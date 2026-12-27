@@ -304,12 +304,13 @@ impl Composer {
                             .map(|meta| meta.title.clone())
                     })
                     .unwrap_or_else(|| sender.title.clone());
-                let on_open = Some(Box::new(
-                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                        crate::machines::open_thread(&machine, &thread, None, window, cx);
-                    },
-                )
-                    as crate::chat::components::changed_files::ClickHandler);
+                let on_open = (!there.invisible).then(|| {
+                    Box::new(
+                        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                            crate::machines::open_thread(&machine, &thread, None, window, cx);
+                        },
+                    ) as crate::chat::components::changed_files::ClickHandler
+                });
                 (title, on_open)
             }
             None => {

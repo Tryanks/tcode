@@ -307,7 +307,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(store) = self.store(cx) else {
+        let Some(store) = self.local_store() else {
             return;
         };
         if let Some(machine) = crate::address::machine_of(&store, cx) {

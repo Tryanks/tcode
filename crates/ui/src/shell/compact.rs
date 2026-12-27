@@ -677,12 +677,12 @@ impl AppShell {
                         Some(if store.view_only() {
                             format!(
                                 "{} · {}",
-                                crate::remote::connection_label(&store.connection_state()),
+                                crate::remote::connection_label(store, cx),
                                 tr!("machines.access.mark")
                             )
                             .into()
                         } else {
-                            crate::remote::connection_label(&store.connection_state()).into()
+                            crate::remote::connection_label(store, cx).into()
                         }),
                     ),
                     None => (tr!("mobile.threads").into(), None),
@@ -779,10 +779,13 @@ impl AppShell {
     pub(super) fn on_start_draft_for_project(
         &mut self,
         action: &StartDraftForProject,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(store) = self.link_of(&action.0.host).map(|link| link.store.clone()) else {
+            if let HostKey::Remote(machine) = &action.0.host {
+                self.open_machine_project(machine.clone(), action.0.project_id.clone(), window, cx);
+            }
             return;
         };
         store.update(cx, |store, cx| {
@@ -874,16 +877,16 @@ impl AppShell {
             let parts: Vec<String> = project
                 .into_iter()
                 .chain([store.host_title().to_string()])
-                .chain(down.then(|| crate::remote::connection_label(&state)))
+                .chain(down.then(|| crate::remote::connection_label(store, cx)))
                 .collect();
             Some(parts.join(" · "))
         } else {
             match (project, store.remote_host_name()) {
                 (Some(project), Some(_)) => Some(format!(
                     "{project} · {}",
-                    crate::remote::connection_label(&store.connection_state())
+                    crate::remote::connection_label(store, cx)
                 )),
-                (None, Some(_)) => Some(crate::remote::connection_label(&store.connection_state())),
+                (None, Some(_)) => Some(crate::remote::connection_label(store, cx)),
                 (project, None) => project,
             }
         };

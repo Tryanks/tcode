@@ -226,7 +226,7 @@ impl SettingsPage {
         ));
         let mut tabs = v_flex()
             .relative()
-            .grow_min_h()
+            .flex_none()
             .px(spacing.sm)
             .gap(spacing.xxs)
             .child(mark.rail(cx));
@@ -317,7 +317,11 @@ impl SettingsPage {
                 cx,
             )
             .child(crate::material::brand_wordmark(cx)),
-            tabs,
+            v_flex()
+                .id("settings-nav-scroll")
+                .grow_min_h()
+                .overflow_y_scroll()
+                .child(tabs),
             div().flex_none().child(self.back_row(cx))
         )
     }

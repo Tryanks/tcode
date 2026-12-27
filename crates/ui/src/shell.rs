@@ -71,12 +71,16 @@ const WINDOW_DRAGGABLE: bool = cfg!(not(any(
     target_family = "wasm"
 )));
 
-pub(crate) fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(
-        Box::new(crate::markdown::OpenThreadAnchor {
-            thread_id,
-            position: None,
-        }),
+pub(crate) fn open_thread(
+    store: &Entity<WorkspaceStore>,
+    thread_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::address::open_thread(
+        &tcode_core::mention::MentionRef::thread(thread_id),
+        Some(store),
+        window,
         cx,
     );
 }
@@ -609,6 +613,7 @@ pub struct AppShell {
     navigation: Option<NavigationPersistence>,
     pending_navigation_restore: Option<PendingNavigationRestore>,
     pending_moved: Vec<moves::PendingMoved>,
+    pending_drafts: Vec<moves::PendingDraft>,
     operation_toasts: HashMap<(HostKey, RuntimeOperationId), ToastId>,
     next_toast_id: ToastId,
     palette_was_open: bool,
@@ -819,6 +824,7 @@ impl AppShell {
             }),
             pending_navigation_restore: None,
             pending_moved: Vec::new(),
+            pending_drafts: Vec::new(),
             operation_toasts: HashMap::new(),
             next_toast_id: 1,
             palette_was_open: false,
