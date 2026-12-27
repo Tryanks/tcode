@@ -143,6 +143,7 @@ struct HostLinkInner {
     to_host: outgoing::Outgoing,
     from_host: async_channel::Receiver<String>,
     pending: Mutex<HashMap<u64, Pending>>,
+    unanswered: Mutex<Vec<u64>>,
     delivery: Mutex<Delivery>,
     events_tx: async_channel::Sender<EventEnvelope>,
     events_rx: async_channel::Receiver<EventEnvelope>,
@@ -190,6 +191,7 @@ impl HostLink {
                 to_host,
                 from_host,
                 pending: Mutex::new(HashMap::new()),
+                unanswered: Mutex::new(Vec::new()),
                 delivery: Mutex::new(Delivery::default()),
                 events_tx,
                 events_rx,
@@ -262,85 +264,121 @@ impl HostLink {
                 Input::Line(Ok(line)) => line,
                 Input::Line(Err(_)) => break,
                 Input::Work => {
+                    self.settle_unanswered().await;
                     self.flush_outbox();
                     continue;
                 }
             };
-            match tcode_protocol::read_host_line(&line) {
-                Ok((HostMessage::Event(envelope), set_aside)) => {
-                    if self
-                        .inner
-                        .subscribed_topics
-                        .lock()
-                        .unwrap()
-                        .contains_key(&envelope.topic)
-                        && !self.inner.speech.take(&envelope)
-                    {
-                        let partly = (!set_aside.is_empty()).then(|| EventEnvelope {
-                            request_id: None,
-                            topic: envelope.topic.clone(),
-                            event: tcode_protocol::ServerEvent::Unreadable(ProtocolError::new(
-                                ProtocolError::PARTLY_UNREADABLE,
-                                set_aside.join(", "),
-                            )),
-                        });
-                        let _ = self.inner.events_tx.send(envelope).await;
-                        if let Some(partly) = partly {
-                            let _ = self.inner.events_tx.send(partly).await;
-                        }
-                    }
-                }
-                Ok((
-                    message @ (HostMessage::Ack { id, .. } | HostMessage::QueryResult { id, .. }),
-                    _,
-                )) => {
-                    if matches!(message, HostMessage::Ack { .. }) {
-                        let mut delivery = self.inner.delivery.lock().unwrap();
-                        if let Some(index) = delivery.writes.iter().position(|write| write.id == id)
-                        {
-                            let write = delivery.writes.remove(index).unwrap();
-                            if let HostMessage::Ack {
-                                result: Err(error), ..
-                            } = &message
-                            {
-                                delivery
-                                    .failed
-                                    .push_back((write.entry.clone(), error.clone()));
-                                while delivery.failed.len() > outbox::MAX_ITEMS {
-                                    delivery.failed.pop_front();
-                                }
-                            }
-                            if let HostMessage::Ack { result: Ok(_), .. } = &message
-                                && !write.adopted
-                                && (write.entry.command.carries_message()
-                                    || matches!(
-                                        write.entry.command,
-                                        Command::UpdateProfileSettings { .. }
-                                    ))
-                            {
-                                delivery.acknowledged.push_back(write.entry);
-                                while delivery.acknowledged.len() > outbox::MAX_ITEMS
-                                    || serde_json::to_vec(&delivery.acknowledged)
-                                        .map_or(true, |bytes| bytes.len() > outbox::MAX_BYTES)
-                                {
-                                    delivery.acknowledged.pop_front();
-                                }
-                            }
-                            delivery.dirty |= delivery.storage.is_some() && write.stored_bytes > 0;
-                            let _ = self.inner.delivery_changes.0.try_send(());
-                        }
-                    }
-                    if let Some(waiter) = self.inner.pending.lock().unwrap().remove(&id) {
-                        let _ = waiter.sender.try_send(message);
-                    }
-                    self.flush_outbox();
-                }
-                Err(error) => log::error!("failed to decode host message: {}", error.message),
-            }
+            self.handle_line(line).await;
         }
         self.save_outbox();
         self.inner.pending.lock().unwrap().clear();
         self.inner.events_tx.close();
+    }
+
+    async fn settle_unanswered(&self) {
+        let unanswered = std::mem::take(&mut *self.inner.unanswered.lock().unwrap());
+        if unanswered.is_empty() {
+            return;
+        }
+        while let Ok(line) = self.inner.from_host.try_recv() {
+            self.handle_line(line).await;
+        }
+        for id in unanswered {
+            let Some(waiter) = self.inner.pending.lock().unwrap().remove(&id) else {
+                continue;
+            };
+            let _ = waiter.sender.try_send(if waiter.query {
+                HostMessage::QueryResult {
+                    id,
+                    result: Err(error(
+                        "disconnected",
+                        "Connection lost; retry this read after syncing",
+                    )),
+                }
+            } else {
+                HostMessage::Ack {
+                    id,
+                    result: Err(error(
+                        "disconnected",
+                        "Connection lost before acknowledgement",
+                    )),
+                }
+            });
+        }
+    }
+
+    async fn handle_line(&self, line: String) {
+        match tcode_protocol::read_host_line(&line) {
+            Ok((HostMessage::Event(envelope), set_aside)) => {
+                if self
+                    .inner
+                    .subscribed_topics
+                    .lock()
+                    .unwrap()
+                    .contains_key(&envelope.topic)
+                    && !self.inner.speech.take(&envelope)
+                {
+                    let partly = (!set_aside.is_empty()).then(|| EventEnvelope {
+                        request_id: None,
+                        topic: envelope.topic.clone(),
+                        event: tcode_protocol::ServerEvent::Unreadable(ProtocolError::new(
+                            ProtocolError::PARTLY_UNREADABLE,
+                            set_aside.join(", "),
+                        )),
+                    });
+                    let _ = self.inner.events_tx.send(envelope).await;
+                    if let Some(partly) = partly {
+                        let _ = self.inner.events_tx.send(partly).await;
+                    }
+                }
+            }
+            Ok((
+                message @ (HostMessage::Ack { id, .. } | HostMessage::QueryResult { id, .. }),
+                _,
+            )) => {
+                if matches!(message, HostMessage::Ack { .. }) {
+                    let mut delivery = self.inner.delivery.lock().unwrap();
+                    if let Some(index) = delivery.writes.iter().position(|write| write.id == id) {
+                        let write = delivery.writes.remove(index).unwrap();
+                        if let HostMessage::Ack {
+                            result: Err(error), ..
+                        } = &message
+                        {
+                            delivery
+                                .failed
+                                .push_back((write.entry.clone(), error.clone()));
+                            while delivery.failed.len() > outbox::MAX_ITEMS {
+                                delivery.failed.pop_front();
+                            }
+                        }
+                        if let HostMessage::Ack { result: Ok(_), .. } = &message
+                            && !write.adopted
+                            && (write.entry.command.carries_message()
+                                || matches!(
+                                    write.entry.command,
+                                    Command::UpdateProfileSettings { .. }
+                                ))
+                        {
+                            delivery.acknowledged.push_back(write.entry);
+                            while delivery.acknowledged.len() > outbox::MAX_ITEMS
+                                || serde_json::to_vec(&delivery.acknowledged)
+                                    .map_or(true, |bytes| bytes.len() > outbox::MAX_BYTES)
+                            {
+                                delivery.acknowledged.pop_front();
+                            }
+                        }
+                        delivery.dirty |= delivery.storage.is_some() && write.stored_bytes > 0;
+                        let _ = self.inner.delivery_changes.0.try_send(());
+                    }
+                }
+                if let Some(waiter) = self.inner.pending.lock().unwrap().remove(&id) {
+                    let _ = waiter.sender.try_send(message);
+                }
+                self.flush_outbox();
+            }
+            Err(error) => log::error!("failed to decode host message: {}", error.message),
+        }
     }
 
     fn save_outbox(&self) {
@@ -909,31 +947,16 @@ impl HostLink {
             state,
             ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
         ) {
-            let mut pending = self.inner.pending.lock().unwrap();
-            pending.retain(|id, waiter| {
-                if waiter.query {
-                    let _ = waiter.sender.try_send(HostMessage::QueryResult {
-                        id: *id,
-                        result: Err(error(
-                            "disconnected",
-                            "Connection lost; retry this read after syncing",
-                        )),
-                    });
-                    false
-                } else if !waiter.retained {
-                    let _ = waiter.sender.try_send(HostMessage::Ack {
-                        id: *id,
-                        result: Err(error(
-                            "disconnected",
-                            "Connection lost before acknowledgement",
-                        )),
-                    });
-                    false
-                } else {
-                    true
-                }
-            });
-            drop(pending);
+            self.inner.unanswered.lock().unwrap().extend(
+                self.inner
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, waiter)| waiter.query || !waiter.retained)
+                    .map(|(id, _)| *id),
+            );
+            let _ = self.inner.pump_work.0.try_send(());
             for write in &mut self.inner.delivery.lock().unwrap().writes {
                 write.sent = false;
             }
@@ -1544,11 +1567,34 @@ mod tests {
     #[test]
     fn inflight_query_fails_immediately_on_disconnect() {
         let (link, outgoing, _incoming) = unbounded_link();
+        let mut pump = std::pin::pin!(link.pump());
         let mut query = std::pin::pin!(link.query(Query::Ping));
         poll_pending(query.as_mut());
         outgoing.try_recv().unwrap();
         set_reconnecting(&link);
+        poll_pending(pump.as_mut());
         assert_eq!(poll_ready(query.as_mut()).unwrap_err().code, "disconnected");
+    }
+
+    #[test]
+    fn an_answer_that_arrived_before_the_connection_dropped_reaches_its_request() {
+        let (link, outgoing, incoming) = unbounded_link();
+        let mut pump = std::pin::pin!(link.pump());
+        let mut query = std::pin::pin!(link.query(Query::Ping));
+        poll_pending(query.as_mut());
+        let id = request(&outgoing).id;
+        incoming
+            .try_send(format!(
+                "{}\n",
+                serde_json::json!({"type": "query_result", "content": {"id": id, "result": {"Ok": {"type": "pong"}}}})
+            ))
+            .unwrap();
+        set_reconnecting(&link);
+        poll_pending(pump.as_mut());
+        assert!(matches!(
+            poll_ready(query.as_mut()),
+            Ok(tcode_protocol::QueryResponse::Pong)
+        ));
     }
 
     #[test]
@@ -1564,9 +1610,11 @@ mod tests {
                 body: "Once".into(),
             },
         }));
+        let mut pump = std::pin::pin!(link.pump());
         poll_pending(action.as_mut());
         assert_eq!(request(&outgoing).key, None);
         set_reconnecting(&link);
+        poll_pending(pump.as_mut());
         assert_eq!(
             poll_ready(action.as_mut()).unwrap_err().code,
             "disconnected"
