@@ -965,8 +965,11 @@ requests from the group are refused.
 
 Version 0.5.9 and older have no updater. Install 0.6.0 over them by hand, once.
 
-Turn off **Let the group's machines update Tcode here** on its group page to
-refuse requests from the group.
+Turn off **Can be updated from elsewhere** in **Settings → Machine group** on
+a machine to refuse every request to update it that does not come from its
+own window, its browser page or its own automatic updates. A machine that
+only lets other devices view it, or is invisible to the group, refuses them
+too.
 
 ### Build with browser support
 
