@@ -41,6 +41,7 @@ crate::wire::wire_types! {
         ReadItemOutput { session_id: String, item_id: String },
         ThreadAnchorTurn { session_id: String, position: u64 },
         ThreadTurnMarks { session_id: String },
+        ThreadMessages { session_id: String, query: String },
         ReadItemImage { session_id: String, item_id: String, image_index: usize, ? max_bytes: u64 },
         ReadItemImagePreview { session_id: String, item_id: String, image_index: usize, width: u32, height: u32 },
         ArchivedSessions,
@@ -80,6 +81,7 @@ crate::wire::wire_types! {
         ItemOutput(String),
         ThreadAnchorTurn(Option<usize>),
         ThreadTurnMarks(Vec<tcode_core::turn_marks::TurnMark>),
+        ThreadMessages(Vec<MessageMark>),
         ArchivedSessions(crate::ArchivedSessions),
         SettledSessions(crate::SessionPage),
         ThreadFamily(crate::SessionPage),
@@ -92,6 +94,7 @@ crate::wire::wire_types! {
         MovedThread(Option<String>),
         Update(crate::UpdateReply),
     }
+    pub struct MessageMark { pub number: usize, pub turn: usize, pub entry_id: String, pub ts: Option<u64>, pub text: String, pub attachments: usize }
     pub struct SessionContentHits @default { pub hits: Vec<SessionSearchHit>, pub truncated: bool, pub unreadable: Vec<String> }
     pub struct SessionSearchHit { pub session_id: String, pub session_title: String, pub entry_id: String, pub turn: usize, pub snippet: String }
     pub enum GitDiffScope @copy @hash @snake { WorkingTree, Branch }

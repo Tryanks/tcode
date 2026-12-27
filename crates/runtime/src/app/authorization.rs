@@ -381,7 +381,7 @@ impl AppState {
                 allow_fields [SearchSessionContent SettledSessions FindSettledSessions ThreadFamily];
                 session [
                     SessionHistoryPage ListActiveWorkspace RenderThreadExport ReadItemOutput
-                    ThreadAnchorTurn ThreadTurnMarks ReadItemImage ReadItemImagePreview
+                    ThreadAnchorTurn ThreadTurnMarks ThreadMessages ReadItemImage ReadItemImagePreview
                     BeginUpload WriteUpload DiscardUpload
                 ];
                 deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory TestUpdateConnection];
@@ -499,7 +499,7 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
             af [
                 SessionHistoryPage ListActiveWorkspace LoadGitDiff ReadIconImage ReadImagePreview
                 ReadProjectIcon ReadFileBytes ReadFilePreview RenderThreadExport
-                SearchSessionContent ReadItemOutput ThreadAnchorTurn ThreadTurnMarks
+                SearchSessionContent ReadItemOutput ThreadAnchorTurn ThreadTurnMarks ThreadMessages
                 ReadItemImage ReadItemImagePreview SettledSessions FindSettledSessions
                 ThreadFamily ControlActivity NativeMcpServers MovedThread PullRequest
             ];

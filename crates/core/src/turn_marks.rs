@@ -22,7 +22,7 @@ impl TurnMark {
     }
 }
 
-fn head(text: &str) -> String {
+pub fn message_preview(text: &str) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match collapsed.char_indices().nth(HEAD_CHARS) {
         Some((cut, _)) => format!("{}…", collapsed[..cut].trim_end()),
@@ -41,7 +41,7 @@ pub fn turn_marks(timeline: &Timeline) -> Vec<TurnMark> {
             EntryContent::Item(ItemContent::UserMessage { text, .. }) => {
                 marks[entry.turn].get_or_insert_with(|| TurnMark {
                     turn: entry.turn,
-                    message: head(text),
+                    message: message_preview(text),
                     started_at: meta.start_ts,
                     ended_at: meta.end_ts,
                     status: meta.status,

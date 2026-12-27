@@ -91,22 +91,7 @@ pub(crate) fn limit_resume_action(
     }
 }
 
-pub(crate) type UserContent<'a> = (&'a str, Option<SteeringStatus>, &'a [String]);
-
-pub(crate) fn user_content(content: &EntryContent) -> Option<UserContent<'_>> {
-    match content {
-        EntryContent::Item(ItemContent::UserMessage { text, attachments }) => {
-            Some((text, None, attachments))
-        }
-        EntryContent::Steer {
-            text,
-            status,
-            attachments,
-        } => Some((text, Some(*status), attachments)),
-        EntryContent::Feedback { text } => Some((text, None, &[])),
-        _ => None,
-    }
-}
+pub(crate) use tcode_core::session::user_content;
 
 pub(crate) fn latest_message_ids(
     entries: &[Arc<TimelineEntry>],

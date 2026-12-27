@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 44;
+pub const PROTOCOL_VERSION: u32 = 45;
 pub const MIN_PROTOCOL_VERSION: u32 = 40;
 
 pub fn app_version() -> &'static str {
@@ -127,6 +127,10 @@ impl BuildVersion {
 
     pub fn checks_tcode_apart(&self) -> bool {
         self.protocol_version >= 42
+    }
+
+    pub fn takes_thread_messages(&self) -> bool {
+        self.protocol_version >= 45
     }
 
     pub fn takes_network_proxy(&self) -> bool {

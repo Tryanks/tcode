@@ -1191,6 +1191,81 @@ impl AppState {
         (answer, task)
     }
 
+    pub(crate) fn thread_messages(
+        &mut self,
+        session_id: &str,
+        query: String,
+        cx: &mut HostCx,
+    ) -> HostTask<Result<QueryResponse, ProtocolError>> {
+        use tcode_core::session::{MessageOrigin, SteeringStatus, user_content};
+
+        let legacy = MessageOrigin::legacy(
+            self.find_meta(session_id)
+                .is_some_and(|meta| meta.parent_session_id.is_some()),
+        );
+        let (_, task) = self.query_session_log(
+            session_id,
+            move |log| {
+                let mut origins = HashMap::new();
+                for record in log.records() {
+                    if let Some(origin) = record.origin
+                        && let Some(id) = record.user_entry_id()
+                    {
+                        origins.entry(id).or_insert(origin);
+                    }
+                }
+                Ok(log
+                    .fold()
+                    .entries
+                    .iter()
+                    .filter(|entry| {
+                        let Some((_, steering, _)) = user_content(&entry.content) else {
+                            return false;
+                        };
+                        steering != Some(SteeringStatus::Pending)
+                            && (matches!(
+                                entry.content,
+                                tcode_core::session::EntryContent::Feedback { .. }
+                            ) || origins.get(entry.id.as_str()).copied().unwrap_or(legacy)
+                                == MessageOrigin::Human)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>())
+            },
+            cx,
+        );
+        cx.spawn_background(async move {
+            let query = query.trim();
+            let messages = task
+                .await?
+                .iter()
+                .filter_map(|entry| {
+                    let (text, _, files) = user_content(&entry.content)?;
+                    tcode_core::notice::host_notice(text)
+                        .is_none()
+                        .then_some((entry, text, files))
+                })
+                .enumerate()
+                .filter_map(|(i, (entry, text, files))| {
+                    let text = if query.is_empty() {
+                        tcode_core::turn_marks::message_preview(text)
+                    } else {
+                        tcode_services::session_search::match_snippet(text, query, 32)?
+                    };
+                    Some(tcode_protocol::MessageMark {
+                        number: i + 1,
+                        turn: entry.turn,
+                        entry_id: entry.id.clone(),
+                        ts: entry.ts,
+                        text,
+                        attachments: files.len(),
+                    })
+                })
+                .collect();
+            Ok(QueryResponse::ThreadMessages(messages))
+        })
+    }
+
     pub(crate) fn session_history_page(
         &mut self,
         session_id: &str,

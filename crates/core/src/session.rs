@@ -191,6 +191,20 @@ impl MessageOrigin {
 }
 
 impl StoredEvent {
+    pub fn user_entry_id(&self) -> Option<&str> {
+        match &self.event {
+            AgentEvent::ItemStarted(item)
+            | AgentEvent::ItemUpdated(item)
+            | AgentEvent::ItemCompleted(item)
+                if matches!(item.content, ItemContent::UserMessage { .. }) =>
+            {
+                Some(&item.id)
+            }
+            AgentEvent::SteerRequested { request_id, .. } => Some(request_id),
+            _ => None,
+        }
+    }
+
     pub fn unreadable(line: &str) -> Self {
         let line = line.trim_end_matches(['\n', '\r']);
         let ts = serde_json::from_str::<serde_json::Value>(line)
@@ -653,6 +667,23 @@ pub struct RewindReturn<'a> {
 
 impl RewindReturn<'_> {
     pub const MODE: agent::RewindMode = agent::RewindMode::Conversation;
+}
+
+pub type UserContent<'a> = (&'a str, Option<SteeringStatus>, &'a [String]);
+
+pub fn user_content(content: &EntryContent) -> Option<UserContent<'_>> {
+    match content {
+        EntryContent::Item(ItemContent::UserMessage { text, attachments }) => {
+            Some((text, None, attachments))
+        }
+        EntryContent::Steer {
+            text,
+            status,
+            attachments,
+        } => Some((text, Some(*status), attachments)),
+        EntryContent::Feedback { text } => Some((text, None, &[])),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
