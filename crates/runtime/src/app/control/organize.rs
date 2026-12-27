@@ -29,6 +29,12 @@ impl AppState {
                     .expect
                     .as_ref()
                     .is_some_and(|expect| expect.max_position.is_some())
+                    && self
+                        .batch_target(caller, &change.thread_id)
+                        .is_ok_and(|meta| {
+                            self.inbound_update_refusal(caller, &change.op, &meta)
+                                .is_none()
+                        })
             })
             .map(|change| change.thread_id.clone())
             .collect();
@@ -41,20 +47,24 @@ impl AppState {
         let caller = caller.clone();
         Answer::Later(cx.spawn_background(async move {
             let ends = match crate::host::await_barrier(flush, "channel closed").await {
-                Ok(()) => host_cx
+                Ok(()) => Ok(host_cx
                     .unblock(move || {
                         positioned
                             .into_iter()
-                            .map(|id| Ok((id.clone(), store.snapshot_log(&id)?.end)))
-                            .collect::<std::io::Result<HashMap<_, _>>>()
+                            .map(|id| {
+                                let end = store
+                                    .snapshot_log(&id)
+                                    .map(|log| log.end)
+                                    .map_err(|error| error.to_string());
+                                (id, end)
+                            })
+                            .collect::<HashMap<_, _>>()
                     })
-                    .await
-                    .map_err(|error| error.to_string()),
+                    .await),
                 Err(error) => Err(format!("store write barrier failed: {error}")),
             };
             finish_on_host(host_cx, move |state, cx| {
-                ends.map_err(|error| format!("could not read the threads' logs: {error}"))
-                    .and_then(|ends| state.update_threads(&caller, params, &ends, cx))
+                ends.and_then(|ends| state.update_threads(&caller, params, &ends, cx))
             })
             .await
         }))
@@ -64,7 +74,7 @@ impl AppState {
         &mut self,
         caller: &Caller,
         params: UpdateThreadsParams,
-        log_ends: &HashMap<String, u64>,
+        log_ends: &HashMap<String, Result<u64, String>>,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let dry_run = params.dry_run.unwrap_or(false);
@@ -81,7 +91,7 @@ impl AppState {
         caller: &Caller,
         change: ThreadChange,
         dry_run: bool,
-        log_ends: &HashMap<String, u64>,
+        log_ends: &HashMap<String, Result<u64, String>>,
         cx: &mut HostCx,
     ) -> BatchResult {
         let target = change.thread_id;
@@ -95,6 +105,15 @@ impl AppState {
             Ok(meta) => meta,
             Err(reason) => return skipped(reason),
         };
+        if let Some(reason) = self.inbound_update_refusal(caller, &change.op, &meta) {
+            return skipped(reason);
+        }
+        if let Some(expect) = &change.expect
+            && expect.max_position.is_some()
+            && let Some(Err(error)) = log_ends.get(&target)
+        {
+            return skipped(format!("could not read the thread's log: {error}"));
+        }
         if let Some(expect) = &change.expect
             && !self.expect_holds(&meta, expect, log_ends)
         {
@@ -148,7 +167,7 @@ impl AppState {
         &self,
         meta: &SessionMeta,
         expect: &Expect,
-        log_ends: &HashMap<String, u64>,
+        log_ends: &HashMap<String, Result<u64, String>>,
     ) -> bool {
         expect.last_activity_at.is_none_or(|at| {
             self.thread_activity
@@ -156,7 +175,11 @@ impl AppState {
                 .and_then(|activity| activity.last_activity_at())
                 == Some(at)
         }) && expect.max_position.is_none_or(|position| {
-            log_ends.get(&meta.id).and_then(|end| end.checked_sub(1)) == Some(position)
+            log_ends
+                .get(&meta.id)
+                .and_then(|end| end.as_ref().ok())
+                .and_then(|end| end.checked_sub(1))
+                == Some(position)
         }) && expect
             .state
             .as_deref()

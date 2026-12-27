@@ -548,13 +548,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn parent_link_button(
-        &self,
-        title: String,
-        labelled: bool,
-        disabled: bool,
-        tip: Option<SharedString>,
-    ) -> Button {
+    fn parent_link_button(&self, title: String, labelled: bool) -> Button {
         let name: SharedString = tr_s!("agents.back_to_parent", title = title.as_str()).into();
         Button::new("agent-parent-link")
             .motion(&self.motion)
@@ -562,10 +556,9 @@ impl ChatView {
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
             .ghost_xs()
             .icon(IconName::ArrowLeft)
-            .disabled(disabled)
             .when(labelled, |link| link.max_w(px(160.)).child(fade_box(title)))
             .aria_label(name.clone())
-            .tooltip(tip.unwrap_or(name))
+            .tooltip(name)
     }
 
     fn parent_link(&self, labelled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -579,7 +572,7 @@ impl ChatView {
         let store = self.workspace_store.clone();
         let agent = self.session_id.clone();
         Some(
-            self.parent_link_button(title, labelled, false, None)
+            self.parent_link_button(title, labelled)
                 .on_click(move |_, _, cx| {
                     crate::agents_panel::back_to_lead(&store, parent_id.clone(), agent.clone(), cx);
                 })
@@ -591,16 +584,20 @@ impl ChatView {
         &self,
         parent: tcode_core::control::RemoteParent,
         labelled: bool,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> AnyElement {
         let machine = crate::machines::machine(&parent.machine, cx);
-        let open = machine.store.is_some();
-        let tip = (!open).then(|| crate::machines::not_open(&machine.name));
-        self.parent_link_button(parent.title.clone(), labelled, !open, tip)
-            .on_click(move |_, _, cx| {
-                crate::machines::open_thread(&parent.machine, &parent.thread_id, None, cx);
-            })
-            .into_any_element()
+        let link = self.parent_link_button(parent.title.clone(), labelled);
+        if machine.invisible {
+            return link
+                .disabled(true)
+                .tooltip(crate::machines::invisible_note(&machine.name))
+                .into_any_element();
+        }
+        link.on_click(move |_, window, cx| {
+            crate::machines::open_thread(&parent.machine, &parent.thread_id, None, window, cx);
+        })
+        .into_any_element()
     }
 
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1109,8 +1106,20 @@ impl ChatView {
                 .flex_initial()
                 .min_w_0()
                 .text_color(foreground),
+            ..self.crumb_machine(cx).map(|machine| {
+                div()
+                    .dbg("chat-crumb-machine")
+                    .flex_none()
+                    .text_color(muted)
+                    .child(format!("· {machine}"))
+            }),
             div().flex_none().text_color(muted).child("/")
         )
+    }
+
+    fn crumb_machine(&self, cx: &App) -> Option<SharedString> {
+        let store = self.workspace_store.read(cx);
+        (store.is_remote() && crate::shell::several_hosts(cx)).then(|| store.host_title())
     }
 
     fn title_menu(

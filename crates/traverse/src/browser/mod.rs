@@ -140,7 +140,7 @@ pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
     let local_addr = listener.local_addr()?;
     let (shutdown, shutdown_rx) = async_channel::bounded::<()>(1);
     let shared = Arc::new(Shared {
-        policy: tcode_client::attachment::AttachmentPolicy::network(),
+        policy: tcode_client::attachment::AttachmentPolicy::own_interface(),
         mux,
         auth: Mutex::new(auth),
         static_bundle: config.static_bundle,
@@ -767,6 +767,8 @@ impl Shared {
                     devices: Vec::new(),
                     traverse: Vec::new(),
                     group: None,
+                    roles: None,
+                    own_interfaces: None,
                 }
             }
         };

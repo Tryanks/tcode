@@ -14,6 +14,10 @@ pub(crate) struct Device<'a> {
     pub fixed_machine: bool,
 }
 
+pub(crate) fn listed(host: &PairedHost) -> bool {
+    !host.hidden.is_some_and(|claim| claim.hides_from_devices())
+}
+
 fn joins_group(host: &PairedHost, group_id: &str, local_machine_id: Option<&str>) -> bool {
     host.space_id.is_none()
         && Some(host.host_id.as_str()) != local_machine_id
@@ -164,10 +168,7 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
         }
         WorkspaceScope::Group { group_id } => {
             let local_in_group = device.local && device.local_group_id == Some(group_id.as_str());
-            let left = device
-                .preference
-                .map_or(&[][..], |preference| &preference.left[..]);
-            let listed: Vec<&str> = device
+            let order: Vec<&str> = device
                 .preference
                 .map(|preference| {
                     preference
@@ -179,10 +180,10 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
                 .unwrap_or_default();
             let mut members = Vec::new();
             let local_name = HostKey::Local.name();
-            if local_in_group && !listed.contains(&local_name) {
+            if local_in_group && !order.contains(&local_name) {
                 members.push(AttachmentTarget::Local);
             }
-            for id in listed {
+            for id in order {
                 let member = if id == local_name {
                     local_in_group.then_some(AttachmentTarget::Local)
                 } else {
@@ -192,7 +193,7 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
                         .find(|host| {
                             host.host_id == id
                                 && joins_group(host, &group_id, device.local_machine_id)
-                                && !left.contains(&host.host_id)
+                                && listed(host)
                         })
                         .map(remote)
                 };
@@ -203,9 +204,7 @@ pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
                 }
             }
             for host in device.saved {
-                if joins_group(host, &group_id, device.local_machine_id)
-                    && !left.contains(&host.host_id)
-                {
+                if joins_group(host, &group_id, device.local_machine_id) && listed(host) {
                     let member = remote(host);
                     if !members.contains(&member) {
                         members.push(member);
@@ -221,22 +220,12 @@ pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceSco
     workspace.scope = Some(scope);
 }
 
-pub(crate) fn include_in_group(workspace: &mut WorkspacePreference, host_id: &str) {
-    workspace.left.retain(|left| left != host_id);
-}
-
-pub(crate) fn leave_group_member(workspace: &mut WorkspacePreference, host: &HostKey) {
-    if !workspace.left.iter().any(|left| left == host.name()) {
-        workspace.left.push(host.name().to_owned());
-    }
-}
-
-pub(crate) fn clear_left_for<'a>(
-    workspace: &mut WorkspacePreference,
-    host_ids: impl IntoIterator<Item = &'a str>,
-) {
-    let ids: Vec<&str> = host_ids.into_iter().collect();
-    workspace.left.retain(|left| !ids.contains(&left.as_str()));
+pub(crate) fn collapsed(workspace: &WorkspacePreference, host_id: &str) -> bool {
+    workspace.left.iter().any(|left| left == host_id)
+        || workspace
+            .hosts
+            .iter()
+            .any(|listed| listed.host_id == host_id && listed.collapsed)
 }
 
 pub(crate) fn shift(
@@ -265,10 +254,7 @@ pub(crate) fn shift(
         .cloned()
         .collect();
     for key in order {
-        let collapsed = workspace
-            .hosts
-            .iter()
-            .any(|listed| listed.host_id == key.name() && listed.collapsed);
+        let collapsed = collapsed(workspace, key.name());
         kept.push(WorkspaceHost {
             host_id: key.name().to_owned(),
             collapsed,
@@ -278,6 +264,9 @@ pub(crate) fn shift(
 }
 
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
+    if !collapsed {
+        workspace.left.retain(|left| left != host.name());
+    }
     match workspace
         .hosts
         .iter_mut()
@@ -310,10 +299,12 @@ mod tests {
             version: None,
             space_id: space.then(|| "s".into()),
             space_name: space.then(|| "Shared".into()),
+            hidden: None,
+            removals: None,
         }
     }
 
-    fn pref(scope: Option<WorkspaceScope>, hosts: &[&str], left: &[&str]) -> WorkspacePreference {
+    fn pref(scope: Option<WorkspaceScope>, hosts: &[&str]) -> WorkspacePreference {
         WorkspacePreference {
             scope,
             hosts: hosts
@@ -323,7 +314,7 @@ mod tests {
                     collapsed: false,
                 })
                 .collect(),
-            left: left.iter().map(|id| (*id).into()).collect(),
+            left: Vec::new(),
         }
     }
 
@@ -336,6 +327,13 @@ mod tests {
         let g2_a = saved("g2-a", Some("g2"), false);
         let space = saved("space", None, true);
         let own = saved("own", Some("g1"), false);
+        let unlisted = PairedHost {
+            hidden: Some(tcode_client::pairing::HiddenClaim {
+                hidden: tcode_protocol::Hidden::FromDevices,
+                revision: 2,
+            }),
+            ..saved("g1-unlisted", Some("g1"), false)
+        };
         let all = [
             solo.clone(),
             other.clone(),
@@ -344,46 +342,42 @@ mod tests {
             g2_a.clone(),
             space.clone(),
             own.clone(),
+            unlisted,
         ];
         let g1_ordered = pref(
             Some(WorkspaceScope::Group {
                 group_id: "g1".into(),
             }),
             &["g1-b", "local", "g1-a"],
-            &[],
         );
-        let g1_left = pref(
+        let g1_unordered = pref(
             Some(WorkspaceScope::Group {
                 group_id: "g1".into(),
             }),
             &[],
-            &["g1-b"],
         );
         let solo_scope = pref(
             Some(WorkspaceScope::Host {
                 host_id: "solo".into(),
             }),
             &["g1-b", "g1-a"],
-            &[],
         );
         let member_alone = pref(
             Some(WorkspaceScope::Host {
                 host_id: "g1-a".into(),
             }),
             &[],
-            &[],
         );
-        let local_alone = pref(Some(WorkspaceScope::Local), &[], &[]);
+        let local_alone = pref(Some(WorkspaceScope::Local), &[]);
         let g2_scope = pref(
             Some(WorkspaceScope::Group {
                 group_id: "g2".into(),
             }),
             &[],
-            &[],
         );
-        let legacy_solo = pref(None, &["solo", "g1-a", "g1-b"], &[]);
-        let legacy_group = pref(None, &["g1-a", "g1-b", "solo"], &[]);
-        let legacy_empty = pref(None, &[], &[]);
+        let legacy_solo = pref(None, &["solo", "g1-a", "g1-b"]);
+        let legacy_group = pref(None, &["g1-a", "g1-b", "solo"]);
+        let legacy_empty = pref(None, &[]);
 
         let dev =
             |preference, last_host_id, local, local_machine_id, local_group_id, fixed_machine| {
@@ -448,9 +442,16 @@ mod tests {
                 &["g1-b", "local", "g1-a"],
             ),
             (
-                "hidden group members stay out",
-                dev(Some(&g1_left), None, true, Some("own"), Some("g1"), false),
-                &["local", "g1-a"],
+                "a member not listed on devices stays out of its group",
+                dev(
+                    Some(&g1_unordered),
+                    None,
+                    true,
+                    Some("own"),
+                    Some("g1"),
+                    false,
+                ),
+                &["local", "g1-a", "g1-b"],
             ),
             (
                 "fresh phone on solo",
@@ -494,5 +495,51 @@ mod tests {
                 .collect();
             assert_eq!(members, expected, "{case}");
         }
+    }
+
+    #[gpui::test]
+    fn a_member_disconnected_before_the_update_reads_as_collapsed_in_its_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let preferences: tcode_client::host::ClientPreferences = serde_json::from_str(
+            r#"{
+                "workspace": {
+                    "scope": {"kind": "group", "group_id": "home"},
+                    "hosts": [{"host_id": "studio"}],
+                    "left": ["kiln"]
+                }
+            }"#,
+        )
+        .unwrap();
+        let client =
+            std::rc::Rc::new(crate::test_client::TestHost::default().with_preferences(preferences));
+        cx.update(|cx| crate::device::DevicePreferences::install(client, cx));
+        let workspace = cx
+            .update(|cx| crate::device::DevicePreferences::workspace(cx))
+            .expect("the arrangement is kept");
+        let machines: Vec<PairedHost> = ["studio", "attic", "lab", "kiln"]
+            .into_iter()
+            .map(|id| saved(id, Some("home"), false))
+            .collect();
+        let order: Vec<String> = members(&Device {
+            saved: &machines,
+            preference: Some(&workspace),
+            last_host_id: None,
+            local: false,
+            local_machine_id: None,
+            local_group_id: None,
+            fixed_machine: false,
+        })
+        .iter()
+        .map(|member| member.key().name().to_owned())
+        .collect();
+        assert_eq!(order, ["studio", "attic", "lab", "kiln"]);
+        let collapsed = |id: &str| {
+            cx.update(|cx| {
+                crate::device::DevicePreferences::host_collapsed(&HostKey::Remote(id.into()), cx)
+            })
+        };
+        assert!(collapsed("kiln"));
+        assert!(!collapsed("attic"));
     }
 }

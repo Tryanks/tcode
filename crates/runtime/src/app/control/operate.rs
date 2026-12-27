@@ -131,7 +131,91 @@ fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
     }
 }
 
+fn sent_by(caller: &Caller) -> &[Attachment] {
+    caller
+        .machine
+        .as_ref()
+        .map_or(&[], |remote| remote.attachments.as_slice())
+}
+
+struct SentFile {
+    ext: String,
+    bytes: Vec<u8>,
+    data_base64: String,
+}
+
+fn sent_files(caller: &Caller) -> Result<Vec<SentFile>, String> {
+    sent_by(caller)
+        .iter()
+        .map(|attachment| {
+            let ext = attachment
+                .source_path
+                .as_deref()
+                .and_then(|name| Path::new(name).extension())
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if !tcode_core::attachments::is_safe_extension(&ext) {
+                return Err("refused: an attachment came without a file type".to_owned());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&attachment.data_base64)
+                .map_err(|error| format!("invalid attachment: {error}"))?;
+            if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES {
+                return Err("refused: an attachment is larger than 10 MB".to_owned());
+            }
+            Ok(SentFile {
+                ext,
+                bytes,
+                data_base64: attachment.data_base64.clone(),
+            })
+        })
+        .collect()
+}
+
 impl AppState {
+    fn keep_sent_attachments(
+        &self,
+        thread_id: &str,
+        sent: &[SentFile],
+    ) -> Result<Vec<Attachment>, String> {
+        let dir = self.attachments_dir_for(thread_id);
+        let mut kept = Vec::new();
+        for file in sent {
+            match AppState::save_attachment_to_dir(&dir, &file.bytes, &file.ext) {
+                Ok(path) => kept.push(Attachment {
+                    media_type: tcode_core::attachments::attachment_media_type(&path, &file.bytes),
+                    data_base64: file.data_base64.clone(),
+                    source_path: Some(path.to_string_lossy().into_owned()),
+                }),
+                Err(error) => {
+                    for written in kept.iter().filter_map(|kept| kept.source_path.as_ref()) {
+                        let _ = std::fs::remove_file(written);
+                    }
+                    return Err(format!("could not keep an attachment: {error}"));
+                }
+            }
+        }
+        Ok(kept)
+    }
+
+    pub(in crate::app) fn attachments_to_send(
+        &self,
+        caller: &Caller,
+        paths: Option<Vec<String>>,
+        cx: &HostCx,
+    ) -> Result<Vec<Attachment>, String> {
+        let mut read = read_attachments(self.agent_attachments(caller, paths, cx)?)?;
+        for attachment in &mut read {
+            attachment.source_path = attachment
+                .source_path
+                .as_deref()
+                .and_then(|path| Path::new(path).file_name())
+                .map(|name| name.to_string_lossy().into_owned());
+        }
+        Ok(read)
+    }
+
     fn agent_attachments(
         &self,
         caller: &Caller,
@@ -193,7 +277,8 @@ impl AppState {
         build: impl FnOnce(&mut Self) -> Result<serde_json::Value, String>,
     ) -> Result<serde_json::Value, String> {
         let key = request_id.map(|id| request_key(caller, tool, id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
+        if let Some(mut answer) = key.as_deref().and_then(|key| self.answered(key)) {
+            self.withhold_unreached(caller, &mut answer);
             return Ok(answer);
         }
         let answer = build(self)?;
@@ -269,11 +354,12 @@ impl AppState {
             return Ok(StartPlan::Started(started));
         }
         let subagent = params.subagent.unwrap_or(false);
-        if caller.machine.is_some() && params.attachments.is_some() {
-            return Err("refused: attachments do not go from one machine to another".into());
-        }
         let attachment_paths = self.agent_attachments(caller, params.attachments, cx)?;
-        if params.message.trim().is_empty() && attachment_paths.is_empty() {
+        let sent = sent_files(caller)?;
+        if params.message.trim().is_empty()
+            && attachment_paths.is_empty()
+            && sent_by(caller).is_empty()
+        {
             return Err("message is empty".into());
         }
         let project_id = params
@@ -291,6 +377,9 @@ impl AppState {
                 "refused: project {} is outside the space this turn runs in",
                 project.id
             ));
+        }
+        if self.project_moving(&project.id) {
+            return Err(crate::app::machines::moves::project_moving().message);
         }
         let isolate = match params.workspace {
             Some(Workspace::Worktree) if !subagent => {
@@ -529,10 +618,12 @@ impl AppState {
             request_id: params.request_id,
             machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
         });
+        let mut attachments = read_attachments(attachment_paths)?;
+        attachments.extend(self.keep_sent_attachments(&meta.id, &sent)?);
         Ok(StartPlan::Install {
             meta: Box::new(meta),
             message: params.message,
-            attachments: read_attachments(attachment_paths)?,
+            attachments,
             isolate,
         })
     }
@@ -672,17 +763,21 @@ impl AppState {
             params.request_id.as_deref(),
             |this| {
                 let attachment_paths = this.agent_attachments(caller, params.attachments, cx)?;
-                if params.text.trim().is_empty() && attachment_paths.is_empty() {
+                if params.text.trim().is_empty()
+                    && attachment_paths.is_empty()
+                    && sent_by(caller).is_empty()
+                {
                     return Err("text is empty".into());
                 }
                 let attachments = read_attachments(attachment_paths)?;
+                let sent = sent_files(caller)?;
                 let mut results = Vec::new();
                 for target in &params.thread_ids {
                     results.push(this.send_agent_message(
                         caller,
                         target,
                         params.text.clone(),
-                        attachments.clone(),
+                        (attachments.clone(), &sent),
                         params.mode.as_ref(),
                         cx,
                     ));
@@ -697,7 +792,7 @@ impl AppState {
         caller: &Caller,
         target: &str,
         text: String,
-        attachments: Vec<Attachment>,
+        (attachments, sent): (Vec<Attachment>, &[SentFile]),
         mode: Option<&SendMode>,
         cx: &mut HostCx,
     ) -> SendResult {
@@ -743,6 +838,11 @@ impl AppState {
             && let Err(error) = self.session_setup_allowed(&space.policy, target)
         {
             return skipped(refusal(error));
+        }
+        let mut attachments = attachments;
+        match self.keep_sent_attachments(target, sent) {
+            Ok(kept) => attachments.extend(kept),
+            Err(reason) => return skipped(reason),
         }
         let mut side_effects = Vec::new();
         if self.find_meta(target).is_some_and(|meta| meta.is_settled()) {
@@ -850,6 +950,7 @@ impl AppState {
             return None;
         }
         let superseded = meta.report().pending();
+        self.owe_report_held_by(target, true, cx);
         let mut expectation = ChildExpectation::opened(cx.clock().unix_secs());
         expectation.delivered_item = self
             .loaded_child_timeline(target)
@@ -955,6 +1056,7 @@ impl AppState {
         if let Some(reason) = self
             .batch_target(caller, target)
             .err()
+            .or_else(|| self.inbound_run_refusal(caller, &op))
             .or_else(|| self.agent_write_refusal(target))
         {
             return Err(skipped(reason));

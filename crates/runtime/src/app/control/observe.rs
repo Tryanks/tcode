@@ -370,11 +370,10 @@ impl AppState {
             .filter(|project| caller.holds_project(&project.id))
             .map(|project| {
                 let (mut active, mut settled, mut archived) = (0, 0, 0);
-                for meta in self
-                    .sessions
-                    .iter()
-                    .filter(|meta| meta.project_id.as_deref() == Some(project.id.as_str()))
-                {
+                for meta in self.sessions.iter().filter(|meta| {
+                    meta.project_id.as_deref() == Some(project.id.as_str())
+                        && self.open_to(caller, meta)
+                }) {
                     match thread_state(meta) {
                         ThreadState::Archived => archived += 1,
                         ThreadState::Settled => settled += 1,
@@ -524,7 +523,10 @@ impl AppState {
         params: ListThreadsParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let states = params
             .states
             .clone()
@@ -614,7 +616,7 @@ impl AppState {
 
     pub(super) fn op_get_thread(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         params: GetThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
@@ -675,7 +677,11 @@ impl AppState {
             control: self.control_status(&meta),
             lineage: Lineage {
                 parent_session_id: meta.parent_session_id.clone(),
-                children: self.child_session_ids(&meta.id),
+                children: self
+                    .child_session_ids(&meta.id)
+                    .into_iter()
+                    .filter(|child| self.reaches_thread(caller, child))
+                    .collect(),
                 pending_fork: meta.pending_fork.is_some(),
                 forked_from: meta
                     .fork_origin
@@ -685,10 +691,26 @@ impl AppState {
                 native_subagent: meta.native_subagent.is_some(),
                 workflow_run: meta.workflow_run.clone(),
                 remote_parent: meta.remote_parent.clone(),
-                remote_children: meta.remote_children.clone(),
+                remote_children: meta
+                    .remote_children
+                    .iter()
+                    .filter(|child| self.reaches_threads_on(caller, &child.machine))
+                    .cloned()
+                    .collect(),
             },
             report: meta.has_lead().then(|| meta.report()),
-            watches: meta.control_watches.clone(),
+            watches: meta
+                .control_watches
+                .iter()
+                .filter(|watch| match &watch.machine {
+                    Some(machine) => self.reaches_threads_on(caller, machine),
+                    None => watch
+                        .thread_ids
+                        .iter()
+                        .all(|thread| self.reaches_thread(caller, thread)),
+                })
+                .cloned()
+                .collect(),
             terminals,
             omitted: vec![
                 "worktree.dirty: read it live with get_git or list_threads include_worktree".into(),
@@ -708,7 +730,10 @@ impl AppState {
         if query.is_empty() {
             return Answer::Now(Err("search needs a non-empty query".into()));
         }
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let mut omitted = Vec::new();
         let searched = |meta: &SessionMeta| match &params.thread_ids {
             Some(ids) => ids.contains(&meta.id) && self.open_to(caller, meta),
@@ -1095,7 +1120,10 @@ impl AppState {
         params: ReviewCandidatesParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let now = cx.clock().unix_millis();
         let since = params
             .since

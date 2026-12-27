@@ -27,7 +27,6 @@ mod traverse;
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod group;
 mod qr;
 pub(crate) mod spaces;
@@ -35,7 +34,6 @@ mod updates;
 
 #[cfg(target_family = "wasm")]
 pub(crate) use access::AccessSection;
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
 pub use hosting::{HostingPanel, RemoteController, machine_name};
@@ -55,7 +53,6 @@ crate::actions!(tcode_hosts =>
     struct MoveHost { host_id: String, earlier: bool }
     struct ForgetHost(String);
     struct SetHostLabel(String);
-    struct IncludeHostInGroup { group_id: String, host_id: String }
     struct UpdateHost { host_id: String, version: String, now: bool }
 );
 
@@ -331,7 +328,6 @@ fn sync_countdown<V: 'static>(
     }
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn footnote_with_docs(
     text: impl Into<SharedString>,
     anchor: &str,
@@ -684,10 +680,11 @@ impl RemotePanel {
         let id = host.host_id.clone();
         let ask: updates::Ask = Rc::new(move |request, _| {
             let asked = client.request_update(&host, request);
+            let host = host.clone();
             Box::pin(async move {
                 asked
                     .await
-                    .map_err(|reason| failure_description(&reason, false))
+                    .map_err(|reason| failure_description(&reason, Some(&host), false))
             })
         });
         self.updates
@@ -898,8 +895,8 @@ impl RemotePanel {
         &self,
         host: &PairedHost,
         current: bool,
-        hidden_in_group: bool,
         local_group: Option<&str>,
+        group_managed: bool,
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -919,7 +916,7 @@ impl RemotePanel {
             part("reason"),
             reason
                 .as_ref()
-                .map(|reason| failure_description(reason, needs_pairing)),
+                .map(|reason| failure_description(reason, Some(host), needs_pairing)),
             window,
             cx,
         )
@@ -963,9 +960,6 @@ impl RemotePanel {
                 compact,
                 cx,
             ));
-        }
-        if hidden_in_group {
-            lines.push(secondary_line(t!("hidden_in_group"), compact, cx));
         }
         if let Some(version) = &host.version {
             lines.push(secondary_line(
@@ -1012,8 +1006,7 @@ impl RemotePanel {
         .child(self.host_menu(
             host,
             current,
-            hidden_in_group,
-            self.labels(host, local_group, cx),
+            self.labels(host, local_group, group_managed, cx),
             cx,
         ));
         row.into_any_element()
@@ -1023,12 +1016,11 @@ impl RemotePanel {
         &self,
         host: &PairedHost,
         current: bool,
-        hidden_in_group: bool,
         labels: bool,
         cx: &App,
     ) -> impl IntoElement {
         let host_id = host.host_id.clone();
-        let include_group = hidden_in_group.then(|| host.group_id.clone()).flatten();
+        let member = host.space_id.is_none() && host.group_id.is_some();
         let waiting = self.updates.read(cx).waiting(&host.host_id);
         let latest = self.latest_tcode(cx);
         let update = match self.update_offer(host, latest.as_deref()) {
@@ -1047,72 +1039,120 @@ impl RemotePanel {
             .filter(|_| self.stores.len() > 1);
         let last = self.stores.len().saturating_sub(1);
         let label = ts!("actions", name = host.title());
+        let offered = update.is_some() || labels || place.is_some() || !member;
         div()
             .flex_none()
             .size(px(crate::material::TOUCH_TARGET))
             .center()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Button::new(ss!("host-menu-{host_id}"))
-                    .ghost()
-                    .icon(IconName::Ellipsis)
-                    .aria_label(label)
-                    .dropdown_menu(move |menu, _window, _cx| {
-                        let menu = menu
-                            .when_some(update.clone(), |menu, version| {
-                                let label = if waiting {
-                                    tr_s!("group.machines.update.now")
-                                } else {
-                                    tr_s!("group.machines.update.action", version = version.clone())
-                                };
-                                menu.menu(
-                                    label,
-                                    UpdateHost {
-                                        host_id: host_id.clone(),
-                                        version,
-                                        now: waiting,
-                                    },
-                                )
+            .when(offered, |slot| {
+                slot.child(
+                    Button::new_dbg(ss!("host-menu-{host_id}"))
+                        .ghost()
+                        .icon(IconName::Ellipsis)
+                        .aria_label(label)
+                        .dropdown_menu(move |menu, _window, _cx| {
+                            let menu = menu
+                                .when_some(update.clone(), |menu, version| {
+                                    let label = if waiting {
+                                        tr_s!("group.machines.update.now")
+                                    } else {
+                                        tr_s!(
+                                            "group.machines.update.action",
+                                            version = version.clone()
+                                        )
+                                    };
+                                    menu.menu(
+                                        label,
+                                        UpdateHost {
+                                            host_id: host_id.clone(),
+                                            version,
+                                            now: waiting,
+                                        },
+                                    )
+                                })
+                                .when(labels, |menu| {
+                                    menu.menu(
+                                        tr_s!("machines.label.set"),
+                                        SetHostLabel(host_id.clone()),
+                                    )
+                                })
+                                .when(place.is_some_and(|place| place > 0), |menu| {
+                                    menu.menu(
+                                        ts!("move_up"),
+                                        MoveHost {
+                                            host_id: host_id.clone(),
+                                            earlier: true,
+                                        },
+                                    )
+                                })
+                                .when(place.is_some_and(|place| place < last), |menu| {
+                                    menu.menu(
+                                        ts!("move_down"),
+                                        MoveHost {
+                                            host_id: host_id.clone(),
+                                            earlier: false,
+                                        },
+                                    )
+                                })
+                                .when(current && !member, |menu| {
+                                    menu.menu(ts!("disconnect"), DisconnectHost(host_id.clone()))
+                                });
+                            menu.when(!member, |menu| {
+                                menu.menu(ts!("forget"), ForgetHost(host_id.clone()))
                             })
-                            .when(labels, |menu| {
-                                menu.menu(
-                                    tr_s!("machines.label.set"),
-                                    SetHostLabel(host_id.clone()),
-                                )
-                            })
-                            .when_some(include_group.clone(), |menu, group_id| {
-                                menu.menu(
-                                    ts!("include_in_group"),
-                                    IncludeHostInGroup {
-                                        group_id,
-                                        host_id: host_id.clone(),
-                                    },
-                                )
-                            })
-                            .when(place.is_some_and(|place| place > 0), |menu| {
-                                menu.menu(
-                                    ts!("move_up"),
-                                    MoveHost {
-                                        host_id: host_id.clone(),
-                                        earlier: true,
-                                    },
-                                )
-                            })
-                            .when(place.is_some_and(|place| place < last), |menu| {
-                                menu.menu(
-                                    ts!("move_down"),
-                                    MoveHost {
-                                        host_id: host_id.clone(),
-                                        earlier: false,
-                                    },
-                                )
-                            })
-                            .when(current, |menu| {
-                                menu.menu(ts!("disconnect"), DisconnectHost(host_id.clone()))
-                            });
-                        menu.menu(ts!("forget"), ForgetHost(host_id.clone()))
-                    }),
-            )
+                        }),
+                )
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn host_rows(
+        &self,
+        id: &'static str,
+        hosts: Vec<PairedHost>,
+        unreadable: Option<&tcode_client::host::FileFailure>,
+        local_group_id: Option<&str>,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows: Vec<(SharedString, Option<(PairedHost, bool)>)> = if hosts.is_empty() {
+            let key = if unreadable.is_some() {
+                "hosts-unreadable"
+            } else {
+                "hosts-empty"
+            };
+            vec![(key.into(), None)]
+        } else {
+            hosts
+                .into_iter()
+                .map(|host| {
+                    let current = self
+                        .store_of(&HostKey::Remote(host.host_id.clone()), cx)
+                        .is_some();
+                    (
+                        format!("host-{}", host.host_id).into(),
+                        Some((host, current)),
+                    )
+                })
+                .collect()
+        };
+        crate::motion::keyed(id, rows, window, cx, |_, row, window, cx| match row {
+            Some((host, current)) => {
+                self.host_row(host, *current, local_group_id, false, compact, window, cx)
+            }
+            None => match unreadable {
+                Some(error) => {
+                    crate::material::empty_row(tr!("errors.file_unreadable", error = error), cx)
+                        .dbg("hosts-unreadable")
+                }
+                None => crate::material::empty_row(t!("empty"), cx),
+            }
+            .text_secondary(compact, cx)
+            .into_any_element(),
+        })
+        .render(v_flex().w_full())
     }
 
     pub(crate) fn render_hosts(
@@ -1145,14 +1185,14 @@ impl RemotePanel {
             tcode_client::host::WorkspaceScope::Group { .. }
         );
         let local_group_id = local_group.as_ref().map(|(id, _)| id.as_str());
-        let left: &[String] = preference
-            .as_ref()
-            .map_or(&[], |preference| preference.left.as_slice());
 
         let mut column = v_flex().gap(section_gap(cx));
         let others: Vec<PairedHost> = hosts
             .iter()
-            .filter(|host| Some(host.host_id.as_str()) != local_machine_id.as_deref())
+            .filter(|host| {
+                Some(host.host_id.as_str()) != local_machine_id.as_deref()
+                    && crate::workspace::listed(host)
+            })
             .cloned()
             .collect();
         let latest = self.latest_tcode(cx);
@@ -1179,20 +1219,28 @@ impl RemotePanel {
         let mut grouped: std::collections::HashMap<String, Vec<PairedHost>> =
             std::collections::HashMap::new();
         let mut standalone: Vec<PairedHost> = Vec::new();
+        let mut shared: Vec<PairedHost> = Vec::new();
         for host in hosts {
-            if host.space_id.is_none()
-                && let Some(group_id) = host.group_id.clone()
-                && Some(host.host_id.as_str()) != local_machine_id.as_deref()
-            {
+            if Some(host.host_id.as_str()) == local_machine_id.as_deref() {
+                continue;
+            }
+            if host.space_id.is_some() {
+                shared.push(host);
+            } else if let Some(group_id) = host.group_id.clone() {
+                if !crate::workspace::listed(&host) {
+                    continue;
+                }
                 if !grouped.contains_key(&group_id) {
                     group_order.push(group_id.clone());
                 }
                 grouped.entry(group_id).or_default().push(host);
-            } else if Some(host.host_id.as_str()) != local_machine_id.as_deref() {
+            } else {
                 standalone.push(host);
             }
         }
 
+        let card_gap = cx.theme().tokens.spacing.sm;
+        let mut yours: Vec<AnyElement> = Vec::new();
         for group_id in &group_order {
             let mut members = grouped.remove(group_id).unwrap_or_default();
             let active = active_scope
@@ -1228,17 +1276,17 @@ impl RemotePanel {
                 window,
                 cx,
             );
-            let member_items: Vec<(SharedString, (PairedHost, bool, bool))> = members
+            let group_managed = members.iter().any(|host| {
+                self.store_of(&HostKey::Remote(host.host_id.clone()), cx)
+                    .is_some_and(|store| store.read(cx).can_manage_host())
+            });
+            let member_items: Vec<(SharedString, (PairedHost, bool))> = members
                 .into_iter()
                 .map(|host| {
                     let current = self
                         .store_of(&HostKey::Remote(host.host_id.clone()), cx)
                         .is_some();
-                    let hidden = left.iter().any(|id| id == &host.host_id);
-                    (
-                        format!("host-{}", host.host_id).into(),
-                        (host, current, hidden),
-                    )
+                    (format!("host-{}", host.host_id).into(), (host, current))
                 })
                 .collect();
             let member_rows = crate::motion::keyed(
@@ -1246,68 +1294,54 @@ impl RemotePanel {
                 member_items,
                 window,
                 cx,
-                |_, (host, current, hidden), window, cx| {
-                    self.host_row(host, *current, *hidden, local_group_id, compact, window, cx)
+                |_, (host, current), window, cx| {
+                    self.host_row(
+                        host,
+                        *current,
+                        local_group_id,
+                        group_managed,
+                        compact,
+                        window,
+                        cx,
+                    )
                 },
             );
-            column = column.child(settings_group(
-                t!("group_section"),
-                vec![header, member_rows.render(v_flex().w_full())],
-                cx,
-            ));
+            yours.push(
+                crate::material::group(cx)
+                    .child(header)
+                    .child(member_rows.render(v_flex().w_full()))
+                    .into_any_element(),
+            );
         }
 
         if !standalone.is_empty() || group_order.is_empty() || unreadable.is_some() {
-            let saved: Vec<(SharedString, Option<(PairedHost, bool)>)> = if standalone.is_empty() {
-                let key = if unreadable.is_some() {
-                    "hosts-unreadable"
-                } else {
-                    "hosts-empty"
-                };
-                vec![(key.into(), None)]
-            } else {
-                standalone
-                    .into_iter()
-                    .map(|host| {
-                        let current = self
-                            .store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                            .is_some();
-                        (
-                            format!("host-{}", host.host_id).into(),
-                            Some((host, current)),
-                        )
-                    })
-                    .collect()
-            };
-            let saved =
-                crate::motion::keyed("hosts-saved", saved, window, cx, |_, row, window, cx| {
-                    match row {
-                        Some((host, current)) => self.host_row(
-                            host,
-                            *current,
-                            false,
-                            local_group_id,
-                            compact,
-                            window,
-                            cx,
-                        ),
-                        None => match &unreadable {
-                            Some(error) => crate::material::empty_row(
-                                tr!("errors.file_unreadable", error = error),
-                                cx,
-                            )
-                            .dbg("hosts-unreadable"),
-                            None => crate::material::empty_row(t!("empty"), cx),
-                        }
-                        .text_secondary(compact, cx)
-                        .into_any_element(),
-                    }
-                });
-            column = column.child(settings_group(
-                t!("saved"),
-                vec![saved.render(v_flex().w_full())],
+            let saved = self.host_rows(
+                "hosts-saved",
+                standalone,
+                unreadable.as_ref(),
+                local_group_id,
+                compact,
+                window,
                 cx,
-            ));
+            );
+            yours.push(crate::material::group(cx).child(saved).into_any_element());
+        }
+        column = column.child(kids!(
+            v_flex().dbg("hosts-yours"),
+            crate::material::group_caption(t!("saved"), cx),
+            v_flex().gap(card_gap).children(yours)
+        ));
+        if !shared.is_empty() {
+            let rows = self.host_rows(
+                "hosts-shared",
+                shared,
+                None,
+                local_group_id,
+                compact,
+                window,
+                cx,
+            );
+            column = column.child(settings_group(t!("shared_section"), vec![rows], cx));
         }
         if !self.fixed_machine {
             column = column.child(self.add_machine(compact, window, cx));
@@ -1665,7 +1699,6 @@ impl RemotePanel {
                 .lock_scroll_axis()
                 .track_scroll(scroll)
                 .on_action(cx.listener(Self::on_disconnect))
-                .on_action(cx.listener(Self::on_include_in_group))
                 .on_action(cx.listener(Self::on_move))
                 .on_action(cx.listener(Self::on_forget))
                 .on_action(cx.listener(Self::on_set_label))
@@ -1717,23 +1750,6 @@ impl RemotePanel {
         );
     }
 
-    fn on_include_in_group(
-        &mut self,
-        action: &IncludeHostInGroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let request = cx.global::<ClientAttachment>().requester();
-        request(
-            HostRequest::IncludeInGroup {
-                group_id: action.group_id.clone(),
-                host_id: action.host_id.clone(),
-            },
-            window,
-            cx,
-        );
-    }
-
     fn on_move(&mut self, action: &MoveHost, window: &mut Window, cx: &mut Context<Self>) {
         let request = cx.global::<ClientAttachment>().requester();
         request(
@@ -1746,11 +1762,18 @@ impl RemotePanel {
         );
     }
 
-    fn labels(&self, host: &PairedHost, local_group: Option<&str>, cx: &App) -> bool {
+    fn labels(
+        &self,
+        host: &PairedHost,
+        local_group: Option<&str>,
+        group_managed: bool,
+        cx: &App,
+    ) -> bool {
         cfg!(any(feature = "remote-hosting", target_family = "wasm"))
             && host.space_id.is_none()
             && host.group_id.as_deref().is_some_and(|group_id| {
                 (local_group == Some(group_id) && hosting(cx))
+                    || group_managed
                     || self
                         .store_of(&HostKey::Remote(host.host_id.clone()), cx)
                         .is_some_and(|store| store.read(cx).can_manage_host())
@@ -1759,12 +1782,8 @@ impl RemotePanel {
 
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     fn on_set_label(&mut self, action: &SetHostLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(host) = self
-            .client(cx)
-            .load_hosts()
-            .ok()
-            .and_then(|hosts| hosts.into_iter().find(|host| host.host_id == action.0))
-        else {
+        let hosts = self.client(cx).load_hosts().unwrap_or_default();
+        let Some(host) = hosts.iter().find(|host| host.host_id == action.0).cloned() else {
             return;
         };
         let Some(group_id) = host.group_id.clone() else {
@@ -1779,12 +1798,20 @@ impl RemotePanel {
         });
         #[cfg(not(feature = "remote-hosting"))]
         let local: Option<Entity<spaces::Spaces>> = None;
-        let Some(spaces) = local.or_else(|| {
-            let store = self
-                .store_of(&HostKey::Remote(host.host_id.clone()), cx)?
-                .clone();
-            spaces::for_store(&store, cx)
-        }) else {
+        let stores: Vec<_> = std::iter::once(host.host_id.clone())
+            .chain(
+                hosts
+                    .iter()
+                    .filter(|other| {
+                        other.space_id.is_none() && other.group_id.as_deref() == Some(&group_id)
+                    })
+                    .map(|other| other.host_id.clone()),
+            )
+            .filter_map(|id| self.store_of(&HostKey::Remote(id), cx).cloned())
+            .collect();
+        let Some(spaces) =
+            local.or_else(|| stores.iter().find_map(|store| spaces::for_store(store, cx)))
+        else {
             return;
         };
         let (name, label) = spaces
@@ -1844,7 +1871,6 @@ pub(crate) fn version_label(app_version: &str, protocol_version: u32) -> String 
     }
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn device_label(name: &str, platform: Option<&str>) -> String {
     match platform {
         Some(platform) => format!("{name} · {platform}"),
@@ -1874,17 +1900,39 @@ fn relay_region(relay: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn connection_label(state: &tcode_client::ConnectionState) -> String {
-    connection_line(state, false)
+pub(crate) fn connection_label(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+    connection_line(store, false, cx)
 }
 
-pub(crate) fn connection_label_beside_pair_again(state: &tcode_client::ConnectionState) -> String {
-    connection_line(state, true)
+pub(crate) fn connection_label_beside_pair_again(
+    store: &crate::store::WorkspaceStore,
+    cx: &App,
+) -> String {
+    connection_line(store, true, cx)
 }
 
-fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool) -> String {
+pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+    match &store.connection_state() {
+        tcode_client::ConnectionState::Offline { reason }
+        | tcode_client::ConnectionState::Reconnecting {
+            reason: Some(reason @ tcode_client::ConnectionFailure::AccessClosed),
+            ..
+        } => failure_description(reason, saved_of(store, cx).as_ref(), false),
+        _ => connection_line(store, false, cx),
+    }
+}
+
+fn saved_of(store: &crate::store::WorkspaceStore, cx: &App) -> Option<PairedHost> {
+    crate::machines::saved(store.remote_host_id()?, cx)
+}
+
+fn connection_line(
+    store: &crate::store::WorkspaceStore,
+    pair_again_shown: bool,
+    cx: &App,
+) -> String {
     use tcode_client::ConnectionState;
-    match state {
+    match &store.connection_state() {
         ConnectionState::Connected { path } | ConnectionState::Syncing { path } => match path {
             Some(path) if path.probing_direct => {
                 tr_s!("remote.path.probing_direct")
@@ -1896,18 +1944,26 @@ fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool
             ),
             None => tr_s!("remote.state.connected"),
         },
+        ConnectionState::Reconnecting {
+            reason: Some(reason @ tcode_client::ConnectionFailure::AccessClosed),
+            ..
+        } => failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown),
         ConnectionState::Reconnecting { .. } => {
             tr_s!("remote.state.reconnecting")
         }
         ConnectionState::Offline { reason } => format!(
             "{} · {}",
             tr!("remote.path.offline"),
-            failure_label(reason, pair_again_shown)
+            failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown)
         ),
     }
 }
 
-fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
+fn failure_label(
+    reason: &tcode_client::ConnectionFailure,
+    host: Option<&PairedHost>,
+    pair_again_shown: bool,
+) -> String {
     use tcode_client::ConnectionFailure::*;
     match reason {
         Unreachable(_) => tr!("remote.failure.unreachable"),
@@ -1931,6 +1987,7 @@ fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: boo
             }
         }
         HostClosed => tr!("remote.failure.host_closed"),
+        AccessClosed if host.is_some_and(closed_as_older) => tr!("remote.failure.closed_older"),
         AccessClosed => tr!("remote.failure.closed"),
     }
     .into_owned()
@@ -1946,12 +2003,32 @@ pub(crate) fn connection_failure(
     }
 }
 
-fn failure_description(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
+const ROLES_PROTOCOL: u32 = 45;
+
+fn closed_as_older(host: &PairedHost) -> bool {
+    !host
+        .hidden
+        .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+        && host
+            .version
+            .as_ref()
+            .is_some_and(|version| version.protocol_version < ROLES_PROTOCOL)
+}
+
+fn failure_description(
+    reason: &tcode_client::ConnectionFailure,
+    host: Option<&PairedHost>,
+    pair_again_shown: bool,
+) -> String {
     match reason {
         tcode_client::ConnectionFailure::Unreachable(Some(cause)) => {
             tr_s!("remote.failure.unreachable_cause", reason = cause)
         }
-        reason => failure_label(reason, pair_again_shown),
+        tcode_client::ConnectionFailure::AccessClosed if host.is_some_and(closed_as_older) => {
+            tr_s!("remote.failure.closed_older_hint")
+        }
+        tcode_client::ConnectionFailure::AccessClosed => tr_s!("remote.failure.closed_hint"),
+        reason => failure_label(reason, host, pair_again_shown),
     }
 }
 

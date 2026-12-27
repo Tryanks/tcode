@@ -125,29 +125,52 @@ joins. Existing members keep access until the owner removes them, deletes the
 space or revokes their device. A removed member can join again with the old
 link if it remains enabled and valid.
 
-`traverse.json` is written as version 6, which adds what a machine accepts
-from its group and what the group's devices may do on it. Versions 3 (spaces
-and device access), 4 (the group) and 5 (space policies), written by earlier
-releases, are read as they are, with **Accept threads other machines start
-here** on, **Accept projects other machines move here** off and the group's
-devices operating the machine; a version 6 file without the switch for
-updates reads it as on;
-an older build reads only the versions it knows, so it refuses a file this
+`traverse.json` is written as version 7, which holds a machine's **Inbound**
+setting and the part it plays for other devices (see
+[What a machine allows](#what-a-machine-allows)). Versions 3 to 6, written by
+earlier releases, are read as they are and turned into those settings once:
+
+- A machine whose group's devices could operate it gets **Inbound** **All** if
+  it accepted threads other machines start and **Let threads use
+  tcode_control** was on, and **Off** otherwise. **All** is wider than what
+  that machine allowed before, when threads on other machines could only
+  start threads and reach the ones they started; choose **Dispatch only** to
+  have that again.
+- A machine its group's devices could only view keeps that as **Other devices
+  may only view**, with **Inbound** **Off** and no projects accepted. One
+  they could not open becomes **Invisible to the group**.
+- Whether it accepts moved projects, updates from elsewhere and new devices
+  stays as it was. A device another member admits is now admitted on a
+  machine whose **Accept new devices** is off, which is also wider than
+  before.
+
+A `tcode-headless` built without `web` has neither a window nor a browser
+page, so nothing can turn **Other devices may only view** or **Invisible to
+the group** off on it. If such a machine carried one of them over from an
+earlier Tcode, stop it, set `view_only` and `invisible` under `roles` in
+`traverse.json` to `false`, and start it again.
+
+An older build reads only the versions it knows, so it refuses a file this
 build wrote. Loading a version 2 file migrates existing paired devices to
 explicit full access and starts with no spaces. Existing devices do not become
 space members as part of the migration.
 
 ## Machine groups
 
-A group is for one person's machines: a headless machine on a NAS, a desktop,
-a laptop. Pair a phone with any of them and it reaches all of them; remove a
-lost phone on any of them and every one refuses it. No machine is in charge.
-The machine that started the group can stop or leave, and the others carry on.
+A group is one person's machines: a headless machine on a NAS, a desktop, a
+laptop. Pair a phone with any of them and it reaches all of them; remove a
+lost phone on any of them and every one refuses it. A thread on one machine
+can use the others. No machine is in charge: the machine that started the
+group can stop or leave, and the others carry on.
 
-**The risk is yours to take.** Every member can admit devices into every
-other member and, while they accept threads, start threads on them, so a
-compromised member, or a leaked invitation, reaches the whole group. Groups are off until you create one; leave them off if you do
-not need them.
+The machines of a group, your devices and the threads on them all act for
+you, at one level of trust. Every member can admit devices into every other
+member, and a thread on one may do on another what that machine's settings
+allow, which by default is what its own threads may. So a compromised member,
+or a leaked invitation, reaches the whole group; there is one kind of
+invitation, and it both pairs a device and brings a machine in. Groups are
+off until you create one. To let someone else in, use a
+[shared space](#shared-spaces), not a group.
 
 Inside a group there is one way in: a member's invitation. A device that
 pairs with it joins the group, and another machine joins with the same kind
@@ -157,9 +180,11 @@ members stay with their own machine.
 ### Create or join
 
 1. On the first machine, open **Settings → Machine group** (on a
-   headless machine, in its logged-in browser) and create a group. Tcode
-   first lists the full-access devices paired with this machine: every
-   member of the group will admit them.
+   headless machine, in its logged-in browser, or on a device, in that
+   machine's settings) and create a group. Tcode first lists the full-access
+   devices paired with this machine: every member of the group will admit
+   them. A machine with a window of its own says that the window comes with
+   it (**This machine's own window comes into the group with it.**).
 2. On each other machine, with hosting on, choose **Join group** in the same
    section and paste an invitation from a machine already in the group (its
    **Machines** page, or **Settings → Remote** in a headless machine's
@@ -167,8 +192,12 @@ members stay with their own machine.
    and lists the devices this machine brings first. If the join finds no
    path to that machine, type its IP address, as when pairing a device.
 3. A desktop joins together with its own window: the window saves every
-   member under its **Machine group** section on **Machines** and opens the
-   group side by side (see [Machines side by side](#machines-side-by-side)).
+   member under the group's card on **Machines** and opens the group side by
+   side (see [Machines side by side](#machines-side-by-side)).
+
+A machine that joins brings only the devices the group has never heard of. A
+device the group removed stays removed, and comes back only by pairing again
+with a new invitation.
 
 While a machine is in a group, its invitation says so and names the group;
 the link carries the group's id. Creating, joining or leaving a group, or being
@@ -185,9 +214,15 @@ mixing in unrelated standalone machines (see
 [Machines side by side](#machines-side-by-side)). A space link never brings a
 device into the group.
 
-**Accept new devices** governs the group too. While it is off on a machine,
-a device another member admits is not admitted there; it is listed in that
-machine's group section, with **Admit**, and stays out until you admit it.
+A device one member admits is admitted by every member. **Accept new
+devices** on a machine (**Hand out invitations** in **Settings → Machine
+group**) decides only whether that machine gives out invitations of its own.
+
+A machine updated from a Tcode that asked again on each machine may still
+hold devices it refused then. They are listed under **Admitted elsewhere, not
+here** in its group section, each with **Admit** and **Remove from group**,
+and stay refused there until you choose one. Nothing is added to that list
+any more.
 
 ### Remove and leave
 
@@ -197,10 +232,32 @@ hears of the removal. A member that is offline hears it when it next reaches
 another member, and admits the device until then. Only a new pairing brings
 the device back.
 
-**Leave group** on a machine tells the members and forgets the group. The
-machine keeps every device on its allow list, and the other members keep
-theirs. A member can also remove another machine from the group; that
-machine leaves the same way the next time it hears of it.
+A member can remove another machine from the group. **Remove «‹machine›»
+from the group?** lists the group's devices under **Also remove these devices
+from every machine:**, with the devices that machine brought into the group
+checked, its own window among them; the checked ones are removed from every
+machine with it. The window of the machine doing the removal is not listed,
+and the device you are on reads **‹device› · this device**. A machine that joined under an earlier Tcode did not say
+which devices it brought, so none are checked for it: check them yourself.
+Devices that share a label are told apart there by when they were paired
+(**‹device› · paired ‹when›**), or by a short id where that is not known.
+The removed machine hears of it the next time it reaches a member. It then
+drops the devices removed with it, and forgets the group.
+
+**Leave group** on a machine tells the members and leaves the group. On
+another machine's page it reads **Make ‹machine› leave the group**. The
+machine keeps every device on its allow list, and a device the group removes
+afterwards is not removed from it. The other members keep theirs. The machine
+also keeps the group's record of what it removed: if it joins the same group
+again it takes its place back, and the machines and devices removed before it
+left stay removed.
+
+A removal holds against whatever is older than it. A member that was offline
+meanwhile, or one that still holds an earlier state of the group, does not
+bring a removed machine or device back; only a new invitation does, from a
+member that has heard of the removal. A device keeps a removed machine out of
+its list too, while a member that has not heard of the removal still lists
+it.
 
 Members reach each other over `tcode/group/1` on their own UDP port: at the
 relay and addresses each reports for itself and the ones a connection last
@@ -210,24 +267,33 @@ publishes to. They exchange the group when it changes and every five minutes.
 ### Between machines
 
 The members of a group also connect to each other over `tcode/1`, each under
-its own machine key, to ask each other for work: to start a thread, to hand a
-project over, to report back. A machine admits such a connection only from a
-current member, serves it nothing a device opens, and refuses a device's
-connection that asks as a machine. Each machine decides for itself what it
-takes (see [What a machine accepts](#what-a-machine-accepts)) and what the
-group's other devices may do on it (see
-[What the group's other devices may do](#what-the-groups-other-devices-may-do)).
-An answer to something a machine itself sent out comes back whatever those
-settings say.
+its own machine key, to ask each other for work: to start a thread, to read
+or operate one, to hand a project over, to report back. A machine admits such
+a connection only from a current member, serves it nothing a device opens,
+and refuses a device's connection that asks as a machine. Each machine
+decides for itself what the others' threads may do on it and what part it
+plays for your other devices (see
+[What a machine allows](#what-a-machine-allows)).
+
+What one machine owes another arrives whatever those settings say: a
+subagent's report, question or approval request to the thread that started
+it; that thread's answer, cancel, interrupt or settle; a watch that has
+fired; word that a thread was deleted, or moved to another machine. It is
+kept and sent again, when the other machine is back and every ten minutes,
+until that machine has it, says the two threads no longer have to do with
+each other, or is removed from the group. An interrupt applies to the turn it
+was sent for and an answer to the question it answers: arriving late, they do
+nothing to a later turn.
 
 ### Label a machine
 
-Any member can give any machine of the group a label, and everyone in the
-group sees it. Set it in either place:
+Any member can give any machine of the group a label, and it shows on all
+your devices and machines in the group. Set it in either place:
 
 - **Settings → Machine group**: **Rename** on the machine's row
   under **Machines**.
-- **Machines**: **⋯ → Set label…** on the machine's row.
+- **Machines**: **⋯ → Set label…** on the machine's row, offered while the
+  window has that machine or another machine of its group open.
 
 The dialog, **Label for «‹name›»**, ends with **Save**. Leave the field empty
 and the machine goes by its own name again.
@@ -240,28 +306,99 @@ It does not change the machine's own name, which is **Machine name** in
 **Settings → Remote** on that machine; the group's row shows that name under
 the label as **Machine name ‹name›**.
 
-### What a machine accepts
+### What a machine allows
 
-Under the group's name in **Settings → Machine group**, each machine
-has three switches for what the group's other machines may ask of it:
+**Settings → Machine group** on each machine holds what that machine allows.
+On a desktop or phone, each machine's settings (under its **‹name› settings**
+caption) have a **Machine group** page of their own; on a desktop, the one
+under **This device** is the desktop's own machine. Another machine's page names it
+(**ROLE OF ‹machine›**, **Make ‹machine› leave the group**). For a machine the device cannot reach
+now, or one that only lets other devices view it, the page says why, and how to undo it where that is up to the machine
+(**Invisible to the group · Turn it off on that machine itself**). A machine
+that only lets other devices view it shows only that page, **Archived
+threads** and **About**; the device's own sections stay.
+One setting limits threads, which act on their own. The others say what part
+the machine plays for you. Each limits one thing and changes no other, and
+none limits what you do in the machine's own window or its browser page.
 
-| Switch | Default | What it allows |
+**Inbound** is what threads on the group's other machines may do on this
+one: **Off**, **Read only**, **Dispatch only** or **All**, which is the
+default. The four are described under
+[Use another machine from a thread](#use-another-machine-from-a-thread).
+Inbound never limits you or your devices. Whether this machine's own threads
+may use the others is **Let threads use the other machines of the group**, in
+**Settings → Control**.
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| **Accept threads other machines start here** | On | Threads on the group's other machines may start threads on this machine. They run under this machine's accounts, Harnesses and permissions. |
-| **Accept projects other machines move here** | Off | The group's other machines may move a project here together with its threads. |
-| **Let the group's machines update Tcode here** | On | The group's other machines may ask this machine to update itself to a version they name. A device paired with full access may always ask. |
+| **List it on other devices** | On | Off leaves this machine out of your other devices' machine lists, group view, sidebar, search and @ menu. A link to it still opens, and threads on other machines still see it. |
+| **Accept projects moved here** | On; a machine updated from an earlier Tcode keeps what it had | Off: no project can be moved to this machine, and it refuses a new move. A move already under way can still be checked and cleaned up. |
+| **Hand out invitations** | On | This machine's invitation pairs a device, brings a machine into the group or shares a space link. It is **Accept new devices** in **Settings → Remote**. |
+| **Other devices may only view** | Off | On: your other devices can open this machine and read it, and change nothing. Threads on other machines are not affected. |
+| **Can be updated from elsewhere** | On | Off: no other machine or device can have this machine update Tcode. Its own window, its browser page and its own automatic updates still can. |
+| **Invisible to the group** | Off | On: this machine uses the group, and the group cannot see or use it. |
 
-The **Machines** list in the same section says what each other machine takes:
-**Takes threads and projects from the group**, **Takes threads from the
-group, not projects**, **Takes projects from the group, not threads** or
-**Takes no threads or projects from the group**. A machine that has not said,
-because it may run an older Tcode, reads **Has not said what it takes; it may
-run an older Tcode**. Moving a project offers only a machine that takes
-projects.
+The first three are shown while the machine is in a group. The last three
+are shown and hold whether or not it is in one, and leaving a group, or being
+removed from one, turns none of them off. An update from elsewhere is also
+refused while the machine only lets other devices view it or is invisible.
 
-A switch applies at once. While the group's other devices may not operate a
-machine, the first two switches on it are off and cannot be changed (see
-below).
+A setting applies at once. Any device that can operate the machine can change
+them, with two exceptions that follow from what they do: **Other devices may
+only view** and **Invisible to the group** take a device's way of changing
+anything on the machine away, so only the machine's own window or its browser
+page turns them off again. Turning either on from a paired device asks first
+(**Let other devices only view ‹machine›?** or **Make ‹machine› invisible to
+the group?**) and says where it can be turned off. A machine with neither a
+window nor a browser page of its own, a `tcode-headless` built without
+`web`, cannot have them turned on from a device. Changing either disconnects
+every full-access device of the group at once; they reconnect under the new
+setting, a window that was already open included. A device that turned one of
+them on is answered before its connection closes.
+
+**Other devices may only view.** A device can open the machine and read what
+is on it: its projects, threads and what is in them, files, Git status and
+diffs, settings. Every command is refused: no message, approval or answer, no
+new thread, no change to a project or a setting. No terminal, no upload, no
+Preview tunnel, no editor connection, no browsing of the machine's folders.
+On the device, the machine's heading says **View only**, its composer is
+disabled with **‹machine› only lets other devices view. Change it on
+‹machine› itself, in Settings → Machine group.**, approvals and questions
+show but cannot be answered, no rewind, fork, retry or plan option is
+offered, nor any action on a subagent, and the checkout row shows the branch
+as text. The machine's own window is not affected: it operates the machine
+as before and can still open the group's other machines. Space members are
+not affected, and neither is a browser logged in to a headless machine.
+
+**Invisible to the group.** While it is on:
+
+- threads on other machines can do nothing here, and their list of machines
+  leaves this one out;
+- your other devices cannot open it and do not list it. A device that has it
+  saved shows **Invisible to the group** in its sidebar heading and **Invisible
+  to the group · Turn it off on that machine itself** where there is room, as
+  on **Machines**; it does not say the machine is offline, and it is not
+  offered **Pair again**: it is still paired. It keeps trying, and has the
+  machine back by itself once invisibility is turned off there. A link to the
+  machine opens nothing and says **‹machine› is invisible to the group, so it
+  can't be opened from here**;
+- no project can be moved to it, and nothing elsewhere can update it;
+- **Inbound**, **List it on other devices**, **Accept projects moved here**
+  and **Can be updated from elsewhere** read off and cannot be changed
+  (**Off while this machine is invisible to the group.**). They are what
+  they were again once it is turned off.
+
+The machine's own window still opens and operates the other machines, its
+threads still use them, and what machines owe each other still arrives both
+ways. It is still a member, and another member can still remove it. The
+other machines know it is there: being invisible means only that it is not
+listed and that it refuses what is asked of it.
+
+The **Machines** list in the same section says of each other machine its
+**Inbound** level, whether it accepts moved projects, and **Not listed on
+devices** or **Invisible to the group** where that is so. A machine on an
+older Tcode says whether it takes threads other machines start, or reads
+**Has not said what it takes; it may run an older Tcode**.
 
 Each machine in the **Machines** list, and each device in a machine's device
 list, shows the Tcode version it last reported. A machine or device that
@@ -281,68 +418,68 @@ side says **Protocol mismatch**. Update the older one by hand, once: from
 0.6.0 on, each side tells the other its version, and names which one to
 update.
 
-### What the group's other devices may do
+In a group whose machines run different versions, a machine on an older Tcode
+keeps the rules of its version:
 
-**Other devices of the group**, in the same section, sets what the group's
-other devices may do on this machine. It is a setting of this machine alone
-and covers every other device of the group, your own phone included.
+- It lets threads on other machines start threads on it and reach those
+  threads, and refuses the rest. A newer app shows **This machine runs an
+  older Tcode that can't show these settings. Update it to change them.** in
+  place of its settings.
+- It does not know **List it on other devices** or **Invisible to the
+  group**, and a device or machine on an older Tcode lists such a machine
+  anyway. What it asks of an invisible machine is refused.
+- Its **Accept threads other machines start here** switch still works when
+  an older device shows it for a newer machine: off sets **Inbound** to
+  **Off**; on sets it to **Dispatch only** if it was **Off** and otherwise
+  changes nothing. It is refused while **Inbound** is **Read only** or the
+  machine is invisible.
+- It takes no attachments with a thread started on it or a message sent to
+  one: the call is refused, not sent without them.
+- A watch ended because a machine narrowed **Inbound** may arrive on it as an
+  empty message.
+- A removal or a new invitation that only older members have seen may not
+  hold on every machine. Invite again from a member on the current version;
+  until then the device or machine stays out, never in.
 
-| Choice | What a device can do |
-| --- | --- |
-| **May operate** | What the machine's own window can. This is the default. |
-| **May only view** | Open the machine and read what is on it: its projects, threads and what is in them, files, Git status and diffs, settings. Every command is refused: no message, approval or answer, no new thread, no change to a project or a setting. No terminal, no upload, no Preview tunnel, no editor connection, no browsing of the machine's folders. |
-| **May not open** | A device cannot connect. It shows the machine as **Not open to the group's other devices**, stops retrying, and is not offered **Pair again**: it is still paired. |
+### Use another machine from a thread
 
-On a machine that only lets a device view it, the device's heading for the
-machine says **View only**, its composer is disabled with **‹machine› only
-lets other devices view.**, and approvals and questions show but cannot be
-answered, no rewind, fork, retry or plan option is offered, nor any action on
-a subagent, and the checkout row shows the branch as text.
+A thread can use the other machines of its group: read and operate their
+threads and projects, and start threads there to run work where that
+machine's code, tools or hardware are. A thread does this through
+`tcode_control`:
 
-The machine's own window is not affected: it operates the machine as before
-and can still open the group's other machines. Space members are not
-affected, and neither is a browser logged in to a headless machine.
-
-Choosing a narrower level asks first (**Let other devices only view this
-machine?** or **Close this machine to other devices?**), because every full-access device of the
-group is disconnected at once and reconnects under the new level, a window
-that was already open included. Choosing a wider one does not ask. While a
-machine is below **May operate** it takes no threads and no
-projects from the other machines either, whatever its two switches held.
-
-### Start a thread on another machine
-
-A thread can start a thread on another machine of its group, to run work
-where that machine's code, tools or hardware are. A thread does this through
-`tcode_control`, with two tools:
-
-- `list_machines` lists the group's machines: each one's id, its name, whether
-  it answered, whether it takes threads and projects, and whether it runs the
-  same protocol.
+- `list_machines` lists the group's other machines: each one's id, its name,
+  whether it answered, its **Inbound** setting, whether it takes projects, and
+  whether it runs the same protocol. A machine invisible to the group is not
+  listed.
+- Every tool that a thread uses on its own machine to read or operate threads
+  and projects takes a machine too, and then runs on that machine: the ids in
+  the call and in its answer are that machine's. A thread there is linked as
+  `tcode-thread://<thread_id>@<machine_id>`, a project as
+  `tcode-project://<id>@<machine_id>`, and a model as
+  `tcode-agent://…?machine=<machine_id>`; a link you give a thread with a
+  machine in it is read or used on that machine.
 - `start_thread_on_machine` starts a thread with a first message in a project
-  that machine already has. The other tools that read threads and projects,
-  send messages, interrupt or cancel, watch threads and answer a question
-  take the machine too. A thread elsewhere is linked as
-  `tcode-thread://<thread_id>@<machine_id>`.
+  that machine already has.
 
 `start_thread_on_machine` is a tool of its own, separate from
 `start_thread`: whether a call needs your approval is the Harness's
-permission mode to decide for each of them, as for any other tool. A thread
-is offered both tools only while **Let threads use tcode_control** and **Let
-threads start threads on other machines of the group** are on in **Settings →
+permission mode to decide for each of them, as for any other tool. Calls
+that cannot be undone or leave the machine are for the user to ask for on
+every machine; that is an instruction to the model, not something Tcode
+enforces. A thread is offered `list_machines`, `start_thread_on_machine` and
+the machine of the other tools only while **Let threads use tcode_control**
+and **Let threads use the other machines of the group** are on in **Settings →
 Control** (the second is on by default) and this machine is in a group. With
-either off, threads on this machine are not offered them. Threads on other
-machines can still ask this machine, unless **Let threads use tcode_control**
-is off here.
+either off, threads on this machine cannot see or use the other machines.
 
 The thread starts in a project the other machine already has, on that
-machine's code as it is there. Nothing goes with it but its first message: no
-files, no attachments. That machine's Harnesses, models, profiles and
+machine's code as it is there. Its first message goes with it, and so do its
+attachments, which the other machine keeps in its own attachments folder; a
+message sent to a thread there carries its attachments the same way. Other
+files do not go. That machine's Harnesses, models, profiles and
 **Settings → Control** apply, including the models listed under **Available
-models** there, which limit the threads the group's other machines start. The
-other machine must have **Accept threads other machines start here** on, must
-let the group's devices operate it and must have **Let threads use
-tcode_control** on.
+models** there, which limit the threads the group's other machines start.
 
 The thread runs as a thread this machine starts does: a subagent with the
 permissions **Who answers a subagent's approvals** gives subagents in
@@ -388,29 +525,36 @@ device alone can send them. When the machine cannot be reached the action is
 kept, the row says it will be done when the machine is back, and it is not
 offered again; nothing is offered once a cancel is waiting.
 
-A machine learns that another has left the group when that machine refuses it
-as a non-member, and checks the group every ten minutes. When the machine that
-started a thread leaves or is removed from the group, the thread carries on
-there as an ordinary thread and owes no report.
+A machine takes another to have left the group only when the group's own
+record holds it as removed. A machine that merely refuses it as a non-member,
+as one restored from an old backup would, only pauses what is sent to it.
+When the machine that started a thread leaves or is removed from the group,
+the thread carries on there as an ordinary thread and owes no report.
 
-A thread on another machine reaches this machine's projects, providers and
-models, and of its threads only those its own machine started here. Every
-other thread is not listed and is refused as unknown. On the threads its
-machine started here it may ask only for the following:
+What threads on other machines may do on this one is this machine's
+**Inbound** setting in **Settings → Machine group**, one of four:
 
-- read them, and search inside them;
-- send a message to one;
-- interrupt, cancel, steer a queued message or drop one;
-- watch them, and cancel a watch;
-- answer a pending question of one.
+- **Off**: nothing. A machine invisible to the group is off whatever is chosen.
+- **Read only**: read any thread and project here, and list and search them.
+  Nothing that changes something, watches or starts a thread.
+- **Dispatch only**: list the projects and models, start threads here (not by
+  forking one), and of the threads here only those their own machine started:
+  read and search them, send them messages, interrupt, cancel, steer a queued
+  message or drop one, watch them, answer their questions, and answer an
+  approval or settle a subagent their own thread started here. Other threads
+  are not listed or counted, and cannot be reached.
+- **All**, the default: what a thread of this machine may do, by the same
+  rules; a thread answers approvals only of its own subagents, and a model
+  change is checked against this machine's models.
 
-Beyond those it may start a thread here, and answer an approval or settle a
-subagent that its own thread started here. It may not delete or rewind
-threads, use Git, pull requests or terminals, change settings, create or move
-projects, search across threads, or start threads from here on a third
-machine. A message from another machine is never the user's consent: what it
-does here is done as an agent's, and it answers no approval except its own
-subagent's.
+A refusal says which setting refused it. Narrowing the setting, or making the
+machine invisible, ends the watches that fall outside it that have not fired;
+the watching thread is told the watch ended. The setting limits only what
+threads on other machines ask directly: a thread one of them started here
+then runs as this machine's own thread does. What one machine owes another,
+such as a report, an answer it was asked for or a cancel of its own subagent,
+arrives whatever the setting. A message from another machine is never the
+user's consent: what it does here is done as an agent's.
 
 A space member's turn reaches no other machine: `list_machines` and
 `start_thread_on_machine` are refused in it.
@@ -420,17 +564,19 @@ A space member's turn reaches no other machine: `list_machines` and
 A project can move to another machine of its group with all its threads.
 **Move to machine…** is in the project's context menu in the sidebar
 (right-click the project row) on a full-access device of the machine that
-holds the project, once that machine's group has another member. Quick chats
+holds the project, once that machine's group has another member, whether or
+not that member takes projects. Quick chats
 do not move. While a project is moving, the item reads **Show move…**.
 
 The dialog **Move “‹project›” to a machine** has these parts:
 
-- **Machines**: the group's other machines, each with what it says of
-  projects: **Can be moved to**, **Does not take projects from the group
-  now** (its **Accept projects other machines move here** is off, or its
-  **Other devices of the group** is below **May operate**), or **Has not said
-  what it accepts; it may run an older Tcode**. One is chosen by clicking it;
-  the machine then says what stands in the way, under **Cannot move now**.
+- **Machines**: the group's other machines. One that accepts moved projects
+  and is not invisible to the group is chosen by clicking it; the machine
+  then says what stands in the way, under **Cannot move now**. The others are
+  listed and cannot be chosen, with the reason: **Accept projects moved here
+  is off on it. Turn it on in Settings → Machine group on that machine.** or
+  **It is invisible to the group. Turn that off on that machine itself, in
+  Settings → Machine group.**
 - **Location**: the folder the project goes to, on the other machine. It is
   that machine's path (`~` is that machine's home), which must not exist yet
   or be empty, and must not be inside one of its projects. It starts as the
@@ -477,7 +623,10 @@ The dialog **Move “‹project›” to a machine** has these parts:
 The move goes on after the dialog is closed. While it runs, the project is
 read-only on the machine it leaves: its threads can be read and not changed,
 no new thread starts in it, and its composer says **This project is moving to
-‹machine›.** Nothing is removed there until the other machine has everything.
+‹machine›.** A request from another device or machine to start a thread in it
+or to operate one of its threads is refused with **This project is moving to
+another machine; wait for the move to end or cancel it.** Nothing is removed
+there until the other machine has everything.
 The project's row shows how far the move is (**Moving to ‹machine› ·
 Preparing…**, **· ‹n›%** while it sends, **· Finishing…**), and **Show move…**
 opens **Moving “‹project›”** with the same line, a bar and how many bytes are
@@ -556,9 +705,11 @@ The folder on the machine it left stays on that disk as it was, and the project
 is no longer in Tcode there; the worktrees Tcode made for its threads go with
 the threads. A moved thread's old link, a pane showing it and the thread a
 window remembered follow it to the machine it is on when the window shows that
-machine. Otherwise the thread says **This thread moved to ‹machine›.** with
+machine, through every machine it lived on if it moved more than once; an old
+link to the project leads to the project it became. Otherwise the thread says **This thread moved to ‹machine›.** with
 **Open ‹machine›**, and a new thread that was being started in the project
-says **This project moved to ‹machine›.** A project inside a larger repository, and quick chats,
+says **This project moved to ‹machine›.**, whose **Open ‹machine›** opens
+that machine with a new thread in the project there. A project inside a larger repository, and quick chats,
 do not move.
 
 ## Use the desktop app as the machine
@@ -849,8 +1000,11 @@ requests from the group are refused.
 
 Version 0.5.9 and older have no updater. Install 0.6.0 over them by hand, once.
 
-Turn off **Let the group's machines update Tcode here** on its group page to
-refuse requests from the group.
+Turn off **Can be updated from elsewhere** in **Settings → Machine group** on
+a machine to refuse every request to update it that does not come from its
+own window, its browser page or its own automatic updates. A machine that
+only lets other devices view it, or is invisible to the group, refuses them
+too.
 
 ### Build with browser support
 
@@ -898,11 +1052,13 @@ machine, which is shown alone.
    [When nothing finds the machine](#when-nothing-finds-the-machine)).
 3. Choose a machine under **Your machines** to add it to the window. Choosing
    one the window already shows, or **This machine**, returns to the threads
-   with its section open. A machine row's **⋯ → Disconnect** takes that
-   machine out of the window without removing it: it closes only this
+   with its section open. A standalone machine's **⋯ → Disconnect** takes
+   that machine out of the window without removing it: it closes only this
    device's link to that machine, the window's other machines stay open, and
    Tcode keeps running on every machine. **This machine** cannot be
-   disconnected. Opening **Machines** by itself opens or closes nothing.
+   disconnected, and neither can a member of a machine group: a group's
+   machines are the ones its members list. Opening **Machines** by itself
+   opens or closes nothing.
 4. A space's machine is shown alone: choosing it replaces the window's
    machines with that one, and its **⋯ → Disconnect** brings the others back.
 
@@ -1023,13 +1179,23 @@ A native window shows one scope at a time
 - **One machine group** side by side: clicking a group's top row on
   **Machines** opens every member of that group (including **This machine**
   when this machine belongs to that group), in the order **⋯ → Move up** and
-  **Move down** give them, excluding members you chose **Disconnect** for
-  (**⋯ → Show in group** brings a hidden member back).
+  **Move down** give them. A member whose **List it on other devices** is off,
+  or that is invisible to the group, is left out; a link to the first still
+  opens it, and a link to the second opens nothing and says **‹machine› is
+  invisible to the group, so it can't be opened from here**.
 
-On **Machines**, each machine group has its own section: clicking its top row
-opens the group's multi-host view, and clicking a member row beneath it opens
-that member alone. Unrelated standalone machines and shared spaces stay under
-**Your machines** and open alone.
+A project link (`tcode-project://<id>@<machine_id>`) to a machine the window
+does not show opens that machine and then starts a thread in the project; if
+the project is not there, it says **The linked project isn't on that
+machine.**
+
+On **Machines**, **Your machines** holds a card for each machine group and
+one for the standalone machines: clicking a group's top row opens the
+group's multi-host view, and clicking a member row beneath it opens that
+member alone. Shared spaces are listed apart, under **Shared spaces**.
+Standalone machines and shared spaces open alone. A group member an earlier
+Tcode took out of the group view with **Disconnect** is back in it, with its
+section folded.
 
 With one machine the sidebar has no machine headings. With more (a machine
 group view), the **Group by project** layout gives each machine its own
@@ -1037,8 +1203,8 @@ section under a heading with its name and connection state; a click on the
 heading folds the section, and the device remembers it. The flat list keeps
 one list in time order across every machine in the group. A heading's **⋯**
 menu starts a quick thread or a thread in one of that machine's projects, adds
-a project, sorts the projects, disconnects the machine from the group view
-(not **This machine**), and opens **Machines** with **Manage machines**.
+a project, sorts the projects, and opens **Machines** with **Manage
+machines**.
 
 A machine that is offline, or reconnecting after a failure, empties only its
 own section: its heading shows the state (in the flat list, above the
@@ -1051,7 +1217,10 @@ project row's **+**, a project in a heading's menu, or a split beside the
 current thread. Where nothing names a project — the flat list's **+**, a
 phone's **+** — a window with several machines lists each machine's quick
 thread and projects under the machine's name, and the command palette names
-the machine in its new-thread entries.
+the machine in its new-thread entries. In such a window a thread's header
+names its machine after the project (**‹project› · ‹machine›**), and a
+mention of another machine's thread or project in the composer reads
+**‹title› · ‹machine›** on its chip and in the **@** menu.
 
 ### Device preferences
 
@@ -1367,24 +1536,20 @@ group. **A stolen `traverse.json` is the machine's identity:** its holder can
 run a machine that paired devices would trust and, in a group, admit devices
 into every member. There are no per-device project permissions; a paired
 device has the same access as the machine's own window, including Preview
-tunnels to the machine's loopback and network, unless the machine lets its
-group's devices only view it or not open it (see
-[What the group's other devices may do](#what-the-groups-other-devices-may-do)).
+tunnels to the machine's loopback and network, unless the machine only lets
+other devices view it or is invisible to its group (see
+[What a machine allows](#what-a-machine-allows)).
 
 ### Between the machines of a group
 
-A group's trust is mutual. A member machine can start threads on another
-member, and the threads run there under the accounts, Harnesses and
-permissions of that machine's user, whenever that machine has **Accept threads
-other machines start here** on, which it has by default. Group only machines
-you would let act for each other. A thread started that way runs with the
-permissions that machine gives a thread it starts itself. On a machine that
-accepts threads, another member's threads can start threads, read and use the
-projects, providers and models, and read, message, interrupt, cancel, watch and
-answer questions only for threads their own machine started there. Every other
-thread is not listed and is refused as unknown; they cannot delete or rewind
-threads, run Git, pull requests or terminals, or change settings (see
-[Start a thread on another machine](#start-a-thread-on-another-machine)). A
+The machines of a group act for one person, and trust each other as that
+person's. A thread on one member can read and operate the threads and
+projects of another and start threads there, under the accounts, Harnesses
+and permissions of that machine, as far as that machine's **Inbound** setting
+lets it; it is **All** by default, which lets it do there what that machine's
+own threads may. **Inbound** limits what is asked directly: a thread started
+on a machine then runs as that machine's own thread does (see
+[Use another machine from a thread](#use-another-machine-from-a-thread)). A
 message from another machine is never the user's consent, and a space member's
 turn reaches no other machine.
 
@@ -1392,7 +1557,7 @@ A project moved in is code and history written to the disk of the receiving
 machine, at a path the sending machine chose, within what the receiver
 checks: the path must be absolute there, absent or empty and not inside one of
 its projects, and the receiver takes a project only while **Accept projects
-other machines move here** is on, which is off by default. A repository's
+moved here** is on and it is not invisible to the group. A repository's
 hooks and its settings other than where its remotes are and which remote
 branch each local branch follows stay behind.
 
@@ -1401,9 +1566,9 @@ same encrypted transport as a device's, and a machine refuses them from
 anything that is not a current member of its group. Removing a machine from
 the group, or its leaving, reaches a member that is offline only when it next
 syncs, as for a device: until then it still counts the machine as a member.
-**Other devices of the group** on a machine narrows what the group's devices
-may do there, and leaves what its members may ask of it to the two Accept
-switches.
+**Other devices may only view** on a machine limits your devices there and
+leaves what threads on other machines may do to **Inbound**; **Invisible to
+the group** closes the machine to both.
 
 ### Revocation
 
@@ -1453,14 +1618,15 @@ list in memory and writes it back.
 | Browser says the machine is too old or too new for this app | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
 | Browser shows 404 | Use a `tcode-headless` build with `web`. The desktop app and builds without the bundle do not serve the browser app. |
 | Preview cannot load a dev server | Check that the dev server runs on the machine, hosting is on, the device is still paired, and its WebView supports proxy routing. Use `localhost` for a machine-loopback server. If a request was interrupted by a network move, wait for the main connection to recover and use Reload. |
-| A machine reads **Not open to the group's other devices** | That machine's **Other devices of the group** is set to **May not open**. The device is still paired and does not retry. Set it back to **May operate** or **May only view** in **Settings → Machine group** on that machine. |
-| **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | That machine's **Other devices of the group** is **May only view**: you can read it and change nothing. Set it to **May operate** on that machine. Its own window, a space member and a headless machine's browser login are not affected. |
+| A machine reads **Invisible to the group**, or **Invisible to the group · Turn it off on that machine itself** | That machine's **Invisible to the group** is on. The device is still paired and keeps trying; it has the machine back by itself once that is turned off. Turn it off in **Settings → Machine group** in that machine's own window or its browser page; no other device can. |
+| **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | That machine's **Other devices may only view** is on: you can read it and change nothing. Turn it off in **Settings → Machine group** in that machine's own window or its browser page. Its own window, a space member and a headless machine's browser login are not affected. |
+| A machine of the group is missing from a device's list | Its **List it on other devices** is off, or it is invisible to the group. **Settings → Machine group** on any member still lists it, marked **Not listed on devices** or **Invisible to the group**. |
 | A thread card reads **Cannot be reached** | The machine the thread was started on did not answer, and the thread was running when it was last heard from; it may still be running. A cancel, interrupt or settle waits (**Will be cancelled when ‹machine› is back**) and is sent when the machine can be reached. **Its machine left the group** means the machine is no longer a member. |
-| A thread is not offered the tools to start a thread on another machine, or the other machine refuses it | Check that this machine is in a group and that **Let threads use tcode_control** and **Let threads start threads on other machines of the group** are on in **Settings → Control**. On the other machine check that **Accept threads other machines start here** is on, **Other devices of the group** is **May operate** and **Let threads use tcode_control** is on. |
+| A thread is not offered the tools to use another machine, or the other machine refuses it | Check that this machine is in a group and that **Let threads use tcode_control** and **Let threads use the other machines of the group** are on in **Settings → Control**. The refusal names the other machine's **Inbound** setting; change it in **Settings → Machine group** there. |
 | A move stays paused | The line says why. **‹machine› cannot be reached; the move continues when it can**, **‹machine› no longer accepts projects; the move continues once it does** and **This machine reaches no group now; the move continues when it does** continue by themselves, trying again up to every two minutes; **Try again** retries at once. **Paused: ‹machine› runs a different Tcode version**, **Paused: ‹machine› is no longer in this machine's group** and **Paused: ‹reason›** wait: fix the cause and press **Try again** in **Show move…**, or **Cancel move**. The project stays read-only meanwhile. |
 | A project's composer reads **This project is moving to ‹machine›.** | The project is moving and stays read-only until the move ends or is cancelled. **Show move…** in the project's menu opens it. If it reads **‹machine› was told to finish and has not answered**, wait for the machine, or use **Continue here anyway** knowing the project may then exist on both. |
-| **Move to machine…** says a machine **does not take projects from the group now** | On that machine, in **Settings → Machine group**, switch on **Accept projects other machines move here** and set **Other devices of the group** to **May operate**. Under **Cannot move now** the dialog names anything else in the way. |
-| A machine reads **Has not said what it takes; it may run an older Tcode** | It has not reported its two switches, which an older Tcode does not report. Choose it in **Move to machine…** to have it answer for itself under **Cannot move now**. |
+| **Move to machine…** lists a machine that cannot be chosen | The dialog gives the reason under it: on that machine, in **Settings → Machine group**, switch on **Accept projects moved here**, or turn **Invisible to the group** off. A machine on a Tcode too old to say whether it accepts projects is not listed. Under **Cannot move now** the dialog names anything else in the way. |
+| A machine reads **Has not said what it takes; it may run an older Tcode** | It has not reported its settings, which an older Tcode does not report. Update Tcode on it. |
 
 **Syncing… / 同步中** means the workspace is waiting for its baseline: applied
 Index and Settings snapshots, plus SessionStatus and SessionEvents for the
@@ -1517,8 +1683,9 @@ A disconnected device keeps cached thread content for reading; unvisited threads
 may have only cached list information. Queries need a live connection, while
 retained writes follow the [outbox policy](#weak-networks) and remain pending
 until acknowledged. Subscriptions resume after reconnecting. Temporary network
-failures keep retrying. A machine that refuses the device stops at **Offline**
-with **Pair again**; protocol mismatches stop with **Update the app**.
+failures keep retrying, and so does a machine that is invisible to the group.
+A machine that refuses the device stops at **Offline** with **Pair again**;
+protocol mismatches stop with **Update the app**.
 
 ## Limits
 

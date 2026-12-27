@@ -6,8 +6,8 @@ use crate::widgets::input::{Input, InputState};
 use crate::widgets::progress::Progress;
 use gpui_base::StyledExt as _;
 use tcode_protocol::{
-    Command, EndedProjectMove, MoveBlocker, MoveOutcome, MovePause, MovePhase, ProjectMovePreview,
-    ProjectMoveStatus, ProtocolError,
+    Command, EndedProjectMove, GroupMachineInfo, Hidden, MoveBlocker, MoveOutcome, MovePause,
+    MovePhase, ProjectMovePreview, ProjectMoveStatus, ProtocolError,
 };
 
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
@@ -16,11 +16,25 @@ use crate::thread_export::format_size;
 crate::tr_scope!("machines.move.");
 const IGNORED_SHOWN: usize = 6;
 
+fn destinations(store: &Entity<WorkspaceStore>, cx: &mut App) -> Vec<GroupMachineInfo> {
+    crate::machines::group_machines(store, cx)
+        .into_iter()
+        .filter(|machine| !machine.this_machine && machine.accepts_projects.is_some())
+        .collect()
+}
+
+fn refusal(machine: &GroupMachineInfo) -> Option<String> {
+    if machine.hidden == Some(Hidden::FromGroup) {
+        Some(ts!("machine_invisible"))
+    } else if machine.accepts_projects != Some(true) {
+        Some(ts!("machine_takes_no_projects"))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
-    store.read(cx).scope().is_full()
-        && crate::machines::group_machines(store, cx)
-            .iter()
-            .any(|machine| !machine.this_machine)
+    store.read(cx).scope().is_full() && !destinations(store, cx).is_empty()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -290,18 +304,25 @@ impl MoveProjectDialog {
     }
 
     fn render_machines(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let machines: Vec<_> = crate::machines::group_machines(&self.store, cx)
-            .into_iter()
-            .filter(|machine| !machine.this_machine)
-            .collect();
+        let machines = destinations(&self.store, cx);
         let rows = machines.into_iter().map(|machine| {
-            let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let title = machine.title().to_owned();
-            let line = match machine.accepts_projects {
-                Some(true) => t!("machine_accepts"),
-                Some(false) => t!("machine_refuses"),
-                None => t!("machine_unsaid"),
-            };
+            if let Some(reason) = refusal(&machine) {
+                return kids!(
+                    v_flex()
+                        .w_full()
+                        .pt_0p5()
+                        .px_2()
+                        .py_1()
+                        .gap_0p5()
+                        .dbg(format!("move-project-machine-refused-{}", machine.id)),
+                    crate::typography::body(fade_text(title), false, cx)
+                        .text_color(cx.theme().muted_foreground),
+                    crate::typography::secondary(reason, false, cx)
+                )
+                .into_any_element();
+            }
+            let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let id = machine.id.clone();
             div()
                 .w_full()
@@ -310,7 +331,7 @@ impl MoveProjectDialog {
                     crate::material::selectable_dialog_row(
                         ss!("move-project-machine-{}", machine.id).into(),
                         ss!("move-project-machine-fill-{}", machine.id).into(),
-                        format!("{title}: {line}"),
+                        title.clone(),
                         selected,
                         window,
                         cx,
@@ -319,10 +340,10 @@ impl MoveProjectDialog {
                     .on_click(cx.listener(move |dialog, _, window, cx| {
                         dialog.choose(id.clone(), window, cx);
                     }))
-                    .child(kids!(
-                        v_flex().grow_min(),
-                        crate::typography::body(fade_text(title), false, cx),
-                        crate::typography::secondary(fade_text(line), false, cx)
+                    .child(crate::typography::body(
+                        fade_text(title),
+                        false,
+                        cx,
                     )),
                 )
                 .into_any_element()

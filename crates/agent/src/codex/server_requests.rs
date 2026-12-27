@@ -4,7 +4,7 @@ impl Actor {
     pub(super) async fn handle_server_request(&mut self, value: &Value) {
         let method = value.str_at("method").unwrap_or_default();
         let id = value.get("id").cloned().unwrap_or(Value::Null);
-        let key = request_id_string(&id);
+        let key = uuid::Uuid::new_v4().to_string();
         let params = value.get("params").unwrap_or(&Value::Null);
         let turn_id = params.str_owned("turnId");
         let item_id = params.str_at("itemId").unwrap_or_default();

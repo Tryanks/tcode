@@ -3,6 +3,7 @@ use agent::{ItemStatus, ProviderKind};
 use gpui::Role;
 use gpui_base::StyledExt as _;
 use std::rc::Rc;
+use tcode_core::mention::MentionRef;
 use tcode_core::session::TimelineEntry;
 
 use super::super::TimelineView;
@@ -44,7 +45,6 @@ pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) brief: Option<Brief>,
     pub(in crate::chat) notes: Vec<String>,
     pub(in crate::chat) opens: Option<Opens>,
-    pub(in crate::chat) closed: Option<SharedString>,
     copy: Vec<(String, String)>,
 }
 
@@ -105,7 +105,6 @@ impl TimelineView {
                     brief: None,
                     notes: Vec::new(),
                     opens: tools::subagent::child_thread(self, entry, cx).map(Opens::Agent),
-                    closed: None,
                     copy,
                 }
             }
@@ -116,6 +115,17 @@ impl TimelineView {
                     .thread_id
                     .as_deref()
                     .and_then(|id| store.thread_meta(id));
+                if meta.is_none()
+                    && let Some(machine) = self.moved_away(start.thread_id.as_deref(), cx)
+                {
+                    return self.machine_card(
+                        tools::threads::Start {
+                            machine: Some(&machine),
+                            ..start
+                        },
+                        cx,
+                    );
+                }
                 let requested = start
                     .provider
                     .and_then(tcode_core::settings::provider_from_key);
@@ -153,10 +163,11 @@ impl TimelineView {
                     start.output.unwrap_or_default(),
                 );
                 if let Some(id) = &start.thread_id {
-                    let link = crate::markdown::OpenThreadAnchor {
-                        thread_id: id.clone(),
-                        position: None,
-                    };
+                    let link = crate::address::absolute(
+                        MentionRef::thread(id.clone()),
+                        Some(&self.workspace_store),
+                        cx,
+                    );
                     tools::copy(&mut copy, "tools.copy_link", &link.url());
                 }
                 ThreadCard {
@@ -173,11 +184,21 @@ impl TimelineView {
                     } else {
                         Opens::Thread
                     }),
-                    closed: None,
                     copy,
                 }
             }
         })
+    }
+
+    fn moved_away(&self, thread: Option<&str>, cx: &App) -> Option<String> {
+        let (thread, lead) = (thread?, self.session_id.as_deref()?);
+        self.workspace_store
+            .read(cx)
+            .thread_meta(lead)?
+            .remote_children
+            .iter()
+            .find(|child| child.thread_id == thread)
+            .map(|child| child.machine.clone())
     }
 
     fn machine_card(&self, start: tools::threads::Start<'_>, cx: &App) -> Option<ThreadCard> {
@@ -213,7 +234,7 @@ impl TimelineView {
                 .find(|child| child.machine == machine.id && child.thread_id == thread)
                 .cloned()
         });
-        let (state, notes) = match (&start.thread_id, &record) {
+        let (state, mut notes) = match (&start.thread_id, &record) {
             (Some(_), Some(child)) if !start.running => {
                 let standing = crate::machines::standing(child, &machine, cx);
                 let live = there.filter(|_| machine.connected);
@@ -235,6 +256,9 @@ impl TimelineView {
             ),
             _ => (SubThreadState::Starting, Vec::new()),
         };
+        if machine.invisible {
+            notes.push(crate::machines::invisible_note(&machine.name));
+        }
         if let Some(message) = start.message {
             tools::copy(&mut copy, "chat.copy_text", message);
         }
@@ -246,7 +270,6 @@ impl TimelineView {
         if let Some(link) = &start.link {
             tools::copy(&mut copy, "tools.copy_link", link);
         }
-        let open = machine.store.is_some();
         Some(ThreadCard {
             mark,
             title,
@@ -259,13 +282,11 @@ impl TimelineView {
             opens: start
                 .thread_id
                 .clone()
-                .filter(|_| open)
+                .filter(|_| !machine.invisible)
                 .map(|thread| Opens::Elsewhere {
                     machine: machine.id.clone(),
                     thread,
                 }),
-            closed: (!open && start.thread_id.is_some())
-                .then(|| crate::machines::not_open(&machine.name)),
             copy,
         })
     }
@@ -402,20 +423,19 @@ impl TimelineView {
                         window,
                         cx,
                     ),
-                    Opens::Thread(thread) => crate::shell::open_thread(thread.clone(), window, cx),
+                    Opens::Thread(thread) => crate::address::open_thread(
+                        &MentionRef::thread(thread.clone()),
+                        Some(&store),
+                        window,
+                        cx,
+                    ),
                     Opens::Elsewhere { machine, thread } => {
-                        crate::machines::open_thread(machine, thread, None, cx);
+                        crate::machines::open_thread(machine, thread, None, window, cx);
                     }
                 })
                 .into_any_element()
             }
-            None => match card.closed.clone() {
-                Some(closed) => surface
-                    .id_dbg(ss!("thread-card-{id}"))
-                    .with_text_tooltip(closed.to_string())
-                    .into_any_element(),
-                None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
-            },
+            None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
         };
         let copy = card.copy;
         let surface = h_flex()
@@ -510,6 +530,7 @@ impl TimelineView {
             on_toggle: toggle(footer_key),
         });
         let (text, motion) = (brief.text, self.motion.clone());
+        let image_host = self.workspace_store.read(cx).image_host();
         let body = self
             .motion
             .fold_if(key.clone(), expanded, window, cx, move |window, cx| {
@@ -530,6 +551,7 @@ impl TimelineView {
                             crate::markdown::MarkdownView::new(&state)
                                 .selectable(true)
                                 .compact_headings(true)
+                                .image_host(image_host)
                         ),
                     ..footer.map(|footer| {
                         div()

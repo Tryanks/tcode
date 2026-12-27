@@ -85,7 +85,6 @@ struct AgentRow {
     machine: Option<String>,
     note: Option<String>,
     elsewhere: Option<(String, String)>,
-    closed: Option<SharedString>,
     remote: Option<RemoteAgent>,
     reused: bool,
 }
@@ -334,7 +333,6 @@ impl Agents {
                 machine: None,
                 note: None,
                 elsewhere: None,
-                closed: None,
                 remote: None,
                 reused: false,
             });
@@ -463,7 +461,6 @@ impl Agents {
                 machine: None,
                 note: None,
                 elsewhere: None,
-                closed: None,
                 remote: None,
                 reused: false,
             };
@@ -739,7 +736,6 @@ fn remote_row(
     });
     let status = there.and_then(|store| store.agent_status(&child.thread_id));
     let notes = crate::machines::notes(child, standing, &machine, cx);
-    let open = machine.store.is_some();
     let row = AgentRow {
         key: format!("{}@{}", child.thread_id, child.machine),
         title: meta
@@ -769,8 +765,7 @@ fn remote_row(
         ended_at: None,
         machine: Some(machine.name.clone()),
         note: (!notes.is_empty()).then(|| notes.join(" · ")),
-        elsewhere: open.then(|| (child.machine.clone(), child.thread_id.clone())),
-        closed: (!open).then(|| crate::machines::not_open(&machine.name)),
+        elsewhere: Some((child.machine.clone(), child.thread_id.clone())),
         remote: operate.then(|| RemoteAgent {
             machine: child.machine.clone(),
             thread_id: child.thread_id.clone(),
@@ -851,7 +846,6 @@ fn run_row(agent: RunAgent, provider: Option<ProviderKind>, profile_id: Option<&
         machine: None,
         note: None,
         elsewhere: None,
-        closed: None,
         remote: None,
         reused: agent.reused,
     }
@@ -1809,12 +1803,9 @@ impl Entries {
                 })
             })
             .when_some(row.elsewhere.clone(), |row_el, (machine, thread)| {
-                row_el.cursor_pointer().on_click(move |_, _, cx| {
-                    crate::machines::open_thread(&machine, &thread, None, cx);
+                row_el.cursor_pointer().on_click(move |_, window, cx| {
+                    crate::machines::open_thread(&machine, &thread, None, window, cx);
                 })
-            })
-            .when_some(row.closed.clone(), |row_el, closed| {
-                row_el.with_text_tooltip(closed.to_string())
             })
             .when_some(readonly, |row_el, text| row_el.with_text_tooltip(text))
             .into_any_element();

@@ -6,6 +6,7 @@ pub struct AttachmentPolicy {
     pub bulk_stream: bool,
     pub transfers: Option<TransferLimits>,
     pub queue: QueuePolicy,
+    pub own_interface: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -30,6 +31,7 @@ impl AttachmentPolicy {
         bulk_stream: false,
         transfers: None,
         queue: QueuePolicy::Unbounded,
+        own_interface: true,
     };
 
     pub fn network() -> Self {
@@ -50,6 +52,14 @@ impl AttachmentPolicy {
                 max_queued_bytes: 2 * MAX_LINE_BYTES,
                 max_queued_messages: 1024,
             },
+            own_interface: false,
+        }
+    }
+
+    pub fn own_interface() -> Self {
+        Self {
+            own_interface: true,
+            ..Self::network()
         }
     }
 

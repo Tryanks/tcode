@@ -6,7 +6,7 @@ use tcode_core::settings::ChildApprovalMode;
 use tcode_protocol::Command;
 
 impl AppState {
-    pub(super) fn op_respond_input(
+    pub(in crate::app) fn op_respond_input(
         &mut self,
         caller: &Caller,
         params: RespondInputParams,
@@ -71,7 +71,7 @@ impl AppState {
         Ok(serde_json::json!({ "thread_id": target, "request_id": request_id, "answered": true }))
     }
 
-    pub(super) fn op_respond_approval(
+    pub(in crate::app) fn op_respond_approval(
         &mut self,
         caller: &Caller,
         params: RespondApprovalParams,

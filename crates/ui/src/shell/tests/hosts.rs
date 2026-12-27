@@ -210,7 +210,7 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     let _g = locale();
-    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
@@ -256,20 +256,6 @@ fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(drafts_asked(&hosts[&key_b]), [Some("on-b".to_owned())]);
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
-
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_a, w, cx)));
-    draw(cx);
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_b));
-    assert_eq!(store_of(&shell, cx), b);
-    assert_eq!(
-        client
-            .load_preferences()
-            .unwrap()
-            .workspace
-            .expect("arranged")
-            .left,
-        ["host-a"]
-    );
 }
 
 #[gpui::test]
@@ -551,31 +537,213 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
 fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
-    for other_host in [true, false] {
-        let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
-        let (a, b) = two_host_keys();
-        let (row, source) = if other_host {
-            serve_mention_composer(&hosts[&a].host, "thread-1", false);
-            settle(cx);
-            ("sidebar-thread-host-b/thread-2", b)
-        } else {
-            ("sidebar-thread-host-a/thread-2", a.clone())
-        };
-        let card = bounds("composer-card", cx);
-        let edge = gpui::point(card.right() - px(2.), card.center().y);
-        drag_row(row, edge, cx);
-        assert!(bound("pane-drop-indicator", cx));
-        cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
-        draw(cx);
-        serve_thread(&hosts[&source].host, "thread-2");
-        settle(cx);
-        assert_eq!(pane_hosts(&shell, cx), [a, source]);
-        assert_eq!(
-            pane_threads(&shell, cx),
-            [Some("thread-1".into()), Some("thread-2".into())]
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_host_keys();
+    let card = bounds("composer-card", cx);
+    let edge = gpui::point(card.right() - px(2.), card.center().y);
+    drag_row("sidebar-thread-host-b/thread-2", edge, cx);
+    assert!(bound("pane-drop-indicator", cx));
+    cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
+    draw(cx);
+    serve_thread(&hosts[&b].host, "thread-2");
+    settle(cx);
+    assert_eq!(pane_hosts(&shell, cx), [a, b]);
+    assert_eq!(
+        pane_threads(&shell, cx),
+        [Some("thread-1".into()), Some("thread-2".into())]
+    );
+    assert!(!bound("composer-mention", cx));
+}
+
+#[gpui::test]
+fn another_machines_thread_is_mentioned_with_its_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, _) = two_host_keys();
+    serve_mention_composer(&hosts[&a].host, "thread-1", false);
+    settle(cx);
+    let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
+    type_into(&pane, cx);
+    cx.simulate_input("@thread-2");
+    settle(cx);
+    click("menu-row-1", cx);
+    settle(cx);
+    let card = bounds("composer-card", cx);
+    let into = gpui::point(card.left() + px(16.), card.top() + px(24.));
+    drag_row("sidebar-thread-host-b/thread-2", into, cx);
+    assert!(!bound("pane-drop-indicator", cx));
+    cx.simulate_mouse_up(into, MouseButton::Left, Default::default());
+    settle(cx);
+    assert!(bound("composer-mention", cx));
+    click("send-message", cx);
+    assert_eq!(
+        turns_sent(&hosts[&a].host),
+        [(
+            "thread-1".into(),
+            "[@thread-2](tcode-thread://thread-2@host-b) [@thread-2](tcode-thread://thread-2@host-b)"
+                .into()
+        )]
+    );
+}
+
+#[gpui::test]
+fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_composer(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_host_keys();
+    let mut long = codex_meta(PANES_CWD, "thread-2", 1);
+    long.title =
+        "thread-2 start a Haiku subagent that reads the repository layout and reports back".into();
+    hosts[&b].host.send([ev_index(vec![long], Vec::new())]);
+    serve_mention_composer(&hosts[&a].host, "thread-1", false);
+    settle(cx);
+    let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
+    type_into(&pane, cx);
+    cx.simulate_input("@thread-2");
+    settle(cx);
+    click("menu-row-1", cx);
+    settle(cx);
+    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    settle(cx);
+    let card = bounds("composer-card", cx);
+    let machine = bounds("mention-machine", cx);
+    assert!(
+        machine.right() <= card.right(),
+        "the machine ({machine:?}) stays inside the composer ({card:?})"
+    );
+}
+
+#[gpui::test]
+fn every_mention_row_keeps_its_title_inside_a_narrow_menu(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_host_keys();
+    let long = |id: &str| {
+        let mut meta = codex_meta(PANES_CWD, id, 1);
+        meta.title =
+            format!("{id} subagent result reporting via the repository layout and mention menu");
+        meta
+    };
+    hosts[&a].host.send([ev_index(
+        vec![codex_meta(PANES_CWD, "thread-1", 2), long("thread-3")],
+        Vec::new(),
+    )]);
+    hosts[&b]
+        .host
+        .send([ev_index(vec![long("thread-2")], Vec::new())]);
+    serve_mention_composer(&hosts[&a].host, "thread-1", false);
+    settle(cx);
+    let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
+    type_into(&pane, cx);
+    cx.simulate_input("@thread-");
+    settle(cx);
+    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    settle(cx);
+    let rows: Vec<_> = (0..8)
+        .filter_map(|index| {
+            let row = cx.debug_bounds(Box::leak(format!("menu-row-{index}").into_boxed_str()))?;
+            let title = cx.debug_bounds(Box::leak(
+                format!("menu-row-{index}-title").into_boxed_str(),
+            ))?;
+            Some((index, row, title))
+        })
+        .collect();
+    assert!(rows.len() >= 2, "both threads are offered: {rows:?}");
+    for (index, row, title) in rows {
+        assert!(
+            title.right() <= row.right(),
+            "row {index}'s title ({title:?}) stays inside its row ({row:?})"
         );
-        assert!(!bound("composer-mention", cx));
     }
+}
+
+#[gpui::test]
+fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
+    let mut second = codex_meta(PANES_CWD, "thread-2", 1);
+    second.title = "Second on B".into();
+    hosts[&key_b].host.send([ev_index(
+        vec![codex_meta(PANES_CWD, "thread-1", 2), second],
+        Vec::new(),
+    )]);
+    let target = b.read_with(cx, |s, _| s.thread_key("thread-1"));
+    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(target)), cx));
+    serve_mention_composer(&hosts[&key_a].host, "thread-1", false);
+    serve_status(&hosts[&key_b].host, "thread-1", false);
+    hosts[&key_b].host.send([ev_snap(
+        "thread-1",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done("said", "See [@thread-2](tcode-thread://thread-2)."),
+            turn_done("turn-1"),
+        ],
+    )]);
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(pane_hosts(&shell, cx), [key_a.clone(), key_b.clone()]);
+
+    let panes = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx));
+    type_into(&panes[0], cx);
+    assert_eq!(store_of(&shell, cx), a, "A's pane is the current one");
+    let chip = bounds("markdown-mention", cx);
+    assert!(
+        panes[1]
+            .read_with(cx, |pane, _| pane.bounds())
+            .contains(&chip.center())
+    );
+    cx.simulate_mouse_down(chip.center(), MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(chip.center(), MouseButton::Right, Default::default());
+    settle(cx);
+    let last = (0..8)
+        .filter(|index| {
+            cx.debug_bounds(format!("menu-item-{index}").leak())
+                .is_some()
+        })
+        .last()
+        .expect("the chip's menu");
+    click(format!("menu-item-{last}").leak(), cx);
+    settle(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("tcode-thread://thread-2@host-b".into())
+    );
+
+    type_into(&panes[0], cx);
+    keys(
+        if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        },
+        cx,
+    );
+    settle(cx);
+    let _ = sent(&hosts[&key_a].host);
+    keys("enter", cx);
+    assert_eq!(
+        turns_sent(&hosts[&key_a].host),
+        [("thread-1".into(), "tcode-thread://thread-2@host-b".into())]
+    );
+
+    type_into(&panes[0], cx);
+    click("markdown-mention", cx);
+    serve_thread(&hosts[&key_b].host, "thread-2");
+    cx.run_until_parked();
+    settle(cx);
+    assert!(b.read_with(cx, |s, _| s.is_thread_open("thread-2")));
+    assert!(!a.read_with(cx, |s, _| s.is_thread_open("thread-2")));
 }
 
 #[gpui::test]
@@ -1382,5 +1550,149 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
     assert_eq!(
         turns_sent(&hosts[&key_b].host),
         [("thread-1".to_owned(), "to b".to_owned())]
+    );
+}
+
+#[gpui::test]
+fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
+    hosts[&key_b].host.send([ev_index(
+        vec![
+            codex_meta(PANES_CWD, "thread-1", 2),
+            codex_meta(PANES_CWD, "thread-2", 1),
+        ],
+        Vec::new(),
+    )]);
+    let target = b.read_with(cx, |s, _| s.thread_key("thread-1"));
+    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(target)), cx));
+    serve_mention_composer(&hosts[&key_a].host, "thread-1", false);
+    serve_status(&hosts[&key_b].host, "thread-1", false);
+    let call = agent::ItemContent::ToolCall {
+        image_reads: Vec::new(),
+        name: "mcp__tcode_control__start_thread".into(),
+        input: serde_json::json!({
+            "project_id": "project", "provider": "codex", "title": "reader",
+            "message": "Read [@thread-2](tcode-thread://thread-2) first."
+        }),
+        output: Some(r#"{"thread_id":"reader","created":true,"title":"reader"}"#.into()),
+        status: agent::ItemStatus::Completed,
+        family: None,
+        workflow: None,
+    };
+    hosts[&key_b].host.send([ev_snap(
+        "thread-1",
+        1,
+        vec![
+            turn_start("turn-1"),
+            agent::AgentEvent::ItemCompleted(item("start-1", call)),
+            turn_done("turn-1"),
+        ],
+    )]);
+    cx.run_until_parked();
+    settle(cx);
+    let panes = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx));
+    click("thread-brief-start-1", cx);
+    settle(cx);
+    type_into(&panes[0], cx);
+    assert_eq!(store_of(&shell, cx), a, "A's pane is the current one");
+
+    let chip = bounds("markdown-mention", cx);
+    cx.simulate_mouse_down(chip.center(), MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(chip.center(), MouseButton::Right, Default::default());
+    settle(cx);
+    let last = (0..8)
+        .filter(|index| {
+            cx.debug_bounds(format!("menu-item-{index}").leak())
+                .is_some()
+        })
+        .last()
+        .expect("the chip's menu");
+    click(format!("menu-item-{last}").leak(), cx);
+    settle(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("tcode-thread://thread-2@host-b".into())
+    );
+}
+
+#[gpui::test]
+fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (key_a, key_b) = two_host_keys();
+    let mut moved = tcode_core::project::Project::from_root(PANES_CWD.into());
+    let old_id = moved.id.clone();
+    moved.id = "moved-here".into();
+    moved.former_ids = vec![old_id.clone()];
+    hosts[&key_b].host.send([ev_index(Vec::new(), vec![moved])]);
+    draw(cx);
+    let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
+    status.draft = true;
+    status.project_id = Some(old_id.clone());
+    hosts[&key_a].host.send([
+        ev_status(status),
+        (
+            Topic::ProjectMoves,
+            ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+                moving: Vec::new(),
+                ended: Vec::new(),
+            }),
+        ),
+    ]);
+    draw(cx);
+    hosts[&key_a].host.send([(
+        Topic::ProjectMoves,
+        ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+            moving: Vec::new(),
+            ended: vec![tcode_protocol::EndedProjectMove {
+                move_id: "move-1".into(),
+                project_id: old_id,
+                project_name: "panes".into(),
+                machine: "host-b".into(),
+                thread_ids: Vec::new(),
+                outcome: tcode_protocol::MoveOutcome::Moved,
+            }],
+        }),
+    )]);
+    draw(cx);
+    hosts[&key_a].host.send([ev_index(
+        vec![codex_meta(PANES_CWD, "thread-2", 1)],
+        Vec::new(),
+    )]);
+    settle(cx);
+    let _ = sent(&hosts[&key_b].host);
+
+    click("moved-away-open", cx);
+    settle(cx);
+    assert!(
+        sent(&hosts[&key_b].host).iter().any(|payload| matches!(
+            payload,
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "moved-here"
+        )),
+        "opening the machine a draft's project moved to starts a draft in that project there"
+    );
+}
+
+#[gpui::test]
+fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    threads_in_a_project(&hosts, cx);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("chat-crumb").is_some(),
+        "the thread's project is shown in its header"
+    );
+    assert!(
+        cx.debug_bounds("chat-crumb-machine").is_some(),
+        "the header names the machine the thread is on"
     );
 }

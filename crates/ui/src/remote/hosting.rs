@@ -134,6 +134,10 @@ impl RemoteController {
             }
         };
         self.start_failure = None;
+        host.set_own_interfaces(tcode_protocol::OwnInterfaces {
+            window: true,
+            browser: false,
+        });
         if host.pairing_enabled() {
             host.new_invitation();
         }

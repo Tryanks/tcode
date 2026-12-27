@@ -71,12 +71,16 @@ const WINDOW_DRAGGABLE: bool = cfg!(not(any(
     target_family = "wasm"
 )));
 
-pub(crate) fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(
-        Box::new(crate::markdown::OpenThreadAnchor {
-            thread_id,
-            position: None,
-        }),
+pub(crate) fn open_thread(
+    store: &Entity<WorkspaceStore>,
+    thread_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::address::open_thread(
+        &tcode_core::mention::MentionRef::thread(thread_id),
+        Some(store),
+        window,
         cx,
     );
 }
@@ -447,6 +451,10 @@ pub(crate) fn store_of_host(host: &HostKey, cx: &App) -> Option<Entity<Workspace
     Some(current_shell(cx)?.read(cx).link_of(host)?.store.clone())
 }
 
+pub(crate) fn open_stores(cx: &App) -> Vec<Entity<WorkspaceStore>> {
+    machine_directory(cx).map_or_else(Vec::new, |directory| directory.read(cx).stores())
+}
+
 pub(crate) fn machine_directory(cx: &App) -> Option<Entity<crate::machines::Directory>> {
     cx.try_global::<ShellBackTarget>()?.machines.upgrade()
 }
@@ -605,6 +613,7 @@ pub struct AppShell {
     navigation: Option<NavigationPersistence>,
     pending_navigation_restore: Option<PendingNavigationRestore>,
     pending_moved: Vec<moves::PendingMoved>,
+    pending_drafts: Vec<moves::PendingDraft>,
     operation_toasts: HashMap<(HostKey, RuntimeOperationId), ToastId>,
     next_toast_id: ToastId,
     palette_was_open: bool,
@@ -815,6 +824,7 @@ impl AppShell {
             }),
             pending_navigation_restore: None,
             pending_moved: Vec::new(),
+            pending_drafts: Vec::new(),
             operation_toasts: HashMap::new(),
             next_toast_id: 1,
             palette_was_open: false,
@@ -1078,9 +1088,6 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
             HostRequest::Open(target) => shell.open_host(target, window, cx),
             HostRequest::OpenGroup(group_id) => shell.open_group(group_id, None, window, cx),
             HostRequest::Paired(host) => shell.open_paired(*host, window, cx),
-            HostRequest::IncludeInGroup { group_id, host_id } => {
-                shell.include_in_group(group_id, host_id, window, cx)
-            }
             HostRequest::Leave(host) => shell.leave_host(&host, window, cx),
             HostRequest::Move { host, earlier } => shell.move_host(&host, earlier, cx),
         });

@@ -33,6 +33,14 @@ impl Directory {
         self.stores = stores;
     }
 
+    pub(crate) fn local(&self) -> Option<&str> {
+        self.local.as_deref()
+    }
+
+    pub(crate) fn stores(&self) -> Vec<Entity<WorkspaceStore>> {
+        self.stores.iter().map(|(_, store)| store.clone()).collect()
+    }
+
     fn store_of(&self, id: &str) -> Option<Entity<WorkspaceStore>> {
         let host = if self.local.as_deref() == Some(id) {
             HostKey::Local
@@ -50,12 +58,65 @@ impl Directory {
     }
 }
 
+pub(crate) fn group_member(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .and_then(|directory| {
+            directory
+                .read(cx)
+                .saved(id)
+                .map(|saved| saved.space_id.is_none() && saved.group_id.is_some())
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn listed(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .and_then(|directory| directory.read(cx).saved(id).map(crate::workspace::listed))
+        .unwrap_or(true)
+}
+
+pub(crate) fn saved(id: &str, cx: &App) -> Option<tcode_client::pairing::PairedHost> {
+    crate::shell::machine_directory(cx)?
+        .read(cx)
+        .saved(id)
+        .cloned()
+}
+
+pub(crate) fn is_local(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .is_some_and(|directory| directory.read(cx).local() == Some(id))
+}
+
+pub(crate) fn invisible(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx).is_some_and(|directory| {
+        let directory = directory.read(cx);
+        directory.local() != Some(id)
+            && directory.saved(id).is_some_and(|saved| {
+                saved
+                    .hidden
+                    .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+            })
+    })
+}
+
+pub(crate) fn openable(id: &str, cx: &App) -> bool {
+    !invisible(id, cx)
+        && crate::shell::machine_directory(cx).is_some_and(|directory| {
+            let directory = directory.read(cx);
+            directory.store_of(id).is_some()
+                || directory
+                    .saved(id)
+                    .is_some_and(|saved| saved.space_id.is_none())
+        })
+}
+
 pub(crate) struct Machine {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) store: Option<Entity<WorkspaceStore>>,
     pub(crate) connected: bool,
     pub(crate) last_connected: Option<u64>,
+    pub(crate) invisible: bool,
 }
 
 pub(crate) fn group_machines(
@@ -144,7 +205,14 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
         }),
         store,
         last_connected: saved.and_then(|saved| saved.last_connected_unix),
+        invisible: invisible(id, cx),
     }
+}
+
+pub(crate) struct InvisibleMachine;
+
+pub(crate) fn invisible_note(name: &str) -> String {
+    tr_s!("machines.invisible", machine = name)
 }
 
 pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> String {
@@ -165,21 +233,17 @@ pub(crate) fn open_thread(
     machine: &str,
     thread: &str,
     position: Option<u64>,
+    window: &mut Window,
     cx: &mut App,
-) -> bool {
-    let Some(store) = self::machine(machine, cx).store else {
-        return false;
-    };
-    let thread = thread.to_owned();
-    store.update(cx, |store, cx| match position {
-        Some(position) => store.show_thread_at_position(thread, position, cx),
-        None => store.show_thread(thread, cx),
-    });
-    true
-}
-
-pub(crate) fn not_open(machine: &str) -> SharedString {
-    tr_s!("machines.dispatch.not_open", machine = machine).into()
+) {
+    window.dispatch_action(
+        Box::new(crate::markdown::OpenMachineThreadAnchor {
+            machine: machine.to_owned(),
+            thread_id: thread.to_owned(),
+            position,
+        }),
+        cx,
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

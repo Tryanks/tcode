@@ -10,6 +10,12 @@ pub(super) struct PendingMoved {
     pane: Option<WeakEntity<ThreadPanel>>,
     moved: bool,
     asked: bool,
+    fallbacks: Option<Vec<String>>,
+}
+
+pub(super) struct PendingDraft {
+    host: HostKey,
+    project_id: String,
 }
 
 pub(crate) struct MachineThread {
@@ -17,10 +23,18 @@ pub(crate) struct MachineThread {
     pub thread_id: String,
     pub position: Option<u64>,
     pub moved: bool,
+    pub fallbacks: Option<Vec<String>>,
 }
 
 impl AppShell {
     fn machine_host(&self, machine: &str, cx: &mut Context<Self>) -> Option<HostKey> {
+        if let Some(host) = crate::machines::machine(machine, cx)
+            .store
+            .map(|store| store.read(cx).host_key())
+            .filter(|host| self.link_of(host).is_some())
+        {
+            return Some(host);
+        }
         let stores: Vec<_> = self
             .links
             .iter()
@@ -129,6 +143,7 @@ impl AppShell {
                 thread_id: session_id.to_owned(),
                 position: None,
                 moved: true,
+                fallbacks: None,
             },
             Some(pane.clone()),
             window,
@@ -140,10 +155,25 @@ impl AppShell {
         &mut self,
         pane: &Entity<ThreadPanel>,
         machine: String,
+        project: String,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (name, open) = self.machine_opener(&machine, cx);
+        let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+        let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
+        let label = tr_s!("machines.move.open_machine", machine = name.clone());
+        let shell = cx.entity().downgrade();
+        let opens =
+            self.machine_host(&machine, cx).is_some() || self.saved_machine(&machine).is_some();
+        let open = opens.then(|| {
+            let open: crate::panes::OpenMachine = Rc::new(move |window, cx| {
+                let (machine, project) = (machine.clone(), project.clone());
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.open_project_moved_to(machine, project, window, cx)
+                });
+            });
+            (label, open)
+        });
         pane.update(cx, |pane, cx| {
             pane.show_moved_away(
                 MovedAway {
@@ -154,6 +184,14 @@ impl AppShell {
                 cx,
             )
         });
+    }
+
+    fn saved_machine(&self, machine: &str) -> Option<tcode_client::pairing::PairedHost> {
+        self.client
+            .load_hosts()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|saved| saved.host_id == machine && saved.space_id.is_none())
     }
 
     fn machine_opener(
@@ -171,13 +209,7 @@ impl AppShell {
             });
             return (name, Some((label, open)));
         }
-        let saved = self
-            .client
-            .load_hosts()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|saved| saved.host_id == machine && saved.space_id.is_none());
-        let open = saved.map(|saved| {
+        let open = self.saved_machine(machine).map(|saved| {
             let open: crate::panes::OpenMachine = Rc::new(move |window, cx| {
                 let saved = saved.clone();
                 let _ = shell.update(cx, |shell, cx| shell.open_paired(saved, window, cx));
@@ -192,7 +224,8 @@ impl AppShell {
         store: &Entity<WorkspaceStore>,
         thread_id: String,
         position: Option<u64>,
-        unplaced: impl FnOnce(Option<ProtocolError>, &mut Window, &mut Context<Self>) + 'static,
+        unplaced: impl FnOnce(&mut Self, Option<ProtocolError>, &mut Window, &mut Context<Self>)
+        + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -207,13 +240,14 @@ impl AppShell {
                         thread_id,
                         position,
                         moved: true,
+                        fallbacks: None,
                     },
                     None,
                     window,
                     cx,
                 ),
-                Ok(None) => unplaced(None, window, cx),
-                Err(error) => unplaced(Some(error), window, cx),
+                Ok(None) => unplaced(shell, None, window, cx),
+                Err(error) => unplaced(shell, Some(error), window, cx),
             },
         );
     }
@@ -225,7 +259,26 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(host) = self.machine_host(&target.machine, cx) {
+        if crate::machines::invisible(&target.machine, cx) {
+            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+            let name = crate::machines::machine_in_groups(&stores, &target.machine, cx).name;
+            window.push_notification(
+                Notification::info(crate::machines::invisible_note(&name))
+                    .id::<crate::machines::InvisibleMachine>(),
+                cx,
+            );
+            return;
+        }
+        let opened = match self.machine_host(&target.machine, cx) {
+            Some(host) => Some(host),
+            None if !target.moved => self.saved_machine(&target.machine).map(|saved| {
+                let host = HostKey::Remote(saved.host_id.clone());
+                self.open_paired(saved, window, cx);
+                host
+            }),
+            None => None,
+        };
+        if let Some(host) = opened {
             let mut pending = PendingMoved {
                 thread: ThreadKey {
                     host,
@@ -235,6 +288,7 @@ impl AppShell {
                 pane: pane.map(|pane| pane.downgrade()),
                 moved: target.moved,
                 asked: false,
+                fallbacks: target.fallbacks,
             };
             let waiting = self
                 .pending_moved
@@ -348,6 +402,7 @@ impl AppShell {
         let found = store.update(cx, |store, cx| {
             store.find_thread(thread.session_id.clone(), cx)
         });
+        let store = store.clone();
         cx.spawn_in_then(window, found, move |shell, found, window, cx| {
             let error = match found {
                 Ok(true) => return shell.reconcile_pending_moved(&thread.host, window, cx),
@@ -364,9 +419,122 @@ impl AppShell {
             if shell.pending_moved[at].moved && error.is_none() {
                 return;
             }
-            shell.pending_moved.remove(at);
-            anchor_missing(error, window, cx);
+            let pending = shell.pending_moved.remove(at);
+            if error.is_some() {
+                return anchor_missing(error, window, cx);
+            }
+            let fallbacks = pending.fallbacks.unwrap_or_else(|| {
+                let here = crate::address::machine_of(&store, cx);
+                let mut machines = store.read(cx).machines_lived_on();
+                machines.retain(|machine| Some(machine) != here.as_ref());
+                machines
+            });
+            let position = pending.position;
+            shell.find_moved_thread(
+                &store,
+                thread.session_id.clone(),
+                position,
+                move |shell, error, window, cx| {
+                    let mut fallbacks = fallbacks.into_iter();
+                    match (error, fallbacks.next()) {
+                        (None, Some(machine)) => shell.follow_machine_thread(
+                            MachineThread {
+                                machine,
+                                thread_id: thread.session_id,
+                                position,
+                                moved: false,
+                                fallbacks: Some(fallbacks.collect()),
+                            },
+                            None,
+                            window,
+                            cx,
+                        ),
+                        (error, _) => anchor_missing(error, window, cx),
+                    }
+                },
+                window,
+                cx,
+            );
         });
+    }
+
+    fn open_project_moved_to(
+        &mut self,
+        machine: String,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.machine_host(&machine, cx) else {
+            self.open_machine_project(machine, project_id, window, cx);
+            return;
+        };
+        self.pending_drafts.retain(|pending| pending.host != host);
+        self.pending_drafts.push(PendingDraft {
+            host: host.clone(),
+            project_id,
+        });
+        self.show_host_section(&host, cx);
+        self.reconcile_pending_drafts(&host, window, cx);
+    }
+
+    pub(super) fn open_machine_project(
+        &mut self,
+        machine: String,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::machines::invisible(&machine, cx) {
+            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+            let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
+            window.push_notification(
+                Notification::info(crate::machines::invisible_note(&name))
+                    .id::<crate::machines::InvisibleMachine>(),
+                cx,
+            );
+            return;
+        }
+        let host = HostKey::Remote(machine.clone());
+        let Some(saved) = self.saved_machine(&machine) else {
+            return;
+        };
+        self.pending_drafts.retain(|pending| pending.host != host);
+        self.pending_drafts.push(PendingDraft { host, project_id });
+        self.open_paired(saved, window, cx);
+    }
+
+    pub(super) fn reconcile_pending_drafts(
+        &mut self,
+        host: &HostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
+            return;
+        };
+        if !store.read(cx).index_hydrated() {
+            return;
+        }
+        let Some(at) = self
+            .pending_drafts
+            .iter()
+            .position(|pending| pending.host == *host)
+        else {
+            return;
+        };
+        let pending = self.pending_drafts.remove(at);
+        let project = store
+            .read(cx)
+            .mentioned_project(&pending.project_id)
+            .map(|project| project.id.clone());
+        match project {
+            Some(project) => {
+                store.update(cx, |store, cx| store.start_draft_in(Some(project), cx));
+            }
+            None => window
+                .push_notification(Notification::warning(tr_s!("mention.project_missing")), cx),
+        }
     }
 
     pub(super) fn on_open_machine_thread_anchor(
@@ -381,6 +549,7 @@ impl AppShell {
                 thread_id: anchor.thread_id.clone(),
                 position: anchor.position,
                 moved: false,
+                fallbacks: None,
             },
             None,
             window,

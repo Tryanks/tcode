@@ -29,16 +29,18 @@ is derived from it. **Process** is how to build, check and submit work.
    alike.
 
 2. **Host and client.** A Tcode host owns all of its state: providers, threads,
-   terminals, projects. A thread belongs to exactly one host at a time. The
-   hosts of a group work with each other directly: a thread on one may start a
-   thread on another and hear back from it, and a host may hand a project and
-   its threads over to another, after which they are that host's. What a host
-   keeps of another host's thread is a reference and its last known status,
-   never its content. Every client — the desktop window, a phone, a tablet, a
-   browser tab — is a screen for one or more hosts and speaks the same protocol
-   to each, whether it runs on the same machine or across a network; it shows
-   their state side by side and never merges it. Layers depend strictly
-   downward: `app → ui/runtime/services`, `ui → runtime/core`,
+   terminals, projects. A thread belongs to exactly one host at a time. A
+   group is the hosts of one person. Those hosts, that person's devices and
+   the threads on them act for that person at one level of trust: a device
+   may do on each host of a group what it may do on one, and so may a thread,
+   within the limits that person set (Principle 5). A host may hand a project
+   and its threads over to another, after which they are that host's, and
+   stores no copy of another host's thread, only a reference and its last
+   known status. Every client — the desktop window, a phone, a
+   tablet, a browser tab — is a screen for one or more hosts and speaks the
+   same protocol to each, whether it runs on the same machine or across a
+   network; it shows them together and never merges their state. Layers depend
+   strictly downward: `app → ui/runtime/services`, `ui → runtime/core`,
    `runtime → services/core` and lower adapters, `services → core`.
 
 3. **Seven native providers, then ACP.** Claude Code, Codex, pi, OpenCode,
@@ -58,16 +60,14 @@ is derived from it. **Process** is how to build, check and submit work.
    native clients; the browser client is a direct-access HTTP entry on the
    machine and does not use iroh. There is no automatic discovery: a device's
    first contact with a machine, or with a group of machines, is always an
-   invitation, scanned or pasted; a machine admits only devices it paired or
-   that a machine in its group admitted. The machines of a group reach each
-   other over the same transport, each under its own key. A machine's user
-   decides, by a switch for each, whether its threads may start threads on the
-   machines of its group, whether it takes the threads they start on it, and
-   whether it takes the projects they move to it; the last is off until
-   switched on. What a machine itself sent out comes back to it whatever those
-   switches say. A fourth switch, on until switched off, decides whether the
-   machines of its group may ask it to update itself; a device paired with
-   full access may always ask.
+   invitation, scanned or pasted; a machine admits the devices it paired and
+   those a machine in its group admitted, and no others. The machines of a
+   group reach each other over the same transport, each under its own key.
+   What threads do across a group unasked is that person's to limit, and so
+   is each machine's role towards the others, by settings on each machine; a
+   machine may also close itself to its group and still reach it. A setting
+   limits one thing and is the only limit; none stops what one machine owes
+   another from arriving.
    An official service, **Traverse**,
    provides lookup and relay fallback: no accounts, on by default,
    self-hostable, sees only ciphertext, and never required — on a LAN, direct

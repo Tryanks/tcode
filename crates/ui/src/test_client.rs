@@ -450,6 +450,8 @@ pub(crate) fn paired_host(host_id: &str, name: &str) -> PairedHost {
         version: None,
         space_id: None,
         space_name: None,
+        hidden: None,
+        removals: None,
     }
 }
 
@@ -1149,6 +1151,7 @@ pub(crate) fn project_at(id: &str, root: &std::path::Path) -> Project {
         quick_chat: false,
         icon_path: None,
         permission_defaults: Default::default(),
+        former_ids: Vec::new(),
         created_at: 0,
     }
 }
@@ -1440,6 +1443,8 @@ pub(crate) fn hosting_state(
         devices: vec![],
         traverse: vec![],
         group: None,
+        roles: None,
+        own_interfaces: None,
     }
 }
 

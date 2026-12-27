@@ -1537,13 +1537,14 @@ impl Render for GuideDialog {
         let guide = self.stored(cx);
         let now_secs = self.store.read(cx).host_now_secs(cx);
         let thread = guide.as_ref().and_then(|guide| guide.thread_id.clone());
+        let store = self.store.clone();
         let thread_link = thread.map(|thread_id| {
             Button::new("collaboration-guide-thread")
                 .ghost_xs()
                 .label(t!("guide.open_thread"))
                 .on_click(move |_, window, cx| {
                     window.close_all_dialogs(cx);
-                    crate::shell::open_thread(thread_id.clone(), window, cx);
+                    crate::shell::open_thread(&store, thread_id.clone(), window, cx);
                 })
         });
         kids!(

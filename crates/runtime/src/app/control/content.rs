@@ -291,7 +291,7 @@ impl AppState {
 
     pub(super) fn op_outline(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         params: OutlineParams,
         cx: &mut HostCx,
     ) -> Answer {
@@ -315,7 +315,11 @@ impl AppState {
         };
         let lineage = Lineage {
             parent: meta.parent_session_id.clone(),
-            children: self.child_session_ids(&meta.id),
+            children: self
+                .child_session_ids(&meta.id)
+                .into_iter()
+                .filter(|child| self.reaches_thread(caller, child))
+                .collect(),
             fork_pending_start: meta.pending_fork.is_some(),
             forked_from: meta
                 .fork_origin

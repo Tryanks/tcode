@@ -307,9 +307,24 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(store) = self.store(cx) else {
+        let Some(store) = self.local_store() else {
             return;
         };
+        if let Some(machine) = crate::address::machine_of(&store, cx) {
+            self.follow_machine_thread(
+                moves::MachineThread {
+                    machine,
+                    thread_id: anchor.thread_id.clone(),
+                    position: anchor.position,
+                    moved: false,
+                    fallbacks: None,
+                },
+                None,
+                window,
+                cx,
+            );
+            return;
+        }
         let anchor = anchor.clone();
         if store.read(cx).thread_meta(&anchor.thread_id).is_some() {
             show_anchor(&store, anchor, cx);
@@ -324,7 +339,7 @@ impl AppShell {
                 &store,
                 anchor.thread_id,
                 anchor.position,
-                moves::anchor_missing,
+                |_, error, window, cx| moves::anchor_missing(error, window, cx),
                 window,
                 cx,
             ),

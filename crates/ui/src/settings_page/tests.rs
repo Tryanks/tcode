@@ -487,6 +487,11 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
         );
         #[cfg(not(feature = "remote-hosting"))]
         let _ = machine_spaces;
+        assert_eq!(
+            cx.debug_bounds("settings-nav-machine-group").is_some(),
+            capabilities.remote_attachment,
+            "{capabilities:?}: a machine reached from this device has its own group page"
+        );
         assert!(
             cx.debug_bounds("settings-advanced-toggle").is_some(),
             "{capabilities:?}: advanced disclosure remains available in either state"
@@ -872,4 +877,25 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset(cx: &mut TestAppContext)
     click("reset-glass-effect", cx);
     assert!(!opaque(cx));
     assert!(!device.preferences.borrow().opaque_background);
+}
+
+#[test]
+fn a_view_only_machine_leaves_this_devices_sections_and_its_own_group_page() {
+    let attached = capabilities(true, true, false, true);
+    let shown = |full_scope: bool| {
+        SECTIONS
+            .iter()
+            .copied()
+            .filter(|section| section.available(&attached, full_scope))
+            .collect::<Vec<_>>()
+    };
+    let view_only = shown(false);
+    for section in shown(true) {
+        if section.group() == SectionGroup::Device {
+            assert!(view_only.contains(&section), "{section:?}");
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    assert!(view_only.contains(&Section::MachineGroup));
+    assert!(!view_only.contains(&Section::Threads));
 }

@@ -172,12 +172,7 @@ impl DevicePreferences {
     pub(crate) fn host_collapsed(host: &HostKey, cx: &App) -> bool {
         Self::saved(cx)
             .and_then(|saved| saved.workspace.as_ref())
-            .is_some_and(|workspace| {
-                workspace
-                    .hosts
-                    .iter()
-                    .any(|listed| listed.host_id == host.name() && listed.collapsed)
-            })
+            .is_some_and(|workspace| crate::workspace::collapsed(workspace, host.name()))
     }
 
     pub(crate) fn set_host_collapsed(host: &HostKey, collapsed: bool, cx: &mut App) {

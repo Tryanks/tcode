@@ -390,6 +390,18 @@ pub struct Staged {
     pub git: bool,
     pub thread_ids: Vec<String>,
     pub parts: Vec<MovePart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former_ids: Vec<String>,
+}
+
+impl Staged {
+    pub fn is_from(&self, machine: &str) -> bool {
+        self.from_machine.as_deref() == Some(machine)
+    }
 }
 
 pub fn stage_begin(
@@ -401,8 +413,17 @@ pub fn stage_begin(
         return Err(invalid("a move or part name cannot name a file"));
     }
     let dir = staging_dir(data_dir, move_id);
+    let before = match self::staged(data_dir, move_id)? {
+        Some(before) if before.from_machine.is_none() => {
+            remove_dir(&dir)?;
+            None
+        }
+        Some(before) if before.from_machine != staged.from_machine => {
+            return Err(invalid(format!("move {move_id} is another machine's")));
+        }
+        before => before,
+    };
     fs::create_dir_all(&dir)?;
-    let before: Option<Staged> = read_json(&dir.join(BEGIN_FILE)).ok();
     let mut held = Vec::new();
     for part in &staged.parts {
         let path = dir.join(&part.name);
@@ -439,19 +460,24 @@ pub fn staged(data_dir: &Path, move_id: &str) -> io::Result<Option<Staged>> {
     }
 }
 
+fn not_staged(move_id: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("move {move_id} is not staging here"),
+    )
+}
+
 pub fn stage_chunk(
     data_dir: &Path,
+    from_machine: &str,
     move_id: &str,
     part: &str,
     offset: u64,
     bytes: &[u8],
 ) -> io::Result<u64> {
-    let staged = staged(data_dir, move_id)?.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("move {move_id} is not staging here"),
-        )
-    })?;
+    let staged = staged(data_dir, move_id)?
+        .filter(|staged| staged.is_from(from_machine))
+        .ok_or_else(|| not_staged(move_id))?;
     let expected = staged
         .parts
         .iter()
@@ -480,6 +506,7 @@ pub struct Arrival<'a> {
     pub root: &'a Path,
     pub project: Project,
     pub from_machine_name: &'a str,
+    pub from_machine: &'a str,
     pub profile: &'a (dyn Fn(&SessionMeta) -> Option<String> + Sync),
     pub now_ms: u64,
 }
@@ -733,6 +760,7 @@ fn place(
     mutations.push(Mutation::record_move_in(
         arrival.move_id,
         &arrival.project.id,
+        arrival.from_machine,
     ));
     store.apply(&mutations).map_err(error)?;
     Ok(metas)
@@ -763,6 +791,7 @@ fn arrived_meta(
     }
     meta.project_id = Some(arrival.project.id.clone());
     meta.moved_from = Some(meta.moved_from.take().unwrap_or(source_cwd));
+    meta.lived_on.push(arrival.from_machine.to_owned());
     meta.resume_cursor = None;
     meta.pending_fork = None;
     meta.session_transfer_from = None;

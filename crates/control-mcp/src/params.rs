@@ -80,7 +80,7 @@ macro_rules! param_types {
     };
 }
 
-const SCOPE: &str = "\"project\" (yours, default), {\"projects\": [ids]}, or \"host\".";
+const SCOPE: &str = "\"project\" (yours, the default here), {\"projects\": [ids]}, or \"host\" (the default on another machine).";
 const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
 /// A tool's parameters with the machine of the group the call is for.
@@ -216,13 +216,15 @@ param_types! {
         ? cwd: String => "Relative cwd inside the project root.",
         ? workspace: Workspace => "local or worktree (subagents only).",
         ? subagent: bool => "Start as this thread's subagent (default false).",
-        provider: String => "Provider id from list_providers on that machine.",
+        ? provider: String => "Provider id from list_providers on that machine; omit only with collaboration.",
         ? acp_agent: String => "ACP agent id on that machine; only for provider=acp.",
         ? model: String => "Model id from list_providers on that machine (refused for acp).",
         ? profile: String => "Profile id on that machine.",
+        ? collaboration: String => "Collaboration id on that machine; omit provider, model, profile and subagent. The new thread leads it there.",
         ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (never permission mode).",
         ? title: String => "Thread title; omit to auto-title.",
         message: String => "First message text.",
+        ? attachments: Vec<String> => "Image paths already in a thread's attachments folder on this machine; sent with the message.",
         request_id: String => "Idempotency key for safe retries.",
     }
 }
@@ -235,15 +237,15 @@ impl StartThreadOnMachineParams {
             cwd: self.cwd,
             workspace: self.workspace,
             subagent: self.subagent,
-            provider: Some(self.provider),
+            provider: self.provider,
             acp_agent: self.acp_agent,
             model: self.model,
             profile: self.profile,
-            collaboration: None,
+            collaboration: self.collaboration,
             options: self.options,
             title: self.title,
             message: self.message,
-            attachments: None,
+            attachments: self.attachments,
             request_id: self.request_id,
         }
     }

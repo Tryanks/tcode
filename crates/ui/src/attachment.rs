@@ -265,7 +265,6 @@ pub enum HostRequest {
     Open(AttachmentTarget),
     OpenGroup(String),
     Paired(Box<PairedHost>),
-    IncludeInGroup { group_id: String, host_id: String },
     Leave(HostKey),
     Move { host: HostKey, earlier: bool },
 }

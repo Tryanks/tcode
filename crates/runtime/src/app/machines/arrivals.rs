@@ -14,6 +14,19 @@ fn io_refusal(error: std::io::Error) -> ProtocolError {
     refusal("move_failed", error.to_string())
 }
 
+enum Source {
+    Caller,
+    Another,
+    Nobody,
+}
+
+fn another_machines(move_id: &str) -> ProtocolError {
+    refusal(
+        "invalid_move",
+        format!("Move {move_id} is another machine's."),
+    )
+}
+
 impl AppState {
     pub(super) fn machine_move(
         &mut self,
@@ -63,11 +76,16 @@ impl AppState {
                 git,
                 thread_ids,
                 parts,
+                project_id,
+                former_ids,
             } => {
                 if !disk::safe_name(&move_id) {
                     return now(Err(refusal("invalid_move", "That move id names no file.")));
                 }
-                if self.moves.arrived.contains_key(&move_id) {
+                if let Some(arrived) = self.moves.arrived.get(&move_id) {
+                    if arrived.from_machine.as_ref() != Some(&peer.id) {
+                        return now(Err(another_machines(&move_id)));
+                    }
                     return now(Ok(MachineResponse::MoveBegun {
                         received: parts
                             .iter()
@@ -87,6 +105,9 @@ impl AppState {
                     git,
                     thread_ids,
                     parts,
+                    from_machine: Some(peer.id.clone()),
+                    project_id,
+                    former_ids,
                 };
                 cx.unblock(move || {
                     disk::stage_begin(&data_dir, &move_id, &staged)
@@ -99,13 +120,21 @@ impl AppState {
                 part,
                 offset,
                 bytes,
-            } => cx.unblock(move || {
-                disk::stage_chunk(&data_dir, &move_id, &part, offset, &bytes)
-                    .map(|received| MachineResponse::MoveProgress { received })
-                    .map_err(io_refusal)
-            }),
+            } => {
+                let from = peer.id.clone();
+                cx.unblock(move || {
+                    disk::stage_chunk(&data_dir, &from, &move_id, &part, offset, &bytes)
+                        .map(|received| MachineResponse::MoveProgress { received })
+                        .map_err(io_refusal)
+                })
+            }
             MachineRequest::MoveAbort { move_id } => {
-                if self.moves.committing.contains(&move_id) {
+                match self.move_source(peer, &move_id) {
+                    Ok(Source::Caller | Source::Nobody) => {}
+                    Ok(Source::Another) => return now(Ok(MachineResponse::Done)),
+                    Err(error) => return now(Err(error)),
+                }
+                if self.moves.committing.contains_key(&move_id) {
                     return now(Err(refusal(
                         "move_busy",
                         "This move is being committed here.",
@@ -121,12 +150,19 @@ impl AppState {
                 })
             }
             MachineRequest::MoveStatus { move_id } => {
-                if let Some(project_id) = self.moves.arrived.get(&move_id) {
+                match self.move_source(peer, &move_id) {
+                    Ok(Source::Caller) => {}
+                    Ok(Source::Another | Source::Nobody) => {
+                        return now(Ok(MachineResponse::MoveState(MoveState::Unknown)));
+                    }
+                    Err(error) => return now(Err(error)),
+                }
+                if let Some(arrived) = self.moves.arrived.get(&move_id) {
                     return now(Ok(MachineResponse::MoveState(MoveState::Committed {
-                        project_id: project_id.clone(),
+                        project_id: arrived.project_id.clone(),
                     })));
                 }
-                if self.moves.committing.contains(&move_id) {
+                if self.moves.committing.contains_key(&move_id) {
                     return now(Ok(MachineResponse::MoveState(MoveState::Staging)));
                 }
                 cx.unblock(move || {
@@ -196,12 +232,18 @@ impl AppState {
         cx: &mut HostCx,
     ) -> HostTask<Result<MachineResponse, ProtocolError>> {
         let now = |result| cx.spawn_background(async move { result });
-        if let Some(project_id) = self.moves.arrived.get(&move_id) {
+        let not_staged = || refusal("move_not_staged", "Nothing of this move is staged here.");
+        match self.move_source(peer, &move_id) {
+            Ok(Source::Caller) => {}
+            Ok(Source::Another | Source::Nobody) => return now(Err(not_staged())),
+            Err(error) => return now(Err(error)),
+        }
+        if let Some(arrived) = self.moves.arrived.get(&move_id) {
             return now(Ok(MachineResponse::MoveCommitted {
-                project_id: project_id.clone(),
+                project_id: arrived.project_id.clone(),
             }));
         }
-        if self.moves.committing.contains(&move_id) {
+        if self.moves.committing.contains_key(&move_id) {
             return now(Err(refusal(
                 "move_busy",
                 "This move is being committed here.",
@@ -210,12 +252,7 @@ impl AppState {
         let data_dir = self.store.root().clone();
         let staged = match disk::staged(&data_dir, &move_id) {
             Ok(Some(staged)) => staged,
-            Ok(None) => {
-                return now(Err(refusal(
-                    "move_not_staged",
-                    "Nothing of this move is staged here.",
-                )));
-            }
+            Ok(None) => return now(Err(not_staged())),
             Err(error) => return now(Err(io_refusal(error))),
         };
         let root = match self
@@ -228,7 +265,9 @@ impl AppState {
         if let Err(error) = self.machine_link() {
             return now(Err(error));
         }
-        self.moves.committing.insert(move_id.clone());
+        self.moves
+            .committing
+            .insert(move_id.clone(), peer.id.clone());
         let project = Project {
             id: uuid::Uuid::new_v4().to_string(),
             name: staged.project_name.clone(),
@@ -236,6 +275,15 @@ impl AppState {
             quick_chat: false,
             icon_path: None,
             permission_defaults: Default::default(),
+            former_ids: staged.former_ids.iter().chain(&staged.project_id).fold(
+                Vec::new(),
+                |mut ids, id| {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                    ids
+                },
+            ),
             created_at: cx.clock().unix_secs(),
         };
         let settings = self.settings.clone();
@@ -245,7 +293,7 @@ impl AppState {
         let host = cx.clone();
         cx.spawn_background(async move {
             let arrived = {
-                let (project, move_id) = (project.clone(), move_id.clone());
+                let (project, move_id, peer) = (project.clone(), move_id.clone(), peer.clone());
                 host.unblock(move || {
                     let profile = |meta: &SessionMeta| {
                         meta.profile_id.clone().filter(|id| {
@@ -261,6 +309,7 @@ impl AppState {
                             root: &root,
                             project,
                             from_machine_name: &peer.name,
+                            from_machine: &peer.id,
                             profile: &profile,
                             now_ms,
                         },
@@ -275,7 +324,13 @@ impl AppState {
                     app.report_error(RuntimeError::MoveLeftBehind { error }, cx);
                 }
                 let metas = arrived.threads;
-                app.moves.arrived.insert(move_id, project.id.clone());
+                app.moves.arrived.insert(
+                    move_id,
+                    tcode_services::store::MoveIn {
+                        project_id: project.id.clone(),
+                        from_machine: Some(peer.id.clone()),
+                    },
+                );
                 let project_id = project.id.clone();
                 app.projects.push(project);
                 for meta in &metas {
@@ -284,9 +339,11 @@ impl AppState {
                 let archived = app.archived_sessions();
                 for meta in metas {
                     let id = meta.id.clone();
+                    app.tell_where_it_lives(&meta, cx);
                     app.upsert_session_in_memory(meta);
                     app.queue_activity_load(&id, cx);
                 }
+                app.end_watches_beyond_inbound(cx);
                 if app.archived_sessions() != archived {
                     app.archived_revision += 1;
                 }
@@ -300,6 +357,84 @@ impl AppState {
                 ))
             })
         })
+    }
+}
+
+impl AppState {
+    fn move_source(&self, peer: &MachinePeer, move_id: &str) -> Result<Source, ProtocolError> {
+        let source = |caller: bool| {
+            if caller {
+                Source::Caller
+            } else {
+                Source::Another
+            }
+        };
+        if let Some(arrived) = self.moves.arrived.get(move_id) {
+            return Ok(source(arrived.from_machine.as_ref() == Some(&peer.id)));
+        }
+        if let Some(from) = self.moves.committing.get(move_id) {
+            return Ok(source(*from == peer.id));
+        }
+        disk::staged(self.store.root(), move_id)
+            .map(|staged| staged.map_or(Source::Nobody, |staged| source(staged.is_from(&peer.id))))
+            .map_err(io_refusal)
+    }
+
+    fn tell_where_it_lives(&mut self, meta: &SessionMeta, cx: &mut HostCx) {
+        let Some(here) = self.machine_work.this_machine.clone() else {
+            return self.tell_where_it_lives_later(meta.id.clone(), cx);
+        };
+        let mut holders: BTreeSet<(String, String)> = BTreeSet::new();
+        if let Some(parent) = &meta.remote_parent {
+            holders.insert((parent.machine.clone(), parent.thread_id.clone()));
+        }
+        for child in &meta.remote_children {
+            if child.state != tcode_core::control::RemoteChildState::MachineLeft {
+                holders.insert((child.machine.clone(), child.thread_id.clone()));
+            }
+        }
+        for watch in &meta.remote_watches {
+            holders.insert((watch.machine.clone(), watch.thread_id.clone()));
+        }
+        for watch in &meta.control_watches {
+            if let Some(machine) = &watch.machine {
+                for thread in &watch.thread_ids {
+                    holders.insert((machine.clone(), thread.clone()));
+                }
+            }
+        }
+        for (machine, thread) in holders {
+            let owed = tcode_core::control::Owed {
+                id: format!("moved:{}:{here}:{machine}:{thread}", meta.id),
+                machine,
+                to_thread: thread,
+                from_thread: meta.id.clone(),
+                item: tcode_core::control::OwedItem::Moved { to: here.clone() },
+            };
+            self.owe(owed, cx, None);
+        }
+    }
+
+    fn tell_where_it_lives_later(&mut self, thread: String, cx: &mut HostCx) {
+        let Ok(link) = self.machine_link() else {
+            return;
+        };
+        let machines = link.machines(false);
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let Ok(machines) = machines.await else {
+                return;
+            };
+            let Some(this) = machines.into_iter().find(|info| info.this_machine) else {
+                return;
+            };
+            host_cx.enqueue(move |state, cx| {
+                state.machine_work.this_machine = Some(this.id);
+                if let Some(meta) = state.find_meta(&thread) {
+                    state.tell_where_it_lives(&meta, cx);
+                }
+            });
+        });
     }
 }
 

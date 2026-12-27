@@ -260,6 +260,17 @@ impl AppState {
             return Ok(self.unwatch_for_machine(caller, &remote.peer.id.clone(), params.ids, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
+        if caller.space.is_some()
+            && let Some(watch) = meta
+                .control_watches
+                .iter()
+                .find(|watch| watch.machine.is_some() && params.ids.contains(&watch.id))
+        {
+            return Err(format!(
+                "refused: watch {} is on another machine, which a turn in a space does not reach",
+                watch.id
+            ));
+        }
         let (removed, unknown): (Vec<String>, Vec<String>) = params
             .ids
             .into_iter()
@@ -295,14 +306,13 @@ impl AppState {
         event: WatchEvent,
         cx: &mut HostCx,
     ) {
-        if !self.settings.control.enabled
-            || self.suspending()
-            || (event == WatchEvent::Idle && self.turn_running_for(target_id))
-        {
+        if self.suspending() || (event == WatchEvent::Idle && self.turn_running_for(target_id)) {
             return;
         }
+        let enabled = self.settings.control.enabled;
         let fires = |watch: &ControlWatch| {
-            watch.machine.is_none()
+            enabled
+                && watch.machine.is_none()
                 && watch.events.contains(&event)
                 && watch.thread_ids.iter().any(|id| id == target_id)
         };
@@ -315,11 +325,11 @@ impl AppState {
         let Some(mut target) = self.find_meta(target_id) else {
             return;
         };
-        let remote = target
-            .remote_watches
-            .iter()
-            .any(|watch| watch.fired.is_none() && watch.events.contains(&event));
-        if watchers.is_empty() && !remote {
+        let (fired, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut target.remote_watches)
+            .into_iter()
+            .partition(|watch| watch.fired.is_none() && watch.events.contains(&event));
+        target.remote_watches = waiting;
+        if watchers.is_empty() && fired.is_empty() {
             return;
         }
         let text = format!(
@@ -328,14 +338,11 @@ impl AppState {
             wire_name(event),
             self.watch_event_detail(&target, event)
         );
-        if remote {
-            for watch in &mut target.remote_watches {
-                if watch.fired.is_none() && watch.events.contains(&event) {
-                    watch.fired = Some(text.clone());
-                }
-            }
+        if !fired.is_empty() {
             self.store_meta(target.clone(), cx);
-            self.send_watch_firings(Some(target_id), cx);
+            for watch in &fired {
+                self.owe_watch_firing(&target, watch, text.clone(), cx);
+            }
         }
         for watcher in watchers {
             let Some(mut meta) = self.find_meta(&watcher) else {

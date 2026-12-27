@@ -103,18 +103,90 @@ impl LinkTarget {
         }
     }
 
+    pub(super) fn written_from(self, home: Option<&str>) -> Self {
+        let mention = match self {
+            Self::Thread(anchor) => MentionRef::Thread {
+                id: anchor.thread_id,
+                machine: None,
+                position: anchor.position,
+            },
+            Self::Agent { target, machine } => MentionRef::Agent { target, machine },
+            Self::Project { id, machine } => MentionRef::Project { id, machine },
+            other => return other,
+        };
+        match mention.written_for(home, None) {
+            MentionRef::Thread {
+                id,
+                machine: Some(machine),
+                position,
+            } => Self::MachineThread(OpenMachineThreadAnchor {
+                machine,
+                thread_id: id,
+                position,
+            }),
+            MentionRef::Thread { id, position, .. } => Self::Thread(OpenThreadAnchor {
+                thread_id: id,
+                position,
+            }),
+            MentionRef::Agent { target, machine } => Self::Agent { target, machine },
+            MentionRef::Project { id, machine } => Self::Project { id, machine },
+            MentionRef::DecodedPath(path) => Self::Local(PathBuf::from(path)),
+        }
+    }
+
+    pub(super) fn address(&self) -> Option<String> {
+        match self {
+            Self::Thread(anchor) => Some(anchor.url()),
+            Self::MachineThread(anchor) => Some(anchor.url()),
+            Self::Agent { target, machine } => Some(
+                MentionRef::Agent {
+                    target: target.clone(),
+                    machine: machine.clone(),
+                }
+                .url(),
+            ),
+            Self::Project { id, machine } => Some(
+                MentionRef::Project {
+                    id: id.clone(),
+                    machine: machine.clone(),
+                }
+                .url(),
+            ),
+            Self::Web(_) | Self::Local(_) | Self::Quote(_) => None,
+        }
+    }
+
     pub(super) fn open(
         self,
         host: crate::store::ImageHost,
+        conversation: Option<&gpui::Entity<crate::store::WorkspaceStore>>,
         window: &mut gpui::Window,
         cx: &mut gpui::App,
     ) {
         match self {
             Self::Web(url) => cx.open_url(&url),
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
-            Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
+            Self::Thread(anchor) => crate::address::open_thread(
+                &MentionRef::Thread {
+                    id: anchor.thread_id,
+                    machine: None,
+                    position: anchor.position,
+                },
+                conversation,
+                window,
+                cx,
+            ),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Agent { .. } | Self::Project { .. } | Self::Quote(_) => {}
+            Self::Project { id, machine } => {
+                if let Some(open) = crate::address::project_action(
+                    &MentionRef::Project { id, machine },
+                    conversation,
+                    cx,
+                ) {
+                    window.dispatch_action(Box::new(open), cx);
+                }
+            }
+            Self::Agent { .. } | Self::Quote(_) => {}
         }
     }
 }

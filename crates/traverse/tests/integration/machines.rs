@@ -1,18 +1,15 @@
 use serde_json::Value;
-use tcode_client::ConnectionFailure;
 use tcode_client::host::Transport;
 use tcode_client::machines::{MACHINE_REFUSES, NOT_MEMBER};
 use tcode_client::pairing::{PairInvite, PairedHost, parse_pair_url};
+use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{
-    GroupAction, GroupDeviceAccess, MachineCaller, MachineRequest, MachineResponse,
-    PROTOCOL_VERSION, ProtocolError,
+    GroupAction, Inbound, MachineRequest, MachineResponse, PROTOCOL_VERSION, ProtocolError,
 };
 use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
 
-use crate::common::{
-    self, TestDir, offline_device as device, up, wait_reconnecting, wait_rejected, wait_state,
-};
+use crate::common::{self, TestDir, offline_device as device, up, wait_reconnecting, wait_state};
 use crate::real_host::{Machine, machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
@@ -191,19 +188,18 @@ fn only_the_group_s_machines_open_machine_streams_and_they_open_nothing_else() {
     tcode_traverse::block_on(as_b.close());
 }
 
-fn passes(result: Result<MachineResponse, ProtocolError>) -> bool {
+fn refused(result: Result<MachineResponse, ProtocolError>) -> bool {
     match result {
-        Ok(_) => true,
-        Err(e) if e.code == MACHINE_REFUSES => false,
+        Err(e) if e.code == MACHINE_REFUSES => true,
         Err(e) if e.code == NOT_MEMBER || e.code == "machine_unreachable" => {
             panic!("request never reached host: {}", e.code)
         }
-        Err(_) => true,
+        _ => false,
     }
 }
 
 #[test]
-fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a_label_reaches_every_member()
+fn moves_follow_accept_projects_and_invisibility_replies_always_come_back_and_a_label_reaches_every_member()
  {
     let (a_dir, b_dir) = (dir("gate-a"), dir("gate-b"));
     let (a, b) = (
@@ -212,63 +208,44 @@ fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a
     );
     join(&a, &b);
     let to_a = a.id();
-    let thread = || MachineRequest::Control {
-        caller: MachineCaller {
-            thread_id: "lead".into(),
-            title: "Lead".into(),
-            request_id: None,
-        },
-        tool: "start_thread".into(),
-        args: serde_json::json!({}),
-    };
-    let project = || MachineRequest::MoveStatus {
+    let project = || MachineRequest::MoveCommit {
         move_id: "move".into(),
     };
     let reply = || MachineRequest::ReportTaken {
         child_thread_id: "child".into(),
+        report: None,
     };
 
-    assert!(
-        passes(b.call(&to_a, thread()))
-            && !passes(b.call(&to_a, project()))
-            && passes(b.call(&to_a, reply()))
-    );
-
-    a.group(GroupAction::SetAcceptThreads(false));
-    let info = a.group(GroupAction::SetAcceptProjects(true)).group.unwrap();
-    assert_eq!((info.accept_threads, info.accept_projects), (false, true));
-    assert!(
-        !passes(b.call(&to_a, thread()))
-            && passes(b.call(&to_a, project()))
-            && passes(b.call(&to_a, reply()))
-    );
+    assert!(!refused(b.call(&to_a, project())) && !refused(b.call(&to_a, reply())));
+    let info = a
+        .group(GroupAction::SetAcceptProjects(false))
+        .group
+        .unwrap();
+    assert!(!info.accept_projects);
+    assert!(refused(b.call(&to_a, project())) && !refused(b.call(&to_a, reply())));
     b.eventually("the desk report what it takes", |state| {
         state.group.as_ref().is_some_and(|g| {
-            g.machines.iter().any(|m| {
-                m.id == to_a && m.accepts_threads == Some(false) && m.accepts_projects == Some(true)
-            })
+            g.machines
+                .iter()
+                .any(|m| m.id == to_a && m.accepts_projects == Some(false))
         })
     });
 
-    a.group(GroupAction::SetAcceptThreads(true));
-    for access in [GroupDeviceAccess::View, GroupDeviceAccess::None] {
-        let info = a.group(GroupAction::SetDeviceAccess(access)).group.unwrap();
-        assert_eq!(
-            (info.accept_threads, info.accept_projects),
-            (false, false),
-            "{access:?}"
-        );
-        assert!(
-            !passes(b.call(&to_a, thread()))
-                && !passes(b.call(&to_a, project()))
-                && passes(b.call(&to_a, reply()))
-        );
-    }
-    let info = a
-        .group(GroupAction::SetDeviceAccess(GroupDeviceAccess::Operate))
-        .group
-        .unwrap();
-    assert_eq!((info.accept_threads, info.accept_projects), (true, true));
+    a.group(GroupAction::SetAcceptProjects(true));
+    a.group(GroupAction::SetInvisible(true));
+    assert!(refused(b.call(&to_a, project())) && !refused(b.call(&to_a, reply())));
+    assert_eq!(a.link.roles().effective_inbound(), Inbound::Off);
+    assert!(
+        a.host()
+            .hosting(tcode_protocol::HostingAction::Group(
+                GroupAction::SetInbound(Inbound::ReadOnly)
+            ))
+            .is_err(),
+        "what invisibility covers stays locked"
+    );
+    a.group(GroupAction::SetInvisible(false));
+    assert_eq!(a.link.roles().effective_inbound(), Inbound::All);
+    assert!(!refused(b.call(&to_a, project())));
 
     let to_b = b.id();
     a.group(GroupAction::SetLabel {
@@ -282,6 +259,23 @@ fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a
                 .any(|m| m.id == to_b && m.label.as_deref() == Some("Travel laptop"))
         })
     });
+}
+
+#[test]
+fn invisibility_outlives_being_removed_from_the_group() {
+    let (a_dir, b_dir) = (dir("invisible-a"), dir("invisible-b"));
+    let (a, b) = (
+        Machine::start(&a_dir, "Desk"),
+        Machine::start(&b_dir, "Laptop"),
+    );
+    join(&a, &b);
+    b.group(GroupAction::SetInvisible(true));
+    a.group(GroupAction::RemoveMachine(b.id()));
+    b.eventually("the laptop learn it was removed", |state| {
+        state.group.is_none()
+    });
+    let roles = b.state().roles.unwrap();
+    assert!(roles.invisible && roles.effective_inbound() == Inbound::Off);
 }
 
 fn pair(machine: &Machine, dev: &DeviceIdentity) -> PairedHost {
@@ -319,25 +313,62 @@ fn command_accepted(transport: &Transport, id: u64) -> bool {
 }
 
 #[test]
-fn a_device_connected_before_view_only_comes_back_unable_to_change_anything() {
+fn view_only_and_invisibility_hold_without_a_group_and_a_device_cannot_close_a_machine_with_no_way_back()
+ {
     let (desk_dir, phone_dir) = (dir("view"), dir("view-phone"));
     let desk = Machine::start(&desk_dir, "Desk");
     let phone = device(&phone_dir, "Phone");
     let saved = pair(&desk, &phone);
-    desk.group(GroupAction::Create {
-        name: "Home".into(),
-    });
     let transport = tcode_traverse::connect(&saved, &phone);
     wait_state(&transport, up);
     assert!(command_accepted(&transport, 1));
 
-    desk.group(GroupAction::SetDeviceAccess(GroupDeviceAccess::View));
+    let set = |id: u64, action: Value| {
+        ask(
+            &transport,
+            id,
+            serde_json::json!({"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": action}}}}),
+        )
+    };
+    let answer = set(
+        2,
+        serde_json::json!({"type": "set_invisible", "content": true}),
+    );
+    assert!(answer["content"]["result"].get("Err").is_some(), "{answer}");
+    let answer = set(
+        3,
+        serde_json::json!({"type": "set_view_only", "content": true}),
+    );
+    assert!(answer["content"]["result"].get("Err").is_some(), "{answer}");
+    assert!(!desk.state().roles.unwrap().view_only);
+
+    desk.host()
+        .set_own_interfaces(tcode_protocol::OwnInterfaces {
+            window: false,
+            browser: true,
+        });
+    let view_only = |id: u64, on: bool| {
+        format!(
+            "{}\n",
+            serde_json::json!({"id": id, "payload": {"type": "query", "content": {"type": "hosting", "content": {"action": {"type": "group", "content": {"type": "set_view_only", "content": on}}}}}})
+        )
+    };
+    transport
+        .to_host
+        .send_blocking(view_only(4, true) + &view_only(40, false))
+        .unwrap();
     wait_reconnecting(&transport);
+    let answer = std::iter::from_fn(|| transport.from_host.try_recv().ok())
+        .map(|line| serde_json::from_str::<Value>(line.trim_end()).unwrap())
+        .find(|val| val["content"]["id"].as_u64() == Some(4))
+        .expect("the change was answered before the connection closed");
+    assert!(answer["content"]["result"].get("Ok").is_some(), "{answer}");
+    assert!(desk.state().group.is_none() && desk.state().roles.unwrap().view_only);
     wait_state(&transport, up);
-    assert!(!command_accepted(&transport, 2));
+    assert!(!command_accepted(&transport, 5));
     let scope = ask(
         &transport,
-        3,
+        6,
         serde_json::json!({"type": "subscribe", "content": {"topic": {"type": "scope"}, "after": null}}),
     );
     assert_eq!(
@@ -350,19 +381,23 @@ fn a_device_connected_before_view_only_comes_back_unable_to_change_anything() {
             &serde_json::json!(true)
         )
     );
-    let index = ask(
-        &transport,
-        4,
-        serde_json::json!({"type": "subscribe", "content": {"topic": {"type": "index"}, "after": null}}),
-    );
-    assert_eq!(index["content"]["event"]["type"], "index_snapshot");
     let ping = ask(
         &transport,
-        5,
+        7,
         serde_json::json!({"type": "query", "content": {"type": "ping"}}),
     );
     assert_eq!(ping["content"]["result"]["Ok"]["type"], "pong");
 
-    desk.group(GroupAction::SetDeviceAccess(GroupDeviceAccess::None));
-    wait_rejected(&transport, ConnectionFailure::AccessClosed);
+    desk.group(GroupAction::SetInvisible(true));
+    wait_state(&transport, |state| {
+        matches!(
+            state,
+            ConnectionState::Reconnecting {
+                reason: Some(ConnectionFailure::AccessClosed),
+                ..
+            }
+        )
+    });
+    desk.group(GroupAction::SetInvisible(false));
+    wait_state(&transport, up);
 }

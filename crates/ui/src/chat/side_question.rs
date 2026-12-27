@@ -725,10 +725,12 @@ fn detail(
     let touch = place.touch;
     let id = asked.id;
     let muted = cx.theme().muted_foreground;
+    let image_host = place.store.read(cx).image_host();
     let markdown = |state: &Entity<MarkdownState>| {
         MarkdownView::new(state)
             .compact_headings(true)
             .selectable(true)
+            .image_host(image_host)
     };
     let question = shown.map(|shown| {
         div()

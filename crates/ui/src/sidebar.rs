@@ -723,6 +723,7 @@ impl ProjectMenu {
 #[derive(Clone)]
 struct HostMenu {
     host: HostKey,
+    leave: bool,
     projects: Option<Vec<(ProjectKey, String)>>,
     sort: Option<String>,
 }
@@ -749,7 +750,7 @@ impl HostMenu {
                 SortProjects(host.clone()),
             );
         }
-        let menu = menu.separator().when(*host != HostKey::Local, |menu| {
+        let menu = menu.separator().when(self.leave, |menu| {
             menu.menu(tr!("hosts.disconnect"), LeaveHost(host.clone()))
         });
         menu.menu(tr!("sidebar.manage_hosts"), ManageHosts)

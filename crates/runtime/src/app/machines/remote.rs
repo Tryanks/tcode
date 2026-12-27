@@ -1,25 +1,19 @@
-use control_mcp::params::RunOp;
+use control_mcp::params::{RunOp, ThreadOp};
 use control_mcp::{
-    ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams, Outcome, RunChange,
-    RunResult, SendResponse, StartThreadOnMachineParams, StartThreadResponse,
+    BatchResponse, ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams,
+    NotifyWhenParams, Outcome, RunResult, SendResponse, StartThreadOnMachineParams,
+    StartThreadResponse, UpdateThreadsParams,
 };
 use tcode_client::machines::{MACHINE_UNREACHABLE, MachineInfo, MachineLink, NO_GROUP};
-use tcode_core::control::{ControlWatch, RemoteChild, RemoteChildOp, RemoteChildState, WatchEvent};
-use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
+use tcode_core::control::{
+    ControlWatch, Owed, OwedItem, OwedOp, RemoteChild, RemoteChildOp, RemoteChildState,
+    RemoteDispatch,
+};
+use tcode_protocol::{Hidden, MachineCaller, MachineRequest, MachineResponse};
 
-use super::MachinePeer;
+use super::owed::{Delivery, Heard, heard};
 use crate::app::control::{Answer, Caller, finish_on_host};
 use crate::app::*;
-
-pub(super) struct Callback {
-    pub(super) thread_id: String,
-    pub(super) from_thread_id: String,
-    pub(super) from_title: String,
-    pub(super) text: String,
-    pub(super) report: Option<String>,
-    pub(super) state: Option<RemoteChildState>,
-    pub(super) watch: Option<String>,
-}
 
 type Forwarded = Result<serde_json::Value, ProtocolError>;
 
@@ -48,8 +42,8 @@ impl AppState {
     fn may_reach_machines(&self, caller: &Caller) -> Result<MachineLink, String> {
         if !self.settings.control.machines {
             return Err(
-                "refused: Settings → Control does not let this machine's threads reach the \
-                 other machines of its group"
+                "refused: \"Let threads use the other machines of the group\" is off in \
+                 Settings → Control on this machine"
                     .into(),
             );
         }
@@ -66,7 +60,7 @@ impl AppState {
         caller: &Caller,
         machine: String,
         op: ControlOp,
-        request_id: Option<String>,
+        attachments: Vec<Attachment>,
         cx: &mut HostCx,
         finish: impl FnOnce(
             &mut AppState,
@@ -77,22 +71,96 @@ impl AppState {
         + Send
         + 'static,
     ) -> Answer {
+        self.forward_unless_refused(caller, machine, op, attachments, cx, finish, |_, _| {})
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn forward_unless_refused(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        op: ControlOp,
+        attachments: Vec<Attachment>,
+        cx: &mut HostCx,
+        finish: impl FnOnce(
+            &mut AppState,
+            &MachineInfo,
+            Forwarded,
+            &mut HostCx,
+        ) -> Result<serde_json::Value, String>
+        + Send
+        + 'static,
+        not_sent: impl FnOnce(&mut AppState, &mut HostCx) + Send + 'static,
+    ) -> Answer {
         let link = match self.may_reach_machines(caller) {
             Ok(link) => link,
-            Err(refusal) => return Answer::Now(Err(refusal)),
+            Err(refusal) => {
+                not_sent(self, cx);
+                return Answer::Now(Err(refusal));
+            }
         };
+        let mut args = op.args();
+        let request_id = args["request_id"].as_str().map(str::to_owned);
+        let sends_attachments = !attachments.is_empty();
+        if sends_attachments {
+            args[super::threads::SENT_ATTACHMENTS] = match serde_json::to_value(attachments) {
+                Ok(attachments) => attachments,
+                Err(error) => {
+                    not_sent(self, cx);
+                    return Answer::Now(Err(error.to_string()));
+                }
+            };
+        }
         let request = MachineRequest::Control {
             caller: self.machine_caller(&caller.thread_id, request_id),
             tool: op.tool_name().to_owned(),
-            args: op.args(),
+            args,
         };
+        if sends_attachments
+            && serde_json::to_vec(&request).map_or(0, |line| line.len())
+                > tcode_protocol::MAX_LINE_BYTES
+        {
+            not_sent(self, cx);
+            return Answer::Now(Err(format!(
+                "refused: the attachments together are more than one request to another machine \
+                 carries ({} MB once encoded); send fewer or smaller ones, in separate messages",
+                tcode_protocol::MAX_LINE_BYTES / (1024 * 1024)
+            )));
+        }
+        let written = matches!(op, ControlOp::StartThread(_)).then(|| self.store_write_barrier(cx));
         let host_cx = cx.clone();
         let (sent, answer) = smol::channel::bounded(1);
         HostCx::spawn_detached(cx, async move {
+            if let Some(written) = written
+                && let Ok(Err(error)) | Err(error) = written
+                    .recv()
+                    .await
+                    .map_err(|_| "the session store writer stopped".to_owned())
+            {
+                let _ = sent
+                    .send(Err(format!(
+                        "this machine could not record the dispatch before sending it: {error}"
+                    )))
+                    .await;
+                return;
+            }
             let info = match member(&link, &machine).await {
+                Ok(info) if sends_attachments && !takes_attachments(&info) => Err(format!(
+                    "refused: machine \"{}\" runs an older Tcode, which takes no attachments \
+                     from other machines",
+                    info.title()
+                )),
+                found => found,
+            };
+            let info = match info {
                 Ok(info) => info,
                 Err(refusal) => {
-                    let _ = sent.send(Err(refusal)).await;
+                    let refusal = finish_on_host(host_cx, move |state, cx| {
+                        not_sent(state, cx);
+                        Err(refusal)
+                    })
+                    .await;
+                    let _ = sent.send(refusal).await;
                     return;
                 }
             };
@@ -101,7 +169,7 @@ impl AppState {
                 let reached = answer.is_ok();
                 let left = answer
                     .as_ref()
-                    .is_err_and(|error| error.code == tcode_client::machines::NOT_MEMBER);
+                    .is_err_and(|error| error.code == tcode_client::machines::MACHINE_REMOVED);
                 let answer = answer.and_then(|response| match response {
                     MachineResponse::Control(value) => Ok(value),
                     other => Err(ProtocolError {
@@ -131,23 +199,17 @@ impl AppState {
         op: ControlOp,
         cx: &mut HostCx,
     ) -> Answer {
+        if let Some(answer) = self.owed_op_call(caller, &machine, &op, cx) {
+            return answer;
+        }
         let thread = caller.thread_id.clone();
         match op {
-            op @ (ControlOp::ListProjects(_)
-            | ControlOp::ListThreads(_)
-            | ControlOp::GetThread(_)
-            | ControlOp::Outline(_)
-            | ControlOp::Read(_)
-            | ControlOp::SearchInItem(_)
-            | ControlOp::ListProviders(_)
-            | ControlOp::RespondInput(_)
-            | ControlOp::RespondApproval(_)) => {
-                self.forward(caller, machine, op, None, cx, |_, info, answer, _| {
-                    answer.map_err(|error| from_machine(info, error))
-                })
-            }
             ControlOp::SendMessage(mut params) => {
-                let request_id = params.request_id.clone();
+                let attachments =
+                    match self.attachments_to_send(caller, params.attachments.take(), cx) {
+                        Ok(attachments) => attachments,
+                        Err(refusal) => return Answer::Now(Err(refusal)),
+                    };
                 let mode = params.mode.take().unwrap_or(control_mcp::SendMode::Steer);
                 let opens = !matches!(mode, control_mcp::SendMode::Schedule { .. });
                 params.mode = Some(mode);
@@ -155,7 +217,7 @@ impl AppState {
                     caller,
                     machine,
                     ControlOp::SendMessage(params),
-                    request_id,
+                    attachments,
                     cx,
                     move |state, info, answer, cx| {
                         let mut value = answer.map_err(|error| from_machine(info, error))?;
@@ -183,29 +245,40 @@ impl AppState {
                 )
             }
             ControlOp::ControlThread(params) => {
-                self.forward_control_thread(caller, machine, params, cx)
+                self.route_control_thread(caller, machine, params, cx)
             }
-            ControlOp::NotifyWhen(params) => {
-                let request_id = params.request_id.clone();
-                let events = params.events.clone();
-                self.forward(
+            ControlOp::UpdateThreads(params) => {
+                self.route_update_threads(caller, machine, params, cx)
+            }
+            ControlOp::NotifyWhen(mut params) => {
+                let id = params
+                    .request_id
+                    .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+                    .clone();
+                let expected = self.expect_watch_elsewhere(&thread, &machine, &id, &params, cx);
+                let (lead, there, watch) = (thread.clone(), machine.clone(), id.clone());
+                let answer = self.forward(
                     caller,
                     machine,
                     ControlOp::NotifyWhen(params),
-                    request_id,
+                    Vec::new(),
                     cx,
                     move |state, info, answer, cx| {
-                        let value = answer.map_err(|error| from_machine(info, error))?;
-                        state.watching_elsewhere(&thread, info, &value, events, cx);
-                        Ok(value)
+                        let value = answer.as_ref().ok();
+                        state.watching_elsewhere(&thread, &info.id, &id, value, expected, cx);
+                        answer.map_err(|error| from_machine(info, error))
                     },
-                )
+                );
+                if expected && matches!(answer, Answer::Now(Err(_))) {
+                    self.watching_elsewhere(&lead, &there, &watch, None, true, cx);
+                }
+                answer
             }
             ControlOp::CancelNotify(params) => self.forward(
                 caller,
                 machine,
                 ControlOp::CancelNotify(params),
-                None,
+                Vec::new(),
                 cx,
                 move |state, info, answer, cx| {
                     let value = answer.map_err(|error| from_machine(info, error))?;
@@ -226,10 +299,9 @@ impl AppState {
                     Ok(value)
                 },
             ),
-            other => Answer::Now(Err(format!(
-                "`{}` runs on this machine only: omit machine",
-                other.tool_name()
-            ))),
+            op => self.forward(caller, machine, op, Vec::new(), cx, |_, info, answer, _| {
+                answer.map_err(|error| from_machine(info, error))
+            }),
         }
     }
 
@@ -240,100 +312,330 @@ impl AppState {
         params: ControlThreadParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let thread = caller.thread_id.clone();
-        let changes = params.changes.clone();
-        let request_id = params.request_id.clone();
         self.forward(
             caller,
             machine,
             ControlOp::ControlThread(params),
-            request_id,
+            Vec::new(),
             cx,
-            move |state, info, answer, cx| match answer {
-                Ok(value) => {
-                    if let Ok(response) =
-                        serde_json::from_value::<ControlThreadResponse>(value.clone())
-                    {
-                        for (change, result) in changes.iter().zip(&response.results) {
-                            if result.result.outcome != Outcome::Applied {
-                                continue;
-                            }
-                            if change.op == RunOp::Cancel {
-                                state.remote_child_done(
-                                    &thread,
-                                    &info.id,
-                                    &change.thread_id,
-                                    RemoteChildOp::Cancel,
-                                    cx,
-                                );
-                            }
-                        }
-                    }
-                    Ok(value)
-                }
-                Err(error) if error.code == MACHINE_UNREACHABLE => {
-                    let results = changes
-                        .into_iter()
-                        .map(|change| state.keep_for_later(&thread, info, change, &error, cx))
-                        .collect();
-                    serde_json::to_value(ControlThreadResponse { results })
-                        .map_err(|error| error.to_string())
-                }
-                Err(error) => Err(from_machine(info, error)),
-            },
+            |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
         )
     }
 
-    fn keep_for_later(
+    fn own_remote_child(&self, lead: &str, machine: &str, thread: &str) -> Option<RemoteChild> {
+        self.find_meta(lead)?
+            .remote_children
+            .into_iter()
+            .find(|child| {
+                child.subagent
+                    && child.machine == machine
+                    && child.thread_id == thread
+                    && child.state != RemoteChildState::MachineLeft
+            })
+    }
+
+    fn owes_children_there(&self, caller: &Caller) -> bool {
+        caller.space.is_none() && self.settings.control.machines
+    }
+
+    fn owed_op_call(
+        &mut self,
+        caller: &Caller,
+        machine: &str,
+        op: &ControlOp,
+        cx: &mut HostCx,
+    ) -> Option<Answer> {
+        if !self.owes_children_there(caller) {
+            return None;
+        }
+        let lead = caller.thread_id.clone();
+        let own =
+            |state: &Self, thread: &str| state.own_remote_child(&lead, machine, thread).is_some();
+        match op {
+            ControlOp::RespondInput(params) if own(self, &params.thread_id) => {
+                let Some(asked) = &params.question_id else {
+                    return Some(Answer::Now(Err(format!(
+                        "refused: name question_id: an answer to your subagent {} on machine \
+                         {machine} is bound to the question it answers",
+                        params.thread_id
+                    ))));
+                };
+                let args = serde_json::to_value(params).ok()?;
+                let key = format!("answer:{lead}:{machine}:{}:{asked}", params.thread_id);
+                Some(self.owe_answer(&lead, machine, &params.thread_id, false, key, args, cx))
+            }
+            ControlOp::RespondApproval(params) if own(self, &params.thread_id) => {
+                let Some(asked) = &params.approval_id else {
+                    return Some(Answer::Now(Err(format!(
+                        "refused: name approval_id: an answer to your subagent {} on machine \
+                         {machine} is bound to the approval it answers",
+                        params.thread_id
+                    ))));
+                };
+                let args = serde_json::to_value(params).ok()?;
+                let key = format!("answer:{lead}:{machine}:{}:{asked}", params.thread_id);
+                Some(self.owe_answer(&lead, machine, &params.thread_id, true, key, args, cx))
+            }
+            _ => None,
+        }
+    }
+
+    fn route_control_thread(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        params: ControlThreadParams,
+        cx: &mut HostCx,
+    ) -> Answer {
+        let lead = caller.thread_id.clone();
+        let owed: Vec<Option<RemoteChildOp>> = params
+            .changes
+            .iter()
+            .map(|change| {
+                let op = match change.op {
+                    RunOp::Cancel => RemoteChildOp::Cancel,
+                    RunOp::Interrupt => RemoteChildOp::Interrupt,
+                    _ => return None,
+                };
+                self.own_remote_child(&lead, &machine, &change.thread_id)
+                    .map(|_| op)
+            })
+            .collect();
+        if !self.owes_children_there(caller) || owed.iter().all(Option::is_none) {
+            return self.forward_control_thread(caller, machine, params, cx);
+        }
+        let ControlThreadParams {
+            changes,
+            request_id,
+        } = params;
+        let remember = request_id
+            .as_ref()
+            .map(|id| format!("{lead}/control_thread@{machine}/{id}"));
+        if let Some(answer) = remember.as_deref().and_then(|key| self.answered(key)) {
+            return Answer::Now(Ok(answer));
+        }
+        let (gather, answer) = Gather::new(
+            changes.len(),
+            remember,
+            |results| {
+                serde_json::to_value(ControlThreadResponse { results }).map_err(|e| e.to_string())
+            },
+            cx,
+        );
+        let mut rest = Vec::new();
+        for (at, (change, op)) in changes.into_iter().zip(owed).enumerate() {
+            match op {
+                Some(op) => self.owe_item(
+                    &lead,
+                    &machine,
+                    at,
+                    change.thread_id,
+                    op,
+                    &gather,
+                    cx,
+                    |result| RunResult {
+                        result,
+                        new_thread_id: None,
+                    },
+                ),
+                None => rest.push((at, change)),
+            }
+        }
+        if !rest.is_empty() {
+            let (at, changes): (Vec<usize>, Vec<_>) = rest.into_iter().unzip();
+            let targets = changes.iter().map(|c| c.thread_id.clone()).collect();
+            let forwarded = self.forward_control_thread(
+                caller,
+                machine,
+                ControlThreadParams {
+                    changes,
+                    request_id,
+                },
+                cx,
+            );
+            gather.forwarded(
+                forwarded,
+                at,
+                targets,
+                cx,
+                |value| {
+                    serde_json::from_value::<ControlThreadResponse>(value)
+                        .ok()
+                        .map(|response| response.results)
+                },
+                |result| RunResult {
+                    result,
+                    new_thread_id: None,
+                },
+            );
+        }
+        answer
+    }
+
+    fn route_update_threads(
+        &mut self,
+        caller: &Caller,
+        machine: String,
+        params: UpdateThreadsParams,
+        cx: &mut HostCx,
+    ) -> Answer {
+        let lead = caller.thread_id.clone();
+        let owed: Vec<bool> = params
+            .changes
+            .iter()
+            .map(|change| {
+                matches!(change.op, ThreadOp::Settle)
+                    && self
+                        .own_remote_child(&lead, &machine, &change.thread_id)
+                        .is_some()
+            })
+            .collect();
+        if !self.owes_children_there(caller)
+            || params.dry_run == Some(true)
+            || !owed.contains(&true)
+        {
+            return self.forward(
+                caller,
+                machine,
+                ControlOp::UpdateThreads(params),
+                Vec::new(),
+                cx,
+                |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
+            );
+        }
+        let UpdateThreadsParams { changes, dry_run } = params;
+        let (gather, answer) = Gather::new(
+            changes.len(),
+            None,
+            |results| serde_json::to_value(BatchResponse { results }).map_err(|e| e.to_string()),
+            cx,
+        );
+        let mut rest = Vec::new();
+        for (at, (change, owed)) in changes.into_iter().zip(owed).enumerate() {
+            if owed {
+                self.owe_item(
+                    &lead,
+                    &machine,
+                    at,
+                    change.thread_id,
+                    RemoteChildOp::Settle,
+                    &gather,
+                    cx,
+                    |result| result,
+                );
+            } else {
+                rest.push((at, change));
+            }
+        }
+        if !rest.is_empty() {
+            let (at, changes): (Vec<usize>, Vec<_>) = rest.into_iter().unzip();
+            let targets = changes.iter().map(|c| c.thread_id.clone()).collect();
+            let forwarded = self.forward(
+                caller,
+                machine,
+                ControlOp::UpdateThreads(UpdateThreadsParams { changes, dry_run }),
+                Vec::new(),
+                cx,
+                |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
+            );
+            gather.forwarded(
+                forwarded,
+                at,
+                targets,
+                cx,
+                |value| {
+                    serde_json::from_value::<BatchResponse>(value)
+                        .ok()
+                        .map(|response| response.results)
+                },
+                |result| result,
+            );
+        }
+        answer
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn owe_item<T: Send + 'static>(
         &mut self,
         lead: &str,
-        info: &MachineInfo,
-        change: RunChange,
-        error: &ProtocolError,
+        machine: &str,
+        at: usize,
+        thread: String,
+        op: RemoteChildOp,
+        gather: &Gather<T>,
         cx: &mut HostCx,
-    ) -> RunResult {
-        let op = match change.op {
-            RunOp::Cancel => Some(RemoteChildOp::Cancel),
-            RunOp::Interrupt => Some(RemoteChildOp::Interrupt),
-            _ => None,
-        };
-        let own = self.find_meta(lead).is_some_and(|meta| {
-            meta.remote_children
-                .iter()
-                .any(|child| child.machine == info.id && child.thread_id == change.thread_id)
-        });
-        let result = |outcome, reason: String| RunResult {
-            result: control_mcp::BatchResult {
-                target: change.thread_id.clone(),
-                outcome,
-                reason: Some(reason),
-                side_effects: None,
-            },
-            new_thread_id: None,
-        };
-        match op {
-            Some(op) if own => {
-                self.change_meta(lead, cx, |meta| {
-                    for child in &mut meta.remote_children {
-                        if child.machine == info.id
-                            && child.thread_id == change.thread_id
-                            && !(child.pending == Some(RemoteChildOp::Cancel)
-                                && op == RemoteChildOp::Interrupt)
-                        {
-                            child.pending = Some(op);
-                        }
-                    }
-                });
-                result(
-                    Outcome::Applied,
-                    format!(
-                        "queued: machine \"{}\" cannot be reached now; it is sent when it can be",
-                        info.title()
-                    ),
-                )
-            }
-            _ => result(Outcome::Failed, from_machine(info, error.clone())),
+        wrap: fn(control_mcp::BatchResult) -> T,
+    ) {
+        let (kept, target, machine_id) = (gather.clone(), thread.clone(), machine.to_owned());
+        let refused = self.owe_child_op(
+            lead,
+            machine,
+            &thread,
+            op,
+            cx,
+            Box::new(move |state, delivery, _| {
+                kept.put(
+                    state,
+                    at,
+                    wrap(run_result(&target, &machine_id, delivery).result),
+                );
+            }),
+        );
+        if let Err(error) = refused {
+            let result = run_result(&thread, machine, Delivery::Refused(error.message)).result;
+            gather.put(self, at, wrap(result));
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn owe_answer(
+        &mut self,
+        lead: &str,
+        machine: &str,
+        thread: &str,
+        approval: bool,
+        id: String,
+        args: serde_json::Value,
+        cx: &mut HostCx,
+    ) -> Answer {
+        let (sent, answer) = smol::channel::bounded(1);
+        let (target, machine_id) = (thread.to_owned(), machine.to_owned());
+        let owed = Owed {
+            id,
+            machine: machine.to_owned(),
+            to_thread: thread.to_owned(),
+            from_thread: lead.to_owned(),
+            item: OwedItem::Op {
+                op: OwedOp::Answer { approval, args },
+            },
+        };
+        self.owe(
+            owed,
+            cx,
+            Some(Box::new(move |_, delivery, _| {
+                let answered = match delivery {
+                    Delivery::Applied => Ok(serde_json::json!({
+                        "thread_id": target, "machine": machine_id, "answered": true,
+                    })),
+                    Delivery::Queued(error) => Ok(serde_json::json!({
+                        "thread_id": target, "machine": machine_id, "answered": false,
+                        "queued": format!("{} ({}); the answer is sent when it can be", error.message, error.code),
+                    })),
+                    Delivery::Lapsed(reason) => Err(format!(
+                        "refused: that request is no longer pending in thread {target}{}",
+                        reason.map(|reason| format!(": {reason}")).unwrap_or_default()
+                    )),
+                    Delivery::Refused(reason) => Err(format!("refused: {reason}")),
+                };
+                let _ = sent.try_send(answered);
+            })),
+        );
+        Answer::Later(cx.spawn_background(async move {
+            answer
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("the host stopped before the call finished".into()))
+        }))
     }
 
     pub(in crate::app) fn op_list_machines(
@@ -350,17 +652,22 @@ impl AppState {
             let machines = link.machines(true).await.map_err(no_group)?;
             let machines: Vec<serde_json::Value> = machines
                 .iter()
+                .filter(|info| info.this_machine || info.hidden != Some(Hidden::FromGroup))
                 .map(|info| {
-                    serde_json::json!({
+                    let mut listed = serde_json::json!({
                         "id": info.id,
                         "name": info.title(),
                         "host_name": info.name,
                         "this_machine": info.this_machine,
                         "reachable": info.reachable,
-                        "accepts_threads": info.accepts_threads,
                         "accepts_projects": info.accepts_projects,
                         "same_version": info.protocol_ok,
-                    })
+                    });
+                    match info.inbound {
+                        Some(inbound) => listed["inbound"] = serde_json::json!(inbound),
+                        None => listed["accepts_threads"] = serde_json::json!(info.accepts_threads),
+                    }
+                    listed
                 })
                 .collect();
             Ok(serde_json::json!({ "machines": machines }))
@@ -370,12 +677,16 @@ impl AppState {
     pub(in crate::app) fn op_start_thread_on_machine(
         &mut self,
         caller: &Caller,
-        params: StartThreadOnMachineParams,
+        mut params: StartThreadOnMachineParams,
         cx: &mut HostCx,
     ) -> Answer {
         if params.request_id.trim().is_empty() {
             return Answer::Now(Err("request_id must not be empty".into()));
         }
+        let attachments = match self.attachments_to_send(caller, params.attachments.take(), cx) {
+            Ok(attachments) => attachments,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let subagent = params.subagent.unwrap_or(false);
         if subagent
             && self
@@ -391,18 +702,59 @@ impl AppState {
         let thread = caller.thread_id.clone();
         let request_id = params.request_id.clone();
         let machine = params.machine.clone();
-        self.forward(
+        let title = params.title.clone().unwrap_or_default();
+        let start = params.start_thread();
+        if subagent {
+            let now = cx.clock().unix_secs();
+            self.change_meta(&thread, cx, |meta| {
+                if !meta.remote_dispatches.iter().any(|dispatch| {
+                    dispatch.machine == machine && dispatch.request_id == request_id
+                }) {
+                    meta.remote_dispatches.push(RemoteDispatch {
+                        machine: machine.clone(),
+                        request_id: request_id.clone(),
+                        title,
+                        sent_at: now,
+                    });
+                }
+            });
+        }
+        let forget_dispatch = {
+            let (thread, machine, request_id) =
+                (thread.clone(), machine.clone(), request_id.clone());
+            move |state: &mut AppState, cx: &mut HostCx| {
+                state.change_meta(&thread, cx, |meta| {
+                    meta.remote_dispatches.retain(|dispatch| {
+                        !(dispatch.machine == machine && dispatch.request_id == request_id)
+                    });
+                });
+            }
+        };
+        let not_sent = forget_dispatch.clone();
+        self.forward_unless_refused(
             caller,
-            machine,
-            ControlOp::StartThread(params.start_thread()),
-            Some(request_id.clone()),
+            machine.clone(),
+            ControlOp::StartThread(start),
+            attachments,
             cx,
             move |state, info, answer, cx| {
+                if let Err(error) = &answer
+                    && error.code != MACHINE_UNREACHABLE
+                {
+                    forget_dispatch(state, cx);
+                }
                 let value = answer.map_err(|error| from_machine(info, error))?;
                 let started: StartThreadResponse = serde_json::from_value(value)
                     .map_err(|error| format!("the machine's answer was not understood: {error}"))?;
                 if subagent {
-                    state.remember_remote_child(&thread, info, &started, &request_id, cx);
+                    state.remember_remote_child(
+                        &thread,
+                        &info.id,
+                        &started.thread_id,
+                        &started.title,
+                        &request_id,
+                        cx,
+                    );
                 }
                 Ok(serde_json::json!({
                     "thread_id": started.thread_id,
@@ -414,29 +766,38 @@ impl AppState {
                     "worktree_branch": started.worktree_branch,
                 }))
             },
+            move |state, cx| {
+                if subagent {
+                    not_sent(state, cx);
+                }
+            },
         )
     }
 
-    fn remember_remote_child(
+    pub(super) fn remember_remote_child(
         &mut self,
         lead: &str,
-        info: &MachineInfo,
-        started: &StartThreadResponse,
+        machine: &str,
+        thread: &str,
+        title: &str,
         request_id: &str,
         cx: &mut HostCx,
     ) {
         let now = cx.clock().unix_secs();
         self.change_meta(lead, cx, |meta| {
+            meta.remote_dispatches.retain(|dispatch| {
+                !(dispatch.machine == machine && dispatch.request_id == request_id)
+            });
             if meta.remote_children.iter().any(|child| {
-                child.machine == info.id
-                    && (child.request_id == request_id || child.thread_id == started.thread_id)
+                child.machine == machine
+                    && (child.request_id == request_id || child.thread_id == thread)
             }) {
                 return;
             }
             meta.remote_children.push(RemoteChild {
-                machine: info.id.clone(),
-                thread_id: started.thread_id.clone(),
-                title: started.title.clone(),
+                machine: machine.to_owned(),
+                thread_id: thread.to_owned(),
+                title: title.to_owned(),
                 request_id: request_id.to_owned(),
                 subagent: true,
                 state: RemoteChildState::Running,
@@ -444,11 +805,13 @@ impl AppState {
                 pending: None,
                 report_taken: None,
                 report_taken_unsent: false,
+                turn: None,
+                heard: Vec::new(),
             });
         });
     }
 
-    fn mutate_remote_child(
+    pub(super) fn mutate_remote_child(
         &mut self,
         lead: &str,
         machine: &str,
@@ -479,74 +842,27 @@ impl AppState {
         });
     }
 
-    fn remote_child_done(
+    fn owe_child_op(
         &mut self,
         lead: &str,
         machine: &str,
         thread: &str,
         op: RemoteChildOp,
         cx: &mut HostCx,
-    ) {
-        let now = cx.clock().unix_secs();
-        self.mutate_remote_child(lead, machine, thread, cx, |child| {
-            if child.pending == Some(op) {
-                child.pending = None;
-            }
-            let state = match op {
-                RemoteChildOp::Cancel => Some(RemoteChildState::Cancelled),
-                RemoteChildOp::Settle => Some(RemoteChildState::Settled),
-                RemoteChildOp::Interrupt => None,
-            };
-            if let Some(state) = state {
-                child.state = state;
-                child.updated_at = now;
-            }
-        });
-    }
-
-    pub(in crate::app) fn settle_remote_children(&mut self, lead: &str, cx: &mut HostCx) {
-        self.change_meta(lead, cx, |meta| {
-            for child in &mut meta.remote_children {
-                if child.subagent
-                    && matches!(
-                        child.state,
-                        RemoteChildState::Reported | RemoteChildState::Failed
-                    )
-                    && child.pending.is_none()
-                {
-                    child.pending = Some(RemoteChildOp::Settle);
-                }
-            }
-        });
-        let machines: BTreeSet<String> = self
-            .find_meta(lead)
-            .into_iter()
-            .flat_map(|meta| meta.remote_children)
-            .filter(|child| child.pending == Some(RemoteChildOp::Settle))
-            .map(|child| child.machine)
-            .collect();
-        for machine in machines {
-            self.send_remote_child_work(Some(&machine), cx);
-        }
-    }
-
-    pub(crate) fn control_remote_child(
-        &mut self,
-        lead: &str,
-        machine: &str,
-        thread: &str,
-        op: RemoteChildOp,
-        cx: &mut HostCx,
-    ) -> HostTask<Result<(), ProtocolError>> {
+        delivered: super::owed::Delivered,
+    ) -> Result<(), ProtocolError> {
         let refused = |message: &str| ProtocolError::new("remote_child_state", message);
-        let Some(mut child) = self.find_meta(lead).and_then(|meta| {
-            meta.remote_children
-                .into_iter()
-                .find(|child| child.machine == machine && child.thread_id == thread)
-        }) else {
-            let error = refused("This thread did not start that thread on that machine.");
-            return cx.spawn_background(async move { Err(error) });
+        let Some(child) = self.own_remote_child(lead, machine, thread) else {
+            return Err(refused(
+                "This thread did not start that thread on that machine.",
+            ));
         };
+        let owed = self.owed_ops_to(lead, machine, thread);
+        let pending = |kind: fn(&OwedOp) -> bool| {
+            owed.iter()
+                .any(|owed| matches!(&owed.item, OwedItem::Op { op } if kind(op)))
+        };
+        let cancelling = pending(|op| matches!(op, OwedOp::Cancel { .. }));
         let open = matches!(
             child.state,
             RemoteChildState::Reported | RemoteChildState::Failed
@@ -559,36 +875,121 @@ impl AppState {
                     RemoteChildState::Running | RemoteChildState::Interrupted
                 ) || open
             }
-            RemoteChildOp::Settle => child.subagent && open,
+            RemoteChildOp::Settle => open,
         };
-        match child.pending {
-            Some(RemoteChildOp::Cancel)
-                if matches!(op, RemoteChildOp::Cancel | RemoteChildOp::Interrupt) =>
-            {
-                return cx.spawn_background(async { Ok(()) });
+        match op {
+            RemoteChildOp::Cancel | RemoteChildOp::Interrupt if cancelling => {
+                delivered(
+                    self,
+                    Delivery::Queued(ProtocolError::new(
+                        "queued",
+                        "a cancel of that thread is already on its way",
+                    )),
+                    cx,
+                );
+                return Ok(());
             }
-            Some(RemoteChildOp::Cancel) => {
-                let error = refused("A cancel of that thread is still to be sent.");
-                return cx.spawn_background(async move { Err(error) });
+            RemoteChildOp::Settle if cancelling => {
+                return Err(refused("A cancel of that thread is still to be sent."));
             }
             _ if !fits => {
-                let error = refused("That thread is not in a state this asks of it.");
-                return cx.spawn_background(async move { Err(error) });
+                return Err(refused("That thread is not in a state this asks of it."));
             }
             _ => {}
         }
-        child.pending = Some(op);
-        self.mutate_remote_child(lead, machine, thread, cx, |kept| {
-            kept.pending = Some(op);
-        });
+        if op == RemoteChildOp::Cancel {
+            for superseded in owed
+                .iter()
+                .filter(|owed| matches!(&owed.item, OwedItem::Op { op } if !matches!(op, OwedOp::Answer { .. })))
+            {
+                self.forget_owed(&superseded.id, cx);
+            }
+        } else if pending(match op {
+            RemoteChildOp::Interrupt => |held| matches!(held, OwedOp::Interrupt { .. }),
+            _ => |held| matches!(held, OwedOp::Settle { .. }),
+        }) {
+            delivered(
+                self,
+                Delivery::Queued(ProtocolError::new("queued", "already on its way")),
+                cx,
+            );
+            return Ok(());
+        }
+        let turn = child.turn.clone();
+        let op = match op {
+            RemoteChildOp::Interrupt => OwedOp::Interrupt { turn },
+            RemoteChildOp::Cancel => OwedOp::Cancel { turn },
+            RemoteChildOp::Settle => OwedOp::Settle { turn },
+        };
+        let owed = Owed {
+            id: uuid::Uuid::new_v4().to_string(),
+            machine: machine.to_owned(),
+            to_thread: thread.to_owned(),
+            from_thread: lead.to_owned(),
+            item: OwedItem::Op { op },
+        };
+        self.owe(owed, cx, Some(delivered));
+        Ok(())
+    }
+
+    pub(in crate::app) fn settle_remote_children(&mut self, lead: &str, cx: &mut HostCx) {
+        if cx.space.is_some() {
+            return;
+        }
+        let open: Vec<RemoteChild> = self
+            .find_meta(lead)
+            .into_iter()
+            .flat_map(|meta| meta.remote_children)
+            .filter(|child| {
+                child.subagent
+                    && matches!(
+                        child.state,
+                        RemoteChildState::Reported | RemoteChildState::Failed
+                    )
+                    && child.pending.is_none()
+            })
+            .collect();
+        for child in open {
+            let _ = self.owe_child_op(
+                lead,
+                &child.machine,
+                &child.thread_id,
+                RemoteChildOp::Settle,
+                cx,
+                Box::new(|_, _, _| {}),
+            );
+        }
+    }
+
+    pub(crate) fn control_remote_child(
+        &mut self,
+        lead: &str,
+        machine: &str,
+        thread: &str,
+        op: RemoteChildOp,
+        cx: &mut HostCx,
+    ) -> HostTask<Result<(), ProtocolError>> {
         let (sent, answer) = smol::channel::bounded(1);
-        self.send_remote_child_op(lead, &child, op, cx, move |result| {
-            let _ = sent.try_send(result);
-        });
+        let refused = self.owe_child_op(
+            lead,
+            machine,
+            thread,
+            op,
+            cx,
+            Box::new(move |_, delivery, _| {
+                let _ = sent.try_send(match delivery {
+                    Delivery::Refused(message) => Err(ProtocolError::new("refused", message)),
+                    _ => Ok(()),
+                });
+            }),
+        );
+        if let Err(error) = refused {
+            return cx.spawn_background(async move { Err(error) });
+        }
         cx.spawn_background(async move { answer.recv().await.unwrap_or(Ok(())) })
     }
 
-    pub(super) fn send_remote_child_work(&mut self, machine: Option<&str>, cx: &mut HostCx) {
+    pub(super) fn send_report_taken_to(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         let due: Vec<(String, RemoteChild)> = self
             .sessions
             .iter()
@@ -598,157 +999,93 @@ impl AppState {
                     .filter(|child| {
                         machine.is_none_or(|machine| child.machine == machine)
                             && child.state != RemoteChildState::MachineLeft
-                            && (child.pending.is_some() || child.report_taken_unsent)
+                            && child.report_taken_unsent
                     })
                     .map(|child| (meta.id.clone(), child.clone()))
             })
             .collect();
         for (lead, child) in due {
-            if child.report_taken_unsent
-                && let Some(report) = child.report_taken.clone()
-            {
-                self.send_report_taken(&lead, &child, report, cx);
-            }
-            if let Some(op) = child.pending {
-                self.send_remote_child_op(&lead, &child, op, cx, |_| {});
-            }
+            let Some(report) = child.report_taken.clone() else {
+                continue;
+            };
+            let (machine, thread) = (child.machine.clone(), child.thread_id.clone());
+            self.call_machine(
+                &child.machine,
+                Some(format!("taken:{machine}:{thread}:{report}")),
+                MachineRequest::ReportTaken {
+                    child_thread_id: thread.clone(),
+                    report: Some(report.clone()),
+                },
+                false,
+                cx,
+                move |state, answer, cx| match heard(&answer) {
+                    Heard::Taken | Heard::Lapsed(_) | Heard::Ended => {
+                        state.mutate_remote_child(&lead, &machine, &thread, cx, |child| {
+                            if child.report_taken.as_deref() == Some(report.as_str()) {
+                                child.report_taken_unsent = false;
+                            }
+                        });
+                    }
+                    Heard::Moved(machine) => state.thread_moved(&thread, &machine, cx),
+                    Heard::Removed | Heard::Older | Heard::Kept(_) => {}
+                },
+            );
         }
     }
 
-    fn send_report_taken(
+    fn expect_watch_elsewhere(
         &mut self,
         lead: &str,
-        child: &RemoteChild,
-        report: String,
+        machine: &str,
+        id: &str,
+        params: &NotifyWhenParams,
         cx: &mut HostCx,
-    ) {
-        let lead = lead.to_owned();
-        let (machine, thread) = (child.machine.clone(), child.thread_id.clone());
-        self.call_machine(
-            &child.machine,
-            Some(format!("taken:{machine}:{thread}:{report}")),
-            MachineRequest::ReportTaken {
-                child_thread_id: thread.clone(),
-            },
-            false,
-            cx,
-            move |state, answer, cx| {
-                let heard = match &answer {
-                    Ok(_) => true,
-                    Err(error) => error.code == "out_of_scope",
-                };
-                if heard {
-                    state.mutate_remote_child(&lead, &machine, &thread, cx, |child| {
-                        if child.report_taken.as_deref() == Some(report.as_str()) {
-                            child.report_taken_unsent = false;
-                        }
-                    });
-                }
-            },
-        );
-    }
-
-    fn send_remote_child_op(
-        &mut self,
-        lead: &str,
-        child: &RemoteChild,
-        op: RemoteChildOp,
-        cx: &mut HostCx,
-        answered: impl FnOnce(Result<(), ProtocolError>) + Send + 'static,
-    ) {
-        let (tool, args) = match op {
-            RemoteChildOp::Cancel | RemoteChildOp::Interrupt => (
-                "control_thread",
-                serde_json::json!({
-                    "changes": [{
-                        "thread_id": child.thread_id,
-                        "op": if op == RemoteChildOp::Cancel { "cancel" } else { "interrupt" },
-                    }],
-                }),
-            ),
-            RemoteChildOp::Settle => (
-                "update_threads",
-                serde_json::json!({
-                    "changes": [{ "thread_id": child.thread_id, "op": "settle" }],
-                }),
-            ),
+    ) -> bool {
+        let held = self.find_meta(lead).is_some_and(|meta| {
+            meta.control_watches
+                .iter()
+                .any(|held| held.id == id && held.machine.as_deref() == Some(machine))
+        });
+        if held {
+            return false;
+        }
+        let watch = ControlWatch {
+            id: id.to_owned(),
+            thread_ids: params.thread_ids.clone(),
+            events: params.events.iter().copied().collect(),
+            space: None,
+            machine: Some(machine.to_owned()),
         };
-        let request = MachineRequest::Control {
-            caller: self.machine_caller(lead, None),
-            tool: tool.into(),
-            args,
-        };
-        let lead = lead.to_owned();
-        let (machine, thread) = (child.machine.clone(), child.thread_id.clone());
-        self.call_machine(
-            &child.machine,
-            Some(format!("op:{machine}:{thread}")),
-            request,
-            false,
-            cx,
-            move |state, answer, cx| {
-                let result = answer.as_ref().ok().and_then(|response| match response {
-                    MachineResponse::Control(value) => Some(value["results"][0].clone()),
-                    _ => None,
-                });
-                let refused = match (result.as_ref(), &answer) {
-                    (Some(result), _) if result["outcome"] == "applied" => {
-                        state.remote_child_done(&lead, &machine, &thread, op, cx);
-                        None
-                    }
-                    (Some(result), _) => Some(ProtocolError::new(
-                        "refused",
-                        result["reason"].as_str().unwrap_or_default().to_owned(),
-                    )),
-                    (None, Err(error)) if error.code != MACHINE_UNREACHABLE => Some(error.clone()),
-                    (None, Ok(other)) => Some(ProtocolError {
-                        code: "unexpected_reply".into(),
-                        message: format!("the machine answered {other:?}"),
-                    }),
-                    (None, Err(_)) => None,
-                };
-                if refused.is_some() {
-                    state.mutate_remote_child(&lead, &machine, &thread, cx, |child| {
-                        if child.pending == Some(op) {
-                            child.pending = None;
-                        }
-                    });
-                }
-                answered(refused.map_or(Ok(()), Err));
-            },
-        );
+        self.change_meta(lead, cx, |meta| meta.control_watches.push(watch));
+        true
     }
 
     fn watching_elsewhere(
         &mut self,
         lead: &str,
-        info: &MachineInfo,
-        answer: &serde_json::Value,
-        events: Vec<WatchEvent>,
+        machine: &str,
+        id: &str,
+        answer: Option<&serde_json::Value>,
+        expected: bool,
         cx: &mut HostCx,
     ) {
-        let (Some(id), Some(threads)) = (answer["id"].as_str(), answer["thread_ids"].as_array())
-        else {
+        if !expected {
             return;
-        };
-        let watch = ControlWatch {
-            id: id.to_owned(),
-            thread_ids: threads
-                .iter()
-                .filter_map(|id| id.as_str().map(str::to_owned))
-                .collect(),
-            events: events.into_iter().collect(),
-            space: None,
-            machine: Some(info.id.clone()),
-        };
+        }
+        let watched: Vec<&str> = answer
+            .filter(|answer| answer["id"].as_str() == Some(id))
+            .and_then(|answer| answer["thread_ids"].as_array())
+            .map(|threads| threads.iter().filter_map(|id| id.as_str()).collect())
+            .unwrap_or_default();
         self.change_meta(lead, cx, |meta| {
-            if !meta
-                .control_watches
-                .iter()
-                .any(|held| held.id == watch.id && held.machine == watch.machine)
-            {
-                meta.control_watches.push(watch);
+            for held in &mut meta.control_watches {
+                if held.id == id && held.machine.as_deref() == Some(machine) {
+                    held.thread_ids
+                        .retain(|thread| watched.contains(&thread.as_str()));
+                }
             }
+            meta.control_watches
+                .retain(|held| !held.thread_ids.is_empty());
         });
     }
 
@@ -769,7 +1106,7 @@ impl AppState {
         self.call_machine(&machine, None, request, true, cx, |_, _, _| {});
     }
 
-    fn machine_caller(&self, thread: &str, request_id: Option<String>) -> MachineCaller {
+    pub(super) fn machine_caller(&self, thread: &str, request_id: Option<String>) -> MachineCaller {
         let meta = self.current_meta(thread);
         MachineCaller {
             thread_id: thread.to_owned(),
@@ -778,132 +1115,46 @@ impl AppState {
         }
     }
 
-    pub(super) fn receive_callback(
-        &mut self,
-        peer: &MachinePeer,
-        callback: Callback,
-        cx: &mut HostCx,
-    ) -> Result<MachineResponse, ProtocolError> {
-        let out_of_scope = || {
-            Err(ProtocolError::out_of_scope(
-                "no thread here waits on that thread of yours",
-            ))
-        };
-        let Some(lead) = self
-            .find_meta(&callback.thread_id)
-            .filter(|meta| meta.archived_at.is_none())
-        else {
-            return out_of_scope();
-        };
-        let child = lead
-            .remote_children
-            .iter()
-            .find(|child| child.machine == peer.id && child.thread_id == callback.from_thread_id)
-            .cloned();
-        let text =
-            tcode_core::notice::on_machine(&callback.text, &callback.from_thread_id, &peer.id);
-        if let Some(id) = &callback.watch {
-            let watched = lead.control_watches.iter().any(|watch| {
-                watch.id == *id
-                    && watch.machine.as_deref() == Some(peer.id.as_str())
-                    && watch.thread_ids.contains(&callback.from_thread_id)
-            });
-            if !watched {
-                return out_of_scope();
-            }
-            let space = lead
-                .control_watches
-                .iter()
-                .find(|watch| watch.id == *id)
-                .and_then(|watch| watch.space.clone());
-            self.change_meta(&lead.id, cx, |meta| {
-                for watch in &mut meta.control_watches {
-                    if watch.id == *id && watch.machine.as_deref() == Some(peer.id.as_str()) {
-                        watch
-                            .thread_ids
-                            .retain(|thread| *thread != callback.from_thread_id);
-                    }
-                }
-                meta.control_watches
-                    .retain(|watch| !watch.thread_ids.is_empty());
-            });
-            let mut watch_cx = cx.clone();
-            watch_cx.space = space;
-            self.deliver_orchestrate_callback_to_parent(&lead.id, text, &mut watch_cx);
-            return Ok(MachineResponse::Done);
-        }
-        let Some(child) = child else {
-            return out_of_scope();
-        };
-        let Some(report) = callback.report else {
-            if let Some(state) = callback.state {
-                let now = cx.clock().unix_secs();
-                self.mutate_remote_child(&lead.id, &peer.id, &child.thread_id, cx, |kept| {
-                    kept.state = state;
-                    kept.updated_at = now;
-                });
-                self.subagent_changed(&lead.id, cx);
-            }
-            if !text.is_empty() {
-                self.deliver_orchestrate_callback_to_parent(&lead.id, text, cx);
-            }
-            return Ok(MachineResponse::Done);
-        };
-        if child.report_taken.as_deref() == Some(report.as_str()) {
-            self.mutate_remote_child(&lead.id, &peer.id, &child.thread_id, cx, |kept| {
-                kept.report_taken_unsent = true;
-            });
-            self.send_remote_child_work(Some(&peer.id), cx);
-            return Ok(MachineResponse::Done);
-        }
-        let remote = Some((peer.id.clone(), report));
-        let queued = self.resident(&lead.id).is_some_and(|session| {
-            session
-                .queue
-                .iter()
-                .flat_map(|message| &message.reports)
-                .chain(
-                    session
-                        .pending_steers
-                        .iter()
-                        .flat_map(|steer| &steer.reports),
-                )
-                .any(|handover| {
-                    handover.child == callback.from_thread_id && handover.remote == remote
-                })
-        });
-        if queued {
-            return Ok(MachineResponse::Done);
-        }
-        let now = cx.clock().unix_secs();
-        self.mutate_remote_child(&lead.id, &peer.id, &child.thread_id, cx, |kept| {
-            if let Some(state) = callback.state {
-                kept.state = state;
-            }
-            kept.title = callback.from_title.clone();
-            kept.updated_at = now;
-        });
-        self.deliver_callback(
-            &lead.id,
-            text.clone(),
-            Some(ReportHandover {
-                child: callback.from_thread_id,
-                text,
-                remote,
-            }),
-            cx,
-        );
-        Ok(MachineResponse::Done)
-    }
-
     pub(in crate::app) fn reports_taken(&mut self, reports: &[ReportHandover], cx: &mut HostCx) {
         let machines: BTreeSet<String> = reports
             .iter()
             .filter_map(|report| report.remote.as_ref().map(|(machine, _)| machine.clone()))
             .collect();
         for machine in machines {
-            self.send_remote_child_work(Some(&machine), cx);
+            self.send_report_taken_to(Some(&machine), cx);
         }
+    }
+}
+
+fn run_result(target: &str, machine: &str, delivery: Delivery) -> RunResult {
+    let (outcome, reason) = match delivery {
+        Delivery::Applied => (Outcome::Applied, None),
+        Delivery::Lapsed(reason) => (
+            Outcome::Skipped,
+            Some(format!(
+                "lapsed: the turn it was meant for is over{}",
+                reason
+                    .map(|reason| format!(" ({reason})"))
+                    .unwrap_or_default()
+            )),
+        ),
+        Delivery::Queued(error) => (
+            Outcome::Applied,
+            Some(format!(
+                "queued: machine {machine} cannot take it now ({}); it is sent when it can",
+                error.message
+            )),
+        ),
+        Delivery::Refused(reason) => (Outcome::Failed, Some(reason)),
+    };
+    RunResult {
+        result: control_mcp::BatchResult {
+            target: target.to_owned(),
+            outcome,
+            reason,
+            side_effects: None,
+        },
+        new_thread_id: None,
     }
 }
 
@@ -926,10 +1177,118 @@ async fn member(link: &MachineLink, machine: &str) -> Result<MachineInfo, String
     Ok(info)
 }
 
+const SENT_ATTACHMENTS_SINCE: u32 = 45;
+
+fn takes_attachments(info: &MachineInfo) -> bool {
+    info.version
+        .as_ref()
+        .is_some_and(|version| version.protocol_version >= SENT_ATTACHMENTS_SINCE)
+}
+
 fn no_group(error: ProtocolError) -> String {
     if error.code == NO_GROUP {
         "refused: this machine is in no group".into()
     } else {
         error.message
+    }
+}
+
+type Respond<T> = fn(Vec<T>) -> Result<serde_json::Value, String>;
+
+struct Gathered<T> {
+    results: Vec<Option<T>>,
+    remember: Option<String>,
+    sent: Option<smol::channel::Sender<Result<serde_json::Value, String>>>,
+    respond: Respond<T>,
+}
+
+struct Gather<T>(std::sync::Arc<std::sync::Mutex<Gathered<T>>>);
+
+impl<T> Clone for Gather<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Send + 'static> Gather<T> {
+    fn new(
+        items: usize,
+        remember: Option<String>,
+        respond: Respond<T>,
+        cx: &HostCx,
+    ) -> (Self, Answer) {
+        let (sent, answer) = smol::channel::bounded(1);
+        let gather = Self(std::sync::Arc::new(std::sync::Mutex::new(Gathered {
+            results: (0..items).map(|_| None).collect(),
+            remember,
+            sent: Some(sent),
+            respond,
+        })));
+        let answer = Answer::Later(cx.spawn_background(async move {
+            answer
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("the host stopped before the call finished".into()))
+        }));
+        (gather, answer)
+    }
+
+    fn put(&self, state: &mut AppState, at: usize, result: T) {
+        let mut held = self.0.lock().unwrap();
+        held.results[at] = Some(result);
+        if !held.results.iter().all(Option::is_some) {
+            return;
+        }
+        let Some(sent) = held.sent.take() else {
+            return;
+        };
+        let results = held.results.drain(..).flatten().collect();
+        let value = (held.respond)(results);
+        if let (Some(key), Ok(value)) = (held.remember.take(), &value) {
+            state.remember_answer(key, value.clone());
+        }
+        let _ = sent.try_send(value);
+    }
+
+    fn forwarded(
+        &self,
+        forwarded: Answer,
+        at: Vec<usize>,
+        targets: Vec<String>,
+        cx: &mut HostCx,
+        read: fn(serde_json::Value) -> Option<Vec<T>>,
+        wrap: fn(control_mcp::BatchResult) -> T,
+    ) {
+        let gather = self.clone();
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let answer = match forwarded {
+                Answer::Now(answer) => answer,
+                Answer::Later(task) => task.await,
+            };
+            host_cx.enqueue(move |state, _| {
+                let failed = |reason: String| -> Vec<T> {
+                    targets
+                        .iter()
+                        .map(|target| {
+                            wrap(control_mcp::BatchResult {
+                                target: target.clone(),
+                                outcome: Outcome::Failed,
+                                reason: Some(reason.clone()),
+                                side_effects: None,
+                            })
+                        })
+                        .collect()
+                };
+                let results = match answer.map(read) {
+                    Ok(Some(results)) if results.len() == at.len() => results,
+                    Ok(_) => failed("the machine's answer was not understood".into()),
+                    Err(error) => failed(error),
+                };
+                for (at, result) in at.into_iter().zip(results) {
+                    gather.put(state, at, result);
+                }
+            });
+        });
     }
 }

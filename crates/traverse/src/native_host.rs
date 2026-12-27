@@ -442,6 +442,16 @@ impl ClientHost for NativeClientHost {
     }
 }
 
+pub(crate) fn ensure_window_device(data_dir: &Path) {
+    if data_dir.join(crate::identity::DEVICE_FILE).exists() {
+        return;
+    }
+    let window = NativeClientHost::new(data_dir.to_path_buf(), default_device_name());
+    if let Err(error) = window.device_id() {
+        log::error!("could not create this window's device identity: {error}");
+    }
+}
+
 pub fn default_device_name() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(resolve_default_device_name).clone()
@@ -697,6 +707,8 @@ mod tests {
                 group_name: None,
                 label: None,
                 version: None,
+                hidden: None,
+                removals: None,
             })
             .unwrap();
         let (locked, received) = std::sync::mpsc::channel();
@@ -835,6 +847,8 @@ mod tests {
             group_name: None,
             label: None,
             version: None,
+            hidden: None,
+            removals: None,
         };
         assert_eq!(host.remember_host(machine).unwrap_err().file, "hosts.json");
         assert_eq!(host.remove_host(MACHINE_ID).unwrap_err().file, "hosts.json");

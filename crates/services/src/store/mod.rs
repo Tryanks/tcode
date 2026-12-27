@@ -6,6 +6,7 @@ mod db;
 mod log_read;
 mod migrate;
 mod moves;
+pub use moves::MoveIn;
 mod moving;
 mod projection;
 mod queue;
@@ -249,10 +250,25 @@ enum Op {
 
 #[derive(Debug, Clone)]
 enum MoveOp {
-    PutRecord { id: String, body: Vec<u8> },
+    PutRecord {
+        id: String,
+        body: Vec<u8>,
+    },
     RemoveRecord(String),
-    Arrived { id: String, project_id: String },
-    Redirect { id: String, machine: String },
+    Arrived {
+        id: String,
+        project_id: String,
+        from_machine: String,
+    },
+    PutOwed {
+        id: String,
+        body: Vec<u8>,
+    },
+    RemoveOwed(String),
+    Redirect {
+        id: String,
+        machine: String,
+    },
     ClearRedirect(String),
 }
 
@@ -367,11 +383,23 @@ impl Mutation {
         Self(Op::Move(MoveOp::RemoveRecord(id.to_owned())))
     }
 
-    pub fn record_move_in(id: &str, project_id: &str) -> Self {
+    pub fn record_move_in(id: &str, project_id: &str, from_machine: &str) -> Self {
         Self(Op::Move(MoveOp::Arrived {
             id: id.to_owned(),
             project_id: project_id.to_owned(),
+            from_machine: from_machine.to_owned(),
         }))
+    }
+
+    pub fn put_owed(id: &str, body: Vec<u8>) -> Self {
+        Self(Op::Move(MoveOp::PutOwed {
+            id: id.to_owned(),
+            body,
+        }))
+    }
+
+    pub fn remove_owed(id: &str) -> Self {
+        Self(Op::Move(MoveOp::RemoveOwed(id.to_owned())))
     }
 
     pub fn redirect_thread(id: &str, machine: &str) -> Self {

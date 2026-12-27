@@ -8,6 +8,7 @@ use tcode_protocol::{
 };
 
 mod content;
+mod inbound;
 mod observe;
 mod operate;
 mod organize;
@@ -130,6 +131,7 @@ pub(in crate::app) struct Caller {
 pub(in crate::app) struct RemoteCaller {
     pub(in crate::app) peer: super::machines::MachinePeer,
     pub(in crate::app) title: String,
+    pub(in crate::app) attachments: Vec<Attachment>,
 }
 
 #[derive(Clone)]
@@ -149,6 +151,19 @@ impl Caller {
         self.space
             .as_ref()
             .is_none_or(|space| space.holds(Some(project_id)))
+    }
+
+    pub(super) fn scope(&self, asked: Option<ControlScope>) -> Result<ControlScope, String> {
+        match (asked, &self.machine) {
+            (Some(ControlScope::Project), Some(_)) => Err(
+                "refused: scope project is your thread's project, which is on your machine; \
+                 pass \"host\" or {\"projects\": [ids]}"
+                    .into(),
+            ),
+            (Some(scope), _) => Ok(scope),
+            (None, Some(_)) => Ok(ControlScope::Host),
+            (None, None) => Ok(ControlScope::Project),
+        }
     }
 
     pub(super) fn covers_project(&self, scope: &ControlScope, project_id: &str) -> bool {
@@ -315,12 +330,10 @@ impl AppState {
             .space
             .as_ref()
             .is_none_or(|space| space.holds(target.project_id.as_deref()))
-            && caller.machine.as_ref().is_none_or(|remote| {
-                target
-                    .started_by
-                    .as_ref()
-                    .is_some_and(|started| started.machine.as_ref() == Some(&remote.peer.id))
-            })
+            && caller
+                .machine
+                .as_ref()
+                .is_none_or(|remote| self.inbound_reaches(&remote.peer.id, target))
     }
 
     pub(super) fn covered(
@@ -336,7 +349,7 @@ impl AppState {
     pub(crate) fn handle_control_call(
         &mut self,
         thread_id: String,
-        op: ControlOp,
+        mut op: ControlOp,
         machine: Option<String>,
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
         cx: &mut HostCx,
@@ -362,10 +375,13 @@ impl AppState {
                 let caller = self.caller_of(&meta);
                 match machine {
                     Some(machine) => self.forward_control_op(&caller, machine, op, cx),
-                    None => match self.authorize_control(&caller, &op) {
-                        Ok(()) => self.dispatch_control_op(&caller, op, cx),
-                        Err(refusal) => Answer::Now(Err(refusal)),
-                    },
+                    None => {
+                        self.name_moved_projects(&mut op);
+                        match self.authorize_control(&caller, &op) {
+                            Ok(()) => self.dispatch_control_op(&caller, op, cx),
+                            Err(refusal) => Answer::Now(Err(refusal)),
+                        }
+                    }
                 }
             }
             (None, None) => Answer::Now(Err("unknown thread".into())),
@@ -396,7 +412,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn answered(&self, key: &str) -> Option<serde_json::Value> {
+    pub(in crate::app) fn answered(&self, key: &str) -> Option<serde_json::Value> {
         self.control
             .answered
             .iter()
@@ -404,9 +420,17 @@ impl AppState {
             .map(|(_, value)| value.clone())
     }
 
-    pub(super) fn remember_answer(&mut self, key: String, value: serde_json::Value) {
+    pub(in crate::app) fn remember_answer(&mut self, key: String, value: serde_json::Value) {
         self.control.answered.push_front((key, value));
         self.control.answered.truncate(CONTROL_ACTIVITY_LIMIT);
+    }
+
+    pub(in crate::app) fn name_moved_projects(&self, op: &mut ControlOp) {
+        for id in op.project_ids_mut() {
+            if let Some(project) = tcode_core::project::mentioned_project(&self.projects, id) {
+                *id = project.id.clone();
+            }
+        }
     }
 
     pub(in crate::app) fn authorize_control(
@@ -448,16 +472,65 @@ impl AppState {
         let Some(meta) = self.find_meta(target) else {
             return Err(match self.moved_thread_machine(target) {
                 Some(machine) => TargetRefusal::Moved(machine.to_owned()),
-                None => TargetRefusal::Unknown,
+                None => TargetRefusal::Unknown(self.caller_lived_on(caller)),
             });
         };
         if !self.open_to(caller, &meta) {
             return Err(match caller.machine {
-                Some(_) => TargetRefusal::Unknown,
+                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
                 None => TargetRefusal::OutsideSpace,
             });
         }
         Ok(meta)
+    }
+
+    fn caller_lived_on(&self, caller: &Caller) -> Vec<String> {
+        if caller.machine.is_some() {
+            return Vec::new();
+        }
+        let mut machines = self
+            .find_meta(&caller.thread_id)
+            .map(|meta| meta.lived_on)
+            .unwrap_or_default();
+        machines.reverse();
+        let mut seen = HashSet::new();
+        machines.retain(|machine| seen.insert(machine.clone()));
+        machines
+    }
+
+    pub(super) fn withhold_unreached(&self, caller: &Caller, answer: &mut serde_json::Value) {
+        let Some(results) = answer
+            .get_mut("results")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return;
+        };
+        for item in results {
+            let Some(meta) = item
+                .get("target")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|target| self.find_meta(target))
+            else {
+                continue;
+            };
+            if self.open_to(caller, &meta) {
+                continue;
+            }
+            let refusal = match caller.machine {
+                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
+                None => TargetRefusal::OutsideSpace,
+            };
+            *item = serde_json::json!({
+                "target": meta.id,
+                "outcome": item["outcome"],
+                "reason": refusal.per_item(),
+            });
+        }
+    }
+
+    pub(super) fn reaches_thread(&self, caller: &Caller, thread: &str) -> bool {
+        self.find_meta(thread)
+            .is_none_or(|meta| self.open_to(caller, &meta))
     }
 
     pub(super) fn batch_target(
@@ -563,7 +636,11 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let action = self.control_action(caller, action, detail);
-        self.audit_action(target, action, cx);
+        if caller.machine.is_some() && target == caller.thread_id {
+            self.record_activity(target, action, cx);
+        } else {
+            self.audit_action(target, action, cx);
+        }
     }
 
     pub(in crate::app) fn audit_action(
@@ -572,12 +649,16 @@ impl AppState {
         action: ControlAction,
         cx: &mut HostCx,
     ) {
+        self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
+        self.record_activity(target, action, cx);
+    }
+
+    fn record_activity(&mut self, target: &str, action: ControlAction, cx: &mut HostCx) {
         let target_title = self
             .find_meta(target)
             .map(|meta| meta.title)
             .unwrap_or_default();
         let at = cx.clock().unix_millis();
-        self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
         self.control.activity.push_front(ControlActivityEntry {
             target_thread_id: target.to_owned(),
             target_title,
@@ -645,31 +726,50 @@ impl AppState {
 }
 
 enum TargetRefusal {
-    Unknown,
+    Unknown(Vec<String>),
     OutsideSpace,
+    NotReached(String),
     Moved(String),
 }
 
 impl TargetRefusal {
     fn whole_call(&self, target: &str) -> String {
         match self {
-            Self::Unknown => format!("unknown thread: {target}"),
+            Self::Unknown(lived_on) if !lived_on.is_empty() => {
+                format!("unknown thread: {target}; {}", lived_before(lived_on))
+            }
+            Self::Unknown(_) => format!("unknown thread: {target}"),
             Self::Moved(machine) => {
                 format!("thread {target} moved to machine {machine} of the group")
             }
             Self::OutsideSpace => {
                 format!("refused: thread {target} is outside the space this turn runs in")
             }
+            Self::NotReached(reason) => format!("refused: thread {target}: {reason}"),
         }
     }
 
     fn per_item(&self) -> String {
         match self {
-            Self::Unknown => "unknown_thread".to_owned(),
+            Self::Unknown(lived_on) if !lived_on.is_empty() => {
+                format!("unknown_thread: {}", lived_before(lived_on))
+            }
+            Self::Unknown(_) => "unknown_thread".to_owned(),
             Self::Moved(machine) => format!("thread_moved: to machine {machine}"),
             Self::OutsideSpace => "outside_space: this turn runs in a space".to_owned(),
+            Self::NotReached(reason) => {
+                format!("{}: {reason}", tcode_client::machines::MACHINE_REFUSES)
+            }
         }
     }
+}
+
+fn lived_before(machines: &[String]) -> String {
+    format!(
+        "this thread's project moved here from machine {}, where a thread its history names may \
+         still be: pass that machine to reach it there",
+        machines.join(", then before that from ")
+    )
 }
 
 impl AppState {

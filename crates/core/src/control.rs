@@ -110,7 +110,6 @@ crate::serde_types! {
         + enabled: bool,
         #[serde(default, skip_serializing_if = "AgentScope::is_every")]
         agents: AgentScope,
-        /// Whether this machine's threads may start threads on the other machines of its group.
         ! machines: bool,
     }
 }
@@ -210,6 +209,76 @@ crate::serde_types! {
         /// The other machine has not yet heard that `report_taken` was taken, and keeps the
         /// report until it does.
         ? report_taken_unsent: bool,
+        ? turn: Option<TurnRef>,
+        ? heard: Vec<String>,
+    }
+
+    pub struct RemoteDispatch @eq {
+        machine: String,
+        request_id: String,
+        title: String,
+        sent_at: u64,
+    }
+
+    pub struct TurnRef @eq {
+        index: u64,
+        ? started_at: Option<u64>,
+    }
+
+    pub struct Owed @eq {
+        id: String,
+        machine: String,
+        to_thread: String,
+        from_thread: String,
+        item: OwedItem,
+    }
+
+    pub enum OwedItem @eq @tag("type") {
+        Asks {
+            text: String,
+            request: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+        },
+        State {
+            state: RemoteChildState,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+        },
+        Moved { to: String },
+        Op { op: OwedOp },
+        Report {
+            text: String,
+            report: String,
+            title: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            state: Option<RemoteChildState>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+        },
+        Watch { watch: String, title: String, text: String },
+    }
+
+    pub enum OwedOp @eq @tag("type") {
+        Interrupt {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        Cancel {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        Settle {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+        },
+        Answer { approval: bool, args: serde_json::Value },
     }
 
     pub enum RemoteChildState @copy @eq @snake {

@@ -8,7 +8,6 @@ use gpui::{ClipboardItem, EntityId, Global, Subscription, Task, WeakEntity};
 crate::tr_scope!("spaces.");
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_core::project::Project;
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_protocol::{GroupAction, HostedDevice};
 use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceInfo};
 
@@ -137,7 +136,13 @@ impl Spaces {
         self.state.as_ref()?.group.as_ref()
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+    pub(crate) fn roles(
+        &self,
+    ) -> Option<(tcode_protocol::MachineRoles, tcode_protocol::OwnInterfaces)> {
+        let state = self.state.as_ref()?;
+        Some((state.roles?, state.own_interfaces.unwrap_or_default()))
+    }
+
     pub(crate) fn devices(&self) -> &[HostedDevice] {
         self.state
             .as_ref()
@@ -153,7 +158,6 @@ impl Spaces {
         (!self.accepting()).then(|| self.machine_name(cx))
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn loaded(&self) -> bool {
         self.state.is_some()
     }
@@ -272,6 +276,8 @@ impl Spaces {
                     state.spaces.clone(),
                     state.devices.clone(),
                     state.group.clone(),
+                    state.roles,
+                    state.own_interfaces,
                 )
             })
         };
@@ -291,7 +297,6 @@ impl Spaces {
         self.run(actions.into_iter().map(HostingAction::Spaces).collect(), cx)
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_group(
         &mut self,
         action: GroupAction,
@@ -300,7 +305,6 @@ impl Spaces {
         self.act_hosting(HostingAction::Group(action), cx)
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn act_hosting(
         &mut self,
         action: HostingAction,
@@ -900,7 +904,6 @@ fn summary(space: &SpaceInfo) -> String {
     parts.join(" · ")
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) type Resolve = fn(&Entity<WorkspaceStore>, &mut App) -> Option<Entity<Spaces>>;
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]

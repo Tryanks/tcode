@@ -98,10 +98,10 @@ impl TimelineView {
             });
             let title = titled(meta.map(|meta| meta.title.as_str()), fallback)
                 .unwrap_or_else(|| tr_s!("chat.unknown_thread"));
-            let on_open = machine.store.is_some().then(|| {
+            let on_open = (!machine.invisible).then(|| {
                 let (machine, thread) = (machine.id.clone(), id.to_owned());
-                Rc::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    crate::machines::open_thread(&machine, &thread, None, cx);
+                Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    crate::machines::open_thread(&machine, &thread, None, window, cx);
                 }) as event_card::Toggle
             });
             return Named {
@@ -122,9 +122,10 @@ impl TimelineView {
         let title = titled(meta.map(|meta| meta.title.as_str()), fallback)
             .unwrap_or_else(|| tr_s!("chat.deleted_thread", id = short_id(id)));
         let on_open = meta.is_some().then(|| {
-            let thread = id.to_owned();
+            let thread = tcode_core::mention::MentionRef::thread(id);
+            let conversation = self.workspace_store.clone();
             Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                crate::shell::open_thread(thread.clone(), window, cx);
+                crate::address::open_thread(&thread, Some(&conversation), window, cx);
             }) as event_card::Toggle
         });
         Named {
@@ -580,6 +581,7 @@ impl TimelineView {
         let body = callback_body(callback).map(|text| match &callback.event {
             CallbackEvent::Approval => Body::Inline {
                 state: self.keyed_markdown(format!("{key}-body"), &text, window, cx),
+                image_host: self.workspace_store.read(cx).image_host(),
                 text,
             },
             _ => Body::Text(text),
@@ -746,6 +748,7 @@ impl TimelineView {
             if approval {
                 Body::Inline {
                     state: self.keyed_markdown(format!("{key}-body"), &detail, window, cx),
+                    image_host: self.workspace_store.read(cx).image_host(),
                     text: detail,
                 }
             } else {

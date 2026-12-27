@@ -336,6 +336,7 @@ pub struct WorkspaceStore {
     conversation_on_screen: bool,
     threads: HashMap<String, ThreadReplica>,
     timeline_leases: HashMap<String, usize>,
+    status_leases: HashMap<String, usize>,
     selection_generation: u64,
     providers_replica: ProvidersStatus,
     pending_chat_turn: Option<(String, usize)>,
@@ -522,6 +523,7 @@ impl WorkspaceStore {
             conversation_on_screen: false,
             threads: HashMap::new(),
             timeline_leases: HashMap::new(),
+            status_leases: HashMap::new(),
             selection_generation: 0,
             providers_replica: ProvidersStatus::default(),
             pending_chat_turn: None,
@@ -1852,6 +1854,10 @@ impl WorkspaceStore {
 
     pub(crate) fn project(&self, id: &str) -> Option<&Project> {
         self.index_replica.1.iter().find(|project| project.id == id)
+    }
+
+    pub(crate) fn mentioned_project(&self, id: &str) -> Option<&Project> {
+        tcode_core::project::mentioned_project(&self.index_replica.1, id)
     }
 
     pub fn last_project_id(&self) -> Option<&str> {
