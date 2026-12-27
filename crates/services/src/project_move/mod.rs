@@ -390,6 +390,12 @@ pub struct Staged {
     pub git: bool,
     pub thread_ids: Vec<String>,
     pub parts: Vec<MovePart>,
+    /// The machine that began the move; absent in a staging begun before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_machine: Option<String>,
+    /// The project's id on `from_machine`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 pub fn stage_begin(
@@ -480,6 +486,7 @@ pub struct Arrival<'a> {
     pub root: &'a Path,
     pub project: Project,
     pub from_machine_name: &'a str,
+    pub from_machine: &'a str,
     pub profile: &'a (dyn Fn(&SessionMeta) -> Option<String> + Sync),
     pub now_ms: u64,
 }
@@ -733,6 +740,13 @@ fn place(
     mutations.push(Mutation::record_move_in(
         arrival.move_id,
         &arrival.project.id,
+        staged
+            .project_id
+            .clone()
+            .map(|project_id| crate::store::MovedFrom {
+                machine: arrival.from_machine.to_owned(),
+                project_id,
+            }),
     ));
     store.apply(&mutations).map_err(error)?;
     Ok(metas)
@@ -763,6 +777,7 @@ fn arrived_meta(
     }
     meta.project_id = Some(arrival.project.id.clone());
     meta.moved_from = Some(meta.moved_from.take().unwrap_or(source_cwd));
+    meta.lived_on.push(arrival.from_machine.to_owned());
     meta.resume_cursor = None;
     meta.pending_fork = None;
     meta.session_transfer_from = None;

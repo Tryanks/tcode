@@ -768,7 +768,7 @@ impl AppState {
         );
         let mut child_cx = cx.clone();
         child_cx.space = self.turn_space_of(child_id).or(child_cx.space);
-        self.deliver_to_lead(&child, &lead, text, &mut child_cx);
+        self.deliver_to_lead(&child, &lead, &request.id, text, &mut child_cx);
     }
 
     pub(super) fn deliver_child_user_input_callback(
@@ -821,15 +821,22 @@ impl AppState {
         );
         let mut child_cx = cx.clone();
         child_cx.space = self.turn_space_of(child_id).or(child_cx.space);
-        self.deliver_to_lead(&child, &lead, text, &mut child_cx);
+        self.deliver_to_lead(&child, &lead, &pending.request_id, text, &mut child_cx);
     }
 
-    fn deliver_to_lead(&mut self, child: &SessionMeta, lead: &Lead, text: String, cx: &mut HostCx) {
+    fn deliver_to_lead(
+        &mut self,
+        child: &SessionMeta,
+        lead: &Lead,
+        request: &str,
+        text: String,
+        cx: &mut HostCx,
+    ) {
         match lead {
             Lead::Here(parent_id) => {
                 self.deliver_orchestrate_callback_to_parent(parent_id, text, cx)
             }
-            Lead::Elsewhere(parent) => self.send_callback_to_lead(child, parent, text, cx),
+            Lead::Elsewhere(parent) => self.send_callback_to_lead(child, parent, request, text, cx),
         }
     }
 
