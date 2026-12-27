@@ -683,10 +683,11 @@ impl RemotePanel {
         let id = host.host_id.clone();
         let ask: updates::Ask = Rc::new(move |request, _| {
             let asked = client.request_update(&host, request);
+            let host = host.clone();
             Box::pin(async move {
                 asked
                     .await
-                    .map_err(|reason| failure_description(&reason, false))
+                    .map_err(|reason| failure_description(&reason, Some(&host), false))
             })
         });
         self.updates
@@ -917,7 +918,7 @@ impl RemotePanel {
             part("reason"),
             reason
                 .as_ref()
-                .map(|reason| failure_description(reason, needs_pairing)),
+                .map(|reason| failure_description(reason, Some(&host), needs_pairing)),
             window,
             cx,
         )
@@ -1874,17 +1875,28 @@ fn relay_region(relay: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn connection_label(state: &tcode_client::ConnectionState) -> String {
-    connection_line(state, false)
+pub(crate) fn connection_label(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+    connection_line(store, false, cx)
 }
 
-pub(crate) fn connection_label_beside_pair_again(state: &tcode_client::ConnectionState) -> String {
-    connection_line(state, true)
+pub(crate) fn connection_label_beside_pair_again(
+    store: &crate::store::WorkspaceStore,
+    cx: &App,
+) -> String {
+    connection_line(store, true, cx)
 }
 
-fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool) -> String {
+fn saved_of(store: &crate::store::WorkspaceStore, cx: &App) -> Option<PairedHost> {
+    crate::machines::saved(store.remote_host_id()?, cx)
+}
+
+fn connection_line(
+    store: &crate::store::WorkspaceStore,
+    pair_again_shown: bool,
+    cx: &App,
+) -> String {
     use tcode_client::ConnectionState;
-    match state {
+    match &store.connection_state() {
         ConnectionState::Connected { path } | ConnectionState::Syncing { path } => match path {
             Some(path) if path.probing_direct => {
                 tr_s!("remote.path.probing_direct")
@@ -1902,12 +1914,16 @@ fn connection_line(state: &tcode_client::ConnectionState, pair_again_shown: bool
         ConnectionState::Offline { reason } => format!(
             "{} · {}",
             tr!("remote.path.offline"),
-            failure_label(reason, pair_again_shown)
+            failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown)
         ),
     }
 }
 
-fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
+fn failure_label(
+    reason: &tcode_client::ConnectionFailure,
+    host: Option<&PairedHost>,
+    pair_again_shown: bool,
+) -> String {
     use tcode_client::ConnectionFailure::*;
     match reason {
         Unreachable(_) => tr!("remote.failure.unreachable"),
@@ -1931,6 +1947,7 @@ fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: boo
             }
         }
         HostClosed => tr!("remote.failure.host_closed"),
+        AccessClosed if host.is_some_and(closed_as_older) => tr!("remote.failure.closed_older"),
         AccessClosed => tr!("remote.failure.closed"),
     }
     .into_owned()
@@ -1946,12 +1963,28 @@ pub(crate) fn connection_failure(
     }
 }
 
-fn failure_description(reason: &tcode_client::ConnectionFailure, pair_again_shown: bool) -> String {
+const ROLES_PROTOCOL: u32 = 45;
+
+fn closed_as_older(host: &PairedHost) -> bool {
+    !host
+        .hidden
+        .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+        && host
+            .version
+            .as_ref()
+            .is_some_and(|version| version.protocol_version < ROLES_PROTOCOL)
+}
+
+fn failure_description(
+    reason: &tcode_client::ConnectionFailure,
+    host: Option<&PairedHost>,
+    pair_again_shown: bool,
+) -> String {
     match reason {
         tcode_client::ConnectionFailure::Unreachable(Some(cause)) => {
             tr_s!("remote.failure.unreachable_cause", reason = cause)
         }
-        reason => failure_label(reason, pair_again_shown),
+        reason => failure_label(reason, host, pair_again_shown),
     }
 }
 

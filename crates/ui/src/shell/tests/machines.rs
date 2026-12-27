@@ -396,3 +396,94 @@ fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut Test
     let named = cx.update(|_, cx| crate::mention_chip::detail(&before_the_move, Some(&solo), cx));
     assert_eq!(named, "Ledger");
 }
+
+#[gpui::test]
+fn a_link_to_a_machine_invisible_to_the_group_says_so_and_opens_nothing(cx: &mut TestAppContext) {
+    reduce_motion(cx);
+    let mut nas = saved_machine("nas", true);
+    nas.hidden = Some(tcode_client::pairing::HiddenClaim {
+        hidden: tcode_protocol::Hidden::FromGroup,
+        revision: 2,
+    });
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false), nas],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    let solo_host = &hosts[&remote("solo")].host;
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
+    serve_status(solo_host, "near", false);
+    solo_host.send([ev_snap(
+        "near",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done("said", "It went to [@far](tcode-thread://far@nas)."),
+            turn_done("turn-1"),
+        ],
+    )]);
+    store_show(&solo, "near", cx);
+    await_loaded(&shell, "near", cx);
+    settle(cx);
+
+    click("markdown-mention", cx);
+    settle(cx);
+    assert_eq!(linked(&shell, cx), [remote("solo")]);
+    assert!(
+        cx.update(|w, cx| w.has_notification::<crate::machines::InvisibleMachine>(cx)),
+        "the window says the machine is invisible to the group"
+    );
+}
+
+#[gpui::test]
+fn a_project_link_to_a_machine_not_open_here_opens_it_and_then_a_thread_in_the_project(
+    cx: &mut TestAppContext,
+) {
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false), saved_machine("nas", true)],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    let solo_host = &hosts[&remote("solo")].host;
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
+    serve_status(solo_host, "near", false);
+    solo_host.send([ev_snap(
+        "near",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done("said", "It lives in [@Ledger](tcode-project://ledger@nas)."),
+            turn_done("turn-1"),
+        ],
+    )]);
+    store_show(&solo, "near", cx);
+    await_loaded(&shell, "near", cx);
+    settle(cx);
+
+    click("markdown-mention", cx);
+    settle(cx);
+    click("menu-item-1", cx);
+    settle(cx);
+    assert_eq!(linked(&shell, cx), [remote("nas")]);
+    let nas = store_on(&shell, "nas", cx);
+    let projects = ["ledger", "other"]
+        .map(|id| crate::test_client::project_at(id, std::path::Path::new(PANES_CWD)))
+        .to_vec();
+    hosts[&remote("nas")].come_up(&nas, projects, Some("other"), cx);
+    cx.run_until_parked();
+    settle(cx);
+    assert!(
+        sent(&hosts[&remote("nas")].host).iter().any(|payload| matches!(
+            payload,
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "ledger"
+        )),
+        "a thread is started in the linked project once its machine is open"
+    );
+}

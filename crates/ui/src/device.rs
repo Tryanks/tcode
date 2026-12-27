@@ -31,10 +31,7 @@ impl DevicePreferences {
         Self::entity(cx).update(cx, |this, cx| {
             this.client = Some(client);
             match loaded {
-                Ok(mut saved) => {
-                    if let Some(workspace) = &mut saved.workspace {
-                        crate::workspace::fold_left(workspace);
-                    }
+                Ok(saved) => {
                     this.saved = saved;
                     this.unreadable = None;
                 }
@@ -175,12 +172,7 @@ impl DevicePreferences {
     pub(crate) fn host_collapsed(host: &HostKey, cx: &App) -> bool {
         Self::saved(cx)
             .and_then(|saved| saved.workspace.as_ref())
-            .is_some_and(|workspace| {
-                workspace
-                    .hosts
-                    .iter()
-                    .any(|listed| listed.host_id == host.name() && listed.collapsed)
-            })
+            .is_some_and(|workspace| crate::workspace::collapsed(workspace, host.name()))
     }
 
     pub(crate) fn set_host_collapsed(host: &HostKey, collapsed: bool, cx: &mut App) {

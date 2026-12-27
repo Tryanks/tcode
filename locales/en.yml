@@ -2091,6 +2091,7 @@ remote:
     app_too_old: "This machine runs %{version}, too new for this app · Update this app"
     host_closed: "The machine closed the connection"
     closed: "Invisible to the group · Turn it off on that machine itself"
+    closed_older: "Other devices may not open it · Change that on the machine itself"
   state:
     connected: "Connected"
     reconnecting: "Reconnecting"
@@ -2385,7 +2386,7 @@ group:
     description: "Other machines and devices may ask this machine to update Tcode to a version they name. Not while other devices may only view it."
   invisible:
     title: "Invisible to the group"
-    description: "This machine keeps using the group's other machines, but the other machines and devices can't see it or use it."
+    description: "This machine keeps using the group's other machines, but your devices and other machines' threads no longer list it, and it refuses whatever they ask of it."
     locked: "Off while this machine is invisible to the group."
     confirm_title: "Make %{machine} invisible to the group?"
     confirm: "This device and your other devices will be disconnected from %{machine}, and can't turn this off from here."
@@ -3987,6 +3988,7 @@ html:
   image_too_large: "This image is too large to draw: %{width} × %{height} pixels."
 
 machines:
+  invisible: "%{machine} is invisible to the group, so it can't be opened from here"
   dispatch:
     on_machine: "%{actor} on %{machine}"
     unreachable: "Cannot be reached"
@@ -4119,5 +4121,6 @@ machines:
     from: "Moved in from %{machine}"
 mention:
   open: "Open"
+  project_missing: "The linked project isn't on that machine."
   new_thread: "New thread"
   copy_link: "Copy link"

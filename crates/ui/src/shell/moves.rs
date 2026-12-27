@@ -13,6 +13,11 @@ pub(super) struct PendingMoved {
     fallbacks: Option<Vec<String>>,
 }
 
+pub(super) struct PendingDraft {
+    host: HostKey,
+    project_id: String,
+}
+
 pub(crate) struct MachineThread {
     pub machine: String,
     pub thread_id: String,
@@ -239,6 +244,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::machines::invisible(&target.machine, cx) {
+            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+            let name = crate::machines::machine_in_groups(&stores, &target.machine, cx).name;
+            window.push_notification(
+                Notification::info(crate::machines::invisible_note(&name))
+                    .id::<crate::machines::InvisibleMachine>(),
+                cx,
+            );
+            return;
+        }
         let opened = match self.machine_host(&target.machine, cx) {
             Some(host) => Some(host),
             None if !target.moved => self.saved_machine(&target.machine).map(|saved| {
@@ -426,6 +441,65 @@ impl AppShell {
                 cx,
             );
         });
+    }
+
+    pub(super) fn open_machine_project(
+        &mut self,
+        machine: String,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::machines::invisible(&machine, cx) {
+            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+            let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
+            window.push_notification(
+                Notification::info(crate::machines::invisible_note(&name))
+                    .id::<crate::machines::InvisibleMachine>(),
+                cx,
+            );
+            return;
+        }
+        let host = HostKey::Remote(machine.clone());
+        let Some(saved) = self.saved_machine(&machine) else {
+            return;
+        };
+        self.pending_drafts.retain(|pending| pending.host != host);
+        self.pending_drafts.push(PendingDraft { host, project_id });
+        self.open_paired(saved, window, cx);
+    }
+
+    pub(super) fn reconcile_pending_drafts(
+        &mut self,
+        host: &HostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
+            return;
+        };
+        if !store.read(cx).index_hydrated() {
+            return;
+        }
+        let Some(at) = self
+            .pending_drafts
+            .iter()
+            .position(|pending| pending.host == *host)
+        else {
+            return;
+        };
+        let pending = self.pending_drafts.remove(at);
+        let project = store
+            .read(cx)
+            .mentioned_project(&pending.project_id)
+            .map(|project| project.id.clone());
+        match project {
+            Some(project) => {
+                store.update(cx, |store, cx| store.start_draft_in(Some(project), cx));
+            }
+            None => window
+                .push_notification(Notification::warning(tr_s!("mention.project_missing")), cx),
+        }
     }
 
     pub(super) fn on_open_machine_thread_anchor(

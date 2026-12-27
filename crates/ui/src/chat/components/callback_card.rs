@@ -40,10 +40,9 @@ pub(crate) enum Body {
         text: String,
     },
     Text(String),
-    /// Short provider-written text, such as an approval's title, read as
-    /// markdown without a directory to resolve links or images against.
     Inline {
         state: Entity<MarkdownState>,
+        image_host: crate::store::ImageHost,
         text: String,
     },
 }
@@ -232,15 +231,18 @@ fn body_element(body: Body, clamp: Option<Overflow>, cx: &App) -> AnyElement {
                 .base_dir(&cwd)
                 .into_any_element(),
             Body::Text(text) => div().child(text).into_any_element(),
-            Body::Inline { state, .. } => MarkdownView::new(&state)
+            Body::Inline {
+                state, image_host, ..
+            } => MarkdownView::new(&state)
                 .selectable(true)
                 .compact_headings(true)
+                .image_host(image_host)
                 .into_any_element(),
         };
         return frame.child(content).into_any_element();
     };
     let text = match body {
-        Body::Markdown { state, text, .. } | Body::Inline { state, text } => {
+        Body::Markdown { state, text, .. } | Body::Inline { state, text, .. } => {
             let rendered = state.read(cx).rendered_text();
             if rendered.trim().is_empty() {
                 text

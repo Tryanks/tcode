@@ -96,9 +96,7 @@ impl SessionsSidebar {
             Some(title) => (
                 title,
                 match store.host_key() {
-                    HostKey::Remote(_) => {
-                        Some(crate::remote::connection_label(&connection_state).into())
-                    }
+                    HostKey::Remote(_) => Some(crate::remote::connection_label(store, cx).into()),
                     HostKey::Local => own_name.map(SharedString::from),
                 },
             ),
@@ -590,7 +588,7 @@ impl SessionsSidebar {
             tcode_client::ConnectionState::Connected { .. }
                 | tcode_client::ConnectionState::Syncing { .. }
         ))
-        .then(|| crate::remote::connection_label_beside_pair_again(&state));
+        .then(|| crate::remote::connection_label_beside_pair_again(store, cx));
         let refused = failure == Some(tcode_client::ConnectionFailure::AuthenticationRejected);
         let view_only = up && store.view_only();
         let id = host.name();

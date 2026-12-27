@@ -937,6 +937,7 @@ impl SettingsPage {
             .map(|meta| meta.id)
             .collect();
         let now_secs = self.store.read(cx).host_now_secs(cx);
+        let store = self.store.clone();
         let mut groups = Vec::new();
         for (day, entries) in days {
             let mut seen = std::collections::HashMap::<String, usize>::new();
@@ -965,7 +966,7 @@ impl SettingsPage {
                     activity_row(
                         key,
                         entry,
-                        held.contains(&entry.target_thread_id),
+                        held.contains(&entry.target_thread_id).then_some(&store),
                         now_secs,
                         compact,
                         cx,
@@ -991,7 +992,7 @@ impl SettingsPage {
 fn activity_row(
     key: &SharedString,
     entry: &ControlActivityEntry,
-    target_held: bool,
+    target_held: Option<&Entity<crate::store::WorkspaceStore>>,
     now_secs: u64,
     compact: bool,
     cx: &App,
@@ -1048,7 +1049,7 @@ fn activity_row(
         }));
     let body = kids!(v_flex().grow_min().gap_0p5(), first, second);
     let selector = format!("control-activity-row-{key}");
-    if target_held {
+    if let Some(store) = target_held.cloned() {
         let thread_id = entry.target_thread_id.clone();
         kids!(
             crate::material::accessible_clickable(
@@ -1064,7 +1065,9 @@ fn activity_row(
             crate::material::row_hover(px(0.), cx),
             body
         )
-        .on_click(move |_, window, cx| crate::shell::open_thread(thread_id.clone(), window, cx))
+        .on_click(move |_, window, cx| {
+            crate::shell::open_thread(&store, thread_id.clone(), window, cx)
+        })
         .into_any_element()
     } else {
         crate::material::group_row(cx)

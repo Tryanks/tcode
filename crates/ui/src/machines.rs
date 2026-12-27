@@ -75,12 +75,43 @@ pub(crate) fn listed(id: &str, cx: &App) -> bool {
         .unwrap_or(true)
 }
 
+pub(crate) fn saved(id: &str, cx: &App) -> Option<tcode_client::pairing::PairedHost> {
+    crate::shell::machine_directory(cx)?
+        .read(cx)
+        .saved(id)
+        .cloned()
+}
+
+pub(crate) fn invisible(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx).is_some_and(|directory| {
+        let directory = directory.read(cx);
+        directory.local() != Some(id)
+            && directory.saved(id).is_some_and(|saved| {
+                saved
+                    .hidden
+                    .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+            })
+    })
+}
+
+pub(crate) fn openable(id: &str, cx: &App) -> bool {
+    !invisible(id, cx)
+        && crate::shell::machine_directory(cx).is_some_and(|directory| {
+            let directory = directory.read(cx);
+            directory.store_of(id).is_some()
+                || directory
+                    .saved(id)
+                    .is_some_and(|saved| saved.space_id.is_none())
+        })
+}
+
 pub(crate) struct Machine {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) store: Option<Entity<WorkspaceStore>>,
     pub(crate) connected: bool,
     pub(crate) last_connected: Option<u64>,
+    pub(crate) invisible: bool,
 }
 
 pub(crate) fn group_machines(
@@ -169,7 +200,14 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
         }),
         store,
         last_connected: saved.and_then(|saved| saved.last_connected_unix),
+        invisible: invisible(id, cx),
     }
+}
+
+pub(crate) struct InvisibleMachine;
+
+pub(crate) fn invisible_note(name: &str) -> String {
+    tr_s!("machines.invisible", machine = name)
 }
 
 pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> String {

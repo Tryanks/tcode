@@ -1384,6 +1384,7 @@ impl AppShell {
         let host = store.read(cx).host_key();
         self.reconcile_panes(store, window, cx);
         self.reconcile_pending_moved(&host, window, cx);
+        self.reconcile_pending_drafts(&host, window, cx);
         if let Some(link) = self.links.iter_mut().find(|link| link.key() == host)
             && link.attention.update(store, cx)
         {

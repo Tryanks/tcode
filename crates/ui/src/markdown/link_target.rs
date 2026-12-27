@@ -159,15 +159,34 @@ impl LinkTarget {
     pub(super) fn open(
         self,
         host: crate::store::ImageHost,
+        conversation: Option<&gpui::Entity<crate::store::WorkspaceStore>>,
         window: &mut gpui::Window,
         cx: &mut gpui::App,
     ) {
         match self {
             Self::Web(url) => cx.open_url(&url),
             Self::Local(path) => crate::host_file::open(host, &path, window, cx),
-            Self::Thread(anchor) => window.dispatch_action(Box::new(anchor), cx),
+            Self::Thread(anchor) => crate::address::open_thread(
+                &MentionRef::Thread {
+                    id: anchor.thread_id,
+                    machine: None,
+                    position: anchor.position,
+                },
+                conversation,
+                window,
+                cx,
+            ),
             Self::MachineThread(anchor) => window.dispatch_action(Box::new(anchor), cx),
-            Self::Agent { .. } | Self::Project { .. } | Self::Quote(_) => {}
+            Self::Project { id, machine } => {
+                if let Some(open) = crate::address::project_action(
+                    &MentionRef::Project { id, machine },
+                    conversation,
+                    cx,
+                ) {
+                    window.dispatch_action(Box::new(open), cx);
+                }
+            }
+            Self::Agent { .. } | Self::Quote(_) => {}
         }
     }
 }

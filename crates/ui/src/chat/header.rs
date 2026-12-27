@@ -567,7 +567,7 @@ impl ChatView {
             .map(|parent| (parent.id.clone(), parent.title.clone()))
         else {
             let parent = remote_parent(store, self.session_id.as_deref())?.clone();
-            return Some(self.remote_parent_link(parent, labelled));
+            return Some(self.remote_parent_link(parent, labelled, cx));
         };
         let store = self.workspace_store.clone();
         let agent = self.session_id.clone();
@@ -584,12 +584,20 @@ impl ChatView {
         &self,
         parent: tcode_core::control::RemoteParent,
         labelled: bool,
+        cx: &App,
     ) -> AnyElement {
-        self.parent_link_button(parent.title.clone(), labelled)
-            .on_click(move |_, window, cx| {
-                crate::machines::open_thread(&parent.machine, &parent.thread_id, None, window, cx);
-            })
-            .into_any_element()
+        let machine = crate::machines::machine(&parent.machine, cx);
+        let link = self.parent_link_button(parent.title.clone(), labelled);
+        if machine.invisible {
+            return link
+                .disabled(true)
+                .tooltip(crate::machines::invisible_note(&machine.name))
+                .into_any_element();
+        }
+        link.on_click(move |_, window, cx| {
+            crate::machines::open_thread(&parent.machine, &parent.thread_id, None, window, cx);
+        })
+        .into_any_element()
     }
 
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

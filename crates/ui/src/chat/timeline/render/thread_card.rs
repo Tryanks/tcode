@@ -212,7 +212,7 @@ impl TimelineView {
                 .find(|child| child.machine == machine.id && child.thread_id == thread)
                 .cloned()
         });
-        let (state, notes) = match (&start.thread_id, &record) {
+        let (state, mut notes) = match (&start.thread_id, &record) {
             (Some(_), Some(child)) if !start.running => {
                 let standing = crate::machines::standing(child, &machine, cx);
                 let live = there.filter(|_| machine.connected);
@@ -234,6 +234,9 @@ impl TimelineView {
             ),
             _ => (SubThreadState::Starting, Vec::new()),
         };
+        if machine.invisible {
+            notes.push(crate::machines::invisible_note(&machine.name));
+        }
         if let Some(message) = start.message {
             tools::copy(&mut copy, "chat.copy_text", message);
         }
@@ -254,10 +257,14 @@ impl TimelineView {
             failure: None,
             brief: brief(&start, meta.map(|meta| meta.provider).or(requested)),
             notes,
-            opens: start.thread_id.clone().map(|thread| Opens::Elsewhere {
-                machine: machine.id.clone(),
-                thread,
-            }),
+            opens: start
+                .thread_id
+                .clone()
+                .filter(|_| !machine.invisible)
+                .map(|thread| Opens::Elsewhere {
+                    machine: machine.id.clone(),
+                    thread,
+                }),
             copy,
         })
     }
@@ -501,6 +508,7 @@ impl TimelineView {
             on_toggle: toggle(footer_key),
         });
         let (text, motion) = (brief.text, self.motion.clone());
+        let image_host = self.workspace_store.read(cx).image_host();
         let body = self
             .motion
             .fold_if(key.clone(), expanded, window, cx, move |window, cx| {
@@ -521,6 +529,7 @@ impl TimelineView {
                             crate::markdown::MarkdownView::new(&state)
                                 .selectable(true)
                                 .compact_headings(true)
+                                .image_host(image_host)
                         ),
                     ..footer.map(|footer| {
                         div()
