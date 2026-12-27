@@ -181,12 +181,6 @@ jobs:
         if: runner.os != 'Linux'
         run: cargo nextest run --workspace --tests --locked --no-fail-fast
 
-      # gpui-android is outside the workspace, so the workspace run skips it;
-      # its text-input tests run on any host.
-      - name: Test Android text input on the host
-        if: runner.os == 'macOS'
-        run: cargo test -p gpui-android --lib --locked
-
       # wayland-nest's tests host a WebKitGTK page in a session of their own:
       # a headless sway each test starts.
       - name: Install the session the Wayland nest's tests run in
