@@ -772,6 +772,63 @@ fn a_report_reaches_a_lead_that_lost_the_receipt_of_its_dispatch() {
 }
 
 #[test]
+fn a_report_and_a_watch_firing_reach_the_lead_after_their_thread_is_deleted() {
+    let mut pair = pair("deleted-owed");
+    let caller = MachineCaller {
+        thread_id: "lead".into(),
+        title: "Lead".into(),
+        request_id: Some("build-1".into()),
+    };
+    let args = json!({
+        "project_id": LAPTOP_PROJECT, "provider": "codex", "subagent": true,
+        "title": "Check the laptop build", "message": "Build it.", "request_id": "build-1",
+    });
+    let reached = MachineRequest::Control {
+        caller,
+        tool: "start_thread".into(),
+        args,
+    };
+    let Ok(MachineResponse::Control(started)) =
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+    else {
+        panic!("the laptop did not start the thread");
+    };
+    let child = started["thread_id"].as_str().unwrap().to_owned();
+    begin_turn(&pair.laptop.harness, "child-1");
+    let watch = json!({ "thread_ids": [child], "events": ["turn_completed"] });
+    let watched = on_machine(&pair, "notify_when", watch).unwrap();
+    assert_eq!(watched["thread_ids"], json!([child]));
+    pair.laptop.machine.stop_hosting();
+
+    let lost = start_subagent(&pair, "build-1").unwrap_err();
+    assert!(lost.contains("unreachable"), "{lost}");
+    play(
+        &pair.laptop.harness,
+        [ev::turn_end("child-1", agent::TurnStatus::Failed)],
+    );
+    pair.laptop.index.thread(&child, |m| {
+        m.expectation
+            .as_ref()
+            .is_some_and(|e| e.undelivered.is_some())
+    });
+    pair.laptop
+        .machine
+        .command(Command::DeleteSession {
+            session_id: child.clone(),
+            remove_worktree: false,
+        })
+        .unwrap();
+    pair.laptop.index.until(|t| !t.contains_key(&child));
+    pair.laptop.machine.start_hosting();
+
+    lead_is_told(&pair.desk.harness, &["the turn failed", "turn_completed"]);
+    let kept = remote_child(&mut pair.desk.index, |k| {
+        k.thread_id == child && k.state == RemoteChildState::Failed
+    });
+    assert_eq!(kept.request_id, "build-1");
+}
+
+#[test]
 fn a_report_reaches_its_lead_after_the_project_moves_to_a_third_machine() {
     let mut pair = pair("third");
     let box_dir = super::real_group::TestDir::new("third-box");

@@ -890,11 +890,11 @@ impl AppState {
     pub(super) fn settle_reports(&self, reports: &[ReportHandover], now: u64) -> Vec<SessionMeta> {
         let mut settled: Vec<SessionMeta> = Vec::new();
         for report in reports {
-            if let Some((machine, id)) = &report.remote {
+            if let Some((_, id)) = &report.remote {
                 let holds = |meta: &SessionMeta| {
                     meta.remote_children
                         .iter()
-                        .any(|child| child.machine == *machine && child.thread_id == report.child)
+                        .any(|child| child.thread_id == report.child)
                 };
                 let lead = match settled.iter().position(holds) {
                     Some(index) => &mut settled[index],
@@ -912,7 +912,7 @@ impl AppState {
                     }
                 };
                 for child in &mut lead.remote_children {
-                    if child.machine == *machine && child.thread_id == report.child {
+                    if child.thread_id == report.child {
                         child.report_taken = Some(id.clone());
                         child.report_taken_unsent = true;
                     }

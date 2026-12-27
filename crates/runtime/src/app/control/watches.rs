@@ -314,11 +314,11 @@ impl AppState {
         let Some(mut target) = self.find_meta(target_id) else {
             return;
         };
-        let remote = target
-            .remote_watches
-            .iter()
-            .any(|watch| watch.fired.is_none() && watch.events.contains(&event));
-        if watchers.is_empty() && !remote {
+        let (fired, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut target.remote_watches)
+            .into_iter()
+            .partition(|watch| watch.fired.is_none() && watch.events.contains(&event));
+        target.remote_watches = waiting;
+        if watchers.is_empty() && fired.is_empty() {
             return;
         }
         let text = format!(
@@ -327,14 +327,11 @@ impl AppState {
             wire_name(event),
             self.watch_event_detail(&target, event)
         );
-        if remote {
-            for watch in &mut target.remote_watches {
-                if watch.fired.is_none() && watch.events.contains(&event) {
-                    watch.fired = Some(text.clone());
-                }
-            }
+        if !fired.is_empty() {
             self.store_meta(target.clone(), cx);
-            self.send_watch_firings(Some(target_id), cx);
+            for watch in &fired {
+                self.owe_watch_firing(&target, watch, text.clone(), cx);
+            }
         }
         for watcher in watchers {
             let Some(mut meta) = self.find_meta(&watcher) else {

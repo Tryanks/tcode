@@ -210,6 +210,7 @@ crate::serde_types! {
         /// report until it does.
         ? report_taken_unsent: bool,
         ? turn: Option<TurnRef>,
+        ? heard: Vec<String>,
     }
 
     pub struct RemoteDispatch @eq {
@@ -238,14 +239,30 @@ crate::serde_types! {
             request: String,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
         },
         State {
             state: RemoteChildState,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
         },
         Moved { to: String },
         Op { op: OwedOp },
+        Report {
+            text: String,
+            report: String,
+            title: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            state: Option<RemoteChildState>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            turn: Option<TurnRef>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            request_id: Option<String>,
+        },
+        Watch { watch: String, title: String, text: String },
     }
 
     pub enum OwedOp @eq @tag("type") {
