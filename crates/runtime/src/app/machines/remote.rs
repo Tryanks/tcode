@@ -1,12 +1,12 @@
 use control_mcp::params::RunOp;
 use control_mcp::{
-    ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams, Outcome, RunResult,
-    SendResponse, StartThreadOnMachineParams, StartThreadResponse,
+    ControlOp, ControlThreadParams, ControlThreadResponse, ListMachinesParams, NotifyWhenParams,
+    Outcome, RunResult, SendResponse, StartThreadOnMachineParams, StartThreadResponse,
 };
 use tcode_client::machines::{MACHINE_UNREACHABLE, MachineInfo, MachineLink, NO_GROUP};
 use tcode_core::control::{
     ControlWatch, Owed, OwedItem, OwedOp, RemoteChild, RemoteChildOp, RemoteChildState,
-    RemoteDispatch, WatchEvent,
+    RemoteDispatch,
 };
 use tcode_protocol::{Hidden, MachineCaller, MachineRequest, MachineResponse};
 
@@ -88,9 +88,23 @@ impl AppState {
             tool: op.tool_name().to_owned(),
             args,
         };
+        let written = matches!(op, ControlOp::StartThread(_)).then(|| self.store_write_barrier(cx));
         let host_cx = cx.clone();
         let (sent, answer) = smol::channel::bounded(1);
         HostCx::spawn_detached(cx, async move {
+            if let Some(written) = written
+                && let Ok(Err(error)) | Err(error) = written
+                    .recv()
+                    .await
+                    .map_err(|_| "the session store writer stopped".to_owned())
+            {
+                let _ = sent
+                    .send(Err(format!(
+                        "this machine could not record the dispatch before sending it: {error}"
+                    )))
+                    .await;
+                return;
+            }
             let info = match member(&link, &machine).await {
                 Ok(info) if sends_attachments && !takes_attachments(&info) => Err(format!(
                     "refused: machine \"{}\" runs an older Tcode, which takes no attachments \
@@ -189,20 +203,29 @@ impl AppState {
             ControlOp::ControlThread(params) => {
                 self.forward_control_thread(caller, machine, params, cx)
             }
-            ControlOp::NotifyWhen(params) => {
-                let events = params.events.clone();
-                self.forward(
+            ControlOp::NotifyWhen(mut params) => {
+                let id = params
+                    .request_id
+                    .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+                    .clone();
+                let expected = self.expect_watch_elsewhere(&thread, &machine, &id, &params, cx);
+                let (lead, there, watch) = (thread.clone(), machine.clone(), id.clone());
+                let answer = self.forward(
                     caller,
                     machine,
                     ControlOp::NotifyWhen(params),
                     Vec::new(),
                     cx,
                     move |state, info, answer, cx| {
-                        let value = answer.map_err(|error| from_machine(info, error))?;
-                        state.watching_elsewhere(&thread, info, &value, events, cx);
-                        Ok(value)
+                        let value = answer.as_ref().ok();
+                        state.watching_elsewhere(&thread, &info.id, &id, value, expected, cx);
+                        answer.map_err(|error| from_machine(info, error))
                     },
-                )
+                );
+                if expected && matches!(answer, Answer::Now(Err(_))) {
+                    self.watching_elsewhere(&lead, &there, &watch, None, true, cx);
+                }
+                answer
             }
             ControlOp::CancelNotify(params) => self.forward(
                 caller,
@@ -570,6 +593,7 @@ impl AppState {
                 report_taken: None,
                 report_taken_unsent: false,
                 turn: None,
+                heard: Vec::new(),
             });
         });
     }
@@ -796,36 +820,59 @@ impl AppState {
         }
     }
 
+    fn expect_watch_elsewhere(
+        &mut self,
+        lead: &str,
+        machine: &str,
+        id: &str,
+        params: &NotifyWhenParams,
+        cx: &mut HostCx,
+    ) -> bool {
+        let held = self.find_meta(lead).is_some_and(|meta| {
+            meta.control_watches
+                .iter()
+                .any(|held| held.id == id && held.machine.as_deref() == Some(machine))
+        });
+        if held {
+            return false;
+        }
+        let watch = ControlWatch {
+            id: id.to_owned(),
+            thread_ids: params.thread_ids.clone(),
+            events: params.events.iter().copied().collect(),
+            space: None,
+            machine: Some(machine.to_owned()),
+        };
+        self.change_meta(lead, cx, |meta| meta.control_watches.push(watch));
+        true
+    }
+
     fn watching_elsewhere(
         &mut self,
         lead: &str,
-        info: &MachineInfo,
-        answer: &serde_json::Value,
-        events: Vec<WatchEvent>,
+        machine: &str,
+        id: &str,
+        answer: Option<&serde_json::Value>,
+        expected: bool,
         cx: &mut HostCx,
     ) {
-        let (Some(id), Some(threads)) = (answer["id"].as_str(), answer["thread_ids"].as_array())
-        else {
+        if !expected {
             return;
-        };
-        let watch = ControlWatch {
-            id: id.to_owned(),
-            thread_ids: threads
-                .iter()
-                .filter_map(|id| id.as_str().map(str::to_owned))
-                .collect(),
-            events: events.into_iter().collect(),
-            space: None,
-            machine: Some(info.id.clone()),
-        };
+        }
+        let watched: Vec<&str> = answer
+            .filter(|answer| answer["id"].as_str() == Some(id))
+            .and_then(|answer| answer["thread_ids"].as_array())
+            .map(|threads| threads.iter().filter_map(|id| id.as_str()).collect())
+            .unwrap_or_default();
         self.change_meta(lead, cx, |meta| {
-            if !meta
-                .control_watches
-                .iter()
-                .any(|held| held.id == watch.id && held.machine == watch.machine)
-            {
-                meta.control_watches.push(watch);
+            for held in &mut meta.control_watches {
+                if held.id == id && held.machine.as_deref() == Some(machine) {
+                    held.thread_ids
+                        .retain(|thread| watched.contains(&thread.as_str()));
+                }
             }
+            meta.control_watches
+                .retain(|held| !held.thread_ids.is_empty());
         });
     }
 

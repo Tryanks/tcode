@@ -1584,6 +1584,7 @@ impl AppState {
             .cloned()
             .collect();
         self.remote_children_gone(ids.iter().map(String::as_str), cx);
+        self.remote_threads_deleted(ids, cx);
         for id in ids {
             if let Some(draft) = self.resident(id).filter(|active| active.holds_draft_text()) {
                 self.deleted_drafts.push(draft.meta.clone());

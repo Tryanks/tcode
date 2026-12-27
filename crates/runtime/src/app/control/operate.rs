@@ -919,6 +919,7 @@ impl AppState {
             return None;
         }
         let superseded = meta.report().pending();
+        self.owe_report_held_by(target, true, cx);
         let mut expectation = ChildExpectation::opened(cx.clock().unix_secs());
         expectation.delivered_item = self
             .loaded_child_timeline(target)
