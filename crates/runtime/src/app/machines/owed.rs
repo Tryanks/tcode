@@ -7,21 +7,13 @@ use super::MachinePeer;
 use crate::app::store_write::StoreWrite;
 use crate::app::*;
 
-/// What a machine's answer to something owed means for it.
 pub(super) enum Heard {
-    /// The other machine has it.
     Taken,
-    /// The other machine had it and found it lapsed: the turn or request it was bound to is over.
     Lapsed(Option<String>),
-    /// The other machine says the relation it belongs to has ended.
     Ended,
-    /// The thread it goes to lives on this other machine now.
     Moved(String),
-    /// The roster holds the other machine as removed.
     Removed,
-    /// The other machine is a build that cannot read this request.
     Older,
-    /// Not delivered: kept and sent again.
     Kept(ProtocolError),
 }
 
@@ -43,7 +35,6 @@ pub(super) fn heard(answer: &Result<MachineResponse, ProtocolError>) -> Heard {
     }
 }
 
-/// How an operation a thread asked for ended, for the call that asked.
 pub(in crate::app) enum Delivery {
     Applied,
     Lapsed(Option<String>),
@@ -118,8 +109,6 @@ impl AppState {
         self.forget_unbound_ops(cx);
     }
 
-    /// An operation queued for a subagent before operations carried an id cannot tell whether
-    /// it lapsed, so it is dropped rather than sent, and the lead may ask for it again.
     fn forget_unbound_ops(&mut self, cx: &mut HostCx) {
         let owed: HashSet<(String, String)> = self
             .machine_work
@@ -168,7 +157,6 @@ impl AppState {
         }
     }
 
-    /// Keeps `owed` until its machine has it, and sends it now.
     pub(super) fn owe(&mut self, owed: Owed, cx: &mut HostCx, delivered: Option<Delivered>) {
         self.load_owed(cx);
         if self.machine_work.owed.contains_key(&owed.id) {
@@ -352,7 +340,6 @@ impl AppState {
         self.subagent_changed(&owed.from_thread, cx);
     }
 
-    /// Shows on the lead's record of a subagent the operation still owed to it.
     fn mirror_pending(&mut self, lead: &str, machine: &str, thread: &str, cx: &mut HostCx) {
         let pending = self
             .machine_work
@@ -393,8 +380,6 @@ impl AppState {
             .collect()
     }
 
-    /// Thread `thread` lives on `machine` now: every reference this machine holds to it, and
-    /// what is owed to it, follows it there.
     pub(super) fn thread_moved(&mut self, thread: &str, machine: &str, cx: &mut HostCx) {
         let holders: Vec<String> =
             self.sessions

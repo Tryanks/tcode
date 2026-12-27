@@ -295,14 +295,13 @@ impl AppState {
         event: WatchEvent,
         cx: &mut HostCx,
     ) {
-        if !self.settings.control.enabled
-            || self.suspending()
-            || (event == WatchEvent::Idle && self.turn_running_for(target_id))
-        {
+        if self.suspending() || (event == WatchEvent::Idle && self.turn_running_for(target_id)) {
             return;
         }
+        let enabled = self.settings.control.enabled;
         let fires = |watch: &ControlWatch| {
-            watch.machine.is_none()
+            enabled
+                && watch.machine.is_none()
                 && watch.events.contains(&event)
                 && watch.thread_ids.iter().any(|id| id == target_id)
         };

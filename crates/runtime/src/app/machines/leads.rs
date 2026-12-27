@@ -10,7 +10,6 @@ pub(super) fn report_key(child_id: &str, report: &str) -> String {
 }
 
 impl AppState {
-    /// The thread's latest turn, as its lead binds a late operation to it.
     pub(super) fn latest_turn(&self, thread: &str) -> Option<TurnRef> {
         let turns = &self.resident(thread)?.timeline.turns;
         let index = turns.len().checked_sub(1)?;
@@ -20,8 +19,6 @@ impl AppState {
         })
     }
 
-    /// The thread's lead on another machine said it no longer waits on this thread: it is an
-    /// ordinary thread here from now on.
     pub(super) fn lead_relation_ended(&mut self, child: &str, cx: &mut HostCx) {
         self.change_meta(child, cx, |meta| {
             meta.remote_parent = None;
@@ -206,8 +203,6 @@ impl AppState {
         );
     }
 
-    /// Tells a subagent's lead on another machine that it began a turn, so that what the lead
-    /// asks of it later is bound to that turn.
     pub(in crate::app) fn tell_lead_turn_started(&mut self, child: &str, cx: &mut HostCx) {
         let Some(meta) = self.current_meta(child) else {
             return;
@@ -242,8 +237,6 @@ impl AppState {
         );
     }
 
-    /// A subagent's question or approval request, owed to its lead on another machine until
-    /// that machine has it.
     pub(in crate::app) fn send_callback_to_lead(
         &mut self,
         child: &SessionMeta,
@@ -266,8 +259,6 @@ impl AppState {
         self.owe(owed, cx, None);
     }
 
-    /// Tells the leads on other machines of the threads deleted or archived here that they
-    /// stopped. A thread that moved to another machine did not stop.
     pub(in crate::app) fn remote_children_gone<'a>(
         &mut self,
         ids: impl IntoIterator<Item = &'a str>,
@@ -312,13 +303,6 @@ impl AppState {
         self.send_watch_firings_where(None, machine, cx);
     }
 
-    /// Ends the watches other machines' threads hold on threads here that `keep` turns away,
-    /// as when this machine lets the group's threads do less: a watch that has not fired yet
-    /// ends with a firing that carries no message, so the watching thread stops waiting.
-    #[expect(
-        dead_code,
-        reason = "called when this machine's inbound setting narrows or it becomes invisible"
-    )]
     pub(crate) fn end_remote_watches(
         &mut self,
         keep: impl Fn(&SessionMeta, &RemoteWatch) -> bool,

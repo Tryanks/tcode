@@ -97,9 +97,6 @@ impl AppState {
         }
     }
 
-    /// Sends `request` to `machine`; one with a `key` is sent once at a time, and asked for
-    /// again while in flight it is sent once more after. A request to this machine itself, as
-    /// a thread that moved here leaves its references pointing, is answered here.
     pub(crate) fn call_machine(
         &mut self,
         machine: &str,
@@ -300,8 +297,6 @@ impl AppState {
             .retain(|key| !children.iter().any(|child| key.starts_with(child)));
     }
 
-    /// Ends every relation with `machine` and drops what is owed to it: the roster holds it as
-    /// removed. The threads on each side become ordinary threads.
     fn machine_left(&mut self, machine: &str, cx: &mut HostCx) {
         let now = cx.clock().unix_secs();
         let leads: Vec<String> = self

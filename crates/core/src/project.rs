@@ -166,7 +166,6 @@ crate::serde_types! {
         ? remote_children: Vec<crate::control::RemoteChild>,
         ? remote_watches: Vec<crate::control::RemoteWatch>,
         ? remote_dispatches: Vec<crate::control::RemoteDispatch>,
-        /// The machines of the group this thread lived on before this one, oldest first.
         ? lived_on: Vec<String>,
         ? terminal_runs: Vec<TerminalRun>,
         created_at: u64,

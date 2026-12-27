@@ -288,7 +288,6 @@ impl AppState {
         Ok(MachineResponse::Done)
     }
 
-    /// Whether `turn` — absent, the first — is still the thread's latest turn.
     fn turn_holds(&self, thread: &str, turn: &Option<TurnRef>) -> bool {
         let (index, started_at) = turn
             .as_ref()
@@ -335,6 +334,7 @@ impl AppState {
                     name: peer.name.clone(),
                 },
                 title: parent.title.clone(),
+                attachments: Vec::new(),
             }),
         };
         let lapsed = Ok(MachineResponse::Lapsed);

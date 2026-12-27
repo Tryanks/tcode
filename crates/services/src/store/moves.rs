@@ -10,8 +10,6 @@ use super::db::{Db, blob, text};
 use super::rows::{self, Storage};
 use super::{SessionStore, activity, canonical_decoded, turn_index};
 
-/// A project that arrived from another machine: the project it became here, and where it came
-/// from when the move named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveIn {
     pub project_id: String,

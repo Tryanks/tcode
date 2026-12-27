@@ -80,7 +80,7 @@ macro_rules! param_types {
     };
 }
 
-const SCOPE: &str = "\"project\" (yours, default), {\"projects\": [ids]}, or \"host\".";
+const SCOPE: &str = "\"project\" (yours, the default here), {\"projects\": [ids]}, or \"host\" (the default on another machine).";
 const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
 /// A tool's parameters with the machine of the group the call is for.
@@ -223,6 +223,7 @@ param_types! {
         ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (never permission mode).",
         ? title: String => "Thread title; omit to auto-title.",
         message: String => "First message text.",
+        ? attachments: Vec<String> => "Image paths already in a thread's attachments folder on this machine; sent with the message.",
         request_id: String => "Idempotency key for safe retries.",
     }
 }
@@ -243,7 +244,7 @@ impl StartThreadOnMachineParams {
             options: self.options,
             title: self.title,
             message: self.message,
-            attachments: None,
+            attachments: self.attachments,
             request_id: self.request_id,
         }
     }

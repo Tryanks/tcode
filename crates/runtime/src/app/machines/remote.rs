@@ -8,7 +8,7 @@ use tcode_core::control::{
     ControlWatch, Owed, OwedItem, OwedOp, RemoteChild, RemoteChildOp, RemoteChildState,
     RemoteDispatch, WatchEvent,
 };
-use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
+use tcode_protocol::{Hidden, MachineCaller, MachineRequest, MachineResponse};
 
 use super::owed::{Delivery, Heard, heard};
 use crate::app::control::{Answer, Caller, finish_on_host};
@@ -59,7 +59,7 @@ impl AppState {
         caller: &Caller,
         machine: String,
         op: ControlOp,
-        request_id: Option<String>,
+        attachments: Vec<Attachment>,
         cx: &mut HostCx,
         finish: impl FnOnce(
             &mut AppState,
@@ -74,15 +74,32 @@ impl AppState {
             Ok(link) => link,
             Err(refusal) => return Answer::Now(Err(refusal)),
         };
+        let mut args = op.args();
+        let request_id = args["request_id"].as_str().map(str::to_owned);
+        let sends_attachments = !attachments.is_empty();
+        if sends_attachments {
+            args[super::threads::SENT_ATTACHMENTS] = match serde_json::to_value(attachments) {
+                Ok(attachments) => attachments,
+                Err(error) => return Answer::Now(Err(error.to_string())),
+            };
+        }
         let request = MachineRequest::Control {
             caller: self.machine_caller(&caller.thread_id, request_id),
             tool: op.tool_name().to_owned(),
-            args: op.args(),
+            args,
         };
         let host_cx = cx.clone();
         let (sent, answer) = smol::channel::bounded(1);
         HostCx::spawn_detached(cx, async move {
             let info = match member(&link, &machine).await {
+                Ok(info) if sends_attachments && !takes_attachments(&info) => Err(format!(
+                    "refused: machine \"{}\" runs an older Tcode, which takes no attachments \
+                     from other machines",
+                    info.title()
+                )),
+                found => found,
+            };
+            let info = match info {
                 Ok(info) => info,
                 Err(refusal) => {
                     let _ = sent.send(Err(refusal)).await;
@@ -129,21 +146,12 @@ impl AppState {
         }
         let thread = caller.thread_id.clone();
         match op {
-            op @ (ControlOp::ListProjects(_)
-            | ControlOp::ListThreads(_)
-            | ControlOp::GetThread(_)
-            | ControlOp::Outline(_)
-            | ControlOp::Read(_)
-            | ControlOp::SearchInItem(_)
-            | ControlOp::ListProviders(_)
-            | ControlOp::RespondInput(_)
-            | ControlOp::RespondApproval(_)) => {
-                self.forward(caller, machine, op, None, cx, |_, info, answer, _| {
-                    answer.map_err(|error| from_machine(info, error))
-                })
-            }
             ControlOp::SendMessage(mut params) => {
-                let request_id = params.request_id.clone();
+                let attachments =
+                    match self.attachments_to_send(caller, params.attachments.take(), cx) {
+                        Ok(attachments) => attachments,
+                        Err(refusal) => return Answer::Now(Err(refusal)),
+                    };
                 let mode = params.mode.take().unwrap_or(control_mcp::SendMode::Steer);
                 let opens = !matches!(mode, control_mcp::SendMode::Schedule { .. });
                 params.mode = Some(mode);
@@ -151,7 +159,7 @@ impl AppState {
                     caller,
                     machine,
                     ControlOp::SendMessage(params),
-                    request_id,
+                    attachments,
                     cx,
                     move |state, info, answer, cx| {
                         let mut value = answer.map_err(|error| from_machine(info, error))?;
@@ -182,13 +190,12 @@ impl AppState {
                 self.forward_control_thread(caller, machine, params, cx)
             }
             ControlOp::NotifyWhen(params) => {
-                let request_id = params.request_id.clone();
                 let events = params.events.clone();
                 self.forward(
                     caller,
                     machine,
                     ControlOp::NotifyWhen(params),
-                    request_id,
+                    Vec::new(),
                     cx,
                     move |state, info, answer, cx| {
                         let value = answer.map_err(|error| from_machine(info, error))?;
@@ -201,7 +208,7 @@ impl AppState {
                 caller,
                 machine,
                 ControlOp::CancelNotify(params),
-                None,
+                Vec::new(),
                 cx,
                 move |state, info, answer, cx| {
                     let value = answer.map_err(|error| from_machine(info, error))?;
@@ -222,10 +229,9 @@ impl AppState {
                     Ok(value)
                 },
             ),
-            other => Answer::Now(Err(format!(
-                "`{}` runs on this machine only: omit machine",
-                other.tool_name()
-            ))),
+            op => self.forward(caller, machine, op, Vec::new(), cx, |_, info, answer, _| {
+                answer.map_err(|error| from_machine(info, error))
+            }),
         }
     }
 
@@ -236,12 +242,11 @@ impl AppState {
         params: ControlThreadParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let request_id = params.request_id.clone();
         self.forward(
             caller,
             machine,
             ControlOp::ControlThread(params),
-            request_id,
+            Vec::new(),
             cx,
             |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
         )
@@ -259,9 +264,6 @@ impl AppState {
             })
     }
 
-    /// An operation a lead asks of its own subagent on another machine is owed to it rather
-    /// than asked: it reaches it whatever that machine lets other threads do, and one that
-    /// cannot be sent now is sent when it can be.
     fn owed_op_call(
         &mut self,
         caller: &Caller,
@@ -415,17 +417,22 @@ impl AppState {
             let machines = link.machines(true).await.map_err(no_group)?;
             let machines: Vec<serde_json::Value> = machines
                 .iter()
+                .filter(|info| info.this_machine || info.hidden != Some(Hidden::FromGroup))
                 .map(|info| {
-                    serde_json::json!({
+                    let mut listed = serde_json::json!({
                         "id": info.id,
                         "name": info.title(),
                         "host_name": info.name,
                         "this_machine": info.this_machine,
                         "reachable": info.reachable,
-                        "accepts_threads": info.accepts_threads,
                         "accepts_projects": info.accepts_projects,
                         "same_version": info.protocol_ok,
-                    })
+                    });
+                    match info.inbound {
+                        Some(inbound) => listed["inbound"] = serde_json::json!(inbound),
+                        None => listed["accepts_threads"] = serde_json::json!(info.accepts_threads),
+                    }
+                    listed
                 })
                 .collect();
             Ok(serde_json::json!({ "machines": machines }))
@@ -435,12 +442,16 @@ impl AppState {
     pub(in crate::app) fn op_start_thread_on_machine(
         &mut self,
         caller: &Caller,
-        params: StartThreadOnMachineParams,
+        mut params: StartThreadOnMachineParams,
         cx: &mut HostCx,
     ) -> Answer {
         if params.request_id.trim().is_empty() {
             return Answer::Now(Err("request_id must not be empty".into()));
         }
+        let attachments = match self.attachments_to_send(caller, params.attachments.take(), cx) {
+            Ok(attachments) => attachments,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let subagent = params.subagent.unwrap_or(false);
         if subagent
             && self
@@ -489,7 +500,7 @@ impl AppState {
             caller,
             machine.clone(),
             ControlOp::StartThread(start),
-            Some(request_id.clone()),
+            attachments,
             cx,
             move |state, info, answer, cx| {
                 if let Err(error) = &answer
@@ -594,8 +605,6 @@ impl AppState {
         });
     }
 
-    /// Owes a subagent on another machine `op`, bound to the latest turn of it this machine
-    /// heard of, so that sent late it cannot stop a turn begun after.
     fn owe_child_op(
         &mut self,
         lead: &str,
@@ -686,9 +695,6 @@ impl AppState {
         Ok(())
     }
 
-    /// The lead's batch settle reaches its subagents on other machines only when the user
-    /// asked for it from a device of their own: a member of a shared space reaches no other
-    /// machine.
     pub(in crate::app) fn settle_remote_children(&mut self, lead: &str, cx: &mut HostCx) {
         if cx.space.is_some() {
             return;
@@ -746,8 +752,6 @@ impl AppState {
         cx.spawn_background(async move { answer.recv().await.unwrap_or(Ok(())) })
     }
 
-    /// Tells each subagent on another machine that its lead's harness took its report, until
-    /// that machine has heard it.
     pub(super) fn send_report_taken_to(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         let due: Vec<(String, RemoteChild)> = self
             .sessions
@@ -911,6 +915,14 @@ async fn member(link: &MachineLink, machine: &str) -> Result<MachineInfo, String
         ));
     }
     Ok(info)
+}
+
+const SENT_ATTACHMENTS_SINCE: u32 = 45;
+
+fn takes_attachments(info: &MachineInfo) -> bool {
+    info.version
+        .as_ref()
+        .is_some_and(|version| version.protocol_version >= SENT_ATTACHMENTS_SINCE)
 }
 
 fn no_group(error: ProtocolError) -> String {

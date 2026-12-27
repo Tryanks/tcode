@@ -95,6 +95,9 @@ impl AppState {
             Ok(meta) => meta,
             Err(reason) => return skipped(reason),
         };
+        if let Some(reason) = self.inbound_update_refusal(caller, &change.op, &meta) {
+            return skipped(reason);
+        }
         if let Some(expect) = &change.expect
             && !self.expect_holds(&meta, expect, log_ends)
         {

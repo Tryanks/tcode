@@ -370,11 +370,10 @@ impl AppState {
             .filter(|project| caller.holds_project(&project.id))
             .map(|project| {
                 let (mut active, mut settled, mut archived) = (0, 0, 0);
-                for meta in self
-                    .sessions
-                    .iter()
-                    .filter(|meta| meta.project_id.as_deref() == Some(project.id.as_str()))
-                {
+                for meta in self.sessions.iter().filter(|meta| {
+                    meta.project_id.as_deref() == Some(project.id.as_str())
+                        && self.open_to(caller, meta)
+                }) {
                     match thread_state(meta) {
                         ThreadState::Archived => archived += 1,
                         ThreadState::Settled => settled += 1,
@@ -524,7 +523,10 @@ impl AppState {
         params: ListThreadsParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let states = params
             .states
             .clone()
@@ -708,7 +710,10 @@ impl AppState {
         if query.is_empty() {
             return Answer::Now(Err("search needs a non-empty query".into()));
         }
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let mut omitted = Vec::new();
         let searched = |meta: &SessionMeta| match &params.thread_ids {
             Some(ids) => ids.contains(&meta.id) && self.open_to(caller, meta),
@@ -1095,7 +1100,10 @@ impl AppState {
         params: ReviewCandidatesParams,
         cx: &mut HostCx,
     ) -> Answer {
-        let scope = params.scope.clone().unwrap_or(ControlScope::Project);
+        let scope = match caller.scope(params.scope.clone()) {
+            Ok(scope) => scope,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let now = cx.clock().unix_millis();
         let since = params
             .since

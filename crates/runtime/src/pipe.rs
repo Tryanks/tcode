@@ -252,6 +252,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.attach_machine_link(services.machines.take());
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
+            state.follow_machine_roles(&mut cx);
             state.attach_speech(services.speech.take(), &mut cx);
             state.start(&mut cx);
             state.resume_project_moves(&mut cx);
@@ -401,7 +402,23 @@ pub(crate) fn handle_client_message(
     if !matches!(payload, ClientPayload::Unsubscribe(_)) && state.observe_principal(&cx.principal) {
         state.space_policy_changed(cx);
     }
-    if let Err(error) = state.authorize(&cx.principal, &payload, cx) {
+    let update_from_afar = !policy.own_interface
+        && matches!(
+            payload,
+            ClientPayload::Query(Query::UpdateTo(_))
+                | ClientPayload::Command(Command::ApplyTcodeUpdate { .. })
+        );
+    let authorized = state.authorize(&cx.principal, &payload, cx).and_then(|()| {
+        if update_from_afar && state.remote_updates_refused() {
+            Err(ProtocolError::new(
+                "updates_off",
+                "This machine does not take updates from elsewhere.",
+            ))
+        } else {
+            Ok(())
+        }
+    });
+    if let Err(error) = authorized {
         let reply = if matches!(payload, ClientPayload::Query(_)) {
             HostMessage::QueryResult {
                 id,
@@ -420,6 +437,7 @@ pub(crate) fn handle_client_message(
         cx.origin = None;
         return;
     }
+    state.update_asked_from_afar(update_from_afar);
     match payload {
         ClientPayload::Command(command) => {
             let scoped_key = key.filter(|_| command.requires_delivery_key()).map(|key| {
@@ -493,6 +511,7 @@ pub(crate) fn handle_client_message(
             });
         }
     }
+    state.update_asked_from_afar(false);
     cx.principal = Principal::Full;
     cx.author = None;
     cx.space = None;
