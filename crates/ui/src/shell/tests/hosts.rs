@@ -1470,3 +1470,69 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
         [("thread-1".to_owned(), "to b".to_owned())]
     );
 }
+
+#[gpui::test]
+fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (a, b) = two_stores(&shell, cx);
+    let (key_a, key_b) = two_host_keys();
+    hosts[&key_b].host.send([ev_index(
+        vec![
+            codex_meta(PANES_CWD, "thread-1", 2),
+            codex_meta(PANES_CWD, "thread-2", 1),
+        ],
+        Vec::new(),
+    )]);
+    let target = b.read_with(cx, |s, _| s.thread_key("thread-1"));
+    cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(target)), cx));
+    serve_mention_composer(&hosts[&key_a].host, "thread-1", false);
+    serve_status(&hosts[&key_b].host, "thread-1", false);
+    let call = agent::ItemContent::ToolCall {
+        image_reads: Vec::new(),
+        name: "mcp__tcode_control__start_thread".into(),
+        input: serde_json::json!({
+            "project_id": "project", "provider": "codex", "title": "reader",
+            "message": "Read [@thread-2](tcode-thread://thread-2) first."
+        }),
+        output: Some(r#"{"thread_id":"reader","created":true,"title":"reader"}"#.into()),
+        status: agent::ItemStatus::Completed,
+        family: None,
+        workflow: None,
+    };
+    hosts[&key_b].host.send([ev_snap(
+        "thread-1",
+        1,
+        vec![
+            turn_start("turn-1"),
+            agent::AgentEvent::ItemCompleted(item("start-1", call)),
+            turn_done("turn-1"),
+        ],
+    )]);
+    cx.run_until_parked();
+    settle(cx);
+    let panes = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx));
+    click("thread-brief-start-1", cx);
+    settle(cx);
+    type_into(&panes[0], cx);
+    assert_eq!(store_of(&shell, cx), a, "A's pane is the current one");
+
+    let chip = bounds("markdown-mention", cx);
+    cx.simulate_mouse_down(chip.center(), MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(chip.center(), MouseButton::Right, Default::default());
+    settle(cx);
+    let last = (0..8)
+        .filter(|index| {
+            cx.debug_bounds(format!("menu-item-{index}").leak())
+                .is_some()
+        })
+        .last()
+        .expect("the chip's menu");
+    click(format!("menu-item-{last}").leak(), cx);
+    settle(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("tcode-thread://thread-2@host-b".into())
+    );
+}
