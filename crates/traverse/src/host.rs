@@ -2137,6 +2137,7 @@ impl Shared {
         if theirs.id != group.state.id {
             return Ok(());
         }
+        let local = local_device(&self.data_dir)?.map(|(device, _)| device.to_string());
         let previous = state.identity.clone();
         let Some(group) = &mut state.identity.group else {
             return Ok(());
@@ -2145,7 +2146,6 @@ impl Shared {
         let hinted = group.state.learn_hints(peer, hints.relay, hints.addrs);
         if !group.state.is_member_machine(&id) {
             let gone = group.state.clone();
-            let local = local_device(&self.data_dir)?.map(|(device, _)| device.to_string());
             let revoked = state.identity.apply_group(local.as_deref());
             self.leave_record(&mut state.identity, &gone, &id);
             self.clear_group_membership(state, previous, Some(gone.roster()))?;
