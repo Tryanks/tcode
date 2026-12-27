@@ -1511,8 +1511,7 @@ endpoint to rebind its paths.
 Outgoing commands and queries are bounded to 256 lines and 8 MiB per attachment,
 including lines held for retry. A full queue rejects the new line with
 `queue_full` (QueueFull) and logs the error; older lines are retained. Subscription
-updates coalesce by topic outside those slots. The store exposes the pending
-count through `queued_outgoing()`.
+updates coalesce by topic outside those slots.
 
 A disconnected device keeps cached thread content for reading; unvisited threads
 may have only cached list information. Queries need a live connection, while
