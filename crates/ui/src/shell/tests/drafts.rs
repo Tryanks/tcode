@@ -73,7 +73,12 @@ fn new_thread_from_projects(
                     "the palette owns focus so Escape closes it"
                 );
             });
-            tap(bounds("palette-new-thread-project-1", cx).center(), cx);
+            let choice = if compact {
+                "picker-project-project-1"
+            } else {
+                "palette-new-thread-project-1"
+            };
+            tap(bounds(choice, cx).center(), cx);
         }
         shell.read_with(cx, |shell, cx| {
             assert!(

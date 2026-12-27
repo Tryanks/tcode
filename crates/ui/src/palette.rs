@@ -14,9 +14,11 @@ use tcode_protocol::{SessionContentHits, ThreadExportFormat};
 
 use crate::provider_card::profile_glyph;
 use crate::settings::ThemeMode;
-use crate::store::{HostKey, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
+use crate::store::{
+    DraftTarget, HostKey, StoreChange, ThreadKey, TopicKind, WorkspaceStore, draft_choices,
+};
 use crate::time::humanize_ago;
-use crate::window_state::{PickerFrom, WindowState};
+use crate::window_state::{PaletteMode, WindowState};
 
 crate::tr_scope!("palette.");
 const MESSAGE_HITS: u32 = 50;
@@ -24,12 +26,7 @@ const DESKTOP_TOP_OFFSET: f32 = 96.;
 
 #[derive(Clone)]
 enum Action {
-    NewThread {
-        host: HostKey,
-        cwd: std::path::PathBuf,
-        project_id: String,
-    },
-    QuickChat(HostKey),
+    NewThread(DraftTarget),
     OpenSettings,
     ToggleTheme,
     ToggleDiff,
@@ -53,10 +50,8 @@ enum Action {
 impl Action {
     fn host(&self) -> Option<&HostKey> {
         match self {
-            Self::NewThread { host, .. }
-            | Self::QuickChat(host)
-            | Self::CheckUpdates(host)
-            | Self::MoreHits(host) => Some(host),
+            Self::NewThread(target) => Some(&target.host),
+            Self::CheckUpdates(host) | Self::MoreHits(host) => Some(host),
             Self::MergeWorktree(thread)
             | Self::ExportThread { thread, .. }
             | Self::OpenThread { thread, .. } => Some(&thread.host),
@@ -77,7 +72,7 @@ struct Item {
     subtitle: Option<String>,
     provider: Option<(ProviderKind, Option<String>)>,
     updated_at: Option<u64>,
-    host_name: Option<String>,
+    host_name: Option<SharedString>,
     current: bool,
     action: Action,
 }
@@ -243,7 +238,10 @@ impl CommandPalette {
         self._search_tasks.clear();
         self.invalidate_results(true, cx);
         self.opened = true;
-        self.select_current = self.window_state.read(cx).palette_picker.is_some();
+        self.select_current = matches!(
+            self.window_state.read(cx).palette_mode,
+            PaletteMode::Projects(Some(_))
+        );
     }
 
     fn schedule_content_search(&mut self, cx: &mut Context<Self>) {
@@ -252,7 +250,10 @@ impl CommandPalette {
 
         let raw = self.query.read(cx).value().to_string();
         let query = raw.trim();
-        if query.is_empty() || query.starts_with('>') {
+        if self.window_state.read(cx).picking_project()
+            || query.is_empty()
+            || query.starts_with('>')
+        {
             return;
         }
         for host in &self.hosts {
@@ -381,8 +382,8 @@ impl CommandPalette {
 
     fn groups(&self, window: &Window, cx: &Context<Self>) -> Vec<Group> {
         let raw = self.query.read(cx).value().to_string();
-        if let Some(from) = self.window_state.read(cx).palette_picker.clone() {
-            return vec![self.picker_group(raw.trim(), &from, cx)];
+        if let PaletteMode::Projects(current) = &self.window_state.read(cx).palette_mode {
+            return vec![self.picker_group(raw.trim(), current.as_ref(), cx)];
         }
         let actions_only = raw.trim_start().starts_with('>');
         let query = if actions_only {
@@ -407,40 +408,18 @@ impl CommandPalette {
                 actions.push((score, Item::new(icon, label, action)));
             }
         };
-        for host in &hosts {
-            let store = host.store.read(cx);
-            let key = store.host_key();
-            let named = on_host(store);
-            if store.may_operate() {
-                push_action(
-                    match &named {
-                        Some(host) => t!("quick_chat_on", host = host.clone()),
-                        None => tr!("sidebar.quick_chat"),
-                    }
-                    .into_owned(),
-                    IconName::Plus,
-                    Action::QuickChat(key.clone()),
-                );
-            }
-            for project in store.projects().into_iter().filter(|_| !store.view_only()) {
-                push_action(
-                    match &named {
-                        Some(host) => t!(
-                            "new_thread_on",
-                            project = project.name.clone(),
-                            host = host.clone()
-                        ),
-                        None => t!("new_thread", project = project.name.clone()),
-                    }
-                    .into_owned(),
-                    IconName::Plus,
-                    Action::NewThread {
-                        host: key.clone(),
-                        cwd: project.root.clone(),
-                        project_id: project.id.clone(),
-                    },
-                );
-            }
+        for choice in draft_choices(self.hosts.iter().map(|host| host.store.read(cx))) {
+            let label = match (choice.target.project_id.is_some(), choice.host_name) {
+                (true, Some(host)) => t!("new_thread_on", project = choice.label, host = host),
+                (true, None) => t!("new_thread", project = choice.label),
+                (false, Some(host)) => t!("quick_chat_on", host = host),
+                (false, None) => tr!("sidebar.quick_chat"),
+            };
+            push_action(
+                label.into_owned(),
+                IconName::Plus,
+                Action::NewThread(choice.target),
+            );
         }
         push_action(
             ts!("open_settings"),
@@ -708,72 +687,32 @@ impl CommandPalette {
         groups
     }
 
-    fn picker_group(&self, query: &str, from: &PickerFrom, cx: &Context<Self>) -> Group {
-        let several = crate::shell::several_hosts(cx);
-        let mut items: Vec<Item> = Vec::new();
-        for host in &self.hosts {
-            let store = host.store.read(cx);
-            if !store.may_operate() || (several && crate::sidebar::host_down(store)) {
-                continue;
-            }
-            let key = store.host_key();
-            let host_name = store.host_title().to_string();
-            let groups = store.grouped_sessions();
-            let mut quick_seen = false;
-            let mut push =
-                |label: String, project_id: Option<String>, last: Option<u64>, action| {
-                    let matches = fuzzy_score(query, &label).is_some()
-                        || (several
-                            && !query.is_empty()
-                            && host_name.to_lowercase().starts_with(&query.to_lowercase()));
-                    if !matches {
-                        return;
-                    }
-                    items.push(Item {
-                        updated_at: last,
-                        host_name: several.then(|| host_name.clone()),
-                        current: from.host == key && from.project_id == project_id,
-                        ..Item::new(IconName::Folder, label, action)
-                    });
-                };
-            for group in &groups {
-                let last = group.sessions.first().map(|meta| meta.updated_at);
-                if group.project.quick_chat {
-                    if !std::mem::replace(&mut quick_seen, true) {
-                        push(
-                            crate::project_icon::label(&group.project),
-                            None,
-                            last,
-                            Action::QuickChat(key.clone()),
-                        );
-                    }
-                } else {
-                    push(
-                        group.project.name.clone(),
-                        Some(group.project.id.clone()),
-                        last,
-                        Action::NewThread {
-                            host: key.clone(),
-                            cwd: group.project.root.clone(),
-                            project_id: group.project.id.clone(),
-                        },
-                    );
-                }
-            }
-            if !quick_seen {
-                push(
-                    tr_s!("sidebar.quick_chat"),
-                    None,
-                    None,
-                    Action::QuickChat(key.clone()),
-                );
-            }
-        }
-        items.sort_by(|a, b| {
-            b.updated_at
-                .cmp(&a.updated_at)
-                .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
-        });
+    fn picker_group(
+        &self,
+        query: &str,
+        current: Option<&DraftTarget>,
+        cx: &Context<Self>,
+    ) -> Group {
+        let items = draft_choices(self.hosts.iter().map(|host| host.store.read(cx)))
+            .into_iter()
+            .filter_map(|choice| {
+                let matches = fuzzy_score(query, &choice.label).is_some()
+                    || choice
+                        .host_name
+                        .as_ref()
+                        .is_some_and(|host| host.to_lowercase().starts_with(&query.to_lowercase()));
+                matches.then(|| Item {
+                    updated_at: choice.updated_at,
+                    host_name: choice.host_name,
+                    current: current == Some(&choice.target),
+                    ..Item::new(
+                        IconName::Folder,
+                        choice.label,
+                        Action::NewThread(choice.target),
+                    )
+                })
+            })
+            .collect();
         Group {
             label: String::new(),
             items,
@@ -791,18 +730,10 @@ impl CommandPalette {
     fn activate(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let store = action.host().and_then(|host| self.store_of(host, cx));
         match action {
-            Action::NewThread {
-                cwd, project_id, ..
-            } => {
+            Action::NewThread(target) => {
                 self.close(cx);
                 if let Some(store) = store {
-                    store.update(cx, |store, cx| store.start_draft(project_id, cwd, cx));
-                }
-            }
-            Action::QuickChat(_) => {
-                self.close(cx);
-                if let Some(store) = store {
-                    store.update(cx, |store, cx| store.start_scratch_draft(cx));
+                    store.update(cx, |store, cx| store.start_draft_in(target.project_id, cx));
                 }
             }
             Action::OpenSettings => {
@@ -941,7 +872,7 @@ impl CommandPalette {
         let item = &items[index];
         let store = item.action.host().and_then(|host| self.store_of(host, cx));
         let is_sel = index == self.selected;
-        if self.window_state.read(cx).palette_picker.is_some() {
+        if self.window_state.read(cx).picking_project() {
             return self.render_picker_row(index, item, store, compact, window, cx);
         }
         let action = item.action.clone();
@@ -962,9 +893,10 @@ impl CommandPalette {
             .child(
                 kids!(
                     row.dbg(match &action {
-                        Action::NewThread {
-                            host, project_id, ..
-                        } => format!(
+                        Action::NewThread(DraftTarget {
+                            host,
+                            project_id: Some(project_id),
+                        }) => format!(
                             "palette-new-thread-{}",
                             crate::sidebar::named(self.hosts.len(), host, project_id)
                         ),
@@ -978,7 +910,13 @@ impl CommandPalette {
                     .w_full()
                     .cursor_pointer(),
                     match (&item.action, &store) {
-                        (Action::NewThread { project_id, .. }, Some(store)) => store
+                        (
+                            Action::NewThread(DraftTarget {
+                                project_id: Some(project_id),
+                                ..
+                            }),
+                            Some(store),
+                        ) => store
                             .read(cx)
                             .project(project_id)
                             .map(|project| {
@@ -1091,8 +1029,8 @@ impl CommandPalette {
                 .top(drop)
                 .child(fade_text(host))
         });
-        let ago = item.updated_at.zip(store.clone()).map(|(at, store)| {
-            let ago = humanize_ago(store.read(cx).host_now_secs(cx).saturating_sub(at));
+        let ago = item.updated_at.map(|at| {
+            let ago = humanize_ago(crate::time::now_secs(cx).saturating_sub(at));
             div()
                 .flex_none()
                 .text_secondary(compact, cx)
@@ -1105,7 +1043,13 @@ impl CommandPalette {
             None => item.label.clone(),
         };
         let icon = match (&item.action, &store) {
-            (Action::NewThread { project_id, .. }, Some(store)) => {
+            (
+                Action::NewThread(DraftTarget {
+                    project_id: Some(project_id),
+                    ..
+                }),
+                Some(store),
+            ) => {
                 let store = store.read(cx);
                 store
                     .project(project_id)
@@ -1114,7 +1058,9 @@ impl CommandPalette {
             _ => None,
         }
         .unwrap_or_else(|| match item.action {
-            Action::QuickChat(_) => Icon::empty()
+            Action::NewThread(DraftTarget {
+                project_id: None, ..
+            }) => Icon::empty()
                 .path("icons/message-square.svg")
                 .size(px(16.))
                 .flex_none()
@@ -1132,13 +1078,16 @@ impl CommandPalette {
             .child(
                 kids!(
                     row.dbg(match &action {
-                        Action::NewThread {
-                            host, project_id, ..
-                        } => format!(
+                        Action::NewThread(DraftTarget {
+                            host,
+                            project_id: Some(project_id),
+                        }) => format!(
                             "picker-project-{}",
                             crate::sidebar::named(self.hosts.len(), host, project_id)
                         ),
-                        Action::QuickChat(_) => "picker-quick".into(),
+                        Action::NewThread(DraftTarget {
+                            project_id: None, ..
+                        }) => "picker-quick".into(),
                         _ => format!("palette-row-{index}"),
                     })
                     .role(Role::ListBoxOption)
@@ -1187,8 +1136,8 @@ impl Render for CommandPalette {
             (
                 state.compact,
                 state.palette_open,
-                state.palette_focuses_query,
-                state.palette_picker.is_some(),
+                state.palette_focuses_query(),
+                state.picking_project(),
             )
         };
         if !open {
@@ -1562,10 +1511,10 @@ mod tests {
         });
         window_state.update(cx, |state, cx| {
             state.open_project_picker(
-                crate::window_state::PickerFrom {
+                Some(crate::store::DraftTarget {
                     host: HostKey::Local,
                     project_id: Some("alpha".into()),
-                },
+                }),
                 cx,
             )
         });
