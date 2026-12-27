@@ -7,6 +7,7 @@ use tcode_protocol::{BuildVersion, Hidden, Inbound};
 pub const ALPN_GROUP: &[u8] = b"tcode/group/1";
 pub const MAX_GROUP_LINE: usize = 512 * 1024;
 pub const MAX_ROSTER_LINE: usize = 64 * 1024;
+const STANDING_SINCE: u32 = 45;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,7 +36,7 @@ impl Entry {
     fn next(&self, state: Membership, by: &str) -> Self {
         Self {
             state,
-            counter: self.counter + 1,
+            counter: self.counter.saturating_add(1),
             by: by.to_owned(),
             changed_unix: crate::identity::now_unix(),
         }
@@ -92,7 +93,9 @@ impl Admission {
     fn rank<'a>(&'a self, removals: &Counts) -> (bool, u64, &'a Counts, &'a str) {
         (
             self.covers(removals),
-            self.seen.values().sum(),
+            self.seen
+                .values()
+                .fold(0, |sum, count| sum.saturating_add(*count)),
             &self.seen,
             &self.by,
         )
@@ -108,6 +111,10 @@ impl Standing {
         self.admission
             .as_ref()
             .is_some_and(|admission| admission.covers(&self.removals))
+    }
+
+    pub fn is_removed(&self) -> bool {
+        !self.removals.is_empty() && !self.is_member()
     }
 
     fn from_entry(entry: &Entry) -> Self {
@@ -148,9 +155,13 @@ impl Standing {
         }
     }
 
-    fn read_legacy(&mut self, id: &str, entry: &Entry) {
+    fn read_legacy(&mut self, id: &str, entry: &Entry, newer: bool, older_author: bool) {
         match entry.state {
-            Membership::Removed => self.removed_by(&entry.by, entry.counter),
+            Membership::Removed if newer || older_author => {
+                self.removed_by(&entry.by, entry.counter);
+            }
+            Membership::Removed => {}
+            Membership::Member if !newer => {}
             Membership::Member if entry.by != id => self.offer(Admission {
                 by: entry.by.clone(),
                 seen: Counts::new(),
@@ -311,27 +322,31 @@ impl GroupMachine {
         self.accepts = from.accepts;
     }
 
-    fn merge(&mut self, mut theirs: GroupMachine) -> bool {
+    fn merge(&mut self, mut theirs: GroupMachine, older_author: bool) -> bool {
         let before = self.clone();
         let label = theirs.label.take();
         let build = theirs.build.take();
         let newer = theirs.entry.rank() > self.entry.rank();
         if theirs.standing.is_unstated() {
-            if newer {
-                self.standing.read_legacy(&theirs.id, &theirs.entry);
-                if self.revision == 0 {
-                    self.take_attributes(&theirs);
-                }
-            }
+            self.standing
+                .read_legacy(&theirs.id, &theirs.entry, newer, older_author);
         } else {
             self.standing.merge(theirs.standing.clone());
-            if theirs.revision > self.revision {
-                self.take_attributes(&theirs);
-                self.revision = theirs.revision;
-                self.inbound = theirs.inbound;
-                self.hidden = theirs.hidden;
-            }
         }
+        let hidden = match (self.hidden, theirs.hidden) {
+            (Some(_), None) => self.hidden,
+            (None, Some(_)) => theirs.hidden,
+            _ if theirs.revision > self.revision => theirs.hidden,
+            _ => self.hidden,
+        };
+        if theirs.revision > self.revision {
+            self.take_attributes(&theirs);
+            self.revision = theirs.revision;
+            self.inbound = theirs.inbound;
+        } else if theirs.revision == 0 && self.revision == 0 && newer {
+            self.take_attributes(&theirs);
+        }
+        self.hidden = hidden;
         if newer {
             self.entry = theirs.entry;
         }
@@ -377,25 +392,31 @@ impl GroupDevice {
         self.standing.is_member()
     }
 
-    fn merge(&mut self, mut theirs: GroupDevice) -> bool {
+    fn merge(&mut self, mut theirs: GroupDevice, older_author: bool) -> bool {
         let before = self.clone();
         let version = DeviceVersion::newer(self.version.take(), theirs.version.take());
         let newer = theirs.entry.rank() > self.entry.rank();
         if theirs.standing.is_unstated() {
-            if newer {
-                self.standing.read_legacy(&theirs.id, &theirs.entry);
-            }
+            self.standing
+                .read_legacy(&theirs.id, &theirs.entry, newer, older_author);
         } else {
             self.standing.merge(theirs.standing);
         }
+        let provenance = [
+            self.brought_by.take().map(|by| (by, self.window)),
+            theirs.brought_by.map(|by| (by, theirs.window)),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        (self.brought_by, self.window) = match provenance {
+            Some((by, window)) => (Some(by), window),
+            None => (None, false),
+        };
         if newer {
             self.name = theirs.name;
             self.platform = theirs.platform;
             self.entry = theirs.entry;
-        }
-        if self.brought_by.is_none() && theirs.brought_by.is_some() {
-            self.brought_by = theirs.brought_by;
-            self.window = theirs.window;
         }
         self.version = version;
         *self != before
@@ -429,6 +450,47 @@ pub struct LeftGroup {
     pub id: String,
     pub name: String,
     pub row: GroupMachine,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<GroupMachine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<GroupDevice>,
+}
+
+impl LeftGroup {
+    pub fn new(group: &GroupState, id: &str) -> Option<Self> {
+        Some(Self {
+            id: group.id.clone(),
+            name: group.name.clone(),
+            row: group.machine(id)?.clone(),
+            machines: group
+                .machines
+                .iter()
+                .filter(|machine| machine.id != id)
+                .cloned()
+                .collect(),
+            devices: group.devices.clone(),
+        })
+    }
+
+    pub fn told(&self) -> GroupState {
+        GroupState {
+            machines: std::iter::once(&self.row)
+                .chain(
+                    self.machines
+                        .iter()
+                        .filter(|machine| machine.standing.is_removed()),
+                )
+                .cloned()
+                .collect(),
+            devices: self
+                .devices
+                .iter()
+                .filter(|device| device.standing.is_removed())
+                .cloned()
+                .collect(),
+            ..GroupState::new(self.id.clone(), self.name.clone())
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,7 +607,23 @@ fn removal_count(entry: &Entry, standing: &Standing) -> u64 {
     entry
         .counter
         .max(standing.removals.values().copied().max().unwrap_or(0))
-        + 1
+        .saturating_add(1)
+}
+
+fn older_author(machines: &[GroupMachine], id: &str) -> bool {
+    !machines
+        .iter()
+        .find(|machine| machine.id == id)
+        .and_then(|machine| machine.build.as_ref())
+        .is_some_and(|build| build.version.protocol_version >= STANDING_SINCE)
+}
+
+fn reassert(entry: &mut Entry, theirs: &Entry, by: &str) -> bool {
+    if !theirs.is_member() || theirs.rank() <= entry.rank() {
+        return false;
+    }
+    *entry = theirs.next(Membership::Removed, by);
+    true
 }
 
 impl GroupState {
@@ -558,10 +636,36 @@ impl GroupState {
         }
     }
 
-    pub fn adopt(state: GroupState, by: &str) -> Self {
+    pub fn adopt(mut state: GroupState, by: &str, inviter: &str) -> Self {
+        if state
+            .machine(inviter)
+            .is_some_and(|machine| machine.standing.is_unstated())
+        {
+            state.upgrade();
+        }
         let mut adopted = GroupState::new(state.id.clone(), state.name.clone());
         adopted.merge(state, by);
         adopted
+    }
+
+    pub fn rejoin(&mut self, left: LeftGroup, by: &str) {
+        if let Some(known) = self.machines.iter_mut().find(|known| known.id == by)
+            && let Some(admission) = &mut known.standing.admission
+            && let Some(&own) = left.row.standing.removals.get(by)
+        {
+            let seen = admission.seen.entry(by.to_owned()).or_default();
+            *seen = (*seen).max(own);
+        }
+        let mut machines = left.machines;
+        machines.push(left.row);
+        self.merge(
+            GroupState {
+                machines,
+                devices: left.devices,
+                ..GroupState::new(left.id, left.name)
+            },
+            by,
+        );
     }
 
     pub fn machine(&self, id: &str) -> Option<&GroupMachine> {
@@ -685,7 +789,7 @@ impl GroupState {
         known.take_attributes(this);
         known.inbound = this.inbound;
         known.hidden = this.hidden;
-        known.revision += 1;
+        known.revision = known.revision.saturating_add(1);
         if older_sees {
             let state = known.entry.state;
             known.entry = known.entry.next(state, &this.id);
@@ -722,7 +826,10 @@ impl GroupState {
         machine.build = Some(MachineBuild {
             version,
             updates,
-            counter: machine.build.as_ref().map_or(1, |build| build.counter + 1),
+            counter: machine
+                .build
+                .as_ref()
+                .map_or(1, |build| build.counter.saturating_add(1)),
         });
         true
     }
@@ -733,7 +840,10 @@ impl GroupState {
         };
         machine.label = Some(MachineLabel {
             text,
-            counter: machine.label.as_ref().map_or(1, |label| label.counter + 1),
+            counter: machine
+                .label
+                .as_ref()
+                .map_or(1, |label| label.counter.saturating_add(1)),
             by: by.to_owned(),
         });
         true
@@ -742,14 +852,15 @@ impl GroupState {
     pub fn merge(&mut self, other: GroupState, by: &str) -> bool {
         let mut changed = false;
         for mut machine in other.machines {
+            let older = older_author(&self.machines, &machine.entry.by);
             match self
                 .machines
                 .iter_mut()
                 .find(|known| known.id == machine.id)
             {
-                Some(known) => changed |= known.merge(machine),
+                Some(known) => changed |= known.merge(machine, older),
                 None => {
-                    if machine.standing.is_unstated() {
+                    if machine.standing.is_unstated() && machine.entry.by != machine.id {
                         machine.standing = Standing::from_entry(&machine.entry);
                     }
                     self.machines.push(machine);
@@ -758,8 +869,9 @@ impl GroupState {
             }
         }
         for mut device in other.devices {
+            let older = older_author(&self.machines, &device.entry.by);
             match self.devices.iter_mut().find(|known| known.id == device.id) {
-                Some(known) => changed |= known.merge(device),
+                Some(known) => changed |= known.merge(device, older),
                 None => {
                     if device.standing.is_unstated() {
                         device.standing = Standing::from_entry(&device.entry);
@@ -775,24 +887,63 @@ impl GroupState {
     fn settle(&mut self, by: &str) -> bool {
         let mut changed = false;
         for machine in &mut self.machines {
-            changed |= machine.entry.settle(machine.standing.is_member(), by);
+            if !machine.standing.is_unstated() {
+                changed |= machine.entry.settle(machine.standing.is_member(), by);
+            }
         }
         for device in &mut self.devices {
-            changed |= device.entry.settle(device.standing.is_member(), by);
+            if !device.standing.is_unstated() {
+                changed |= device.entry.settle(device.standing.is_member(), by);
+            }
         }
         changed
     }
 
-    pub fn told_to_removed(&self, id: &str) -> Option<GroupState> {
-        let machine = self.machine(id).filter(|machine| !machine.is_member())?;
+    pub fn reassert_removals(&mut self, theirs: &GroupState, by: &str) -> bool {
+        let mut changed = false;
+        for machine in self
+            .machines
+            .iter_mut()
+            .filter(|known| known.standing.is_removed())
+        {
+            if let Some(their) = theirs.machine(&machine.id) {
+                changed |= reassert(&mut machine.entry, &their.entry, by);
+            }
+        }
+        for device in self
+            .devices
+            .iter_mut()
+            .filter(|known| known.standing.is_removed())
+        {
+            if let Some(their) = theirs.device(&device.id) {
+                changed |= reassert(&mut device.entry, &their.entry, by);
+            }
+        }
+        changed
+    }
+
+    pub fn told_to_removed(&self, id: &str, theirs: &GroupState) -> Option<GroupState> {
+        let machine = self
+            .machine(id)
+            .filter(|machine| machine.standing.is_removed())?;
+        let devices: Vec<GroupDevice> = self
+            .devices
+            .iter()
+            .filter(|device| device.standing.is_removed())
+            .cloned()
+            .collect();
+        let devices_first = devices.iter().any(|device| {
+            theirs
+                .device(&device.id)
+                .is_some_and(|their| their.entry.is_member())
+        });
         Some(GroupState {
-            machines: vec![machine.clone()],
-            devices: self
-                .devices
-                .iter()
-                .filter(|device| !device.is_member())
-                .cloned()
-                .collect(),
+            machines: if devices_first {
+                Vec::new()
+            } else {
+                vec![machine.clone()]
+            },
+            devices,
             ..GroupState::new(self.id.clone(), self.name.clone())
         })
     }
@@ -1039,8 +1190,7 @@ mod tests {
             "an older member's admission that saw no removal does not cover one"
         );
 
-        let mut fresh = state();
-        fresh.merge(
+        let mut fresh = GroupState::adopt(
             older(
                 serde_json::json!([
                     {"id": A, "name": "Desk", "entry": {"state": "member", "counter": 1, "by": A, "changed_unix": 1}},
@@ -1049,8 +1199,147 @@ mod tests {
                 serde_json::json!([]),
             ),
             B,
+            A,
         );
         assert!(fresh.is_member_machine(A) && !fresh.is_member_machine(C));
         assert_eq!(fresh.machine(C).unwrap().standing.removals[A], 3);
+
+        fresh.merge(
+            older(
+                serde_json::json!([
+                    {"id": X, "name": "Unknown", "entry": {"state": "member", "counter": 4, "by": X, "changed_unix": 1}}
+                ]),
+                serde_json::json!([]),
+            ),
+            B,
+        );
+        let x = fresh.machine(X).unwrap();
+        assert!(
+            !x.is_member() && x.entry.is_member(),
+            "an older machine's refresh of itself admits it nowhere and removes it from no older member"
+        );
+    }
+
+    #[test]
+    fn an_older_member_s_removal_holds_below_a_newer_row_but_an_echo_of_a_newer_one_does_not() {
+        let mut ours = with_machines(&[A, B, X]);
+        ours.admit_device(PHONE, "Phone", None, A, None);
+        for port in 0..4 {
+            let mut this = ours.machine(X).unwrap().clone();
+            this.addrs = vec![format!("10.0.0.3:{port}")];
+            ours.update_own(&this);
+            ours.admit_device(PHONE, "Phone", None, A, None);
+        }
+        let mut echoed = ours.clone();
+        assert!(ours.merge(
+            older(
+                serde_json::json!([{
+                    "id": X, "name": "Machine", "entry": {"state": "removed", "counter": 3, "by": B, "changed_unix": 1}
+                }]),
+                serde_json::json!([{
+                    "id": PHONE, "name": "Phone", "entry": {"state": "removed", "counter": 3, "by": B, "changed_unix": 1}
+                }]),
+            ),
+            A,
+        ));
+        let x = ours.machine(X).unwrap();
+        assert!(!x.is_member() && !ours.device(PHONE).unwrap().is_member());
+        assert!(
+            !x.entry.is_member() && x.entry.counter > 5,
+            "older members hear the removal again above the newer row"
+        );
+
+        echoed.set_build(A, BuildVersion::only_protocol(45), false);
+        echoed.merge(
+            older(
+                serde_json::json!([{
+                    "id": X, "name": "Machine", "entry": {"state": "removed", "counter": 3, "by": A, "changed_unix": 1}
+                }]),
+                serde_json::json!([]),
+            ),
+            A,
+        );
+        assert!(echoed.is_member_machine(X));
+    }
+
+    #[test]
+    fn a_machine_that_rejoins_through_a_stale_member_keeps_its_removals() {
+        let mut origin = with_machines(&[A, B, C]);
+        origin.admit_device(PHONE, "Phone", None, A, None);
+        let mut on_a = origin.clone();
+        let mut on_b = origin.clone();
+        let mut on_c = origin;
+        on_b.remove_device(PHONE, B);
+        on_c.merge(on_b.clone(), C);
+        on_c.admit_device(PHONE, "Phone", None, C, None);
+        assert!(on_c.device(PHONE).unwrap().is_member());
+
+        on_b.remove_machine(B, B);
+        let left = LeftGroup::new(&on_b, B).unwrap();
+        on_a.admit_machine(row(B), A);
+        let mut rejoined = GroupState::adopt(on_a, B, A);
+        rejoined.rejoin(left, B);
+        assert!(rejoined.is_member_machine(B));
+
+        rejoined.remove_device(PHONE, B);
+        rejoined.merge(on_c.clone(), B);
+        on_c.merge(rejoined.clone(), C);
+        assert!(
+            !rejoined.device(PHONE).unwrap().is_member()
+                && !on_c.device(PHONE).unwrap().is_member(),
+            "the second revocation is newer than the pairing that covered the first"
+        );
+    }
+
+    #[test]
+    fn attributes_relayed_from_an_older_machine_keep_moving_and_a_missing_hide_clears_nothing() {
+        let origin = with_machines(&[A, B, C]);
+        let (mut on_b, mut on_c) = (origin.clone(), origin);
+        on_b.merge(
+            older(
+                serde_json::json!([{
+                    "id": A, "name": "Machine", "accepts": {"threads": true, "projects": false},
+                    "entry": {"state": "member", "counter": 5, "by": A, "changed_unix": 1}
+                }]),
+                serde_json::json!([]),
+            ),
+            B,
+        );
+        on_c.merge(on_b, C);
+        assert_eq!(
+            on_c.machine(A).unwrap().accepts,
+            Some(MachineAccepts {
+                threads: true,
+                projects: false
+            })
+        );
+
+        let mut this = on_c.machine(C).unwrap().clone();
+        this.hidden = Some(Hidden::FromGroup);
+        on_c.update_own(&this);
+        let mut without = on_c.machine(C).unwrap().clone();
+        without.hidden = None;
+        without.revision += 1;
+        let mut relayed = on_c.clone();
+        relayed.machines.retain(|machine| machine.id == C);
+        relayed.machines[0] = without;
+        on_c.merge(relayed, C);
+        assert_eq!(on_c.machine(C).unwrap().hidden, Some(Hidden::FromGroup));
+    }
+
+    #[test]
+    fn where_a_device_came_from_converges() {
+        let origin = with_machines(&[A, B]);
+        let (mut on_a, mut on_b) = (origin.clone(), origin);
+        on_a.admit_device(PHONE, "Phone", None, A, Some((X, true)));
+        on_b.admit_device(PHONE, "Phone", None, B, Some((C, false)));
+        let (mut a_then_b, mut b_then_a) = (on_a.clone(), on_b.clone());
+        a_then_b.merge(on_b, A);
+        b_then_a.merge(on_a, A);
+        let provenance = |state: &GroupState| {
+            let device = state.device(PHONE).unwrap();
+            (device.brought_by.clone(), device.window)
+        };
+        assert_eq!(provenance(&a_then_b), provenance(&b_then_a));
     }
 }
