@@ -409,13 +409,9 @@ pub(crate) fn handle_client_message(
                 | ClientPayload::Command(Command::ApplyTcodeUpdate { .. })
         );
     let authorized = state.authorize(&cx.principal, &payload, cx).and_then(|()| {
-        if update_from_afar && state.remote_updates_refused() {
-            Err(ProtocolError::new(
-                "updates_off",
-                "This machine does not take updates from elsewhere.",
-            ))
-        } else {
-            Ok(())
+        match state.remote_update_refusal() {
+            Some(reason) if update_from_afar => Err(ProtocolError::new("updates_off", reason)),
+            _ => Ok(()),
         }
     });
     if let Err(error) = authorized {

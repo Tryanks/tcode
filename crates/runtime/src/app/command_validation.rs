@@ -79,6 +79,14 @@ impl AppState {
         if let Some(refused) = self.move_refusal(command) {
             return Err(refused);
         }
+        bail_if!(
+            matches!(command, Command::ScheduleTurn {
+                due: tcode_protocol::TurnDue::AtUnixSecs(secs),
+                ..
+            } if UNIX_EPOCH.checked_add(Duration::from_secs(*secs)).is_none()),
+            "invalid_due",
+            "This time is later than this machine can hold."
+        );
         self.validate_plugin_command(command)?;
         if let Command::RegenerateSessionTitle { session_id } = command
             && let Some(thread) = self.sessions.iter().find(|meta| &meta.id == session_id)

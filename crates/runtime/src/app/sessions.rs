@@ -1503,7 +1503,9 @@ impl AppState {
         for id in &ids {
             self.close_orchestrator_children(id, cx);
         }
-        self.remote_children_gone(ids.iter().map(|id| &**id), cx);
+        if cx.space.is_none() {
+            self.remote_children_gone(ids.iter().map(|id| &**id), cx);
+        }
         let changed: Vec<_> = self
             .sessions
             .iter()

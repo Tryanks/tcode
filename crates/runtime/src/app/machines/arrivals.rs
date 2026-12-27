@@ -343,6 +343,7 @@ impl AppState {
                     app.upsert_session_in_memory(meta);
                     app.queue_activity_load(&id, cx);
                 }
+                app.end_watches_beyond_inbound(cx);
                 if app.archived_sessions() != archived {
                     app.archived_revision += 1;
                 }

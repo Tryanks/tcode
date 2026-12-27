@@ -35,7 +35,7 @@ macro_rules! with_control_tools {
             (machine, create_project, CreateProject, "create_project", CreateProjectParams, none, "Register an existing host directory as a project, or return the project already there."),
             (machine, move_thread, MoveThread, "move_thread", MoveThreadParams, single, "Move a thread into another project (root or relative cwd). Refuses threads with their own worktree and other busy threads. Moving self takes effect at turn end. Typical flow: mkdir/clone, create_project, move_thread on self. Without a native session move, expect a fresh session with conversation handoff next turn."),
             (machine, notify_when, NotifyWhen, "notify_when", NotifyWhenParams, ids, "Wake this thread once per watched thread on its first matching event (idle, turn_completed, needs_input, needs_approval, settled, pr_changed) instead of polling; pr_changed needs an active PR watch on that thread. Fires \"[control] thread <id> (\\\"<title>\\\") <event>: <detail>\" and disarms for that thread; re-register to keep watching. Survives restarts."),
-            (machine, cancel_notify, CancelNotify, "cancel_notify", CancelNotifyParams, none, "Remove watches notify_when registered, by id."),
+            (machine, cancel_notify, CancelNotify, "cancel_notify", CancelNotifyParams, none, "Remove watches notify_when registered, by id. One registered on another machine is withdrawn there too, also after Settings → Control stopped this machine's threads from using the other machines; not from a turn in a space."),
             (machine, respond_input, RespondInput, "respond_input", RespondInputParams, single, "Answer a thread's pending user-input request: for your subagent from your brief; for other threads only when the user asked. answers maps question id to a string (single-choice) or string array (multi-select). For tool approvals use respond_approval."),
             (machine, respond_approval, RespondApproval, "respond_approval", RespondApprovalParams, single, "Answer your own subagent's pending tool approval with an exact native option id or cancel: true (never both), when Settings → Control makes you approver; reject out-of-scope actions."),
             (here, report_result, ReportResult, REPORT_RESULT, ReportResultParams, none, "Send your complete, self-contained final report to your lead thread (it sees none of your turns or background work; delivered at turn end). Include reasoning, decisions, files changed, commands run and outcomes. Call once before ending; later calls replace earlier ones. If this call fails, write the full report as your final message."),
@@ -179,7 +179,7 @@ impl ThreadAccess {
 pub const SET_TITLE: &str = "set_title";
 pub const HAND_OVER: &str = "hand_over";
 pub const SETTLE_SELF: &str = "settle_self";
-const REPORT_RESULT: &str = "report_result";
+pub const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";
 const START_THREAD_ON_MACHINE: &str = "start_thread_on_machine";
