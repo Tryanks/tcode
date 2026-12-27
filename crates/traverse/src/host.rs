@@ -2006,8 +2006,15 @@ impl Shared {
                 relay: this.relay,
                 addrs: this.addrs,
                 devices: brought,
+                hidden: Some(state.identity.roles.hidden()),
             }
         };
+        let sent: Vec<String> = joining
+            .devices
+            .iter()
+            .filter(|device| !device.window)
+            .map(|device| device.id.clone())
+            .collect();
         let line = GroupLine::Join {
             group: group_id.clone(),
             secret: invite.secret.clone(),
@@ -2035,6 +2042,26 @@ impl Shared {
         let previous = state.identity.clone();
         let mut joined = GroupState::adopt(joined, &id);
         joined.learn_hints(&invite.host_id, hints.relay, hints.addrs);
+        let paired = full_device_ids(&state.identity);
+        for device in sent.iter().filter(|device| !paired.contains(device)) {
+            if joined.device(device).is_some_and(|known| known.is_member()) {
+                joined.remove_device(device, &id);
+            }
+        }
+        for device in &state.identity.devices {
+            if paired.contains(&device.id)
+                && !sent.contains(&device.id)
+                && joined.device(&device.id).is_none()
+            {
+                joined.admit_device(
+                    &device.id,
+                    &device.name,
+                    device.platform.as_deref(),
+                    &id,
+                    Some((&id, false)),
+                );
+            }
+        }
         state.identity.left.retain(|left| left.id != joined.id);
         state.identity.group = Some(GroupRecord {
             state: joined,
@@ -2279,6 +2306,7 @@ impl Shared {
             ),
             &by,
         );
+        group.state.declare_hidden(remote, machine.hidden);
         for device in &machine.devices {
             if group.state.device(&device.id).is_some() {
                 continue;
