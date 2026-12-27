@@ -402,7 +402,7 @@ pub(crate) fn handle_client_message(
     if !matches!(payload, ClientPayload::Unsubscribe(_)) && state.observe_principal(&cx.principal) {
         state.space_policy_changed(cx);
     }
-    let update_from_afar = policy.line_limit().is_some()
+    let update_from_afar = !policy.own_interface
         && matches!(
             payload,
             ClientPayload::Query(Query::UpdateTo(_))
