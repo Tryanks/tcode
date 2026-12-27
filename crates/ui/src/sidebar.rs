@@ -442,7 +442,11 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
         ));
     }
     if wakes.notify > 0 {
-        parts.push(tr_s!("sidebar.keeps_notify", count = wakes.notify));
+        parts.push(crate::i18n::counted(
+            "sidebar.keeps_notify_one",
+            "sidebar.keeps_notify",
+            wakes.notify as usize,
+        ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -582,7 +586,11 @@ pub(super) fn confirm_remove_project(
                 "sidebar.remove_project_title",
                 project = project_name.clone()
             ),
-            tr!("sidebar.remove_project_description", count = count),
+            crate::i18n::counted(
+                "sidebar.remove_project_description_one",
+                "sidebar.remove_project_description",
+                count,
+            ),
             tr!("sidebar.remove_project_action"),
             move |_, cx| {
                 store.update(cx, |store, _cx| {
@@ -691,7 +699,7 @@ impl ProjectMenu {
             })
         })
         .when(self.local, |menu| {
-            menu.menu(tr_s!("sidebar.reveal_project"), ProjectReveal(id))
+            menu.menu(tr_s!("chat.reveal_in_file_manager"), ProjectReveal(id))
         })
         .when_some(self.share, |menu, share| {
             spaces::share_items(menu, &share, cx)
@@ -1338,7 +1346,7 @@ pub(crate) fn proceed_delete(
         });
         return;
     };
-    let path = worktree.root_project_path.display().to_string();
+    let path = worktree.display().to_string();
     let keep = session_id.clone();
     let store_keep = store.clone();
     window.confirm_dialog(

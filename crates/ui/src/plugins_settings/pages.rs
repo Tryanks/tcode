@@ -25,8 +25,16 @@ impl PluginsSettingsPanel {
                 );
                 let subtitle = t!(
                     "harness_summary",
-                    accounts = accounts.len(),
-                    plugins = installed
+                    accounts = crate::i18n::counted(
+                        "providers.plugins.summary_accounts_one",
+                        "providers.plugins.summary_accounts",
+                        accounts.len(),
+                    ),
+                    plugins = crate::i18n::counted(
+                        "providers.plugins.summary_plugins_one",
+                        "providers.plugins.summary_plugins",
+                        installed,
+                    )
                 );
                 self.root_row(
                     id.into(),
@@ -261,7 +269,12 @@ impl PluginsSettingsPanel {
         }
         page = page.children(self.failures(&accounts, kind, cx));
 
-        let caption = ts!("user_scope");
+        let caption = t_if!(
+            home_path_of(self.store.read(cx), kind),
+            "user_scope",
+            "user_scope_shared"
+        )
+        .into_owned();
         let note = (!management.supports(PluginActionKind::Enable))
             .then(|| ts!("no_enablement", name = kind.display_name()));
         let listing = columns.iter().all(|account| {
@@ -386,16 +399,19 @@ impl PluginsSettingsPanel {
                     })
                 }))
         };
-        let installs = plugins_of(self.store.read(cx), kind).supports(PluginActionKind::Install);
+        let management = plugins_of(self.store.read(cx), kind);
+        let installs = management.supports(PluginActionKind::Install);
         let browse = installs.then(|| {
             self.install_button("plugins-browse", kind, accounts, compact, cx)
                 .dbg("plugins-browse")
         });
         let description = crate::typography::secondary(
-            if home_path_of(self.store.read(cx), kind) {
-                ts!("where_kept")
-            } else {
+            if !home_path_of(self.store.read(cx), kind) {
                 ts!("where_kept_shared", name = kind.display_name())
+            } else if management.scopes.contains(&PluginScope::Project) {
+                ts!("where_kept_project")
+            } else {
+                ts!("where_kept")
             },
             self.touch,
             cx,

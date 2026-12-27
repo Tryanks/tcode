@@ -974,7 +974,7 @@ impl PullRequestView {
                         .with_text_tooltip(tr!(if paused {
                             "pull_requests.watching_paused_tooltip"
                         } else {
-                            "pull_requests.watching_tooltip"
+                            "pull_requests.watching_note"
                         })),
                 ),
             );
@@ -1728,12 +1728,14 @@ impl PullRequestView {
         };
         let credential = errors
             .iter()
-            .any(|code| {
-                code == "pull_request_no_credential" || code == "pull_request_host_disabled"
+            .find_map(|code| match code.as_str() {
+                "pull_request_no_credential" => Some("pull_requests.notice_no_credential"),
+                "pull_request_host_disabled" => Some("pull_requests.notice_host_disabled"),
+                _ => None,
             })
-            .then(|| {
-                ts!(
-                    "notice_no_credential",
+            .map(|notice| {
+                tr_s!(
+                    notice,
                     host = self
                         .current
                         .as_ref()
@@ -1902,17 +1904,23 @@ impl PullRequestView {
             return crate::empty();
         };
         match error.code.as_str() {
-            "pull_request_no_credential" | "pull_request_host_disabled" => material::empty_state(
-                Icon::new(IconName::Lock),
-                ts!(
-                    "detail.no_credential_title",
-                    host_name = self.host_name(cx),
-                    pr = self.noun(cx).pr
-                ),
-                String::new(),
-                cx,
-            )
-            .into_any_element(),
+            code @ ("pull_request_no_credential" | "pull_request_host_disabled") => {
+                material::empty_state(
+                    Icon::new(IconName::Lock),
+                    tr_s!(
+                        if code == "pull_request_host_disabled" {
+                            "pull_requests.detail.host_disabled_title"
+                        } else {
+                            "pull_requests.detail.no_credential_title"
+                        },
+                        host_name = self.host_name(cx),
+                        pr = self.noun(cx).pr
+                    ),
+                    String::new(),
+                    cx,
+                )
+                .into_any_element()
+            }
             "pull_request_not_found" => {
                 let url = self.url(cx);
                 material::empty_state(

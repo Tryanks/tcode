@@ -63,8 +63,13 @@ struct Search<'a> {
 
 impl ToolView for Search<'_> {
     fn header(&self, _call: &Call<'_>, _cwd: &Path) -> Header {
-        let count = (!self.links.is_empty())
-            .then(|| Chip::Count(tr_s!("tools.links", count = self.links.len())));
+        let count = (!self.links.is_empty()).then(|| {
+            Chip::Count(crate::i18n::counted(
+                "tools.links_one",
+                "tools.links",
+                self.links.len(),
+            ))
+        });
         search_item_header(self.query).chip(count)
     }
 

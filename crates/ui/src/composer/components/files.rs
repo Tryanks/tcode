@@ -257,12 +257,7 @@ impl Composer {
                 self.start_new_upload(name, source, size, window, cx);
             }
             TransferVerdict::Reject => window.notify_error(
-                tr!(
-                    "attach.relay_rejected",
-                    name = name,
-                    size = format_size(size),
-                    limit = format_size(limit)
-                ),
+                crate::attachments::transfer_rejected_message(link, &name, size, limit),
                 cx,
             ),
             TransferVerdict::Confirm => {

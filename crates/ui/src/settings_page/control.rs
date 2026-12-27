@@ -433,16 +433,21 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let profile_id = choice.profile_id.clone();
+        let add_key = if choice.acp() {
+            "control.agents.add_agents"
+        } else {
+            "control.agents.add"
+        };
         let trigger = Button::new_dbg(format!("control-agent-add-{profile_id}"))
             .ghost()
             .outline()
             .xsmall()
             .icon(IconName::Plus)
-            .aria_label(t!("agents.add", name = choice.name.as_str()))
+            .aria_label(crate::tr!(add_key, name = choice.name.as_str()))
             .tooltip(if every {
                 t!("agents.every_model_held")
             } else {
-                t!("agents.add", name = choice.name.as_str())
+                crate::tr!(add_key, name = choice.name.as_str())
             })
             .disabled(every);
         if every {
@@ -571,7 +576,7 @@ impl SettingsPage {
                         if left.is_empty() {
                             t!("agents.all_added")
                         } else {
-                            t!("agents.no_match")
+                            t_if!(choice.acp(), "agents.no_match_agent", "agents.no_match")
                         },
                         cx,
                     )
@@ -589,7 +594,11 @@ impl SettingsPage {
                             .border_color(cx.theme().border)
                             .child(
                                 Input::new(search)
-                                    .placeholder(t!("agents.search"))
+                                    .placeholder(t_if!(
+                                        choice.acp(),
+                                        "agents.search_agents",
+                                        "agents.search"
+                                    ))
                                     .appearance(false),
                             )
                     }), v_flex().p_1().gap_0p5().children(head), crate::material::faded_hairline(cx), kids!(v_flex()
