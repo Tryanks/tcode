@@ -130,3 +130,155 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     );
     assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
 }
+
+#[gpui::test]
+fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_only_lets_view(
+    cx: &mut TestAppContext,
+) {
+    use tcode_core::control::{RemoteChild, RemoteChildState};
+    reduce_motion(cx);
+    for view_only in [false, true] {
+        let (shell, hosts, _client, cx) =
+            mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+        let (key_a, key_b) = (remote("host-a"), remote("host-b"));
+        let (a, b) = (
+            store_on(&shell, "host-a", cx),
+            store_on(&shell, "host-b", cx),
+        );
+        hosts[&key_a].come_up(&a, Vec::new(), None, cx);
+        hosts[&key_b].come_up_as(&b, Vec::new(), None, view_only, cx);
+        let mut lead = codex_meta(PANES_CWD, "lead", 0);
+        lead.remote_children = vec![RemoteChild {
+            machine: "host-b".into(),
+            thread_id: "agent".into(),
+            title: "agent".into(),
+            request_id: "start-1".into(),
+            subagent: true,
+            state: RemoteChildState::Running,
+            updated_at: 1,
+            pending: None,
+            report_taken: None,
+            report_taken_unsent: false,
+        }];
+        hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
+        let mut summary = tcode_protocol::IndexSummary::default();
+        summary.activity.insert(
+            "agent".into(),
+            tcode_protocol::SessionActivity {
+                waiting_for_approval: true,
+                ..crate::test_client::session_activity()
+            },
+        );
+        hosts[&key_b].host.send([(
+            Topic::Index,
+            ServerEvent::IndexSnapshot(IndexSnapshot {
+                summary,
+                sessions: vec![codex_meta(PANES_CWD, "agent", 0)],
+                projects: Vec::new(),
+            }),
+        )]);
+        serve_status(&hosts[&key_a].host, "lead", false);
+        let mut events = started_on_b();
+        events.push(
+            user_done(
+                "ask",
+                "[orchestrate] thread agent@host-b (\"agent\") is waiting for approval: command `ls` (approval_id: ask-1). Native options: []. The user answers in the child thread.",
+            )
+            .into(),
+        );
+        hosts[&key_a].host.send1(
+            Topic::SessionEvents {
+                session_id: "lead".into(),
+            },
+            snapshot(1, events),
+        );
+        store_show(&a, "lead", cx);
+        await_loaded(&shell, "lead", cx);
+        settle(cx);
+        let mut child =
+            crate::test_client::session_status("agent", std::path::Path::new(PANES_CWD));
+        child.pending_approvals = vec![agent::ApprovalRequest::new(
+            "ask-1",
+            None,
+            agent::ApprovalKind::ExecCommand {
+                command: "ls".into(),
+                cwd: None,
+                description: None,
+            },
+            vec![agent::ApprovalOption::new(
+                "allow",
+                "Allow",
+                agent::ApprovalOptionKind::AllowOnce,
+            )],
+        )];
+        hosts[&key_b].host.send([ev_status(child)]);
+        cx.run_until_parked();
+        settle(cx);
+        let card = "orchestrate-callback-ask-0";
+        let allow: &'static str = format!("callback-approval-{card}-option-allow").leak();
+        if view_only {
+            assert!(
+                !bound(allow, cx),
+                "a machine that only lets this device view it"
+            );
+            assert!(bound(format!("callback-card-elsewhere-{card}").leak(), cx));
+            continue;
+        }
+        let _ = sent(&hosts[&key_b].host);
+        click(allow, cx);
+        assert!(sent(&hosts[&key_b].host).iter().any(|payload| matches!(
+            payload,
+            ClientPayload::Command(Command::RespondApproval { session_id, request_id, .. })
+                if session_id == "agent" && request_id == "ask-1"
+        )));
+        assert!(sent(&hosts[&key_a].host).iter().all(|payload| !matches!(
+            payload,
+            ClientPayload::Command(Command::RespondApproval { .. })
+        )));
+    }
+}
+
+#[gpui::test]
+fn a_link_to_a_machine_not_open_here_opens_it_and_then_the_thread(cx: &mut TestAppContext) {
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false), saved_machine("nas", true)],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    let solo_host = &hosts[&remote("solo")].host;
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
+    serve_status(solo_host, "near", false);
+    solo_host.send([ev_snap(
+        "near",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done("said", "It went to [@far](tcode-thread://far@nas)."),
+            turn_done("turn-1"),
+        ],
+    )]);
+    store_show(&solo, "near", cx);
+    await_loaded(&shell, "near", cx);
+    settle(cx);
+    assert_eq!(linked(&shell, cx), [remote("solo")]);
+
+    click("markdown-mention", cx);
+    settle(cx);
+    assert_eq!(linked(&shell, cx), [remote("nas")]);
+    let nas = store_on(&shell, "nas", cx);
+    hosts[&remote("nas")].come_up(&nas, Vec::new(), None, cx);
+    hosts[&remote("nas")]
+        .host
+        .send([ev_index(vec![codex_meta(PANES_CWD, "far", 1)], Vec::new())]);
+    serve_thread(&hosts[&remote("nas")].host, "far");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.page_thread(cx)),
+        Some(nas.read_with(cx, |s, _| s.thread_key("far")))
+    );
+}

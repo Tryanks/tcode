@@ -796,10 +796,18 @@ fn mention_chip(
     use tcode_core::mention::MentionRef;
     let target = MentionRef::parse(url).unwrap_or_else(|| MentionRef::DecodedPath(url.to_string()));
     let base_dir = view.read(cx).base_dir().map(std::path::Path::to_path_buf);
-    let chip =
-        crate::mention_chip::chip(("markdown-mention", ix), label.clone(), &target, false, cx)
-            .cursor_pointer();
-    let menu = crate::mention_chip::menu(target.clone(), label.clone(), base_dir);
+    let conversation = view.read(cx).conversation(cx);
+    let chip = crate::mention_chip::chip(
+        ("markdown-mention", ix),
+        label.clone(),
+        &target,
+        conversation.as_ref(),
+        false,
+        cx,
+    )
+    .dbg("markdown-mention")
+    .cursor_pointer();
+    let menu = crate::mention_chip::menu(target.clone(), label.clone(), base_dir, conversation);
     match target {
         MentionRef::Agent { .. } | MentionRef::Project { .. } => {
             crate::widgets::menu::DropdownMenu::dropdown_menu(chip, menu).into_any_element()

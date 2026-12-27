@@ -3,6 +3,7 @@ use agent::{ItemStatus, ProviderKind};
 use gpui::Role;
 use gpui_base::StyledExt as _;
 use std::rc::Rc;
+use tcode_core::mention::MentionRef;
 use tcode_core::session::TimelineEntry;
 
 use super::super::TimelineView;
@@ -44,7 +45,6 @@ pub(in crate::chat) struct ThreadCard {
     pub(in crate::chat) brief: Option<Brief>,
     pub(in crate::chat) notes: Vec<String>,
     pub(in crate::chat) opens: Option<Opens>,
-    pub(in crate::chat) closed: Option<SharedString>,
     copy: Vec<(String, String)>,
 }
 
@@ -105,7 +105,6 @@ impl TimelineView {
                     brief: None,
                     notes: Vec::new(),
                     opens: tools::subagent::child_thread(self, entry, cx).map(Opens::Agent),
-                    closed: None,
                     copy,
                 }
             }
@@ -153,10 +152,11 @@ impl TimelineView {
                     start.output.unwrap_or_default(),
                 );
                 if let Some(id) = &start.thread_id {
-                    let link = crate::markdown::OpenThreadAnchor {
-                        thread_id: id.clone(),
-                        position: None,
-                    };
+                    let link = crate::address::absolute(
+                        MentionRef::thread(id.clone()),
+                        Some(&self.workspace_store),
+                        cx,
+                    );
                     tools::copy(&mut copy, "tools.copy_link", &link.url());
                 }
                 ThreadCard {
@@ -173,7 +173,6 @@ impl TimelineView {
                     } else {
                         Opens::Thread
                     }),
-                    closed: None,
                     copy,
                 }
             }
@@ -246,7 +245,6 @@ impl TimelineView {
         if let Some(link) = &start.link {
             tools::copy(&mut copy, "tools.copy_link", link);
         }
-        let open = machine.store.is_some();
         Some(ThreadCard {
             mark,
             title,
@@ -256,16 +254,10 @@ impl TimelineView {
             failure: None,
             brief: brief(&start, meta.map(|meta| meta.provider).or(requested)),
             notes,
-            opens: start
-                .thread_id
-                .clone()
-                .filter(|_| open)
-                .map(|thread| Opens::Elsewhere {
-                    machine: machine.id.clone(),
-                    thread,
-                }),
-            closed: (!open && start.thread_id.is_some())
-                .then(|| crate::machines::not_open(&machine.name)),
+            opens: start.thread_id.clone().map(|thread| Opens::Elsewhere {
+                machine: machine.id.clone(),
+                thread,
+            }),
             copy,
         })
     }
@@ -402,20 +394,19 @@ impl TimelineView {
                         window,
                         cx,
                     ),
-                    Opens::Thread(thread) => crate::shell::open_thread(thread.clone(), window, cx),
+                    Opens::Thread(thread) => crate::address::open_thread(
+                        &MentionRef::thread(thread.clone()),
+                        Some(&store),
+                        window,
+                        cx,
+                    ),
                     Opens::Elsewhere { machine, thread } => {
-                        crate::machines::open_thread(machine, thread, None, cx);
+                        crate::machines::open_thread(machine, thread, None, window, cx);
                     }
                 })
                 .into_any_element()
             }
-            None => match card.closed.clone() {
-                Some(closed) => surface
-                    .id_dbg(ss!("thread-card-{id}"))
-                    .with_text_tooltip(closed.to_string())
-                    .into_any_element(),
-                None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
-            },
+            None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
         };
         let copy = card.copy;
         let surface = h_flex()

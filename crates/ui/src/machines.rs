@@ -33,6 +33,14 @@ impl Directory {
         self.stores = stores;
     }
 
+    pub(crate) fn local(&self) -> Option<&str> {
+        self.local.as_deref()
+    }
+
+    pub(crate) fn stores(&self) -> Vec<Entity<WorkspaceStore>> {
+        self.stores.iter().map(|(_, store)| store.clone()).collect()
+    }
+
     fn store_of(&self, id: &str) -> Option<Entity<WorkspaceStore>> {
         let host = if self.local.as_deref() == Some(id) {
             HostKey::Local
@@ -165,21 +173,17 @@ pub(crate) fn open_thread(
     machine: &str,
     thread: &str,
     position: Option<u64>,
+    window: &mut Window,
     cx: &mut App,
-) -> bool {
-    let Some(store) = self::machine(machine, cx).store else {
-        return false;
-    };
-    let thread = thread.to_owned();
-    store.update(cx, |store, cx| match position {
-        Some(position) => store.show_thread_at_position(thread, position, cx),
-        None => store.show_thread(thread, cx),
-    });
-    true
-}
-
-pub(crate) fn not_open(machine: &str) -> SharedString {
-    tr_s!("machines.dispatch.not_open", machine = machine).into()
+) {
+    window.dispatch_action(
+        Box::new(crate::markdown::OpenMachineThreadAnchor {
+            machine: machine.to_owned(),
+            thread_id: thread.to_owned(),
+            position,
+        }),
+        cx,
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

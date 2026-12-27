@@ -3943,8 +3943,8 @@ machines:
     pending_cancel: "将在 %{machine} 上线后取消"
     pending_interrupt: "将在 %{machine} 上线后中断"
     pending_settle: "将在 %{machine} 上线后收尾"
-    not_open: "此窗口未打开 %{machine}"
     answer_there: "在 %{machine} 上的线程里回答"
+    answer_unreachable: "现在连不上 %{machine}，等它回来再回答"
     machines_one: "1 台主机"
     machines: "%{count} 台主机"
   move:

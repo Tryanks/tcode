@@ -4,6 +4,7 @@ use std::path::Path;
 
 use agent::ItemStatus;
 use serde_json::Value;
+use tcode_core::mention::MentionRef;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Chip, Header, Verb, section};
@@ -692,14 +693,20 @@ impl ToolView for Threads {
         let named = Named::of(call);
         let machine = string(call.input, "machine");
         let links = (!named.anchors.is_empty()).then(|| {
+            let conversation = ctx.chat.workspace_store.clone();
             let cx = ctx.app();
             let links = named.anchors.iter().enumerate().map(|(index, anchor)| {
+                let target = MentionRef::Thread {
+                    id: anchor.thread_id.clone(),
+                    machine: machine.map(str::to_owned),
+                    position: anchor.position,
+                };
                 thread_link(
                     call.id(),
                     index,
                     named.label(anchor),
-                    anchor.clone(),
-                    machine,
+                    target,
+                    &conversation,
                     cx,
                 )
             });
@@ -734,30 +741,16 @@ fn thread_link(
     call_id: &str,
     index: usize,
     label: String,
-    anchor: Anchor,
-    machine: Option<&str>,
+    target: MentionRef,
+    conversation: &gpui::Entity<crate::store::WorkspaceStore>,
     cx: &gpui::App,
 ) -> impl gpui::IntoElement {
     let theme = cx.theme();
     let selector = format!("tool-thread-{call_id}-{index}");
-    let url = match (machine, anchor.position) {
-        (Some(machine), Some(position)) => {
-            format!("tcode-thread://{}@{machine}#{position}", anchor.thread_id)
-        }
-        (Some(machine), None) => format!("tcode-thread://{}@{machine}", anchor.thread_id),
-        (None, position) => crate::markdown::OpenThreadAnchor {
-            thread_id: anchor.thread_id.clone(),
-            position,
-        }
-        .url(),
-    };
-    let closed = machine
-        .map(|machine| crate::machines::machine(machine, cx))
-        .filter(|machine| machine.store.is_none())
-        .map(|machine| crate::machines::not_open(&machine.name));
-    let machine = machine.map(str::to_owned);
+    let url = crate::address::absolute(target.clone(), Some(conversation), cx).url();
+    let conversation = conversation.clone();
     let accent = theme.accent;
-    let link = div()
+    div()
         .id(SharedString::from(selector.clone()))
         .dbg(selector)
         .flex_none()
@@ -766,27 +759,12 @@ fn thread_link(
         .px_1()
         .rounded(crate::material::radius_chip(cx))
         .text_secondary(false, cx)
-        .child(fade_text(label));
-    let link = match closed {
-        Some(closed) => link
-            .text_color(theme.muted_foreground)
-            .with_text_tooltip(closed.to_string()),
-        None => link
-            .cursor_pointer()
-            .hover(move |link| link.bg(accent))
-            .text_color(theme.link)
-            .on_click(move |_, window, cx| match &machine {
-                Some(machine) => {
-                    crate::machines::open_thread(machine, &anchor.thread_id, anchor.position, cx);
-                }
-                None => window.dispatch_action(
-                    Box::new(crate::markdown::OpenThreadAnchor {
-                        thread_id: anchor.thread_id.clone(),
-                        position: anchor.position,
-                    }),
-                    cx,
-                ),
-            }),
-    };
-    link.context_menu(move |menu, _, _| menu.menu(tr_s!("tools.copy_link"), CopyText(url.clone())))
+        .child(fade_text(label))
+        .cursor_pointer()
+        .hover(move |link| link.bg(accent))
+        .text_color(theme.link)
+        .on_click(move |_, window, cx| {
+            crate::address::open_thread(&target, Some(&conversation), window, cx)
+        })
+        .context_menu(move |menu, _, _| menu.menu(tr_s!("tools.copy_link"), CopyText(url.clone())))
 }

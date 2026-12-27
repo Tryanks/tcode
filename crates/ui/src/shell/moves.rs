@@ -21,6 +21,13 @@ pub(crate) struct MachineThread {
 
 impl AppShell {
     fn machine_host(&self, machine: &str, cx: &mut Context<Self>) -> Option<HostKey> {
+        if let Some(host) = crate::machines::machine(machine, cx)
+            .store
+            .map(|store| store.read(cx).host_key())
+            .filter(|host| self.link_of(host).is_some())
+        {
+            return Some(host);
+        }
         let stores: Vec<_> = self
             .links
             .iter()
@@ -156,6 +163,14 @@ impl AppShell {
         });
     }
 
+    fn saved_machine(&self, machine: &str) -> Option<tcode_client::pairing::PairedHost> {
+        self.client
+            .load_hosts()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|saved| saved.host_id == machine && saved.space_id.is_none())
+    }
+
     fn machine_opener(
         &mut self,
         machine: &str,
@@ -171,13 +186,7 @@ impl AppShell {
             });
             return (name, Some((label, open)));
         }
-        let saved = self
-            .client
-            .load_hosts()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|saved| saved.host_id == machine && saved.space_id.is_none());
-        let open = saved.map(|saved| {
+        let open = self.saved_machine(machine).map(|saved| {
             let open: crate::panes::OpenMachine = Rc::new(move |window, cx| {
                 let saved = saved.clone();
                 let _ = shell.update(cx, |shell, cx| shell.open_paired(saved, window, cx));
@@ -225,7 +234,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(host) = self.machine_host(&target.machine, cx) {
+        let opened = match self.machine_host(&target.machine, cx) {
+            Some(host) => Some(host),
+            None if !target.moved => self.saved_machine(&target.machine).map(|saved| {
+                let host = HostKey::Remote(saved.host_id.clone());
+                self.open_paired(saved, window, cx);
+                host
+            }),
+            None => None,
+        };
+        if let Some(host) = opened {
             let mut pending = PendingMoved {
                 thread: ThreadKey {
                     host,
@@ -348,6 +366,7 @@ impl AppShell {
         let found = store.update(cx, |store, cx| {
             store.find_thread(thread.session_id.clone(), cx)
         });
+        let store = store.clone();
         cx.spawn_in_then(window, found, move |shell, found, window, cx| {
             let error = match found {
                 Ok(true) => return shell.reconcile_pending_moved(&thread.host, window, cx),
@@ -364,8 +383,18 @@ impl AppShell {
             if shell.pending_moved[at].moved && error.is_none() {
                 return;
             }
-            shell.pending_moved.remove(at);
-            anchor_missing(error, window, cx);
+            let pending = shell.pending_moved.remove(at);
+            match error {
+                None => shell.find_moved_thread(
+                    &store,
+                    thread.session_id,
+                    pending.position,
+                    anchor_missing,
+                    window,
+                    cx,
+                ),
+                error => anchor_missing(error, window, cx),
+            }
         });
     }
 

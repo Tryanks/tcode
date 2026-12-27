@@ -88,6 +88,18 @@ impl MentionRef {
         }
     }
 
+    pub fn written_for(mut self, home: Option<&str>, reader: Option<&str>) -> Self {
+        let slot = match &mut self {
+            Self::Thread { machine, .. }
+            | Self::Project { machine, .. }
+            | Self::Agent { machine, .. } => machine,
+            Self::DecodedPath(_) => return self,
+        };
+        let machine = slot.take().or_else(|| home.map(str::to_owned));
+        *slot = machine.filter(|machine| Some(machine.as_str()) != reader);
+        self
+    }
+
     pub fn url(&self) -> String {
         match self {
             Self::Thread {

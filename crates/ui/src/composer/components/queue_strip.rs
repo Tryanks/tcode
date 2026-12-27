@@ -304,20 +304,23 @@ impl Composer {
                             .map(|meta| meta.title.clone())
                     })
                     .unwrap_or_else(|| sender.title.clone());
-                let on_open = there.store.is_some().then(|| {
-                    Box::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                        crate::machines::open_thread(&machine, &thread, None, cx);
-                    }) as crate::chat::components::changed_files::ClickHandler
-                });
+                let on_open = Some(Box::new(
+                    move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        crate::machines::open_thread(&machine, &thread, None, window, cx);
+                    },
+                )
+                    as crate::chat::components::changed_files::ClickHandler);
                 (title, on_open)
             }
             None => {
                 let meta = store.thread_meta(&thread);
                 let title = meta.map_or_else(|| sender.title.clone(), |meta| meta.title.clone());
+                let conversation = self.workspace_store.clone();
+                let thread = tcode_core::mention::MentionRef::thread(thread);
                 let on_open = meta.is_some().then(|| {
                     Box::new(
                         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                            crate::shell::open_thread(thread.clone(), window, cx);
+                            crate::address::open_thread(&thread, Some(&conversation), window, cx);
                         },
                     ) as crate::chat::components::changed_files::ClickHandler
                 });

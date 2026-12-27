@@ -112,7 +112,8 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) copied: CopiedMark,
     pub(in crate::chat) capture: Option<CaptureSession>,
     machines: crate::machines::Followed,
-    machine_lines: Vec<(String, crate::machines::Standing, Vec<String>, bool)>,
+    machine_lines: Vec<(String, crate::machines::Standing, Vec<String>, bool, u64)>,
+    asked_elsewhere: Vec<(Entity<WorkspaceStore>, String)>,
     asking: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -159,6 +160,11 @@ impl TimelineView {
             cx.observe(&workspace_store, |this, _, cx| {
                 this.timeline_stale = true;
                 cx.notify();
+            }),
+            cx.on_release(|this, cx| {
+                for (store, thread) in std::mem::take(&mut this.asked_elsewhere) {
+                    store.update(cx, |store, _| store.release_status(&thread));
+                }
             }),
             cx.subscribe(&selection, |this, _, gesture, cx| {
                 this.hold_still_for_selection(*gesture, cx)
@@ -235,6 +241,7 @@ impl TimelineView {
             capture: None,
             machines: Default::default(),
             machine_lines: Vec::new(),
+            asked_elsewhere: Vec::new(),
             asking: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -1043,7 +1050,38 @@ impl TimelineView {
             cx,
         );
         self.machines = followed;
+        self.hold_requests_elsewhere(cx);
         self.remeasure_machine_cards(cx);
+    }
+
+    fn hold_requests_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(Entity<WorkspaceStore>, String)> = self
+            .remote_children(cx)
+            .into_iter()
+            .filter_map(|child| {
+                let machine = crate::machines::machine(&child.machine, cx);
+                let there = machine.store.filter(|_| machine.connected)?;
+                let held = there.read(cx);
+                let asks = !held.view_only()
+                    && (held.pending_approval_for(&child.thread_id)
+                        || held.pending_user_input_for(&child.thread_id));
+                asks.then_some((there, child.thread_id))
+            })
+            .collect();
+        if wanted == self.asked_elsewhere {
+            return;
+        }
+        let held = std::mem::replace(&mut self.asked_elsewhere, wanted.clone());
+        for (store, thread) in &wanted {
+            if !held.contains(&(store.clone(), thread.clone())) {
+                store.update(cx, |store, cx| store.lease_status(thread, cx));
+            }
+        }
+        for (store, thread) in held {
+            if !wanted.contains(&(store.clone(), thread.clone())) {
+                store.update(cx, |store, _| store.release_status(&thread));
+            }
+        }
     }
 
     fn remeasure_machine_cards(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1057,7 +1095,29 @@ impl TimelineView {
                     let known = machine.store.as_ref().is_some_and(|store| {
                         store.read(cx).thread_meta(&child.thread_id).is_some()
                     });
-                    (child.thread_id.clone(), standing, notes, known)
+                    let asks = machine
+                        .store
+                        .as_ref()
+                        .and_then(|store| {
+                            store
+                                .read(cx)
+                                .session_status_for(Some(&child.thread_id), cx)
+                                .map(|status| {
+                                    crate::hash_key(&(
+                                        status
+                                            .pending_approvals
+                                            .iter()
+                                            .map(|request| &request.id)
+                                            .collect::<Vec<_>>(),
+                                        status
+                                            .pending_user_input
+                                            .as_ref()
+                                            .map(|pending| &pending.request_id),
+                                    ))
+                                })
+                        })
+                        .unwrap_or_default();
+                    (child.thread_id.clone(), standing, notes, known, asks)
                 })
                 .collect();
         if lines == self.machine_lines {

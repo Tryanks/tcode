@@ -172,7 +172,7 @@ impl Element for MarkdownView {
                     };
                     let menu = match pending {
                         None => menu,
-                        Some(PendingContextTarget::Link(pending)) => match pending.target {
+                        Some(PendingContextTarget::Link(pending)) => match pending.target.clone() {
                             LinkTarget::Web(url) => menu
                                 .separator()
                                 .menu(ts!("link_open"), OpenUrl(url.clone()))
@@ -202,20 +202,20 @@ impl Element for MarkdownView {
                                 .menu(ts!("link_open"), anchor)
                                 .menu(
                                     ts!("link_copy_address"),
-                                    CopyText(pending.raw_url.to_string()),
+                                    CopyText(pending.target.address().unwrap_or_default()),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
                                 .menu(ts!("link_open"), anchor)
                                 .menu(
                                     ts!("link_copy_address"),
-                                    CopyText(pending.raw_url.to_string()),
+                                    CopyText(pending.target.address().unwrap_or_default()),
                                 ),
                             LinkTarget::Agent { .. } | LinkTarget::Project { .. } => menu
                                 .separator()
                                 .menu(
                                     ts!("link_copy_address"),
-                                    CopyText(pending.raw_url.to_string()),
+                                    CopyText(pending.target.address().unwrap_or_default()),
                                 )
                                 .menu(
                                     ts!("link_copy_text"),

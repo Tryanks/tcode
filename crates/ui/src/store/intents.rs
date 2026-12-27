@@ -378,6 +378,11 @@ impl WorkspaceStore {
                 session_id: session_id.to_owned(),
             },
         ] {
+            if matches!(topic, tcode_protocol::Topic::SessionStatus { .. })
+                && self.status_leases.contains_key(session_id)
+            {
+                continue;
+            }
             let _ = self.host.unsubscribe(tcode_protocol::Subscription {
                 known_index: None,
                 topic,
@@ -385,6 +390,55 @@ impl WorkspaceStore {
             });
         }
         self.sync_terminal_topics(cx);
+    }
+
+    pub(crate) fn lease_status(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let count = self.status_leases.entry(session_id.to_owned()).or_default();
+        *count += 1;
+        if *count > 1 {
+            return;
+        }
+        let thread = self
+            .threads
+            .entry(session_id.to_owned())
+            .or_insert_with(|| ThreadReplica::new(cx));
+        if thread.open {
+            return;
+        }
+        let _ = self.host.subscribe(tcode_protocol::Subscription {
+            known_index: None,
+            after: None,
+            topic: tcode_protocol::Topic::SessionStatus {
+                session_id: session_id.to_owned(),
+            },
+        });
+    }
+
+    pub(crate) fn release_status(&mut self, session_id: &str) {
+        let Some(count) = self.status_leases.get_mut(session_id) else {
+            return;
+        };
+        *count -= 1;
+        if *count > 0 {
+            return;
+        }
+        self.status_leases.remove(session_id);
+        if self.is_thread_open(session_id) {
+            return;
+        }
+        let topic = tcode_protocol::Topic::SessionStatus {
+            session_id: session_id.to_owned(),
+        };
+        self.baseline_topics.remove(&topic);
+        let _ = self.host.unsubscribe(tcode_protocol::Subscription {
+            known_index: None,
+            topic,
+            after: None,
+        });
+        if let Some(thread) = self.threads.get_mut(session_id) {
+            thread.status = None;
+        }
+        self.release_left_threads();
     }
 
     pub(crate) fn lease_timeline(&mut self, session_id: &str) {
@@ -416,7 +470,11 @@ impl WorkspaceStore {
         let mut left: Vec<(u64, String)> = self
             .threads
             .iter()
-            .filter(|(id, thread)| !thread.open && !self.timeline_leases.contains_key(*id))
+            .filter(|(id, thread)| {
+                !thread.open
+                    && !self.timeline_leases.contains_key(*id)
+                    && !self.status_leases.contains_key(*id)
+            })
             .map(|(id, thread)| (thread.left_at, id.clone()))
             .collect();
         if left.len() <= KEPT_THREADS {

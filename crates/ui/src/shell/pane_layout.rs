@@ -242,7 +242,7 @@ impl AppShell {
         {
             let title = title.to_owned();
             composer.update(cx, |composer, cx| {
-                composer.insert_dropped_thread(thread.session_id, &title, window, cx)
+                composer.insert_dropped_thread(&thread, &title, window, cx)
             });
             return;
         }

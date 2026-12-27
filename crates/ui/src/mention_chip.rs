@@ -5,14 +5,18 @@ use tcode_core::mention::{AgentTarget, MentionRef};
 use std::path::{Path, PathBuf};
 
 use crate::icon::{Icon, IconName};
-use crate::store::{HostKey, WorkspaceStore};
+use crate::store::WorkspaceStore;
 use crate::widgets::menu::{CopyText, PopupMenu};
 use tcode_core::settings::Settings;
 
 pub(crate) const MAX_WIDTH: f32 = 320.;
 pub(crate) const BESIDE_THE_LABEL: f32 = 26.;
 
-pub(crate) fn icon(target: &MentionRef, cx: &App) -> Icon {
+pub(crate) fn icon(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> Icon {
     let muted = cx.theme().muted_foreground;
 
     match target {
@@ -30,17 +34,18 @@ pub(crate) fn icon(target: &MentionRef, cx: &App) -> Icon {
                 Icon::empty().path("icons/file.svg").text_color(muted)
             }
         }
-        MentionRef::Agent { target, machine } => match target {
+        MentionRef::Agent { target: agent, .. } => match agent {
             AgentTarget::Collaboration(_) => Icon::new(IconName::Users).text_color(muted),
-            target => store(machine.as_deref(), cx)
+            agent => crate::address::resolve(target, conversation, cx)
+                .store
                 .map(|store| {
                     crate::provider_card::profile_glyph(
                         store.read(cx),
-                        target.provider(),
-                        target.profile_id(),
+                        agent.provider(),
+                        agent.profile_id(),
                     )
                 })
-                .unwrap_or_else(|| crate::provider_card::provider_glyph(target.provider())),
+                .unwrap_or_else(|| crate::provider_card::provider_glyph(agent.provider())),
         },
     }
 }
@@ -49,13 +54,14 @@ pub(crate) fn chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
     selected: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let accent = theme.accent;
     let label = label.into();
-    let detail = detail(target, cx);
+    let detail = detail(target, conversation, cx);
     h_flex()
         .id(id.into())
         .flex_none()
@@ -69,17 +75,30 @@ pub(crate) fn chip(
         .text_color(theme.link)
         .when(selected, |chip| chip.bg(theme.primary.opacity(0.2)))
         .when(!selected, |chip| chip.hover(move |chip| chip.bg(accent)))
-        .child(icon(target, cx).small())
+        .child(icon(target, conversation, cx).small())
         .child(fade_text(label.clone()))
         .when(detail != label.as_ref(), move |chip| {
             chip.with_text_tooltip(detail)
         })
 }
 
-pub(crate) fn detail(target: &MentionRef, cx: &App) -> String {
-    let store = store(target.machine(), cx);
-    let store = store.as_ref().map(|store| store.read(cx));
-    let on_machine = |text: String| match target.machine() {
+pub(crate) fn detail(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> String {
+    let place = crate::address::resolve(target, conversation, cx);
+    let store = place.store.as_ref().map(|store| store.read(cx));
+    let elsewhere = place
+        .machine
+        .filter(|machine| {
+            conversation
+                .and_then(|store| crate::address::machine_of(store, cx))
+                .as_ref()
+                != Some(machine)
+        })
+        .filter(|_| place.store.as_ref() != conversation);
+    let on_machine = |text: String| match &elsewhere {
         Some(machine) => format!("{text} · {}", crate::machines::machine(machine, cx).name),
         None => text,
     };
@@ -140,50 +159,32 @@ fn agent_detail(target: &AgentTarget, store: Option<&WorkspaceStore>) -> String 
     }
 }
 
-fn store(machine: Option<&str>, cx: &App) -> Option<Entity<WorkspaceStore>> {
-    match machine {
-        Some(machine) => crate::shell::store_of_host(&HostKey::Remote(machine.to_owned()), cx),
-        None => crate::shell::current_store(cx),
-    }
-}
-
 pub(crate) fn menu(
     target: MentionRef,
     label: SharedString,
     base_dir: Option<PathBuf>,
+    conversation: Option<Entity<WorkspaceStore>>,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, cx| {
         if let MentionRef::DecodedPath(path) = &target {
             let full = absolute(path, base_dir.as_deref());
             return menu.path_items(&full, base_dir.as_deref());
         }
-        let detail = detail(&target, cx);
+        let conversation = conversation.as_ref();
+        let detail = detail(&target, conversation, cx);
         let menu = match detail == label.as_ref() {
             true => menu,
             false => menu.label(detail),
         };
         let menu = match &target {
-            MentionRef::Thread {
-                id,
-                machine,
-                position,
-            } => {
-                let open: Box<dyn gpui::Action> = match machine {
-                    Some(machine) => Box::new(crate::markdown::OpenMachineThreadAnchor {
-                        machine: machine.clone(),
-                        thread_id: id.clone(),
-                        position: *position,
-                    }),
-                    None => Box::new(crate::markdown::OpenThreadAnchor {
-                        thread_id: id.clone(),
-                        position: *position,
-                    }),
-                };
-                menu.menu_boxed(crate::tr_s!("mention.open"), open)
+            MentionRef::Thread { .. } => {
+                match crate::address::open_action(&target, conversation, cx) {
+                    Some(open) => menu.menu_boxed(crate::tr_s!("mention.open"), open),
+                    None => menu,
+                }
             }
-            MentionRef::Project { id, machine } => {
-                let host = machine.clone().map_or(HostKey::Local, HostKey::Remote);
-                let of_host = store(machine.as_deref(), cx);
+            MentionRef::Project { id, .. } => {
+                let of_host = crate::address::resolve(&target, conversation, cx).store;
                 let root = of_host.as_ref().and_then(|store| {
                     store
                         .read(cx)
@@ -193,13 +194,20 @@ pub(crate) fn menu(
                 let zed = of_host
                     .as_ref()
                     .and_then(|store| crate::remote::ZedEntry::of(store.read(cx), cx));
-                menu.menu(
-                    crate::tr_s!("mention.new_thread"),
-                    crate::sidebar::StartDraftForProject(crate::sidebar::ProjectKey {
-                        host,
-                        project_id: id.clone(),
-                    }),
-                )
+                let host = of_host
+                    .as_ref()
+                    .filter(|store| store.read(cx).project(id).is_some())
+                    .map(|store| store.read(cx).host_key());
+                let here = matches!(host, Some(crate::store::HostKey::Local));
+                menu.when_some(host, |menu, host| {
+                    menu.menu(
+                        crate::tr_s!("mention.new_thread"),
+                        crate::sidebar::StartDraftForProject(crate::sidebar::ProjectKey {
+                            host,
+                            project_id: id.clone(),
+                        }),
+                    )
+                })
                 .when_some(root, |menu, root| {
                     menu.when_some(zed, |menu, zed| {
                         menu.menu(
@@ -210,16 +218,19 @@ pub(crate) fn menu(
                             },
                         )
                     })
-                    .menu(
-                        crate::tr_s!("chat.reveal_in_file_manager"),
-                        crate::widgets::menu::RevealPath(root.clone()),
-                    )
+                    .when(here, |menu| {
+                        menu.menu(
+                            crate::tr_s!("chat.reveal_in_file_manager"),
+                            crate::widgets::menu::RevealPath(root.clone()),
+                        )
+                    })
                     .menu(crate::tr_s!("chat.copy_path"), CopyText(root))
                 })
             }
             MentionRef::Agent { .. } | MentionRef::DecodedPath(_) => menu,
         };
-        menu.menu(crate::tr_s!("mention.copy_link"), CopyText(target.url()))
+        let link = crate::address::absolute(target.clone(), conversation, cx);
+        menu.menu(crate::tr_s!("mention.copy_link"), CopyText(link.url()))
     }
 }
 

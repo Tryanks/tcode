@@ -3950,8 +3950,8 @@ machines:
     pending_cancel: "Will be cancelled when %{machine} is back"
     pending_interrupt: "Will be interrupted when %{machine} is back"
     pending_settle: "Will be settled when %{machine} is back"
-    not_open: "%{machine} is not open in this window"
     answer_there: "Answer it in its thread on %{machine}"
+    answer_unreachable: "%{machine} cannot be reached now; answer once it is back"
     machines_one: "1 machine"
     machines: "%{count} machines"
   move:

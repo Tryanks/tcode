@@ -447,6 +447,10 @@ pub(crate) fn store_of_host(host: &HostKey, cx: &App) -> Option<Entity<Workspace
     Some(current_shell(cx)?.read(cx).link_of(host)?.store.clone())
 }
 
+pub(crate) fn open_stores(cx: &App) -> Vec<Entity<WorkspaceStore>> {
+    machine_directory(cx).map_or_else(Vec::new, |directory| directory.read(cx).stores())
+}
+
 pub(crate) fn machine_directory(cx: &App) -> Option<Entity<crate::machines::Directory>> {
     cx.try_global::<ShellBackTarget>()?.machines.upgrade()
 }

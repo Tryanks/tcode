@@ -376,7 +376,15 @@ impl MarkdownState {
     pub(super) fn resolve_link(&self, url: &str, cx: &App) -> LinkTarget {
         let elsewhere = crate::store::images::HostImages::link(self.image_host, cx)
             .is_some_and(|link| link.is_remote());
+        let home = self
+            .conversation(cx)
+            .and_then(|store| crate::address::machine_of(&store, cx));
         super::link_target::resolve_link(url, self.base_dir(), elsewhere)
+            .written_from(home.as_deref())
+    }
+
+    pub(super) fn conversation(&self, cx: &App) -> Option<Entity<crate::store::WorkspaceStore>> {
+        crate::address::conversation_of(self.image_host, cx)
     }
 
     pub(super) fn open_link(view: &Entity<Self>, url: &str, window: &mut Window, cx: &mut App) {

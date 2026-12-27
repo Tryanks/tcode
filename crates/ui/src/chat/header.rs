@@ -548,13 +548,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn parent_link_button(
-        &self,
-        title: String,
-        labelled: bool,
-        disabled: bool,
-        tip: Option<SharedString>,
-    ) -> Button {
+    fn parent_link_button(&self, title: String, labelled: bool) -> Button {
         let name: SharedString = tr_s!("agents.back_to_parent", title = title.as_str()).into();
         Button::new("agent-parent-link")
             .motion(&self.motion)
@@ -562,10 +556,9 @@ impl ChatView {
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
             .ghost_xs()
             .icon(IconName::ArrowLeft)
-            .disabled(disabled)
             .when(labelled, |link| link.max_w(px(160.)).child(fade_box(title)))
             .aria_label(name.clone())
-            .tooltip(tip.unwrap_or(name))
+            .tooltip(name)
     }
 
     fn parent_link(&self, labelled: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -574,12 +567,12 @@ impl ChatView {
             .map(|parent| (parent.id.clone(), parent.title.clone()))
         else {
             let parent = remote_parent(store, self.session_id.as_deref())?.clone();
-            return Some(self.remote_parent_link(parent, labelled, cx));
+            return Some(self.remote_parent_link(parent, labelled));
         };
         let store = self.workspace_store.clone();
         let agent = self.session_id.clone();
         Some(
-            self.parent_link_button(title, labelled, false, None)
+            self.parent_link_button(title, labelled)
                 .on_click(move |_, _, cx| {
                     crate::agents_panel::back_to_lead(&store, parent_id.clone(), agent.clone(), cx);
                 })
@@ -591,14 +584,10 @@ impl ChatView {
         &self,
         parent: tcode_core::control::RemoteParent,
         labelled: bool,
-        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let machine = crate::machines::machine(&parent.machine, cx);
-        let open = machine.store.is_some();
-        let tip = (!open).then(|| crate::machines::not_open(&machine.name));
-        self.parent_link_button(parent.title.clone(), labelled, !open, tip)
-            .on_click(move |_, _, cx| {
-                crate::machines::open_thread(&parent.machine, &parent.thread_id, None, cx);
+        self.parent_link_button(parent.title.clone(), labelled)
+            .on_click(move |_, window, cx| {
+                crate::machines::open_thread(&parent.machine, &parent.thread_id, None, window, cx);
             })
             .into_any_element()
     }

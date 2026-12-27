@@ -103,6 +103,59 @@ impl LinkTarget {
         }
     }
 
+    pub(super) fn written_from(self, home: Option<&str>) -> Self {
+        let mention = match self {
+            Self::Thread(anchor) => MentionRef::Thread {
+                id: anchor.thread_id,
+                machine: None,
+                position: anchor.position,
+            },
+            Self::Agent { target, machine } => MentionRef::Agent { target, machine },
+            Self::Project { id, machine } => MentionRef::Project { id, machine },
+            other => return other,
+        };
+        match mention.written_for(home, None) {
+            MentionRef::Thread {
+                id,
+                machine: Some(machine),
+                position,
+            } => Self::MachineThread(OpenMachineThreadAnchor {
+                machine,
+                thread_id: id,
+                position,
+            }),
+            MentionRef::Thread { id, position, .. } => Self::Thread(OpenThreadAnchor {
+                thread_id: id,
+                position,
+            }),
+            MentionRef::Agent { target, machine } => Self::Agent { target, machine },
+            MentionRef::Project { id, machine } => Self::Project { id, machine },
+            MentionRef::DecodedPath(path) => Self::Local(PathBuf::from(path)),
+        }
+    }
+
+    pub(super) fn address(&self) -> Option<String> {
+        match self {
+            Self::Thread(anchor) => Some(anchor.url()),
+            Self::MachineThread(anchor) => Some(anchor.url()),
+            Self::Agent { target, machine } => Some(
+                MentionRef::Agent {
+                    target: target.clone(),
+                    machine: machine.clone(),
+                }
+                .url(),
+            ),
+            Self::Project { id, machine } => Some(
+                MentionRef::Project {
+                    id: id.clone(),
+                    machine: machine.clone(),
+                }
+                .url(),
+            ),
+            Self::Web(_) | Self::Local(_) | Self::Quote(_) => None,
+        }
+    }
+
     pub(super) fn open(
         self,
         host: crate::store::ImageHost,

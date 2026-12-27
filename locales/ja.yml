@@ -3950,8 +3950,8 @@ machines:
     pending_cancel: "%{machine} に再びつながったらキャンセルします"
     pending_interrupt: "%{machine} に再びつながったら中断します"
     pending_settle: "%{machine} に再びつながったら完了処理します"
-    not_open: "%{machine} はこのウィンドウで開いていません"
     answer_there: "%{machine} 上のスレッドで回答してください"
+    answer_unreachable: "%{machine} に今は接続できません。戻ってから回答してください"
     machines_one: "1 台のマシン"
     machines: "%{count} 台のマシン"
   move:

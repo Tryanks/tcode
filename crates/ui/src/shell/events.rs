@@ -310,6 +310,20 @@ impl AppShell {
         let Some(store) = self.store(cx) else {
             return;
         };
+        if let Some(machine) = crate::address::machine_of(&store, cx) {
+            self.follow_machine_thread(
+                moves::MachineThread {
+                    machine,
+                    thread_id: anchor.thread_id.clone(),
+                    position: anchor.position,
+                    moved: false,
+                },
+                None,
+                window,
+                cx,
+            );
+            return;
+        }
         let anchor = anchor.clone();
         if store.read(cx).thread_meta(&anchor.thread_id).is_some() {
             show_anchor(&store, anchor, cx);

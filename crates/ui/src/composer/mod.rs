@@ -2525,10 +2525,14 @@ impl Render for ComposerField {
                         let target = MentionRef::parse(token.token().id()).unwrap_or_else(|| {
                             MentionRef::DecodedPath(token.token().id().to_string())
                         });
+                        let conversation = composer
+                            .upgrade()
+                            .map(|composer| composer.read(cx).workspace_store.clone());
                         let chip = crate::mention_chip::chip(
                             ("composer-mention", token.range().start),
                             token.token().label().clone(),
                             &target,
+                            conversation.as_ref(),
                             token.is_selected(),
                             cx,
                         )
@@ -2540,6 +2544,7 @@ impl Render for ComposerField {
                                 target,
                                 token.token().label().clone(),
                                 base_dir.clone(),
+                                conversation,
                             ),
                         )
                         .into_any_element()

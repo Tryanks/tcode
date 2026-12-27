@@ -1407,43 +1407,69 @@ impl TimelineView {
                 components::callback_card::settled_lines(&answer, callback),
             ));
         }
-        if let Some(machine) = callback.machine.as_deref() {
-            let thread = child_id.as_str();
-            let machine = crate::machines::machine(machine, cx);
-            let waits = machine
-                .store
-                .as_ref()
-                .map(|store| store.read(cx))
-                .filter(|_| machine.connected)
-                .filter(|store| store.thread_meta(thread).is_some())
-                .map(|store| match callback.event {
-                    CallbackEvent::Approval => store.pending_approval_for(thread),
-                    _ => store.pending_user_input_for(thread),
-                });
-            return Some(match waits {
-                Some(false) => CallbackRequest::Gone,
-                _ => CallbackRequest::Elsewhere(
-                    tr_s!(
-                        "machines.dispatch.answer_there",
-                        machine = machine.name.as_str()
-                    )
-                    .into(),
-                ),
-            });
-        }
-        let Some(status) = store.session_status_for(self.session_id.as_deref(), cx) else {
-            return Some(CallbackRequest::Unknown);
+        let (answering, waiting, online) = match callback.machine.as_deref() {
+            Some(machine) => {
+                let machine = crate::machines::machine(machine, cx);
+                let elsewhere = |key: &str| {
+                    Some(CallbackRequest::Elsewhere(
+                        tr_s!(key, machine = machine.name.as_str()).into(),
+                    ))
+                };
+                let Some(there) = machine.store.clone() else {
+                    return elsewhere("machines.dispatch.answer_there");
+                };
+                if !machine.connected {
+                    return elsewhere("machines.dispatch.answer_unreachable");
+                }
+                if there.read(cx).view_only() {
+                    return Some(CallbackRequest::Elsewhere(crate::composer::not_answerable(
+                        &there, cx,
+                    )));
+                }
+                let held = there.read(cx);
+                if held.thread_meta(&child_id).is_none() {
+                    return elsewhere("machines.dispatch.answer_there");
+                }
+                let waits = match callback.event {
+                    CallbackEvent::Approval => held.pending_approval_for(&child_id),
+                    _ => held.pending_user_input_for(&child_id),
+                };
+                if !waits {
+                    return Some(CallbackRequest::Gone);
+                }
+                let Some(status) = held.session_status_for(Some(&child_id), cx) else {
+                    return Some(CallbackRequest::Unknown);
+                };
+                let waiting = tcode_protocol::ChildRequests {
+                    child_id: child_id.clone(),
+                    approvals: status.pending_approvals.clone(),
+                    user_input: status.pending_user_input.clone(),
+                };
+                (there.clone(), Some(waiting), true)
+            }
+            None => {
+                let Some(status) = store.session_status_for(self.session_id.as_deref(), cx) else {
+                    return Some(CallbackRequest::Unknown);
+                };
+                let waiting = status
+                    .child_requests
+                    .iter()
+                    .find(|waiting| waiting.child_id == child_id)
+                    .cloned();
+                let online = !matches!(store.connection_state(),
+                    tcode_client::ConnectionState::Offline { reason } if reason.is_terminal());
+                (
+                    self.workspace_store.clone(),
+                    waiting,
+                    online && !store.view_only(),
+                )
+            }
         };
-        let waiting = status
-            .child_requests
-            .iter()
-            .find(|waiting| waiting.child_id == child_id);
-        let online = !matches!(store.connection_state(),
-            tcode_client::ConnectionState::Offline { reason } if reason.is_terminal());
-        let online = online && !store.view_only();
+        let store = answering.read(cx);
         Some(match callback.event {
             CallbackEvent::Approval => {
                 let Some(request) = waiting
+                    .as_ref()
                     .and_then(|waiting| waiting.approvals.iter().find(|r| r.id == request_id))
                     .cloned()
                 else {
@@ -1452,8 +1478,8 @@ impl TimelineView {
                 let enabled =
                     online && !store.approval_delivery_pending_for(Some(&child_id), &request.id);
                 let answerable = crate::composer::approval_answerable(&request, store);
-                let refusal = crate::composer::not_answerable(&self.workspace_store, cx);
-                let store = self.workspace_store.clone();
+                let refusal = crate::composer::not_answerable(&answering, cx);
+                let store = answering.clone();
                 CallbackRequest::Approval {
                     request,
                     answerable,
@@ -1468,6 +1494,7 @@ impl TimelineView {
             }
             CallbackEvent::Question => {
                 let Some(pending) = waiting
+                    .as_ref()
                     .and_then(|waiting| waiting.user_input.as_ref())
                     .filter(|pending| pending.request_id == request_id)
                     .cloned()
@@ -1477,12 +1504,13 @@ impl TimelineView {
                 let enabled =
                     online && !store.user_input_delivery_pending_for(&child_id, &request_id);
                 let (index, selections, input) =
-                    self.callback_draft(turn, key, &child_id, &pending, window, cx);
+                    self.callback_draft(turn, key, &answering, &child_id, &pending, window, cx);
                 let act = cx.listener({
                     let key = key.to_owned();
+                    let answering = answering.clone();
                     move |this, action: &components::callback_card::QuestionAction, window, cx| {
                         this.act_on_callback_question(
-                            turn, &key, &child_id, &pending, action, window, cx,
+                            turn, &key, &answering, &child_id, &pending, action, window, cx,
                         );
                     }
                 });
@@ -1504,10 +1532,12 @@ impl TimelineView {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn callback_draft(
         &self,
         turn: usize,
         key: &str,
+        answering: &Entity<WorkspaceStore>,
         child_id: &str,
         pending: &tcode_core::session::PendingUserInput,
         window: &mut Window,
@@ -1532,10 +1562,12 @@ impl TimelineView {
             let key = key.to_owned();
             let child_id = child_id.to_owned();
             let pending = pending.clone();
+            let answering = answering.clone();
             move |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.act_on_callback_question(
                     turn,
                     &key,
+                    &answering,
                     &child_id,
                     &pending,
                     &components::callback_card::QuestionAction::SendTyped,
@@ -1569,6 +1601,7 @@ impl TimelineView {
         &mut self,
         turn: usize,
         key: &str,
+        answering: &Entity<WorkspaceStore>,
         child_id: &str,
         pending: &tcode_core::session::PendingUserInput,
         action: &components::callback_card::QuestionAction,
@@ -1639,7 +1672,7 @@ impl TimelineView {
             input.update(cx, |state, cx| state.set_value(value, window, cx));
         }
         if let Some(answers) = answers {
-            self.workspace_store.update(cx, |store, _| {
+            answering.update(cx, |store, _| {
                 store.respond_user_input_for(
                     child_id.to_owned(),
                     pending.request_id.clone(),

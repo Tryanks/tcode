@@ -1,5 +1,6 @@
 mod acp_panel;
 mod add_project_dialog;
+mod address;
 mod agents_panel;
 pub mod assets;
 pub mod attachment;

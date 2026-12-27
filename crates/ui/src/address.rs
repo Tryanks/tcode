@@ -1,0 +1,101 @@
+use crate::ui_prelude::*;
+use tcode_core::mention::MentionRef;
+
+use crate::store::{HostKey, ImageHost, WorkspaceStore};
+
+pub(crate) fn machine_of(store: &Entity<WorkspaceStore>, cx: &App) -> Option<String> {
+    match store.read(cx).host_key() {
+        HostKey::Remote(id) => Some(id),
+        HostKey::Local => crate::shell::machine_directory(cx)?
+            .read(cx)
+            .local()
+            .map(str::to_owned),
+    }
+}
+
+pub(crate) fn written(
+    target: MentionRef,
+    home: &Entity<WorkspaceStore>,
+    reader: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> MentionRef {
+    let reader = reader.and_then(|reader| machine_of(reader, cx));
+    target.written_for(machine_of(home, cx).as_deref(), reader.as_deref())
+}
+
+pub(crate) struct Place {
+    pub(crate) machine: Option<String>,
+    pub(crate) store: Option<Entity<WorkspaceStore>>,
+}
+
+pub(crate) fn resolve(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> Place {
+    match target.machine() {
+        Some(machine) => Place {
+            machine: Some(machine.to_owned()),
+            store: crate::machines::machine(machine, cx).store,
+        },
+        None => Place {
+            machine: conversation.and_then(|store| machine_of(store, cx)),
+            store: conversation.cloned(),
+        },
+    }
+}
+
+pub(crate) fn conversation_of(host: ImageHost, cx: &App) -> Option<Entity<WorkspaceStore>> {
+    crate::shell::open_stores(cx)
+        .into_iter()
+        .find(|store| host != ImageHost::NONE && store.read(cx).image_host() == host)
+        .or_else(|| crate::shell::current_store(cx))
+}
+
+pub(crate) fn absolute(
+    target: MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> MentionRef {
+    let home = conversation.and_then(|store| machine_of(store, cx));
+    target.written_for(home.as_deref(), None)
+}
+
+pub(crate) fn open_action(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> Option<Box<dyn gpui::Action>> {
+    let MentionRef::Thread { id, position, .. } = target else {
+        return None;
+    };
+    Some(match resolve(target, conversation, cx).machine {
+        Some(machine) => Box::new(crate::markdown::OpenMachineThreadAnchor {
+            machine,
+            thread_id: id.clone(),
+            position: *position,
+        }),
+        None => Box::new(crate::markdown::OpenThreadAnchor {
+            thread_id: id.clone(),
+            position: *position,
+        }),
+    })
+}
+
+pub(crate) fn open_thread(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(action) = open_action(target, conversation, cx) {
+        window.dispatch_action(action, cx);
+    }
+}
+
+pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<WorkspaceStore>> {
+    crate::shell::open_stores(cx)
+        .into_iter()
+        .filter(|peer| peer != store && peer.read(cx).scope().is_full())
+        .collect()
+}
