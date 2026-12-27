@@ -42,8 +42,8 @@ impl AppState {
     fn may_reach_machines(&self, caller: &Caller) -> Result<MachineLink, String> {
         if !self.settings.control.machines {
             return Err(
-                "refused: Settings → Control does not let this machine's threads reach the \
-                 other machines of its group"
+                "refused: \"Let threads use the other machines of the group\" is off in \
+                 Settings → Control on this machine"
                     .into(),
             );
         }
