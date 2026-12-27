@@ -2479,6 +2479,8 @@ group:
   brought:
     title: "Every machine in the group will admit these devices, which are paired with this machine now:"
     none: "No devices are paired with this machine yet, so none are brought into the group."
+    window_title: "Every machine in the group will admit this machine's own window and these devices, which are paired with this machine now:"
+    window_none: "This machine's own window comes into the group with it. No devices are paired with this machine yet, so no others are brought."
   machines:
     section: "MACHINES"
     this: "This machine"

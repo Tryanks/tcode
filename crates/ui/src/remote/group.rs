@@ -239,7 +239,6 @@ impl GroupSection {
             return;
         }
         let machine = spaces.read(cx).machine_name(cx);
-        let store = self.store.clone();
         let (title, description) = keys;
         super::confirm_destructive(
             tr_s!(title, machine = machine.as_str()),
@@ -249,7 +248,7 @@ impl GroupSection {
                 recovery(&machine, own)
             ),
             ts!("roles.confirm"),
-            move |window, cx| act_closing(&spaces, store.clone(), action.clone(), window, cx),
+            move |window, cx| act(&spaces, action.clone(), window, cx),
             window,
             cx,
         );
@@ -884,19 +883,26 @@ impl gpui::Render for GroupSection {
     }
 }
 
-fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
-    spaces
-        .read(cx)
+struct Brought {
+    window: bool,
+    devices: Vec<String>,
+}
+
+fn brought(spaces: &Entity<Spaces>, cx: &App) -> Rc<Brought> {
+    let spaces = spaces.read(cx);
+    let window = spaces.roles().is_some_and(|(_, own)| own.window);
+    let devices = spaces
         .devices()
         .iter()
         .filter(|device| {
             device.access == DeviceAccess::Full && tcode_client::pairing::valid_host_id(&device.id)
         })
         .map(|device| super::device_label(&device.name, device.platform.as_deref()))
-        .collect()
+        .collect();
+    Rc::new(Brought { window, devices })
 }
 
-fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElement {
+fn brought_warning(brought: &Brought, compact: bool, cx: &App) -> impl IntoElement {
     kids!(
         notice(crate::material::StatusTone::Warning, cx)
             .flex_col()
@@ -906,12 +912,14 @@ fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElem
         div()
             .text_caption(cx)
             .text_color(cx.theme().warning_foreground)
-            .child(if devices.is_empty() {
-                t!("brought.none")
-            } else {
-                t!("brought.title")
+            .child(match (brought.window, brought.devices.is_empty()) {
+                (false, true) => t!("brought.none"),
+                (false, false) => t!("brought.title"),
+                (true, true) => t!("brought.window_none"),
+                (true, false) => t!("brought.window_title"),
             }),
-        ..devices
+        ..brought
+            .devices
             .iter()
             .map(|label| div().child(format!("• {label}")))
     )
@@ -1213,21 +1221,6 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl Into
 
 fn act(spaces: &Entity<Spaces>, action: GroupAction, window: &mut Window, cx: &mut App) {
     let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-    report("group.failed", task, window, cx);
-}
-
-fn act_closing(
-    spaces: &Entity<Spaces>,
-    store: Entity<WorkspaceStore>,
-    action: GroupAction,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-    let task = cx.spawn(async move |cx| match task.await {
-        Err(_) if store.read_with(cx, |store, _| store.link_lost()) => Ok(()),
-        result => result.map(drop),
-    });
     report("group.failed", task, window, cx);
 }
 

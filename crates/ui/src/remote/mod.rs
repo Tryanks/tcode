@@ -1884,9 +1884,11 @@ pub(crate) fn connection_label_beside_pair_again(
 
 pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &App) -> String {
     match &store.connection_state() {
-        tcode_client::ConnectionState::Offline { reason } => {
-            failure_description(reason, saved_of(store, cx).as_ref(), false)
-        }
+        tcode_client::ConnectionState::Offline { reason }
+        | tcode_client::ConnectionState::Reconnecting {
+            reason: Some(reason @ tcode_client::ConnectionFailure::AccessClosed),
+            ..
+        } => failure_description(reason, saved_of(store, cx).as_ref(), false),
         _ => connection_line(store, false, cx),
     }
 }
@@ -1913,12 +1915,13 @@ fn connection_line(
             ),
             None => tr_s!("remote.state.connected"),
         },
+        ConnectionState::Reconnecting {
+            reason: Some(reason @ tcode_client::ConnectionFailure::AccessClosed),
+            ..
+        } => failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown),
         ConnectionState::Reconnecting { .. } => {
             tr_s!("remote.state.reconnecting")
         }
-        ConnectionState::Offline {
-            reason: reason @ tcode_client::ConnectionFailure::AccessClosed,
-        } => failure_label(reason, saved_of(store, cx).as_ref(), pair_again_shown),
         ConnectionState::Offline { reason } => format!(
             "{} · {}",
             tr!("remote.path.offline"),

@@ -56,7 +56,7 @@ impl From<(TypeId, ElementId)> for NotificationId {
     }
 }
 
-pub(crate) struct AnonymousNotification;
+struct AnonymousNotification;
 struct DismissRequest;
 
 type ContentBuilder =

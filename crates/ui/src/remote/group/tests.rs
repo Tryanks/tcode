@@ -188,60 +188,6 @@ fn roles_only(host_id: &str) -> HostingState {
 }
 
 #[gpui::test]
-fn turning_a_machine_invisible_from_a_device_reports_no_failure_when_the_machine_drops_it(
-    cx: &mut TestAppContext,
-) {
-    let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
-        },
-        cx,
-    );
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let cx = mount(host.store.clone(), cx);
-    host.push(
-        Topic::Hosting,
-        ServerEvent::HostingReplaced(Box::new(roles_only("home"))),
-    );
-    host.poll();
-    draw_settled(cx);
-    let _ = host.drain_outgoing();
-
-    click(cx, "group-invisible");
-    draw_settled(cx);
-    cx.update(|window, cx| {
-        window.dispatch_action(
-            Box::new(gpui_base::actions::Confirm { secondary: false }),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    host.poll();
-    assert!(
-        host.queries().iter().any(|(_, query)| matches!(
-            query,
-            Query::Hosting {
-                action: HostingAction::Group(GroupAction::SetInvisible(true))
-            }
-        )),
-        "the device asks the machine to turn invisible"
-    );
-    host.link
-        .set_connection_state(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AccessClosed,
-        });
-    cx.run_until_parked();
-    assert!(
-        !cx.update(|window, cx| {
-            window.has_notification::<crate::overlay::AnonymousNotification>(cx)
-        }),
-        "the machine closing the connection is what turning it invisible does"
-    );
-}
-
-#[gpui::test]
 fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off(
     cx: &mut TestAppContext,
 ) {
@@ -254,8 +200,9 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
         cx,
     );
     host.link
-        .set_connection_state(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::AccessClosed,
+        .set_connection_state(tcode_client::ConnectionState::Reconnecting {
+            attempt: 1,
+            reason: Some(tcode_client::ConnectionFailure::AccessClosed),
         });
     host.poll();
     cx.run_until_parked();
@@ -269,4 +216,30 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
     });
     assert_eq!(shown.as_ref(), connection);
     assert_eq!(connection, tr!("remote.failure.closed_hint"));
+}
+
+#[gpui::test]
+fn a_machine_with_its_own_window_brings_it_into_the_group_even_with_no_paired_device(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    let cx = mount(host.store.clone(), cx);
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(roles_only("home"))),
+    );
+    host.poll();
+    draw_settled(cx);
+    let brought = cx.update(|_, cx| {
+        let spaces = super::super::spaces::for_store(&host.store, cx).expect("spaces");
+        brought(&spaces, cx)
+    });
+    assert!(brought.window && brought.devices.is_empty());
 }
