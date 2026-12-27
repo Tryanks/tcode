@@ -646,7 +646,14 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
     );
 
     type_into(&panes[0], cx);
-    keys("cmd-v", cx);
+    keys(
+        if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        },
+        cx,
+    );
     settle(cx);
     let _ = sent(&hosts[&key_a].host);
     keys("enter", cx);
