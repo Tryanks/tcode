@@ -110,7 +110,6 @@ crate::serde_types! {
         + enabled: bool,
         #[serde(default, skip_serializing_if = "AgentScope::is_every")]
         agents: AgentScope,
-        /// Whether this machine's threads may start threads on the other machines of its group.
         ! machines: bool,
     }
 }

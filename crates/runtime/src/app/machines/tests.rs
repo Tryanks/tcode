@@ -3,7 +3,10 @@ use agent::{SessionCommand, SessionOptions};
 use serde_json::{Value, json};
 use tcode_client::machines::MACHINE_REFUSES;
 use tcode_core::control::RemoteChildOp;
-use tcode_protocol::{Command, EventEnvelope, MachineCaller, ServerEvent, Subscription, Topic};
+use tcode_protocol::{
+    Command, EventEnvelope, GroupAction, Hidden, HostingAction, Inbound, ServerEvent, Subscription,
+    Topic,
+};
 
 use super::*;
 use crate::app::test_support::McpClient;
@@ -161,7 +164,7 @@ struct Pair {
     laptop_id: String,
     tools: McpClient,
     lead_options: SessionOptions,
-    _dirs: (super::real_group::TestDir, super::real_group::TestDir),
+    dirs: (super::real_group::TestDir, super::real_group::TestDir),
 }
 
 fn pair(tag: &str) -> Pair {
@@ -191,7 +194,7 @@ fn pair(tag: &str) -> Pair {
         laptop_id,
         tools,
         lead_options,
-        _dirs: (desk_dir, laptop_dir),
+        dirs: (desk_dir, laptop_dir),
     }
 }
 
@@ -217,7 +220,6 @@ fn children(tools: &McpClient) -> Vec<Value> {
 
 #[test]
 fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request() {
-    use tcode_protocol::GroupAction;
     let mut pair = pair("start");
     assert!(
         pair.tools
@@ -272,19 +274,6 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
         (&json!(child), &json!("running"))
     );
 
-    pair.laptop
-        .machine
-        .group(GroupAction::SetAcceptThreads(false));
-    assert!(
-        start_subagent(&pair, "build-2")
-            .unwrap_err()
-            .contains(MACHINE_REFUSES)
-    );
-    assert_eq!(children(&pair.tools).len(), 1);
-    pair.laptop
-        .machine
-        .group(GroupAction::SetAcceptThreads(true));
-
     pair.desk
         .machine
         .command(Command::PatchSettings {
@@ -312,96 +301,126 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
     );
 }
 
-#[test]
-fn a_machine_is_refused_what_lies_outside_what_machines_may_ask() {
-    let pair = pair("refused");
-    let caller = || MachineCaller {
-        thread_id: "lead".into(),
-        title: "Lead".into(),
-        request_id: None,
-    };
-    for (tool, args) in [
-        ("delete_threads", json!({ "thread_ids": ["laptop-own"] })),
-        ("git", json!({ "thread_id": "laptop-own", "op": "push" })),
-        (
-            "respond_approval",
-            json!({ "thread_id": "laptop-own", "cancel": true }),
-        ),
-    ] {
-        let req = MachineRequest::Control {
-            caller: caller(),
-            tool: tool.into(),
-            args,
-        };
-        let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, req));
-        assert_eq!(
-            answer.map_err(|e| e.code),
-            Err("refused".to_owned()),
-            "{tool}"
-        );
-    }
+fn on_machine(pair: &Pair, tool: &str, mut args: Value) -> Result<Value, String> {
+    args["machine"] = pair.laptop_id.as_str().into();
+    pair.tools.call(tool, args)
+}
 
+fn item(answer: Value) -> (String, String) {
+    let result = &answer["results"][0];
+    (
+        result["outcome"].as_str().unwrap().to_owned(),
+        result["reason"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+#[test]
+fn a_thread_of_another_machine_the_user_names_is_read_there() {
+    let pair = pair("named");
+    let thread = on_machine(&pair, "get_thread", json!({ "thread_id": "laptop-own" })).unwrap();
+    assert_eq!(
+        (&thread["id"], &thread["machine"]["id"]),
+        (&json!("laptop-own"), &json!(pair.laptop_id))
+    );
+    on_machine(&pair, "outline", json!({ "thread_id": "laptop-own" })).unwrap();
+    let pinned = on_machine(
+        &pair,
+        "update_threads",
+        json!({ "changes": [{ "thread_id": "laptop-own", "op": "pin" }] }),
+    )
+    .unwrap();
+    assert_eq!(item(pinned).0, "applied");
+}
+
+#[test]
+fn each_inbound_level_bounds_what_another_machine_s_threads_may_do_there() {
+    let pair = pair("inbound");
     let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
         .as_str()
         .unwrap()
         .to_owned();
     begin_turn(&pair.laptop.harness, "child-1");
-    let on_laptop = |tool: &str, mut args: Value| {
-        args["machine"] = pair.laptop_id.as_str().into();
-        pair.tools.call(tool, args)
-    };
-    let item = |answer: Value| {
-        let r = &answer["results"][0];
-        (
-            r["outcome"].as_str().unwrap().to_owned(),
-            r["reason"].as_str().map(str::to_owned),
-        )
-    };
-    for (tool, args) in [
-        ("get_thread", json!({ "thread_id": "laptop-own" })),
-        ("outline", json!({ "thread_id": "laptop-own" })),
-        (
-            "respond_input",
-            json!({ "thread_id": "laptop-own", "answers": {} }),
-        ),
-    ] {
-        assert!(
-            on_laptop(tool, args)
-                .unwrap_err()
-                .contains("unknown thread"),
-            "{tool}"
-        );
-    }
+    let set = |inbound| pair.laptop.machine.group(GroupAction::SetInbound(inbound));
+    let refused = |answer: Result<Value, String>| answer.unwrap_err().contains(MACHINE_REFUSES);
     let message = |t: &str| json!({ "thread_ids": [t], "text": "Status?", "mode": "queue" });
-    let interrupt = |t: &str| json!({ "changes": [{ "thread_id": t, "op": "interrupt" }] });
-    for (tool, args) in [
-        ("send_message", message("laptop-own")),
-        ("control_thread", interrupt("laptop-own")),
-    ] {
-        assert_eq!(
-            item(on_laptop(tool, args).unwrap()),
-            ("skipped".into(), Some("unknown_thread".into())),
-            "{tool}"
-        );
-    }
-    let listed: Vec<_> = on_laptop("list_threads", json!({ "scope": "host" })).unwrap()["threads"]
+    let change = |op: Value| json!({ "changes": [{ "thread_id": child, "op": op }] });
+
+    set(Inbound::ReadOnly);
+    on_machine(&pair, "get_thread", json!({ "thread_id": "laptop-own" })).unwrap();
+    assert!(refused(on_machine(&pair, "send_message", message(&child))));
+    assert!(refused(start_subagent(&pair, "build-2")));
+
+    set(Inbound::Dispatch);
+    let listed: Vec<Value> = on_machine(&pair, "list_threads", json!({})).unwrap()["threads"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .map(|t| t["id"].clone())
         .collect();
-    assert_eq!(listed, std::slice::from_ref(&child));
+    assert_eq!(listed, [json!(child)]);
+    let projects = on_machine(&pair, "list_projects", json!({})).unwrap();
+    let counted = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == LAPTOP_PROJECT)
+        .unwrap()["threads"]["active"]
+        .clone();
+    assert_eq!(counted, 1);
+    assert!(refused(on_machine(
+        &pair,
+        "get_thread",
+        json!({ "thread_id": "laptop-own" })
+    )));
+    let (outcome, reason) =
+        item(on_machine(&pair, "control_thread", change(json!("fork"))).unwrap());
+    assert_eq!(outcome, "skipped");
+    assert!(reason.starts_with(MACHINE_REFUSES));
+    assert_eq!(
+        item(on_machine(&pair, "control_thread", change(json!("interrupt"))).unwrap()).0,
+        "applied"
+    );
 
-    on_laptop("get_thread", json!({ "thread_id": child })).unwrap();
-    on_laptop("outline", json!({ "thread_id": child })).unwrap();
-    assert_eq!(
-        item(on_laptop("send_message", message(&child)).unwrap()).0,
-        "applied"
-    );
-    assert_eq!(
-        item(on_laptop("control_thread", interrupt(&child)).unwrap()).0,
-        "applied"
-    );
+    set(Inbound::Off);
+    assert!(refused(on_machine(&pair, "list_projects", json!({}))));
+}
+
+#[test]
+fn a_machine_invisible_to_the_group_is_not_among_the_machines_a_thread_lists() {
+    let pair = pair("invisible");
+    let listed = || {
+        pair.tools.call("list_machines", json!({})).unwrap()["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == pair.laptop_id.as_str())
+    };
+    let desk_sees = |hidden: Hidden| {
+        let desk = pair.desk.machine.endpoint.as_ref().unwrap();
+        let changes = desk.hosting_events();
+        let seen = || {
+            desk.hosting(HostingAction::State)
+                .unwrap()
+                .group
+                .is_some_and(|group| {
+                    group
+                        .machines
+                        .iter()
+                        .any(|m| m.id == pair.laptop_id && m.hidden == Some(hidden))
+                })
+        };
+        while !seen() {
+            changes.recv_blocking().expect("the desk stopped hosting");
+        }
+    };
+
+    pair.laptop.machine.group(GroupAction::SetListed(false));
+    desk_sees(Hidden::FromDevices);
+    assert!(listed());
+
+    pair.laptop.machine.group(GroupAction::SetInvisible(true));
+    desk_sees(Hidden::FromGroup);
+    assert!(!listed());
 }
 
 #[test]
@@ -484,18 +503,25 @@ fn a_client_reaches_a_subagent_on_another_machine_through_its_lead_s_host() {
 }
 
 #[test]
-fn a_message_to_another_machine_is_delivered_now_unless_asked_and_names_the_machine() {
+fn a_message_to_another_machine_is_delivered_now_with_its_attachments_and_names_the_machine() {
     let pair = pair("send-now");
     let child = start_subagent(&pair, "build-1").unwrap()["thread_id"]
         .as_str()
         .unwrap()
         .to_owned();
     begin_turn(&pair.laptop.harness, "child-1");
+    let shot = tcode_services::user_files::attachment_dir(&pair.dirs.0.0.join("store"), "lead")
+        .join("shot.png");
+    std::fs::create_dir_all(shot.parent().unwrap()).unwrap();
+    std::fs::write(&shot, b"not really a png").unwrap();
     let answer = pair
         .tools
         .call(
             "send_message",
-            json!({ "machine": pair.laptop_id, "thread_ids": [child], "text": "Status?" }),
+            json!({
+                "machine": pair.laptop_id, "thread_ids": [child], "text": "Status?",
+                "attachments": [shot],
+            }),
         )
         .unwrap();
     let result = &answer["results"][0];
@@ -503,9 +529,19 @@ fn a_message_to_another_machine_is_delivered_now_unless_asked_and_names_the_mach
         (&result["delivery"], &result["machine"]),
         (&json!("steering"), &json!(pair.laptop_id))
     );
+    let kept_in = tcode_services::user_files::attachment_dir(&pair.dirs.1.0.join("store"), &child);
     loop {
-        if let SessionCommand::Steer { text, .. } = next_command(&pair.laptop.harness) {
+        if let SessionCommand::Steer {
+            text, attachments, ..
+        } = next_command(&pair.laptop.harness)
+        {
             assert_eq!(text, "Status?");
+            let [attachment] = attachments.as_slice() else {
+                panic!("one attachment was sent, not {attachments:?}");
+            };
+            let kept = std::path::PathBuf::from(attachment.source_path.clone().unwrap());
+            assert!(kept.starts_with(&kept_in));
+            assert_eq!(std::fs::read(kept).unwrap(), b"not really a png");
             break;
         }
     }

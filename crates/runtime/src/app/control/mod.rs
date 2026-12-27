@@ -8,6 +8,7 @@ use tcode_protocol::{
 };
 
 mod content;
+mod inbound;
 mod observe;
 mod operate;
 mod organize;
@@ -130,6 +131,7 @@ pub(in crate::app) struct Caller {
 pub(in crate::app) struct RemoteCaller {
     pub(in crate::app) peer: super::machines::MachinePeer,
     pub(in crate::app) title: String,
+    pub(in crate::app) attachments: Vec<Attachment>,
 }
 
 #[derive(Clone)]
@@ -149,6 +151,19 @@ impl Caller {
         self.space
             .as_ref()
             .is_none_or(|space| space.holds(Some(project_id)))
+    }
+
+    pub(super) fn scope(&self, asked: Option<ControlScope>) -> Result<ControlScope, String> {
+        match (asked, &self.machine) {
+            (Some(ControlScope::Project), Some(_)) => Err(
+                "refused: scope project is your thread's project, which is on your machine; \
+                 pass \"host\" or {\"projects\": [ids]}"
+                    .into(),
+            ),
+            (Some(scope), _) => Ok(scope),
+            (None, Some(_)) => Ok(ControlScope::Host),
+            (None, None) => Ok(ControlScope::Project),
+        }
     }
 
     pub(super) fn covers_project(&self, scope: &ControlScope, project_id: &str) -> bool {
@@ -315,12 +330,10 @@ impl AppState {
             .space
             .as_ref()
             .is_none_or(|space| space.holds(target.project_id.as_deref()))
-            && caller.machine.as_ref().is_none_or(|remote| {
-                target
-                    .started_by
-                    .as_ref()
-                    .is_some_and(|started| started.machine.as_ref() == Some(&remote.peer.id))
-            })
+            && caller
+                .machine
+                .as_ref()
+                .is_none_or(|remote| self.inbound_reaches(&remote.peer.id, target))
     }
 
     pub(super) fn covered(
@@ -453,7 +466,7 @@ impl AppState {
         };
         if !self.open_to(caller, &meta) {
             return Err(match caller.machine {
-                Some(_) => TargetRefusal::Unknown,
+                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
                 None => TargetRefusal::OutsideSpace,
             });
         }
@@ -647,6 +660,7 @@ impl AppState {
 enum TargetRefusal {
     Unknown,
     OutsideSpace,
+    NotReached(String),
     Moved(String),
 }
 
@@ -660,6 +674,7 @@ impl TargetRefusal {
             Self::OutsideSpace => {
                 format!("refused: thread {target} is outside the space this turn runs in")
             }
+            Self::NotReached(reason) => format!("refused: thread {target}: {reason}"),
         }
     }
 
@@ -668,6 +683,9 @@ impl TargetRefusal {
             Self::Unknown => "unknown_thread".to_owned(),
             Self::Moved(machine) => format!("thread_moved: to machine {machine}"),
             Self::OutsideSpace => "outside_space: this turn runs in a space".to_owned(),
+            Self::NotReached(reason) => {
+                format!("{}: {reason}", tcode_client::machines::MACHINE_REFUSES)
+            }
         }
     }
 }

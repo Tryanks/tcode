@@ -23,6 +23,7 @@ pub(crate) struct SelfUpdate {
     job: Option<Job>,
     failed: Option<(String, UpdateProgress)>,
     delivered: Option<(String, PathBuf)>,
+    asked_from_afar: bool,
 }
 
 struct Job {
@@ -30,6 +31,7 @@ struct Job {
     staged: Option<PathBuf>,
     running: bool,
     apply: Option<When>,
+    applied_for_afar: bool,
     rechecking: bool,
 }
 
@@ -84,6 +86,25 @@ impl AppState {
         )
     }
 
+    pub(crate) fn update_asked_from_afar(&mut self, from_afar: bool) {
+        self.self_update.asked_from_afar = from_afar;
+    }
+
+    pub(super) fn drop_remote_update_intent(&mut self) {
+        let Some(job) = self.self_update.job.as_mut() else {
+            return;
+        };
+        let applying = job.running && job.staged.is_some();
+        if !job.applied_for_afar || job.apply.is_none() || applying {
+            return;
+        }
+        job.apply = None;
+        job.applied_for_afar = false;
+        if job.staged.is_some() {
+            self.providers.tcode_update.progress = Some(UpdateProgress::new(UpdateProgress::READY));
+        }
+    }
+
     fn update_mode(&self) -> UpdateMode {
         self.self_update_way().mode()
     }
@@ -131,6 +152,7 @@ impl AppState {
         let when = if idle { When::Idle } else { When::Now };
         if let Some(job) = self.self_update.job.as_mut() {
             job.apply = Some(when);
+            job.applied_for_afar = self.self_update.asked_from_afar;
             if job.staged.is_some() {
                 self.apply_staged_update(cx);
             }
@@ -242,6 +264,7 @@ impl AppState {
         {
             if apply.is_some() {
                 job.apply = apply;
+                job.applied_for_afar = self.self_update.asked_from_afar;
             }
             if job.staged.is_some() && job.apply.is_some() {
                 self.apply_staged_update(cx);
@@ -259,6 +282,7 @@ impl AppState {
             staged: None,
             running: true,
             apply,
+            applied_for_afar: apply.is_some() && self.self_update.asked_from_afar,
             rechecking: false,
         });
         self.providers.tcode_update.download = None;

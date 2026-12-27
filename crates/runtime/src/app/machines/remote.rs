@@ -5,7 +5,7 @@ use control_mcp::{
 };
 use tcode_client::machines::{MACHINE_UNREACHABLE, MachineInfo, MachineLink, NO_GROUP};
 use tcode_core::control::{ControlWatch, RemoteChild, RemoteChildOp, RemoteChildState, WatchEvent};
-use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
+use tcode_protocol::{Hidden, MachineCaller, MachineRequest, MachineResponse};
 
 use super::MachinePeer;
 use crate::app::control::{Answer, Caller, finish_on_host};
@@ -66,7 +66,7 @@ impl AppState {
         caller: &Caller,
         machine: String,
         op: ControlOp,
-        request_id: Option<String>,
+        attachments: Vec<Attachment>,
         cx: &mut HostCx,
         finish: impl FnOnce(
             &mut AppState,
@@ -81,15 +81,32 @@ impl AppState {
             Ok(link) => link,
             Err(refusal) => return Answer::Now(Err(refusal)),
         };
+        let mut args = op.args();
+        let request_id = args["request_id"].as_str().map(str::to_owned);
+        let sends_attachments = !attachments.is_empty();
+        if sends_attachments {
+            args[super::threads::SENT_ATTACHMENTS] = match serde_json::to_value(attachments) {
+                Ok(attachments) => attachments,
+                Err(error) => return Answer::Now(Err(error.to_string())),
+            };
+        }
         let request = MachineRequest::Control {
             caller: self.machine_caller(&caller.thread_id, request_id),
             tool: op.tool_name().to_owned(),
-            args: op.args(),
+            args,
         };
         let host_cx = cx.clone();
         let (sent, answer) = smol::channel::bounded(1);
         HostCx::spawn_detached(cx, async move {
             let info = match member(&link, &machine).await {
+                Ok(info) if sends_attachments && !takes_attachments(&info) => Err(format!(
+                    "refused: machine \"{}\" runs an older Tcode, which takes no attachments \
+                     from other machines",
+                    info.title()
+                )),
+                found => found,
+            };
+            let info = match info {
                 Ok(info) => info,
                 Err(refusal) => {
                     let _ = sent.send(Err(refusal)).await;
@@ -133,21 +150,12 @@ impl AppState {
     ) -> Answer {
         let thread = caller.thread_id.clone();
         match op {
-            op @ (ControlOp::ListProjects(_)
-            | ControlOp::ListThreads(_)
-            | ControlOp::GetThread(_)
-            | ControlOp::Outline(_)
-            | ControlOp::Read(_)
-            | ControlOp::SearchInItem(_)
-            | ControlOp::ListProviders(_)
-            | ControlOp::RespondInput(_)
-            | ControlOp::RespondApproval(_)) => {
-                self.forward(caller, machine, op, None, cx, |_, info, answer, _| {
-                    answer.map_err(|error| from_machine(info, error))
-                })
-            }
             ControlOp::SendMessage(mut params) => {
-                let request_id = params.request_id.clone();
+                let attachments =
+                    match self.attachments_to_send(caller, params.attachments.take(), cx) {
+                        Ok(attachments) => attachments,
+                        Err(refusal) => return Answer::Now(Err(refusal)),
+                    };
                 let mode = params.mode.take().unwrap_or(control_mcp::SendMode::Steer);
                 let opens = !matches!(mode, control_mcp::SendMode::Schedule { .. });
                 params.mode = Some(mode);
@@ -155,7 +163,7 @@ impl AppState {
                     caller,
                     machine,
                     ControlOp::SendMessage(params),
-                    request_id,
+                    attachments,
                     cx,
                     move |state, info, answer, cx| {
                         let mut value = answer.map_err(|error| from_machine(info, error))?;
@@ -186,13 +194,12 @@ impl AppState {
                 self.forward_control_thread(caller, machine, params, cx)
             }
             ControlOp::NotifyWhen(params) => {
-                let request_id = params.request_id.clone();
                 let events = params.events.clone();
                 self.forward(
                     caller,
                     machine,
                     ControlOp::NotifyWhen(params),
-                    request_id,
+                    Vec::new(),
                     cx,
                     move |state, info, answer, cx| {
                         let value = answer.map_err(|error| from_machine(info, error))?;
@@ -205,7 +212,7 @@ impl AppState {
                 caller,
                 machine,
                 ControlOp::CancelNotify(params),
-                None,
+                Vec::new(),
                 cx,
                 move |state, info, answer, cx| {
                     let value = answer.map_err(|error| from_machine(info, error))?;
@@ -226,10 +233,9 @@ impl AppState {
                     Ok(value)
                 },
             ),
-            other => Answer::Now(Err(format!(
-                "`{}` runs on this machine only: omit machine",
-                other.tool_name()
-            ))),
+            op => self.forward(caller, machine, op, Vec::new(), cx, |_, info, answer, _| {
+                answer.map_err(|error| from_machine(info, error))
+            }),
         }
     }
 
@@ -242,12 +248,11 @@ impl AppState {
     ) -> Answer {
         let thread = caller.thread_id.clone();
         let changes = params.changes.clone();
-        let request_id = params.request_id.clone();
         self.forward(
             caller,
             machine,
             ControlOp::ControlThread(params),
-            request_id,
+            Vec::new(),
             cx,
             move |state, info, answer, cx| match answer {
                 Ok(value) => {
@@ -350,17 +355,22 @@ impl AppState {
             let machines = link.machines(true).await.map_err(no_group)?;
             let machines: Vec<serde_json::Value> = machines
                 .iter()
+                .filter(|info| info.hidden != Some(Hidden::FromGroup))
                 .map(|info| {
-                    serde_json::json!({
+                    let mut listed = serde_json::json!({
                         "id": info.id,
                         "name": info.title(),
                         "host_name": info.name,
                         "this_machine": info.this_machine,
                         "reachable": info.reachable,
-                        "accepts_threads": info.accepts_threads,
                         "accepts_projects": info.accepts_projects,
                         "same_version": info.protocol_ok,
-                    })
+                    });
+                    match info.inbound {
+                        Some(inbound) => listed["inbound"] = serde_json::json!(inbound),
+                        None => listed["accepts_threads"] = serde_json::json!(info.accepts_threads),
+                    }
+                    listed
                 })
                 .collect();
             Ok(serde_json::json!({ "machines": machines }))
@@ -370,12 +380,16 @@ impl AppState {
     pub(in crate::app) fn op_start_thread_on_machine(
         &mut self,
         caller: &Caller,
-        params: StartThreadOnMachineParams,
+        mut params: StartThreadOnMachineParams,
         cx: &mut HostCx,
     ) -> Answer {
         if params.request_id.trim().is_empty() {
             return Answer::Now(Err("request_id must not be empty".into()));
         }
+        let attachments = match self.attachments_to_send(caller, params.attachments.take(), cx) {
+            Ok(attachments) => attachments,
+            Err(refusal) => return Answer::Now(Err(refusal)),
+        };
         let subagent = params.subagent.unwrap_or(false);
         if subagent
             && self
@@ -395,7 +409,7 @@ impl AppState {
             caller,
             machine,
             ControlOp::StartThread(params.start_thread()),
-            Some(request_id.clone()),
+            attachments,
             cx,
             move |state, info, answer, cx| {
                 let value = answer.map_err(|error| from_machine(info, error))?;
@@ -827,9 +841,11 @@ impl AppState {
                 meta.control_watches
                     .retain(|watch| !watch.thread_ids.is_empty());
             });
-            let mut watch_cx = cx.clone();
-            watch_cx.space = space;
-            self.deliver_orchestrate_callback_to_parent(&lead.id, text, &mut watch_cx);
+            if !text.is_empty() {
+                let mut watch_cx = cx.clone();
+                watch_cx.space = space;
+                self.deliver_orchestrate_callback_to_parent(&lead.id, text, &mut watch_cx);
+            }
             return Ok(MachineResponse::Done);
         }
         let Some(child) = child else {
@@ -924,6 +940,14 @@ async fn member(link: &MachineLink, machine: &str) -> Result<MachineInfo, String
         ));
     }
     Ok(info)
+}
+
+const SENT_ATTACHMENTS_SINCE: u32 = 45;
+
+fn takes_attachments(info: &MachineInfo) -> bool {
+    info.version
+        .as_ref()
+        .is_some_and(|version| version.protocol_version >= SENT_ATTACHMENTS_SINCE)
 }
 
 fn no_group(error: ProtocolError) -> String {
