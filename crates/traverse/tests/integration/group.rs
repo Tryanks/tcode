@@ -160,6 +160,30 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
 }
 
 #[test]
+fn joining_without_an_address_where_no_lookup_finds_one_asks_for_the_address() {
+    let (desk_dir, nas_dir) = (dir("no-addr-desk"), dir("no-addr-nas"));
+    let (desk, _ds) = machine(&desk_dir, "Desk");
+    let (nas, _ns) = machine(&nas_dir, "NAS");
+    group(
+        &desk,
+        GroupAction::Create {
+            name: "Home".into(),
+        },
+    );
+    let error = nas
+        .hosting(HostingAction::Group(GroupAction::Join {
+            link: desk.new_invitation().url(),
+            address: None,
+        }))
+        .unwrap_err();
+    assert_eq!(
+        error.message,
+        "could not find that machine from its invitation; enter its IP address"
+    );
+    assert!(state(&nas).group.is_none());
+}
+
+#[test]
 fn a_lost_device_removed_on_one_member_is_refused_by_every_member() {
     let (desk_dir, nas_dir, phone_dir) = (dir("lost-desk"), dir("lost-nas"), dir("lost-phone"));
     let (desk, _ds) = machine(&desk_dir, "Desk");
