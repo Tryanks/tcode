@@ -458,27 +458,22 @@ impl AppShell {
             cx,
         );
         let mut targets = self.members(cx);
-        if targets.is_empty() {
-            let saved = self.client.load_hosts().unwrap_or_default();
-            let member_ids: Vec<String> = saved
+        if let Some(HostKey::Remote(id)) = &focus
+            && !targets
                 .iter()
-                .filter(|host| {
-                    host.space_id.is_none() && host.group_id.as_deref() == Some(group_id.as_str())
+                .any(|target| target.key() == HostKey::Remote(id.clone()))
+            && let Some(unlisted) = self
+                .client
+                .load_hosts()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|host| {
+                    host.host_id == *id
+                        && host.space_id.is_none()
+                        && host.group_id.as_deref() == Some(group_id.as_str())
                 })
-                .map(|host| host.host_id.clone())
-                .collect();
-            if !member_ids.is_empty() {
-                self.arrange_workspace(
-                    |workspace| {
-                        crate::workspace::clear_left_for(
-                            workspace,
-                            member_ids.iter().map(String::as_str),
-                        );
-                    },
-                    cx,
-                );
-                targets = self.members(cx);
-            }
+        {
+            targets.push(AttachmentTarget::Remote(Box::new(unlisted)));
         }
         self.apply_scope_targets(targets, focus, true, window, cx);
     }
@@ -492,29 +487,10 @@ impl AppShell {
         if host.space_id.is_none()
             && let Some(group_id) = host.group_id.clone()
         {
-            let host_id = host.host_id.clone();
-            self.arrange_workspace(
-                |workspace| crate::workspace::include_in_group(workspace, &host_id),
-                cx,
-            );
-            self.open_group(group_id, Some(HostKey::Remote(host_id)), window, cx);
+            self.open_group(group_id, Some(HostKey::Remote(host.host_id)), window, cx);
             return;
         }
         self.open_host(AttachmentTarget::Remote(Box::new(host)), window, cx);
-    }
-
-    pub(super) fn include_in_group(
-        &mut self,
-        group_id: String,
-        host_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.arrange_workspace(
-            |workspace| crate::workspace::include_in_group(workspace, &host_id),
-            cx,
-        );
-        self.open_group(group_id, Some(HostKey::Remote(host_id)), window, cx);
     }
 
     fn apply_scope_targets(
@@ -665,28 +641,10 @@ impl AppShell {
         if *host == HostKey::Local || self.link_of(host).is_none() {
             return;
         }
-        let in_group = matches!(
+        if matches!(
             self.active_scope(cx),
             tcode_client::host::WorkspaceScope::Group { .. }
-        );
-        if in_group {
-            self.arrange_workspace(
-                |workspace| crate::workspace::leave_group_member(workspace, host),
-                cx,
-            );
-            let last = self.links.len() == 1;
-            self.close_link(host, window, cx);
-            if last {
-                self.arrange_workspace(
-                    |workspace| {
-                        crate::workspace::set_scope(
-                            workspace,
-                            tcode_client::host::WorkspaceScope::Empty,
-                        );
-                    },
-                    cx,
-                );
-            }
+        ) {
             return;
         }
         if self.setup.local.is_some() {

@@ -218,7 +218,12 @@ impl TimelineView {
                             motion: self.motion.clone(),
                         },
                         cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
+                            let text = crate::address::absolute_text(
+                                &copy_text,
+                                Some(&this.workspace_store),
+                                cx,
+                            );
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
                             this.mark_copied(mark.clone(), cx);
                         }),
                         cx,
@@ -1180,7 +1185,9 @@ impl TimelineView {
             },
             components::bubble::BubbleHandlers {
                 copy: Box::new(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
+                    let text =
+                        crate::address::absolute_text(&copy_text, Some(&this.workspace_store), cx);
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
                     this.mark_copied(mark.clone(), cx);
                 })),
                 images,

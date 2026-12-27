@@ -210,7 +210,7 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     let _g = locale();
-    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
@@ -256,20 +256,6 @@ fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(drafts_asked(&hosts[&key_b]), [Some("on-b".to_owned())]);
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
-
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_a, w, cx)));
-    draw(cx);
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_b));
-    assert_eq!(store_of(&shell, cx), b);
-    assert_eq!(
-        client
-            .load_preferences()
-            .unwrap()
-            .workspace
-            .expect("arranged")
-            .left,
-        ["host-a"]
-    );
 }
 
 #[gpui::test]

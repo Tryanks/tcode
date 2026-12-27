@@ -1082,9 +1082,6 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
             HostRequest::Open(target) => shell.open_host(target, window, cx),
             HostRequest::OpenGroup(group_id) => shell.open_group(group_id, None, window, cx),
             HostRequest::Paired(host) => shell.open_paired(*host, window, cx),
-            HostRequest::IncludeInGroup { group_id, host_id } => {
-                shell.include_in_group(group_id, host_id, window, cx)
-            }
             HostRequest::Leave(host) => shell.leave_host(&host, window, cx),
             HostRequest::Move { host, earlier } => shell.move_host(&host, earlier, cx),
         });

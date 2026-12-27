@@ -606,6 +606,7 @@ impl SessionsSidebar {
         let up = failure.is_none();
         let menu = HostMenu {
             host: host.clone(),
+            leave: matches!(host, HostKey::Remote(id) if !crate::machines::group_member(id, cx)),
             projects: (up && store.may_operate()).then(|| {
                 store
                     .projects()

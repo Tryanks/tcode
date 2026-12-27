@@ -2090,7 +2090,7 @@ remote:
     machine_too_old: "This machine runs %{version}, too old for this app · Update Tcode on the machine"
     app_too_old: "This machine runs %{version}, too new for this app · Update this app"
     host_closed: "The machine closed the connection"
-    closed: "Not open to the group's other devices"
+    closed: "Invisible to the group · Turn it off on that machine itself"
   state:
     connected: "Connected"
     reconnecting: "Reconnecting"
@@ -2102,6 +2102,7 @@ hosts:
   this_computer: "This machine"
   this_machine_section: "THIS MACHINE"
   saved: "YOUR MACHINES"
+  shared_section: "SHARED SPACES"
   empty: "No machines added yet."
   disconnect: "Disconnect"
   forget: "Remove"
@@ -2116,8 +2117,6 @@ hosts:
   group_machine_one: "1 machine"
   group_machines: "%{count} machines"
   group_machines_with_local: "%{count} machines · includes this machine"
-  hidden_in_group: "Hidden from group view"
-  include_in_group: "Show in group"
   updates:
     section: "UPDATES"
     title_one: "1 machine can update to Tcode %{version}"
@@ -2344,16 +2343,68 @@ space_policy:
 group:
   section: "MACHINE GROUP"
   intro: "A group links your machines, so a device paired with one can open all of them."
-  risk: "Every machine in a group can admit devices to the others and start threads on them, so group only machines you trust."
-  accept_threads:
-    title: "Accept threads other machines start here"
-    description: "Threads on the group's other machines may start threads on this machine, which run under this machine's accounts, Harnesses and permissions."
+  risk: "A group is one person's machines. Every machine in it can admit devices to the others, and its threads may use the others as far as each machine's settings allow."
+  inbound:
+    section: "THREADS FROM OTHER MACHINES"
+    title: "What threads on other machines may do here"
+    footnote: "This limits only threads acting on their own, never you. Whether this machine's own threads may use tcode_control and the group's other machines is set in Settings → Control."
+    off:
+      title: "Nothing"
+      description: "Threads on other machines can't see or use this machine. Their machine list says it takes nothing."
+    read_only:
+      title: "Read only"
+      description: "They may read this machine's projects, threads and settings, but not start, change or watch anything."
+    dispatch:
+      title: "Only work handed over"
+      description: "They may start threads here and see, message, answer and settle the threads they started. Other threads stay out of their sight."
+    all:
+      title: "Everything"
+      description: "They may do whatever a thread on this machine may do, under the same rules."
+  roles:
+    section: "THIS MACHINE'S ROLE"
+    confirm: "Turn on"
+    only_there: "Only this machine's own window or browser page can turn this off."
+    no_interface: "This machine has no window or browser page of its own, so nothing could turn this off again. It can't be turned on from another device."
+    too_old: "This machine runs an older Tcode that can't show these settings. Update it to change them."
+  listed:
+    title: "List it on other devices"
+    description: "When off, it's left out of other devices' machine lists, group view, sidebar, search and @ menu. A link to it still opens, and threads on other machines still see it."
   accept_projects:
-    title: "Accept projects other machines move here"
-    description: "The group's other machines may move a project here together with its threads."
+    title: "Accept projects moved here"
+    description: "When off, a project can't be moved to this machine and it refuses new moves."
+  invitations:
+    title: "Hand out invitations"
+    description: "This machine's invitation pairs a device, brings a machine into the group or shares a space link."
+  view_only:
+    title: "Other devices may only view"
+    description: "Your other devices can open this machine and see its projects and threads, but can't start or continue a conversation or change anything. Threads on other machines aren't affected."
+    confirm_title: "Let other devices only view %{machine}?"
+    confirm: "This device and your other devices will only be able to view %{machine}, and can't turn this off from here."
   accept_updates:
-    title: "Let the group's machines update Tcode here"
-    description: "The group's other machines may ask this machine to update itself to a version they name. A device paired with full access may always ask."
+    title: "Can be updated from elsewhere"
+    description: "Other machines and devices may ask this machine to update Tcode to a version they name."
+  invisible:
+    title: "Invisible to the group"
+    description: "This machine keeps using the group's other machines, but the other machines and devices can't see it or use it."
+    locked: "Off while this machine is invisible to the group."
+    confirm_title: "Make %{machine} invisible to the group?"
+    confirm: "This device and your other devices will be disconnected from %{machine}, and can't turn this off from here."
+  recovery:
+    window: "To turn it off again, use %{machine}'s own window, in Settings → Machine group."
+    browser: "To turn it off again, open %{machine}'s browser page, in Settings → Machine group."
+    both: "To turn it off again, use %{machine}'s own window or its browser page, in Settings → Machine group."
+  members:
+    inbound: "Threads from other machines: %{level}"
+    legacy_threads: "Takes threads other machines start"
+    legacy_no_threads: "Takes no threads from other machines"
+    unsaid: "Has not said what it takes; it may run an older Tcode"
+    projects: "Accepts moved projects"
+    no_projects: "Accepts no moved projects"
+    unlisted: "Not listed on devices"
+  remove_machine:
+    devices: "Also remove these devices from every machine:"
+    window: "%{device} · %{machine}'s own window"
+    brought: "%{device} · brought by %{machine}"
   failed: "Could not update the group: %{error}"
   leave: "Leave group"
   leave_title: "Leave «%{name}»?"
@@ -2386,13 +2437,7 @@ group:
     this: "This machine"
     remove: "Remove"
     remove_title: "Remove «%{name}» from the group?"
-    remove_description: "The other machines stop syncing with it; devices it already brought keep their access."
-    accepts:
-      both: "Takes threads and projects from the group"
-      threads: "Takes threads from the group, not projects"
-      projects: "Takes projects from the group, not threads"
-      neither: "Takes no threads or projects from the group"
-      unknown: "Has not said what it takes; it may run an older Tcode"
+    remove_description: "It stops syncing with the group's machines. The devices checked below are removed from every machine too."
     update:
       action: "Update to %{version}"
       all: "Update all to %{version}"
@@ -2415,9 +2460,10 @@ group:
         notify_only: "It can't update itself; update it on that machine"
         other: "It didn't update: %{reason}"
   declined:
-    section: "WAITING FOR THIS MACHINE"
-    description: "Other machines admitted these devices while this machine was not accepting new devices."
+    section: "ADMITTED ELSEWHERE, NOT HERE"
+    description: "Before an update, this machine refused these devices that another machine admitted. Admit them here, or remove them from every machine of the group."
     admit: "Admit"
+    remove: "Remove from group"
   remove_device:
     title: "Remove «%{name}» from every machine?"
     description: "It is disconnected from every machine in «%{group}» and can come back only by pairing again."
@@ -3959,9 +4005,6 @@ machines:
     show_move: "Show move…"
     title: "Move “%{project}” to a machine"
     machines: "Machines"
-    machine_accepts: "Can be moved to"
-    machine_refuses: "Does not take projects from the group now"
-    machine_unsaid: "Has not said what it accepts; it may run an older Tcode"
     asking: "Asking what the move would take…"
     preview_failed: "Could not find out what the move would take: %{reason}"
     location: "Location"
@@ -4063,25 +4106,13 @@ machines:
     project_moved: "This project moved to %{machine}."
     open_machine: "Open %{machine}"
   access:
-    title: "Other devices of the group"
-    operate: "May operate"
-    view: "May only view"
-    none: "May not open"
-    operate_description: "Other devices open this machine and work on it as its own window does."
-    view_description: "Other devices can open this machine and see its projects, threads and what is in them, but cannot start or continue a conversation or change anything. This machine can still open the group's other machines."
-    none_description: "Other devices cannot connect to this machine. This machine can still open the group's other machines."
-    follows: "Off while the group's other devices may not operate this machine."
-    confirm_view_title: "Let other devices only view this machine?"
-    confirm_view: "Other devices will be disconnected and can only view when they reconnect."
-    confirm_none_title: "Close this machine to other devices?"
-    confirm_none: "Other devices will be disconnected and cannot open this machine."
     mark: "View only"
-    composer: "%{machine} only lets other devices view."
+    composer: "%{machine} only lets other devices view. Change it on %{machine} itself, in Settings → Machine group."
   label:
     rename: "Rename"
     set: "Set label…"
     title: "Label for «%{name}»"
-    note: "Everyone in the group sees this label. Leave it empty to use the machine's own name."
+    note: "Shown on all your devices and machines in the group. Leave it empty to use the machine's own name."
     save: "Save"
     machine_name: "Machine name %{name}"
   moved_in:

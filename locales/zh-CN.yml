@@ -2083,7 +2083,7 @@ remote:
     machine_too_old: "这台主机运行的是 %{version}，对本应用来说太旧 · 请更新主机上的 Tcode"
     app_too_old: "这台主机运行的是 %{version}，对本应用来说太新 · 请更新本应用"
     host_closed: "主机已关闭连接"
-    closed: "不接受组内其他设备"
+    closed: "对主机组隐身 · 只能在那台主机上关闭"
   state:
     connected: "已连接"
     reconnecting: "正在重新连接"
@@ -2095,6 +2095,7 @@ hosts:
   this_computer: "本机"
   this_machine_section: "本机"
   saved: "已添加的主机"
+  shared_section: "共享空间"
   empty: "尚未添加任何主机。"
   disconnect: "断开"
   forget: "移除"
@@ -2109,8 +2110,6 @@ hosts:
   group_machine_one: "1 台主机"
   group_machines: "%{count} 台主机"
   group_machines_with_local: "%{count} 台主机（含本机）"
-  hidden_in_group: "已在主机组视图中隐藏"
-  include_in_group: "在主机组中显示"
   updates:
     section: "更新"
     title_one: "1 台主机可更新到 Tcode %{version}"
@@ -2337,16 +2336,68 @@ space_policy:
 group:
   section: "主机组"
   intro: "主机组把你的多台主机连在一起，设备与其中任意一台配对后即可打开全部主机。"
-  risk: "组内每台主机都能为其他主机接纳设备，并在其上启动线程，请只与你信任的主机组队。"
-  accept_threads:
-    title: "接受其他主机分派的线程"
-    description: "组内其他主机上的线程可以在本机启动线程，以本机的账户、Harness 和权限运行。"
+  risk: "主机组是同一个人的多台主机。组内每台主机都能为其他主机接纳设备，它的线程也能在各主机设置允许的范围内使用其他主机。"
+  inbound:
+    section: "来自其他主机的线程"
+    title: "其他主机上的线程在本机能做什么"
+    footnote: "这里只约束自行行动的线程，从不限制你本人。本机自己的线程能否使用 tcode_control 和组内其他主机，在“设置 → 控制”里设置。"
+    off:
+      title: "关闭"
+      description: "其他主机上的线程看不到也用不了本机。它们的主机列表里会显示本机不接受。"
+    read_only:
+      title: "只读"
+      description: "可以读取本机的项目、线程和设置，不能启动、更改或监视任何东西。"
+    dispatch:
+      title: "只接派工"
+      description: "可以在本机启动线程，并查看、发消息、回答和收尾它们自己启动的线程。其他线程对它们不可见。"
+    all:
+      title: "全部"
+      description: "本机线程能做的一切都可以做，规则与本机线程相同。"
+  roles:
+    section: "本机的角色"
+    confirm: "打开"
+    only_there: "只有本机自己的窗口或浏览器页面能关闭此项。"
+    no_interface: "本机没有自己的窗口或浏览器页面，打开后将无处关闭，因此不能从其他设备打开。"
+    too_old: "本机运行的 Tcode 较旧，无法显示这些设置。更新后才能更改。"
+  listed:
+    title: "在其他设备上列出"
+    description: "关闭后，它不会出现在其他设备的主机列表、主机组视图、侧边栏、搜索和 @ 菜单里。指向它的链接仍可打开，其他主机上的线程仍能看到它。"
   accept_projects:
-    title: "接受其他主机移入的项目"
-    description: "组内其他主机可以把项目连同它的线程移到本机。"
+    title: "接受移入的项目"
+    description: "关闭后，不能把项目移到本机，本机也会拒绝新的移入。"
+  invitations:
+    title: "发邀请"
+    description: "本机的邀请可用于配对设备、把主机加入主机组和分享空间链接。"
+  view_only:
+    title: "其他设备只能查看"
+    description: "你的其他设备可以打开本机，查看项目和线程，但不能发起或继续对话，也不能做任何更改。不影响其他主机上的线程。"
+    confirm_title: "只允许其他设备查看 %{machine}？"
+    confirm: "这台设备和你的其他设备将只能查看 %{machine}，且无法从这里关闭此项。"
   accept_updates:
-    title: "允许组内主机更新本机的 Tcode"
-    description: "组内其他主机可以要求本机把自己更新到它们指定的版本。以完全访问权限配对的设备始终可以提出这一要求。"
+    title: "可以从别处更新这台机器"
+    description: "其他主机和设备可以要求本机把 Tcode 更新到它们指定的版本。"
+  invisible:
+    title: "对主机组隐身"
+    description: "这台主机照常使用组内其他主机，但其他主机和设备看不到它，也用不了它。"
+    locked: "本机对主机组隐身时，此项保持关闭。"
+    confirm_title: "让 %{machine} 对主机组隐身？"
+    confirm: "这台设备和你的其他设备将与 %{machine} 断开，且无法从这里关闭此项。"
+  recovery:
+    window: "要关闭它，请在 %{machine} 自己的窗口里打开“设置 → 主机组”。"
+    browser: "要关闭它，请打开 %{machine} 的浏览器页面，进入“设置 → 主机组”。"
+    both: "要关闭它，请在 %{machine} 自己的窗口或浏览器页面里打开“设置 → 主机组”。"
+  members:
+    inbound: "来自其他主机的线程：%{level}"
+    legacy_threads: "接受其他主机分派的线程"
+    legacy_no_threads: "不接受其他主机分派的线程"
+    unsaid: "尚未告知接受哪些，可能在运行较旧的 Tcode"
+    projects: "接受移入的项目"
+    no_projects: "不接受移入的项目"
+    unlisted: "不在设备上列出"
+  remove_machine:
+    devices: "同时从所有主机移除这些设备："
+    window: "%{device} · %{machine} 自己的窗口"
+    brought: "%{device} · 由 %{machine} 带入"
   failed: "无法更新主机组：%{error}"
   leave: "退出主机组"
   leave_title: "退出「%{name}」？"
@@ -2379,13 +2430,7 @@ group:
     this: "本机"
     remove: "移除"
     remove_title: "将「%{name}」移出主机组？"
-    remove_description: "其他主机将不再与它同步，它已带入的设备仍可访问。"
-    accepts:
-      both: "接受组内分派的线程和移入的项目"
-      threads: "接受组内分派的线程，不接受移入的项目"
-      projects: "接受组内移入的项目，不接受分派的线程"
-      neither: "不接受组内分派的线程和移入的项目"
-      unknown: "尚未告知接受哪些，可能在运行较旧的 Tcode"
+    remove_description: "它将不再与组内主机同步。下面勾选的设备也会从所有主机移除。"
     update:
       action: "更新到 %{version}"
       all: "全部更新到 %{version}"
@@ -2408,9 +2453,10 @@ group:
         notify_only: "它无法自行更新；请在那台主机上更新"
         other: "未能更新：%{reason}"
   declined:
-    section: "等待本机接纳"
-    description: "本机已关闭新设备配对期间，其他主机接纳了这些设备。"
+    section: "其他主机已接纳、本机尚未接纳"
+    description: "升级前，本机拒收了其他主机接纳的这些设备。可以在本机接纳，或从主机组的所有主机移除。"
     admit: "接纳"
+    remove: "从主机组移除"
   remove_device:
     title: "从所有主机移除「%{name}」？"
     description: "该设备会与「%{group}」中的每一台主机断开，只有重新配对才能再连接。"
@@ -3952,9 +3998,6 @@ machines:
     show_move: "查看迁移…"
     title: "把“%{project}”移到主机"
     machines: "主机"
-    machine_accepts: "可以移过去"
-    machine_refuses: "现在不接受组内移入的项目"
-    machine_unsaid: "还没说明它接受什么；它可能运行着较旧的 Tcode"
     asking: "正在询问迁移需要什么…"
     preview_failed: "无法得知迁移需要什么：%{reason}"
     location: "位置"
@@ -4056,25 +4099,13 @@ machines:
     project_moved: "这个项目已移到 %{machine}。"
     open_machine: "打开 %{machine}"
   access:
-    title: "组内其他设备"
-    operate: "可以操作"
-    view: "只能查看"
-    none: "不能打开"
-    operate_description: "其他设备可以打开本机，并像在本机窗口里一样操作。"
-    view_description: "其他设备可以打开本机，查看项目、线程和线程内容，不能发起或继续对话，也不能做任何更改。本机仍可以打开组内其他主机。"
-    none_description: "其他设备无法连接本机。本机仍可以打开组内其他主机。"
-    follows: "组内其他设备不能操作本机时，此项保持关闭。"
-    confirm_view_title: "只允许其他设备查看本机？"
-    confirm_view: "其他设备会断开连接，重新连接后只能查看。"
-    confirm_none_title: "不让其他设备打开本机？"
-    confirm_none: "其他设备会断开连接，之后无法打开本机。"
     mark: "仅查看"
-    composer: "%{machine} 只允许其他设备查看。"
+    composer: "%{machine} 只允许其他设备查看。可在 %{machine} 自己的界面里，于“设置 → 主机组”中更改。"
   label:
     rename: "重命名"
     set: "设置标签…"
     title: "「%{name}」的标签"
-    note: "组内所有人都会看到这个标签。留空则使用主机自己的名称。"
+    note: "组内你的所有设备和主机都会显示这个标签。留空则使用主机自己的名称。"
     save: "保存"
     machine_name: "主机名 %{name}"
   moved_in:

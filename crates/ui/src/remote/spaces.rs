@@ -138,6 +138,14 @@ impl Spaces {
     }
 
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+    pub(crate) fn roles(
+        &self,
+    ) -> Option<(tcode_protocol::MachineRoles, tcode_protocol::OwnInterfaces)> {
+        let state = self.state.as_ref()?;
+        Some((state.roles?, state.own_interfaces.unwrap_or_default()))
+    }
+
+    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn devices(&self) -> &[HostedDevice] {
         self.state
             .as_ref()
@@ -272,6 +280,8 @@ impl Spaces {
                     state.spaces.clone(),
                     state.devices.clone(),
                     state.group.clone(),
+                    state.roles,
+                    state.own_interfaces,
                 )
             })
         };

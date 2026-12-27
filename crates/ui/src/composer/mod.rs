@@ -44,7 +44,7 @@ use gpui::{
 };
 use gpui_base::PopoverState;
 use gpui_base::dock::AnyDrag;
-use gpui_base::input::{MoveDown, MoveUp};
+use gpui_base::input::{Cut, MoveDown, MoveUp};
 
 pub(crate) const CONTEXT: &str = "Composer";
 
@@ -219,6 +219,12 @@ impl Composer {
 
     fn send_awaits_dictation(&self) -> bool {
         self.voice.pending_submit.is_some() || self.recording_on_its_way()
+    }
+
+    fn selection_with_machines(&self, cx: &App) -> Option<String> {
+        let selected = self.input.read(cx).selected_text().to_string();
+        let written = crate::address::absolute_text(&selected, Some(&self.workspace_store), cx);
+        (!selected.is_empty() && written != selected).then_some(written)
     }
 
     fn interactive(&self, cx: &App) -> bool {
@@ -2219,6 +2225,22 @@ impl Composer {
                 )
                 .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                     if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &crate::widgets::input::Copy, _, cx| {
+                    if let Some(text) = this.selection_with_machines(cx) {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                    if this.interactive(cx)
+                        && let Some(text) = this.selection_with_machines(cx)
+                    {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        this.input
+                            .update(cx, |input, cx| input.replace("", window, cx));
                         cx.stop_propagation();
                     }
                 }))

@@ -96,6 +96,30 @@ pub(crate) fn open_thread(
 pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<WorkspaceStore>> {
     crate::shell::open_stores(cx)
         .into_iter()
-        .filter(|peer| peer != store && peer.read(cx).scope().is_full())
+        .filter(|peer| {
+            let peer = peer.read(cx);
+            peer.scope().is_full()
+                && peer
+                    .remote_host_id()
+                    .is_none_or(|id| crate::machines::listed(id, cx))
+        })
+        .filter(|peer| peer != store)
         .collect()
+}
+
+pub(crate) fn absolute_text(
+    text: &str,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for mention in tcode_core::mention::mentions(text) {
+        out.push_str(&text[cursor..mention.range.start]);
+        let target = absolute(mention.target, conversation, cx);
+        out.push_str(&tcode_core::mention::link(&mention.label, &target));
+        cursor = mention.range.end;
+    }
+    out.push_str(&text[cursor..]);
+    out
 }

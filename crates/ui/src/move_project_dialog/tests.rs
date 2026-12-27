@@ -156,6 +156,10 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
                     machine("studio", false, Some(true)),
                     machine("lab", false, Some(true)),
                     machine("laptop", false, Some(false)),
+                    GroupMachineInfo {
+                        hidden: Some(tcode_protocol::Hidden::FromGroup),
+                        ..machine("attic", false, Some(true))
+                    },
                 ],
                 declined: Vec::new(),
                 accept_threads: true,
@@ -171,6 +175,12 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
         cx.debug_bounds("move-project-machine-home").is_none(),
         "the machine that holds the project is not a destination"
     );
+    for refusing in ["move-project-machine-laptop", "move-project-machine-attic"] {
+        assert!(
+            cx.debug_bounds(refusing).is_none(),
+            "a machine that takes no projects, or is invisible to the group, is not a destination"
+        );
+    }
 
     click(cx, "move-project-machine-studio");
     let [(_, machine)] = holder.previews().try_into().expect("one preview asked");

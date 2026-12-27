@@ -31,7 +31,10 @@ impl DevicePreferences {
         Self::entity(cx).update(cx, |this, cx| {
             this.client = Some(client);
             match loaded {
-                Ok(saved) => {
+                Ok(mut saved) => {
+                    if let Some(workspace) = &mut saved.workspace {
+                        crate::workspace::fold_left(workspace);
+                    }
                     this.saved = saved;
                     this.unreadable = None;
                 }

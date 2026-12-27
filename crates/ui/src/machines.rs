@@ -58,6 +58,23 @@ impl Directory {
     }
 }
 
+pub(crate) fn group_member(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .and_then(|directory| {
+            directory
+                .read(cx)
+                .saved(id)
+                .map(|saved| saved.space_id.is_none() && saved.group_id.is_some())
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn listed(id: &str, cx: &App) -> bool {
+    crate::shell::machine_directory(cx)
+        .and_then(|directory| directory.read(cx).saved(id).map(crate::workspace::listed))
+        .unwrap_or(true)
+}
+
 pub(crate) struct Machine {
     pub(crate) id: String,
     pub(crate) name: String,
