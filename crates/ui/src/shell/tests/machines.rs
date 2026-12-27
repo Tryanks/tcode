@@ -51,6 +51,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         pending: None,
         report_taken: None,
         report_taken_unsent: false,
+        turn: None,
     }];
     hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
     let at_rest = |execution| {

@@ -5,10 +5,13 @@ crate::wire::wire_types! {
         Callback {
             thread_id: String, from_thread_id: String, from_title: String, text: String,
             ? report: String, ? state: tcode_core::control::RemoteChildState, ? watch: String,
+            ? id: String, ? request_id: String, ? asks: String, ? turn: tcode_core::control::TurnRef,
         },
-        ReportTaken { child_thread_id: String },
+        ReportTaken { child_thread_id: String, ? report: String },
+        ChildOp { id: String, thread_id: String, lead_thread_id: String, op: tcode_core::control::OwedOp },
+        Moved { thread_id: String, machine: String },
         MovePreflight { project_name: String, ? root: String, thread_ids: Vec<String> },
-        MoveBegin { move_id: String, project_name: String, root: String, git: bool, thread_ids: Vec<String>, parts: Vec<MovePart> },
+        MoveBegin { move_id: String, project_name: String, root: String, git: bool, thread_ids: Vec<String>, parts: Vec<MovePart>, ? project_id: String },
         MoveChunk { move_id: String, part: String, offset: u64, #[serde(with = "crate::wire::base64_bytes")] bytes: Vec<u8> },
         MoveCommit { move_id: String },
         MoveAbort { move_id: String },
@@ -21,6 +24,8 @@ crate::wire::wire_types! {
         Pong,
         Control(serde_json::Value),
         Done,
+        Lapsed,
+        Moved { machine: String },
         MovePreflight { default_root: String },
         MoveBegun { received: Vec<(String, u64)> },
         MoveProgress { received: u64 },
@@ -51,13 +56,16 @@ impl MachineRequest {
         match self {
             Self::Ping => MachineRequestKind::Ping,
             Self::Control { .. } => MachineRequestKind::Thread,
-            Self::Callback { .. } | Self::ReportTaken { .. } => MachineRequestKind::Reply,
+            Self::Callback { .. }
+            | Self::ReportTaken { .. }
+            | Self::ChildOp { .. }
+            | Self::Moved { .. }
+            | Self::MoveAbort { .. }
+            | Self::MoveStatus { .. } => MachineRequestKind::Reply,
             Self::MovePreflight { .. }
             | Self::MoveBegin { .. }
             | Self::MoveChunk { .. }
-            | Self::MoveCommit { .. }
-            | Self::MoveAbort { .. }
-            | Self::MoveStatus { .. } => MachineRequestKind::Project,
+            | Self::MoveCommit { .. } => MachineRequestKind::Project,
         }
     }
 }

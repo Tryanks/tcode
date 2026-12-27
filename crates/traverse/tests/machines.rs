@@ -223,11 +223,12 @@ fn a_machine_s_switches_gate_threads_and_projects_replies_always_come_back_and_a
         tool: "start_thread".into(),
         args: serde_json::json!({}),
     };
-    let project = || MachineRequest::MoveStatus {
+    let project = || MachineRequest::MoveCommit {
         move_id: "move".into(),
     };
     let reply = || MachineRequest::ReportTaken {
         child_thread_id: "child".into(),
+        report: None,
     };
 
     assert!(

@@ -139,6 +139,13 @@ pub const MACHINE_UNREACHABLE: &str = "machine_unreachable";
 pub const NOT_MEMBER: &str = "not_member";
 pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MACHINE_REFUSES: &str = "machine_refuses";
+/// The roster holds the machine as removed: what is owed to it, and every relation with it, ends.
+/// `NOT_MEMBER` says only that a call was refused, which may pass once the rosters agree.
+pub const MACHINE_REMOVED: &str = "machine_removed";
+/// The other machine knows the relation a reply belongs to, and it has ended there.
+pub const RELATION_ENDED: &str = "relation_ended";
+/// The other machine does not yet know what a reply belongs to; it is sent again later.
+pub const RETRY_LATER: &str = "retry_later";
 
 fn stopped() -> ProtocolError {
     ProtocolError::new(NO_GROUP, "this machine is not hosting a machine group")

@@ -165,6 +165,9 @@ crate::serde_types! {
         ? remote_parent: Option<crate::control::RemoteParent>,
         ? remote_children: Vec<crate::control::RemoteChild>,
         ? remote_watches: Vec<crate::control::RemoteWatch>,
+        ? remote_dispatches: Vec<crate::control::RemoteDispatch>,
+        /// The machines of the group this thread lived on before this one, oldest first.
+        ? lived_on: Vec<String>,
         ? terminal_runs: Vec<TerminalRun>,
         created_at: u64,
         updated_at: u64,
@@ -392,7 +395,7 @@ impl SessionMeta {
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
                 cancelled_at cut_off continued_on_restart turn_space expectation follow_up parked_at
-                self_settle finished started_by control_watches remote_parent remote_children remote_watches terminal_runs
+                self_settle finished started_by control_watches remote_parent remote_children remote_watches remote_dispatches lived_on terminal_runs
             ]
         }
     }
