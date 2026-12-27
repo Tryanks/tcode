@@ -983,6 +983,13 @@ impl WorkspaceStore {
         self.connection_state = state;
     }
 
+    pub(crate) fn link_lost(&self) -> bool {
+        matches!(
+            self.host.connection_state(),
+            ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. }
+        )
+    }
+
     pub(crate) fn pending_sessions(&self) -> Vec<(String, String)> {
         let mut sessions = Vec::new();
         for (_, command) in self.host.pending_commands() {

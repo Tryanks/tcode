@@ -4,6 +4,8 @@ mod tooltip;
 
 pub(crate) use dialog::DIALOG_LIST_HEIGHT;
 pub use dialog::{AlertDialog, ConfirmSpec, Dialog, DialogActions, DialogButtons, DialogContent};
+#[cfg(test)]
+pub(crate) use notification::AnonymousNotification;
 pub use notification::{Notification, NotificationType};
 pub(crate) use tooltip::{TooltipBuilder, TooltipHost, TooltipOwner};
 

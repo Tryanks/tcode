@@ -162,6 +162,15 @@ impl GroupSection {
         (self.resolve)(&self.store, cx)
     }
 
+    fn unavailable_line(&self, cx: &App) -> SharedString {
+        let store = self.store.read(cx);
+        if store.is_remote() {
+            super::connection_label(store, cx).into()
+        } else {
+            tr!("remote.hosting_off").into()
+        }
+    }
+
     fn act(&mut self, action: GroupAction, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(spaces) = self.spaces(cx) {
             act(&spaces, action, window, cx);
@@ -230,6 +239,7 @@ impl GroupSection {
             return;
         }
         let machine = spaces.read(cx).machine_name(cx);
+        let store = self.store.clone();
         let (title, description) = keys;
         super::confirm_destructive(
             tr_s!(title, machine = machine.as_str()),
@@ -239,7 +249,7 @@ impl GroupSection {
                 recovery(&machine, own)
             ),
             ts!("roles.confirm"),
-            move |window, cx| act(&spaces, action.clone(), window, cx),
+            move |window, cx| act_closing(&spaces, store.clone(), action.clone(), window, cx),
             window,
             cx,
         );
@@ -839,10 +849,11 @@ impl gpui::Render for GroupSection {
                 (spaces.roles(), spaces.accepting())
             })
             .unwrap_or_default();
+        let off_line = self.unavailable_line(cx);
         let off = crate::motion::shown_if("group-off", state.is_none(), window, cx).map(|shown| {
             shown.fold(settings_group(
                 t!("section"),
-                vec![empty_row(tr!("remote.hosting_off"), cx).into_any_element()],
+                vec![empty_row(off_line, cx).into_any_element()],
                 cx,
             ))
         });
@@ -1202,6 +1213,21 @@ pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl Into
 
 fn act(spaces: &Entity<Spaces>, action: GroupAction, window: &mut Window, cx: &mut App) {
     let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+    report("group.failed", task, window, cx);
+}
+
+fn act_closing(
+    spaces: &Entity<Spaces>,
+    store: Entity<WorkspaceStore>,
+    action: GroupAction,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+    let task = cx.spawn(async move |cx| match task.await {
+        Err(_) if store.read_with(cx, |store, _| store.link_lost()) => Ok(()),
+        result => result.map(drop),
+    });
     report("group.failed", task, window, cx);
 }
 

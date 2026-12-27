@@ -166,3 +166,106 @@ fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContex
         "the devices it brought start checked, and the list sent is what is checked when confirmed"
     );
 }
+
+fn roles_only(host_id: &str) -> HostingState {
+    HostingState {
+        created_space_id: None,
+        enabled: true,
+        expires_in_secs: 0,
+        host_id: host_id.into(),
+        host_name: host_id.into(),
+        invite: None,
+        devices: Vec::new(),
+        spaces: Vec::new(),
+        traverse: Vec::new(),
+        roles: Some(MachineRoles::fresh()),
+        own_interfaces: Some(OwnInterfaces {
+            window: true,
+            browser: false,
+        }),
+        group: None,
+    }
+}
+
+#[gpui::test]
+fn turning_a_machine_invisible_from_a_device_reports_no_failure_when_the_machine_drops_it(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let cx = mount(host.store.clone(), cx);
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(roles_only("home"))),
+    );
+    host.poll();
+    draw_settled(cx);
+    let _ = host.drain_outgoing();
+
+    click(cx, "group-invisible");
+    draw_settled(cx);
+    cx.update(|window, cx| {
+        window.dispatch_action(
+            Box::new(gpui_base::actions::Confirm { secondary: false }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    host.poll();
+    assert!(
+        host.queries().iter().any(|(_, query)| matches!(
+            query,
+            Query::Hosting {
+                action: HostingAction::Group(GroupAction::SetInvisible(true))
+            }
+        )),
+        "the device asks the machine to turn invisible"
+    );
+    host.link
+        .set_connection_state(tcode_client::ConnectionState::Offline {
+            reason: tcode_client::ConnectionFailure::AccessClosed,
+        });
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|window, cx| {
+            window.has_notification::<crate::overlay::AnonymousNotification>(cx)
+        }),
+        "the machine closing the connection is what turning it invisible does"
+    );
+}
+
+#[gpui::test]
+fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = ScriptedHost::manual(
+        WorkspaceAttachment::Remote {
+            host_id: "home".into(),
+            host_name: "Home".into(),
+        },
+        cx,
+    );
+    host.link
+        .set_connection_state(tcode_client::ConnectionState::Offline {
+            reason: tcode_client::ConnectionFailure::Timeout,
+        });
+    host.poll();
+    let section =
+        cx.new(|cx| GroupSection::new(host.store.clone(), super::super::spaces::for_store, cx));
+    let (shown, connection) = cx.update(|cx| {
+        (
+            section.read(cx).unavailable_line(cx),
+            crate::remote::connection_label(host.store.read(cx), cx),
+        )
+    });
+    assert_eq!(shown.as_ref(), connection);
+    assert_ne!(shown.as_ref(), tr!("remote.hosting_off"));
+}
