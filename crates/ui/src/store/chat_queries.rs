@@ -941,6 +941,21 @@ impl WorkspaceStore {
         )
     }
 
+    pub(crate) fn thread_messages(
+        &self,
+        session_id: &str,
+        query: String,
+        cx: &mut App,
+    ) -> Task<Result<Vec<tcode_protocol::MessageMark>, String>> {
+        extract_query!(
+            self,
+            Query::ThreadMessages { session_id: session_id.to_owned(), query },
+            QueryResponse::ThreadMessages(messages) => messages,
+            "thread-messages",
+            cx
+        )
+    }
+
     pub(crate) fn thread_turn_marks(
         &self,
         session_id: &str,

@@ -1171,6 +1171,7 @@ impl TimelineView {
                 steering,
                 compact: self.window_state.read(cx).compact,
                 pinned,
+                located: self.located.as_deref() == Some(entry_id),
                 copied,
                 expanded,
                 markdown,

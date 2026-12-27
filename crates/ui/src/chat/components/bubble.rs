@@ -39,6 +39,7 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) attachments: &'a [String],
     pub(crate) steering: Option<SteeringStatus>,
     pub(crate) pinned: bool,
+    pub(crate) located: bool,
     pub(crate) compact: bool,
     pub(crate) copied: bool,
     pub(crate) expanded: bool,
@@ -359,6 +360,7 @@ pub(crate) fn user_bubble(
         attachments,
         steering,
         pinned,
+        located,
         compact,
         copied,
         expanded,
@@ -495,11 +497,18 @@ pub(crate) fn user_bubble(
         let open = motion.transition(open_key, if expanded { 1f32 } else { 0. }, window, cx);
         clamped(clamp_id, content, natural, limit, reach, open)
     }));
+    let highlight = motion.transition(
+        ss!("user-located-{entry_id}"),
+        if located { 1f32 } else { 0. },
+        window,
+        cx,
+    );
     let bubble_selector = format!("user-bubble-{entry_id}");
     kids!(v_flex()
     .id(hover_key.clone())
     .when(reveals, |column| column.on_hover(hover.on_hover(hover_key)))
     .dbg(bubble_selector)
+    .when(visible.trim().is_empty() && highlight > 0., |row| row.rounded(crate::material::radius_user_bubble()).bg(cx.theme().primary.opacity(0.12 * highlight)))
     .w_full()
     .items_end()
     .gap(px(2.))
@@ -547,7 +556,7 @@ pub(crate) fn user_bubble(
                 .px(padding_x)
                 .py(padding_y)
                 .rounded(crate::material::radius_user_bubble())
-                .bg(crate::material::user_bubble_fill(cx))
+                .bg(crate::theme::mix(crate::material::user_bubble_fill(cx), cx.theme().primary.opacity(0.18), highlight))
                 .when_some(pending, |bubble, pending| {
                     bubble
                         .border_1()
