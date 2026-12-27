@@ -260,6 +260,17 @@ impl AppState {
             return Ok(self.unwatch_for_machine(caller, &remote.peer.id.clone(), params.ids, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
+        if caller.space.is_some()
+            && let Some(watch) = meta
+                .control_watches
+                .iter()
+                .find(|watch| watch.machine.is_some() && params.ids.contains(&watch.id))
+        {
+            return Err(format!(
+                "refused: watch {} is on another machine, which a turn in a space does not reach",
+                watch.id
+            ));
+        }
         let (removed, unknown): (Vec<String>, Vec<String>) = params
             .ids
             .into_iter()

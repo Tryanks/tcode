@@ -138,40 +138,65 @@ fn sent_by(caller: &Caller) -> &[Attachment] {
         .map_or(&[], |remote| remote.attachments.as_slice())
 }
 
+struct SentFile {
+    ext: String,
+    bytes: Vec<u8>,
+    data_base64: String,
+}
+
+fn sent_files(caller: &Caller) -> Result<Vec<SentFile>, String> {
+    sent_by(caller)
+        .iter()
+        .map(|attachment| {
+            let ext = attachment
+                .source_path
+                .as_deref()
+                .and_then(|name| Path::new(name).extension())
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if !tcode_core::attachments::is_safe_extension(&ext) {
+                return Err("refused: an attachment came without a file type".to_owned());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&attachment.data_base64)
+                .map_err(|error| format!("invalid attachment: {error}"))?;
+            if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES {
+                return Err("refused: an attachment is larger than 10 MB".to_owned());
+            }
+            Ok(SentFile {
+                ext,
+                bytes,
+                data_base64: attachment.data_base64.clone(),
+            })
+        })
+        .collect()
+}
+
 impl AppState {
     fn keep_sent_attachments(
         &self,
         thread_id: &str,
-        sent: &[Attachment],
+        sent: &[SentFile],
     ) -> Result<Vec<Attachment>, String> {
         let dir = self.attachments_dir_for(thread_id);
-        sent.iter()
-            .map(|attachment| {
-                let ext = attachment
-                    .source_path
-                    .as_deref()
-                    .and_then(|name| Path::new(name).extension())
-                    .and_then(|ext| ext.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                if !tcode_core::attachments::is_safe_extension(&ext) {
-                    return Err("refused: an attachment came without a file type".to_owned());
-                }
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(&attachment.data_base64)
-                    .map_err(|error| format!("invalid attachment: {error}"))?;
-                if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES {
-                    return Err("refused: an attachment is larger than 10 MB".to_owned());
-                }
-                let path = AppState::save_attachment_to_dir(&dir, &bytes, &ext)
-                    .map_err(|error| format!("could not keep an attachment: {error}"))?;
-                Ok(Attachment {
-                    media_type: tcode_core::attachments::attachment_media_type(&path, &bytes),
-                    data_base64: attachment.data_base64.clone(),
+        let mut kept = Vec::new();
+        for file in sent {
+            match AppState::save_attachment_to_dir(&dir, &file.bytes, &file.ext) {
+                Ok(path) => kept.push(Attachment {
+                    media_type: tcode_core::attachments::attachment_media_type(&path, &file.bytes),
+                    data_base64: file.data_base64.clone(),
                     source_path: Some(path.to_string_lossy().into_owned()),
-                })
-            })
-            .collect()
+                }),
+                Err(error) => {
+                    for written in kept.iter().filter_map(|kept| kept.source_path.as_ref()) {
+                        let _ = std::fs::remove_file(written);
+                    }
+                    return Err(format!("could not keep an attachment: {error}"));
+                }
+            }
+        }
+        Ok(kept)
     }
 
     pub(in crate::app) fn attachments_to_send(
@@ -252,7 +277,8 @@ impl AppState {
         build: impl FnOnce(&mut Self) -> Result<serde_json::Value, String>,
     ) -> Result<serde_json::Value, String> {
         let key = request_id.map(|id| request_key(caller, tool, id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
+        if let Some(mut answer) = key.as_deref().and_then(|key| self.answered(key)) {
+            self.withhold_unreached(caller, &mut answer);
             return Ok(answer);
         }
         let answer = build(self)?;
@@ -329,6 +355,7 @@ impl AppState {
         }
         let subagent = params.subagent.unwrap_or(false);
         let attachment_paths = self.agent_attachments(caller, params.attachments, cx)?;
+        let sent = sent_files(caller)?;
         if params.message.trim().is_empty()
             && attachment_paths.is_empty()
             && sent_by(caller).is_empty()
@@ -589,7 +616,7 @@ impl AppState {
             machine: caller.machine.as_ref().map(|remote| remote.peer.id.clone()),
         });
         let mut attachments = read_attachments(attachment_paths)?;
-        attachments.extend(self.keep_sent_attachments(&meta.id, sent_by(caller))?);
+        attachments.extend(self.keep_sent_attachments(&meta.id, &sent)?);
         Ok(StartPlan::Install {
             meta: Box::new(meta),
             message: params.message,
@@ -740,13 +767,14 @@ impl AppState {
                     return Err("text is empty".into());
                 }
                 let attachments = read_attachments(attachment_paths)?;
+                let sent = sent_files(caller)?;
                 let mut results = Vec::new();
                 for target in &params.thread_ids {
                     results.push(this.send_agent_message(
                         caller,
                         target,
                         params.text.clone(),
-                        attachments.clone(),
+                        (attachments.clone(), &sent),
                         params.mode.as_ref(),
                         cx,
                     ));
@@ -761,7 +789,7 @@ impl AppState {
         caller: &Caller,
         target: &str,
         text: String,
-        attachments: Vec<Attachment>,
+        (attachments, sent): (Vec<Attachment>, &[SentFile]),
         mode: Option<&SendMode>,
         cx: &mut HostCx,
     ) -> SendResult {
@@ -779,11 +807,6 @@ impl AppState {
             .or_else(|| self.agent_write_refusal(target))
         {
             return skipped(reason);
-        }
-        let mut attachments = attachments;
-        match self.keep_sent_attachments(target, sent_by(caller)) {
-            Ok(kept) => attachments.extend(kept),
-            Err(reason) => return skipped(reason),
         }
         self.ensure_resident(target, cx);
         let due = match mode {
@@ -812,6 +835,11 @@ impl AppState {
             && let Err(error) = self.session_setup_allowed(&space.policy, target)
         {
             return skipped(refusal(error));
+        }
+        let mut attachments = attachments;
+        match self.keep_sent_attachments(target, sent) {
+            Ok(kept) => attachments.extend(kept),
+            Err(reason) => return skipped(reason),
         }
         let mut side_effects = Vec::new();
         if self.find_meta(target).is_some_and(|meta| meta.is_settled()) {

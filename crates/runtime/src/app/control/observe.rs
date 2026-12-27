@@ -616,7 +616,7 @@ impl AppState {
 
     pub(super) fn op_get_thread(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         params: GetThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
@@ -677,7 +677,11 @@ impl AppState {
             control: self.control_status(&meta),
             lineage: Lineage {
                 parent_session_id: meta.parent_session_id.clone(),
-                children: self.child_session_ids(&meta.id),
+                children: self
+                    .child_session_ids(&meta.id)
+                    .into_iter()
+                    .filter(|child| self.reaches_thread(caller, child))
+                    .collect(),
                 pending_fork: meta.pending_fork.is_some(),
                 forked_from: meta
                     .fork_origin
@@ -687,10 +691,26 @@ impl AppState {
                 native_subagent: meta.native_subagent.is_some(),
                 workflow_run: meta.workflow_run.clone(),
                 remote_parent: meta.remote_parent.clone(),
-                remote_children: meta.remote_children.clone(),
+                remote_children: meta
+                    .remote_children
+                    .iter()
+                    .filter(|child| self.reaches_threads_on(caller, &child.machine))
+                    .cloned()
+                    .collect(),
             },
             report: meta.has_lead().then(|| meta.report()),
-            watches: meta.control_watches.clone(),
+            watches: meta
+                .control_watches
+                .iter()
+                .filter(|watch| match &watch.machine {
+                    Some(machine) => self.reaches_threads_on(caller, machine),
+                    None => watch
+                        .thread_ids
+                        .iter()
+                        .all(|thread| self.reaches_thread(caller, thread)),
+                })
+                .cloned()
+                .collect(),
             terminals,
             omitted: vec![
                 "worktree.dirty: read it live with get_git or list_threads include_worktree".into(),

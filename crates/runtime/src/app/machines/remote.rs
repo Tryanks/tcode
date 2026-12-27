@@ -88,6 +88,16 @@ impl AppState {
             tool: op.tool_name().to_owned(),
             args,
         };
+        if sends_attachments
+            && serde_json::to_vec(&request).map_or(0, |line| line.len())
+                > tcode_protocol::MAX_LINE_BYTES
+        {
+            return Answer::Now(Err(format!(
+                "refused: the attachments together are more than one request to another machine \
+                 carries ({} MB once encoded); send fewer or smaller ones, in separate messages",
+                tcode_protocol::MAX_LINE_BYTES / (1024 * 1024)
+            )));
+        }
         let host_cx = cx.clone();
         let (sent, answer) = smol::channel::bounded(1);
         HostCx::spawn_detached(cx, async move {

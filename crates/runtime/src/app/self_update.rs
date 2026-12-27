@@ -32,7 +32,18 @@ struct Job {
     running: bool,
     apply: Option<When>,
     applied_for_afar: bool,
+    applied_here: Option<When>,
     rechecking: bool,
+}
+
+impl Job {
+    fn ask(&mut self, when: When, from_afar: bool) {
+        self.apply = Some(when);
+        self.applied_for_afar = from_afar;
+        if !from_afar {
+            self.applied_here = Some(when);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,9 +109,9 @@ impl AppState {
         if !job.applied_for_afar || job.apply.is_none() || applying {
             return;
         }
-        job.apply = None;
+        job.apply = job.applied_here;
         job.applied_for_afar = false;
-        if job.staged.is_some() {
+        if job.staged.is_some() && job.apply.is_none() {
             self.providers.tcode_update.progress = Some(UpdateProgress::new(UpdateProgress::READY));
         }
     }
@@ -151,8 +162,7 @@ impl AppState {
     fn request_apply(&mut self, idle: bool, cx: &mut HostCx) {
         let when = if idle { When::Idle } else { When::Now };
         if let Some(job) = self.self_update.job.as_mut() {
-            job.apply = Some(when);
-            job.applied_for_afar = self.self_update.asked_from_afar;
+            job.ask(when, self.self_update.asked_from_afar);
             if job.staged.is_some() {
                 self.apply_staged_update(cx);
             }
@@ -262,9 +272,8 @@ impl AppState {
         if let Some(job) = self.self_update.job.as_mut()
             && job.version == version
         {
-            if apply.is_some() {
-                job.apply = apply;
-                job.applied_for_afar = self.self_update.asked_from_afar;
+            if let Some(when) = apply {
+                job.ask(when, self.self_update.asked_from_afar);
             }
             if job.staged.is_some() && job.apply.is_some() {
                 self.apply_staged_update(cx);
@@ -283,6 +292,7 @@ impl AppState {
             running: true,
             apply,
             applied_for_afar: apply.is_some() && self.self_update.asked_from_afar,
+            applied_here: apply.filter(|_| !self.self_update.asked_from_afar),
             rechecking: false,
         });
         self.providers.tcode_update.download = None;
@@ -380,6 +390,9 @@ impl AppState {
         let Some(install) = self.self_update.install else {
             return;
         };
+        if self.remote_update_refusal().is_some() {
+            self.drop_remote_update_intent();
+        }
         let Some(job) = self.self_update.job.as_ref() else {
             return;
         };
@@ -553,6 +566,75 @@ mod tests {
                 .status
                 .is_some_and(|status| status.is(UpdateProgress::DOWNLOADING))
         );
+    }
+
+    fn downloading(version: &str) -> Job {
+        Job {
+            version: version.into(),
+            staged: None,
+            running: true,
+            apply: None,
+            applied_for_afar: false,
+            applied_here: None,
+            rechecking: false,
+        }
+    }
+
+    fn in_place(host: &mut AppState) {
+        host.self_update.install = Some(Box::leak(Box::new(install::SelfInstall {
+            binary: Binary::Headless,
+            way: UpdateWay::new(UpdateMode::InPlace),
+            target: Some(PathBuf::from("/nonexistent/tcode-headless")),
+        })));
+        host.providers.tcode_update.current = "1.0.0".into();
+        host.providers.tcode_update.latest = Some("99.0.0".into());
+        host.providers.tcode_update.update_available = true;
+    }
+
+    #[test]
+    fn an_update_asked_here_outlives_the_same_update_asked_from_elsewhere() {
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-self-update-both");
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        let kept = state.update(cx, |state, cx| {
+            let host = &mut state.host;
+            in_place(host);
+            host.self_update.job = Some(downloading("99.0.0"));
+            host.update_asked_from_afar(false);
+            host.apply_tcode_update(true, cx);
+            host.update_asked_from_afar(true);
+            host.answer_update_request(
+                UpdateRequest {
+                    version: "99.0.0".into(),
+                    when: String::new(),
+                },
+                cx,
+            );
+            host.drop_remote_update_intent();
+            host.self_update.job.as_ref().and_then(|job| job.apply)
+        });
+        assert!(kept == Some(When::Idle));
+    }
+
+    #[test]
+    fn an_update_asked_from_elsewhere_is_not_applied_once_the_machine_refuses_them() {
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-self-update-refused");
+        let staged = store.root().join("updates").join("tcode-headless");
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        let progress = state.update(cx, |state, cx| {
+            let host = &mut state.host;
+            in_place(host);
+            assert!(host.remote_update_refusal().is_some());
+            host.self_update.job = Some(Job {
+                apply: Some(When::Now),
+                applied_for_afar: true,
+                ..downloading("99.0.0")
+            });
+            host.finish_update_download("99.0.0", Ok(staged), cx);
+            host.providers.tcode_update.progress.clone()
+        });
+        assert!(progress.is_some_and(|progress| progress.is(UpdateProgress::READY)));
     }
 
     #[test]

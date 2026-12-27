@@ -498,6 +498,41 @@ impl AppState {
         machines
     }
 
+    pub(super) fn withhold_unreached(&self, caller: &Caller, answer: &mut serde_json::Value) {
+        let Some(results) = answer
+            .get_mut("results")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return;
+        };
+        for item in results {
+            let Some(meta) = item
+                .get("target")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|target| self.find_meta(target))
+            else {
+                continue;
+            };
+            if self.open_to(caller, &meta) {
+                continue;
+            }
+            let refusal = match caller.machine {
+                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
+                None => TargetRefusal::OutsideSpace,
+            };
+            *item = serde_json::json!({
+                "target": meta.id,
+                "outcome": item["outcome"],
+                "reason": refusal.per_item(),
+            });
+        }
+    }
+
+    pub(super) fn reaches_thread(&self, caller: &Caller, thread: &str) -> bool {
+        self.find_meta(thread)
+            .is_none_or(|meta| self.open_to(caller, &meta))
+    }
+
     pub(super) fn batch_target(
         &self,
         caller: &Caller,
@@ -601,7 +636,11 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let action = self.control_action(caller, action, detail);
-        self.audit_action(target, action, cx);
+        if caller.machine.is_some() && target == caller.thread_id {
+            self.record_activity(target, action, cx);
+        } else {
+            self.audit_action(target, action, cx);
+        }
     }
 
     pub(in crate::app) fn audit_action(
@@ -610,12 +649,16 @@ impl AppState {
         action: ControlAction,
         cx: &mut HostCx,
     ) {
+        self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
+        self.record_activity(target, action, cx);
+    }
+
+    fn record_activity(&mut self, target: &str, action: ControlAction, cx: &mut HostCx) {
         let target_title = self
             .find_meta(target)
             .map(|meta| meta.title)
             .unwrap_or_default();
         let at = cx.clock().unix_millis();
-        self.record_event(target, &AgentEvent::ControlAction(action.clone()), cx);
         self.control.activity.push_front(ControlActivityEntry {
             target_thread_id: target.to_owned(),
             target_title,
