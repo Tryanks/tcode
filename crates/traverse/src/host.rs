@@ -164,10 +164,7 @@ struct Shared {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     ThisMachine,
-    Device {
-        id: EndpointId,
-        connection: usize,
-    },
+    Device { id: EndpointId, connection: usize },
 }
 
 pub struct TraverseHost {
@@ -1695,11 +1692,7 @@ impl Shared {
             }
         };
         let closing = |on: bool, already: bool| {
-            if on
-                && !already
-                && remote
-                && !self.own_interfaces.lock().unwrap().any()
-            {
+            if on && !already && remote && !self.own_interfaces.lock().unwrap().any() {
                 Err(refused(format!(
                     "«{host}» has no window or browser entry of its own to undo this from"
                 )))
@@ -2485,13 +2478,7 @@ fn close_device(state: &mut State, id: &str, code: u32, reason: &[u8]) {
     close_device_except(state, id, None, code, reason);
 }
 
-fn close_device_except(
-    state: &mut State,
-    id: &str,
-    kept: Option<usize>,
-    code: u32,
-    reason: &[u8],
-) {
+fn close_device_except(state: &mut State, id: &str, kept: Option<usize>, code: u32, reason: &[u8]) {
     let Ok(id) = id.parse::<EndpointId>() else {
         return;
     };
@@ -2996,9 +2983,7 @@ impl StreamTask {
                     let only_full =
                         || ProtocolError::out_of_scope("hosting is available only to full devices");
                     let reply = match payload {
-                        ClientPayload::Query(tcode_protocol::Query::Hosting { action })
-                            if full =>
-                        {
+                        ClientPayload::Query(tcode_protocol::Query::Hosting { action }) if full => {
                             let reply = tcode_protocol::encode_line(&HostMessage::QueryResult {
                                 id,
                                 result: self

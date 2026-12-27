@@ -95,23 +95,21 @@ pub fn apply_roster(
                     host.label = None;
                 }
             }
-            None if machine.member => {
-                hosts.push(PairedHost {
-                    host_id: machine.id.clone(),
-                    name: machine.name.clone(),
-                    space_id: None,
-                    space_name: None,
-                    traverse: machine.traverse.clone(),
-                    relay: machine.relay.clone(),
-                    addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
-                    last_connected_unix: None,
-                    group_id: Some(roster.id.clone()),
-                    group_name: Some(roster.name.clone()),
-                    label: machine.label.clone(),
-                    version: machine.version.clone(),
-                    hidden: claim,
-                })
-            }
+            None if machine.member => hosts.push(PairedHost {
+                host_id: machine.id.clone(),
+                name: machine.name.clone(),
+                space_id: None,
+                space_name: None,
+                traverse: machine.traverse.clone(),
+                relay: machine.relay.clone(),
+                addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
+                last_connected_unix: None,
+                group_id: Some(roster.id.clone()),
+                group_name: Some(roster.name.clone()),
+                label: machine.label.clone(),
+                version: machine.version.clone(),
+                hidden: claim,
+            }),
             None => {}
         }
     }

@@ -1,17 +1,15 @@
 use serde_json::Value;
-use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_client::host::Transport;
 use tcode_client::machines::{MACHINE_REFUSES, NOT_MEMBER};
 use tcode_client::pairing::{PairInvite, PairedHost, parse_pair_url};
+use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{
     GroupAction, Inbound, MachineRequest, MachineResponse, PROTOCOL_VERSION, ProtocolError,
 };
 use tcode_traverse::DeviceIdentity;
 use tcode_traverse::wire::{self, ClientLine, DeviceClaim, HelloRejection, HostLine};
 
-use crate::common::{
-    self, TestDir, offline_device as device, up, wait_reconnecting, wait_state,
-};
+use crate::common::{self, TestDir, offline_device as device, up, wait_reconnecting, wait_state};
 use crate::real_host::{Machine, machine_key, raw};
 
 fn dir(tag: &str) -> TestDir {
