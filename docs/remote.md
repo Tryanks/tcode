@@ -180,9 +180,11 @@ members stay with their own machine.
 ### Create or join
 
 1. On the first machine, open **Settings → Machine group** (on a
-   headless machine, in its logged-in browser) and create a group. Tcode
-   first lists the full-access devices paired with this machine: every
-   member of the group will admit them.
+   headless machine, in its logged-in browser, or on a device, in that
+   machine's settings) and create a group. Tcode first lists the full-access
+   devices paired with this machine: every member of the group will admit
+   them. A machine with a window of its own says that the window comes with
+   it (**This machine's own window comes into the group with it.**).
 2. On each other machine, with hosting on, choose **Join group** in the same
    section and paste an invitation from a machine already in the group (its
    **Machines** page, or **Settings → Remote** in a headless machine's
@@ -236,17 +238,24 @@ from every machine:**, with the devices that machine brought into the group
 checked, its own window among them; the checked ones are removed from every
 machine with it. A machine that joined under an earlier Tcode did not say
 which devices it brought, so none are checked for it: check them yourself.
+Devices that share a label are told apart there by when they were paired
+(**‹device› · paired ‹when›**), or by a short id where that is not known.
 The removed machine hears of it the next time it reaches a member. It then
 drops the devices removed with it, and forgets the group.
 
-**Leave group** on a machine tells the members and forgets the group. The
+**Leave group** on a machine tells the members and leaves the group. The
 machine keeps every device on its allow list, and a device the group removes
-afterwards is not removed from it. The other members keep theirs.
+afterwards is not removed from it. The other members keep theirs. The machine
+also keeps the group's record of what it removed: if it joins the same group
+again it takes its place back, and the machines and devices removed before it
+left stay removed.
 
 A removal holds against whatever is older than it. A member that was offline
 meanwhile, or one that still holds an earlier state of the group, does not
 bring a removed machine or device back; only a new invitation does, from a
-member that has heard of the removal.
+member that has heard of the removal. A device keeps a removed machine out of
+its list too, while a member that has not heard of the removal still lists
+it.
 
 Members reach each other over `tcode/group/1` on their own UDP port: at the
 relay and addresses each reports for itself and the ones a connection last
@@ -297,6 +306,11 @@ the label as **Machine name ‹name›**.
 ### What a machine allows
 
 **Settings → Machine group** on each machine holds what that machine allows.
+On a desktop or phone, each machine's settings (under its **‹name› settings**
+caption) have a **Machine group** page of their own; on a desktop, the one
+under **This device** is the desktop's own machine. For a machine the device cannot reach
+now, the page says why, and how to undo it where that is up to the machine
+(**Invisible to the group · Turn it off on that machine itself**).
 One setting limits threads, which act on their own. The others say what part
 the machine plays for you. Each limits one thing and changes no other, and
 none limits what you do in the machine's own window or its browser page.
@@ -333,7 +347,8 @@ the group?**) and says where it can be turned off. A machine with neither a
 window nor a browser page of its own, a `tcode-headless` built without
 `web`, cannot have them turned on from a device. Changing either disconnects
 every full-access device of the group at once; they reconnect under the new
-setting, a window that was already open included.
+setting, a window that was already open included. A device that turned one of
+them on is answered before its connection closes.
 
 **Other devices may only view.** A device can open the machine and read what
 is on it: its projects, threads and what is in them, files, Git status and
@@ -354,9 +369,13 @@ not affected, and neither is a browser logged in to a headless machine.
 - threads on other machines can do nothing here, and their list of machines
   leaves this one out;
 - your other devices cannot open it and do not list it. A device that has it
-  saved shows **Invisible to the group · Turn it off on that machine
-  itself**, stops retrying, and is not offered **Pair again**: it is still
-  paired;
+  saved shows **Invisible to the group** in its sidebar heading and **Invisible
+  to the group · Turn it off on that machine itself** where there is room, as
+  on **Machines**; it does not say the machine is offline, and it is not
+  offered **Pair again**: it is still paired. It keeps trying, and has the
+  machine back by itself once invisibility is turned off there. A link to the
+  machine opens nothing and says **‹machine› is invisible to the group, so it
+  can't be opened from here**;
 - no project can be moved to it, and nothing elsewhere can update it;
 - **Inbound**, **List it on other devices**, **Accept projects moved here**
   and **Can be updated from elsewhere** read off and cannot be changed
@@ -593,7 +612,10 @@ The dialog **Move “‹project›” to a machine** has these parts:
 The move goes on after the dialog is closed. While it runs, the project is
 read-only on the machine it leaves: its threads can be read and not changed,
 no new thread starts in it, and its composer says **This project is moving to
-‹machine›.** Nothing is removed there until the other machine has everything.
+‹machine›.** A request from another device or machine to start a thread in it
+or to operate one of its threads is refused with **This project is moving to
+another machine; wait for the move to end or cancel it.** Nothing is removed
+there until the other machine has everything.
 The project's row shows how far the move is (**Moving to ‹machine› ·
 Preparing…**, **· ‹n›%** while it sends, **· Finishing…**), and **Show move…**
 opens **Moving “‹project›”** with the same line, a bar and how many bytes are
@@ -672,7 +694,8 @@ The folder on the machine it left stays on that disk as it was, and the project
 is no longer in Tcode there; the worktrees Tcode made for its threads go with
 the threads. A moved thread's old link, a pane showing it and the thread a
 window remembered follow it to the machine it is on when the window shows that
-machine. Otherwise the thread says **This thread moved to ‹machine›.** with
+machine, through every machine it lived on if it moved more than once; an old
+link to the project leads to the project it became. Otherwise the thread says **This thread moved to ‹machine›.** with
 **Open ‹machine›**, and a new thread that was being started in the project
 says **This project moved to ‹machine›.** A project inside a larger repository, and quick chats,
 do not move.
@@ -1146,7 +1169,13 @@ A native window shows one scope at a time
   when this machine belongs to that group), in the order **⋯ → Move up** and
   **Move down** give them. A member whose **List it on other devices** is off,
   or that is invisible to the group, is left out; a link to the first still
-  opens it.
+  opens it, and a link to the second opens nothing and says **‹machine› is
+  invisible to the group, so it can't be opened from here**.
+
+A project link (`tcode-project://<id>@<machine_id>`) to a machine the window
+does not show opens that machine and then starts a thread in the project; if
+the project is not there, it says **The linked project isn't on that
+machine.**
 
 On **Machines**, **Your machines** holds a card for each machine group and
 one for the standalone machines: clicking a group's top row opens the
@@ -1574,7 +1603,7 @@ list in memory and writes it back.
 | Browser says the machine is too old or too new for this app | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
 | Browser shows 404 | Use a `tcode-headless` build with `web`. The desktop app and builds without the bundle do not serve the browser app. |
 | Preview cannot load a dev server | Check that the dev server runs on the machine, hosting is on, the device is still paired, and its WebView supports proxy routing. Use `localhost` for a machine-loopback server. If a request was interrupted by a network move, wait for the main connection to recover and use Reload. |
-| A machine reads **Invisible to the group · Turn it off on that machine itself** | That machine's **Invisible to the group** is on. The device is still paired and does not retry. Turn it off in **Settings → Machine group** in that machine's own window or its browser page; no other device can. |
+| A machine reads **Invisible to the group**, or **Invisible to the group · Turn it off on that machine itself** | That machine's **Invisible to the group** is on. The device is still paired and keeps trying; it has the machine back by itself once that is turned off. Turn it off in **Settings → Machine group** in that machine's own window or its browser page; no other device can. |
 | **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | That machine's **Other devices may only view** is on: you can read it and change nothing. Turn it off in **Settings → Machine group** in that machine's own window or its browser page. Its own window, a space member and a headless machine's browser login are not affected. |
 | A machine of the group is missing from a device's list | Its **List it on other devices** is off, or it is invisible to the group. **Settings → Machine group** on any member still lists it, marked **Not listed on devices** or **Invisible to the group**. |
 | A thread card reads **Cannot be reached** | The machine the thread was started on did not answer, and the thread was running when it was last heard from; it may still be running. A cancel, interrupt or settle waits (**Will be cancelled when ‹machine› is back**) and is sent when the machine can be reached. **Its machine left the group** means the machine is no longer a member. |
@@ -1639,8 +1668,9 @@ A disconnected device keeps cached thread content for reading; unvisited threads
 may have only cached list information. Queries need a live connection, while
 retained writes follow the [outbox policy](#weak-networks) and remain pending
 until acknowledged. Subscriptions resume after reconnecting. Temporary network
-failures keep retrying. A machine that refuses the device stops at **Offline**
-with **Pair again**; protocol mismatches stop with **Update the app**.
+failures keep retrying, and so does a machine that is invisible to the group.
+A machine that refuses the device stops at **Offline** with **Pair again**;
+protocol mismatches stop with **Update the app**.
 
 ## Limits
 
