@@ -223,6 +223,10 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: xcode-27
     timeout-minutes: 60
+    # The UI and runtime test binaries link concurrently near the end of the build.
+    # Limit concurrent compilers without reducing Nextest's execution slots.
+    env:
+      CARGO_BUILD_JOBS: 2
     steps: *test-steps
 
   windows-clippy:
