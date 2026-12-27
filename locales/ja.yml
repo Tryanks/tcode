@@ -2407,6 +2407,7 @@ group:
       description: "このマシンのスレッドができることはすべて、同じ規則でできます。"
   roles:
     section: "このマシンの役割"
+    section_of: "%{machine} の役割"
     confirm: "オンにする"
     only_there: "これをオフにできるのは、このマシン自身のウィンドウかブラウザーページだけです。"
     no_interface: "このマシンには自身のウィンドウもブラウザーページもないため、オンにすると元に戻せません。ほかのデバイスからはオンにできません。"
@@ -2452,11 +2453,16 @@ group:
     brought: "%{device} · %{machine} が追加"
     paired: "%{device} · %{when}にペアリング"
     id: "%{device} · %{id}"
+    this_device: "%{device} · このデバイス"
   failed: "ホストグループを更新できませんでした：%{error}"
   leave: "グループから退出"
   leave_title: "「%{name}」から退出しますか？"
   leave_description: "ほかのホストは、このマシンを経由したデバイスの受け入れをやめます。ここでペアリングしたデバイスは、このマシンとのペアリングが維持されます。"
+  leave_of: "%{machine} をグループから外す"
+  leave_title_of: "%{machine} を «%{name}» から外しますか？"
+  leave_description_of: "ほかのホストは %{machine} を経由したデバイスの受け入れをやめます。%{machine} とペアリングしたデバイスはペアリングが維持されます。"
   detail_note: "このマシンの招待でデバイスや別のホストをペアリングすると、そのデバイスやホストがグループに加わります。"
+  detail_note_of: "%{machine} の招待でデバイスや別のホストをペアリングすると、そのデバイスやホストがグループに加わります。"
   invitation_note: "この招待でペアリングしたデバイスやホストは「%{name}」に参加します。"
   summary:
     machine_one: "ホスト 1 台"
@@ -4075,6 +4081,8 @@ machines:
     machines_one: "1 台のマシン"
     machines: "%{count} 台のマシン"
   move:
+    machine_takes_no_projects: "「移されるプロジェクトを受け入れる」がオフです。そのマシンの「設定 → ホストグループ」でオンにしてください。"
+    machine_invisible: "グループに対して非表示です。そのマシン自身の「設定 → ホストグループ」でオフにしてください。"
     menu_item: "マシンへ移動…"
     show_move: "移動を表示…"
     title: "「%{project}」をマシンへ移動"

@@ -15,7 +15,7 @@ pub(super) struct ProjectMoves {
     ended: Vec<EndedProjectMove>,
     synced: bool,
     watching: HashMap<String, usize>,
-    drafts: HashMap<String, String>,
+    drafts: HashMap<String, (String, String)>,
 }
 
 impl WorkspaceStore {
@@ -58,7 +58,12 @@ impl WorkspaceStore {
                     && ended.thread_ids.iter().any(|id| id == session_id)
             })
             .map(|ended| ended.machine.as_str())
-            .or_else(|| moves.drafts.get(session_id).map(String::as_str))
+            .or_else(|| {
+                moves
+                    .drafts
+                    .get(session_id)
+                    .map(|(machine, _)| machine.as_str())
+            })
     }
 
     pub(crate) fn machines_lived_on(&self) -> Vec<String> {
@@ -95,8 +100,11 @@ impl WorkspaceStore {
         self.project_moves.watching.contains_key(project_id)
     }
 
-    pub(crate) fn moved_draft(&self, session_id: &str) -> bool {
-        self.project_moves.drafts.contains_key(session_id)
+    pub(crate) fn moved_draft_project(&self, session_id: &str) -> Option<&str> {
+        self.project_moves
+            .drafts
+            .get(session_id)
+            .map(|(_, project)| project.as_str())
     }
 
     pub(crate) fn project_move_preview(
@@ -167,7 +175,7 @@ impl WorkspaceStore {
         moves.list.clone_from(&state.moving);
         moves.ended.clone_from(&state.ended);
         moves.synced = true;
-        let drafts: Vec<(String, String)> = self
+        let drafts: Vec<(String, (String, String))> = self
             .open_threads()
             .into_iter()
             .filter_map(|id| {
@@ -176,7 +184,7 @@ impl WorkspaceStore {
                 let moved = fresh.iter().find(|ended| {
                     ended.outcome == MoveOutcome::Moved && ended.project_id == project
                 })?;
-                Some((id, moved.machine.clone()))
+                Some((id, (moved.machine.clone(), project.to_owned())))
             })
             .collect();
         self.project_moves.drafts.extend(drafts);

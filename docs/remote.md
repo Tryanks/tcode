@@ -236,14 +236,16 @@ A member can remove another machine from the group. **Remove «‹machine›»
 from the group?** lists the group's devices under **Also remove these devices
 from every machine:**, with the devices that machine brought into the group
 checked, its own window among them; the checked ones are removed from every
-machine with it. A machine that joined under an earlier Tcode did not say
+machine with it. The window of the machine doing the removal is not listed,
+and the device you are on reads **‹device› · this device**. A machine that joined under an earlier Tcode did not say
 which devices it brought, so none are checked for it: check them yourself.
 Devices that share a label are told apart there by when they were paired
 (**‹device› · paired ‹when›**), or by a short id where that is not known.
 The removed machine hears of it the next time it reaches a member. It then
 drops the devices removed with it, and forgets the group.
 
-**Leave group** on a machine tells the members and leaves the group. The
+**Leave group** on a machine tells the members and leaves the group. On
+another machine's page it reads **Make ‹machine› leave the group**. The
 machine keeps every device on its allow list, and a device the group removes
 afterwards is not removed from it. The other members keep theirs. The machine
 also keeps the group's record of what it removed: if it joins the same group
@@ -290,7 +292,8 @@ your devices and machines in the group. Set it in either place:
 
 - **Settings → Machine group**: **Rename** on the machine's row
   under **Machines**.
-- **Machines**: **⋯ → Set label…** on the machine's row.
+- **Machines**: **⋯ → Set label…** on the machine's row, offered while the
+  window has that machine or another machine of its group open.
 
 The dialog, **Label for «‹name›»**, ends with **Save**. Leave the field empty
 and the machine goes by its own name again.
@@ -308,9 +311,12 @@ the label as **Machine name ‹name›**.
 **Settings → Machine group** on each machine holds what that machine allows.
 On a desktop or phone, each machine's settings (under its **‹name› settings**
 caption) have a **Machine group** page of their own; on a desktop, the one
-under **This device** is the desktop's own machine. For a machine the device cannot reach
-now, the page says why, and how to undo it where that is up to the machine
-(**Invisible to the group · Turn it off on that machine itself**).
+under **This device** is the desktop's own machine. Another machine's page names it
+(**ROLE OF ‹machine›**, **Make ‹machine› leave the group**). For a machine the device cannot reach
+now, or one that only lets other devices view it, the page says why, and how to undo it where that is up to the machine
+(**Invisible to the group · Turn it off on that machine itself**). A machine
+that only lets other devices view it shows only that page, **Archived
+threads** and **About**; the device's own sections stay.
 One setting limits threads, which act on their own. The others say what part
 the machine plays for you. Each limits one thing and changes no other, and
 none limits what you do in the machine's own window or its browser page.
@@ -558,14 +564,19 @@ A space member's turn reaches no other machine: `list_machines` and
 A project can move to another machine of its group with all its threads.
 **Move to machine…** is in the project's context menu in the sidebar
 (right-click the project row) on a full-access device of the machine that
-holds the project, once that machine's group has another member. Quick chats
+holds the project, once that machine's group has another member, whether or
+not that member takes projects. Quick chats
 do not move. While a project is moving, the item reads **Show move…**.
 
 The dialog **Move “‹project›” to a machine** has these parts:
 
-- **Machines**: the group's other machines that accept moved projects and
-  are not invisible to the group. One is chosen by clicking it; the machine
-  then says what stands in the way, under **Cannot move now**.
+- **Machines**: the group's other machines. One that accepts moved projects
+  and is not invisible to the group is chosen by clicking it; the machine
+  then says what stands in the way, under **Cannot move now**. The others are
+  listed and cannot be chosen, with the reason: **Accept projects moved here
+  is off on it. Turn it on in Settings → Machine group on that machine.** or
+  **It is invisible to the group. Turn that off on that machine itself, in
+  Settings → Machine group.**
 - **Location**: the folder the project goes to, on the other machine. It is
   that machine's path (`~` is that machine's home), which must not exist yet
   or be empty, and must not be inside one of its projects. It starts as the
@@ -697,7 +708,8 @@ window remembered follow it to the machine it is on when the window shows that
 machine, through every machine it lived on if it moved more than once; an old
 link to the project leads to the project it became. Otherwise the thread says **This thread moved to ‹machine›.** with
 **Open ‹machine›**, and a new thread that was being started in the project
-says **This project moved to ‹machine›.** A project inside a larger repository, and quick chats,
+says **This project moved to ‹machine›.**, whose **Open ‹machine›** opens
+that machine with a new thread in the project there. A project inside a larger repository, and quick chats,
 do not move.
 
 ## Use the desktop app as the machine
@@ -1205,7 +1217,10 @@ project row's **+**, a project in a heading's menu, or a split beside the
 current thread. Where nothing names a project — the flat list's **+**, a
 phone's **+** — a window with several machines lists each machine's quick
 thread and projects under the machine's name, and the command palette names
-the machine in its new-thread entries.
+the machine in its new-thread entries. In such a window a thread's header
+names its machine after the project (**‹project› · ‹machine›**), and a
+mention of another machine's thread or project in the composer reads
+**‹title› · ‹machine›** on its chip and in the **@** menu.
 
 ### Device preferences
 
@@ -1610,7 +1625,7 @@ list in memory and writes it back.
 | A thread is not offered the tools to use another machine, or the other machine refuses it | Check that this machine is in a group and that **Let threads use tcode_control** and **Let threads use the other machines of the group** are on in **Settings → Control**. The refusal names the other machine's **Inbound** setting; change it in **Settings → Machine group** there. |
 | A move stays paused | The line says why. **‹machine› cannot be reached; the move continues when it can**, **‹machine› no longer accepts projects; the move continues once it does** and **This machine reaches no group now; the move continues when it does** continue by themselves, trying again up to every two minutes; **Try again** retries at once. **Paused: ‹machine› runs a different Tcode version**, **Paused: ‹machine› is no longer in this machine's group** and **Paused: ‹reason›** wait: fix the cause and press **Try again** in **Show move…**, or **Cancel move**. The project stays read-only meanwhile. |
 | A project's composer reads **This project is moving to ‹machine›.** | The project is moving and stays read-only until the move ends or is cancelled. **Show move…** in the project's menu opens it. If it reads **‹machine› was told to finish and has not answered**, wait for the machine, or use **Continue here anyway** knowing the project may then exist on both. |
-| **Move to machine…** does not offer a machine | On that machine, in **Settings → Machine group**, switch on **Accept projects moved here** and check that **Invisible to the group** is off. A machine on a Tcode too old to say whether it accepts projects is not offered either. Under **Cannot move now** the dialog names anything else in the way. |
+| **Move to machine…** lists a machine that cannot be chosen | The dialog gives the reason under it: on that machine, in **Settings → Machine group**, switch on **Accept projects moved here**, or turn **Invisible to the group** off. A machine on a Tcode too old to say whether it accepts projects is not listed. Under **Cannot move now** the dialog names anything else in the way. |
 | A machine reads **Has not said what it takes; it may run an older Tcode** | It has not reported its settings, which an older Tcode does not report. Update Tcode on it. |
 
 **Syncing… / 同步中** means the workspace is waiting for its baseline: applied

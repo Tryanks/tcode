@@ -62,6 +62,16 @@ pub(crate) fn chip(
     let accent = theme.accent;
     let label = label.into();
     let detail = detail(target, conversation, cx);
+    let machine = match target {
+        MentionRef::Thread { .. } | MentionRef::Project { .. } => {
+            elsewhere(target, conversation, cx)
+        }
+        MentionRef::Agent { .. } | MentionRef::DecodedPath(_) => None,
+    };
+    let shown = match &machine {
+        Some(machine) => format!("{label} · {machine}"),
+        None => label.to_string(),
+    };
     h_flex()
         .id(id.into())
         .flex_none()
@@ -76,10 +86,34 @@ pub(crate) fn chip(
         .when(selected, |chip| chip.bg(theme.primary.opacity(0.2)))
         .when(!selected, |chip| chip.hover(move |chip| chip.bg(accent)))
         .child(icon(target, conversation, cx).small())
-        .child(fade_text(label.clone()))
-        .when(detail != label.as_ref(), move |chip| {
-            chip.with_text_tooltip(detail)
+        .child(div().clip_min().child(fade_text(label.clone())))
+        .when_some(machine, |chip, machine| {
+            chip.child(
+                div()
+                    .dbg("mention-machine")
+                    .flex_none()
+                    .child(format!("· {machine}")),
+            )
         })
+        .when(detail != shown, move |chip| chip.with_text_tooltip(detail))
+}
+
+fn elsewhere(
+    target: &MentionRef,
+    conversation: Option<&Entity<WorkspaceStore>>,
+    cx: &App,
+) -> Option<String> {
+    let place = crate::address::resolve(target, conversation, cx);
+    place
+        .machine
+        .filter(|machine| {
+            conversation
+                .and_then(|store| crate::address::machine_of(store, cx))
+                .as_ref()
+                != Some(machine)
+        })
+        .filter(|_| place.store.as_ref() != conversation)
+        .map(|machine| crate::machines::machine(&machine, cx).name)
 }
 
 pub(crate) fn detail(
@@ -89,17 +123,9 @@ pub(crate) fn detail(
 ) -> String {
     let place = crate::address::resolve(target, conversation, cx);
     let store = place.store.as_ref().map(|store| store.read(cx));
-    let elsewhere = place
-        .machine
-        .filter(|machine| {
-            conversation
-                .and_then(|store| crate::address::machine_of(store, cx))
-                .as_ref()
-                != Some(machine)
-        })
-        .filter(|_| place.store.as_ref() != conversation);
+    let elsewhere = elsewhere(target, conversation, cx);
     let on_machine = |text: String| match &elsewhere {
-        Some(machine) => format!("{text} · {}", crate::machines::machine(machine, cx).name),
+        Some(machine) => format!("{text} · {machine}"),
         None => text,
     };
     match target {

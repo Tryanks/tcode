@@ -489,3 +489,36 @@ fn a_project_link_to_a_machine_not_open_here_opens_it_and_then_a_thread_in_the_p
         "a thread is started in the linked project once its machine is open"
     );
 }
+
+#[gpui::test]
+fn a_mention_of_another_machines_project_names_that_machine_on_its_chip(cx: &mut TestAppContext) {
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("solo", false), saved_machine("nas", true)],
+        Default::default(),
+        1200.,
+    );
+    let solo = store_on(&shell, "solo", cx);
+    let solo_host = &hosts[&remote("solo")].host;
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+    solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
+    serve_status(solo_host, "near", false);
+    solo_host.send([ev_snap(
+        "near",
+        1,
+        vec![
+            turn_start("turn-1"),
+            msg_done("said", "It lives in [@Ledger](tcode-project://ledger@nas)."),
+            turn_done("turn-1"),
+        ],
+    )]);
+    store_show(&solo, "near", cx);
+    await_loaded(&shell, "near", cx);
+    settle(cx);
+
+    assert!(
+        cx.debug_bounds("mention-machine").is_some(),
+        "a chip for a project on another machine names the machine beside its title"
+    );
+}

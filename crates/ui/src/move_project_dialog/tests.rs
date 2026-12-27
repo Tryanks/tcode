@@ -152,6 +152,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
                     machine("studio", false, Some(true)),
                     machine("lab", false, Some(true)),
                     machine("laptop", false, Some(false)),
+                    machine("newcomer", false, None),
                     GroupMachineInfo {
                         hidden: Some(tcode_protocol::Hidden::FromGroup),
                         ..machine("attic", false, Some(true))
@@ -171,12 +172,27 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
         cx.debug_bounds("move-project-machine-home").is_none(),
         "the machine that holds the project is not a destination"
     );
-    for refusing in ["move-project-machine-laptop", "move-project-machine-attic"] {
+    for (chosen, listed) in [
+        (
+            "move-project-machine-laptop",
+            "move-project-machine-refused-laptop",
+        ),
+        (
+            "move-project-machine-attic",
+            "move-project-machine-refused-attic",
+        ),
+    ] {
         assert!(
-            cx.debug_bounds(refusing).is_none(),
-            "a machine that takes no projects, or is invisible to the group, is not a destination"
+            cx.debug_bounds(chosen).is_none() && cx.debug_bounds(listed).is_some(),
+            "a machine that takes no projects, or is invisible to the group, is listed with the setting that keeps it out and cannot be chosen: {listed}"
         );
     }
+    assert!(
+        cx.debug_bounds("move-project-machine-refused-newcomer")
+            .is_none()
+            && cx.debug_bounds("move-project-machine-newcomer").is_none(),
+        "a machine whose settings have not arrived yet is not listed"
+    );
 
     click(cx, "move-project-machine-studio");
     let [(_, machine)] = holder.previews().try_into().expect("one preview asked");
@@ -246,4 +262,46 @@ fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut Test
             force: false,
         }]
     );
+}
+
+#[gpui::test]
+fn the_move_is_offered_when_the_only_other_machine_refuses_moves(cx: &mut TestAppContext) {
+    let (store, holder, cx) = holder_window(cx);
+    let group = |other: GroupMachineInfo| {
+        ServerEvent::HostingReplaced(Box::new(HostingState {
+            created_space_id: None,
+            enabled: true,
+            expires_in_secs: 0,
+            host_id: "home".into(),
+            host_name: "Home".into(),
+            invite: None,
+            devices: Vec::new(),
+            spaces: Vec::new(),
+            traverse: Vec::new(),
+            roles: None,
+            own_interfaces: None,
+            group: Some(GroupInfo {
+                id: "group".into(),
+                name: "Desk".into(),
+                machines: vec![machine("home", true, Some(true)), other],
+                declined: Vec::new(),
+                accept_threads: true,
+                accept_projects: true,
+                accept_updates: true,
+                device_access: GroupDeviceAccess::Operate,
+                devices: Vec::new(),
+            }),
+        }))
+    };
+    assert!(!cx.update(|_, cx| offers_move(&store, cx)));
+    holder
+        .host
+        .push(Topic::Hosting, group(machine("laptop", false, Some(false))));
+    holder.sync(cx);
+    assert!(cx.update(|_, cx| offers_move(&store, cx)));
+    holder
+        .host
+        .push(Topic::Hosting, group(machine("newcomer", false, None)));
+    holder.sync(cx);
+    assert!(!cx.update(|_, cx| offers_move(&store, cx)));
 }

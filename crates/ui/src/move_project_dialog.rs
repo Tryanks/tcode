@@ -19,12 +19,18 @@ const IGNORED_SHOWN: usize = 6;
 fn destinations(store: &Entity<WorkspaceStore>, cx: &mut App) -> Vec<GroupMachineInfo> {
     crate::machines::group_machines(store, cx)
         .into_iter()
-        .filter(|machine| {
-            !machine.this_machine
-                && machine.accepts_projects == Some(true)
-                && machine.hidden != Some(Hidden::FromGroup)
-        })
+        .filter(|machine| !machine.this_machine && machine.accepts_projects.is_some())
         .collect()
+}
+
+fn refusal(machine: &GroupMachineInfo) -> Option<String> {
+    if machine.hidden == Some(Hidden::FromGroup) {
+        Some(ts!("machine_invisible"))
+    } else if machine.accepts_projects != Some(true) {
+        Some(ts!("machine_takes_no_projects"))
+    } else {
+        None
+    }
 }
 
 pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
@@ -300,8 +306,23 @@ impl MoveProjectDialog {
     fn render_machines(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let machines = destinations(&self.store, cx);
         let rows = machines.into_iter().map(|machine| {
-            let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let title = machine.title().to_owned();
+            if let Some(reason) = refusal(&machine) {
+                return kids!(
+                    v_flex()
+                        .w_full()
+                        .pt_0p5()
+                        .px_2()
+                        .py_1()
+                        .gap_0p5()
+                        .dbg(format!("move-project-machine-refused-{}", machine.id)),
+                    crate::typography::body(fade_text(title), false, cx)
+                        .text_color(cx.theme().muted_foreground),
+                    crate::typography::secondary(reason, false, cx)
+                )
+                .into_any_element();
+            }
+            let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let id = machine.id.clone();
             div()
                 .w_full()

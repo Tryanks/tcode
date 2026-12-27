@@ -155,10 +155,25 @@ impl AppShell {
         &mut self,
         pane: &Entity<ThreadPanel>,
         machine: String,
+        project: String,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (name, open) = self.machine_opener(&machine, cx);
+        let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+        let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
+        let label = tr_s!("machines.move.open_machine", machine = name.clone());
+        let shell = cx.entity().downgrade();
+        let opens =
+            self.machine_host(&machine, cx).is_some() || self.saved_machine(&machine).is_some();
+        let open = opens.then(|| {
+            let open: crate::panes::OpenMachine = Rc::new(move |window, cx| {
+                let (machine, project) = (machine.clone(), project.clone());
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.open_project_moved_to(machine, project, window, cx)
+                });
+            });
+            (label, open)
+        });
         pane.update(cx, |pane, cx| {
             pane.show_moved_away(
                 MovedAway {
@@ -441,6 +456,26 @@ impl AppShell {
                 cx,
             );
         });
+    }
+
+    fn open_project_moved_to(
+        &mut self,
+        machine: String,
+        project_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.machine_host(&machine, cx) else {
+            self.open_machine_project(machine, project_id, window, cx);
+            return;
+        };
+        self.pending_drafts.retain(|pending| pending.host != host);
+        self.pending_drafts.push(PendingDraft {
+            host: host.clone(),
+            project_id,
+        });
+        self.show_host_section(&host, cx);
+        self.reconcile_pending_drafts(&host, window, cx);
     }
 
     pub(super) fn open_machine_project(

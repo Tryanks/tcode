@@ -1543,3 +1543,81 @@ fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &m
         Some("tcode-thread://thread-2@host-b".into())
     );
 }
+
+#[gpui::test]
+fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (key_a, key_b) = two_host_keys();
+    let mut moved = tcode_core::project::Project::from_root(PANES_CWD.into());
+    let old_id = moved.id.clone();
+    moved.id = "moved-here".into();
+    moved.former_ids = vec![old_id.clone()];
+    hosts[&key_b].host.send([ev_index(Vec::new(), vec![moved])]);
+    draw(cx);
+    let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
+    status.draft = true;
+    status.project_id = Some(old_id.clone());
+    hosts[&key_a].host.send([
+        ev_status(status),
+        (
+            Topic::ProjectMoves,
+            ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+                moving: Vec::new(),
+                ended: Vec::new(),
+            }),
+        ),
+    ]);
+    draw(cx);
+    hosts[&key_a].host.send([(
+        Topic::ProjectMoves,
+        ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+            moving: Vec::new(),
+            ended: vec![tcode_protocol::EndedProjectMove {
+                move_id: "move-1".into(),
+                project_id: old_id,
+                project_name: "panes".into(),
+                machine: "host-b".into(),
+                thread_ids: Vec::new(),
+                outcome: tcode_protocol::MoveOutcome::Moved,
+            }],
+        }),
+    )]);
+    draw(cx);
+    hosts[&key_a].host.send([ev_index(
+        vec![codex_meta(PANES_CWD, "thread-2", 1)],
+        Vec::new(),
+    )]);
+    settle(cx);
+    let _ = sent(&hosts[&key_b].host);
+
+    click("moved-away-open", cx);
+    settle(cx);
+    assert!(
+        sent(&hosts[&key_b].host).iter().any(|payload| matches!(
+            payload,
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "moved-here"
+        )),
+        "opening the machine a draft's project moved to starts a draft in that project there"
+    );
+}
+
+#[gpui::test]
+fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    threads_in_a_project(&hosts, cx);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("chat-crumb").is_some(),
+        "the thread's project is shown in its header"
+    );
+    assert!(
+        cx.debug_bounds("chat-crumb-machine").is_some(),
+        "the header names the machine the thread is on"
+    );
+}

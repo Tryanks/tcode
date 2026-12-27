@@ -336,8 +336,19 @@ impl Section {
     fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
         self.applies(cx)
             && (full_scope
-                || matches!(self, Self::General | Self::Archived | Self::About)
-                || (self == Self::Voice && self.group() == SectionGroup::Device))
+                || self.group() == SectionGroup::Device
+                || matches!(self, Self::Archived | Self::About)
+                || self.explains_view_only())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn explains_view_only(self) -> bool {
+        self == Self::MachineGroup
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn explains_view_only(self) -> bool {
+        false
     }
 
     fn id(self) -> &'static str {

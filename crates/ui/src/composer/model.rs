@@ -213,6 +213,7 @@ pub(super) enum MenuAccept {
 pub(super) struct MenuRow {
     pub(super) primary: String,
     pub(super) secondary: String,
+    pub(super) machine: Option<String>,
     pub(super) icon: MenuIcon,
     pub(super) accept: MenuAccept,
     pub(super) group: Option<&'static str>,

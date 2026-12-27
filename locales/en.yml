@@ -2407,6 +2407,7 @@ group:
       description: "They may do whatever a thread on this machine may do, under the same rules."
   roles:
     section: "THIS MACHINE'S ROLE"
+    section_of: "ROLE OF %{machine}"
     confirm: "Turn on"
     only_there: "Only this machine's own window or browser page can turn this off."
     no_interface: "This machine has no window or browser page of its own, so nothing could turn this off again. It can't be turned on from another device."
@@ -2452,11 +2453,16 @@ group:
     brought: "%{device} · brought by %{machine}"
     paired: "%{device} · paired %{when}"
     id: "%{device} · %{id}"
+    this_device: "%{device} · this device"
   failed: "Could not update the group: %{error}"
   leave: "Leave group"
   leave_title: "Leave «%{name}»?"
   leave_description: "The other machines stop admitting devices through this one; devices paired here stay paired with it."
+  leave_of: "Make %{machine} leave the group"
+  leave_title_of: "Make %{machine} leave «%{name}»?"
+  leave_description_of: "The other machines stop admitting devices through %{machine}; devices paired with %{machine} stay paired with it."
   detail_note: "Pair a device or another machine with this machine's invitation to bring it into the group."
+  detail_note_of: "Pair a device or another machine with %{machine}'s invitation to bring it into the group."
   invitation_note: "A device or machine that pairs with this invitation joins «%{name}»."
   summary:
     machine_one: "1 machine"
@@ -4075,6 +4081,8 @@ machines:
     machines_one: "1 machine"
     machines: "%{count} machines"
   move:
+    machine_takes_no_projects: "Accept projects moved here is off on it. Turn it on in Settings → Machine group on that machine."
+    machine_invisible: "It is invisible to the group. Turn that off on that machine itself, in Settings → Machine group."
     menu_item: "Move to machine…"
     show_move: "Show move…"
     title: "Move “%{project}” to a machine"
