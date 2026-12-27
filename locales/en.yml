@@ -2345,20 +2345,20 @@ group:
   intro: "A group links your machines, so a device paired with one can open all of them."
   risk: "A group is one person's machines. Every machine in it can admit devices to the others, and its threads may use the others as far as each machine's settings allow."
   inbound:
-    section: "THREADS FROM OTHER MACHINES"
+    section: "INBOUND"
     title: "What threads on other machines may do here"
     footnote: "This limits only threads acting on their own, never you. Whether this machine's own threads may use tcode_control and the group's other machines is set in Settings → Control."
     off:
-      title: "Nothing"
+      title: "Off"
       description: "Threads on other machines can't see or use this machine. Their machine list says it takes nothing."
     read_only:
       title: "Read only"
       description: "They may read this machine's projects, threads and settings, but not start, change or watch anything."
     dispatch:
-      title: "Only work handed over"
+      title: "Dispatch only"
       description: "They may start threads here and see, message, answer and settle the threads they started. Other threads stay out of their sight."
     all:
-      title: "Everything"
+      title: "All"
       description: "They may do whatever a thread on this machine may do, under the same rules."
   roles:
     section: "THIS MACHINE'S ROLE"
@@ -2394,7 +2394,7 @@ group:
     browser: "To turn it off again, open %{machine}'s browser page, in Settings → Machine group."
     both: "To turn it off again, use %{machine}'s own window or its browser page, in Settings → Machine group."
   members:
-    inbound: "Threads from other machines: %{level}"
+    inbound: "Inbound: %{level}"
     legacy_threads: "Takes threads other machines start"
     legacy_no_threads: "Takes no threads from other machines"
     unsaid: "Has not said what it takes; it may run an older Tcode"
