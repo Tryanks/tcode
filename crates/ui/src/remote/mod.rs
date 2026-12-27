@@ -1882,6 +1882,15 @@ pub(crate) fn connection_label_beside_pair_again(
     connection_line(store, true, cx)
 }
 
+pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+    match &store.connection_state() {
+        tcode_client::ConnectionState::Offline { reason } => {
+            failure_description(reason, saved_of(store, cx).as_ref(), false)
+        }
+        _ => connection_line(store, false, cx),
+    }
+}
+
 fn saved_of(store: &crate::store::WorkspaceStore, cx: &App) -> Option<PairedHost> {
     crate::machines::saved(store.remote_host_id()?, cx)
 }

@@ -255,17 +255,18 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
     );
     host.link
         .set_connection_state(tcode_client::ConnectionState::Offline {
-            reason: tcode_client::ConnectionFailure::Timeout,
+            reason: tcode_client::ConnectionFailure::AccessClosed,
         });
     host.poll();
+    cx.run_until_parked();
     let section =
         cx.new(|cx| GroupSection::new(host.store.clone(), super::super::spaces::for_store, cx));
     let (shown, connection) = cx.update(|cx| {
         (
             section.read(cx).unavailable_line(cx),
-            crate::remote::connection_label(host.store.read(cx), cx),
+            crate::remote::connection_detail(host.store.read(cx), cx),
         )
     });
     assert_eq!(shown.as_ref(), connection);
-    assert_ne!(shown.as_ref(), tr!("remote.hosting_off"));
+    assert_eq!(connection, tr!("remote.failure.closed_hint"));
 }

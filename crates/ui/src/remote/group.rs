@@ -165,7 +165,7 @@ impl GroupSection {
     fn unavailable_line(&self, cx: &App) -> SharedString {
         let store = self.store.read(cx);
         if store.is_remote() {
-            super::connection_label(store, cx).into()
+            super::connection_detail(store, cx).into()
         } else {
             tr!("remote.hosting_off").into()
         }
