@@ -112,10 +112,17 @@ crate::wire::wire_types! {
         Leave, RemoveMachine(String), Admit(String),
         SetLabel { machine: String, ? label: String },
         SetAcceptThreads(bool), SetAcceptProjects(bool), SetAcceptUpdates(bool), SetDeviceAccess(GroupDeviceAccess),
+        SetInbound(Inbound), SetListed(bool), SetViewOnly(bool), SetInvisible(bool),
+        RemoveMachineAndDevices { machine: String, * devices: String },
     }
     pub enum GroupDeviceAccess @copy @default @snake { #[default] Operate, View, None }
-    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub accept_updates: bool, pub device_access: GroupDeviceAccess }
-    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool, ? pub accepts_updates: bool, ? pub version: crate::BuildVersion }
+    pub enum Inbound @copy @default @snake { #[default] Off, ReadOnly, Dispatch, All }
+    pub enum Hidden @copy @snake { No, FromDevices, FromGroup }
+    pub struct MachineRoles @copy @default { ~ pub inbound: Inbound, ! pub listed: bool, ! pub accept_projects: bool, ! pub view_only: bool, ! pub accept_updates: bool, ! pub invisible: bool }
+    pub struct OwnInterfaces @copy @default { ! pub window: bool, ! pub browser: bool }
+    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub accept_updates: bool, pub device_access: GroupDeviceAccess, * pub devices: GroupDeviceInfo }
+    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool, ? pub accepts_updates: bool, ? pub version: crate::BuildVersion, ? pub inbound: Inbound, ? pub hidden: Hidden }
+    pub struct GroupDeviceInfo { pub id: String, pub name: String, ? pub platform: String, ? pub brought_by: String, ! pub window: bool }
     pub enum SpaceAction @tagged {
         Create { name: String }, Rename { id: String, name: String }, Delete { id: String },
         SetProjects { id: String, project_ids: Vec<String> }, RegenerateLink { id: String },
@@ -127,7 +134,7 @@ crate::wire::wire_types! {
     pub struct SpacePolicy { pub agents: AgentScope, pub approval: SpaceApproval, pub terminals: bool, pub git_remote: bool, pub preview: bool, pub computer_use: bool, pub editor: bool }
     pub enum SpaceApproval @copy @snake { Any, NoUnrestricted, ReviewedOnly }
     pub enum DeviceAccess @default @tagged { #[default] Full, Space { space_id: String } }
-    pub struct HostingState { ? pub created_space_id: String, pub enabled: bool, pub expires_in_secs: u64, pub host_id: String, pub host_name: String, ? pub invite: String, pub devices: Vec<HostedDevice>, pub spaces: Vec<SpaceInfo>, pub traverse: Vec<TraverseSourceStatus>, ? pub group: GroupInfo }
+    pub struct HostingState { ? pub created_space_id: String, pub enabled: bool, pub expires_in_secs: u64, pub host_id: String, pub host_name: String, ? pub invite: String, pub devices: Vec<HostedDevice>, pub spaces: Vec<SpaceInfo>, pub traverse: Vec<TraverseSourceStatus>, ? pub group: GroupInfo, ? pub roles: MachineRoles, ? pub own_interfaces: OwnInterfaces }
     pub struct TraverseSourceStatus { pub source: String, pub manifest: TraverseManifestStatus, pub relays: Vec<TraverseRelayStatus>, pub lookups: Vec<TraverseLookupStatus> }
     pub struct TraverseManifestStatus { pub state: TraverseManifestState, ? pub fetched_unix: u64, ? pub error: String }
     pub enum TraverseManifestState @copy @snake { Live, Cached, Bundled, Failed }
@@ -136,6 +143,61 @@ crate::wire::wire_types! {
     pub enum TraverseLookupState @copy @snake { Pending, Ok, Failed }
     pub struct HostedDevice { pub access: DeviceAccess, pub id: String, pub name: String, pub created_unix: u64, ? pub platform: String, ? pub path: PathInfo, ? pub app_version: String, ? pub protocol_version: u32 }
     pub struct PathInfo { pub direct: bool, ? pub relay: String, ! pub lan: bool, ! pub probing_direct: bool }
+}
+
+impl MachineRoles {
+    pub fn fresh() -> Self {
+        Self {
+            inbound: Inbound::All,
+            listed: true,
+            accept_projects: true,
+            view_only: false,
+            accept_updates: true,
+            invisible: false,
+        }
+    }
+
+    pub fn effective_inbound(&self) -> Inbound {
+        if self.invisible {
+            Inbound::Off
+        } else {
+            self.inbound
+        }
+    }
+
+    pub fn takes_projects(&self) -> bool {
+        self.accept_projects && !self.invisible
+    }
+
+    pub fn remote_updates(&self) -> bool {
+        self.accept_updates && !self.invisible && !self.view_only
+    }
+
+    pub fn takes_threads(&self) -> bool {
+        matches!(self.effective_inbound(), Inbound::Dispatch | Inbound::All)
+    }
+
+    pub fn hidden(&self) -> Hidden {
+        match (self.invisible, self.listed) {
+            (true, _) => Hidden::FromGroup,
+            (false, false) => Hidden::FromDevices,
+            (false, true) => Hidden::No,
+        }
+    }
+
+    pub fn device_access(&self) -> GroupDeviceAccess {
+        match (self.invisible, self.view_only) {
+            (true, _) => GroupDeviceAccess::None,
+            (false, true) => GroupDeviceAccess::View,
+            (false, false) => GroupDeviceAccess::Operate,
+        }
+    }
+}
+
+impl OwnInterfaces {
+    pub fn any(&self) -> bool {
+        self.window || self.browser
+    }
 }
 
 impl ControlActivityFilter {

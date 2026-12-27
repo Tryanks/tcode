@@ -76,6 +76,8 @@ fn machine(id: &str, this_machine: bool, accepts_projects: Option<bool>) -> Grou
         accepts_projects,
         accepts_updates: None,
         version: None,
+        inbound: None,
+        hidden: None,
     }
 }
 
@@ -144,6 +146,8 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
             devices: Vec::new(),
             spaces: Vec::new(),
             traverse: Vec::new(),
+            roles: None,
+            own_interfaces: None,
             group: Some(GroupInfo {
                 id: "group".into(),
                 name: "Desk".into(),
@@ -158,6 +162,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
                 accept_projects: true,
                 accept_updates: true,
                 device_access: GroupDeviceAccess::Operate,
+                devices: Vec::new(),
             }),
         })),
     );

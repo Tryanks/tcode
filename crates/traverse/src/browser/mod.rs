@@ -767,6 +767,8 @@ impl Shared {
                     devices: Vec::new(),
                     traverse: Vec::new(),
                     group: None,
+                    roles: None,
+                    own_interfaces: None,
                 }
             }
         };

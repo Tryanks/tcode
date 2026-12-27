@@ -4,7 +4,7 @@ use std::{
     sync::Mutex,
 };
 
-use tcode_client::pairing::{MAX_ADDRS, PairedHost, valid_host_id};
+use tcode_client::pairing::{HiddenClaim, MAX_ADDRS, PairedHost, valid_host_id};
 
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
     let hosts: Vec<PairedHost> =
@@ -65,6 +65,10 @@ pub fn apply_roster(
         if Some(machine.id.as_str()) == local {
             continue;
         }
+        let claim = machine
+            .hidden
+            .zip(machine.revision)
+            .map(|(hidden, revision)| HiddenClaim { hidden, revision });
         match hosts.iter_mut().find(|host| host.host_id == machine.id) {
             Some(host) if machine.member => {
                 host.group_id = Some(roster.id.clone());
@@ -85,6 +89,13 @@ pub fn apply_roster(
                         host.addrs.push(addr.clone());
                     }
                 }
+                if let Some(claim) = claim
+                    && host
+                        .hidden
+                        .is_none_or(|known| claim.revision > known.revision)
+                {
+                    host.hidden = Some(claim);
+                }
             }
             Some(host) => {
                 if host.group_id.as_deref() == Some(roster.id.as_str()) {
@@ -93,20 +104,23 @@ pub fn apply_roster(
                     host.label = None;
                 }
             }
-            None if machine.member => hosts.push(PairedHost {
-                host_id: machine.id.clone(),
-                name: machine.name.clone(),
-                space_id: None,
-                space_name: None,
-                traverse: machine.traverse.clone(),
-                relay: machine.relay.clone(),
-                addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
-                last_connected_unix: None,
-                group_id: Some(roster.id.clone()),
-                group_name: Some(roster.name.clone()),
-                label: machine.label.clone(),
-                version: machine.version.clone(),
-            }),
+            None if machine.member && !claim.is_some_and(|claim| claim.hides_from_devices()) => {
+                hosts.push(PairedHost {
+                    host_id: machine.id.clone(),
+                    name: machine.name.clone(),
+                    space_id: None,
+                    space_name: None,
+                    traverse: machine.traverse.clone(),
+                    relay: machine.relay.clone(),
+                    addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
+                    last_connected_unix: None,
+                    group_id: Some(roster.id.clone()),
+                    group_name: Some(roster.name.clone()),
+                    label: machine.label.clone(),
+                    version: machine.version.clone(),
+                    hidden: claim,
+                })
+            }
             None => {}
         }
     }
@@ -210,6 +224,7 @@ mod tests {
             group_name: None,
             label: None,
             version: None,
+            hidden: None,
         }
     }
 

@@ -1,7 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use tcode_protocol::{
-    BuildVersion, MachineRequest, MachineResponse, ProtocolError, UpdateReply, UpdateRequest,
+    BuildVersion, Hidden, Inbound, MachineRequest, MachineResponse, MachineRoles, ProtocolError,
+    UpdateReply, UpdateRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub struct MachineInfo {
     pub accepts_projects: Option<bool>,
     pub accepts_updates: Option<bool>,
     pub version: Option<BuildVersion>,
+    pub inbound: Option<Inbound>,
+    pub hidden: Option<Hidden>,
     pub reachable: Option<bool>,
     pub protocol_ok: Option<bool>,
     pub relayed: Option<bool>,
@@ -46,6 +49,7 @@ pub enum MachineCall {
 pub struct MachineLink {
     serving: Arc<Mutex<Option<async_channel::Sender<MachineCall>>>>,
     served: Arc<Mutex<Vec<async_channel::Sender<()>>>>,
+    roles: Arc<Mutex<(MachineRoles, Vec<async_channel::Sender<()>>)>>,
 }
 
 impl MachineLink {
@@ -76,6 +80,26 @@ impl MachineLink {
             let _ = sender.try_send(());
         }
         served.push(sender);
+        receiver
+    }
+
+    pub fn set_roles(&self, roles: MachineRoles) {
+        let mut held = self.roles.lock().unwrap();
+        if held.0 == roles {
+            return;
+        }
+        held.0 = roles;
+        held.1
+            .retain(|watcher| watcher.try_send(()).is_ok() || !watcher.is_closed());
+    }
+
+    pub fn roles(&self) -> MachineRoles {
+        self.roles.lock().unwrap().0
+    }
+
+    pub fn role_changes(&self) -> async_channel::Receiver<()> {
+        let (sender, receiver) = async_channel::bounded(1);
+        self.roles.lock().unwrap().1.push(sender);
         receiver
     }
 
@@ -137,6 +161,7 @@ impl MachineLink {
 pub const NO_GROUP: &str = "no_group";
 pub const MACHINE_UNREACHABLE: &str = "machine_unreachable";
 pub const NOT_MEMBER: &str = "not_member";
+pub const MACHINE_REMOVED: &str = "machine_removed";
 pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MACHINE_REFUSES: &str = "machine_refuses";
 
