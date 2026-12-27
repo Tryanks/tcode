@@ -10,6 +10,7 @@ pub(super) struct PendingMoved {
     pane: Option<WeakEntity<ThreadPanel>>,
     moved: bool,
     asked: bool,
+    fallbacks: Option<Vec<String>>,
 }
 
 pub(crate) struct MachineThread {
@@ -17,6 +18,7 @@ pub(crate) struct MachineThread {
     pub thread_id: String,
     pub position: Option<u64>,
     pub moved: bool,
+    pub fallbacks: Option<Vec<String>>,
 }
 
 impl AppShell {
@@ -136,6 +138,7 @@ impl AppShell {
                 thread_id: session_id.to_owned(),
                 position: None,
                 moved: true,
+                fallbacks: None,
             },
             Some(pane.clone()),
             window,
@@ -201,7 +204,8 @@ impl AppShell {
         store: &Entity<WorkspaceStore>,
         thread_id: String,
         position: Option<u64>,
-        unplaced: impl FnOnce(Option<ProtocolError>, &mut Window, &mut Context<Self>) + 'static,
+        unplaced: impl FnOnce(&mut Self, Option<ProtocolError>, &mut Window, &mut Context<Self>)
+        + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -216,13 +220,14 @@ impl AppShell {
                         thread_id,
                         position,
                         moved: true,
+                        fallbacks: None,
                     },
                     None,
                     window,
                     cx,
                 ),
-                Ok(None) => unplaced(None, window, cx),
-                Err(error) => unplaced(Some(error), window, cx),
+                Ok(None) => unplaced(shell, None, window, cx),
+                Err(error) => unplaced(shell, Some(error), window, cx),
             },
         );
     }
@@ -253,6 +258,7 @@ impl AppShell {
                 pane: pane.map(|pane| pane.downgrade()),
                 moved: target.moved,
                 asked: false,
+                fallbacks: target.fallbacks,
             };
             let waiting = self
                 .pending_moved
@@ -384,17 +390,41 @@ impl AppShell {
                 return;
             }
             let pending = shell.pending_moved.remove(at);
-            match error {
-                None => shell.find_moved_thread(
-                    &store,
-                    thread.session_id,
-                    pending.position,
-                    anchor_missing,
-                    window,
-                    cx,
-                ),
-                error => anchor_missing(error, window, cx),
+            if error.is_some() {
+                return anchor_missing(error, window, cx);
             }
+            let fallbacks = pending.fallbacks.unwrap_or_else(|| {
+                let here = crate::address::machine_of(&store, cx);
+                let mut machines = store.read(cx).machines_lived_on();
+                machines.retain(|machine| Some(machine) != here.as_ref());
+                machines
+            });
+            let position = pending.position;
+            shell.find_moved_thread(
+                &store,
+                thread.session_id.clone(),
+                position,
+                move |shell, error, window, cx| {
+                    let mut fallbacks = fallbacks.into_iter();
+                    match (error, fallbacks.next()) {
+                        (None, Some(machine)) => shell.follow_machine_thread(
+                            MachineThread {
+                                machine,
+                                thread_id: thread.session_id,
+                                position,
+                                moved: false,
+                                fallbacks: Some(fallbacks.collect()),
+                            },
+                            None,
+                            window,
+                            cx,
+                        ),
+                        (error, _) => anchor_missing(error, window, cx),
+                    }
+                },
+                window,
+                cx,
+            );
         });
     }
 
@@ -410,6 +440,7 @@ impl AppShell {
                 thread_id: anchor.thread_id.clone(),
                 position: anchor.position,
                 moved: false,
+                fallbacks: None,
             },
             None,
             window,

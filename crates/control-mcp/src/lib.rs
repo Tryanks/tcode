@@ -116,6 +116,26 @@ macro_rules! define_control_ops {
 
 with_control_tools!(define_control_ops);
 
+impl ControlOp {
+    pub fn project_ids_mut(&mut self) -> Vec<&mut String> {
+        fn scoped(scope: &mut Option<tcode_core::control::ControlScope>) -> Vec<&mut String> {
+            match scope {
+                Some(tcode_core::control::ControlScope::Projects(ids)) => ids.iter_mut().collect(),
+                _ => Vec::new(),
+            }
+        }
+        match self {
+            Self::ListThreads(p) => scoped(&mut p.scope),
+            Self::Search(p) => scoped(&mut p.scope),
+            Self::ReviewCandidates(p) => scoped(&mut p.scope),
+            Self::GetGit(p) => p.project_id.iter_mut().collect(),
+            Self::StartThread(p) => p.project_id.iter_mut().collect(),
+            Self::MoveThread(p) => vec![&mut p.project_id],
+            _ => Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThreadAccess {
     pub enabled: bool,

@@ -47,7 +47,8 @@ impl AppState {
                         .to_owned(),
                 ));
             }
-            let op = ControlOp::parse(&tool, args).map_err(failed)?;
+            let mut op = ControlOp::parse(&tool, args).map_err(failed)?;
+            self.name_moved_projects(&mut op);
             if let Some(refusal) = self.inbound_refusal(&peer.id, &op) {
                 return Err(refusal);
             }

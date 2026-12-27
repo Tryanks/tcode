@@ -1857,6 +1857,10 @@ impl WorkspaceStore {
         self.index_replica.1.iter().find(|project| project.id == id)
     }
 
+    pub(crate) fn mentioned_project(&self, id: &str) -> Option<&Project> {
+        tcode_core::project::mentioned_project(&self.index_replica.1, id)
+    }
+
     pub fn last_project_id(&self) -> Option<&str> {
         self.settings_replica.last_project_id.as_deref()
     }

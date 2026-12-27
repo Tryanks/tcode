@@ -17,6 +17,7 @@ crate::serde_types! {
         = quick_chat: bool,
         ? icon_path: Option<PathBuf>,
         = permission_defaults: BTreeMap<String, String>,
+        ? former_id: Option<String>,
         created_at: u64,
     }
 }
@@ -32,9 +33,21 @@ impl Project {
             quick_chat: false,
             icon_path: None,
             permission_defaults: BTreeMap::new(),
+            former_id: None,
             created_at: now_secs(),
         }
     }
+}
+
+pub fn mentioned_project<'a>(projects: &'a [Project], id: &str) -> Option<&'a Project> {
+    projects
+        .iter()
+        .find(|project| project.id == id)
+        .or_else(|| {
+            projects
+                .iter()
+                .find(|project| project.former_id.as_deref() == Some(id))
+        })
 }
 
 pub fn project_name_from_root(root: &Path) -> String {
@@ -588,6 +601,7 @@ mod tests {
                 quick_chat: false,
                 icon_path: None,
                 permission_defaults: Default::default(),
+                former_id: None,
                 created_at: 1,
             },
             Project {
@@ -597,6 +611,7 @@ mod tests {
                 quick_chat: false,
                 icon_path: None,
                 permission_defaults: Default::default(),
+                former_id: None,
                 created_at: 2,
             },
             Project {
@@ -606,6 +621,7 @@ mod tests {
                 quick_chat: false,
                 icon_path: None,
                 permission_defaults: Default::default(),
+                former_id: None,
                 created_at: 15,
             },
         ];

@@ -159,6 +159,7 @@ fn seed(dir: &Path) -> Seeded {
         quick_chat: false,
         icon_path: None,
         permission_defaults: Default::default(),
+        former_id: None,
         created_at: 1,
     };
     let mut on_root = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
@@ -497,4 +498,57 @@ fn a_project_move_drops_the_exited_tabs_of_moved_threads() {
     .unwrap();
     desk.subscribe(status);
     assert_eq!(desk.status_until(|_| true).terminals, []);
+}
+
+#[test]
+fn an_agent_in_a_moved_thread_reaches_its_project_by_the_old_id_and_is_told_where_older_threads_stayed()
+ {
+    let (desk_dir, laptop_dir) = (TestDir::new("desk"), TestDir::new("laptop"));
+    let seeded = seed(&desk_dir.0, 1024);
+    let stayed = SessionMeta::new(ProviderKind::Codex, desk_dir.0.clone(), None);
+    let store = SessionStore::open_at(desk_dir.0.join("store")).unwrap();
+    store.upsert_meta(&stayed).unwrap();
+    store.close().unwrap();
+    let harness = scripted_provider(ProviderKind::Codex);
+    let mut services = HostServices {
+        provider_launcher: harness.launcher.clone(),
+        ..Default::default()
+    };
+    services.start_mcp_servers(false);
+    let desk = Machine::start(&desk_dir.0, "Desk");
+    let laptop = Machine::start_with(&laptop_dir.0, "Laptop", services);
+    pair_for_moves(&desk, &laptop);
+    move_to(&desk, &laptop, &laptop_dir.0.join("code").join("app")).unwrap();
+    desk.moves_until(|m| !m.is_empty());
+    desk.moves_until(|m| m.is_empty());
+    let (projects, _) = laptop.listed();
+    let [project] = projects.as_slice() else {
+        panic!("the laptop lists {projects:?}")
+    };
+
+    laptop
+        .command(Command::SendTurn {
+            session_id: seeded.threads[0].id.clone(),
+            text: "Look back".into(),
+            attachment_paths: Vec::new(),
+        })
+        .unwrap();
+    let options = harness.launches.recv_blocking().unwrap();
+    begin_turn(&harness, "turn-2");
+    let tools = McpClient::connect_server(&options, agent::McpRegistration::SERVER_NAME_CONTROL);
+
+    let git = tools
+        .call(
+            "get_git",
+            json!({"project_id": "desk-project", "what": "status"}),
+        )
+        .unwrap();
+    assert_eq!(git["project_id"], json!(project.id));
+    let refused = tools
+        .call("get_thread", json!({"thread_id": stayed.id}))
+        .unwrap_err();
+    assert!(
+        refused.contains(&format!("unknown thread: {}", stayed.id)) && refused.contains(&desk.id()),
+        "{refused}"
+    );
 }
