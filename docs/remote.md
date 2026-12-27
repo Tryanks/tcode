@@ -310,39 +310,45 @@ that was already open included. Choosing a wider one does not ask. While a
 machine is below **May operate** it takes no threads and no
 projects from the other machines either, whatever its two switches held.
 
-### Start a thread on another machine
+### Use another machine from a thread
 
-A thread can start a thread on another machine of its group, to run work
-where that machine's code, tools or hardware are. A thread does this through
-`tcode_control`, with two tools:
+A thread can use the other machines of its group: read and operate their
+threads and projects, and start threads there to run work where that
+machine's code, tools or hardware are. A thread does this through
+`tcode_control`:
 
-- `list_machines` lists the group's machines: each one's id, its name, whether
-  it answered, whether it takes threads and projects, and whether it runs the
-  same protocol.
+- `list_machines` lists the group's other machines: each one's id, its name,
+  whether it answered, its **Inbound** setting, whether it takes projects, and
+  whether it runs the same protocol. A machine invisible to the group is not
+  listed.
+- Every tool that a thread uses on its own machine to read or operate threads
+  and projects takes a machine too, and then runs on that machine: the ids in
+  the call and in its answer are that machine's. A thread there is linked as
+  `tcode-thread://<thread_id>@<machine_id>`, a project as
+  `tcode-project://<id>@<machine_id>`, and a model as
+  `tcode-agent://…?machine=<machine_id>`; a link you give a thread with a
+  machine in it is read or used on that machine.
 - `start_thread_on_machine` starts a thread with a first message in a project
-  that machine already has. The other tools that read threads and projects,
-  send messages, interrupt or cancel, watch threads and answer a question
-  take the machine too. A thread elsewhere is linked as
-  `tcode-thread://<thread_id>@<machine_id>`.
+  that machine already has.
 
 `start_thread_on_machine` is a tool of its own, separate from
 `start_thread`: whether a call needs your approval is the Harness's
-permission mode to decide for each of them, as for any other tool. A thread
-is offered both tools only while **Let threads use tcode_control** and **Let
-threads start threads on other machines of the group** are on in **Settings →
+permission mode to decide for each of them, as for any other tool. Calls
+that cannot be undone or leave the machine are for the user to ask for on
+every machine; that is an instruction to the model, not something Tcode
+enforces. A thread is offered `list_machines`, `start_thread_on_machine` and
+the machine of the other tools only while **Let threads use tcode_control**
+and **Let threads use the other machines of the group** are on in **Settings →
 Control** (the second is on by default) and this machine is in a group. With
-either off, threads on this machine are not offered them. Threads on other
-machines can still ask this machine, unless **Let threads use tcode_control**
-is off here.
+either off, threads on this machine cannot see or use the other machines.
 
 The thread starts in a project the other machine already has, on that
-machine's code as it is there. Nothing goes with it but its first message: no
-files, no attachments. That machine's Harnesses, models, profiles and
+machine's code as it is there. Its first message goes with it, and so do its
+attachments, which the other machine keeps in its own attachments folder; a
+message sent to a thread there carries its attachments the same way. Other
+files do not go. That machine's Harnesses, models, profiles and
 **Settings → Control** apply, including the models listed under **Available
-models** there, which limit the threads the group's other machines start. The
-other machine must have **Accept threads other machines start here** on, must
-let the group's devices operate it and must have **Let threads use
-tcode_control** on.
+models** there, which limit the threads the group's other machines start.
 
 The thread runs as a thread this machine starts does: a subagent with the
 permissions **Who answers a subagent's approvals** gives subagents in
@@ -393,24 +399,30 @@ as a non-member, and checks the group every ten minutes. When the machine that
 started a thread leaves or is removed from the group, the thread carries on
 there as an ordinary thread and owes no report.
 
-A thread on another machine reaches this machine's projects, providers and
-models, and of its threads only those its own machine started here. Every
-other thread is not listed and is refused as unknown. On the threads its
-machine started here it may ask only for the following:
+What threads on other machines may do on this one is this machine's
+**Inbound** setting in **Settings → Machine group**, one of four:
 
-- read them, and search inside them;
-- send a message to one;
-- interrupt, cancel, steer a queued message or drop one;
-- watch them, and cancel a watch;
-- answer a pending question of one.
+- **Off**: nothing. A machine invisible to the group is off whatever is chosen.
+- **Read only**: read any thread and project here, and list and search them.
+  Nothing that changes something, watches or starts a thread.
+- **Dispatch only**: list the projects and models, start threads here (not by
+  forking one), and of the threads here only those their own machine started:
+  read and search them, send them messages, interrupt, cancel, steer a queued
+  message or drop one, watch them, answer their questions, and answer an
+  approval or settle a subagent their own thread started here. Other threads
+  are not listed or counted, and cannot be reached.
+- **All**, the default: what a thread of this machine may do, by the same
+  rules; a thread answers approvals only of its own subagents, and a model
+  change is checked against this machine's models.
 
-Beyond those it may start a thread here, and answer an approval or settle a
-subagent that its own thread started here. It may not delete or rewind
-threads, use Git, pull requests or terminals, change settings, create or move
-projects, search across threads, or start threads from here on a third
-machine. A message from another machine is never the user's consent: what it
-does here is done as an agent's, and it answers no approval except its own
-subagent's.
+A refusal says which setting refused it. Narrowing the setting, or making the
+machine invisible, ends the watches that fall outside it that have not fired;
+the watching thread is told the watch ended. The setting limits only what
+threads on other machines ask directly: a thread one of them started here
+then runs as this machine's own thread does. What one machine owes another,
+such as a report, an answer it was asked for or a cancel of its own subagent,
+arrives whatever the setting. A message from another machine is never the
+user's consent: what it does here is done as an agent's.
 
 A space member's turn reaches no other machine: `list_machines` and
 `start_thread_on_machine` are refused in it.
@@ -1375,16 +1387,11 @@ group's devices only view it or not open it (see
 
 A group's trust is mutual. A member machine can start threads on another
 member, and the threads run there under the accounts, Harnesses and
-permissions of that machine's user, whenever that machine has **Accept threads
-other machines start here** on, which it has by default. Group only machines
-you would let act for each other. A thread started that way runs with the
-permissions that machine gives a thread it starts itself. On a machine that
-accepts threads, another member's threads can start threads, read and use the
-projects, providers and models, and read, message, interrupt, cancel, watch and
-answer questions only for threads their own machine started there. Every other
-thread is not listed and is refused as unknown; they cannot delete or rewind
-threads, run Git, pull requests or terminals, or change settings (see
-[Start a thread on another machine](#start-a-thread-on-another-machine)). A
+permissions of that machine, as far as that machine's **Inbound** setting
+lets them; it is **All** by default, which lets them do there what its own
+threads may. A thread started that way runs with the permissions that machine
+gives a thread it starts itself (see
+[Use another machine from a thread](#use-another-machine-from-a-thread)). A
 message from another machine is never the user's consent, and a space member's
 turn reaches no other machine.
 
@@ -1456,7 +1463,7 @@ list in memory and writes it back.
 | A machine reads **Not open to the group's other devices** | That machine's **Other devices of the group** is set to **May not open**. The device is still paired and does not retry. Set it back to **May operate** or **May only view** in **Settings → Machine group** on that machine. |
 | **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | That machine's **Other devices of the group** is **May only view**: you can read it and change nothing. Set it to **May operate** on that machine. Its own window, a space member and a headless machine's browser login are not affected. |
 | A thread card reads **Cannot be reached** | The machine the thread was started on did not answer, and the thread was running when it was last heard from; it may still be running. A cancel, interrupt or settle waits (**Will be cancelled when ‹machine› is back**) and is sent when the machine can be reached. **Its machine left the group** means the machine is no longer a member. |
-| A thread is not offered the tools to start a thread on another machine, or the other machine refuses it | Check that this machine is in a group and that **Let threads use tcode_control** and **Let threads start threads on other machines of the group** are on in **Settings → Control**. On the other machine check that **Accept threads other machines start here** is on, **Other devices of the group** is **May operate** and **Let threads use tcode_control** is on. |
+| A thread is not offered the tools to use another machine, or the other machine refuses it | Check that this machine is in a group and that **Let threads use tcode_control** and **Let threads use the other machines of the group** are on in **Settings → Control**. The refusal names the other machine's **Inbound** setting; change it in **Settings → Machine group** there. |
 | A move stays paused | The line says why. **‹machine› cannot be reached; the move continues when it can**, **‹machine› no longer accepts projects; the move continues once it does** and **This machine reaches no group now; the move continues when it does** continue by themselves, trying again up to every two minutes; **Try again** retries at once. **Paused: ‹machine› runs a different Tcode version**, **Paused: ‹machine› is no longer in this machine's group** and **Paused: ‹reason›** wait: fix the cause and press **Try again** in **Show move…**, or **Cancel move**. The project stays read-only meanwhile. |
 | A project's composer reads **This project is moving to ‹machine›.** | The project is moving and stays read-only until the move ends or is cancelled. **Show move…** in the project's menu opens it. If it reads **‹machine› was told to finish and has not answered**, wait for the machine, or use **Continue here anyway** knowing the project may then exist on both. |
 | **Move to machine…** says a machine **does not take projects from the group now** | On that machine, in **Settings → Machine group**, switch on **Accept projects other machines move here** and set **Other devices of the group** to **May operate**. Under **Cannot move now** the dialog names anything else in the way. |
