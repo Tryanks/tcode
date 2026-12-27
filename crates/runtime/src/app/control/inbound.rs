@@ -227,7 +227,7 @@ impl AppState {
             )
         } else if !roles.accept_updates {
             Some(
-                "Can be updated from elsewhere is off on this machine; it updates only from its \
+                "\"Can be updated from elsewhere\" is off on this machine; it updates only from its \
                  own interface.",
             )
         } else {
