@@ -264,9 +264,6 @@ impl AppState {
             })
     }
 
-    /// An operation a lead asks of its own subagent on another machine is owed to it rather
-    /// than asked: it reaches it whatever that machine lets other threads do, and one that
-    /// cannot be sent now is sent when it can be.
     fn owed_op_call(
         &mut self,
         caller: &Caller,
@@ -608,8 +605,6 @@ impl AppState {
         });
     }
 
-    /// Owes a subagent on another machine `op`, bound to the latest turn of it this machine
-    /// heard of, so that sent late it cannot stop a turn begun after.
     fn owe_child_op(
         &mut self,
         lead: &str,
@@ -700,9 +695,6 @@ impl AppState {
         Ok(())
     }
 
-    /// The lead's batch settle reaches its subagents on other machines only when the user
-    /// asked for it from a device of their own: a member of a shared space reaches no other
-    /// machine.
     pub(in crate::app) fn settle_remote_children(&mut self, lead: &str, cx: &mut HostCx) {
         if cx.space.is_some() {
             return;
@@ -760,8 +752,6 @@ impl AppState {
         cx.spawn_background(async move { answer.recv().await.unwrap_or(Ok(())) })
     }
 
-    /// Tells each subagent on another machine that its lead's harness took its report, until
-    /// that machine has heard it.
     pub(super) fn send_report_taken_to(&mut self, machine: Option<&str>, cx: &mut HostCx) {
         let due: Vec<(String, RemoteChild)> = self
             .sessions

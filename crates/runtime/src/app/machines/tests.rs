@@ -568,7 +568,6 @@ impl Index {
     }
 }
 
-/// Plays the lead's turns until every `wanted` text has reached it, as a turn or a steer.
 fn lead_is_told(harness: &ScriptedProvider, wanted: &[&str]) {
     let mut told = String::new();
     let mut turns = 0;
@@ -697,8 +696,6 @@ fn an_interrupt_that_arrives_after_its_turn_ended_does_not_stop_a_later_turn() {
     }
 }
 
-/// The laptop started the thread, but the desk's call came back unreachable: the desk holds only
-/// its record of the dispatch, and the child's report still finds the lead through it.
 #[test]
 fn a_report_reaches_a_lead_that_lost_the_receipt_of_its_dispatch() {
     let mut pair = pair("lost-receipt");

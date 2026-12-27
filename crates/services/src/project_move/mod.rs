@@ -390,10 +390,8 @@ pub struct Staged {
     pub git: bool,
     pub thread_ids: Vec<String>,
     pub parts: Vec<MovePart>,
-    /// The machine that began the move; absent in a staging begun before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_machine: Option<String>,
-    /// The project's id on `from_machine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
 }

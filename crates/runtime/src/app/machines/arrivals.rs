@@ -328,8 +328,6 @@ impl AppState {
 }
 
 impl AppState {
-    /// Whether a check on, or the clean-up of, move `move_id` comes from the machine that began
-    /// it. A staging begun before its origin was kept is any member's to check.
     fn move_is_from(&self, peer: &MachinePeer, move_id: &str) -> bool {
         if let Some(arrived) = self.moves.arrived.get(move_id) {
             return arrived
@@ -343,8 +341,6 @@ impl AppState {
             .is_none_or(|staged| staged.from_machine.is_none_or(|from| from == peer.id))
     }
 
-    /// Owes every machine holding a reference to a thread that just arrived here the news
-    /// that it lives here now.
     fn tell_where_it_lives(&mut self, meta: &SessionMeta, cx: &mut HostCx) {
         let Some(here) = self.machine_work.this_machine.clone() else {
             return self.tell_where_it_lives_later(meta.id.clone(), cx);
