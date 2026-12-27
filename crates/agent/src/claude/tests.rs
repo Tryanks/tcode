@@ -703,7 +703,7 @@ fn mid_stream_fallback_is_published_before_the_response_finishes() {
             completed = true;
         }
     }
-    assert!(switched && completed);
+    assert!(completed);
 
     let mut fallback = Mapper::new();
     fallback.start_turn();

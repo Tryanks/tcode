@@ -1937,12 +1937,9 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
         assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, .. } if request_id == "81");
         let resp = sent(&mut actor).await;
         assert_eq!(
-            (resp.get("error"), &resp),
-            (
-                None,
-                &j(
-                    r#"{"id":81,"result":{"action":"accept","content":{"active":true,"age":42,"choice":"wire-b","name":"Ada","tags":["red-wire","blue-wire"],"named":"wire-2","bare":"y"}}}"#
-                )
+            resp,
+            j(
+                r#"{"id":81,"result":{"action":"accept","content":{"active":true,"age":42,"choice":"wire-b","name":"Ada","tags":["red-wire","blue-wire"],"named":"wire-2","bare":"y"}}}"#
             )
         );
     });

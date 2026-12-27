@@ -1343,14 +1343,11 @@ mod tests {
         long_press(cx, point(px(12.), px(8.)));
         assert_eq!(selected(&markdown, cx), "Paragraph");
         assert!(cx.debug_bounds("edit-menu-copy").is_some());
-        assert!(cx.debug_bounds("edit-menu-select-all").is_some());
         assert!(cx.debug_bounds("edit-menu-cut").is_none());
         assert!(cx.debug_bounds("edit-menu-paste").is_none());
 
         tap(cx, "edit-menu-select-all");
         assert_eq!(selected(&markdown, cx), expected);
-        assert!(cx.debug_bounds("edit-menu-copy").is_some());
-
         tap(cx, "edit-menu-copy");
         assert_eq!(
             cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),

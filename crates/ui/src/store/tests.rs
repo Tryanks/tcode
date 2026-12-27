@@ -503,8 +503,6 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
         crate::test_client::push_event(&incoming, topic, event);
     }
     cx.run_until_parked();
-    cx.run_until_parked();
-    cx.run_until_parked();
     let ids = |store: &WorkspaceStore, profile: &str| {
         store
             .picker_models_for_profile(profile)

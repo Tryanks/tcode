@@ -484,7 +484,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
             ),
         )]);
         cx.run_until_parked();
-        cx.run_until_parked();
         cx.simulate_mouse_move(
             from + (to - from) * (step as f32 / 8.),
             Some(MouseButton::Left),

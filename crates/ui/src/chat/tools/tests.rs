@@ -228,7 +228,6 @@ fn turn_events(prompt: &str, body: impl IntoIterator<Item = agent::AgentEvent>) 
 fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut TestAppContext) {
     use crate::store::SubThreadState;
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    crate::set_locale("en");
     let (waited, ag, command, ended) = (
         "toolu_waited",
         "toolu_agent",
@@ -284,12 +283,11 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
 #[gpui::test]
 fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    crate::set_locale("en");
-    let output = (1..=600)
-        .map(|line| format!("line {line} of the result"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(output.len() > tcode_protocol::OUTPUT_PREVIEW_BYTES);
+    let output = format!(
+        "header{}\n{}",
+        " ".repeat(tcode_protocol::OUTPUT_PREVIEW_BYTES),
+        numbered(32)
+    );
     let log = turn_events(
         "Dump it.",
         [ev::completed(item::tool(
@@ -304,20 +302,20 @@ fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
     thread.open_work_log("long", cx);
     click(cx, "activity-row-long");
     assert!(shows(cx, "load-output-long"), "the preview offers the rest");
+    let more = "tool-text-long-output-more";
+    assert!(!shows(cx, more));
     click(cx, "load-output-long");
     thread
         .live
         .driver
-        .settle_until(cx, "the whole output", |cx| !shows(cx, "load-output-long"));
-    click(cx, "tool-text-long-output-more");
-    assert!(shows(cx, "tool-text-long-output"));
+        .settle_until(cx, "the whole output", |cx| cx.debug_bounds(more).is_some());
+    assert!(!shows(cx, "load-output-long"));
     thread.shutdown(cx);
 }
 
 #[gpui::test]
 fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    crate::set_locale("en");
     assert!(numbered(300).len() > tcode_protocol::OUTPUT_PREVIEW_BYTES);
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("count", 300));
     thread.open_work_log("count", cx);
@@ -340,7 +338,6 @@ fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    crate::set_locale("en");
     let lines = 25_000;
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("long", lines));
     thread.open_work_log("long", cx);
@@ -419,7 +416,6 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
 #[gpui::test]
 fn computer_and_preview_calls_keep_separate_windows_and_screenshots(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    crate::set_locale("en");
     let (thread, cx) = ToolThread::open(cx, include_str!("fixtures/run.jsonl"));
     let observe = "toolu_010000000000000000000041:toolu_010000000000000000000042";
     let act = "toolu_010000000000000000000047";

@@ -816,10 +816,17 @@ mod tests {
                 accepted,
                 "{argv:?}"
             );
-            if !matches!(op, PluginOp::RemoveMarketplace { .. }) {
-                let scope_at = argv.iter().position(|arg| arg == "--scope").unwrap();
-                assert!(["user", "project"].contains(&argv[scope_at + 1].as_str()));
-            }
+            let expected_scope = match op {
+                PluginOp::RemoveMarketplace { .. } => None,
+                PluginOp::AddMarketplace { .. } => Some("user"),
+                _ => Some("project"),
+            };
+            let scope_at = argv.iter().position(|arg| arg == "--scope");
+            assert_eq!(
+                scope_at.map(|i| argv[i + 1].as_str()),
+                expected_scope,
+                "{argv:?}"
+            );
         }
 
         assert!(

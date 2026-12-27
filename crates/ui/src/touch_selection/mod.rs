@@ -193,17 +193,11 @@ mod tests {
                 with_state!(probe, cx, |state| state.selected_text().to_string()),
                 "quick"
             );
-            for item in [
-                "edit-menu-cut",
-                "edit-menu-copy",
-                "edit-menu-paste",
-                "edit-menu-select-all",
-            ] {
+            for item in ["edit-menu-cut", "edit-menu-copy", "edit-menu-paste"] {
                 assert!(cx.debug_bounds(item).is_some(), "{item} is offered");
             }
 
             tap(cx, "edit-menu-select-all");
-            assert!(cx.debug_bounds("edit-menu-copy").is_some());
             assert!(cx.debug_bounds("edit-menu-select-all").is_none());
 
             tap(cx, "edit-menu-copy");

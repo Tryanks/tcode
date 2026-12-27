@@ -829,7 +829,6 @@ fn switching_language_retitles_the_window(cx: &mut TestAppContext) {
     host.send([ev_status(status)]);
     show(&shell, "draft-1", cx);
     cx.run_until_parked();
-    cx.run_until_parked();
     crate::settings::assert_follows_language_switch(cx, "chat.new_thread", |cx| {
         cx.window_title().expect("the shell titles its window")
     });

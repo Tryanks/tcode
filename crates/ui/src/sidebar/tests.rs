@@ -880,28 +880,24 @@ fn a_flat_thread_menu_reaches_its_projects_menu(cx: &mut TestAppContext) {
     let (_, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
     resize(cx, 900., 900.);
     draw_settled(cx);
-    let submenu_opens = |row: &'static str, cx: &mut VisualTestContext| {
+    let open_last = |row: &'static str, cx: &mut VisualTestContext| {
         let row = cx.debug_bounds(row).expect(row).center();
         cx.simulate_mouse_down(row, gpui::MouseButton::Right, Default::default());
         cx.simulate_mouse_up(row, gpui::MouseButton::Right, Default::default());
         draw_settled(cx);
         cx.simulate_keystrokes("up right");
         draw_settled(cx);
-        (0..30).any(|index| {
-            cx.debug_bounds(Box::leak(
-                format!("menu-item-{index}-submenu").into_boxed_str(),
-            ))
-            .is_some()
-        })
+        assert!(cx.debug_bounds("tcode-popup-menu").is_some());
     };
-    assert!(
-        !submenu_opens("sidebar-thread-chat", cx),
-        "a quick thread has no project to act on"
-    );
+    open_last("sidebar-thread-chat", cx);
     cx.simulate_keystrokes("escape");
     draw_settled(cx);
+    assert!(
+        cx.debug_bounds("tcode-popup-menu").is_none(),
+        "a quick thread has no project submenu to dismiss first"
+    );
 
-    assert!(submenu_opens("sidebar-thread-thread", cx));
+    open_last("sidebar-thread-thread", cx);
     cx.simulate_keystrokes("enter");
     draw_settled(cx);
     assert!(
@@ -1107,7 +1103,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     });
     let (store, incoming, sidebar) = (&shelf.host.store, &shelf.host.incoming, &shelf.sidebar);
     cx.run_until_parked();
-    cx.run_until_parked();
     cx.simulate_resize(size(px(393.), px(852.)));
     draw(cx);
     let list = sidebar.read_with(cx, |s, _| s.flat_list_state.clone());
@@ -1160,7 +1155,6 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
             summary: Default::default(),
         }),
     );
-    cx.run_until_parked();
     cx.run_until_parked();
     draw(cx);
     assert_eq!(listed(cx)[0], lifted);

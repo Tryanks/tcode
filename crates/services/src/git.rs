@@ -695,13 +695,10 @@ pub(crate) mod tests {
         assert!(working.error.is_none());
         assert_eq!(working.changes.len(), 2);
         assert_eq!(working.texts.len(), working.changes.len());
-        assert!(working.changes.iter().any(|change| {
-            change.path.ends_with("untracked.txt") && change.kind == FileChangeKind::Create
-        }));
         let tracked_index = working
             .changes
             .iter()
-            .position(|change| change.path.ends_with("tracked.txt"))
+            .position(|change| Path::new(&change.path).ends_with("tracked.txt"))
             .unwrap();
         assert_eq!(
             working.texts[tracked_index].old.as_deref(),
@@ -713,6 +710,10 @@ pub(crate) mod tests {
             .iter()
             .position(|change| change.path.ends_with("untracked.txt"))
             .unwrap();
+        assert_eq!(
+            working.changes[untracked_index].kind,
+            FileChangeKind::Create
+        );
         assert!(working.texts[untracked_index].old.is_none());
         assert_eq!(working.texts[untracked_index].new.as_deref(), Some("new\n"));
         git(&["add", "."]);
@@ -720,7 +721,14 @@ pub(crate) mod tests {
         let branch = load_git_diff(&root, GitDiffScope::Branch, Some(base), false);
         assert!(branch.error.is_none());
         assert_eq!(branch.changes.len(), 2);
-        assert_eq!(branch.texts.len(), branch.changes.len());
+        for (change, text) in working.changes.iter().zip(&working.texts) {
+            let index = branch
+                .changes
+                .iter()
+                .position(|c| c.path == change.path)
+                .unwrap();
+            assert_eq!(&branch.texts[index], text);
+        }
         let _ = std::fs::remove_dir_all(temp);
     }
 
@@ -733,7 +741,6 @@ pub(crate) mod tests {
         let result = load_git_diff(&root, GitDiffScope::WorkingTree, None, false);
 
         assert!(result.error.is_none());
-        assert_eq!(result.texts.len(), result.changes.len());
         let deleted_index = result
             .changes
             .iter()
@@ -769,9 +776,8 @@ pub(crate) mod tests {
         let ignored = load_git_diff(&root, GitDiffScope::WorkingTree, None, true);
 
         assert_eq!(normal.changes.len(), 1);
-        assert_eq!(normal.texts.len(), normal.changes.len());
         assert!(ignored.changes.is_empty());
-        assert_eq!(ignored.texts.len(), ignored.changes.len());
+        assert!(ignored.texts.is_empty());
 
         let _ = std::fs::remove_dir_all(temp);
     }
@@ -788,7 +794,6 @@ pub(crate) mod tests {
         assert!(result.changes[0].path.ends_with("renamed.txt"));
         assert_eq!(result.texts[0].old.as_deref(), Some("initial\n"));
         assert_eq!(result.texts[0].new.as_deref(), Some("initial\n"));
-        assert_eq!(result.texts.len(), result.changes.len());
 
         let _ = std::fs::remove_dir_all(temp);
     }
@@ -812,7 +817,6 @@ pub(crate) mod tests {
         );
         assert_eq!(result.texts[0].old.as_deref(), Some("before\n"));
         assert_eq!(result.texts[0].new.as_deref(), Some("after\n"));
-        assert_eq!(result.texts.len(), result.changes.len());
 
         let _ = std::fs::remove_dir_all(temp);
     }
