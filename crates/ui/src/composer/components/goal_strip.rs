@@ -84,17 +84,10 @@ impl Composer {
                 cx,
             )
             .map(|shown| {
-                shown.fold(
-                    div()
-                        .w_full()
-                        .pt_0p5()
-                        .line_clamp(2)
-                        .text_secondary(touch, cx)
-                        .child(tr!(
-                            "composer.goal_last_check",
-                            reason = shown.value.as_str()
-                        )),
-                )
+                shown.fold(div().w_full().pt_0p5().text_secondary(touch, cx).child(tr!(
+                    "composer.goal_last_check",
+                    reason = shown.value.as_str()
+                )))
             });
         let objective = goal.objective.clone();
         let status_icon =
@@ -173,14 +166,20 @@ impl Composer {
         kids!(
             v_flex().id("goal-strip").w_full().px_1(),
             header,
-            div()
-                .w_full()
-                .pt_0p5()
-                .line_clamp(3)
-                .text_body(touch, cx)
-                .text_color(foreground)
-                .child(objective.clone()),
-            ..last_check
+            kids!(
+                div()
+                    .id("goal-details")
+                    .w_full()
+                    .max_h(px(180.))
+                    .overflow_y_scroll_area(),
+                div()
+                    .w_full()
+                    .pt_0p5()
+                    .text_body(touch, cx)
+                    .text_color(foreground)
+                    .child(objective.clone()),
+                ..last_check
+            )
         )
         .context_menu(move |menu, _, _| {
             menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))

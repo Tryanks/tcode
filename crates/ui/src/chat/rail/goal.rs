@@ -54,7 +54,6 @@ pub(super) fn body(
                 div()
                     .w_full()
                     .pt_1()
-                    .line_clamp(3)
                     .text_secondary(false, cx)
                     .child(tr!("composer.goal_last_check", reason = reason.as_str())),
             )
@@ -67,7 +66,6 @@ pub(super) fn body(
         |objective, _, cx| {
             div()
                 .w_full()
-                .line_clamp(4)
                 .text_body(false, cx)
                 .fg(cx)
                 .child(objective.clone())
