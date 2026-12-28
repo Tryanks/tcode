@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::widgets::Collapsible;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use agent::{Goal, GoalStatus};
 
@@ -70,7 +71,6 @@ impl Composer {
             GoalStatus::BudgetLimited | GoalStatus::Complete => None,
         }
         .filter(|_| control.is_some_and(|control| control.pause));
-        let usage = usage_line(&goal);
         let foreground = theme.foreground;
         let touch = self.compact;
         let last_check = self
@@ -123,18 +123,63 @@ impl Composer {
                 )
             });
 
+        let expanded = window.use_keyed_state(
+            self.scene
+                .id(("goal-expanded", crate::hash_key(&objective))),
+            cx,
+            |_, _| true,
+        );
+        let open = *expanded.read(cx);
+        let (title, detail) = if open {
+            (
+                tr_s!("composer.goal_header", status = status_label(goal.status)),
+                fade_flex(usage_line(&goal)),
+            )
+        } else {
+            (
+                tr_s!("chat.rail_goal"),
+                div()
+                    .grow_min()
+                    .truncate()
+                    .child(crate::chat::model::one_line(&objective)),
+            )
+        };
+        let summary = kids!(
+            crate::material::accessible_clickable(
+                h_flex().grow_min().gap_1().items_center(),
+                "goal-toggle",
+                Role::Button,
+                title.clone(),
+                cx,
+            )
+            .dbg("goal-toggle")
+            .aria_expanded(open)
+            .cursor_pointer()
+            .self_stretch()
+            .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
+                *expanded = !*expanded;
+                cx.notify();
+            })),
+            status_icon,
+            div().flex_none().child(fade_text(title)),
+            detail
+        );
+        let radius = crate::material::radius_button(cx);
         let header = kids!(
             h_flex()
                 .w_full()
+                .relative()
+                .rounded(radius)
+                .px_1()
+                .min_h(px(crate::material::bar_height(
+                    crate::material::Bar::Section,
+                    touch
+                )))
                 .gap_1()
                 .items_center()
                 .text_secondary(touch, cx),
-            status_icon,
-            div().flex_none().child(fade_text(tr!(
-                "composer.goal_header",
-                status = status_label(goal.status)
-            ))),
-            fade_flex(usage),
+            crate::material::row_hover(radius, cx),
+            summary,
             ..pause,
             Button::new("goal-edit")
                 .motion(&self.button_motion())
@@ -163,23 +208,28 @@ impl Composer {
                 }))
         );
 
+        let details = kids!(
+            div()
+                .id("goal-details")
+                .w_full()
+                .max_h(px(180.))
+                .overflow_y_scroll_area(),
+            div()
+                .w_full()
+                .pt_0p5()
+                .text_body(touch, cx)
+                .text_color(foreground)
+                .child(objective.clone()),
+            ..last_check
+        );
         kids!(
-            v_flex().id("goal-strip").w_full().px_1(),
+            v_flex().id("goal-strip").w_full(),
             header,
-            kids!(
-                div()
-                    .id("goal-details")
-                    .w_full()
-                    .max_h(px(180.))
-                    .overflow_y_scroll_area(),
-                div()
-                    .w_full()
-                    .pt_0p5()
-                    .text_body(touch, cx)
-                    .text_color(foreground)
-                    .child(objective.clone()),
-                ..last_check
-            )
+            Collapsible::new(self.motion_id("goal-body"), open)
+                .motion(&self.motion)
+                .w_full()
+                .px_1()
+                .content(details)
         )
         .context_menu(move |menu, _, _| {
             menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))
