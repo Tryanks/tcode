@@ -109,7 +109,6 @@ chat:
   directory_close: "Close index"
   directory_here: "Here"
   directory_origin: "Go back"
-  directory_latest: "Latest"
   directory_attachments: "Attachments × %{count}"
   directory_empty: "No matching messages"
   directory_loading: "Loading messages…"

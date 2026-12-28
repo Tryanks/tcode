@@ -478,6 +478,7 @@ impl Render for TimelineView {
             .relative()
             .child(element)
             .child(self.render_settle_canvas(show_jump_to_latest, cx))
+            .children(self.render_directory_pill(show_jump_to_latest, window, cx))
             .children(self.render_scroll_pill(show_jump_to_latest, window, cx))
     }
 }
