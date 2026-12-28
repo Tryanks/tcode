@@ -169,6 +169,8 @@ pub enum SelectionGesture {
     Ended,
 }
 
+pub struct SelectionChanged;
+
 pub struct SelectionDocument {
     anchor: Option<DocPoint>,
     focus: Option<DocPoint>,
@@ -197,6 +199,7 @@ struct Participant {
 }
 
 impl gpui::EventEmitter<SelectionGesture> for SelectionDocument {}
+impl gpui::EventEmitter<SelectionChanged> for SelectionDocument {}
 
 impl SelectionDocument {
     pub(crate) fn new(entries: EntryNodes) -> Self {
@@ -385,6 +388,7 @@ impl SelectionDocument {
         for view in views {
             app.notify(view);
         }
+        cx.emit(SelectionChanged);
         cx.notify();
     }
 
