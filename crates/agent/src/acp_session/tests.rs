@@ -1288,3 +1288,40 @@ fn establish_and_live_settings_wire_protocol() {
         (TurnStatus::Failed, Some("Invalid params".into()))
     );
 }
+
+impl Setup<'_> {
+    pub(crate) async fn test_resume(
+        connection: &Connection,
+        dialect: impl Dialect,
+        provider: ProviderKind,
+        session_id: &str,
+    ) -> Result<Established, AgentError> {
+        let dir = TempDir::new("acp-resume");
+        let mut opts = SessionOptions::for_query(
+            dir.0.clone(),
+            None,
+            crate::LaunchEnv {
+                home: Some(dir.0.clone()),
+                ..Default::default()
+            },
+            Default::default(),
+        );
+        opts.resume = Some(ResumeCursor(json!({"session_id": session_id})));
+        let init = serde_json::from_value(json!({
+            "protocolVersion": 1, "agentCapabilities": {"loadSession": true}
+        }))
+        .unwrap();
+        let (events, _received) = smol::channel::unbounded();
+        dialect
+            .establish(&Setup {
+                connection,
+                opts: &opts,
+                init: &init,
+                name: "test",
+                accepts_http_mcp: false,
+                state: &Arc::new(Mutex::new(State::new(provider, dir.0.clone()))),
+                events: &events,
+            })
+            .await
+    }
+}

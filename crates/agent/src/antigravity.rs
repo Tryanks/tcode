@@ -68,7 +68,7 @@ async fn under_either_sign_in<T, F: Future<Output = Result<T, AgentError>>>(
     match file_sign_in_after(&answer, launch_env, chosen) {
         Some(launch_env) => {
             log::info!(
-                "antigravity: signed out by default; trying the sign-in agy keeps in a file"
+                "antigravity: default authentication failed; trying the sign-in agy keeps in a file"
             );
             ask(launch_env).await
         }
@@ -231,9 +231,10 @@ async fn sign_in_and_retry<T>(
     request: impl AsyncFn() -> Result<T, agent_client_protocol::Error>,
 ) -> Result<T, agent_client_protocol::Error> {
     let result = request().await;
-    if matches!(&result, Err(err) if is_auth_required(err))
-        && sign_in_with_api_key(connection).await
-    {
+    if matches!(&result, Err(err) if is_auth_required(err)) {
+        let _ = connection
+            .call(acp::AuthenticateRequest::new("gemini-api-key"))
+            .await;
         return request().await;
     }
     result
@@ -475,16 +476,9 @@ async fn usage_report(
     }))
 }
 
-async fn sign_in_with_api_key(connection: &Connection) -> bool {
-    connection
-        .call(acp::AuthenticateRequest::new("gemini-api-key"))
-        .await
-        .is_ok()
-}
-
 fn signed_out() -> AgentError {
     AgentError::SignedOut(
-        "Antigravity is not signed in. Sign in, or set GEMINI_API_KEY, in Settings → Harnesses → Antigravity, then try again."
+        "Antigravity authentication failed. A temporary network issue may have interrupted sign-in. Check your connection and try again. If this persists, sign in or set GEMINI_API_KEY in Settings → Harnesses → Antigravity."
             .into(),
     )
 }
@@ -884,12 +878,17 @@ impl Dialect for Antigravity {
         let resumed = resumed_id.is_some();
         let (established_session, anew) = if let Some(session_id) = resumed_id {
             let sid = acp::SessionId::new(session_id);
-            let mut reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
-            if matches!(&reattached, Some(Err(err)) if is_auth_required(err))
-                && sign_in_with_api_key(setup.connection).await
-            {
-                reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
+            let reattached = sign_in_and_retry(setup.connection, || async {
+                setup
+                    .reattach(&sid, &mcp_servers, meta.as_ref())
+                    .await
+                    .transpose()
+            })
+            .await;
+            if matches!(&reattached, Err(err) if is_auth_required(err)) {
+                return Err(signed_out());
             }
+            let reattached = reattached.transpose();
             setup
                 .finish_reattach(sid, reattached, "antigravity", || {
                     "Antigravity could not resume the previous conversation; starting a new one"
@@ -1443,6 +1442,140 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
     use crate::{assert_any_ev, assert_ev, extract_ev};
+
+    fn open_with_replies(
+        resume: bool,
+        replies: Vec<(&str, Value)>,
+    ) -> Result<acp::SessionId, AgentError> {
+        use agent_client_protocol as sdk;
+        use smol::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use smol::stream::StreamExt;
+        smol::block_on(async {
+            let listener = smol::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let client = smol::net::TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (mut agent, _) = listener.accept().await.unwrap();
+            let mut requests = BufReader::new(agent.clone()).lines();
+            let mut replies = replies.into_iter();
+            let server = async {
+                while let Some(line) = requests.next().await {
+                    let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                    let (method, mut reply) = replies.next().expect("unexpected extra request");
+                    assert_eq!(request["method"], method);
+                    if method == "session/load" {
+                        assert_eq!(request["params"]["sessionId"], "previous");
+                    }
+                    if method == "authenticate" {
+                        assert_eq!(request["params"]["methodId"], "gemini-api-key");
+                    }
+                    reply["jsonrpc"] = json!("2.0");
+                    reply["id"] = request["id"].clone();
+                    agent
+                        .write_all(format!("{reply}\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                smol::future::pending().await
+            };
+            let open = sdk::Client.v1().name("agy-test").connect_with(
+                sdk::ByteStreams::new(client.clone(), client),
+                async |connection| {
+                    Ok(if resume {
+                        Setup::test_resume(
+                            &connection,
+                            Antigravity::default(),
+                            ProviderKind::Antigravity,
+                            "previous",
+                        )
+                        .await
+                        .map(|s| s.session_id)
+                    } else {
+                        create_session(&connection, &std::env::temp_dir())
+                            .await
+                            .map(|s| s.session_id)
+                    })
+                },
+            );
+            let result = smol::future::or(open, server).await.unwrap();
+            assert!(replies.next().is_none());
+            result
+        })
+    }
+
+    #[test]
+    fn session_retries_once_after_key_sign_in_or_oauth_recovery() {
+        let required = json!({"error":{"code":-32000,"message":"Authentication required"}});
+        let missing = json!({"error":{"code":-32603,"message":"No API key"}});
+        for auth in [missing.clone(), json!({"result":{}})] {
+            let session = open_with_replies(
+                false,
+                vec![
+                    ("session/new", required.clone()),
+                    ("authenticate", auth),
+                    ("session/new", json!({"result":{"sessionId":"recovered"}})),
+                ],
+            )
+            .unwrap();
+            assert_eq!(session.0.as_ref(), "recovered");
+        }
+        let Err(AgentError::SignedOut(message)) = open_with_replies(
+            false,
+            vec![
+                ("session/new", required.clone()),
+                ("authenticate", missing),
+                ("session/new", required),
+            ],
+        ) else {
+            panic!("expected sign-in guidance")
+        };
+        assert!(message.contains("network") && message.contains("GEMINI_API_KEY"));
+    }
+
+    #[test]
+    fn resuming_after_an_auth_challenge_never_starts_a_fresh_session() {
+        let required = json!({"error":{"code":-32000,"message":"Authentication required"}});
+        let resume = |reply| {
+            open_with_replies(
+                true,
+                vec![
+                    ("session/load", required.clone()),
+                    (
+                        "authenticate",
+                        json!({"error":{"code":-32603,"message":"No API key"}}),
+                    ),
+                    ("session/load", reply),
+                ],
+            )
+        };
+        assert_eq!(resume(json!({"result":{}})).unwrap().0.as_ref(), "previous");
+        assert!(matches!(
+            resume(required.clone()),
+            Err(AgentError::SignedOut(_))
+        ));
+    }
+
+    #[test]
+    fn session_protocol_errors_do_not_trigger_authentication() {
+        let invalid = json!({"error":{"code":-32602,"message":"invalid cwd"}});
+        for mut replies in [
+            vec![],
+            vec![
+                (
+                    "session/new",
+                    json!({"error":{"code":-32000,"message":"Authentication required"}}),
+                ),
+                ("authenticate", json!({"result":{}})),
+            ],
+        ] {
+            replies.push(("session/new", invalid.clone()));
+            assert!(
+                matches!(open_with_replies(false, replies), Err(AgentError::Protocol(message)) if message.contains("invalid cwd"))
+            );
+        }
+    }
 
     fn notif(update: &str) -> acp::SessionNotification {
         let update: Value = serde_json::from_str(update).unwrap();
