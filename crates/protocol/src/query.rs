@@ -31,7 +31,7 @@ crate::wire::wire_types! {
         ReadProjectIcon { project_id: String, pixels: u32 },
         ReadFileBytes { path: PathBuf, ? max_bytes: u64 },
         ReadFilePreview { path: PathBuf },
-        SaveAttachment { dir: PathBuf, #[serde(with = "crate::wire::base64_bytes")] bytes: Vec<u8>, ext: String },
+        SaveAttachment { dir: PathBuf, #[serde(with = "crate::wire::base64_bytes")] bytes: Vec<u8>, ext: String, ? name: String },
         RemoveUserFile { path: PathBuf },
         BeginUpload { session_id: String, name: String, size: u64 },
         WriteUpload { session_id: String, path: PathBuf, offset: u64, #[serde(with = "crate::wire::base64_bytes")] bytes: Vec<u8> },

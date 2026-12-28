@@ -239,7 +239,7 @@ pub(super) fn body(
     .on_click(open)
     .context_menu(move |menu, _, cx| {
         menu.when_some(savable.clone(), |menu, image| {
-            menu.save_image(image, menu_name.to_string(), cx)
+            menu.image_items(image, menu_name.to_string(), cx)
         })
     })
     .touch(crate::window_seam::is_mobile(cx));

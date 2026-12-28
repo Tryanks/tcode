@@ -88,8 +88,6 @@ pub(in super::super) enum AddImageError {
 }
 
 pub(in super::super) struct ImageUpload {
-    session_id: Option<String>,
-    generation: u64,
     dir: PathBuf,
     name: String,
     size: SentSize,
@@ -183,24 +181,24 @@ fn fit_for_upload(mime: &str, bytes: Vec<u8>, shrinks: bool) -> image::ImageResu
 }
 
 pub(super) fn confirm_large_transfer(
-    composer: Entity<Composer>,
+    attached: Entity<Attached>,
     name: String,
     size: u64,
     window: &mut Window,
-    cx: &mut Context<Composer>,
-    proceed: impl FnOnce(&mut Composer, &mut Window, &mut Context<Composer>) + 'static,
-    release: impl FnOnce(&mut Composer, &mut Context<Composer>) + 'static,
+    cx: &mut Context<Attached>,
+    proceed: impl FnOnce(&mut Attached, &mut Window, &mut Context<Attached>) + 'static,
+    release: impl FnOnce(&mut Attached, &mut Context<Attached>) + 'static,
 ) {
     let outcome = Rc::new(RefCell::new(Some((proceed, release))));
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let confirmed = composer.clone();
+        let confirmed = attached.clone();
         let outcome_ok = outcome.clone();
         let release = {
-            let composer = composer.clone();
+            let attached = attached.clone();
             let outcome = outcome.clone();
             move |cx: &mut App| {
                 if let Some((_, release)) = outcome.borrow_mut().take() {
-                    composer.update(cx, |composer, cx| release(composer, cx));
+                    attached.update(cx, |attached, cx| release(attached, cx));
                 }
             }
         };
@@ -220,7 +218,7 @@ pub(super) fn confirm_large_transfer(
             )
             .on_ok(move |_, window, cx| {
                 if let Some((proceed, _)) = outcome_ok.borrow_mut().take() {
-                    confirmed.update(cx, |composer, cx| proceed(composer, window, cx));
+                    confirmed.update(cx, |attached, cx| proceed(attached, window, cx));
                 }
                 true
             })
@@ -232,17 +230,7 @@ pub(super) fn confirm_large_transfer(
     });
 }
 
-impl Composer {
-    pub(in super::super) fn sync_images_session(&mut self, cx: &mut App) {
-        if self.session_id != self.images_session {
-            let previous = std::mem::replace(&mut self.images_session, self.session_id.clone());
-            self.pending_images.clear();
-            self.discard_files_of(previous, cx);
-            self.image_load_generation = self.image_load_generation.wrapping_add(1);
-            self.pending_image_loads = 0;
-        }
-    }
-
+impl Attached {
     pub(in super::super) fn add_image(
         &mut self,
         name: String,
@@ -252,23 +240,16 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.sync_images_session(cx);
         if let Err(err) = validate_attachment(&name, &mime, 0) {
             window.notify_error(attach_error_message(&err), cx);
             return false;
         }
-        let store = self.workspace_store.read(cx);
-        let session_id = self.session_id.clone();
-        let attachments_dir = self.composer_state(cx).attachments_dir.clone();
+        let attachments_dir = self.dir(cx);
         let shrinks = sizing == Sizing::ByLink
-            && !matches!(
-                store.attachment_link(),
-                TransferLink::Local | TransferLink::Lan
-            );
-        self.pending_image_loads += 1;
+            && !matches!(self.link(cx), TransferLink::Local | TransferLink::Lan);
+        self.image_loads += 1;
         let order = self.next_image_order();
         cx.notify();
-        let generation = self.image_load_generation;
         let result_name = name.clone();
         cx.spawn_in(window, async move |this, cx| {
             let prepared = cx
@@ -293,21 +274,16 @@ impl Composer {
                     Ok::<_, AddImageError>((dir, fitted))
                 })
                 .await;
-            let _ = this.update_in(cx, |composer, window, cx| {
-                if !composer.owns_image_load(generation, &session_id) {
-                    return;
-                }
+            let _ = this.update_in(cx, |attached, window, cx| {
                 let (dir, fitted) = match prepared {
                     Ok(prepared) => prepared,
                     Err(error) => {
-                        composer.image_load_ended(cx);
-                        composer.notify_add_image_error(error, window, cx);
+                        attached.image_load_ended(cx);
+                        attached.notify_add_image_error(error, window, cx);
                         return;
                     }
                 };
                 let upload = ImageUpload {
-                    session_id,
-                    generation,
                     dir,
                     name: result_name,
                     size: SentSize {
@@ -317,7 +293,7 @@ impl Composer {
                     order,
                     replaces: None,
                 };
-                composer.admit_image(upload, window, cx);
+                attached.admit_image(upload, window, cx);
             });
         })
         .detach();
@@ -325,7 +301,7 @@ impl Composer {
     }
 
     fn offer_size_switch(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(image) = self.pending_images.get(index) else {
+        let Some(image) = self.images.get(index) else {
             return;
         };
         let Some(size) = &image.sizes else {
@@ -364,15 +340,13 @@ impl Composer {
                 tr!("attach.scaled_confirm"),
             )
         };
-        let composer = cx.entity();
-        let (generation, order) = (self.image_load_generation, image.order);
+        let attached = cx.entity();
+        let order = image.order;
         window.confirm_dialog(
             cx,
             ConfirmSpec::new(title, body, confirm, move |window, cx| {
-                composer.update(cx, |composer, cx| {
-                    if composer.image_load_generation == generation {
-                        composer.switch_image_size(order, switched.clone(), window, cx);
-                    }
+                attached.update(cx, |attached, cx| {
+                    attached.switch_image_size(order, switched.clone(), window, cx);
                 });
                 true
             }),
@@ -386,20 +360,14 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(image) = self
-            .pending_images
-            .iter()
-            .find(|image| image.order == order)
-        else {
+        let Some(image) = self.images.iter().find(|image| image.order == order) else {
             return;
         };
-        let Some(dir) = self.composer_state(cx).attachments_dir.clone() else {
+        let Some(dir) = self.dir(cx) else {
             self.notify_add_image_error(no_session(), window, cx);
             return;
         };
         let upload = ImageUpload {
-            session_id: self.session_id.clone(),
-            generation: self.image_load_generation,
             dir,
             name: image.name.clone(),
             size,
@@ -410,19 +378,19 @@ impl Composer {
             window.notify_error(refusal, cx);
             return;
         }
-        self.pending_image_loads += 1;
+        self.image_loads += 1;
         cx.notify();
         self.persist_image(upload, window, cx);
     }
 
     fn image_load_ended(&mut self, cx: &mut Context<Self>) {
-        self.pending_image_loads = self.pending_image_loads.saturating_sub(1);
+        self.image_loads = self.image_loads.saturating_sub(1);
         cx.notify();
     }
 
     fn image_verdict(&self, size: u64, cx: &App) -> TransferVerdict {
         transfer_verdict(
-            self.workspace_store.read(cx).attachment_link(),
+            self.link(cx),
             size,
             crate::device::DevicePreferences::remote_attachment_limit_bytes(cx),
         )
@@ -435,7 +403,7 @@ impl Composer {
         if let Err(error) = validate_attachment(name, &image.mime, size) {
             return Some(attach_error_message(&error).into());
         }
-        let link = self.workspace_store.read(cx).attachment_link();
+        let link = self.link(cx);
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         (transfer_verdict(link, size, limit) == TransferVerdict::Reject)
             .then(|| crate::attachments::transfer_rejected_message(link, name, size, limit).into())
@@ -455,8 +423,8 @@ impl Composer {
                 size,
                 window,
                 cx,
-                move |composer, window, cx| composer.persist_image(upload, window, cx),
-                |composer, cx| composer.image_load_ended(cx),
+                move |attached, window, cx| attached.persist_image(upload, window, cx),
+                |attached, cx| attached.image_load_ended(cx),
             );
         } else {
             self.persist_image(upload, window, cx);
@@ -471,15 +439,9 @@ impl Composer {
 
     pub(in super::super) fn insert_pending_image(&mut self, image: PendingImage) {
         let at = self
-            .pending_images
+            .images
             .partition_point(|pending| pending.order < image.order);
-        self.pending_images.insert(at, image);
-    }
-
-    pub(super) fn owns_image_load(&self, generation: u64, session_id: &Option<String>) -> bool {
-        self.image_load_generation == generation
-            && &self.images_session == session_id
-            && &self.session_id == session_id
+        self.images.insert(at, image);
     }
 
     fn notify_add_image_error(
@@ -503,41 +465,39 @@ impl Composer {
     }
 
     fn persist_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
-        self.image_uploads.push_back(upload);
-        if !self.image_uploading {
+        self.uploads.push_back(upload);
+        if !self.uploading {
             self.persist_next_image(window, cx);
         }
     }
 
     fn persist_next_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(upload) = self.image_uploads.pop_front() else {
+        let Some(upload) = self.uploads.pop_front() else {
             return;
         };
-        if !self.owns_image_load(upload.generation, &upload.session_id) {
-            return self.persist_next_image(window, cx);
-        }
-        self.image_uploading = true;
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        self.uploading = true;
         let image = upload.size.image();
         let (bytes, ext) = (
             image.bytes.clone(),
             image_extension(&image.mime, &upload.name),
         );
-        let dir = upload.dir.clone();
-        let task = self.workspace_store.update(cx, |store, cx| {
-            store.save_attachment_to_dir(dir, bytes, ext, cx)
+        let (dir, name) = (upload.dir.clone(), Some(upload.name.clone()));
+        let task = store.update(cx, |store, cx| {
+            store.save_attachment_to_dir(dir, bytes, ext, name, cx)
         });
-        cx.spawn_in_then(window, task, move |composer, result, window, cx| {
-            composer.image_uploading = false;
-            if composer.owns_image_load(upload.generation, &upload.session_id) {
-                composer.image_load_ended(cx);
-                match result {
-                    Ok(path) => composer.place_image(path, upload, cx),
-                    Err(err) => {
-                        composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
-                    }
+        cx.spawn_in_then(window, task, move |attached, result, window, cx| {
+            attached.uploading = false;
+            attached.image_load_ended(cx);
+            match result {
+                Ok(path) => attached.place_image(path, upload, cx),
+                Err(err) => {
+                    attached.notify_add_image_error(AddImageError::Persist(err), window, cx)
                 }
             }
-            composer.persist_next_image(window, cx);
+            attached.persist_next_image(window, cx);
         });
     }
 
@@ -559,11 +519,7 @@ impl Composer {
             });
             return;
         };
-        let unused = match self
-            .pending_images
-            .iter_mut()
-            .find(|image| image.path == replaced)
-        {
+        let unused = match self.images.iter_mut().find(|image| image.path == replaced) {
             Some(image) => {
                 image.path = path;
                 image.sizes = sizes;
@@ -575,9 +531,11 @@ impl Composer {
     }
 
     fn discard_image_file(&self, path: PathBuf, cx: &mut Context<Self>) {
-        self.workspace_store
-            .update(cx, |store, cx| store.remove_user_file(path, cx))
-            .detach();
+        if let Some(store) = self.store.upgrade() {
+            store
+                .update(cx, |store, cx| store.remove_user_file(path, cx))
+                .detach();
+        }
     }
 
     pub(in super::super) fn add_image_bytes(
@@ -641,6 +599,43 @@ impl Composer {
         )
     }
 
+    pub(in super::super) fn remove_image(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.images.len() {
+            let removed = self.images.remove(index);
+            self.discard_image_file(removed.path, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in super::super) fn open_image_preview(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(image) = self.images.get(index) else {
+            return;
+        };
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        let host = store.read(cx).image_host();
+        crate::image_viewer::open(
+            crate::image_viewer::ViewerSource::original(
+                host,
+                tcode_protocol::OriginalTarget::File {
+                    path: image.path.clone(),
+                },
+                crate::store::image_preview(host, image.path.clone(), 18., false),
+            ),
+            image.name.clone(),
+            window,
+            cx,
+        );
+    }
+}
+
+impl Composer {
     pub(in super::super) fn paste_clipboard_image(
         &mut self,
         window: &mut Window,
@@ -650,8 +645,9 @@ impl Composer {
             .read_from_clipboard()
             .is_some_and(|item| self.paste_images(&item, window, cx));
         if !accepted_image && let Some((mime, bytes)) = crate::pasteboard::read_pasteboard_image() {
-            accepted_image =
-                self.add_image_bytes("pasted-image".to_string(), mime, bytes, window, cx);
+            accepted_image = self.attached.update(cx, |attached, cx| {
+                attached.add_image_bytes("pasted-image".to_string(), mime, bytes, window, cx)
+            });
         }
         accepted_image
     }
@@ -668,11 +664,20 @@ impl Composer {
                 ClipboardEntry::Image(image) => {
                     let mime = image.format().mime_type().to_string();
                     let bytes = image.bytes().to_vec();
-                    accepted_image |=
-                        self.add_image_bytes("pasted-image".to_string(), mime, bytes, window, cx);
+                    accepted_image |= self.attached.update(cx, |attached, cx| {
+                        attached.add_image_bytes(
+                            "pasted-image".to_string(),
+                            mime,
+                            bytes,
+                            window,
+                            cx,
+                        )
+                    });
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
-                    accepted_image |= self.add_paths(paths.paths().to_vec(), window, cx);
+                    accepted_image |= self.attached.update(cx, |attached, cx| {
+                        attached.add_paths(paths.paths().to_vec(), window, cx)
+                    });
                 }
                 ClipboardEntry::String(_) => {}
             }
@@ -680,21 +685,14 @@ impl Composer {
         accepted_image
     }
 
-    pub(in super::super) fn remove_image(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.pending_images.len() {
-            let removed = self.pending_images.remove(index);
-            self.discard_image_file(removed.path, cx);
-            cx.notify();
-        }
-    }
-
     pub(in super::super) fn render_image_strip(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut thumbs: Vec<(gpui::SharedString, StripItem)> = self
-            .pending_images
+        let attached = self.attached.read(cx);
+        let mut thumbs: Vec<(gpui::SharedString, StripItem)> = attached
+            .images
             .iter()
             .enumerate()
             .map(|(index, image)| {
@@ -705,13 +703,14 @@ impl Composer {
             })
             .collect();
         thumbs.extend(
-            self.pending_files
+            attached
+                .files
                 .iter()
                 .enumerate()
                 .map(|(index, file)| (file.key(), StripItem::File(index))),
         );
         thumbs.extend(
-            (0..self.pending_image_loads)
+            (0..attached.image_loads)
                 .map(|slot| (format!("loading-{slot}").into(), StripItem::Loading)),
         );
         let strip = (!thumbs.is_empty()).then(|| (gpui::SharedString::from("strip"), thumbs));
@@ -839,22 +838,30 @@ impl Composer {
                     .child(fade_text(label)),
             )
         })
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.offer_size_switch(index, window, cx);
-        }))
+        .on_click({
+            let attached = self.attached.clone();
+            move |_, window, cx| {
+                attached.update(cx, |attached, cx| {
+                    attached.offer_size_switch(index, window, cx)
+                });
+            }
+        })
         .child(
             Button::new(id("thumb-x"))
                 .ghost_xs()
                 .icon(IconName::Close)
                 .aria_label(tr!("composer.remove_image"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.remove_image(index, cx);
-                })),
+                .on_click({
+                    let attached = self.attached.clone();
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        attached.update(cx, |attached, cx| attached.remove_image(index, cx));
+                    }
+                }),
         )
         .context_menu(move |menu, _, cx| {
             menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
-                .save_image(
+                .image_items(
                     crate::image_save::SavableImage::file(image_host, &menu_path),
                     menu_path.clone(),
                     cx,
@@ -869,30 +876,6 @@ impl Composer {
         })
         .touch(crate::window_seam::is_mobile(cx))
         .into_any_element()
-    }
-
-    pub(in super::super) fn open_image_preview(
-        &self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(image) = self.pending_images.get(index) else {
-            return;
-        };
-        let host = self.workspace_store.read(cx).image_host();
-        crate::image_viewer::open(
-            crate::image_viewer::ViewerSource::original(
-                host,
-                tcode_protocol::OriginalTarget::File {
-                    path: image.path.clone(),
-                },
-                crate::store::image_preview(host, image.path.clone(), 18., false),
-            ),
-            image.name.clone(),
-            window,
-            cx,
-        );
     }
 }
 

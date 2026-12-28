@@ -1,4 +1,5 @@
 use super::super::*;
+use super::files::UploadStatus;
 use crate::device::DevicePreferences;
 use crate::motion::STEP;
 use crate::overlay::{DialogButtons, Notification};
@@ -21,6 +22,7 @@ pub(in super::super) struct Voice {
 struct Sending {
     file: u64,
     steer: bool,
+    _upload: Subscription,
 }
 
 struct Insertion {
@@ -163,7 +165,7 @@ impl Composer {
             .with_size(px(BAR_ICON_SIZE))
             .square()
             .dbg("voice-mic")
-            .disabled(unusable.is_some() || self.recording_on_its_way())
+            .disabled(unusable.is_some() || self.recording_on_its_way(cx))
             .aria_tooltip(tooltip)
             .child(mark)
             .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)));
@@ -221,7 +223,7 @@ impl Composer {
                 .update(cx, |state, cx| state.stop_or_give_up(cx));
             return;
         }
-        if self.recording_on_its_way() {
+        if self.recording_on_its_way(cx) {
             return;
         }
         if self.model_hears(cx) && state.records() {
@@ -377,7 +379,7 @@ impl Composer {
         steer: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.recording_on_its_way() {
+        if self.recording_on_its_way(cx) {
             return true;
         }
         if !self.voice.state.read(cx).status().is_active() {
@@ -395,11 +397,14 @@ impl Composer {
         self.voice.state.update(cx, |state, cx| state.cancel(cx));
     }
 
-    pub(in super::super) fn recording_on_its_way(&self) -> bool {
-        self.voice
-            .sending
-            .as_ref()
-            .is_some_and(|sending| self.has_file(sending.file))
+    pub(in super::super) fn recording_on_its_way(&self, cx: &App) -> bool {
+        self.voice.sending.as_ref().is_some_and(|sending| {
+            self.attached.read(cx).upload_status(sending.file) != UploadStatus::Removed
+        })
+    }
+
+    pub(in super::super) fn forget_recording(&mut self) {
+        self.voice.sending = None;
     }
 
     fn take_recording(
@@ -410,27 +415,39 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let steer = self.voice.pending_submit.take().unwrap_or(false);
-        let file = self.attach_recording(wav, window, cx);
+        let file = self
+            .attached
+            .update(cx, |attached, cx| attached.attach_recording(wav, cx));
         if !stopped_by_user {
             window.notify_info(tr!("composer.voice_record_ended"), cx);
         } else if !self.model_hears(cx) {
             window.notify_info(tr!("composer.voice_record_unheard"), cx);
         } else {
-            self.voice.sending = Some(Sending { file, steer });
+            let attached = self.attached.clone();
+            self.voice.sending = Some(Sending {
+                file,
+                steer,
+                _upload: cx.observe_in(&attached, window, |this, _, window, cx| {
+                    this.recording_settled(window, cx)
+                }),
+            });
         }
     }
 
-    pub(super) fn recording_settled(
-        &mut self,
-        file: u64,
-        uploaded: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(sending) = self.voice.sending.take_if(|sending| sending.file == file) else {
+    fn recording_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let attached = self.attached.read(cx);
+        let Some((sending, status)) = self
+            .voice
+            .sending
+            .take_if(|sending| attached.upload_status(sending.file) != UploadStatus::Uploading)
+            .map(|sending| {
+                let status = attached.upload_status(sending.file);
+                (sending, status)
+            })
+        else {
             return;
         };
-        if uploaded {
+        if status == UploadStatus::Uploaded {
             let input = self.input.clone();
             self.submit(&input, sending.steer, window, cx);
         }

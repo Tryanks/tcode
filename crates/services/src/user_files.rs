@@ -32,6 +32,37 @@ pub fn attachments_root(data_root: &Path) -> PathBuf {
     data_root.join("attachments")
 }
 
+pub fn save_attachment(
+    dir: &Path,
+    name: Option<&str>,
+    ext: &str,
+    bytes: &[u8],
+) -> io::Result<PathBuf> {
+    let id = uuid::Uuid::new_v4();
+    let path = match name.map(upload_file_name) {
+        Some(name) => {
+            let stem = Path::new(&name).file_stem().unwrap_or_default();
+            dir.join(id.to_string())
+                .join(format!("{}.{ext}", stem.to_string_lossy()))
+        }
+        None => dir.join(format!("{id}.{ext}")),
+    };
+    std::fs::create_dir_all(path.parent().unwrap_or(dir))?;
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+pub fn remove_file(data_root: &Path, path: &Path) -> io::Result<()> {
+    std::fs::remove_file(path)?;
+    let own_folder = path
+        .strip_prefix(attachments_root(data_root))
+        .is_ok_and(|tail| tail.components().count() == 3);
+    match path.parent() {
+        Some(folder) if own_folder => std::fs::remove_dir(folder),
+        _ => Ok(()),
+    }
+}
+
 const UPLOADS_DIR: &str = "uploads";
 
 fn upload_file_name(name: &str) -> String {

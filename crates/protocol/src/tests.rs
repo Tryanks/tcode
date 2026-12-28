@@ -333,6 +333,59 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
 }
 
 #[test]
+fn queued_attachments_have_a_literal_wire_and_a_v45_hosts_row_reads_as_having_none() {
+    let mut row = QueuedMessageStatus {
+        id: 3,
+        editable: true,
+        delivery_key: None,
+        text: "look at these".into(),
+        fire_at_unix_secs: None,
+        space_held: false,
+        origin: None,
+        sender: None,
+        message_id: None,
+        pending: None,
+        attachments: Vec::new(),
+    };
+    let decode = |line: &str| {
+        serde_json::from_str(line).map_err(|error| ProtocolError::decode(error.to_string()))
+    };
+    let mut wire =
+        json!({"id": 3, "editable": true, "text": "look at these", "fire_at_unix_secs": null});
+    assert_wire(&row, wire.clone(), decode);
+    row.attachments = vec!["/data/photo.jpg".into()];
+    wire["attachments"] = json!(["/data/photo.jpg"]);
+    assert_wire(&row, wire, decode);
+}
+
+#[test]
+fn an_attachments_name_has_a_literal_wire_and_a_v45_client_sends_none() {
+    for (name, wire) in [
+        (None, json!({"dir": "/data", "bytes": "QQ==", "ext": "png"})),
+        (
+            Some("shot.png".into()),
+            json!({"dir": "/data", "bytes": "QQ==", "ext": "png", "name": "shot.png"}),
+        ),
+    ] {
+        let message = ClientMessage {
+            principal: None,
+            key: None,
+            id: 1,
+            payload: ClientPayload::Query(Query::SaveAttachment {
+                dir: "/data".into(),
+                bytes: b"A".to_vec(),
+                ext: "png".into(),
+                name,
+            }),
+        };
+        let wire = json!({"id": 1, "payload": {"type": "query", "content": {"type": "save_attachment", "content": wire}}});
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{
@@ -491,6 +544,7 @@ fn binary_payloads_use_base64() {
             dir: PathBuf::from("/tmp/attachments"),
             bytes: bytes.clone(),
             ext: "png".into(),
+            name: None,
         },
         "/content/bytes",
     );

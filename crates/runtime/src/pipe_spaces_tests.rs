@@ -488,6 +488,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
                 dir: status.attachments_dir,
                 bytes: b"A".to_vec(),
                 ext: "txt".into(),
+                name: Some("visible.md".into()),
             },
         )
         .unwrap()

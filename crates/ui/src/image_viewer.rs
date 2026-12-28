@@ -6,6 +6,7 @@ use crate::store::{
     images::{HostImages, RemoteImage},
 };
 use crate::ui_prelude::*;
+use crate::widgets::menu::ContextMenuExt as _;
 use gpui::{
     Bounds, ClickEvent, FocusHandle, ImageSource, KeyBinding, MouseButton, MouseDownEvent,
     MouseMoveEvent, PinchEvent, Point, RenderImage, ScrollDelta, ScrollEvent, Size, TouchPhase,
@@ -376,6 +377,18 @@ impl ImageViewer {
             }
     }
 
+    fn shown_image(&self) -> Option<SavableImage> {
+        match (&self.target, &self.remote, &self.decoded) {
+            (Some((host, target)), _, _) => Some(SavableImage::Original {
+                host: *host,
+                target: target.clone(),
+            }),
+            (None, Some(remote), _) => Some(SavableImage::Remote(remote.clone())),
+            (None, None, Some(decoded)) => Some(SavableImage::Drawn(decoded.clone())),
+            (None, None, None) => None,
+        }
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_save() || !crate::image_save::supported(cx) {
             return;
@@ -388,10 +401,8 @@ impl ImageViewer {
             crate::image_save::deliver(&title, Ok(original.bytes().to_vec()), window, cx);
             return;
         }
-        let image = match (&self.remote, &self.decoded) {
-            (Some(remote), _) => SavableImage::Remote(remote.clone()),
-            (None, Some(decoded)) => SavableImage::Drawn(decoded.clone()),
-            (None, None) => return,
+        let Some(image) = self.shown_image() else {
+            return;
         };
         let encoded = image.encoded(cx);
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
@@ -738,7 +749,17 @@ impl Render for ImageViewer {
                             .into_any_element(),
                     },
                 ))
-            }));
+            }))
+            .context_menu({
+                let image = self.shown_image();
+                let title = self.title.to_string();
+                move |menu, _, cx| {
+                    menu.when_some(image.clone(), |menu, image| {
+                        menu.image_items(image, title.clone(), cx)
+                    })
+                }
+            })
+            .touch(crate::window_seam::is_mobile(cx));
 
         let fit_or_actual = if zoomed {
             crate::material::toolbar_icon_button(

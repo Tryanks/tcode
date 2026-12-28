@@ -1,7 +1,7 @@
 use super::super::*;
 use crate::motion::drag_ghost;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity};
+use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, StyledImage as _, WeakEntity};
 
 crate::tr_scope!("composer.");
 pub(in super::super) struct DraggedQueued {
@@ -347,6 +347,67 @@ impl Composer {
         )
     }
 
+    fn queued_attachments(
+        &self,
+        id: u64,
+        paths: &[String],
+        cx: &App,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        const SHOWN: usize = 3;
+        if paths.is_empty() {
+            return None;
+        }
+        let host = self.workspace_store.read(cx).image_host();
+        let chips = paths.iter().take(SHOWN).map(|path| {
+            let path = PathBuf::from(path);
+            if is_image_attachment(&mime_from_path(&path)) {
+                return img(crate::store::image_preview(host, path, 18., true))
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .id("queued-image")
+                    .flex_none()
+                    .size(px(18.))
+                    .rounded(crate::material::radius_chip(cx))
+                    .with_fallback(crate::image_viewer::unpreviewed(false, false, cx))
+                    .into_any_element();
+            }
+            let name = super::files::file_name_of(&path);
+            kids!(
+                h_flex().min_w_0().max_w(px(140.)).gap_0p5().items_center(),
+                crate::muted_icon(IconName::File, cx),
+                div()
+                    .clip_min()
+                    .text_meta_mono(self.compact, cx)
+                    .muted_fg(cx)
+                    .child(fade_text(name))
+            )
+            .into_any_element()
+        });
+        let more = paths.len().saturating_sub(SHOWN);
+        let names = paths
+            .iter()
+            .map(|path| super::files::file_name_of(std::path::Path::new(path)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(
+            h_flex()
+                .id(("queued-attachments", id as usize))
+                .dbg(format!("queued-attachments-{id}"))
+                .flex_none()
+                .gap_1()
+                .items_center()
+                .aria_label(names)
+                .children(chips)
+                .when(more > 0, |strip| {
+                    strip.child(
+                        div()
+                            .text_secondary(self.compact, cx)
+                            .muted_fg(cx)
+                            .child(format!("+{more}")),
+                    )
+                }),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_queued_row(
         &self,
@@ -362,7 +423,6 @@ impl Composer {
             let message = message.clone();
             let id = message.id;
             let editable = message.editable;
-            let text = message.text.clone();
             let label: SharedString = crate::chat::model::one_line(
                 &tcode_core::notice::host_notice(&message.text).map_or_else(
                     || tcode_core::mention::strip_mentions(&message.text),
@@ -446,7 +506,7 @@ impl Composer {
                             .fg(cx)
                             .overflow_hidden()
                             .child(fade_text(label))
-                    ))
+                    ), ..self.queued_attachments(id, &message.attachments, cx))
                 .when_some(countdown, |row, countdown| {
                     row.child(
                         div()
@@ -483,8 +543,8 @@ impl Composer {
                         .cursor_default()
                         .disabled(!editable || !self.interactive(cx))
                         .tooltip(t!("edit_queued"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.drop_queued_and_refill(id, text.clone(), window, cx);
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.drop_queued_and_refill(id, cx);
                         })))
                 .context_menu({
                     let text = message.text.clone();
@@ -503,10 +563,7 @@ impl Composer {
                             )
                             .menu_with_enable(
                                 ts!("edit_queued"),
-                                ComposerMenu::QueueEdit {
-                                    id,
-                                    text: text.clone(),
-                                },
+                                ComposerMenu::QueueEdit(id),
                                 interactive,
                             )
                             .menu_with_enable(

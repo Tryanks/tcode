@@ -207,7 +207,7 @@ pub(crate) fn item_tile(
     })
     .context_menu(move |mut menu, _, cx| {
         if let Some(image) = original.savable() {
-            menu = menu.save_image(image, title.to_string(), cx).separator();
+            menu = menu.image_items(image, title.to_string(), cx).separator();
         }
         if let Some(path) = &path {
             menu = menu.path_items(&path.to_string_lossy(), None);

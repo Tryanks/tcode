@@ -52,6 +52,10 @@ pub(crate) struct SaveImage {
     title: String,
 }
 
+#[derive(Action, Clone, PartialEq)]
+#[action(namespace = tcode_menu, no_json)]
+pub(crate) struct CopyImage(SavableImage);
+
 macro_rules! menu_items {
     ($menu:expr $(,)?) => {
         $menu
@@ -441,14 +445,17 @@ impl PopupMenu {
         };
         settle_items(&mut self.items, &place);
     }
-    pub(crate) fn save_image(
+    pub(crate) fn image_items(
         self,
         image: SavableImage,
         title: impl Into<String>,
         cx: &App,
     ) -> Self {
         let title = title.into();
-        self.when(crate::image_save::supported(cx), |menu| {
+        self.when(crate::image_save::copies(cx), |menu| {
+            menu.menu(crate::tr_s!("image_viewer.copy"), CopyImage(image.clone()))
+        })
+        .when(crate::image_save::supported(cx), |menu| {
             menu.menu(
                 crate::tr_s!("image_viewer.save"),
                 SaveImage { image, title },
@@ -770,6 +777,9 @@ impl Render for PopupMenu {
         )
         .on_action(|action: &CopyText, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
+        })
+        .on_action(|action: &CopyImage, window, cx| {
+            crate::image_save::copy(action.0.clone(), window, cx)
         })
         .on_action(|action: &SaveImage, window, cx| {
             crate::image_save::save(action.image.clone(), &action.title, window, cx)

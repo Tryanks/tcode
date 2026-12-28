@@ -182,7 +182,7 @@ impl AppState {
         let dir = self.attachments_dir_for(thread_id);
         let mut kept = Vec::new();
         for file in sent {
-            match AppState::save_attachment_to_dir(&dir, &file.bytes, &file.ext) {
+            match tcode_services::user_files::save_attachment(&dir, None, &file.ext, &file.bytes) {
                 Ok(path) => kept.push(Attachment {
                     media_type: tcode_core::attachments::attachment_media_type(&path, &file.bytes),
                     data_base64: file.data_base64.clone(),

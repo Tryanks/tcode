@@ -1875,6 +1875,7 @@ errors:
   persist_event: "保存事件失败：%{error}"
   export_thread: "导出线程失败：%{error}"
   download_file: "下载 %{name} 失败：%{error}"
+  copy_image: "复制图片失败：%{error}"
   save_file: "保存 %{name} 失败：%{error}"
   worktree_add: "创建 worktree 失败：%{error}"
   worktree_remove: "移除 worktree 失败：%{error}"
@@ -1948,6 +1949,7 @@ attach:
   scaled_body: "“%{name}”将从 %{from} 缩小到 %{to} 像素（%{size}）。发送更快，但图中的小字可能无法辨认。"
   scaled_confirm: "压缩发送"
 image_viewer:
+  copy: "复制图片"
   save: "保存图片"
   saved_to_photos: "已将 %{name} 保存到相册"
   cancelled: "已取消读取原图"
