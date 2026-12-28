@@ -263,6 +263,7 @@ impl TimelineView {
         self.spine
             .update(cx, |spine, cx| spine.set_session(session_id.clone(), cx));
         self.session_id = session_id;
+        self.clear_selection(cx);
         self.pending_locate = None;
         self.reading_origin = None;
         self.timeline_stale = true;
@@ -900,8 +901,6 @@ impl TimelineView {
             self.painted_rows.set(None);
             self.md_states.clear();
             self.visuals.clear();
-            self.selection
-                .update(cx, |selection, cx| selection.clear(cx));
             self.pending_md_builds.clear();
             self.command_panels.borrow_mut().clear();
             self.inline_diffs.clear();

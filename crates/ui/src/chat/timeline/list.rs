@@ -728,6 +728,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_passage_selected_in_one_thread_is_not_offered_in_the_next(cx: &mut TestAppContext) {
+        let (mut threads, panes, cx) = open(cx);
+        let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
+        let reply = cx.debug_bounds("markdown-block-0").expect("a reply");
+        let (start, end) = (
+            point(reply.left() + px(80.), reply.center().y),
+            point(reply.left() + px(160.), reply.center().y),
+        );
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_settled(cx);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_settled(cx);
+        assert!(cx.debug_bounds("offered-quote").is_some());
+
+        let second = threads.second.clone();
+        threads.bind(&chat, &second, cx);
+        draw_settled(cx);
+
+        assert!(cx.debug_bounds("chat-composer").is_some());
+        assert!(
+            cx.debug_bounds("offered-quote").is_none(),
+            "the other thread's passage stayed in the field"
+        );
+        threads.shutdown(cx);
+    }
+
+    #[gpui::test]
     fn the_jumped_to_turn_mark_goes_when_the_keyboard_is_used(cx: &mut TestAppContext) {
         let (mut threads, panes, cx) = open(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
