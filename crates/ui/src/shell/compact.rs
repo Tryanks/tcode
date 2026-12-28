@@ -671,7 +671,10 @@ impl AppShell {
         let (title, subtitle): (SharedString, Option<SharedString>) =
             match self.active_group_name(cx) {
                 Some(group_name) => (group_name.into(), None),
-                None => match store.remote_host_name().filter(|_| self.links.len() == 1) {
+                None => match store
+                    .remote_host_name()
+                    .filter(|_| self.shown_links(cx).len() == 1)
+                {
                     Some(_) => (
                         store.machine_label().into(),
                         Some(if store.view_only() {
@@ -698,10 +701,10 @@ impl AppShell {
         .dbg("compact-new-thread")
         .on_click(cx.listener(|this, _, _, cx| this.start_thread(cx)))
         .into_any_element();
-        let starts = self
-            .links
+        let shown = self.shown_links(cx);
+        let starts = shown
             .iter()
-            .any(|link| link.store.read(cx).can_start_thread(self.links.len() > 1));
+            .any(|link| link.store.read(cx).can_start_thread(shown.len() > 1));
         let actions = starts
             .then_some(new_thread)
             .into_iter()
@@ -806,7 +809,7 @@ impl AppShell {
     }
 
     fn start_thread(&mut self, cx: &mut Context<Self>) {
-        if let [link] = self.links.as_slice()
+        if let [link] = self.shown_links(cx).as_slice()
             && let Some(project) = link.store.read(cx).sole_project().cloned()
         {
             link.store.update(cx, |store, cx| {
@@ -867,7 +870,7 @@ impl AppShell {
             .map(|project| project.name);
         let subtitle = if !store.scope().is_full() {
             Some(store.machine_label())
-        } else if self.links.len() > 1 {
+        } else if self.shown_links(cx).len() > 1 {
             let state = store.connection_state();
             let down = !matches!(
                 state,

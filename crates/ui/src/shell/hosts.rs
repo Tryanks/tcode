@@ -366,7 +366,7 @@ impl AppShell {
                 for target in new {
                     self.open_target(target, window, cx);
                 }
-                match self.links.first().map(Link::key) {
+                match self.shown_links(cx).first().map(|link| link.key()) {
                     Some(host) if self.column.is_none() => self.enter_first_host(host, window, cx),
                     _ => {
                         self.order_links(cx);
@@ -375,6 +375,7 @@ impl AppShell {
                 }
             }
         }
+        self.withdraw_invisible(window, cx);
         self.hosts.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
@@ -738,7 +739,8 @@ impl AppShell {
                 remaining -= 1;
                 continue;
             }
-            let Some(link) = self.links.first() else {
+            let shown = self.shown_links(cx);
+            let Some(link) = shown.into_iter().find(|link| link.store != *store) else {
                 return;
             };
             let (store, preview) = (link.store.clone(), link.preview.clone());
@@ -798,8 +800,43 @@ impl AppShell {
         self.scene_key += 1;
     }
 
+    fn withdraw_invisible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown: Vec<HostKey> = self.shown_links(cx).into_iter().map(Link::key).collect();
+        if self.links.is_empty() || self.sidebar.read(cx).lists_hosts(&shown) {
+            return;
+        }
+        let Some(first) = shown.first().cloned() else {
+            let links = std::mem::take(&mut self.links);
+            let name = links[0].store.read(cx).host_title();
+            self.retire(links, cx);
+            self.sync_hosts(cx);
+            self.window_state
+                .update(cx, |state, cx| state.leave_workspace(cx));
+            window.push_notification(
+                Notification::info(crate::machines::invisible_note(&name))
+                    .id::<crate::machines::InvisibleMachine>(),
+                cx,
+            );
+            return;
+        };
+        let withdrawn: Vec<_> = self
+            .links
+            .iter()
+            .filter(|link| !shown.contains(&link.key()))
+            .map(|link| link.store.clone())
+            .collect();
+        for store in withdrawn {
+            self.close_panes_of(&store, window, cx);
+        }
+        if self.column.is_none() {
+            self.enter_first_host(first, window, cx);
+        } else {
+            self.order_links(cx);
+            self.sync_hosts(cx);
+        }
+    }
+
     pub(super) fn sync_hosts(&self, cx: &mut Context<Self>) {
-        let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let keyed = self
             .links
             .iter()
@@ -807,6 +844,11 @@ impl AppShell {
             .collect();
         self.machines
             .update(cx, |machines, _| machines.set_stores(keyed));
+        let stores: Vec<_> = self
+            .shown_links(cx)
+            .into_iter()
+            .map(|link| link.store.clone())
+            .collect();
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_hosts(stores.clone(), cx));
         self.palette
@@ -1404,6 +1446,7 @@ impl AppShell {
         }
         self.reconcile_navigation_restore(window, cx);
         self.schedule_navigation_save(cx);
+        self.withdraw_invisible(window, cx);
         cx.notify();
     }
 

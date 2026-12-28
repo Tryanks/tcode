@@ -312,6 +312,7 @@ pub struct WorkspaceStore {
     project_moves: moves::ProjectMoves,
     group_label: Option<String>,
     connection_state: ConnectionState,
+    closed_to_devices: bool,
     host_clock_offset_ms: i64,
     host_home: Option<PathBuf>,
     index_replica: (Vec<SessionMeta>, Vec<Project>),
@@ -494,6 +495,7 @@ impl WorkspaceStore {
             } else {
                 ConnectionState::Connected { path: None }
             },
+            closed_to_devices: false,
             host_clock_offset_ms: 0,
             host_home: None,
             index_replica: (Vec::new(), Vec::new()),
@@ -961,6 +963,10 @@ impl WorkspaceStore {
         }
     }
 
+    pub(crate) fn closed_to_devices(&self) -> bool {
+        self.closed_to_devices
+    }
+
     fn apply_connection_state(&mut self, state: ConnectionState) {
         let restarts = match &state {
             ConnectionState::Syncing { .. } => {
@@ -982,6 +988,19 @@ impl WorkspaceStore {
             self.baseline_topics.clear();
             self.archived_task = None;
         }
+        self.closed_to_devices = match &state {
+            ConnectionState::Connected { .. } | ConnectionState::Syncing { .. } => false,
+            ConnectionState::Reconnecting {
+                reason: Some(tcode_client::ConnectionFailure::AccessClosed),
+                ..
+            }
+            | ConnectionState::Offline {
+                reason: tcode_client::ConnectionFailure::AccessClosed,
+            } => true,
+            ConnectionState::Reconnecting { .. } | ConnectionState::Offline { .. } => {
+                self.closed_to_devices
+            }
+        };
         self.connection_state = state;
     }
 

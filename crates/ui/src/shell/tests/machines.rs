@@ -522,3 +522,80 @@ fn a_mention_of_another_machines_project_names_that_machine_on_its_chip(cx: &mut
         "a chip for a project on another machine names the machine beside its title"
     );
 }
+
+fn connection(
+    hosts: &HashMap<HostKey, WorkspaceHost>,
+    host: &str,
+    state: tcode_client::ConnectionState,
+    cx: &mut VisualTestContext,
+) {
+    hosts[&remote(host)].host.states.try_send(state).unwrap();
+    cx.run_until_parked();
+    settle(cx);
+}
+
+fn retrying(reason: tcode_client::ConnectionFailure) -> tcode_client::ConnectionState {
+    tcode_client::ConnectionState::Reconnecting {
+        attempt: 1,
+        reason: Some(reason),
+    }
+}
+
+#[gpui::test]
+fn a_member_that_turns_invisible_leaves_the_phone_list_until_it_answers_again(
+    cx: &mut TestAppContext,
+) {
+    use tcode_client::ConnectionFailure::{AccessClosed, Unreachable};
+    let _g = locale();
+    reduce_motion(cx);
+    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 390.);
+    for host in ["host-a", "host-b"] {
+        hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
+    }
+    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
+    assert!(
+        bound("compact-host-host-a", cx),
+        "a member out of reach is listed"
+    );
+
+    connection(&hosts, "host-a", retrying(AccessClosed), cx);
+    assert!(!bound("compact-host-host-a", cx));
+    assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
+
+    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
+    assert!(
+        !bound("compact-host-host-a", cx),
+        "an invisible machine that goes to sleep is not listed as offline"
+    );
+
+    let answered = tcode_client::ConnectionState::Connected { path: None };
+    connection(&hosts, "host-a", answered, cx);
+    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
+    assert!(
+        bound("compact-host-host-a", cx),
+        "a member that answered again is back in the view"
+    );
+}
+
+#[gpui::test]
+fn a_group_whose_only_machine_turns_invisible_says_so_and_shows_no_machine(
+    cx: &mut TestAppContext,
+) {
+    let _g = locale();
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("nas", true)],
+        Default::default(),
+        390.,
+    );
+    hosts[&remote("nas")].come_up(&store_on(&shell, "nas", cx), Vec::new(), None, cx);
+
+    connection(
+        &hosts,
+        "nas",
+        retrying(tcode_client::ConnectionFailure::AccessClosed),
+        cx,
+    );
+    assert!(bound("no-hosts", cx));
+    assert!(cx.update(|w, cx| w.has_notification::<crate::machines::InvisibleMachine>(cx)));
+}

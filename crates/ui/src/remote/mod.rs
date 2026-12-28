@@ -1192,6 +1192,7 @@ impl RemotePanel {
             .filter(|host| {
                 Some(host.host_id.as_str()) != local_machine_id.as_deref()
                     && crate::workspace::listed(host)
+                    && !crate::machines::invisible(&host.host_id, cx)
             })
             .cloned()
             .collect();
@@ -1227,7 +1228,8 @@ impl RemotePanel {
             if host.space_id.is_some() {
                 shared.push(host);
             } else if let Some(group_id) = host.group_id.clone() {
-                if !crate::workspace::listed(&host) {
+                if !crate::workspace::listed(&host) || crate::machines::invisible(&host.host_id, cx)
+                {
                     continue;
                 }
                 if !grouped.contains_key(&group_id) {

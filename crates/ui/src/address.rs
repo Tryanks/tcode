@@ -146,10 +146,9 @@ pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<Work
         .into_iter()
         .filter(|peer| {
             grouped(peer)
-                && peer
-                    .read(cx)
-                    .remote_host_id()
-                    .is_none_or(|id| crate::machines::listed(id, cx))
+                && peer.read(cx).remote_host_id().is_none_or(|id| {
+                    crate::machines::listed(id, cx) && !crate::machines::invisible(id, cx)
+                })
         })
         .filter(|peer| peer != store)
         .collect()
