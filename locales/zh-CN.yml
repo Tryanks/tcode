@@ -109,7 +109,6 @@ chat:
   directory_close: "关闭目录"
   directory_here: "当前"
   directory_origin: "原处"
-  directory_latest: "最新"
   directory_attachments: "附件 × %{count}"
   directory_empty: "没有匹配的消息"
   directory_loading: "正在加载消息…"
