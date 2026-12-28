@@ -184,51 +184,10 @@ guide.
 
 **1. Install Tcode.** Download a build for your platform from
 [Releases](https://github.com/Tryanks/tcode/releases) — macOS 27+ (Apple
-silicon), Windows 11+ (x64 / ARM64), Linux (x64 / ARM64) — and run it. Check the
-release notes for runtime requirements and signing status. Linux needs ALSA,
-Fontconfig, the Wayland/X11 client libraries, libgbm and a Vulkan loader with a
-working Vulkan driver:
-
-```sh
-# Debian / Ubuntu
-sudo apt install libasound2 libfontconfig1 libgbm1 libwayland-client0 \
-  libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
-# Arch Linux (also install your GPU's Vulkan driver: vulkan-radeon,
-# vulkan-intel or nvidia-utils)
-sudo pacman -S --needed alsa-lib fontconfig mesa wayland libxkbcommon \
-  libxkbcommon-x11 vulkan-icd-loader
-```
-
-The side-panel preview browser is optional on Linux and needs WebKitGTK 4.1
-(it brings GTK 3). Without it everything else works, and the preview panel says
-it is unavailable:
-
-```sh
-sudo apt install libwebkit2gtk-4.1-0      # Debian / Ubuntu
-sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
-```
-
-For an unsigned macOS build, remove quarantine after installing the app with
-`xattr -dr com.apple.quarantine /Applications/Tcode.app`. The embedded preview
-browser is available on macOS, Windows, Android, iOS and Linux. On a Linux
-Wayland session it runs WebKitGTK on a nested compositor of its own
-(experimental; it needs `XDG_RUNTIME_DIR`), and starting Tcode with
-`WAYLAND_DISPLAY` unset embeds it through XWayland instead. The browser client
-opens dev servers in a new tab instead.
-
-Each release uses the native application icon format for its platform: `.icns`
-inside the macOS app bundle, an `.ico` resource embedded directly in the Windows
-executable, and an XDG desktop entry plus themed PNG on Linux. Release downloads
-also include a `SHA256SUMS.txt` file.
-
-| Platform / device | Release download |
-| --- | --- |
-| macOS, arm64 / x64 | Desktop `.zip` / `.dmg`; headless `.zip` |
-| Windows, x64 / arm64 | Desktop or headless `.zip` |
-| Linux, x64 / arm64 | Desktop or headless `.tar.gz` |
-| Android, arm64 | `tcode-<version>-android-arm64.apk` — signed with the project's release key; install with adb |
-| iOS / iPadOS 27+, arm64 | `tcode-<version>-ios-arm64-unsigned.ipa` — unsigned; re-sign with your own Apple ID or install with a sideloading tool such as AltStore or Sideloadly |
-| Browser | Embedded in the headless release; open the HTTP link it prints (HTTPS only through your own tunnel). No separate signed app package |
+silicon), Windows 11+ (x64 / ARM64), Linux (x64 / ARM64), Android and
+iOS / iPadOS 27+ — and run it. [Installing Tcode](docs/install.md) lists each
+download, what it needs to run (on Linux, a Vulkan driver and a few system
+libraries) and how it is signed.
 
 **Updates.** Tcode checks its GitHub releases and installs only packages listed
 in the release's signed `tcode-release.json`. On Windows and Linux it downloads

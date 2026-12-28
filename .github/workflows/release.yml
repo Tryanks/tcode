@@ -68,40 +68,45 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+
+          source="docs/releases/$RELEASE_TAG.md"
+          title="$RELEASE_TAG"
           notes_file="$(mktemp)"
-          cat > "$notes_file" <<'NOTES'
-          ## Platform notes
-
-          - **macOS 27+** (Apple silicon): release builds are Developer ID signed and notarized when the maintainer has configured signing credentials. If you downloaded an unsigned build, clear Gatekeeper quarantine after moving the app to Applications with:
-
-            `xattr -dr com.apple.quarantine /Applications/Tcode.app`
-
-          - **Windows 11+**: the embedded preview uses the WebView2 runtime that ships with Windows. On x64, the speech engine that voice input downloads needs the [Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
-          - **Linux**: requires ALSA, Fontconfig, Wayland/X11 client libraries, libgbm, the Vulkan loader and a working Vulkan ICD/graphics driver. The side-panel preview browser is optional and needs WebKitGTK 4.1, which brings GTK 3 (`libwebkit2gtk-4.1-0`; `webkit2gtk-4.1` on Arch); without it everything else works and the preview panel says it is unavailable. On a Wayland session the embedded preview runs WebKitGTK on a nested compositor of its own (experimental); start Tcode with `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
-          - **Android**: the arm64 APK is signed with the project's release key and installs over previous releases signed with it. A build signed with a different key (a local build, or a release from before the key existed) must be uninstalled first.
-          - **iOS / iPadOS 27+**: the arm64 IPA is unsigned. Re-sign it with your own Apple ID, or install it with a sideloading tool such as AltStore or Sideloadly, before it runs on a device.
-
-          Windows MSI/NSIS and Linux AppImage packages are not currently produced. `SHA256SUMS.txt` lists every package; `tcode-release.json` lists them again with sizes, signed by the Tcode publisher key in `tcode-release.json.sig`, which is what Tcode's own updater checks before installing anything.
-          NOTES
+          if [[ -f "$source" ]]; then
+            title="$(bash .github/scripts/release-title.sh "$RELEASE_TAG")"
+            tail -n +2 "$source" | sed \
+              -e "s#](\.\./\.\./#](https://github.com/$REPOSITORY/blob/$RELEASE_TAG/#g" \
+              -e "s#](\.\./#](https://github.com/$REPOSITORY/blob/$RELEASE_TAG/docs/#g" \
+              -e "s#](images/#](https://github.com/$REPOSITORY/raw/$RELEASE_TAG/docs/releases/images/#g" \
+              > "$notes_file"
+          elif [[ "$PRERELEASE" != "true" ]]; then
+            echo "$source is missing. A release is cut from a tag that carries its notes: .agents/skills/release/SKILL.md" >&2
+            exit 1
+          fi
 
           image_repo="$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           {
-            printf '\n## Docker (Linux amd64 / arm64)\n\n'
-            printf 'Images: `ghcr.io/%s-headless:%s` and `ghcr.io/%s-traverse:%s`. The agent CLIs named in `TCODE_AGENTS` (all six by default) install into the data volume on first start.\n\n' \
-              "$image_repo" "$VERSION" "$image_repo" "$VERSION"
-            printf 'Save this as `docker-compose.yml`, set `TCODE_PASSWORD` in `.env`, then run `docker compose up -d`. Set `TCODE_VERSION=%s` in `.env` to pin this release.\n\n' "$VERSION"
-            printf 'Container login methods and NAS setup: https://github.com/%s/blob/%s/docs/docker.md\n\n' "$REPOSITORY" "$RELEASE_TAG"
-            printf '```yaml\n'
-            cat docker-compose.yml
-            printf '```\n'
+            if [[ -s "$notes_file" ]]; then
+              printf '\n---\n\n'
+            fi
+            printf '**Install** — [what each download needs to run and how it is signed](https://github.com/%s/blob/%s/docs/install.md).\n\n' \
+              "$REPOSITORY" "$RELEASE_TAG"
+            printf '**Docker** — `ghcr.io/%s-headless:%s` and `ghcr.io/%s-traverse:%s`, started with the attached [docker-compose.yml](https://github.com/%s/releases/download/%s/docker-compose.yml) as the [Docker guide](https://github.com/%s/blob/%s/docs/docker.md) describes.\n\n' \
+              "$image_repo" "$VERSION" "$image_repo" "$VERSION" \
+              "$REPOSITORY" "$RELEASE_TAG" "$REPOSITORY" "$RELEASE_TAG"
+            printf '<details>\n<summary>Pull requests in this release</summary>\n\n'
+            gh api "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body
+            printf '\n</details>\n'
           } >> "$notes_file"
 
           release_args=(
             "$RELEASE_TAG"
             --repo "$REPOSITORY"
             --verify-tag
-            --title "$RELEASE_TAG"
-            --generate-notes
+            --title "$title"
             --notes-file "$notes_file"
             --draft
           )
@@ -109,9 +114,7 @@ jobs:
             release_args+=(--prerelease)
           fi
 
-          if ! gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
-            gh release create "${release_args[@]}"
-          fi
+          gh release create "${release_args[@]}"
 
   package:
     name: ${{ matrix.label }}
