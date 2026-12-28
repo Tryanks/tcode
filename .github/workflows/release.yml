@@ -80,7 +80,6 @@ jobs:
             tail -n +2 "$source" | sed \
               -e "s#](\.\./\.\./#](https://github.com/$REPOSITORY/blob/$RELEASE_TAG/#g" \
               -e "s#](\.\./#](https://github.com/$REPOSITORY/blob/$RELEASE_TAG/docs/#g" \
-              -e "s#](images/#](https://github.com/$REPOSITORY/raw/$RELEASE_TAG/docs/releases/images/#g" \
               > "$notes_file"
           elif [[ "$PRERELEASE" != "true" ]]; then
             echo "$source is missing. A release is cut from a tag that carries its notes: .agents/skills/release/SKILL.md" >&2
