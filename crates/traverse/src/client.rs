@@ -1205,9 +1205,6 @@ async fn relay_connected(
                     break Lost { failure, healthy, wake: None };
                 }
             },
-            reason = connection.closed() => {
-                break Lost { failure: close_failure(&reason), healthy, wake: None };
-            }
             wake = outgoing.wake.recv() => match wake {
                 Ok(wake @ (Wake::Reconnect | Wake::Park)) => {
                     break Lost { failure: ConnectionFailure::Unreachable(None), healthy, wake: Some(wake) };
