@@ -1073,11 +1073,8 @@ impl AppState {
             && tcode_core::attachments::is_safe_extension(ext)
     }
 
-    pub fn save_attachment_to_dir(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<PathBuf> {
-        std::fs::create_dir_all(dir)?;
-        let path = dir.join(format!("{}.{ext}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, bytes)?;
-        Ok(path)
+    pub(crate) fn data_root(&self) -> &Path {
+        self.store.root()
     }
 
     pub fn update_settings(&mut self, settings: Settings, cx: &mut HostCx) {

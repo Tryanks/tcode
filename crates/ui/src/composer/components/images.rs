@@ -484,9 +484,9 @@ impl Attached {
             image.bytes.clone(),
             image_extension(&image.mime, &upload.name),
         );
-        let dir = upload.dir.clone();
+        let (dir, name) = (upload.dir.clone(), Some(upload.name.clone()));
         let task = store.update(cx, |store, cx| {
-            store.save_attachment_to_dir(dir, bytes, ext, cx)
+            store.save_attachment_to_dir(dir, bytes, ext, name, cx)
         });
         cx.spawn_in_then(window, task, move |attached, result, window, cx| {
             attached.uploading = false;

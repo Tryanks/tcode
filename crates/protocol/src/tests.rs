@@ -359,6 +359,33 @@ fn queued_attachments_have_a_literal_wire_and_a_v45_hosts_row_reads_as_having_no
 }
 
 #[test]
+fn an_attachments_name_has_a_literal_wire_and_a_v45_client_sends_none() {
+    for (name, wire) in [
+        (None, json!({"dir": "/data", "bytes": "QQ==", "ext": "png"})),
+        (
+            Some("shot.png".into()),
+            json!({"dir": "/data", "bytes": "QQ==", "ext": "png", "name": "shot.png"}),
+        ),
+    ] {
+        let message = ClientMessage {
+            principal: None,
+            key: None,
+            id: 1,
+            payload: ClientPayload::Query(Query::SaveAttachment {
+                dir: "/data".into(),
+                bytes: b"A".to_vec(),
+                ext: "png".into(),
+                name,
+            }),
+        };
+        let wire = json!({"id": 1, "payload": {"type": "query", "content": {"type": "save_attachment", "content": wire}}});
+        assert_wire(&message, wire, |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{
@@ -517,6 +544,7 @@ fn binary_payloads_use_base64() {
             dir: PathBuf::from("/tmp/attachments"),
             bytes: bytes.clone(),
             ext: "png".into(),
+            name: None,
         },
         "/content/bytes",
     );

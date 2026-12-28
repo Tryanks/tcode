@@ -2264,8 +2264,8 @@ impl WorkspaceStore {
     query_intents! {
         pub fn list_workspace_for(session_id: &str) -> Task<Result<tcode_protocol::WorkspaceListing, String>>
             => Query::ListActiveWorkspace { session_id: session_id.to_owned() } => QueryResponse::ActiveWorkspace(listing) => listing, "active-workspace";
-        @io pub fn save_attachment_to_dir(dir: PathBuf, bytes: Vec<u8>, ext: String) -> Task<std::io::Result<PathBuf>>
-            => Query::SaveAttachment { dir, bytes, ext } => QueryResponse::SavedAttachment(path) => path, "save-attachment";
+        @io pub fn save_attachment_to_dir(dir: PathBuf, bytes: Vec<u8>, ext: String, name: Option<String>) -> Task<std::io::Result<PathBuf>>
+            => Query::SaveAttachment { dir, bytes, ext, name } => QueryResponse::SavedAttachment(path) => path, "save-attachment";
         @io pub fn begin_upload(session_id: String, name: String, size: u64) -> Task<std::io::Result<PathBuf>>
             => Query::BeginUpload { session_id, name, size } => QueryResponse::UploadBegun(path) => path, "begin-upload";
         @io pub fn write_upload(session_id: String, path: PathBuf, offset: u64, bytes: Vec<u8>) -> Task<std::io::Result<()>>

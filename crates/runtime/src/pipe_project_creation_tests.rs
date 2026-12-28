@@ -163,6 +163,35 @@ fn scratch_draft_uses_todays_host_documents_directory_and_reuses_the_draft() {
 }
 
 #[test]
+fn attached_images_keep_their_names_and_two_of_one_name_stay_apart() {
+    let pipe = fixture(true);
+    let session_id = start_scratch(&pipe);
+    let dir = pipe.dir.path().join("data/attachments").join(&session_id);
+    let save = |bytes: &[u8]| {
+        let Ok(QueryResponse::SavedAttachment(path)) = pipe.query(Query::SaveAttachment {
+            dir: dir.clone(),
+            bytes: bytes.to_vec(),
+            ext: "png".into(),
+            name: Some("../../shot.heic".into()),
+        }) else {
+            panic!("attachment refused");
+        };
+        path
+    };
+    let (first, second) = (save(b"first"), save(b"second"));
+    for path in [&first, &second] {
+        assert!(path.starts_with(&dir));
+        assert_eq!(path.file_name().unwrap(), "shot.png");
+    }
+    assert_eq!(
+        pipe.query(Query::RemoveUserFile { path: first }),
+        Ok(QueryResponse::UserFileRemoved)
+    );
+    assert_eq!(std::fs::read(&second).unwrap(), b"second");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+#[test]
 fn uploads_land_in_the_scratch_directory_and_leave_with_their_thread() {
     let pipe = fixture(true);
     let root = pipe.dir.path().to_path_buf();
