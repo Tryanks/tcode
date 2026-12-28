@@ -32,6 +32,7 @@ pub(crate) mod terminal;
 pub(crate) use terminal::ClientTerminal;
 pub(crate) use terminal::TerminalWorkspace;
 
+use crate::composer::Attached;
 use crate::conversation_ui::{ConversationUiState, DiffFocus};
 
 macro_rules! extract_query {
@@ -344,6 +345,7 @@ pub struct WorkspaceStore {
     native_rewind_prefills: HashMap<String, RewindPrefill>,
     left_parents: HashMap<String, String>,
     composer_appends: HashMap<String, String>,
+    attached: HashMap<String, Entity<Attached>>,
     side_questions: HashMap<String, Vec<SideQuestion>>,
     next_side_question: u64,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
@@ -531,6 +533,7 @@ impl WorkspaceStore {
             anchor_turn_task: None,
             native_rewind_prefills: HashMap::new(),
             composer_appends: HashMap::new(),
+            attached: HashMap::new(),
             side_questions: HashMap::new(),
             next_side_question: 0,
             conversation_ui: HashMap::new(),
@@ -1201,6 +1204,21 @@ impl WorkspaceStore {
         self.remote_preview.0.close();
         self.remote_preview.1.close();
         images::HostImages::close(self.image_host, cx);
+    }
+
+    pub(crate) fn attached_for(
+        &mut self,
+        session_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Entity<Attached> {
+        let store = self.this.clone();
+        let Some(session_id) = session_id else {
+            return cx.new(|_| Attached::new(store, None));
+        };
+        self.attached
+            .entry(session_id.to_owned())
+            .or_insert_with(|| cx.new(|_| Attached::new(store, Some(session_id.to_owned()))))
+            .clone()
     }
 
     fn sync_conversation_ui(&mut self, session_id: &str) {

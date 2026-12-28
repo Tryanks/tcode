@@ -163,7 +163,7 @@ pub(crate) fn attachment_strip(
                         }))
                         .on_click(on_click)
                         .context_menu(move |menu, _, cx| {
-                            menu.save_image(
+                            menu.image_items(
                                 crate::image_save::SavableImage::file(image_host, &menu_path),
                                 menu_path.clone(),
                                 cx,

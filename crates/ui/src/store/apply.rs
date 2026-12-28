@@ -310,6 +310,7 @@ impl WorkspaceStore {
                         self.reindex_sessions();
                     }
                     self.native_rewind_prefills.remove(session_id);
+                    self.attached.remove(session_id);
                     self.conversation_ui
                         .remove(&ConversationDestination::Thread(session_id.clone()));
                     self.open_pull_requests.remove(session_id);

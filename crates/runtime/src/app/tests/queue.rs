@@ -266,13 +266,15 @@ fn scheduled_messages_dispatch_on_deadline_and_preserve_or_drop_deadlines() {
     );
     let (state, providers) = played_host(cx, &test_store);
     state.open(cx, "thread");
+    let notes = test_store.root().join("notes.txt");
+    std::fs::write(&notes, "notes").unwrap();
     let schedule = |cx: &mut TestAppContext, text: &str, due| {
         state.cmd_ok(
             cx,
             Command::ScheduleTurn {
                 session_id: "thread".into(),
                 text: text.into(),
-                attachment_paths: Vec::new(),
+                attachment_paths: vec![notes.clone()],
                 due,
             },
         );
@@ -298,6 +300,7 @@ fn scheduled_messages_dispatch_on_deadline_and_preserve_or_drop_deadlines() {
         ["later"]
     );
     assert!(later[0].fire_at_unix_secs.is_some());
+    assert_eq!(later[0].attachments, [notes.to_string_lossy()]);
     state.cmd_ok(cx, cmd::drop_queued("thread", later[0].id));
 
     let fire_at = cx.now_secs() + 3_600;

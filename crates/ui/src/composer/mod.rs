@@ -1,5 +1,8 @@
 use crate::ui_prelude::*;
+mod attached;
 mod components;
+
+pub(crate) use attached::Attached;
 
 pub(crate) use components::force_terminate::{UNANSWERED, confirm_force_terminate};
 pub(crate) mod model;
@@ -12,7 +15,6 @@ pub(crate) use components::approval::{
     Decide, approval_answerable, approval_decisions, not_answerable,
 };
 pub(crate) use components::checkout::{CheckoutRowAt, checkout_row};
-use components::images::PendingImage;
 use components::steer_gesture::SteerGesture;
 pub(crate) use components::user_input::{
     question_custom_box, question_option_row, question_send_tooltip,
@@ -53,7 +55,7 @@ crate::actions!(tcode_composer =>
         RemoveTerminalContext(u64),
         RemoveReviewComment(usize),
         QueueSteer(u64),
-        QueueEdit { id: u64, text: String },
+        QueueEdit(u64),
         QueueDrop(u64),
         ImageOpen(usize),
         ImageRemove(usize),
@@ -105,6 +107,13 @@ pub enum ComposerEvent {
     LatestSideQuestion,
     QuoteOpened(crate::markdown::QuoteOpened),
     QuoteKept,
+}
+
+struct QueuedRefill {
+    session_id: String,
+    id: u64,
+    text: Option<String>,
+    attachments: Vec<String>,
 }
 
 #[derive(PartialEq)]
@@ -184,18 +193,11 @@ pub struct Composer {
     menu_dismissed: bool,
     workspace: Option<(PathBuf, Result<WorkspaceListing, String>)>,
     workspace_loading: bool,
-    pending_images: Vec<PendingImage>,
-    pending_files: Vec<components::files::PendingFile>,
-    next_file_id: u64,
-    images_session: Option<String>,
-    image_load_generation: u64,
-    pending_image_loads: usize,
-    image_uploads: std::collections::VecDeque<components::images::ImageUpload>,
-    image_uploading: bool,
-    next_image_order: u64,
+    attached: Entity<Attached>,
+    attached_observation: Subscription,
     quotes: std::collections::HashMap<String, String>,
     offered_quote: Option<OfferedQuote>,
-    queued_refill: Option<(String, u64, String)>,
+    queued_refill: Option<QueuedRefill>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
     stop_wait: Option<(Instant, gpui::Task<()>)>,
     queue_scroll: gpui::ScrollHandle,
@@ -211,14 +213,13 @@ impl Composer {
     fn can_send(&self, cx: &App) -> bool {
         self.interactive(cx)
             && (self.draft_has_text
-                || !self.pending_images.is_empty()
-                || !self.pending_files.is_empty()
+                || !self.attached.read(cx).is_empty()
                 || self.dictating(cx)
                 || self.recording_take(cx))
     }
 
-    fn send_awaits_dictation(&self) -> bool {
-        self.voice.pending_submit.is_some() || self.recording_on_its_way()
+    fn send_awaits_dictation(&self, cx: &App) -> bool {
+        self.voice.pending_submit.is_some() || self.recording_on_its_way(cx)
     }
 
     fn selection_with_machines(&self, cx: &App) -> Option<String> {
@@ -305,6 +306,11 @@ impl Composer {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
             self.session_id = session_id;
+            self.forget_recording();
+            self.attached = self.workspace_store.update(cx, |store, cx| {
+                store.attached_for(self.session_id.as_deref(), cx)
+            });
+            self.attached_observation = cx.observe(&self.attached, |_, _, cx| cx.notify());
             cx.notify();
         }
     }
@@ -402,6 +408,11 @@ impl Composer {
             }),
         ];
 
+        let attached = workspace_store.update(cx, |store, cx| {
+            store.attached_for(session_id.as_deref(), cx)
+        });
+        let attached_observation = cx.observe(&attached, |_, _, cx| cx.notify());
+
         let link = workspace_store.read(cx).host_link();
         let voice = Voice::new(link, compact, window, cx, &mut subscriptions);
 
@@ -448,15 +459,8 @@ impl Composer {
             menu_dismissed: false,
             workspace: None,
             workspace_loading: false,
-            pending_images: Vec::new(),
-            pending_files: Vec::new(),
-            next_file_id: 0,
-            images_session: None,
-            image_load_generation: 0,
-            pending_image_loads: 0,
-            image_uploads: Default::default(),
-            image_uploading: false,
-            next_image_order: 0,
+            attached,
+            attached_observation,
             quotes: Default::default(),
             offered_quote: None,
             queued_refill: None,
@@ -489,7 +493,11 @@ impl Composer {
                 }
             }
             InputEvent::Change => {
-                self.queued_refill = None;
+                if let Some(refill) = &mut self.queued_refill
+                    && Some(&refill.session_id) == self.session_id.as_ref()
+                {
+                    refill.text = None;
+                }
                 self.recompute_trigger(cx);
                 self.draft_text_changed(cx);
                 cx.notify();
@@ -853,25 +861,9 @@ impl Composer {
         let Some(prefill) = prefill else {
             return;
         };
-        self.sync_images_session(cx);
-        for path in prefill.attachments {
-            let path = PathBuf::from(path);
-            if !is_image_attachment(&mime_from_path(&path)) {
-                self.restore_file(path);
-                continue;
-            }
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let order = self.next_image_order();
-            self.insert_pending_image(components::images::PendingImage {
-                path,
-                name,
-                sizes: None,
-                order,
-            });
-        }
+        self.attached.update(cx, |attached, cx| {
+            attached.restore(prefill.attachments, cx);
+        });
         let typed = self.input.read(cx).value().trim().to_owned();
         let text = if typed.is_empty() {
             prefill.text
@@ -930,67 +922,82 @@ impl Composer {
             ComposerMenu::QueueSteer(id) => self.workspace_store.update(cx, |store, _cx| {
                 store.steer_queued_for(self.session_id.clone().unwrap_or_default(), id)
             }),
-            ComposerMenu::QueueEdit { id, text } => {
-                self.drop_queued_and_refill(id, text, window, cx)
-            }
+            ComposerMenu::QueueEdit(id) => self.drop_queued_and_refill(id, cx),
             ComposerMenu::QueueDrop(id) => self.workspace_store.update(cx, |store, _cx| {
                 store.drop_queued_for(self.session_id.clone().unwrap_or_default(), id)
             }),
-            ComposerMenu::ImageOpen(index) => self.open_image_preview(index, window, cx),
-            ComposerMenu::ImageRemove(index) => self.remove_image(index, cx),
-            ComposerMenu::FileRemove(index) => self.remove_file(index, cx),
+            ComposerMenu::ImageOpen(index) => {
+                let attached = self.attached.clone();
+                attached.update(cx, |attached, cx| {
+                    attached.open_image_preview(index, window, cx)
+                });
+            }
+            ComposerMenu::ImageRemove(index) => self
+                .attached
+                .update(cx, |attached, cx| attached.remove_image(index, cx)),
+            ComposerMenu::FileRemove(index) => self
+                .attached
+                .update(cx, |attached, cx| attached.remove_file(index, cx)),
         }
     }
 
-    fn drop_queued_and_refill(
-        &mut self,
-        id: u64,
-        text: String,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.interactive(cx)
-            || !self.composer_state(cx).queue.as_ref().is_some_and(|queue| {
-                queue
-                    .messages
-                    .iter()
-                    .any(|message| message.id == id && message.editable)
-            })
-        {
+    fn drop_queued_and_refill(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.interactive(cx) {
             return;
         }
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
-        self.queued_refill = Some((session_id, id, text));
-        self.workspace_store.update(cx, |store, _cx| {
-            store.drop_queued_for(self.session_id.clone().unwrap_or_default(), id)
+        let composer_state = self.composer_state(cx);
+        let Some(message) = composer_state.queue.as_ref().and_then(|queue| {
+            queue
+                .messages
+                .iter()
+                .find(|message| message.id == id && message.editable)
+        }) else {
+            return;
+        };
+        self.queued_refill = Some(QueuedRefill {
+            session_id: session_id.clone(),
+            id,
+            text: Some(message.text.clone()),
+            attachments: message.attachments.clone(),
         });
+        self.workspace_store
+            .update(cx, |store, _cx| store.drop_queued_for(session_id, id));
         cx.notify();
     }
 
     fn sync_queued_refill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session_id, id, _)) = &self.queued_refill else {
+        let Some(refill) = &self.queued_refill else {
             return;
         };
-        let store = self.workspace_store.read(cx);
-        if self.session_id.clone().as_ref() != Some(session_id) {
-            self.queued_refill = None;
+        if self.session_id.as_ref() != Some(&refill.session_id) {
             return;
         }
-        let Some(queue) = store
+        let Some(queue) = self
+            .workspace_store
+            .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)
             .map(|status| &status.queued_messages)
         else {
             return;
         };
-        if let Some(message) = queue.iter().find(|message| message.id == *id) {
+        if let Some(message) = queue.iter().find(|message| message.id == refill.id) {
             if !message.editable {
                 self.queued_refill = None;
             }
             return;
         }
-        let (_, _, text) = self.queued_refill.take().unwrap();
+        let Some(refill) = self.queued_refill.take() else {
+            return;
+        };
+        self.attached.update(cx, |attached, cx| {
+            attached.restore(refill.attachments, cx);
+        });
+        let Some(text) = refill.text else {
+            return;
+        };
         let text = self.fold_quotes(&text);
         let selection = 0..text.len();
         self.input.update(cx, |state, cx| {
@@ -1005,8 +1012,7 @@ impl Composer {
 
     fn has_sendable_content(&self, cx: &App) -> bool {
         !self.input.read(cx).value().trim().is_empty()
-            || !self.pending_images.is_empty()
-            || !self.pending_files.is_empty()
+            || !self.attached.read(cx).is_empty()
             || self
                 .workspace_store
                 .read(cx)
@@ -1053,7 +1059,7 @@ impl Composer {
             window.notify_info(t!("no_session"), cx);
             return;
         }
-        if self.files_unsettled() || self.pending_image_loads > 0 {
+        if self.attached.read(cx).unsettled() {
             window.notify_info(tr!("attach.wait_for_files"), cx);
             return;
         }
@@ -1073,19 +1079,10 @@ impl Composer {
                     return;
                 }
             };
-            let (whole, paths) = self.carried_files();
-            let attachment_paths = self
-                .pending_images
-                .iter()
-                .map(|image| image.path.clone())
-                .chain(whole)
-                .collect();
+            let (attachment_paths, paths) = self.attached.read(cx).carried();
             input.update(cx, |state, cx| state.replace_all("", window, cx));
             let message = text_with_file_paths(&message, &paths);
-            self.pending_images.clear();
-            self.pending_files.clear();
-            self.image_load_generation = self.image_load_generation.wrapping_add(1);
-            self.pending_image_loads = 0;
+            self.attached.update(cx, |attached, cx| attached.clear(cx));
             self.workspace_store.update(cx, |store, _cx| {
                 store.schedule_turn_for(
                     self.session_id.clone().unwrap_or_default(),
@@ -1182,20 +1179,16 @@ impl Composer {
                 return;
             }
             input.update(cx, |state, cx| state.replace_all("", window, cx));
-            let text = text_with_file_paths(&text, &self.file_paths());
-            self.pending_files.clear();
+            let paths = self
+                .attached
+                .update(cx, |attached, cx| attached.take_file_paths(cx));
+            let text = text_with_file_paths(&text, &paths);
             self.respond(plan.id, ApprovalDecision::Feedback(text), cx);
             cx.notify();
             return;
         }
-        let (whole, paths) = self.carried_files();
+        let (attachment_paths, paths) = self.attached.read(cx).carried();
         let sent_text = text_with_file_paths(&text, &paths);
-        let attachment_paths = self
-            .pending_images
-            .iter()
-            .map(|image| image.path.clone())
-            .chain(whole)
-            .collect::<Vec<_>>();
         if let Some((from, to)) = self.composer_state(cx).relay_confirmation.clone() {
             let composer = cx.entity();
             let input = input.clone();
@@ -1240,10 +1233,7 @@ impl Composer {
     ) {
         self.abort_dictation(cx);
         input.update(cx, |state, cx| state.replace_all("", window, cx));
-        self.pending_images.clear();
-        self.pending_files.clear();
-        self.image_load_generation = self.image_load_generation.wrapping_add(1);
-        self.pending_image_loads = 0;
+        self.attached.update(cx, |attached, cx| attached.clear(cx));
         self.workspace_store.update(cx, |store, _cx| {
             if relay {
                 store.confirm_relay_and_send_for(
@@ -1277,7 +1267,7 @@ impl Composer {
     ) -> AnyElement {
         let interactive = self.interactive(cx);
         let has_text = self.can_send(cx);
-        let awaiting = self.send_awaits_dictation();
+        let awaiting = self.send_awaits_dictation(cx);
         let composer_state = self.composer_state(cx);
         let stopping = (turn_running || composer_state.preparing_turn) && !has_text;
         let stop_pending = composer_state.stopping;
@@ -1454,7 +1444,9 @@ impl Composer {
             if attachment.kind() != agent::AttachmentKind::Image
                 && let Some(path) = &attachment.source_path
             {
-                self.restore_file(PathBuf::from(path));
+                self.attached.update(cx, |attached, cx| {
+                    attached.restore([path.clone()], cx);
+                });
                 continue;
             }
             let name = attachment
@@ -1465,14 +1457,16 @@ impl Composer {
                 .unwrap_or_else(|| attachment.media_type.clone());
             match base64::engine::general_purpose::STANDARD.decode(&attachment.data_base64) {
                 Ok(bytes) => {
-                    self.add_image(
-                        name,
-                        attachment.media_type,
-                        components::images::PendingImageSource::Bytes(bytes),
-                        components::images::Sizing::AsSent,
-                        window,
-                        cx,
-                    );
+                    self.attached.update(cx, |attached, cx| {
+                        attached.add_image(
+                            name,
+                            attachment.media_type,
+                            components::images::PendingImageSource::Bytes(bytes),
+                            components::images::Sizing::AsSent,
+                            window,
+                            cx,
+                        )
+                    });
                 }
                 Err(error) => {
                     window.notify_error(tr!("attach.read_failed", name = name, error = error), cx)
@@ -1493,7 +1487,7 @@ impl Composer {
         }
         let composer_state = self.composer_state(cx);
         let has_text = self.can_send(cx);
-        let awaiting = self.send_awaits_dictation();
+        let awaiting = self.send_awaits_dictation(cx);
         let parts: &[DesktopAction] = if turn_running {
             if composer_state.steering_supported {
                 &[
@@ -1783,7 +1777,6 @@ impl Render for Composer {
 impl Composer {
     fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.sync_user_input_state(window, cx);
-        self.sync_images_session(cx);
         self.sync_text_destination(window, cx);
         self.sync_draft_text(window, cx);
         self.sync_queued_refill(window, cx);
@@ -2321,7 +2314,8 @@ impl Composer {
                             if !this.interactive(cx) {
                                 return;
                             }
-                            this.add_paths(paths, window, cx);
+                            this.attached
+                                .update(cx, |attached, cx| attached.add_paths(paths, window, cx));
                         });
                     },
                 ),

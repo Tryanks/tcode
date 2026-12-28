@@ -233,7 +233,7 @@ impl Element for MarkdownView {
                             .separator()
                             .menu(ts!("code_copy"), CopyText(code))
                             .when_some(picture, |menu, picture| {
-                                menu.save_image(
+                                menu.image_items(
                                     SavableImage::Drawn(picture),
                                     ts!("mermaid_diagram"),
                                     cx,
@@ -271,7 +271,7 @@ impl Element for MarkdownView {
                                     },
                                 )
                                 .when_some(savable, |menu, image| {
-                                    menu.save_image(image, title, cx)
+                                    menu.image_items(image, title, cx)
                                 });
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu
@@ -997,6 +997,47 @@ mod tests {
             ("shot.png", "image/png")
         );
         image::load_from_memory(&drawn.bytes).expect("a photo library reads no SVG");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[gpui::test]
+    fn an_image_is_copied_as_a_png_whatever_it_was(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+        cx.update(crate::widgets::menu::init);
+        let mut gif = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(200, 100)
+            .write_to(&mut gif, image::ImageFormat::Gif)
+            .expect("encode the picture");
+        let gif = gif.into_inner();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>"#;
+        let (view, cx) = right_click_window(cx);
+        for (name, body) in [("a.gif", gif), ("b.svg", svg.to_vec())] {
+            cx.update(|_, cx| {
+                cx.set_http_client(gpui::http_client::FakeHttpClient::create(move |_| {
+                    let body = body.clone();
+                    async move { Ok(gpui::http_client::Response::new(body.into())) }
+                }));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+            });
+            view.update(cx, |root, cx| {
+                root.markdown.update(cx, |markdown, cx| {
+                    markdown.set_text(&format!("![shot](https://example.com/{name})"), cx)
+                })
+            });
+            crate::test_frames::draw_settled(cx);
+            right_click_menu(cx, point(px(20.), px(20.)));
+            crate::test_frames::draw_settled(cx);
+            crate::test_frames::click(cx, "menu-item-4");
+            cx.run_until_parked();
+            let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+            let [gpui::ClipboardEntry::Image(copied)] = copied.entries.as_slice() else {
+                panic!("{name} is copied as an image");
+            };
+            assert_eq!(copied.format(), gpui::ImageFormat::Png, "{name}");
+            image::load_from_memory_with_format(copied.bytes(), image::ImageFormat::Png)
+                .expect("the bytes are a PNG");
+        }
     }
 
     #[gpui::test]

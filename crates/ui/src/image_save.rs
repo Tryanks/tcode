@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::{rc::Rc, sync::Arc};
 
-use gpui::RenderImage;
+use gpui::{ClipboardItem, RenderImage};
 use tcode_client::host::ClientHost;
 use tcode_protocol::OriginalTarget;
 
@@ -14,6 +14,10 @@ use crate::store::{
 };
 
 const SVG: &str = "image/svg+xml";
+
+pub(crate) fn copies(cx: &App) -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows")) && !crate::window_seam::is_mobile(cx)
+}
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum SavableImage {
@@ -86,6 +90,68 @@ pub(crate) fn save(image: SavableImage, title: &str, window: &mut Window, cx: &m
         .detach();
 }
 
+pub(crate) fn copy(image: SavableImage, window: &mut Window, cx: &mut App) {
+    let encoded = image.encoded(cx);
+    let (renderer, scale) = (cx.svg_renderer(), window.scale_factor());
+    let paper = cx.theme().background.to_rgb();
+    let executor = cx.background_executor().clone();
+    window
+        .spawn(cx, async move |cx| {
+            let copied = async {
+                let bytes = encoded.await?;
+                executor
+                    .spawn(async move { clipboard_png(bytes, &renderer, scale, paper) })
+                    .await
+            }
+            .await;
+            let _ = cx.update(|window, cx| match copied {
+                Ok(png) => cx.write_to_clipboard(ClipboardItem::new_image(
+                    &gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
+                )),
+                Err(error) => window.notify_error(tr!("errors.copy_image", error = error), cx),
+            });
+        })
+        .detach();
+}
+
+fn clipboard_png(
+    bytes: Vec<u8>,
+    renderer: &gpui::SvgRenderer,
+    scale: f32,
+    paper: gpui::Rgba,
+) -> Result<Vec<u8>, String> {
+    use image::ImageDecoder as _;
+    match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => return Ok(bytes),
+        Ok(_) => {}
+        Err(_) => return rasterized(&bytes, renderer, scale, paper),
+    }
+    let decoded = || {
+        let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()?
+            .into_decoder()?;
+        let orientation = decoder.orientation()?;
+        let mut picture = image::DynamicImage::from_decoder(decoder)?;
+        picture.apply_orientation(orientation);
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png)?;
+        Ok::<_, image::ImageError>(png.into_inner())
+    };
+    decoded().map_err(|error| error.to_string())
+}
+
+fn rasterized(
+    svg: &[u8],
+    renderer: &gpui::SvgRenderer,
+    scale: f32,
+    paper: gpui::Rgba,
+) -> Result<Vec<u8>, String> {
+    let picture = renderer
+        .render_single_frame(svg, scale)
+        .map_err(|error| error.to_string())?;
+    png(&picture, paper)
+}
+
 pub(crate) fn deliver(
     title: &str,
     bytes: Result<Vec<u8>, String>,
@@ -124,10 +190,8 @@ fn to_photos(artifact: Artifact, host: Rc<dyn ClientHost>, window: &mut Window, 
             .unwrap_or_default();
         let svg = artifact.bytes.clone();
         cx.background_executor().spawn(async move {
-            let picture = renderer
-                .render_single_frame(&svg, scale)
-                .map_err(|error| error.to_string())?;
-            Ok::<_, String>(self::artifact(&title, png(&picture, paper)?))
+            let png = rasterized(&svg, &renderer, scale, paper)?;
+            Ok::<_, String>(self::artifact(&title, png))
         })
     });
     window

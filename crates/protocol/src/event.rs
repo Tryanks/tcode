@@ -210,7 +210,7 @@ crate::wire::wire_types! {
     pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool, ? pub command: String, ? pub exit_code: i32, ! pub used_by_model: bool }
     pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
     pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
-    pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending }
+    pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool, ? pub origin: MessageOrigin, ? pub sender: ThreadRef, ? pub message_id: String, ? pub pending: QueuedPending, * pub attachments: String }
     pub enum QueuedPending @copy @snake { Joining, AfterTurn, Unsupported }
     pub struct IndexSnapshot @part { #[serde(flatten)] pub summary: IndexSummary, pub sessions: Vec<SessionMeta>, pub projects: Vec<Project> }
     pub struct IndexSummary @default { pub activity: HashMap<String, SessionActivity>, pub title_generating: HashSet<String>, pub archived_counts: HashMap<String, usize>, pub settled_counts: HashMap<String, usize>, pub outside_updated_at: HashMap<String, u64>, pub worktree_shared: HashSet<String>, pub archived_revision: u64 }

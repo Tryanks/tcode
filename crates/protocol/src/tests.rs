@@ -333,6 +333,32 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
 }
 
 #[test]
+fn queued_attachments_have_a_literal_wire_and_a_v45_hosts_row_reads_as_having_none() {
+    let mut row = QueuedMessageStatus {
+        id: 3,
+        editable: true,
+        delivery_key: None,
+        text: "look at these".into(),
+        fire_at_unix_secs: None,
+        space_held: false,
+        origin: None,
+        sender: None,
+        message_id: None,
+        pending: None,
+        attachments: Vec::new(),
+    };
+    let decode = |line: &str| {
+        serde_json::from_str(line).map_err(|error| ProtocolError::decode(error.to_string()))
+    };
+    let mut wire =
+        json!({"id": 3, "editable": true, "text": "look at these", "fire_at_unix_secs": null});
+    assert_wire(&row, wire.clone(), decode);
+    row.attachments = vec!["/data/photo.jpg".into()];
+    wire["attachments"] = json!(["/data/photo.jpg"]);
+    assert_wire(&row, wire, decode);
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{

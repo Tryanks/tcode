@@ -93,6 +93,7 @@ fn queued(
         sender: None,
         message_id: None,
         pending: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -197,6 +198,44 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestA
         )]
     );
     assert!(cx.debug_bounds("attached-file-0").is_none());
+}
+
+#[gpui::test]
+fn attachments_stay_with_the_thread_they_were_added_to(cx: &mut TestAppContext) {
+    let (host, status) = attach(cx);
+    let first = status.session_id.clone();
+    let mut other = status.clone();
+    other.session_id = "other-thread".into();
+    other.draft = false;
+    host.store.update(cx, |store, cx| {
+        store.open_thread(&other.session_id, cx);
+    });
+    host.seed_status(other.clone());
+    let (_root, notes) = scratch_file("composer-kept-file", "notes.txt", "notes");
+    let picture = _root.join("picture.png");
+    image::DynamicImage::new_rgb8(4, 4).save(&picture).unwrap();
+    let (composer, cx) = composer_on(&host, status, cx);
+    drop_paths(vec![notes.clone(), picture], cx);
+    composer.update(cx, |composer, cx| {
+        composer.set_session(Some(other.session_id.clone()), cx)
+    });
+    let (saved, removed) = answer_images(&host, cx);
+    assert_eq!((saved.len(), removed.len()), (1, 0));
+    assert!(cx.debug_bounds("attached-file-0").is_none());
+    assert!(cx.debug_bounds("attached-image-0").is_none());
+
+    let (composer, cx) = composer_view(&host.store, Some(first), cx);
+    assert!(cx.debug_bounds("attached-file-0").is_some());
+    assert!(cx.debug_bounds("attached-image-0").is_some());
+    let _ = host.drain_outgoing();
+    focus_composer(&composer, cx);
+    cx.simulate_input("read these");
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    let turns = sent_turns(&host);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].1.len(), 2);
+    assert!(turns[0].1.contains(&notes));
 }
 
 #[cfg(feature = "native-dialogs")]
@@ -1724,6 +1763,26 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
     assert_eq!(
         send(cx),
         ["Keep this queued until the host accepts the edit"]
+    );
+
+    let attachments = ["/host/attachments/shot.png", "/host/uploads/notes.txt"];
+    let mut message = queued(9, true, "", None);
+    message.attachments = attachments.map(String::from).to_vec();
+    status.queued_messages.push(message);
+    host.seed_status(status.clone());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("queued-attachments-9").is_some());
+    click_draw(cx, "queue-drop-9");
+    status.queued_messages.clear();
+    host.seed_status(status.clone());
+    cx.run_until_parked();
+    draw(cx);
+    let _ = host.drain_outgoing();
+    click_draw(cx, "send-message");
+    assert_eq!(
+        sent_turns(&host),
+        [(String::new(), attachments.map(PathBuf::from).to_vec())]
     );
 
     status

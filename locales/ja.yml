@@ -1882,6 +1882,7 @@ errors:
   persist_event: "イベントを保存できませんでした：%{error}"
   export_thread: "スレッドをエクスポートできませんでした：%{error}"
   download_file: "%{name} をダウンロードできませんでした：%{error}"
+  copy_image: "画像をコピーできませんでした：%{error}"
   save_file: "%{name} を保存できませんでした：%{error}"
   worktree_add: "ワークツリーを作成できませんでした：%{error}"
   worktree_remove: "ワークツリーを削除できませんでした：%{error}"
@@ -1955,6 +1956,7 @@ attach:
   scaled_body: "「%{name}」を %{from} から %{to} px に縮小します（%{size}）。送信は速くなりますが、小さな文字が読めなくなることがあります。"
   scaled_confirm: "縮小して送信"
 image_viewer:
+  copy: "画像をコピー"
   save: "画像を保存"
   saved_to_photos: "%{name} を写真に保存しました"
   cancelled: "元画像の読み込みをキャンセルしました"

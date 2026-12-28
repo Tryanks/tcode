@@ -1491,6 +1491,7 @@ impl AppState {
                     sender: message.envelope.sender.clone(),
                     message_id: message.envelope.message_id.clone(),
                     pending: session.pending_of(message),
+                    attachments: attachment_paths(&message.attachments),
                 })
                 .collect(),
             review_comment_drafts: self

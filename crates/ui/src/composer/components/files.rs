@@ -78,12 +78,20 @@ enum FileState {
     Uploaded,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UploadStatus {
+    Uploading,
+    Uploaded,
+    Failed,
+    Removed,
+}
+
 pub(in super::super) struct PendingFile {
     id: u64,
     name: String,
     directory: bool,
-    whole: bool,
-    path: Option<PathBuf>,
+    pub(in super::super) whole: bool,
+    pub(in super::super) path: Option<PathBuf>,
     state: FileState,
     transfer: Option<Task<()>>,
 }
@@ -101,7 +109,7 @@ impl PendingFile {
     }
 }
 
-fn file_name_of(path: &Path) -> String {
+pub(super) fn file_name_of(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.to_string_lossy().into_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -109,7 +117,7 @@ fn file_name_of(path: &Path) -> String {
 }
 
 async fn upload(
-    composer: WeakEntity<Composer>,
+    attached: WeakEntity<Attached>,
     store: Entity<WorkspaceStore>,
     (session_id, id, name): (String, u64, String),
     source: FileSource,
@@ -121,9 +129,9 @@ async fn upload(
             store.begin_upload(session_id.clone(), name, size, cx)
         })
         .await?;
-    composer
-        .update(cx, |composer, _| {
-            composer.set_file_path(id, path.clone());
+    attached
+        .update(cx, |attached, _| {
+            attached.set_file_path(id, path.clone());
         })
         .ok();
     let executor = cx.background_executor().clone();
@@ -150,22 +158,19 @@ async fn upload(
             })
             .await?;
         sent += length;
-        composer
-            .update(cx, |composer, cx| composer.set_upload_sent(id, sent, cx))
+        attached
+            .update(cx, |attached, cx| attached.set_upload_sent(id, sent, cx))
             .ok();
     }
 }
 
-impl Composer {
+impl Attached {
     pub(in super::super) fn add_file_paths(
         &mut self,
         paths: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_images_session(cx);
-        let session_id = self.session_id.clone();
-        let generation = self.image_load_generation;
         cx.spawn_in(window, async move |this, cx| {
             let probed = cx
                 .background_executor()
@@ -179,14 +184,11 @@ impl Composer {
                         .collect::<Vec<_>>()
                 })
                 .await;
-            let _ = this.update_in(cx, |composer, window, cx| {
-                if !composer.owns_image_load(generation, &session_id) {
-                    return;
-                }
+            let _ = this.update_in(cx, |attached, window, cx| {
                 for (path, metadata) in probed {
                     let name = file_name_of(&path);
                     match metadata {
-                        Ok(metadata) => composer.admit_file(path, name, metadata, window, cx),
+                        Ok(metadata) => attached.admit_file(path, name, metadata, window, cx),
                         Err(error) => window.notify_error(
                             tr!("attach.read_failed", name = name, error = error),
                             cx,
@@ -206,10 +208,10 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let local = self.workspace_store.read(cx).attachment_link() == TransferLink::Local;
+        let local = self.link(cx) == TransferLink::Local;
         if local {
             if !self
-                .pending_files
+                .files
                 .iter()
                 .any(|file| file.path.as_ref() == Some(&path))
             {
@@ -249,29 +251,25 @@ impl Composer {
             );
             return;
         }
-        let store = self.workspace_store.read(cx);
-        let link = store.attachment_link();
+        let link = self.link(cx);
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         match transfer_verdict(link, size, limit) {
             TransferVerdict::Send => {
-                self.start_new_upload(name, source, size, window, cx);
+                self.start_new_upload(name, source, size, cx);
             }
             TransferVerdict::Reject => window.notify_error(
                 crate::attachments::transfer_rejected_message(link, &name, size, limit),
                 cx,
             ),
             TransferVerdict::Confirm => {
-                let generation = self.image_load_generation;
                 confirm_large_transfer(
                     cx.entity(),
                     name.clone(),
                     size,
                     window,
                     cx,
-                    move |composer, window, cx| {
-                        if composer.image_load_generation == generation {
-                            composer.start_new_upload(name, source, size, window, cx);
-                        }
+                    move |attached, _, cx| {
+                        attached.start_new_upload(name, source, size, cx);
                     },
                     |_, _| {},
                 );
@@ -289,7 +287,7 @@ impl Composer {
     ) -> u64 {
         self.next_file_id += 1;
         let id = self.next_file_id;
-        self.pending_files.push(PendingFile {
+        self.files.push(PendingFile {
             id,
             name,
             directory,
@@ -306,7 +304,6 @@ impl Composer {
         name: String,
         source: FileSource,
         size: u64,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
         let id = self.push_file(
@@ -316,45 +313,41 @@ impl Composer {
             None,
             FileState::Uploading { sent: 0, size },
         );
-        self.run_upload(id, source, size, window, cx);
+        self.run_upload(id, source, size, cx);
         cx.notify();
         id
     }
 
-    pub(super) fn attach_recording(
-        &mut self,
-        wav: Vec<u8>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        self.sync_images_session(cx);
+    pub(super) fn attach_recording(&mut self, wav: Vec<u8>, cx: &mut Context<Self>) -> u64 {
         let name = format!(
             "voice-{}.wav",
             crate::time::now_local(cx).format("%Y%m%d-%H%M%S")
         );
         let size = wav.len() as u64;
-        self.start_new_upload(name, FileSource::Bytes(Arc::new(wav)), size, window, cx)
+        self.start_new_upload(name, FileSource::Bytes(Arc::new(wav)), size, cx)
     }
 
-    pub(super) fn has_file(&self, id: u64) -> bool {
-        self.pending_files.iter().any(|file| file.id == id)
+    pub(super) fn upload_status(&self, id: u64) -> UploadStatus {
+        match self.files.iter().find(|file| file.id == id) {
+            None => UploadStatus::Removed,
+            Some(file) => match file.state {
+                FileState::Uploading { .. } => UploadStatus::Uploading,
+                FileState::Failed { .. } => UploadStatus::Failed,
+                FileState::Existing | FileState::Uploaded => UploadStatus::Uploaded,
+            },
+        }
     }
 
-    fn run_upload(
-        &mut self,
-        id: u64,
-        source: FileSource,
-        size: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) else {
+    fn run_upload(&mut self, id: u64, source: FileSource, size: u64, cx: &mut Context<Self>) {
+        let Some(store) = self.store.upgrade() else {
+            return;
+        };
+        let Some(file) = self.files.iter_mut().find(|file| file.id == id) else {
             return;
         };
         let session_id = self.session_id.clone().unwrap_or_default();
         let name = file.name.clone();
-        let store = self.workspace_store.clone();
-        file.transfer = Some(cx.spawn_in(window, async move |this, cx| {
+        file.transfer = Some(cx.spawn(async move |this, cx| {
             let result = upload(
                 this.clone(),
                 store,
@@ -364,8 +357,7 @@ impl Composer {
                 cx,
             )
             .await;
-            let _ = this.update_in(cx, |composer, window, cx| {
-                let uploaded = result.is_ok();
+            let _ = this.update(cx, |attached, cx| {
                 let state = match result {
                     Ok(()) => FileState::Uploaded,
                     Err(error) => FileState::Failed {
@@ -374,20 +366,19 @@ impl Composer {
                         size,
                     },
                 };
-                composer.finish_upload(id, state, cx);
-                composer.recording_settled(id, uploaded, window, cx);
+                attached.finish_upload(id, state, cx);
             });
         }));
     }
 
     fn set_file_path(&mut self, id: u64, path: PathBuf) {
-        if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) {
+        if let Some(file) = self.files.iter_mut().find(|file| file.id == id) {
             file.path = Some(path);
         }
     }
 
     fn set_upload_sent(&mut self, id: u64, sent: u64, cx: &mut Context<Self>) {
-        if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id)
+        if let Some(file) = self.files.iter_mut().find(|file| file.id == id)
             && let FileState::Uploading { sent: progress, .. } = &mut file.state
         {
             *progress = sent;
@@ -396,15 +387,15 @@ impl Composer {
     }
 
     fn finish_upload(&mut self, id: u64, state: FileState, cx: &mut Context<Self>) {
-        if let Some(file) = self.pending_files.iter_mut().find(|file| file.id == id) {
+        if let Some(file) = self.files.iter_mut().find(|file| file.id == id) {
             file.transfer = None;
             file.state = state;
             cx.notify();
         }
     }
 
-    fn retry_upload(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.pending_files.get_mut(index) else {
+    fn retry_upload(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get_mut(index) else {
             return;
         };
         let FileState::Failed { source, size, .. } = &file.state else {
@@ -417,20 +408,22 @@ impl Composer {
         if let Some(path) = reserved {
             self.discard_host_copy(path, cx);
         }
-        self.run_upload(id, source, size, window, cx);
+        self.run_upload(id, source, size, cx);
         cx.notify();
     }
 
     fn discard_host_copy(&self, path: PathBuf, cx: &mut Context<Self>) {
         let session_id = self.session_id.clone().unwrap_or_default();
-        self.workspace_store
-            .update(cx, |store, cx| store.discard_upload(session_id, path, cx))
-            .detach();
+        if let Some(store) = self.store.upgrade() {
+            store
+                .update(cx, |store, cx| store.discard_upload(session_id, path, cx))
+                .detach();
+        }
     }
 
     pub(in super::super) fn remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.pending_files.len() {
-            let file = self.pending_files.remove(index);
+        if index < self.files.len() {
+            let file = self.files.remove(index);
             if let Some(path) = file.into_upload_path() {
                 self.discard_host_copy(path, cx);
             }
@@ -438,20 +431,8 @@ impl Composer {
         }
     }
 
-    pub(in super::super) fn discard_files_of(&mut self, session_id: Option<String>, cx: &mut App) {
-        for file in self.pending_files.drain(..) {
-            if let (Some(path), Some(session_id)) = (file.into_upload_path(), &session_id) {
-                self.workspace_store
-                    .update(cx, |store, cx| {
-                        store.discard_upload(session_id.clone(), path, cx)
-                    })
-                    .detach();
-            }
-        }
-    }
-
     pub(in super::super) fn files_unsettled(&self) -> bool {
-        self.pending_files.iter().any(|file| {
+        self.files.iter().any(|file| {
             matches!(
                 file.state,
                 FileState::Uploading { .. } | FileState::Failed { .. }
@@ -459,33 +440,9 @@ impl Composer {
         })
     }
 
-    pub(in super::super) fn file_paths(&self) -> Vec<String> {
-        self.pending_files
-            .iter()
-            .filter_map(|file| file.path.as_ref())
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    pub(in super::super) fn carried_files(&self) -> (Vec<PathBuf>, Vec<String>) {
-        let mut whole = Vec::new();
-        let mut paths = Vec::new();
-        for file in &self.pending_files {
-            let Some(path) = &file.path else {
-                continue;
-            };
-            if file.whole {
-                whole.push(path.clone());
-            } else {
-                paths.push(path.to_string_lossy().into_owned());
-            }
-        }
-        (whole, paths)
-    }
-
     pub(in super::super) fn restore_file(&mut self, path: PathBuf) {
         if self
-            .pending_files
+            .files
             .iter()
             .any(|file| file.path.as_ref() == Some(&path))
         {
@@ -520,26 +477,12 @@ impl Composer {
         }
     }
 
-    pub(crate) fn add_dropped_entries(
-        &mut self,
-        entries: Vec<PickedEntry>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.interactive(cx) {
-            return;
-        }
-        self.add_picked_entries(entries, window, cx);
-        self.focus(window, cx);
-    }
-
     fn add_picked_entries(
         &mut self,
         entries: Vec<PickedEntry>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_images_session(cx);
         for entry in entries {
             match entry {
                 PickedEntry::OpenFile { name, file, size } => {
@@ -574,6 +517,23 @@ impl Composer {
             }
         }
     }
+}
+
+impl Composer {
+    pub(crate) fn add_dropped_entries(
+        &mut self,
+        entries: Vec<PickedEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.interactive(cx) {
+            return;
+        }
+        self.attached.update(cx, |attached, cx| {
+            attached.add_picked_entries(entries, window, cx)
+        });
+        self.focus(window, cx);
+    }
 
     pub(super) fn pick_attachments(
         &mut self,
@@ -581,9 +541,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_images_session(cx);
-        let session_id = self.session_id.clone();
-        let generation = self.image_load_generation;
+        let attached = self.attached.clone();
         let host = cx.global::<crate::remote::ClientAttachment>().host();
         cx.spawn_in(window, async move |this, cx| {
             let picked = match picker {
@@ -591,11 +549,13 @@ impl Composer {
                 Picker::Files => host.pick_files().await,
             };
             let _ = this.update_in(cx, |composer, window, cx| {
-                if !composer.interactive(cx) || !composer.owns_image_load(generation, &session_id) {
+                if composer.attached == attached && !composer.interactive(cx) {
                     return;
                 }
                 match picked {
-                    Ok(entries) => composer.add_picked_entries(entries, window, cx),
+                    Ok(entries) => attached.update(cx, |attached, cx| {
+                        attached.add_picked_entries(entries, window, cx)
+                    }),
                     Err(error) => {
                         let error = crate::i18n::device_failure(&error);
                         let message = match picker {
@@ -618,6 +578,7 @@ impl Composer {
             multiple: true,
             prompt: None,
         });
+        let attached = self.attached.clone();
         cx.spawn_in(window, async move |this, cx| {
             let paths = match picked.await {
                 Ok(Ok(Some(paths))) => paths,
@@ -630,7 +591,7 @@ impl Composer {
                 }
             };
             let _ = this.update_in(cx, |composer, window, cx| {
-                composer.add_paths(paths, window, cx);
+                attached.update(cx, |attached, cx| attached.add_paths(paths, window, cx));
                 composer.focus(window, cx);
             });
         })
@@ -643,7 +604,7 @@ impl Composer {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(file) = self.pending_files.get(index) else {
+        let Some(file) = self.attached.read(cx).files.get(index) else {
             return crate::empty();
         };
         let id = |part: &'static str| {
@@ -735,10 +696,13 @@ impl Composer {
                     .dbg(format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
                     .aria_label(tr!("attach.retry"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.retry_upload(index, window, cx);
-                    })),
+                    .on_click({
+                        let attached = self.attached.clone();
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            attached.update(cx, |attached, cx| attached.retry_upload(index, cx));
+                        }
+                    }),
             );
         }
         let remove = tr_s!("attach.remove_file");
@@ -748,10 +712,13 @@ impl Composer {
                 .dbg(format!("attached-file-remove-{index}"))
                 .icon(IconName::Close)
                 .aria_label(remove.clone())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.remove_file(index, cx);
-                })),
+                .on_click({
+                    let attached = self.attached.clone();
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        attached.update(cx, |attached, cx| attached.remove_file(index, cx));
+                    }
+                }),
         )
         .when_some(open, |chip, open| {
             chip.on_click(move |_, window, cx| {
