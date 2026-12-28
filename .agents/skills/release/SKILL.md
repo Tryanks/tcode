@@ -55,13 +55,11 @@ those win.
    names one thing.
 5. **Use each highlight in the running app** before writing about it
    (CONTRIBUTING.md, *Verifying real behaviour*, has the throwaway profile and
-   the phone shell). Save a screenshot of the theme, and of any other highlight
-   that shows, as `docs/releases/images/<tag>-<name>.png`. Done when each
-   highlight was seen working, or its note says which platform, harness or
-   case was not tried.
+   the phone shell). Done when each highlight was seen working, or its note
+   says which platform, harness or case was not tried.
 6. **Write the file** as [The file](#the-file) lays it out, and check it
    against [Checks](#checks), line by line.
-7. **Merge it.** Put the file and its images, and nothing else, on a branch
+7. **Merge it.** Put the file, and nothing else, on a branch
    from the commit of step 1, open a pull request and merge it with
    `gh pr merge --admin --merge` without waiting for its checks: it adds
    nothing they exercise, and the commit under it passed in step 1. If `main`
@@ -80,8 +78,6 @@ those win.
 
 <Lead: two or three sentences. What this version is and what it changes for
 the reader. Then, in one sentence, the other highlights.>
-
-![<what the screenshot shows>](images/<tag>-<name>.png)
 
 ## <Highlight, named for what the user can do>
 
@@ -123,8 +119,11 @@ Protocol <N> · connects with <version> and later.
 - **Last line.** `PROTOCOL_VERSION` from `crates/protocol/src/version.rs` and
   the release that `MIN_PROTOCOL_VERSION` belongs to (Principle 9). When the
   minimum rises, that is the first entry of **Before you update** instead.
-- **Links and images** are relative to the file: `../remote.md`,
-  `images/<tag>-<name>.png`. The workflow pins them to the tag.
+- **Words only.** The notes carry no screenshot or other image, and a
+  release adds nothing to the repository but this one file: the maintainer
+  ruled both out. What a picture would show, the highlight says.
+- **Links** to the repository's documents are relative to the file:
+  `../remote.md`. The workflow pins them to the tag.
 - **Voice.** English, plain statements in the interface's own words, the
   reader as "you".
 
@@ -140,6 +139,7 @@ Protocol <N> · connects with <version> and later.
 - Compatibility is the last line alone unless the reader must act on it.
 - Nothing the workflow adds is in the file: platform requirements, signing,
   Docker, the pull request list.
+- The file holds no image, and the pull request holds no other file.
 
 ## One change, written both ways
 
