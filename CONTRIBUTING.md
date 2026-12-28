@@ -499,6 +499,21 @@ passing CI cannot decide whether an abstraction or a test is useful. Merge only
 after all checks on the final commit pass, including dependency hygiene and the
 mobile and Web checks.
 
+### Releasing
+
+A release is cut by merging its notes, `docs/releases/<tag>.md`, into `main`.
+The [Cut release workflow](.github/workflows/cut-release.yml) tags that merge
+and starts the [Release workflow](.github/workflows/release.yml), which makes
+the file's first line the release's title and the rest its body, pins its
+relative links and images to the tag, and adds the links to
+[Installing Tcode](docs/install.md) and the [Docker guide](docs/docker.md) and
+the folded pull request list. A pull request that touches only `docs/releases/`
+is merged without waiting for its checks, on a `main` whose own checks passed.
+Pushing a tag by hand still starts a release; it fails in its first step when
+the tag carries no notes, which only a prerelease may go without. The
+[`release` skill](.agents/skills/release/SKILL.md) has the steps and says how
+the notes are chosen and written.
+
 ### Release signing
 
 The [release workflow](.github/workflows/release.yml) signs and notarizes the
