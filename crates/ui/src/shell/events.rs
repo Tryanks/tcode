@@ -174,7 +174,7 @@ impl AppShell {
     }
 
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
-        if self.links.len() > 1 {
+        if self.shown_links(cx).len() > 1 {
             tr_s!(
                 "toast.on_host",
                 host = store.read(cx).host_title(),

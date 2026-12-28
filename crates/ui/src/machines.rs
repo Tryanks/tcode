@@ -56,6 +56,17 @@ impl Directory {
     fn saved(&self, id: &str) -> Option<&tcode_client::pairing::PairedHost> {
         self.saved.iter().find(|saved| saved.host_id == id)
     }
+
+    pub(crate) fn invisible(&self, id: &str, cx: &App) -> bool {
+        self.local() != Some(id)
+            && (self
+                .saved(id)
+                .and_then(|saved| saved.hidden)
+                .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+                || self
+                    .store_of(id)
+                    .is_some_and(|store| store.read(cx).closed_to_devices()))
+    }
 }
 
 pub(crate) fn group_member(id: &str, cx: &App) -> bool {
@@ -88,15 +99,8 @@ pub(crate) fn is_local(id: &str, cx: &App) -> bool {
 }
 
 pub(crate) fn invisible(id: &str, cx: &App) -> bool {
-    crate::shell::machine_directory(cx).is_some_and(|directory| {
-        let directory = directory.read(cx);
-        directory.local() != Some(id)
-            && directory.saved(id).is_some_and(|saved| {
-                saved
-                    .hidden
-                    .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
-            })
-    })
+    crate::shell::machine_directory(cx)
+        .is_some_and(|directory| directory.read(cx).invisible(id, cx))
 }
 
 pub(crate) fn openable(id: &str, cx: &App) -> bool {

@@ -460,7 +460,7 @@ pub(crate) fn machine_directory(cx: &App) -> Option<Entity<crate::machines::Dire
 }
 
 pub(crate) fn several_hosts(cx: &App) -> bool {
-    current_shell(cx).is_some_and(|shell| shell.read(cx).links.len() > 1)
+    current_shell(cx).is_some_and(|shell| shell.read(cx).shown_links(cx).len() > 1)
 }
 
 pub(crate) fn choose_settings_host(host: HostKey, cx: &mut App) {
@@ -923,6 +923,23 @@ impl AppShell {
         self.links.iter().find(|link| link.key() == *host)
     }
 
+    fn shown_links(&self, cx: &App) -> Vec<&Link> {
+        let machines = self.machines.read(cx);
+        let invisible = |link: &Link| match link.key() {
+            HostKey::Local => false,
+            HostKey::Remote(id) => machines.invisible(&id, cx),
+        };
+        let withheld = self.links.iter().any(invisible)
+            && matches!(
+                self.active_scope(cx),
+                tcode_client::host::WorkspaceScope::Group { .. }
+            );
+        self.links
+            .iter()
+            .filter(|link| !withheld || !invisible(link))
+            .collect()
+    }
+
     fn link_of_mut(&mut self, host: &HostKey) -> Option<&mut Link> {
         self.links.iter_mut().find(|link| link.key() == *host)
     }
@@ -942,7 +959,11 @@ impl AppShell {
             .read(cx)
             .settings_host
             .as_ref()
-            .and_then(|host| self.link_of(host))
+            .and_then(|host| {
+                self.shown_links(cx)
+                    .into_iter()
+                    .find(|link| link.key() == *host)
+            })
             .or_else(|| self.current_link(cx))
     }
 }

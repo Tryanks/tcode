@@ -140,6 +140,10 @@ impl SessionsSidebar {
         cx.notify();
     }
 
+    pub(crate) fn lists_hosts(&self, hosts: &[HostKey]) -> bool {
+        self.hosts.iter().map(|host| &host.key).eq(hosts)
+    }
+
     pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         if DevicePreferences::host_collapsed(host, cx) {
             self.toggle_host(host, cx);
