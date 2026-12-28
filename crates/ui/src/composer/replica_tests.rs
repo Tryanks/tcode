@@ -1522,6 +1522,50 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
 }
 
 #[gpui::test]
+fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row(cx: &mut TestAppContext) {
+    let (host, mut status) = attach(cx);
+    status.draft = false;
+    status.goal = Some(agent::Goal {
+        objective: "参考 [原型](tcode-thread://11111111-1111-4111-8111-111111111111@22222222-2222-4222-8222-222222222222) 开始开发\n检查布局".into(),
+        status: agent::GoalStatus::Active,
+        tokens_used: None,
+        token_budget: None,
+        time_used_secs: None,
+        checks: None,
+        last_check: None,
+    });
+    let (_composer, cx) = composer_on(&host, status.clone(), cx);
+    crate::test_frames::resize(cx, 420., 800.);
+    let height =
+        |cx: &mut VisualTestContext| cx.debug_bounds("composer-panels").unwrap().size.height;
+    let before = height(cx);
+
+    status.goal.as_mut().unwrap().objective.push_str(
+        "，缩小窗口时每一段都应该完整换行，特别是链接之后的中文段落。请确认桌面和 Web 上最后的文字也能读到。",
+    );
+    host.seed_status(status.clone());
+    draw_settled(cx);
+    let wrapped = height(cx);
+    assert!(wrapped > before);
+
+    click_draw(cx, "goal-toggle");
+    let collapsed = height(cx);
+    assert!(collapsed < before);
+    status.goal.as_mut().unwrap().tokens_used = Some(20_000);
+    host.seed_status(status.clone());
+    draw_settled(cx);
+    assert_eq!(height(cx), collapsed);
+    click_draw(cx, "goal-toggle");
+    assert_eq!(height(cx), wrapped);
+
+    click_draw(cx, "goal-toggle");
+    status.goal.as_mut().unwrap().objective = "New objective".into();
+    host.seed_status(status);
+    draw_settled(cx);
+    assert!(height(cx) > collapsed);
+}
+
+#[gpui::test]
 fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());

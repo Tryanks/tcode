@@ -392,7 +392,7 @@ impl RailCard {
     }
 
     fn rigid(self) -> bool {
-        matches!(self, Self::Goal | Self::Screen)
+        self == Self::Screen
     }
 
     fn fit(self, rail: &RailView, cx: &App) -> Option<stack::Fit> {
