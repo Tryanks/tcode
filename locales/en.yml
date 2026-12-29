@@ -992,8 +992,8 @@ settings:
     title: "Background frame throttle"
     description: "Lower the frame rate while the window is unfocused to save energy. Takes effect after restart."
   background_commands_on_steer:
-    title: "Move running commands to the background when steering"
-    description: "When you steer while the turn is waiting on a command, move that command to the background so the steer reaches the model sooner. Applies where the harness can move a command to the background."
+    title: "Move running commands and subagents to the background when steering"
+    description: "When a steer is held up by a running command or subagent, move it to the background so the steer reaches the model sooner. Applies where the harness can move one to the background."
   resume_on_limit_reset:
     title: "Resume when the usage limit resets"
     description: "When a harness stops a turn because a usage limit was reached and says when it resets, Tcode resumes the turn then. Off: the error card offers a button to schedule it by hand."

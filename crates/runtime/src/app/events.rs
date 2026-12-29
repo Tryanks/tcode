@@ -476,7 +476,7 @@ impl AppState {
             self.promote_queued_steers(session_id, cx);
         }
         if let AgentEvent::ItemStarted(item) = &event {
-            self.background_command_under_steer(session_id, item);
+            self.background_call_under_steer(session_id, item);
         }
         self.pass_ended_work_on(session_id, &event, cx);
 
