@@ -256,6 +256,7 @@ mod harness_worktrees;
 mod history;
 mod original;
 mod storage_pass;
+mod usage;
 use history::{Hydration, SessionLog};
 mod fork;
 mod lifecycle;

@@ -347,6 +347,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             parent: None,
         },
         Command::StartScratchDraft,
+        Command::ScanUsage,
         Command::MarkSessionUnread {
             session_id: "a".into(),
         },
@@ -416,6 +417,9 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         denied(host.pipe.sub_as(member.clone(), topic));
     }
     for query in [
+        Query::UsageReport {
+            boundaries_ms: vec![0, 1],
+        },
         Query::ReadFileBytes {
             path: host.b.root.join("private.txt"),
             max_bytes: None,

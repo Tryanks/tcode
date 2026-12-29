@@ -16,6 +16,8 @@ futures-lite = "2"
 ignore = "0.4"
 log = "0.4"
 memchr = "2"
+prost = "0.14"
+rusqlite = { version = "0.37", features = ["bundled"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
 serde = { version = "1", features = ["derive"] }

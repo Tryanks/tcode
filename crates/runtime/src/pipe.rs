@@ -652,6 +652,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit ApplyTcodeUpdate { idle } => app.apply_tcode_update(idle, cx);
         unit OpenTcodeDownload => if let Err(error) = app.open_tcode_download() { return CommandOutcome::Immediate(Err(ProtocolError::new("tcode_download", error))); };
         unit MeasureDiskUsage => app.measure_disk_usage(cx);
+        unit ScanUsage => app.scan_usage(cx);
         unit DownloadSpeechModel => if let Some(model) = app.speech_model() { model.download(); };
         unit CancelSpeechModelDownload => if let Some(model) = app.speech_model() { model.cancel_download(); };
         unit DeleteSpeechModel => if let Some(model) = app.speech_model() { model.delete(); };
@@ -838,6 +839,7 @@ fn dispatch_query(
             })
         };
         ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx);
+        UsageReport { boundaries_ms } => app.usage_report(boundaries_ms, cx);
         ScanExternalHistory => { let task = app.scan_external_history(cx); cx.spawn_background(async move { Ok(QueryResponse::ExternalHistory(task.await)) }) };
         GenerateCommitMessage { session_id included } => { let task = app.generate_commit_message(&session_id, included, cx); cx.spawn_background(async move { task.await.map(QueryResponse::CommitMessage).map_err(|message| ProtocolError::new("commit_message_failed", message)) }) };
         LoadGitDiff { cwd scope base ignore_whitespace } => { let task = cx.unblock(move || tcode_services::git::load_git_diff(&cwd, scope, base.as_deref(), ignore_whitespace)); cx.spawn_background(async move { Ok(QueryResponse::GitDiff(task.await)) }) };

@@ -1115,3 +1115,101 @@ fn an_event_reads_around_the_parts_a_later_version_added_and_names_them() {
     assert_eq!(message, decode_host_line(&known).unwrap());
     assert_eq!(set_aside, ["content.moving.0", "content.moving.0.paused"]);
 }
+
+#[test]
+fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers() {
+    for (payload, expected) in [
+        (
+            ClientPayload::Command(Command::ScanUsage),
+            json!({"type":"command","content":{"type":"scan_usage"}}),
+        ),
+        (
+            ClientPayload::Query(Query::UsageReport {
+                boundaries_ms: vec![100, 200],
+            }),
+            json!({"type":"query","content":{"type":"usage_report","content":{"boundaries_ms":[100,200]}}}),
+        ),
+    ] {
+        let message = ClientMessage {
+            id: 1,
+            key: None,
+            principal: None,
+            payload,
+        };
+        assert_wire(&message, json!({"id":1,"payload":expected}), |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+    let status = ProvidersStatus {
+        usage_scan: Some(UsageScan {
+            sources: vec![
+                UsageSource {
+                    provider: agent::ProviderKind::ClaudeCode,
+                    profile_id: Some("work".into()),
+                    status: UsageSourceStatus::Scanning,
+                },
+                UsageSource {
+                    provider: agent::ProviderKind::Acp,
+                    profile_id: None,
+                    status: UsageSourceStatus::Unavailable(UsageUnavailable::NoLogLocation),
+                },
+            ],
+            completed_at: None,
+        }),
+        ..Default::default()
+    };
+    let event = HostMessage::Event(EventEnvelope {
+        request_id: None,
+        topic: Topic::Providers,
+        event: ServerEvent::ProvidersReplaced(Box::new(status)),
+    });
+    let wire = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        wire["content"]["event"]["content"]["usage_scan"],
+        json!({"sources":[
+            {"provider":"claude_code","profile_id":"work","status":{"type":"scanning"}},
+            {"provider":"acp","status":{"type":"unavailable","content":"no_log_location"}}
+        ]})
+    );
+    let totals = UsageTotals {
+        tokens: tcode_core::usage::UsageTokens {
+            output: Some(4),
+            reasoning: Some(0),
+            ..Default::default()
+        },
+        sessions: 1,
+    };
+    let provider = agent::ProviderKind::Codex;
+    let result = HostMessage::QueryResult {
+        id: 1,
+        result: Ok(QueryResponse::UsageReport(Box::new(UsageReport {
+            total: totals.clone(),
+            accounts: vec![AccountUsage {
+                provider,
+                profile_id: "codex".into(),
+                usage: totals.clone(),
+            }],
+            models: vec![ModelUsage {
+                provider,
+                model_provider: None,
+                model: Some("m".into()),
+                usage: totals.clone(),
+            }],
+            projects: vec![ProjectUsage {
+                project_id: None,
+                usage: totals.clone(),
+            }],
+            buckets: vec![totals],
+        }))),
+    };
+    let sum = json!({"tokens":{"output":4,"reasoning":0},"sessions":1});
+    assert_wire(
+        &result,
+        json!({"type":"query_result","content":{"id":1,"result":{"Ok":{"type":"usage_report","content":{
+            "total":sum, "accounts":[{"provider":"codex","profile_id":"codex","usage":sum}],
+            "models":[{"provider":"codex","model":"m","usage":sum}],
+            "projects":[{"usage":sum}], "buckets":[sum]
+        }}}}}),
+        decode_host_line,
+    );
+}

@@ -1936,3 +1936,88 @@ fn a_queued_message_a_released_version_stored_is_still_read() {
         .collect();
     assert_eq!(read, [("queued", None)]);
 }
+
+#[test]
+fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
+    use crate::usage::{UsageWindow, scan};
+    use tcode_protocol::{UsageScan, UsageSource, UsageSourceStatus, UsageUnavailable};
+
+    let dir = DataDir::new();
+    let home = dir.path().join("claude");
+    let transcript = home.join("projects/project/s.jsonl");
+    let fixture = include_str!("../usage/fixtures/claude.jsonl");
+    let initial = fixture.lines().take(2).collect::<Vec<_>>().join("\n");
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, initial).unwrap();
+    let rescan = |store: &SessionStore| {
+        let state = UsageScan {
+            sources: ["work", "alias"]
+                .map(|id| UsageSource {
+                    provider: ProviderKind::ClaudeCode,
+                    profile_id: Some(id.into()),
+                    status: UsageSourceStatus::Scanning,
+                })
+                .into(),
+            completed_at: None,
+        };
+        scan(
+            store,
+            state,
+            |_, _| {
+                Ok(agent::LaunchEnv {
+                    home: Some(home.clone()),
+                    ..Default::default()
+                })
+            },
+            |_| {},
+        )
+    };
+    let store = dir.store();
+    let mut session = meta_at("s", "/project");
+    session.provider = ProviderKind::ClaudeCode;
+    store.upsert_meta(&session).unwrap();
+    let sources = rescan(&store).sources;
+    assert_eq!(sources[0].status, UsageSourceStatus::Ready);
+    assert_eq!(
+        sources[1].status,
+        UsageSourceStatus::Unavailable(UsageUnavailable::SharedDirectory)
+    );
+    fs::write(&transcript, fixture).unwrap();
+    rescan(&store);
+    fs::rename(&transcript, transcript.with_file_name("resumed.jsonl")).unwrap();
+    rescan(&store);
+    store.remove_session("s").unwrap();
+    store.close().unwrap();
+    fs::remove_dir_all(home.join("projects")).unwrap();
+    let store = dir.store();
+    assert_eq!(
+        rescan(&store).sources[0].status,
+        UsageSourceStatus::Unavailable(UsageUnavailable::NoLogs)
+    );
+
+    let t = 1_767_312_000_000;
+    let window = UsageWindow::new(vec![t, t + 60_000, t + 120_000, t + 180_000]).unwrap();
+    let roots = HashMap::from([
+        (PathBuf::from("/"), "outer".into()),
+        (PathBuf::from("/project"), "inner".into()),
+    ]);
+    let report = window.report(&store, roots).unwrap();
+    assert_eq!(report.accounts[0].profile_id, "work");
+    assert_eq!(report.projects[0].project_id.as_deref(), Some("inner"));
+    assert_eq!(report.total.sessions, 1);
+    assert_eq!(report.models[0].model.as_deref(), Some("executor"));
+    assert_eq!(report.models[1].model.as_deref(), Some("advisor"));
+    assert_eq!(report.models[1].usage.tokens.reasoning, None);
+    assert_eq!(report.buckets[0].sessions, 0);
+    assert_eq!(report.buckets[1].tokens.uncached_input, Some(4 + 105244));
+    let last = report.buckets[2].tokens;
+    assert_eq!(last.total(), 2 + 316716 + 33564 + 2933);
+    assert_eq!(last.cache_write_1h, Some(33564));
+    assert_eq!(last.reasoning, Some(1180));
+    let first = UsageWindow::new(vec![t + 60_000, t + 120_000])
+        .unwrap()
+        .report(&store, HashMap::new())
+        .unwrap();
+    assert_eq!(first.total, report.buckets[1]);
+    assert_eq!(first.projects[0].project_id, None);
+}

@@ -102,6 +102,7 @@ crate::wire::wire_types! {
         pub provider_snapshots: HashMap<String, ProviderSnapshot>,
         pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
         pub usage_checking: HashSet<String>,
+        ? pub usage_scan: crate::UsageScan,
         pub acp_marketplace_items: Vec<AcpMarketplaceItem>,
         pub acp_registry_error: Option<String>,
         pub acp_registry_loaded: bool,

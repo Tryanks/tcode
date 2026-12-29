@@ -1,7 +1,39 @@
 crate::serde_types! {
+    pub struct UsageTokens @default @copy @eq {
+        ? uncached_input: Option<u64>, ? cache_read: Option<u64>, ? cache_write: Option<u64>,
+        ? cache_write_1h: Option<u64>, ? output: Option<u64>, ? reasoning: Option<u64>,
+    }
     pub enum UsageWindowKind @copy @eq @hash @snake { FiveHour, Weekly, Other { minutes: u32 } }
     pub struct UsageWindow { kind: UsageWindowKind, scope: Option<String>, used_percent: f32, resets_at: Option<u64> }
     pub struct ProviderUsage @default { fetched_at: u64, plan: Option<String>, windows: Vec<UsageWindow>, error: Option<String> }
+}
+
+impl UsageTokens {
+    pub fn total(self) -> u64 {
+        [
+            self.uncached_input,
+            self.cache_read,
+            self.cache_write,
+            self.output,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(0, u64::saturating_add)
+    }
+
+    pub fn accumulate(&mut self, other: Self) {
+        fn add(total: &mut Option<u64>, amount: Option<u64>) {
+            if let Some(amount) = amount {
+                *total = Some(total.unwrap_or_default().saturating_add(amount));
+            }
+        }
+        add(&mut self.uncached_input, other.uncached_input);
+        add(&mut self.cache_read, other.cache_read);
+        add(&mut self.cache_write, other.cache_write);
+        add(&mut self.cache_write_1h, other.cache_write_1h);
+        add(&mut self.output, other.output);
+        add(&mut self.reasoning, other.reasoning);
+    }
 }
 
 impl UsageWindowKind {

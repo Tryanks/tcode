@@ -30,23 +30,27 @@ pub fn state_dirs(provider: ProviderKind, launch_env: &LaunchEnv) -> Vec<PathBuf
 }
 
 pub fn measure(data_dir: &Path, accounts: &[Account]) -> DiskUsage {
-    let run = || {
-        lower_priority();
-        measure_here(data_dir, accounts)
-    };
-    std::thread::scope(|scope| {
-        match std::thread::Builder::new()
-            .name("disk-usage".into())
-            .spawn_scoped(scope, run)
-        {
-            Ok(worker) => worker
+    background("disk-usage", || measure_here(data_dir, accounts))
+}
+
+pub(crate) fn background<T: Send>(name: &str, work: impl FnOnce() -> T + Send) -> T {
+    let mut work = Some(work);
+    let result = std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name(name.into())
+            .spawn_scoped(scope, || {
+                lower_priority();
+                work.take().unwrap()()
+            })?;
+        Ok::<_, std::io::Error>(
+            worker
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(error) => {
-                log::warn!("could not start a thread to measure disk usage: {error}");
-                measure_here(data_dir, accounts)
-            }
-        }
+        )
+    });
+    result.unwrap_or_else(|error| {
+        log::warn!("could not start a thread for {name}: {error}");
+        work.unwrap()()
     })
 }
 

@@ -129,6 +129,10 @@ impl BuildVersion {
         self.protocol_version >= 42
     }
 
+    pub fn takes_usage_reports(&self) -> bool {
+        self.protocol_version >= 47
+    }
+
     pub fn takes_thread_messages(&self) -> bool {
         self.protocol_version >= 45
     }
