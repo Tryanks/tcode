@@ -1166,6 +1166,64 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
 }
 
 #[gpui::test]
+fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed(cx: &mut TestAppContext) {
+    let _locale_guard = english_locale(cx);
+    let sessions = (0..10)
+        .map(|i| thread_meta(&format!("old-{i}"), "first", 500 - i, Some(500 - i)))
+        .chain((0..5).map(|i| thread_meta(&format!("next-{i}"), "second", 100 - i, None)))
+        .chain((0..5).map(|i| thread_meta(&format!("last-{i}"), "third", 50 - i, None)))
+        .collect();
+    let projects = ["first", "second", "third"].map(|id| proj(id, false));
+    let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "next-0", |_, cx| {
+        cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
+    });
+    let (window_state, sidebar) = (&shelf.window_state, &shelf.sidebar);
+    cx.run_until_parked();
+    resize(cx, 393., 420.);
+    for compact in [false, true] {
+        switch_compact(window_state, sidebar, compact, true, cx);
+        let area = sidebar.read_with(cx, |sidebar, _| {
+            if compact {
+                sidebar.compact_list_state.viewport_bounds()
+            } else {
+                sidebar.grouped_list_state.viewport_bounds()
+            }
+        });
+        let scroll = |cx: &mut VisualTestContext, by: Pixels| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: area.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -by)),
+                ..Default::default()
+            });
+            draw_settled(cx);
+        };
+        click(cx, "settled-first");
+        scroll(cx, px(200.));
+        let header = cx.debug_bounds("settled-first").unwrap();
+        assert_eq!(header.top(), area.top(), "compact={compact}");
+
+        click(cx, "settled-first");
+        let header = cx.debug_bounds("settled-first").unwrap();
+        assert!(area.contains(&header.center()), "compact={compact}");
+        let first = if compact {
+            "compact-row-old-0"
+        } else {
+            "sidebar-thread-old-0"
+        };
+        assert!(cx.debug_bounds(first).is_none(), "compact={compact}");
+
+        click(cx, "settled-first");
+        scroll(cx, px(10_000.));
+        assert!(
+            cx.debug_bounds("settled-first").is_none(),
+            "compact={compact}"
+        );
+        scroll(cx, px(-10_000.));
+        click(cx, "settled-first");
+    }
+}
+
+#[gpui::test]
 fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
     let _locale_guard = english_locale(cx);
     let projects = ["lead", "mixed", "many"].map(|id| proj(id, id == "lead"));

@@ -1,5 +1,25 @@
 use super::*;
 
+pub(super) fn shelf_section<R>(
+    rows: &[R],
+    top: usize,
+    shelved: impl Fn(&R) -> bool,
+) -> Option<std::ops::Range<usize>> {
+    let header = rows.get(..=top)?.iter().rposition(|row| !shelved(row))?;
+    let below = &rows[header + 1..];
+    let count = below.iter().take_while(|row| shelved(row)).count();
+    Some(header..header + 1 + count)
+}
+
+pub(super) fn keep_in_view(list: &ListState, header: Option<usize>) {
+    if let Some(item_ix) = header.filter(|header| *header <= list.logical_scroll_top().item_ix) {
+        list.scroll_to(gpui::ListOffset {
+            item_ix,
+            offset_in_item: px(0.),
+        });
+    }
+}
+
 impl SessionsSidebar {
     pub(super) fn reveal_selected_settled(&mut self, cx: &mut Context<Self>) {
         let selected = self.current_row(cx);
@@ -142,6 +162,30 @@ impl SessionsSidebar {
         empty_row(tr!("sidebar.active_empty"), cx).into_any_element()
     }
 
+    fn keep_settled_header(&self, shelf: &Shelf, cx: &App) {
+        if self.compact(cx) {
+            let header = self.compact_model.as_ref().and_then(|model| {
+                model.rows.iter().position(
+                    |row| matches!(row, CompactListRow::Settled { shelf: of, .. } if of == shelf),
+                )
+            });
+            keep_in_view(&self.compact_list_state, header);
+            return;
+        }
+        let (list, keys, name) = match shelf {
+            Shelf::Recent => (&self.flat_list_state, &self.flat_row_keys, String::new()),
+            Shelf::Project(_) => (
+                &self.grouped_list_state,
+                &self.grouped_row_keys,
+                self.shelf_name(shelf),
+            ),
+        };
+        let header = keys
+            .iter()
+            .position(|(kind, id)| *kind == "settled" && *id == name);
+        keep_in_view(list, header);
+    }
+
     pub(super) fn render_settled_header(
         &self,
         shelf: &Shelf,
@@ -184,7 +228,9 @@ impl SessionsSidebar {
         .text_color(color)
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.expanded_settled.remove(&shelf) {
+            if this.expanded_settled.remove(&shelf) {
+                this.keep_settled_header(&shelf, cx);
+            } else {
                 this.settled_limits.remove(&shelf);
                 this.expanded_settled.insert(shelf.clone());
             }
