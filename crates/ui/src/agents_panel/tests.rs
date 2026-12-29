@@ -607,7 +607,7 @@ fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppCont
                 .grouped(folds)
                 .into_iter()
                 .map(|line| match line {
-                    Listed::Agent(agent) => agent.key,
+                    Listed::Agent(agent, _) => agent.key,
                     Listed::Run(run, _) => run.key,
                     Listed::Phase(phase, _) => phase.key,
                 })
