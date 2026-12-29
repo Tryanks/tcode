@@ -416,6 +416,7 @@ pub mod action {
     /// Detail: the branch.
     pub const GIT_CHECKOUT: &str = "git_checkout";
     pub const GIT_MERGE_WORKTREE: &str = "git_merge_worktree";
+    pub const GIT_RELEASE_WORKTREE: &str = "git_release_worktree";
     pub const GIT_COMMIT: &str = "git_commit";
     pub const GIT_COMMIT_PUSH: &str = "git_commit_push";
     pub const GIT_PUSH: &str = "git_push";

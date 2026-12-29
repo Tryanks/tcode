@@ -67,6 +67,39 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
 }
 
 #[test]
+fn collaboration_templates_from_an_older_host_have_only_role_suggestions() {
+    let line = r#"{"type":"query_result","content":{"id":7,"result":{"Ok":{"type":"collaboration_templates","content":{"version":1,"updatedAt":"2026-01-01","lead":"Decide.","roles":[{"name":"Editor","mandate":"Edit."}]}}}}}"#;
+    let HostMessage::QueryResult {
+        result: Ok(QueryResponse::CollaborationTemplates(mut templates)),
+        ..
+    } = decode_host_line(line).unwrap()
+    else {
+        panic!("expected collaboration templates");
+    };
+    assert!(templates.plans.is_empty());
+    assert_eq!(templates.roles[0].mandate, "Edit.");
+    templates
+        .plans
+        .push(tcode_core::collaboration::PlanTemplate {
+            id: "general".into(),
+            name: String::new(),
+            lead: String::new(),
+            members: vec![],
+        });
+    let mut wire: serde_json::Value = serde_json::from_str(line).unwrap();
+    wire["content"]["result"]["Ok"]["content"]["plans"] =
+        json!([{"id": "general", "lead": "", "members": []}]);
+    assert_wire(
+        &HostMessage::QueryResult {
+            id: 7,
+            result: Ok(QueryResponse::CollaborationTemplates(templates)),
+        },
+        wire,
+        decode_host_line,
+    );
+}
+
+#[test]
 fn model_switches_have_a_literal_wire_and_a_v40_clients_whole_list_still_reads() {
     let edit = |command| ClientMessage {
         principal: None,

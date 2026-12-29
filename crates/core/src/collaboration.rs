@@ -78,6 +78,14 @@ crate::serde_types! {
         updated_at: String,
         lead: String,
         roles: Vec<RoleTemplate>,
+        ? plans: Vec<PlanTemplate>,
+    }
+
+    pub struct PlanTemplate @eq {
+        id: String,
+        ? name: String,
+        lead: String,
+        members: Vec<RoleTemplate>,
     }
 
     pub struct RoleTemplate @eq {
@@ -146,70 +154,66 @@ impl Templates {
     }
 }
 
-const BRIEF: &str = include_str!("../../../assets/collaborations/brief.md");
-
 pub fn brief(
     collaboration: &Collaboration,
-    default_mandate: &str,
     names: impl Fn(&ModelRef) -> (String, String),
     guide: impl Fn(&ModelRef) -> Option<String>,
 ) -> String {
-    let members = if collaboration.members.is_empty() {
-        "The collaboration names no collaborator yet.".to_owned()
+    let (delegation, mut members) = if collaboration.members.is_empty() {
+        ("", String::new())
     } else {
-        collaboration
-            .members
-            .iter()
-            .map(|member| {
-                let (model, account) = names(&member.model);
-                let profile = match &member.model.profile_id {
-                    Some(profile) => format!(", profile \"{profile}\""),
-                    None => String::new(),
-                };
-                let mandate = if member.mandate.trim().is_empty() {
-                    "The user wrote no mandate for it."
-                } else {
-                    member.mandate.trim()
-                };
-                let guide = guide(&member.model)
-                    .map(|guide| guide.trim().to_owned())
-                    .filter(|guide| !guide.is_empty())
-                    .map(|guide| format!("\n\nHow to use this model:\n\n{guide}"))
-                    .unwrap_or_default();
-                let quoted = |efforts: &[String]| {
-                    efforts
-                        .iter()
-                        .map(|effort| format!("\"{effort}\""))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                let effort = match member.efforts.as_slice() {
-                    [] => String::new(),
-                    [only] => format!(", options {{\"{EFFORT_OPTION_ID}\": \"{only}\"}}"),
-                    several => format!(
-                        ", and options {{\"{EFFORT_OPTION_ID}\": …}} set to one of {}, as much as the \
-                         piece of work calls for",
-                        quoted(several)
-                    ),
-                };
-                format!(
-                    "### {model}\n\n{model} on {account}. Start with provider \"{}\"{profile}, model \"{}\"{effort}.\n\nMandate: {mandate}{guide}",
-                    provider_key(member.model.provider),
-                    member.model.model,
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        (
+            "Your role includes delegating work to the collaborators below. ",
+            "\n\nPrefer these Tcode collaborators to your harness's own subagents so the work stays visible. \
+             Start them with tcode_control `start_thread`, `subagent: true` and the exact settings listed below.".to_owned(),
+        )
     };
-    let lead_mandate = if collaboration.lead_mandate.trim().is_empty() {
-        default_mandate.trim()
-    } else {
-        collaboration.lead_mandate.trim()
+    for member in &collaboration.members {
+        let (model, account) = names(&member.model);
+        let profile = match &member.model.profile_id {
+            Some(profile) => format!(", profile \"{profile}\""),
+            None => String::new(),
+        };
+        let effort = match member.efforts.as_slice() {
+            [] => String::new(),
+            [only] => format!(", options {{\"{EFFORT_OPTION_ID}\": \"{only}\"}}"),
+            several => format!(
+                ", options {{\"{EFFORT_OPTION_ID}\": …}} set to one of {}",
+                several
+                    .iter()
+                    .map(|effort| format!("\"{effort}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        members.push_str(&format!(
+            "\n\n### {model} on {account}\n\nprovider \"{}\"{profile}, model \"{}\"{effort}",
+            provider_key(member.model.provider),
+            member.model.model,
+        ));
+        let mandate = member.mandate.trim();
+        if !mandate.is_empty() {
+            members.push_str("\n\n");
+            members.push_str(mandate);
+        }
+        if let Some(guide) = guide(&member.model)
+            && !guide.trim().is_empty()
+        {
+            members.push_str("\n\nHow to use this model:\n\n");
+            members.push_str(guide.trim());
+        }
+    }
+    let instructions = match collaboration.lead_mandate.trim() {
+        "" => String::new(),
+        text => format!("\n\n## User instructions for this collaboration\n\n{text}"),
     };
-    BRIEF
-        .replacen("{name}", &collaboration.name, 1)
-        .replacen("{lead_mandate}", lead_mandate, 1)
-        .replacen("{members}", &members, 1)
+    format!(
+        include_str!("../../../assets/collaborations/brief.md"),
+        name = collaboration.name,
+        delegation = delegation,
+        members = members,
+        instructions = instructions,
+    )
 }
 
 pub fn research_prompt(model: &ModelRef, model_name: &str, account: &str) -> String {
@@ -246,6 +250,19 @@ mod tests {
         }]);
         let collaborations: Vec<Collaboration> = serde_json::from_value(stored.clone()).unwrap();
         assert_eq!(serde_json::to_value(&collaborations).unwrap(), stored);
+    }
+
+    #[test]
+    fn a_lead_without_collaborators_gets_user_instructions_but_no_delegation() {
+        let solo: Collaboration = serde_json::from_value(serde_json::json!({
+            "id": "docs", "name": "Docs",
+            "lead": {"provider": "codex", "model": "editor"},
+            "lead_mandate": "Keep {members} in the output."
+        }))
+        .unwrap();
+        let text = brief(&solo, |_| unreachable!(), |_| None);
+        assert!(text.contains("Keep {members} in the output."), "{text}");
+        assert!(!text.contains("start_thread"), "{text}");
     }
 
     #[test]

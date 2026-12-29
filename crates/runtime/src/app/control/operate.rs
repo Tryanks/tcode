@@ -14,12 +14,13 @@ use control_mcp::{
 };
 use tcode_core::control::{StartedBy, WatchEvent, action};
 use tcode_core::mention::{AgentTarget, MentionRef};
-use tcode_core::project::ChildExpectation;
+use tcode_core::project::{ChildExpectation, OwnedWorktree};
 use tcode_core::pull_request::PullRequestSource;
 use tcode_core::settings::{provider_from_key, provider_key};
 use tcode_protocol::{
     Command, CommandResponse, PullRequestAction, PullRequestActionResult, QueuedPending,
 };
+use tcode_services::worktree::ChildWorktree;
 
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
 
@@ -1449,6 +1450,210 @@ impl AppState {
         )
     }
 
+    fn release_target(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<(&SessionMeta, &PathBuf, &WorktreeInfo), String> {
+        let meta = self.current_meta(id).ok_or("unknown thread")?;
+        if !self.own_subagent(caller, meta) || !self.open_to(caller, meta) {
+            return Err("only the lead can release its own subagent's worktree".into());
+        }
+        if let Some(reason) = self.agent_write_refusal(id) {
+            return Err(reason);
+        }
+        let (path, info) = match &meta.worktree {
+            Some(info) => (&meta.cwd, info),
+            None => {
+                let mut pending = meta.other_worktrees.iter().filter(|owned| {
+                    owned.path.ends_with(id) && owned.info.root_project_path == meta.cwd
+                });
+                let owned = pending.next().ok_or("no dedicated worktree")?;
+                if pending.next().is_some() {
+                    return Err("cannot identify a unique dedicated worktree".into());
+                }
+                (&owned.path, &owned.info)
+            }
+        };
+        if self.thread_moving(id) || self.settle_thread_busy(id) || self.git_busy.contains(id) {
+            return Err("the subagent is busy".into());
+        }
+        if !meta.is_settled() {
+            return Err("settle the subagent before releasing its worktree".into());
+        }
+        if self
+            .worktree_sharing()
+            .is_used_elsewhere(meta, path, &info.branch)
+        {
+            return Err("another thread uses this worktree".into());
+        }
+        if self.pending_terminal_spawns.contains_key(id)
+            || self.terminals_of(id).is_some_and(|w| {
+                w.terminals
+                    .iter()
+                    .any(|entry| entry.terminal.exit().is_none())
+            })
+        {
+            return Err("a terminal may still be using this worktree".into());
+        }
+        Ok((meta, path, info))
+    }
+
+    fn checkout_users(&self, checkout: &ChildWorktree) -> HashSet<PathBuf> {
+        let mut paths = HashSet::new();
+        for meta in self
+            .sessions
+            .iter()
+            .chain(self.residents.values().map(|session| &session.meta))
+        {
+            if meta.id != checkout.id || meta.worktree.is_none() || meta.cwd != checkout.path {
+                paths.insert(meta.cwd.clone());
+            }
+            if let Some(info) = &meta.worktree {
+                paths.insert(info.root_project_path.clone());
+            }
+            for other in &meta.other_worktrees {
+                if meta.id != checkout.id
+                    || other.path != checkout.path
+                    || other.info != checkout.info
+                {
+                    paths.insert(other.path.clone());
+                }
+                paths.insert(other.info.root_project_path.clone());
+            }
+        }
+        paths.extend(self.projects.iter().map(|project| project.root.clone()));
+        for workspace in self
+            .residents
+            .values()
+            .map(|s| &s.terminal_workspace)
+            .chain(self.terminal_workspaces.values())
+        {
+            for entry in &workspace.terminals {
+                if entry.terminal.exit().is_none() {
+                    paths.insert(entry.terminal.working_directory());
+                }
+            }
+        }
+        paths
+    }
+
+    fn release_worktree(&mut self, caller: &Caller, id: String, cx: &mut HostCx) -> Answer {
+        let (meta, path, info) = match self.release_target(caller, &id) {
+            Ok(target) => target,
+            Err(reason) => return action_now(&id, Outcome::Skipped, reason),
+        };
+        let checkout = ChildWorktree {
+            id: id.clone(),
+            path: path.clone(),
+            info: info.clone(),
+            data_dir: self.store.root().clone(),
+        };
+        let users = meta
+            .worktree
+            .as_ref()
+            .map(|_| self.checkout_users(&checkout));
+        let caller = caller.clone();
+        let host = cx.clone();
+        action_later(
+            id,
+            Box::pin(async move {
+                let moving = users.is_some();
+                let checkout = if let Some(users) = users {
+                    host.unblock(move || checkout.check(&users).map(|()| checkout))
+                        .await
+                        .map_err(|err| err.to_string())?
+                } else {
+                    checkout
+                };
+                let (barrier, checkout, caller) = host
+                    .enqueue_and_wait(move |state, cx| {
+                        let (meta, path, current) = state.release_target(&caller, &checkout.id)?;
+                        if meta.worktree.is_some() != moving
+                            || path != &checkout.path
+                            || current != &checkout.info
+                        {
+                            return Err("the subagent's worktree changed".to_owned());
+                        }
+                        let mut meta = meta.clone();
+                        state.audit(
+                            &caller,
+                            &meta.id,
+                            action::GIT_RELEASE_WORKTREE,
+                            Some(checkout.info.branch.clone()),
+                            cx,
+                        );
+                        if let Some(info) = meta.worktree.take() {
+                            meta.other_worktrees.push(OwnedWorktree {
+                                path: meta.cwd.clone(),
+                                info,
+                            });
+                            state.apply_session_move(
+                                meta,
+                                checkout.info.root_project_path.clone(),
+                                false,
+                                cx,
+                            );
+                        } else {
+                            state.persist_meta(&meta, cx);
+                        }
+                        Ok((state.store_write_barrier(cx), checkout, caller))
+                    })
+                    .await
+                    .map_err(|()| "the host stopped before release")??;
+                barrier
+                    .recv()
+                    .await
+                    .map_err(|_| "the host stopped before saving the new working directory")??;
+
+                let (users, checkout) = host
+                    .enqueue_and_wait(move |state, _| {
+                        let (meta, path, info) = state.release_target(&caller, &checkout.id)?;
+                        if meta.worktree.is_some()
+                            || path != &checkout.path
+                            || info != &checkout.info
+                        {
+                            return Err("the subagent's worktree changed".to_owned());
+                        }
+                        Ok((state.checkout_users(&checkout), checkout))
+                    })
+                    .await
+                    .map_err(|()| "the host stopped before release")??;
+                let checkout = host
+                    .unblock(move || {
+                        checkout.release(&users).map_err(|err| {
+                            let path = checkout.path.display();
+                            format!("worktree retained at {path}: {err}. Retry release_worktree once resolved.")
+                        })?;
+                        Ok::<_, String>(checkout)
+                    })
+                    .await?;
+                let (barrier, cwd) = host
+                    .enqueue_and_wait(move |state, cx| {
+                        state.mutate_meta(&checkout.id, false, false, cx, |meta| {
+                            let before = meta.other_worktrees.len();
+                            meta.other_worktrees.retain(|owned| {
+                                owned.path != checkout.path || owned.info != checkout.info
+                            });
+                            meta.other_worktrees.len() != before
+                        });
+                        (
+                            state.store_write_barrier(cx),
+                            checkout.info.root_project_path,
+                        )
+                    })
+                    .await
+                    .map_err(|()| "the host stopped after release")?;
+                barrier
+                    .recv()
+                    .await
+                    .map_err(|_| "the host stopped before saving the release")??;
+                to_json(&cwd).map(Some)
+            }),
+            cx,
+        )
+    }
+
     pub(super) fn op_git(&mut self, caller: &Caller, params: GitParams, cx: &mut HostCx) -> Answer {
         let thread = params.thread_id;
         if let Some(reason) = self.agent_write_refusal(&thread) {
@@ -1484,6 +1689,7 @@ impl AppState {
                     cx,
                 );
             }
+            GitOp::ReleaseWorktree => return self.release_worktree(caller, thread, cx),
             GitOp::MergeWorktree => {
                 let command = Command::MergeWorktree {
                     session_id: thread.clone(),
