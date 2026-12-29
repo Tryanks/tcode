@@ -151,7 +151,8 @@ impl Render for DestinationView {
                     Destination::SettingsSection
                     | Destination::SettingsThreadRules
                     | Destination::SettingsSourceControlHost
-                    | Destination::SettingsHarness => {
+                    | Destination::SettingsHarness
+                    | Destination::SettingsCollaboration => {
                         shell.render_settings_page(destination, window, cx)
                     }
                     Destination::ArrangeThreads => shell.render_arrange_page(window, cx),
@@ -492,6 +493,22 @@ pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
     window_state.update(cx, |state, cx| {
         state.pending_settings_section = Some(section.into());
         state.open_settings(cx);
+    });
+}
+
+pub(crate) fn open_collaboration(
+    host: HostKey,
+    target: crate::collaboration_settings::PlanTarget,
+    cx: &mut App,
+) {
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    let window_state = shell.read(cx).window_state.clone();
+    window_state.update(cx, |state, cx| {
+        state.pending_settings_section = Some("collaboration".into());
+        state.pending_collaboration = Some(target);
+        state.open_settings_on(host, cx);
     });
 }
 

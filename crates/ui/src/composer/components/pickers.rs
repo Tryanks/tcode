@@ -991,7 +991,7 @@ fn render_model_pane(
                         let p = p.clone();
                         crate::collaboration_settings::swarm_row(compact, cx, move |window, cx| {
                             p.dismiss(window, cx);
-                            crate::collaboration_settings::open_swarm(&p.store, window, cx);
+                            crate::collaboration_settings::open_swarm(&p.store, cx);
                         })
                     }
                     (1, None) => crate::material::empty_row(
@@ -1054,7 +1054,13 @@ fn render_model_pane(
                     .aria_tooltip(tr!("collaborations.new"))
                     .on_click(move |_, window, cx| {
                         p.dismiss(window, cx);
-                        crate::collaboration_settings::open_plan(&p.store, None, window, cx);
+                        crate::collaboration_settings::open_plan(
+                            &p.store,
+                            crate::collaboration_settings::PlanTarget::Blank(
+                                tcode_core::collaboration::CollaborationKind::Team,
+                            ),
+                            cx,
+                        );
                     })
             }),
         list
@@ -1334,19 +1340,10 @@ fn render_model_row(
                 .icon(Icon::new(IconName::Pencil).text_color(muted))
                 .on_click(clone_move!(p => move |_, window, cx| {
                     cx.stop_propagation();
-                    let Some(collaboration) = p
-                        .store(cx)
-                        .settings_ref()
-                        .collaboration(&id)
-                        .cloned()
-                    else {
-                        return;
-                    };
                     p.dismiss(window, cx);
                     crate::collaboration_settings::open_plan(
                         &p.store,
-                        Some(collaboration),
-                        window,
+                        crate::collaboration_settings::PlanTarget::Existing(id.clone()),
                         cx,
                     );
                 }))

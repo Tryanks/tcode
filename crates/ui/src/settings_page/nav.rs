@@ -60,6 +60,13 @@ impl SettingsPage {
                 .into();
             }
         }
+        if self.section == Section::Collaboration
+            && self.window_state.read(cx).destination()
+                == crate::window_state::Destination::SettingsCollaboration
+            && let Some(title) = self.collaborations_panel.read(cx).page_title(cx)
+        {
+            return title;
+        }
         self.section.label()
     }
 
