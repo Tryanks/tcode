@@ -1949,9 +1949,9 @@ fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
     let initial = fixture.lines().take(2).collect::<Vec<_>>().join("\n");
     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     fs::write(&transcript, initial).unwrap();
-    let rescan = |store: &SessionStore| {
+    let rescan = |store: &SessionStore, account: &str| {
         let state = UsageScan {
-            sources: ["work", "alias"]
+            sources: [account, "alias"]
                 .map(|id| UsageSource {
                     provider: ProviderKind::ClaudeCode,
                     profile_id: Some(id.into()),
@@ -1976,22 +1976,22 @@ fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
     let mut session = meta_at("s", "/project");
     session.provider = ProviderKind::ClaudeCode;
     store.upsert_meta(&session).unwrap();
-    let sources = rescan(&store).sources;
+    let sources = rescan(&store, "work").sources;
     assert_eq!(sources[0].status, UsageSourceStatus::Ready);
     assert_eq!(
         sources[1].status,
         UsageSourceStatus::Unavailable(UsageUnavailable::SharedDirectory)
     );
     fs::write(&transcript, fixture).unwrap();
-    rescan(&store);
+    rescan(&store, "work");
     fs::rename(&transcript, transcript.with_file_name("resumed.jsonl")).unwrap();
-    rescan(&store);
+    rescan(&store, "work");
     store.remove_session("s").unwrap();
     store.close().unwrap();
     fs::remove_dir_all(home.join("projects")).unwrap();
     let store = dir.store();
     assert_eq!(
-        rescan(&store).sources[0].status,
+        rescan(&store, "work").sources[0].status,
         UsageSourceStatus::Unavailable(UsageUnavailable::NoLogs)
     );
 
@@ -2048,4 +2048,34 @@ fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
         .unwrap();
     assert_eq!(first.total, report.buckets[1]);
     assert_eq!(first.projects[0].project_id, None);
+
+    let other = home.join("projects/personal/s.jsonl");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    let message = fixture
+        .lines()
+        .next()
+        .unwrap()
+        .replace("radvisor", "rpersonal")
+        .replace("madvisor", "mpersonal");
+    fs::write(other, message).unwrap();
+    rescan(&store, "personal");
+    let both = window
+        .report(&store, HashMap::new(), &prices, &overrides)
+        .unwrap();
+    assert_eq!(both.accounts[0].profile_id, "work");
+    assert_eq!(both.accounts[0].buckets, report.buckets);
+    assert_eq!(both.accounts[1].profile_id, "personal");
+    assert_eq!(
+        both.accounts[1].buckets,
+        [
+            report.buckets[0].clone(),
+            first.total,
+            report.buckets[0].clone()
+        ]
+    );
+    assert_eq!(both.buckets[1].sessions, 2);
+    assert_eq!(
+        both.buckets[1].cost.unwrap().total_usd(),
+        2. * cost.total_usd()
+    );
 }

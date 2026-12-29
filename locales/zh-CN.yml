@@ -1781,6 +1781,7 @@ edit_menu:
   paste: "粘贴"
   select_all: "全选"
 usage:
+  total: "合计"
   open: "打开用量"
   close: "关闭用量"
   tokens: "Token"

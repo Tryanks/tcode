@@ -106,7 +106,9 @@ impl Theme {
             self.warning,
             self.danger,
         ];
-        colors[rank % colors.len()]
+        let mut color = colors[rank % colors.len()];
+        color.h = (color.h + (rank / colors.len()) as f32 / 12.).fract();
+        color
     }
 
     pub(crate) fn connection_color(&self, state: &tcode_client::ConnectionState) -> Hsla {

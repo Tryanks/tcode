@@ -1190,6 +1190,7 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
                 provider,
                 profile_id: "codex".into(),
                 usage: totals.clone(),
+                buckets: vec![totals.clone()],
             }],
             models: vec![ModelUsage {
                 provider,
@@ -1208,7 +1209,7 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
     assert_wire(
         &result,
         json!({"type":"query_result","content":{"id":1,"result":{"Ok":{"type":"usage_report","content":{
-            "total":sum, "accounts":[{"provider":"codex","profile_id":"codex","usage":sum}],
+            "total":sum, "accounts":[{"provider":"codex","profile_id":"codex","usage":sum,"buckets":[sum]}],
             "models":[{"provider":"codex","model":"m","usage":sum}],
             "projects":[{"usage":sum}], "buckets":[sum]
         }}}}}),

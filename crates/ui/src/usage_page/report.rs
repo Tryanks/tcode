@@ -150,50 +150,6 @@ impl UsagePage {
                 .child(sources);
         }
         let total = &report.total;
-        let mut accounts = report.accounts.iter().collect::<Vec<_>>();
-        accounts.sort_by(|a, b| {
-            self.view
-                .amount(&b.usage)
-                .total_cmp(&self.view.amount(&a.usage))
-        });
-        let hero = kids!(
-            v_flex().gap_1().flex_none(),
-            div()
-                .text_title(cx)
-                .text_size(px(30.))
-                .line_height(px(36.))
-                .child(self.view.display(total)),
-            div()
-                .text_caption(cx)
-                .child(ts!("sessions", count = total.sessions))
-        );
-        let ranking =
-            v_flex()
-                .gap_1()
-                .children(accounts.iter().enumerate().map(|(rank, account)| {
-                    kids!(
-                        h_flex().gap_2().w_full(),
-                        div()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(cx.theme().series(rank)),
-                        div().grow_min().child(fade_text(
-                            store.provider_profile_display_name(&account.profile_id)
-                        )),
-                        div()
-                            .text_meta_mono(narrow, cx)
-                            .child(self.view.display(&account.usage))
-                    )
-                }));
-        let overview = if narrow {
-            kids!(v_flex().gap_2(), hero, ranking)
-        } else {
-            kids!(
-                h_flex().justify_between().gap_4(),
-                hero,
-                ranking.w(px(300.))
-            )
-        };
         let chart = self.trend(report, narrow, cx);
         let breakdown = self.breakdown(total, narrow, cx);
         let tabs = switch(
@@ -211,8 +167,7 @@ impl UsagePage {
             },
             cx,
         );
-        body.child(overview)
-            .child(chart)
+        body.child(chart)
             .child(breakdown)
             .child(h_flex().pt_1().child(tabs))
             .child(self.details(report, narrow, cx))

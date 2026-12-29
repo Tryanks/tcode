@@ -13,7 +13,10 @@ crate::wire::wire_types! {
         pub projects: Vec<ProjectUsage>, pub buckets: Vec<UsageTotals>,
     }
     pub struct UsageTotals @default @part { pub tokens: UsageTokens, pub sessions: u64, ? pub cost: UsageCost }
-    pub struct AccountUsage @part { pub provider: ProviderKind, pub profile_id: String, pub usage: UsageTotals }
+    pub struct AccountUsage @part {
+        pub provider: ProviderKind, pub profile_id: String,
+        pub usage: UsageTotals, pub buckets: Vec<UsageTotals>,
+    }
     pub struct ModelUsage @part { pub provider: ProviderKind, ? pub model_provider: String, ? pub model: String, pub usage: UsageTotals }
     pub struct ProjectUsage @part { ? pub project_id: String, pub usage: UsageTotals }
 }

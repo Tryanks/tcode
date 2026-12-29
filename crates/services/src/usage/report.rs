@@ -67,7 +67,8 @@ impl UsageWindow {
         let mut accounts = HashMap::new();
         let mut models = HashMap::new();
         let mut projects = HashMap::new();
-        let mut buckets = Vec::from_iter((1..self.0.len()).map(|_| Group::default()));
+        let empty_buckets = || Vec::from_iter((1..self.0.len()).map(|_| Group::default()));
+        let mut buckets = empty_buckets();
         let range = self.0[0]..self.0[buckets.len()];
         let manual = |record: &UsageRecord| {
             overrides
@@ -92,10 +93,11 @@ impl UsageWindow {
             let tokens = record.tokens;
             total.add(tokens, cost, None);
             buckets[bucket].add(tokens, cost, session);
-            accounts
+            let (account, series) = accounts
                 .entry((provider, profile_id))
-                .or_insert_with(Group::default)
-                .add(tokens, cost, session);
+                .or_insert_with(|| (Group::default(), empty_buckets()));
+            account.add(tokens, cost, session);
+            series[bucket].add(tokens, cost, session);
             models
                 .entry((provider, record.model_provider, record.model))
                 .or_insert_with(Group::default)
@@ -118,10 +120,11 @@ impl UsageWindow {
         total.sessions = sessions.len() as u64;
         let mut accounts: Vec<_> = accounts
             .into_iter()
-            .map(|((provider, profile_id), g)| AccountUsage {
+            .map(|((provider, profile_id), (account, series))| AccountUsage {
                 provider,
                 profile_id,
-                usage: g.totals(),
+                usage: account.totals(),
+                buckets: series.into_iter().map(Group::totals).collect(),
             })
             .collect();
         let mut models: Vec<_> = models
