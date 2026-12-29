@@ -478,13 +478,12 @@ impl SessionsSidebar {
             cx,
         );
         let dot = crate::motion::shown_if(ss!("{id}-asks"), asks_user, window, cx).map(|shown| {
-            shown.fade(
-                crate::material::status_chip_dot(cx.theme().warning)
-                    .dbg(format!("{id}-asks"))
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.)),
-            )
+            div()
+                .dbg(format!("{id}-asks"))
+                .absolute()
+                .top(px(2.))
+                .right(px(2.))
+                .child(shown.fade(crate::material::status_chip_dot(cx.theme().warning)))
         });
         let hover = cx.theme().list_hover;
         crate::material::accessible_clickable(div(), id.clone(), Role::Button, tooltip.clone(), cx)
