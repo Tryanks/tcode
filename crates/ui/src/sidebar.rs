@@ -38,7 +38,7 @@ use tcode_core::{
 use crate::store::{HostKey, SettledHeld, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::{humanize_ago, now_secs};
 use crate::window_drag_area;
-use crate::window_state::{Destination, WindowState};
+use crate::window_state::{Destination, Route, WindowState};
 
 mod actions;
 mod arrange;
@@ -54,6 +54,9 @@ mod thread_row;
 pub(crate) use arrange::thread_carried;
 use arrange::{DropZone, Landing, ThreadDrag};
 use gpui_base::dock::AnyDrag;
+
+const HOSTS_BUTTON: &str = "sidebar-hosts";
+const SETTINGS_BUTTON: &str = "sidebar-settings";
 
 const THREAD_INDENT: f32 = 30.;
 const THREADS_COLLAPSED_LIMIT: usize = 6;
@@ -963,6 +966,7 @@ struct SidebarHost {
 }
 
 pub struct SessionsSidebar {
+    page_origins: crate::motion::expand::Origins,
     hosts: Vec<SidebarHost>,
     window_state: Entity<WindowState>,
     expanded_groups: HashSet<ProjectKey>,
@@ -1119,6 +1123,7 @@ impl SessionsSidebar {
             last_destination = destination;
         })];
         let mut sidebar = Self {
+            page_origins: Default::default(),
             hosts: Vec::new(),
             window_state,
             expanded_groups: HashSet::new(),
@@ -1251,6 +1256,15 @@ impl SessionsSidebar {
         cx.notify();
     }
 
+    pub(crate) fn page_origin(&self, route: Route) -> Option<(gpui::Bounds<Pixels>, Pixels)> {
+        self.page_origins.begin_frame();
+        self.page_origins.resolve(match route {
+            Route::Hosts => HOSTS_BUTTON,
+            Route::Settings => SETTINGS_BUTTON,
+            Route::Chat => return None,
+        })
+    }
+
     fn render_machine_control(
         &self,
         lead: &Entity<WorkspaceStore>,
@@ -1258,7 +1272,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let button = crate::material::toolbar_icon_button(
-            "sidebar-hosts",
+            HOSTS_BUTTON,
             IconName::Monitor,
             tr!("hosts.title"),
             false,
@@ -1268,8 +1282,10 @@ impl SessionsSidebar {
         .click(cx, |this, _, window, cx| {
             this.on_manage_hosts(&ManageHosts, window, cx);
         });
+        let radius = crate::material::radius_button(cx);
+        let mark = |button| self.page_origins.mark(HOSTS_BUTTON, radius, button);
         if self.sectioned() {
-            return button.into_any_element();
+            return mark(button);
         }
         let name = crate::machines::host_title(lead, cx);
         let detail = if lead.read(cx).is_remote() {
@@ -1290,14 +1306,14 @@ impl SessionsSidebar {
         );
         h_flex()
             .gap_xs(cx)
-            .child(
+            .child(mark(
                 button.tooltip(tooltip).child(
                     crate::material::status_chip_dot(dot)
                         .absolute()
                         .top_0()
                         .right_0(),
                 ),
-            )
+            ))
             .child_if(lead.read(cx).view_only(), || {
                 headers::view_only_mark("sidebar-hosts-view-only".into(), false, cx)
             })
@@ -1311,7 +1327,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let settings = crate::material::toolbar_icon_button(
-            "sidebar-settings",
+            SETTINGS_BUTTON,
             IconName::Settings,
             tr!("settings.title"),
             false,
@@ -1332,7 +1348,11 @@ impl SessionsSidebar {
         bar("sidebar-footer", Bar::Toolbar, false, cx)
             .child(self.render_machine_control(lead, window, cx))
             .spacer()
-            .child(settings)
+            .child(self.page_origins.mark(
+                SETTINGS_BUTTON,
+                crate::material::radius_button(cx),
+                settings,
+            ))
     }
 }
 

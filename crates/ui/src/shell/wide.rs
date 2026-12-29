@@ -87,6 +87,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let sidebar = self.sidebar.clone();
         let (route, dialog) = self.window_state.update(cx, |state, cx| {
             let route = state.route();
             let page = (route != Route::Chat).then_some(route);
@@ -94,6 +95,7 @@ impl AppShell {
             crate::overlay::PageDialog::sample(
                 &mut state.page_dialog,
                 page,
+                sidebar.read(cx).page_origin(route),
                 window,
                 cx,
                 move |cx| {
@@ -106,14 +108,13 @@ impl AppShell {
                 Route::Settings => {
                     let page = self.settings_link(cx)?.settings_page.clone();
                     dialog
-                        .w(px(960.))
-                        .h(px(680.))
+                        .page_size(px(960.), px(680.))
                         .child(div().size_full().dbg("settings-route").child(page))
                 }
                 Route::Hosts => {
                     let header = self.render_hosts_header(window, cx);
                     let body = self.hosts_body(window, cx);
-                    dialog.w(px(560.)).h(px(480.)).child(kids!(
+                    dialog.page_size(px(560.), px(480.)).child(kids!(
                         v_flex()
                             .size_full()
                             .dbg("hosts-route")

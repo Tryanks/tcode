@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{ClickEvent, FocusHandle, RenderOnce, StyleRefinement, WeakFocusHandle};
-use gpui_base::motion::PresenceSample;
+use gpui::{Bounds, ClickEvent, FocusHandle, RenderOnce, StyleRefinement, WeakFocusHandle};
+use gpui_base::motion::{Interpolate as _, PresenceSample};
 
 use crate::{motion, motion::PresencePhase, widgets::Button, widgets::ButtonVariant};
 use gpui_base::StyledExt as _;
@@ -61,8 +61,11 @@ impl DialogFocus {
     }
 }
 
+type PageOrigin = (Bounds<Pixels>, Pixels);
+
 pub(crate) struct PageDialog<K> {
     page: K,
+    origin: Option<PageOrigin>,
     focus: DialogFocus,
 }
 
@@ -70,6 +73,7 @@ impl<K: Copy + Eq> PageDialog<K> {
     pub(crate) fn sample(
         slot: &mut Option<Self>,
         page: Option<K>,
+        origin: Option<PageOrigin>,
         window: &mut Window,
         cx: &mut App,
         close: impl Fn(&mut App) + 'static,
@@ -79,6 +83,7 @@ impl<K: Copy + Eq> PageDialog<K> {
         if let Some(page) = page {
             let active = slot.get_or_insert_with(|| Self {
                 page,
+                origin,
                 focus: DialogFocus::take(window, cx),
             });
             if topmost
@@ -86,6 +91,9 @@ impl<K: Copy + Eq> PageDialog<K> {
                 && (active.page != page || !active.focus.handle.contains_focused(window, cx))
             {
                 active.focus.handle.focus(window, cx);
+            }
+            if active.page != page || presence.phase == PresencePhase::Present {
+                active.origin = origin;
             }
             active.page = page;
         } else if let Some(active) = slot {
@@ -98,7 +106,7 @@ impl<K: Copy + Eq> PageDialog<K> {
         let base = gpui_base::Dialog::new(cx).request_close(move |_, _, cx| close(cx));
         let dialog = Dialog {
             base: DialogBase::Dialog(base),
-            centered: true,
+            origin: active.origin,
             ..Dialog::new(cx)
         }
         .close_button(false)
@@ -381,7 +389,8 @@ pub struct Dialog {
     width: Pixels,
     max_width: Option<Pixels>,
     close_button: bool,
-    centered: bool,
+    page_height: Option<Pixels>,
+    origin: Option<PageOrigin>,
     fill: bool,
     sheet: bool,
     overlay_closable: bool,
@@ -407,7 +416,8 @@ impl Dialog {
             width: px(DIALOG_WIDTH),
             max_width: None,
             close_button: true,
-            centered: false,
+            page_height: None,
+            origin: None,
             fill: false,
             sheet: false,
             overlay_closable: true,
@@ -438,6 +448,12 @@ impl Dialog {
     crate::builders!(rc => pub content(impl Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static));
     crate::builders!(val => pub(crate) focus_handle(FocusHandle));
     crate::builders!(some => pub(crate) presence(PresenceSample));
+    pub(crate) fn page_size(mut self, width: Pixels, height: Pixels) -> Self {
+        self.width = width;
+        self.page_height = Some(height);
+        self
+    }
+
     pub fn w(mut self, width: impl Into<Pixels>) -> Self {
         self.width = width.into();
         self
@@ -523,6 +539,8 @@ impl RenderOnce for Dialog {
             .bg(crate::material::scrim(scrim, cx))
             .when(exiting, |el| el.occlude())
             .on_scroll(|_, _, cx| cx.stop_propagation());
+        let mut radius = crate::material::radius_overlay(cx);
+        let mut children = self.children;
         let popup = div()
             .id(("tcode-dialog", self.layer))
             .absolute()
@@ -541,36 +559,55 @@ impl RenderOnce for Dialog {
                         .px(inset)
                         .pb(sheet.insets.bottom + inset);
                 }
-                let el = if self.centered {
+                let el = if let Some(height) = self.page_height {
                     let margin = if crate::window_caption::traffic_light_inset(window, cx) > x {
                         px(crate::window_caption::CAPTION_STRIP_HEIGHT)
                     } else {
                         inset
                     };
-                    el.relative()
-                        .top(motion::lift(progress))
-                        .max_h(viewport.height - margin * 2.)
+                    let height = height.min((viewport.height - margin * 2.).max(px(0.)));
+                    let target = Bounds::new(
+                        gpui::point(x, (viewport.height - height) / 2.),
+                        gpui::size(width, height),
+                    );
+                    let bounds = if let Some((button, corner)) = self.origin {
+                        radius = corner.interpolate(&radius, progress);
+                        button.interpolate(&target, progress)
+                    } else {
+                        target + gpui::point(px(0.), motion::lift(progress))
+                    };
+                    let body = div()
+                        .flex_none()
+                        .w((width - px(2.)).max(px(0.)))
+                        .h((height - px(2.)).max(px(0.)))
+                        .when(self.origin.is_some(), |el| el.opacity(progress))
+                        .children(std::mem::take(&mut children));
+                    el.left(bounds.left())
+                        .top(bounds.top())
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
                         .overflow_hidden()
+                        .child(body)
                 } else {
                     el.left(x)
                         .top(y + motion::lift(progress))
+                        .w(width)
                         .max_h(viewport.height - y - inset)
                         .min_h_24()
                         .gap(inset)
                         .p(inset)
                 };
-                el.w(width)
-                    .when_some(self.max_width, |el, width| el.max_w(width))
+                el.when_some(self.max_width, |el, width| el.max_w(width))
                     .flex()
                     .flex_col()
                     .bg(cx.theme().popover)
                     .border_1()
                     .border_color(cx.theme().border)
-                    .rounded(crate::material::radius_overlay(cx))
+                    .rounded(radius)
                     .shadow_xl()
             })
             .occlude()
-            .opacity(progress)
+            .when(self.origin.is_none(), |el| el.opacity(progress))
             .refine_style(&self.style)
             .when(as_sheet, |el| {
                 el.role(gpui::Role::Dialog)
@@ -587,7 +624,7 @@ impl RenderOnce for Dialog {
                 )
             })
             .when_some(content, |el, content| el.child(content))
-            .when(!self.children.is_empty(), |el| el.children(self.children))
+            .children(children)
             .when_some(self.footer, |el, footer| el.child(footer))
             .child_if(self.close_button, || {
                 gpui_base::DialogClose::new()
@@ -622,7 +659,7 @@ impl RenderOnce for Dialog {
             )
         } else {
             self.base.render(
-                self.layer + usize::from(!self.centered),
+                self.layer + usize::from(self.page_height.is_none()),
                 self.topmost && !exiting,
                 self.focus_handle,
                 self.keyboard && !exiting,
