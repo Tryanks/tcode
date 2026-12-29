@@ -55,7 +55,7 @@ struct Device {
 fn attach(machine: &Machine) -> Device {
     let dir = TestDir::new("tcode-tunnel", "device");
     let dev = device(&dir, "phone");
-    let paired = pair_local(&machine.host().new_invitation().invite, &dev).unwrap();
+    let paired = pair_local(&machine.host().new_invitation().unwrap().invite, &dev).unwrap();
     let transport = tcode_traverse::connect(&paired, &dev);
     wait_syncing(&transport);
     let tunnels = transport.current_host.as_ref().unwrap().tunnels().unwrap();
@@ -149,7 +149,7 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
             .bind(),
     )
     .unwrap();
-    let minted = machine.host().new_invitation();
+    let minted = machine.host().new_invitation().unwrap();
     let addr = iroh::EndpointAddr::from_parts(
         minted.invite.host_id.parse().unwrap(),
         [iroh::TransportAddr::Ip(std::net::SocketAddr::from((

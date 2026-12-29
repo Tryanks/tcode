@@ -634,7 +634,7 @@ fn a_moving_project_takes_no_new_thread_and_its_threads_acknowledge_nothing_unti
 }
 
 fn join(member: &Machine, newcomer: &Machine) {
-    let link = member.endpoint.as_ref().unwrap().new_invitation().url();
+    let link = member.group_invitation();
     newcomer.group(GroupAction::Join {
         link,
         address: Some("127.0.0.1".into()),

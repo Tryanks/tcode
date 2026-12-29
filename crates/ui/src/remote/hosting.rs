@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use gpui::{BorrowAppContext as _, Global};
 use tcode_client::HostLink;
 use tcode_core::settings::{Settings, TraverseInstance, TraverseSetting};
-use tcode_protocol::{Command, HostingAction, HostingState, SettingsPatch, TraverseSourceStatus};
+use tcode_protocol::{
+    Command, HostingAction, HostingState, ProtocolError, SettingsPatch, TraverseSourceStatus,
+};
 use tcode_traverse::manifest::ManifestSource;
-use tcode_traverse::{DeviceInfo, HostConfig, HostMux, Invitation, TraverseHost};
+use tcode_traverse::{DeviceInfo, HostConfig, HostMux, TraverseHost};
 
 use crate::material::flat_labels;
 
@@ -17,7 +19,7 @@ pub struct RemoteController {
     bind_port: Option<u16>,
     local_settings_link: HostLink,
     local_settings: Settings,
-    start_failure: Option<String>,
+    open_failure: Option<String>,
     update_way: Option<tcode_protocol::UpdateWay>,
 }
 
@@ -38,7 +40,7 @@ impl RemoteController {
             bind_port,
             local_settings_link,
             local_settings,
-            start_failure: None,
+            open_failure: None,
             update_way: None,
         }
     }
@@ -62,17 +64,10 @@ impl RemoteController {
             .unwrap_or_else(machine_name)
     }
 
-    pub fn save_hosting_settings(
-        &mut self,
-        enabled: bool,
-        traverse: TraverseSetting,
-        name: Option<String>,
-    ) {
-        self.local_settings.remote_hosting_enabled = enabled;
+    fn save_hosting_settings(&mut self, traverse: TraverseSetting, name: Option<String>) {
         self.local_settings.traverse = traverse.clone();
         self.local_settings.remote_host_name = name.clone();
         for patch in [
-            SettingsPatch::RemoteHostingEnabled(enabled),
             SettingsPatch::Traverse(traverse),
             SettingsPatch::RemoteHostName(name),
         ] {
@@ -89,7 +84,7 @@ impl RemoteController {
     }
 
     pub fn is_hosting(&self) -> bool {
-        self.host.is_some()
+        self.host.as_ref().is_some_and(TraverseHost::is_running)
     }
 
     pub fn endpoint_id(&self) -> Option<String> {
@@ -101,89 +96,56 @@ impl RemoteController {
         traverse: &TraverseSetting,
         host_name: String,
     ) -> Result<(), String> {
-        if self.host.is_some() {
-            return Ok(());
-        }
-        let started = traverse_sources(traverse).and_then(|traverse| {
-            TraverseHost::start(
-                self.mux.clone(),
-                HostConfig {
-                    host_name,
-                    data_dir: self.data_dir.clone(),
-                    traverse,
-                    pairing_enabled: true,
-                    bind_port: self.bind_port,
-                },
-            )
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::AddrInUse => tr_s!("remote.host.port_in_use"),
-                _ => error.to_string(),
-            })
-        });
-        let host = match started {
-            Ok(host) => host,
-            Err(reason) => {
-                let failure = tr_s!("remote.host.start_failed", reason = reason);
-                self.start_failure = Some(failure.clone());
-                return Err(failure);
+        let host = match &self.host {
+            Some(host) => host,
+            None => {
+                let opened = traverse_sources(traverse).and_then(|traverse| {
+                    TraverseHost::open(
+                        self.mux.clone(),
+                        HostConfig {
+                            host_name,
+                            data_dir: self.data_dir.clone(),
+                            traverse,
+                            open_by_default: false,
+                            bind_port: self.bind_port,
+                        },
+                    )
+                    .map_err(|error| start_failed(error.kind(), &error.to_string()))
+                });
+                self.open_failure = opened.as_ref().err().cloned();
+                let host = opened?;
+                host.set_own_interfaces(tcode_protocol::OwnInterfaces {
+                    window: true,
+                    browser: false,
+                });
+                if let Some(way) = &self.update_way {
+                    host.set_update_way(way.clone());
+                }
+                self.host.insert(host)
             }
         };
-        self.start_failure = None;
-        host.set_own_interfaces(tcode_protocol::OwnInterfaces {
-            window: true,
-            browser: false,
-        });
-        if host.pairing_enabled() {
-            host.new_invitation();
-        }
-        if let Some(way) = &self.update_way {
-            host.set_update_way(way.clone());
-        }
-        self.host = Some(host);
-        Ok(())
+        host.settle()
+            .map_err(|error| start_failed(error.kind(), &error.to_string()))
     }
 
-    pub fn start_failure(&self) -> Option<&str> {
-        self.start_failure.as_deref()
+    fn reconfigure(&self, traverse: &TraverseSetting, host_name: String) -> Result<(), String> {
+        let Some(host) = &self.host else {
+            return Ok(());
+        };
+        host.reconfigure(host_name, traverse_sources(traverse)?)
+            .map_err(|error| start_failed(error.kind(), &error.to_string()))
+    }
+
+    pub fn start_failure(&self) -> Option<String> {
+        self.open_failure.clone().or_else(|| {
+            let failure = self.host.as_ref()?.start_failure()?;
+            Some(start_failed(failure.kind, &failure.message))
+        })
     }
 
     pub fn stop_hosting(&mut self) {
-        self.start_failure = None;
         if let Some(host) = self.host.take() {
             host.shutdown();
-        }
-    }
-
-    pub fn new_invitation(&mut self) {
-        if let Some(host) = self.host.as_ref() {
-            host.new_invitation();
-        }
-    }
-
-    pub fn pairing_enabled(&self) -> bool {
-        self.host
-            .as_ref()
-            .is_some_and(TraverseHost::pairing_enabled)
-    }
-
-    pub fn invitation(&self) -> Option<(Invitation, u64)> {
-        let (invitation, remaining) = self.host.as_ref()?.invitation()?;
-        (remaining.as_secs() > 0).then_some((invitation, remaining.as_secs()))
-    }
-
-    pub fn invitation_offer(&self) -> InvitationOffer {
-        if !self.is_hosting() {
-            return InvitationOffer::NotHosting;
-        }
-        if !self.pairing_enabled() {
-            return InvitationOffer::PairingOff;
-        }
-        match self.invitation() {
-            Some((invitation, remaining)) => InvitationOffer::Live {
-                invitation,
-                remaining,
-            },
-            None => InvitationOffer::Expired,
         }
     }
 
@@ -206,7 +168,7 @@ impl RemoteController {
             .as_ref()
             .ok_or_else(|| tr_s!("spaces.not_hosting"))?
             .hosting(action)
-            .map_err(|error| error.message)
+            .map_err(hosting_failure)
     }
 
     pub fn traverse_events(&self) -> Option<async_channel::Receiver<Vec<TraverseSourceStatus>>> {
@@ -222,15 +184,20 @@ impl RemoteController {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum InvitationOffer {
-    NotHosting,
-    PairingOff,
-    Expired,
-    Live {
-        invitation: Invitation,
-        remaining: u64,
-    },
+fn start_failed(kind: std::io::ErrorKind, message: &str) -> String {
+    let reason = match kind {
+        std::io::ErrorKind::AddrInUse => tr_s!("remote.host.port_in_use"),
+        _ => message.to_owned(),
+    };
+    tr_s!("remote.host.start_failed", reason = reason)
+}
+
+pub(super) fn hosting_failure(error: ProtocolError) -> String {
+    if error.code == tcode_traverse::host::PORT_IN_USE {
+        start_failed(std::io::ErrorKind::AddrInUse, &error.message)
+    } else {
+        error.message
+    }
 }
 
 fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, String> {
@@ -285,39 +252,13 @@ pub(super) fn field_labels(
         .when(!compact, |labels| labels.flex_basis(px(FIELD_LABEL_BASIS)))
 }
 
-fn switch_hosting(
-    enabled: bool,
-    traverse: TraverseSetting,
-    name: Option<String>,
-    cx: &mut App,
-) -> Result<(), String> {
-    let host_name = name.clone().unwrap_or_else(machine_name);
-    cx.update_global::<RemoteController, _>(|controller, _| {
-        if enabled {
-            controller.start_hosting(&traverse, host_name)?;
-        } else {
-            controller.stop_hosting();
-        }
-        controller.save_hosting_settings(enabled, traverse, name);
-        Ok(())
-    })
-}
-
 pub(super) fn apply_hosting_settings(
     traverse: TraverseSetting,
     name: Option<String>,
     cx: &mut App,
 ) -> Result<(), String> {
-    if cx
-        .try_global::<RemoteController>()
-        .is_some_and(RemoteController::is_hosting)
-    {
-        switch_hosting(false, traverse.clone(), name.clone(), cx)?;
-        switch_hosting(true, traverse, name, cx)
-    } else {
-        cx.update_global::<RemoteController, _>(|controller, _| {
-            controller.save_hosting_settings(false, traverse, name);
-        });
-        Ok(())
-    }
+    cx.update_global::<RemoteController, _>(|controller, _| {
+        controller.save_hosting_settings(traverse.clone(), name);
+        controller.reconfigure(&traverse, controller.machine_name())
+    })
 }

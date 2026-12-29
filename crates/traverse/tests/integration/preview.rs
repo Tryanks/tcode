@@ -32,7 +32,7 @@ impl Machine {
         let silent = silent_host();
         let host = start_host(silent.mux.clone(), &host_dir, "Preview Host", None);
         let dev = device(&dev_dir, "laptop");
-        let paired = pair_local(&host.new_invitation().invite, &dev).unwrap();
+        let paired = pair_local(&host.new_invitation().unwrap().invite, &dev).unwrap();
         let transport = tcode_traverse::connect(&paired, &dev);
         wait_syncing(&transport);
         let tunnels = transport.current_host.as_ref().unwrap().tunnels().unwrap();

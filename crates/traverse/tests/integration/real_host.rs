@@ -81,10 +81,21 @@ impl Machine {
         iroh::EndpointAddr::from_parts(self.id().parse().unwrap(), [iroh::TransportAddr::Ip(sock)])
     }
 
-    pub fn group(&self, action: GroupAction) -> HostingState {
+    pub fn act(&self, action: HostingAction) -> HostingState {
         self.host()
-            .hosting(HostingAction::Group(action))
+            .hosting(action)
             .unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    pub fn group(&self, action: GroupAction) -> HostingState {
+        self.act(HostingAction::Group(action))
+    }
+
+    pub fn in_group(&self, group: &str, action: GroupAction) -> HostingState {
+        self.act(HostingAction::InGroup {
+            group: group.into(),
+            action,
+        })
     }
 
     pub fn state(&self) -> HostingState {

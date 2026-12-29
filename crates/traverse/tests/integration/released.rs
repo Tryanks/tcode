@@ -328,7 +328,7 @@ fn a_0_5_9_machine_and_this_build_tell_each_other_apart_and_refuse() {
 fn a_0_5_9_device_s_hello_is_refused_with_this_machine_s_version_and_listed_as_protocol_39() {
     let m_dir = dir("host");
     let machine = Machine::start(&m_dir, "Desk");
-    let invite: PairInvite = parse_pair_url(&machine.host().new_invitation().url()).unwrap();
+    let invite = common::invite(machine.host());
     let dev = raw(iroh::SecretKey::generate());
     tcode_traverse::block_on(async {
         let paired = dev.connect(machine.addr(), wire::ALPN_PAIR).await.unwrap();
