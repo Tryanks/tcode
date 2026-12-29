@@ -630,7 +630,7 @@ impl SessionsSidebar {
                 .bg(crate::material::content_surface(cx))
                 .fg(cx),
             cx,
-        ), ..self.render_scope_row(cx), ..self.render_machine_strip(window, cx), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
+        ), ..self.render_machine_strip(window, cx), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
                 .items_center()
                 .justify_between(), crate::typography::secondary(
                     fade_text(match layout {

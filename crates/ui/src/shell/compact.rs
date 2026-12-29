@@ -686,6 +686,9 @@ impl AppShell {
             )
             .into_any_element();
         };
+        let scopes = self
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.scope_dropdown(cx));
         let store = link.store.read(cx);
         let (title, subtitle): (SharedString, Option<SharedString>) =
             match self.active_group_name(cx) {
@@ -711,7 +714,7 @@ impl AppShell {
                 },
             };
         let sidebar = self.sidebar.clone();
-        let back = back.or_else(|| Some(self.machines_action(cx)));
+        let back = back.or_else(|| scopes.is_none().then(|| self.machines_action(cx)));
         let new_thread = nav_icon_button(
             "compact-new-thread",
             compact_label("new_thread"),
@@ -749,12 +752,14 @@ impl AppShell {
             page_surface(window, cx).dbg("compact-threads-page"),
             nav_bar(
                 back,
-                nav_heading(
-                    title,
-                    subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
-                    None,
-                    cx
-                ),
+                scopes.unwrap_or_else(|| {
+                    nav_heading(
+                        title,
+                        subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                        None,
+                        cx,
+                    )
+                }),
                 actions,
                 window,
                 cx,

@@ -1618,9 +1618,8 @@ impl Render for SessionsSidebar {
             root,
             self.render_app_row(window, cx),
             self.render_search_row(cx),
-            ..self.render_scope_row(cx),
-            ..self.render_machine_strip(window, cx),
             header,
+            ..self.render_machine_strip(window, cx),
             self.loading_body(
                 |this, window, cx| {
                     kids!(
@@ -1707,7 +1706,6 @@ impl SessionsSidebar {
             Self::on_sort_projects,
             Self::on_manage_hosts,
             Self::on_host_settings,
-            Self::on_select_scope,
             Self::on_select_machine,
         )
     }

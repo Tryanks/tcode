@@ -2157,7 +2157,7 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows(cx: &mut TestAppCo
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
     resize(cx, 220., 700.);
-    let strip: Vec<_> = (0..12)
+    let strip: Vec<_> = (0..14)
         .map(|index| strip_entry(&format!("m{index}"), &format!("Machine {index}")))
         .collect();
     let show = |machine: Option<&str>, cx: &mut VisualTestContext| {
@@ -2167,9 +2167,9 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows(cx: &mut TestAppCo
         draw_settled(cx);
     };
     show(None, cx);
-    assert!(cx.debug_bounds("sidebar-strip-m11").is_none());
-    show(Some("m11"), cx);
-    let cell = cx.debug_bounds("sidebar-strip-m11").expect("m11 is drawn");
+    assert!(cx.debug_bounds("sidebar-strip-m13").is_none());
+    show(Some("m13"), cx);
+    let cell = cx.debug_bounds("sidebar-strip-m13").expect("m13 is drawn");
     let more = cx
         .debug_bounds("sidebar-strip-more")
         .expect("the rest are in a menu");
@@ -2191,9 +2191,12 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows(cx: &mut TestAppCo
     window_state.update(cx, |state, cx| state.set_compact(true, cx));
     resize_phone(cx);
     draw_settled(cx);
-    let left = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-strip-m11").unwrap().left();
-    assert!(left(cx) > px(393.), "the last machine starts out of sight");
-    show(Some("m11"), cx);
+    let last = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-strip-m13").unwrap();
+    assert!(
+        last(cx).left() > px(393.),
+        "the last machine starts out of sight"
+    );
+    show(Some("m13"), cx);
     draw_settled(cx);
-    assert!(left(cx) < px(393. - crate::material::TOUCH_TARGET));
+    assert!(last(cx).right() < px(393.));
 }

@@ -531,6 +531,8 @@ sidebar:
   scope_groups: "Groups"
   scope_direct: "Directly connected"
   scope_spaces: "Shared spaces"
+  scope_machine_one: "1 machine"
+  scope_machines: "%{count} machines"
   scope_manage: "Add or manage…"
   scope_all_machines: "All machines"
   scope_more_machines: "More machines"

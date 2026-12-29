@@ -112,6 +112,10 @@ impl SessionsSidebar {
         bar("sidebar-projects-header", Bar::Section, false, cx)
             .items_center()
             .justify_end()
+            .children(
+                self.scope_dropdown(cx)
+                    .map(|scopes| div().flex_1().min_w_0().child(scopes)),
+            )
             .child(
                 kids!(
                     h_flex().gap_xxs(cx),
@@ -295,6 +299,10 @@ impl SessionsSidebar {
         bar("sidebar-flat-header", Bar::Section, false, cx)
             .items_center()
             .justify_end()
+            .children(
+                self.scope_dropdown(cx)
+                    .map(|scopes| div().flex_1().min_w_0().child(scopes)),
+            )
             .child(kids!(
                 h_flex().gap_xxs(cx),
                 filter_button,
