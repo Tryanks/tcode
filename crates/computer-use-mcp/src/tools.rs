@@ -1497,6 +1497,7 @@ mod observation_tests {
             let permissions = crate::permissions::PermissionStatus {
                 accessibility: true,
                 screen_recording: granted,
+                accessibility_selected_apps: false,
             };
             let policy = capture_policy(configured, Some(requested), &permissions);
             assert_eq!(policy, expected);

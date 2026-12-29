@@ -1,4 +1,6 @@
-pub use tcode_core::permissions::{ComputerUsePermissions, PermissionKind, PermissionStatus};
+pub use tcode_core::permissions::{
+    ComputerUsePermissions, PermissionGrant, PermissionKind, PermissionStatus,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGrantAction {
@@ -40,6 +42,10 @@ pub fn code_changed_on_disk() -> bool {
     imp::code_changed_on_disk()
 }
 
+pub fn has_protection_override() -> bool {
+    imp::has_protection_override()
+}
+
 pub fn host_status() -> ComputerUsePermissions {
     if cfg!(target_os = "macos") {
         ComputerUsePermissions::MacOs(check())
@@ -51,10 +57,17 @@ pub fn host_status() -> ComputerUsePermissions {
 }
 
 pub fn request(kind: PermissionKind) -> bool {
+    if kind == PermissionKind::Accessibility && has_protection_override() {
+        open_settings_pane(kind);
+        return check().granted(kind);
+    }
     imp::request(kind)
 }
 
 pub fn open_settings_pane(kind: PermissionKind) {
+    if kind == PermissionKind::Accessibility && has_protection_override() {
+        imp::request(kind);
+    }
     imp::open_settings_pane(kind)
 }
 
@@ -79,12 +92,24 @@ pub fn relaunch_app() -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn may_control(bundle_id: &str) -> bool {
+    imp::may_control(bundle_id)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn ask_to_control(bundle_id: &str) {
+    imp::ask_to_control(bundle_id);
+}
+
+#[cfg(target_os = "macos")]
 mod imp {
     use super::{PermissionKind, PermissionStatus};
     use core_foundation::base::TCFType;
     use core_foundation::boolean::CFBoolean;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
     use core_foundation::string::{CFString, CFStringRef};
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::OnceLock;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -97,6 +122,73 @@ mod imp {
     unsafe extern "C" {
         fn CGPreflightScreenCaptureAccess() -> bool;
         fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    struct TrustTarget {
+        option: CFString,
+        all_applications: CFString,
+    }
+
+    // SAFETY: both are immutable CFString constants of a system framework.
+    unsafe impl Send for TrustTarget {}
+    // SAFETY: as above.
+    unsafe impl Sync for TrustTarget {}
+
+    fn trust_target() -> Option<&'static TrustTarget> {
+        static TARGET: OnceLock<Option<TrustTarget>> = OnceLock::new();
+        TARGET
+            .get_or_init(|| {
+                Some(TrustTarget {
+                    option: string_constant(c"kAXTrustedCheckOptionTargetBundleIdentifier")?,
+                    all_applications: string_constant(c"kAXTrustedCheckTargetAllApplications")?,
+                })
+            })
+            .as_ref()
+    }
+
+    fn string_constant(name: &CStr) -> Option<CFString> {
+        const RTLD_DEFAULT: isize = -2;
+        // SAFETY: the name is NUL-terminated; a symbol this macOS lacks is null.
+        let address = unsafe { dlsym(RTLD_DEFAULT as *mut c_void, name.as_ptr()) };
+        if address.is_null() {
+            return None;
+        }
+        // SAFETY: both names are `CFStringRef const` in the 27.3 SDK's
+        // AXUIElement.h, so the address holds a live CFStringRef.
+        Some(unsafe { CFString::wrap_under_get_rule(*address.cast::<CFStringRef>()) })
+    }
+
+    fn trusted_for(target: &TrustTarget, application: &CFString, ask: bool) -> bool {
+        // SAFETY: the prompt key is an immutable CFString constant and the
+        // dictionary is live for the call.
+        unsafe {
+            let prompt = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+            let options = CFDictionary::from_CFType_pairs(&[
+                (target.option.as_CFType(), application.as_CFType()),
+                (prompt.as_CFType(), CFBoolean::from(ask).as_CFType()),
+            ]);
+            AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef())
+        }
+    }
+
+    pub(super) fn has_protection_override() -> bool {
+        trust_target().is_some()
+    }
+
+    pub(super) fn may_control(bundle_id: &str) -> bool {
+        trust_target().is_none_or(|target| {
+            bundle_id.is_empty() || trusted_for(target, &CFString::new(bundle_id), false)
+        })
+    }
+
+    pub(super) fn ask_to_control(bundle_id: &str) {
+        if let Some(target) = trust_target() {
+            trusted_for(target, &CFString::new(bundle_id), true);
+        }
     }
 
     type SecCodeRef = *const std::ffi::c_void;
@@ -115,8 +207,12 @@ mod imp {
     }
 
     pub(super) fn check() -> PermissionStatus {
+        let accessibility = unsafe { AXIsProcessTrusted() };
         PermissionStatus {
-            accessibility: unsafe { AXIsProcessTrusted() },
+            accessibility,
+            accessibility_selected_apps: accessibility
+                && trust_target()
+                    .is_some_and(|target| !trusted_for(target, &target.all_applications, false)),
             screen_recording: unsafe { CGPreflightScreenCaptureAccess() },
         }
     }
@@ -167,10 +263,15 @@ mod imp {
         PermissionStatus {
             accessibility: true,
             screen_recording: true,
+            accessibility_selected_apps: false,
         }
     }
 
     pub(super) fn code_changed_on_disk() -> bool {
+        false
+    }
+
+    pub(super) fn has_protection_override() -> bool {
         false
     }
 
@@ -190,6 +291,10 @@ mod imp {
     }
 
     pub(super) fn code_changed_on_disk() -> bool {
+        false
+    }
+
+    pub(super) fn has_protection_override() -> bool {
         false
     }
 

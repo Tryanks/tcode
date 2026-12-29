@@ -220,6 +220,7 @@ pub enum BackendErrorCode {
     ObservationFailed,
     CaptureFailed,
     InvalidAction,
+    NotAllowed,
     OperationFailed,
 }
 

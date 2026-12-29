@@ -419,6 +419,25 @@ fn an_attachments_name_has_a_literal_wire_and_a_v45_client_sends_none() {
 }
 
 #[test]
+fn a_grant_for_chosen_apps_has_a_literal_wire_and_a_v46_host_reports_none() {
+    use tcode_core::permissions::{ComputerUsePermissions, PermissionStatus};
+    let decode = |line: &str| {
+        serde_json::from_str(line).map_err(|error| ProtocolError::decode(error.to_string()))
+    };
+    let mut status = PermissionStatus {
+        accessibility: true,
+        screen_recording: true,
+        accessibility_selected_apps: false,
+    };
+    let mut wire =
+        json!({"platform": "mac_os", "status": {"accessibility": true, "screen_recording": true}});
+    assert_wire(&ComputerUsePermissions::MacOs(status), wire.clone(), decode);
+    status.accessibility_selected_apps = true;
+    wire["status"]["accessibility_selected_apps"] = json!(true);
+    assert_wire(&ComputerUsePermissions::MacOs(status), wire, decode);
+}
+
+#[test]
 fn v40_acp_snapshots_show_all_models() {
     let settings = r#"{"type":"event","content":{"topic":{"type":"settings"},"event":{
         "type":"settings_snapshot","content":{"acp_agents":{"demo":{

@@ -1054,6 +1054,7 @@ permissions:
   restart_on_host: "After granting Screen Recording, restart Tcode on the machine for it to take effect."
   granted: "Granted"
   missing: "Not granted"
+  selected_apps: "Selected apps only"
   grant: "Request Access"
   open_settings: "Open System Settings"
   recheck: "Recheck"
@@ -1064,6 +1065,10 @@ permissions:
   accessibility:
     name: "Accessibility"
     why: "Read the on-screen accessibility tree and post keyboard and mouse events."
+  protection_override:
+    name: "System & App Protection Override"
+    steps: "In System Settings, click +, choose Tcode, then click Override System Protections at the lower left and confirm each item."
+    steps_selected_apps: "Tcode can control only the apps you chose. To let it control every app, select Tcode in System Settings, click −, then add it again with + and click Override System Protections at the lower left."
   screen_recording:
     name: "Screen Recording"
     why: "Capture window screenshots for computer-use observations."

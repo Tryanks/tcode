@@ -85,8 +85,24 @@ pub fn list_roots(filters: &RootFilters) -> Result<Vec<RootInfo>, BackendError> 
     Ok(roots)
 }
 
+fn require_control(root: &RootInfo) -> Result<(), BackendError> {
+    if crate::permissions::may_control(&root.bundle_id) {
+        return Ok(());
+    }
+    crate::permissions::ask_to_control(&root.bundle_id);
+    Err(BackendError::new(
+        BackendErrorCode::NotAllowed,
+        format!(
+            "macOS lets Tcode control only the apps the user chose, and does not allow {app} ({bundle_id}) now. If the user set {app} to Ask First, macOS is asking them now: retry once they allow it. Otherwise ask the user to follow the steps in Tcode Settings → Computer Use, or to add {app} for Tcode in System Settings → Privacy & Security → System & App Protection Override. Restarting Tcode does not help.",
+            app = root.app_name,
+            bundle_id = root.bundle_id,
+        ),
+    ))
+}
+
 pub fn observe(root: &RootInfo, request: ObserveRequest) -> Result<RootObservation, BackendError> {
     let tree = if request.semantic {
+        require_control(root)?;
         ax::observe_tree(root)?
     } else {
         UiNode {
@@ -125,6 +141,7 @@ pub(crate) fn perform_action_with_feedback(
     feedback: Option<&crate::feedback::FeedbackRun>,
     paced: bool,
 ) -> Result<ActionResult, BackendError> {
+    require_control(root)?;
     reflect_overlay(root, request, feedback, paced).wait();
     if feedback.is_some_and(|run| !run.is_current()) {
         return Ok(ActionResult::didnt(

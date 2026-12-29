@@ -1054,6 +1054,7 @@ permissions:
   restart_on_host: "授予屏幕录制权限后，请在主机上重启 Tcode 使其生效。"
   granted: "已授权"
   missing: "未授权"
+  selected_apps: "仅限所选 App"
   grant: "请求授权"
   open_settings: "打开系统设置"
   recheck: "重新检查"
@@ -1064,6 +1065,10 @@ permissions:
   accessibility:
     name: "辅助功能"
     why: "读取屏幕上的辅助功能树，并发送键盘和鼠标事件。"
+  protection_override:
+    name: "系统与 App 保护覆盖"
+    steps: "在系统设置中点按“+”并选取 Tcode，再点按左下角的“覆盖系统保护”，并逐项确认。"
+    steps_selected_apps: "Tcode 目前只能控制你选取的 App。要让它控制所有 App，请在系统设置中选中 Tcode 并点按“−”移除，再点按“+”重新添加，然后点按左下角的“覆盖系统保护”。"
   screen_recording:
     name: "屏幕录制"
     why: "为电脑操作的观察结果截取窗口截图。"

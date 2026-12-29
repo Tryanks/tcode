@@ -1,6 +1,6 @@
 use crate::ui_prelude::*;
 use gpui::{Subscription, Task};
-use tcode_core::permissions::ComputerUsePermissions;
+use tcode_core::permissions::{ComputerUsePermissions, PermissionGrant, PermissionKind};
 
 use crate::store::WorkspaceStore;
 
@@ -11,6 +11,16 @@ pub(crate) struct HostPermissions {
     connected: bool,
     motion: crate::motion::owned::Owned,
     _connection: Subscription,
+}
+
+pub(crate) fn grant_chip(grant: PermissionGrant, cx: &App) -> gpui::Div {
+    use crate::material::StatusTone;
+    let (tone, label) = match grant {
+        PermissionGrant::Full => (StatusTone::Success, tr!("permissions.granted")),
+        PermissionGrant::SelectedApps => (StatusTone::Warning, tr!("permissions.selected_apps")),
+        PermissionGrant::Missing => (StatusTone::Warning, tr!("permissions.missing")),
+    };
+    crate::material::status_chip(tone, label, cx)
 }
 
 impl HostPermissions {
@@ -72,19 +82,20 @@ impl Render for HostPermissions {
                 let mut body = v_flex().w_full().gap_sm(cx).items_start();
                 match result {
                     Some(Ok(ComputerUsePermissions::MacOs(status))) => {
-                        for (name, granted) in [
-                            ("permissions.accessibility.name", status.accessibility),
-                            ("permissions.screen_recording.name", status.screen_recording),
+                        for (name, kind) in [
+                            (
+                                "permissions.accessibility.name",
+                                PermissionKind::Accessibility,
+                            ),
+                            (
+                                "permissions.screen_recording.name",
+                                PermissionKind::ScreenRecording,
+                            ),
                         ] {
-                            let (label, tone) = if granted {
-                                ("permissions.granted", crate::material::StatusTone::Success)
-                            } else {
-                                ("permissions.missing", crate::material::StatusTone::Warning)
-                            };
                             body = body.child(kids!(
                                 h_flex().w_full().gap_3().items_center(),
                                 div().grow_min().child(fade_text(tr!(name))),
-                                crate::material::status_chip(tone, tr!(label), cx)
+                                grant_chip(status.grant(kind), cx)
                             ));
                         }
                         if let Some(host) = self.store.read(cx).remote_host_name() {
@@ -179,6 +190,7 @@ mod tests {
                 ComputerUsePermissions::MacOs(tcode_core::permissions::PermissionStatus {
                     accessibility: true,
                     screen_recording: false,
+                    accessibility_selected_apps: false,
                 }),
             )),
         );
@@ -190,6 +202,7 @@ mod tests {
                     tcode_core::permissions::PermissionStatus {
                         accessibility: true,
                         screen_recording: false,
+                        accessibility_selected_apps: false,
                     }
                 )))
             )

@@ -18,6 +18,9 @@ impl TestDir {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
