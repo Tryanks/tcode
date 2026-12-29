@@ -51,7 +51,10 @@ fn main() {
     if let Some(code) = tcode_services::version_check::apply::handle_cli() {
         std::process::exit(code);
     }
-    env_logger::init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or(tcode_services::log_file::DEFAULT_FILTER),
+    )
+    .init();
     if std::env::args().nth(1).as_deref() == Some(tcode_speech::COMMAND) {
         return tcode_speech::run();
     }

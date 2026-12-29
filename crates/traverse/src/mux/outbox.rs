@@ -137,6 +137,15 @@ impl Outbox {
                 || pending.bytes + text.len() > max_queued_bytes
                 || pending.lines.len() >= max_queued_messages)
         {
+            let head: String = text.chars().take(120).collect();
+            log::warn!(
+                "disconnecting a client that fell behind: a {} byte line with {} lines and {} bytes \
+                 already queued (limits {max_line_bytes} bytes a line, {max_queued_messages} \
+                 lines, {max_queued_bytes} bytes); the line began {head:?}",
+                text.len(),
+                pending.lines.len(),
+                pending.bytes,
+            );
             drop(pending);
             self.close();
             return Err(());

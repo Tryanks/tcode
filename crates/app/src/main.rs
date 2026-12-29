@@ -824,6 +824,38 @@ impl MainWindow {
     }
 }
 
+fn init_logging() {
+    let mut builder = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or(tcode_services::log_file::DEFAULT_FILTER),
+    );
+    match tcode_services::store::data_dir()
+        .and_then(|dir| tcode_services::log_file::LogFile::open(&dir))
+    {
+        Ok(file) => {
+            builder.target(env_logger::Target::Pipe(Box::new(AlsoStderr(file))));
+            builder.init();
+        }
+        Err(error) => {
+            builder.init();
+            log::warn!("not keeping a log file: {error}");
+        }
+    }
+}
+
+struct AlsoStderr(tcode_services::log_file::LogFile);
+
+impl std::io::Write for AlsoStderr {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        self.0.write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("ssh-proxy") {
         let args: Vec<String> = std::env::args().skip(2).collect();
@@ -832,10 +864,11 @@ fn main() {
     if let Some(code) = tcode_services::version_check::apply::handle_cli() {
         std::process::exit(code);
     }
-    env_logger::init();
     if std::env::args().nth(1).as_deref() == Some(tcode_speech::COMMAND) {
+        env_logger::init();
         return tcode_speech::run();
     }
+    init_logging();
     tcode_services::process::raise_open_file_limit();
 
     if std::env::args().any(|arg| arg == "--cu-smoke") {
