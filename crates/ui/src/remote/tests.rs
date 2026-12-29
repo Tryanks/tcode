@@ -140,22 +140,123 @@ fn invitations_asked(host: &ScriptedHost) -> usize {
         .count()
 }
 
+fn device_invite() -> tcode_client::pairing::PairInvite {
+    tcode_client::pairing::PairInvite {
+        host_id: "ab".repeat(32),
+        secret: "AAECAwQFBgcICQoLDA0ODw".into(),
+        space: None,
+        group: None,
+        traverse: Vec::new(),
+        relay: None,
+        port: 47420,
+        peer: false,
+    }
+}
+
+struct Camera {
+    device: TestHost,
+    sees: String,
+}
+
+impl ClientHost for Camera {
+    fn device_name(&self) -> String {
+        self.device.device_name()
+    }
+    fn device_id(&self) -> Result<String, tcode_client::host::FileFailure> {
+        self.device.device_id()
+    }
+    fn device_platform(&self) -> Option<String> {
+        self.device.device_platform()
+    }
+    fn load_hosts(&self) -> Result<Vec<PairedHost>, tcode_client::host::FileFailure> {
+        self.device.load_hosts()
+    }
+    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), tcode_client::host::FileFailure> {
+        self.device.save_hosts(hosts)
+    }
+    fn last_host_id(&self) -> Option<String> {
+        self.device.last_host_id()
+    }
+    fn set_last_host_id(&self, host_id: Option<&str>) {
+        self.device.set_last_host_id(host_id)
+    }
+    fn connect(&self, host: &PairedHost) -> tcode_client::host::Transport {
+        self.device.connect(host)
+    }
+    fn pair(
+        &self,
+        invite: tcode_client::pairing::PairInvite,
+        address: Option<std::net::IpAddr>,
+    ) -> tcode_client::host::HostFuture<'_, Result<PairedHost, tcode_client::pairing::PairError>>
+    {
+        self.device.pair(invite, address)
+    }
+    fn supports_qr(&self) -> bool {
+        true
+    }
+    fn scan_qr(
+        &self,
+    ) -> tcode_client::host::HostFuture<'_, Result<Option<String>, tcode_client::host::DeviceFailure>>
+    {
+        Box::pin(async { Ok(Some(self.sees.clone())) })
+    }
+}
+
 #[gpui::test]
-fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
+fn a_browser_page_joins_and_links_as_the_machine_that_serves_it(cx: &mut TestAppContext) {
+    use tcode_client::pairing::{PairInvite, pair_url};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let machine = linked("served-by", cx);
     let mut browser = TestHost::named("Safari", "browser")
         .with_hosts(vec![paired_host("served-by", "Build server")])
         .with_last_host_id("served-by");
     browser.fixed_machine = true;
-    let (_, _, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
-    draw(cx);
+    let (panel, _, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![machine.store.clone()], cx)
+    });
+    draw_settled(cx);
+    click(cx, "hosts-pair");
+    let device = device_invite();
+    let peer = PairInvite {
+        peer: true,
+        ..device.clone()
+    };
+    let group = PairInvite {
+        group: Some("AAECAwQFBgcICQoLDA0ODw".into()),
+        ..device.clone()
+    };
+    let fill = |invite: &PairInvite, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                assert!(panel.form.fill_invite(&pair_url(invite), window, cx));
+            });
+        });
+        draw_settled(cx);
+    };
+    fill(&device, cx);
     assert!(
-        cx.debug_bounds("host-served-by").is_some(),
-        "the serving machine is listed"
+        cx.debug_bounds("hosts-pair-submit").is_none()
+            && cx.debug_bounds("hosts-pair-error").is_some(),
+        "a page cannot be paired with another machine, and says so"
     );
+    fill(&peer, cx);
     assert!(
-        cx.debug_bounds("hosts-pair").is_none(),
-        "a browser has no way to add a machine"
+        cx.debug_bounds("hosts-pair-offer-Connect the two machines")
+            .is_some()
+    );
+    fill(&group, cx);
+    assert!(cx.debug_bounds("hosts-pair-offer-Join group").is_some());
+    machine.drain_outgoing();
+    click(cx, "hosts-pair-submit");
+    assert!(
+        machine.drain_outgoing().iter().any(|message| matches!(
+            &message.payload,
+            ClientPayload::Query(Query::Hosting {
+                action: HostingAction::Group(GroupAction::Join { link, .. }),
+            }) if *link == pair_url(&group)
+        )),
+        "the machine that serves the page is asked to join"
     );
 }
 
@@ -172,6 +273,60 @@ fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
     let (_, _, cx) = mount_hosts(client, false, 1024., cx);
     draw_settled(cx);
     assert!(cx.debug_bounds("hosts-unreadable").is_some());
+}
+
+#[gpui::test]
+fn a_pasted_link_says_what_it_does_and_waits_for_the_button(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let invite = device_invite();
+    let sent = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = sent.clone();
+    let phone = TestHost::named("phone", "phone")
+        .with_hosts(vec![paired_host(&invite.host_id, "Studio")])
+        .with_pair_fn(move |invite, address| {
+            seen.borrow_mut().push((invite.clone(), address));
+            Ok(invite.paired("Studio".into()))
+        });
+    let (panel, requests, cx) = mount_hosts(Rc::new(phone), false, 393., cx);
+    panel.update(cx, |panel, cx| panel.add(cx));
+    draw_settled(cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        tcode_client::pairing::pair_url(&invite),
+    ));
+    cx.dispatch_action(crate::widgets::input::Paste);
+    draw_settled(cx);
+    assert!(sent.borrow().is_empty(), "a pasted link sends nothing");
+    assert!(
+        cx.debug_bounds("hosts-pair-offer-Connect to Studio")
+            .is_some(),
+        "the button names the outcome"
+    );
+    click(cx, "hosts-pair-submit");
+    assert_eq!(*sent.borrow(), [(invite, None)]);
+    assert!(matches!(
+        requests.borrow().as_slice(),
+        [HostRequest::Paired(_)]
+    ));
+}
+
+#[gpui::test]
+fn a_scanned_code_is_sent_without_the_button(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let invite = device_invite();
+    let phone = Camera {
+        device: TestHost::named("phone", "phone")
+            .with_pair_fn(|invite, _| Ok(invite.paired("Studio".into()))),
+        sees: tcode_client::pairing::pair_url(&invite),
+    };
+    let (panel, requests, cx) = mount_hosts(Rc::new(phone), false, 393., cx);
+    panel.update(cx, |panel, cx| panel.add(cx));
+    draw_settled(cx);
+    panel.update(cx, |panel, cx| panel.scan(cx));
+    draw_settled(cx);
+    assert!(matches!(
+        requests.borrow().as_slice(),
+        [HostRequest::Paired(host)] if host.host_id == invite.host_id
+    ));
 }
 
 #[gpui::test]
@@ -197,16 +352,7 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     host.supports_qr = true;
     let phone = Rc::new(host);
     let (panel, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
-    let invite = PairInvite {
-        host_id: "ab".repeat(32),
-        secret: "AAECAwQFBgcICQoLDA0ODw".into(),
-        space: None,
-        group: None,
-        traverse: Vec::new(),
-        relay: None,
-        port: 47420,
-        peer: false,
-    };
+    let invite = device_invite();
     let link = tcode_client::pairing::pair_url(&invite);
     panel.update(cx, |panel, cx| panel.add(cx));
     draw(cx);
