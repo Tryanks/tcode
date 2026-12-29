@@ -55,6 +55,7 @@ pub(crate) use arrange::thread_carried;
 use arrange::{DropZone, Landing, ThreadDrag};
 use gpui_base::dock::AnyDrag;
 
+const USAGE_BUTTON: &str = "sidebar-usage";
 const HOSTS_BUTTON: &str = "sidebar-hosts";
 const SETTINGS_BUTTON: &str = "sidebar-settings";
 
@@ -1260,6 +1261,7 @@ impl SessionsSidebar {
         self.page_origins.begin_frame();
         self.page_origins.resolve(match route {
             Route::Hosts => HOSTS_BUTTON,
+            Route::Usage => USAGE_BUTTON,
             Route::Settings => SETTINGS_BUTTON,
             Route::Chat => return None,
         })
@@ -1326,6 +1328,17 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let usage = crate::material::toolbar_icon_button(
+            USAGE_BUTTON,
+            IconName::ChartPie,
+            tr!("usage.title"),
+            false,
+        )
+        .square()
+        .click(cx, |this, _, _, cx| {
+            this.window_state
+                .update(cx, |state, cx| state.open_usage(cx));
+        });
         let settings = crate::material::toolbar_icon_button(
             SETTINGS_BUTTON,
             IconName::Settings,
@@ -1347,6 +1360,10 @@ impl SessionsSidebar {
         });
         bar("sidebar-footer", Bar::Toolbar, false, cx)
             .child(self.render_machine_control(lead, window, cx))
+            .child(
+                self.page_origins
+                    .mark(USAGE_BUTTON, crate::material::radius_button(cx), usage),
+            )
             .spacer()
             .child(self.page_origins.mark(
                 SETTINGS_BUTTON,

@@ -144,6 +144,7 @@ impl Render for DestinationView {
                     Destination::Panel => shell.render_panel_page(window, cx),
                     Destination::PullRequest => shell.render_pull_request_page(window, cx),
                     Destination::Terminal => shell.render_terminal_page(window, cx),
+                    Destination::Usage => shell.render_usage_page(window, cx),
                     Destination::Settings => {
                         shell.render_settings_page(Destination::Settings, window, cx)
                     }
@@ -950,6 +951,22 @@ impl AppShell {
         self.current_link(cx).is_some_and(|link| {
             crate::settings_page::about::update_offered(link.store.read(cx), cx)
         })
+    }
+
+    fn usage_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(current) = self.current_link(cx) else {
+            return empty();
+        };
+        let page = window.use_keyed_state("usage-page", cx, |_, cx| {
+            crate::usage_page::UsagePage::new(current.store.clone(), self.window_state.clone(), cx)
+        });
+        let hosts = self
+            .shown_links(cx)
+            .into_iter()
+            .map(|link| link.store.clone())
+            .collect();
+        page.update(cx, |page, cx| page.set_hosts(hosts, cx));
+        page.into_any_element()
     }
 
     fn settings_link(&self, cx: &App) -> Option<&Link> {

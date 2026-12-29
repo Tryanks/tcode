@@ -15,6 +15,7 @@ pub enum Destination {
     Panel,
     PullRequest,
     Terminal,
+    Usage,
     Settings,
     SettingsSection,
     SettingsThreadRules,
@@ -85,7 +86,8 @@ impl NavigationSnapshot {
         snapshot.history.retain(|destination| {
             !matches!(
                 destination,
-                Destination::Settings
+                Destination::Usage
+                    | Destination::Settings
                     | Destination::SettingsSection
                     | Destination::SettingsThreadRules
                     | Destination::SettingsSourceControlHost
@@ -129,6 +131,7 @@ impl Destination {
     pub fn route(self) -> Route {
         match self {
             Self::Hosts | Self::Pair => Route::Hosts,
+            Self::Usage => Route::Usage,
             Self::Settings
             | Self::SettingsSection
             | Self::SettingsThreadRules
@@ -151,6 +154,7 @@ impl Destination {
             Self::Panel => "chat.panels",
             Self::PullRequest => "pull_requests.title",
             Self::Terminal => "terminal.title",
+            Self::Usage => "usage.title",
             Self::Settings
             | Self::SettingsSection
             | Self::SettingsThreadRules
@@ -386,6 +390,12 @@ impl WindowState {
         cx.notify();
     }
 
+    pub fn open_usage(&mut self, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        self.palette_leaving = false;
+        self.go(Destination::Usage, cx);
+    }
+
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_host = None;
         self.palette_open = false;
@@ -467,6 +477,7 @@ impl WindowState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Route {
+    Usage,
     #[default]
     Chat,
     Hosts,

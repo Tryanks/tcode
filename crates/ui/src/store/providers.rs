@@ -127,6 +127,10 @@ impl WorkspaceStore {
         self.providers_replica.providers_checking
     }
 
+    pub(crate) fn usage_scan(&self) -> Option<&tcode_protocol::UsageScan> {
+        self.providers_replica.usage_scan.as_ref()
+    }
+
     pub fn provider_usage(&self, profile_id: &str) -> Option<tcode_core::usage::ProviderUsage> {
         self.providers_replica
             .provider_usage

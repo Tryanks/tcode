@@ -105,6 +105,9 @@ impl AppShell {
         })?;
         Some(
             match route {
+                Route::Usage => dialog
+                    .page_size(px(840.), px(580.))
+                    .child(self.usage_page(window, cx)),
                 Route::Settings => {
                     let page = self.settings_link(cx)?.settings_page.clone();
                     dialog

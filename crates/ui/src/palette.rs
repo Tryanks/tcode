@@ -28,6 +28,7 @@ const DESKTOP_TOP_OFFSET: f32 = 96.;
 enum Action {
     NewThread(DraftTarget),
     OpenSettings,
+    OpenUsage,
     ToggleTheme,
     ToggleDiff,
     ToggleTerminal,
@@ -56,6 +57,7 @@ impl Action {
             | Self::ExportThread { thread, .. }
             | Self::OpenThread { thread, .. } => Some(&thread.host),
             Self::OpenSettings
+            | Self::OpenUsage
             | Self::ToggleTheme
             | Self::ToggleDiff
             | Self::ToggleTerminal
@@ -426,6 +428,7 @@ impl CommandPalette {
             IconName::Settings,
             Action::OpenSettings,
         );
+        push_action(tr_s!("usage.open"), IconName::ChartPie, Action::OpenUsage);
         push_action(ts!("toggle_theme"), IconName::Moon, Action::ToggleTheme);
         push_action(ts!("toggle_diff"), IconName::PanelRight, Action::ToggleDiff);
         push_action(
@@ -736,6 +739,9 @@ impl CommandPalette {
                     store.update(cx, |store, cx| store.start_draft_in(target.project_id, cx));
                 }
             }
+            Action::OpenUsage => self
+                .window_state
+                .update(cx, |state, cx| state.open_usage(cx)),
             Action::OpenSettings => {
                 self.window_state
                     .update(cx, |state, cx| state.open_settings(cx));

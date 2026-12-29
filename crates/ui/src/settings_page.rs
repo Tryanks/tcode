@@ -270,7 +270,7 @@ impl Section {
             Self::Providers => m!("providers", Bot, "settings.providers", G::Machine),
             Self::Harness => m!("harness", Bot, "settings.providers", G::Machine),
             Self::Network => m!("network", Network, "settings.network.title", G::Machine),
-            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Machine),
+            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Device),
             Self::Browser => m!("browser", Globe, "settings.browser", G::Machine, true),
             Self::ComputerUse => {
                 m!(
@@ -426,7 +426,6 @@ pub struct SettingsPage {
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
     advanced_expanded: Option<bool>,
-    usage_refresh_sent: bool,
     home_url_input: SettingsInput,
     network_proxy_input: SettingsInput,
     proxy_test: network::ConnectionTest,
@@ -725,7 +724,6 @@ impl SettingsPage {
             disk_usage_open: Default::default(),
             capabilities,
             advanced_expanded: None,
-            usage_refresh_sent: false,
             home_url_input: SettingsInput::new(home_url_input.clone()),
             proxy_test: network::ConnectionTest::Idle,
             network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
@@ -1154,15 +1152,6 @@ impl SettingsPage {
         if !self.section_applies(&self.section, cx) {
             self.section = Section::General;
         }
-        if self.section == Section::Usage {
-            if !self.usage_refresh_sent {
-                self.usage_refresh_sent = true;
-                self.store
-                    .update(cx, |store, _cx| store.refresh_provider_usage());
-            }
-        } else {
-            self.usage_refresh_sent = false;
-        }
         if self.section != Section::ComputerUse {
             self.host_permissions = None;
         }
@@ -1190,7 +1179,7 @@ impl SettingsPage {
             Section::SourceControlHost => v_flex().children(self.source_control_host.clone()),
             Section::Providers => self.render_providers(window, cx),
             Section::Harness => v_flex().children(self.harness_page.clone()),
-            Section::Usage => self.render_usage(window, cx),
+            Section::Usage => self.render_usage(cx),
             Section::Browser => self.render_browser(cx),
             Section::ComputerUse => self.render_computer_use(cx),
             Section::Control => self.render_control(window, cx),

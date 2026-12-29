@@ -118,45 +118,17 @@ impl SettingsPage {
     }
 
     pub(super) fn host_selector(&self, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.store.read(cx).host_key();
-        let options = self
-            .settings_hosts(cx)
-            .into_iter()
-            .map(|store| {
-                let label = crate::machines::host_title(store, cx);
-                let host = store.read(cx).host_key();
-                SelectRowOption {
-                    id: format!("settings-host-{}", host.name()).into(),
-                    label,
-                    description: None,
-                    selected: host == shown,
-                    value: host,
-                }
-            })
-            .collect();
         let label = tr!(
             "settings.machine_settings",
             name = crate::machines::host_title(&self.store, cx)
         );
-        let trigger = Button::new_dbg("settings-host-selector")
-            .text()
-            .xsmall()
-            .aria_label(tr!("settings.choose_host"))
-            .child(kids!(
-                gpui_base::h_flex().gap_1().text_caption(cx),
-                fade_text(label),
-                crate::muted_icon(IconName::ChevronDown, cx)
-            ));
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
             .pb(cx.theme().tokens.spacing.sm)
-            .child(crate::settings_rows::select_menu(
-                trigger,
-                "settings-host-popover",
-                "settings-host-menu",
-                200.,
-                tr!("settings.choose_host").into(),
-                options,
+            .child(crate::settings_rows::host_selector(
+                self.settings_hosts(cx),
+                &self.store,
+                label,
                 self.window_state.read(cx).compact,
                 |host, _, cx| crate::shell::choose_settings_host(host, cx),
                 cx,
