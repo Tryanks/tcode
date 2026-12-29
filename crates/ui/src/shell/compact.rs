@@ -536,13 +536,12 @@ impl AppShell {
     }
 
     pub(super) fn open_requested_settings_section(&mut self, cx: &mut Context<Self>) {
-        if self
-            .window_state
-            .read(cx)
-            .pending_settings_section
-            .is_none()
-        {
+        let Some(section) = self.window_state.read(cx).pending_settings_section.clone() else {
             return;
+        };
+        if crate::settings_page::section_of_this_device(&section) {
+            self.window_state
+                .update(cx, |state, _| state.settings_host = Some(HostKey::Local));
         }
         let Some(page) = self
             .settings_link(cx)
@@ -550,12 +549,9 @@ impl AppShell {
         else {
             return;
         };
-        if let Some(section) = self
-            .window_state
-            .update(cx, |state, _| state.pending_settings_section.take())
-        {
-            page.update(cx, |page, cx| page.open_section(&section, cx));
-        }
+        self.window_state
+            .update(cx, |state, _| state.pending_settings_section = None);
+        page.update(cx, |page, cx| page.open_section(&section, cx));
     }
 
     pub(super) fn render_usage_page(
@@ -608,6 +604,14 @@ impl AppShell {
         } else {
             tr!("settings.title").into()
         };
+        let machine = if detail {
+            settings.update(cx, |page, cx| page.machine_title(cx))
+        } else {
+            None
+        };
+        let machines = (!detail)
+            .then(|| crate::settings_page::machine_tabs(&settings, true, cx))
+            .flatten();
         let body = settings.update(cx, |page, cx| {
             if detail {
                 page.render_compact_section(destination, window, cx)
@@ -615,15 +619,26 @@ impl AppShell {
                 page.render_compact_list(cx)
             }
         });
+        let body = if detail {
+            body
+        } else {
+            crate::settings_page::machine_body(&settings, body, window, cx).into_any_element()
+        };
         kids!(
             page_surface(window, cx),
             nav_bar(
                 back,
-                nav_heading(title, None, None, cx),
+                nav_heading(
+                    title,
+                    machine.map(|machine| nav_subtitle(machine, cx)),
+                    None,
+                    cx
+                ),
                 vec![self.palette_action(cx)],
                 window,
                 cx,
             ),
+            ..machines,
             body
         )
         .into_any_element()

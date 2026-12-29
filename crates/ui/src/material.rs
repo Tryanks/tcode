@@ -1110,6 +1110,75 @@ pub fn marked_status_chip(mark: Hsla, label: impl Into<SharedString>, cx: &App) 
         .child(crate::widgets::fade_text(label.into()))
 }
 
+pub fn tag(label: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .px(px(4.))
+        .rounded(theme.tokens.radius.sm)
+        .border_1()
+        .border_color(theme.border)
+        .text_token(&theme.tokens.typography.xs)
+        .font_normal()
+        .text_color(theme.muted_foreground)
+        .child(label.into())
+}
+
+pub fn flat_row<E: Styled>(row: E, compact: bool, cx: &App) -> E {
+    row.w_full()
+        .min_h(px(if compact { TOUCH_TARGET } else { 36. }))
+        .py(px(8.))
+        .gap(px(10.))
+        .border_t_1()
+        .border_color(cx.theme().border)
+}
+
+#[derive(Clone)]
+pub enum MachineFace {
+    Glyph(crate::icon::IconName),
+    Text(SharedString),
+}
+
+impl MachineFace {
+    pub fn named(title: &str, icon: Option<&str>) -> Self {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        Self::Text(icon.map_or_else(
+            || {
+                title
+                    .trim()
+                    .graphemes(true)
+                    .next()
+                    .unwrap_or_default()
+                    .to_uppercase()
+                    .into()
+            },
+            |icon| icon.to_owned().into(),
+        ))
+    }
+}
+
+pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
+    let theme = cx.theme();
+    let square = gpui_base::h_flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(theme.tokens.radius.sm)
+        .bg(theme.muted)
+        .border_1()
+        .border_color(theme.border)
+        .text_token(&theme.tokens.typography.xs)
+        .font_semibold()
+        .text_color(theme.foreground);
+    match face {
+        MachineFace::Glyph(icon) => {
+            square.child(crate::icon::Icon::new(icon.clone()).size(size * 0.6))
+        }
+        MachineFace::Text(text) => square.child(text.clone()),
+    }
+}
+
 pub(crate) fn tracked_uppercase(text: &str) -> Div {
     gpui_base::h_flex().gap(px(0.84)).children(
         text.to_uppercase()

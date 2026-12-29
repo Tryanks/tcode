@@ -25,21 +25,17 @@ mod hosting;
 #[cfg(feature = "remote-hosting")]
 mod traverse;
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
-#[expect(dead_code)]
 mod connection;
 mod group;
 mod qr;
 pub(crate) mod spaces;
 mod updates;
 
-#[cfg(target_family = "wasm")]
-pub(crate) use access::AccessSection;
+pub(crate) use connection::ConnectionSection;
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
 pub use hosting::{HostingPanel, RemoteController, machine_name};
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
@@ -306,7 +302,6 @@ fn report<T: 'static>(
     window.report_err(task, move |error| tr!(failed, error = error).into(), cx);
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn sync_countdown<V: 'static>(
     ticker: &mut Option<gpui::Task<()>>,
     live: bool,

@@ -29,6 +29,9 @@ enum Form {
     Underline,
     Segmented,
     Rail,
+    List,
+    Folder,
+    Outlined,
 }
 
 #[derive(Clone)]
@@ -38,8 +41,10 @@ pub struct TabItem {
     icon: Option<Icon>,
     selected: bool,
     count: Option<usize>,
+    note: Option<SharedString>,
     outline: Option<Hsla>,
     tooltip: Option<SharedString>,
+    leading: Option<ElementBuilder>,
     trailing: Option<ElementBuilder>,
     on_click: Option<ClickHandler>,
     context_menu: Option<MenuBuilder>,
@@ -53,8 +58,10 @@ impl TabItem {
             icon: None,
             selected: false,
             count: None,
+            note: None,
             outline: None,
             tooltip: None,
+            leading: None,
             trailing: None,
             on_click: None,
             context_menu: None,
@@ -62,8 +69,9 @@ impl TabItem {
     }
     crate::builders!(into into => pub icon(impl Into<Icon>));
     crate::builders!(val => pub selected(bool));
-    crate::builders!(some => pub count(usize), pub outline(Hsla), pub tooltip(SharedString));
+    crate::builders!(some => pub count(usize), pub note(SharedString), pub outline(Hsla), pub tooltip(SharedString));
     crate::builders!(rc =>
+        pub leading(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
         pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
         pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
         pub context_menu(impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static),
@@ -79,10 +87,10 @@ pub struct TabBar {
     compact: bool,
     icon_only: bool,
     hairline: bool,
+    edge_fades: Option<Hsla>,
     label_max_w: Option<Pixels>,
     aria_label: Option<SharedString>,
     items: Vec<TabItem>,
-    mark: Option<Rc<Glide>>,
     style: StyleRefinement,
 }
 impl TabBar {
@@ -93,21 +101,18 @@ impl TabBar {
             compact: false,
             icon_only: false,
             hairline: true,
+            edge_fades: None,
             label_max_w: None,
             aria_label: None,
             items: Vec::new(),
-            mark: None,
             style: StyleRefinement::default(),
         }
     }
-    crate::builders!(set => pub underline: form = Form::Underline, pub segmented: form = Form::Segmented, pub rail: form = Form::Rail);
+    crate::builders!(set => pub underline: form = Form::Underline, pub segmented: form = Form::Segmented, pub rail: form = Form::Rail, pub list: form = Form::List, pub folder: form = Form::Folder, pub outlined: form = Form::Outlined);
     crate::builders!(val => pub hairline(bool), pub compact(bool), pub icon_only(bool));
+    crate::builders!(some => pub edge_fades(Hsla));
     crate::builders!(into into => pub label_max_w(impl Into<Pixels>));
     crate::builders!(opt_str => pub aria_label);
-    pub(crate) fn shared_mark(mut self, mark: Rc<Glide>) -> Self {
-        self.mark = Some(mark);
-        self
-    }
     pub fn item(mut self, item: TabItem) -> Self {
         self.items.push(item);
         self
@@ -155,6 +160,24 @@ fn metrics(form: Form, compact: bool) -> Metrics {
             pad: 0.,
             bar: 0.,
             icon: if compact { 20. } else { 16. },
+        },
+        (Form::List, compact) => Metrics {
+            item: if compact { TOUCH_TARGET } else { 28. },
+            pad: 10.,
+            bar: 0.,
+            icon: 16.,
+        },
+        (Form::Folder, _) => Metrics {
+            item: 34.,
+            pad: 10.,
+            bar: 42.,
+            icon: 16.,
+        },
+        (Form::Outlined, compact) => Metrics {
+            item: if compact { 36. } else { 28. },
+            pad: 10.,
+            bar: if compact { TOUCH_TARGET } else { 32. },
+            icon: 16.,
         },
     }
 }
@@ -278,6 +301,28 @@ impl Glide {
             .style()
             .clone();
         self.mark(|_, item, _| item, style)
+    }
+
+    fn selection(&self, form: Form, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let selection = match form {
+            Form::Folder => div()
+                .bg(material::content_surface(cx))
+                .border_1()
+                .border_b_0()
+                .border_color(theme.border),
+            Form::Outlined => div().bg(theme.muted).border_1().border_color(theme.primary),
+            _ => div().bg(theme.muted),
+        };
+        let mut selection = shaped(selection, form, cx);
+        self.mark(|_, item, _| item, selection.style().clone())
+    }
+}
+
+fn shaped<E: Styled>(el: E, form: Form, cx: &App) -> E {
+    match form {
+        Form::Folder => el.rounded_t(material::radius_button(cx)),
+        _ => el.rounded(surface_radius(form, cx)),
     }
 }
 
@@ -404,10 +449,10 @@ impl RenderOnce for TabBar {
             compact,
             icon_only,
             hairline,
+            edge_fades,
             label_max_w,
             aria_label,
             items,
-            mark,
             style,
         } = self;
         let m = metrics(form, compact);
@@ -425,13 +470,14 @@ impl RenderOnce for TabBar {
             .iter()
             .find(|(_, item)| item.selected)
             .map(|(key, _)| key.clone());
-        let shared = mark.is_some();
-        let glide = mark.unwrap_or_else(|| Rc::new(Glide::new(&id, selected, window, cx)));
+        let glide = Glide::new(&id, selected, window, cx);
         let insets: Rc<RefCell<HashMap<SharedString, (f32, f32)>>> = Rc::default();
         let fold = match form {
             Form::Underline => Fold::Across(px(UNDERLINE_GAP)),
+            Form::Folder => Fold::Across(px(FOLDER_GAP)),
+            Form::Outlined => Fold::Across(px(OUTLINED_GAP)),
             Form::Segmented => Fold::Share(px(SEGMENT_GAP)),
-            Form::Rail => Fold::Down,
+            Form::Rail | Form::List => Fold::Down,
         };
         let tabs = keyed_in(
             (id.clone(), "tabs"),
@@ -466,7 +512,9 @@ impl RenderOnce for TabBar {
                 )
             },
         );
-        let rail = (form == Form::Rail && !shared).then(|| glide.rail(cx));
+        let rail = (form == Form::Rail).then(|| glide.rail(cx));
+        let selection = matches!(form, Form::List | Form::Folder | Form::Outlined)
+            .then(|| glide.selection(form, cx));
         let pill = (form == Form::Segmented).then(|| glide.pill(false, cx));
         let underline = (form == Form::Underline).then(|| {
             let insets = insets.clone();
@@ -491,7 +539,8 @@ impl RenderOnce for TabBar {
                 .when_some(aria_label, |this, label| this.aria_label(label))
                 .relative(),
             ..pill,
-            ..rail
+            ..rail,
+            ..selection
         );
         match form {
             Form::Underline => {
@@ -532,7 +581,29 @@ impl RenderOnce for TabBar {
                     .refine_style(&style)
                     .into_any_element()
             }
-            Form::Rail => {
+            Form::Folder | Form::Outlined => {
+                let list = list.flex().h_full().flex_shrink_0().map(|list| match form {
+                    Form::Folder => list.items_end().gap(px(FOLDER_GAP)),
+                    _ => list.items_center().gap(px(OUTLINED_GAP)),
+                });
+                div()
+                    .id((id.clone(), "viewport"))
+                    .flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .h(px(m.bar))
+                    .min_h(px(m.bar))
+                    .overflow_x_scroll_area()
+                    .wheel_sideways()
+                    .when_some(edge_fades, |viewport, surface| {
+                        viewport.edge_fades(surface, px(0.))
+                    })
+                    .child(tabs.render(list))
+                    .debug_selector(|| id.to_string())
+                    .refine_style(&style)
+                    .into_any_element()
+            }
+            Form::Rail | Form::List => {
                 let list = list
                     .debug_selector(|| id.to_string())
                     .flex()
@@ -547,6 +618,8 @@ impl RenderOnce for TabBar {
 }
 
 const UNDERLINE_GAP: f32 = 4.;
+const FOLDER_GAP: f32 = 2.;
+const OUTLINED_GAP: f32 = 6.;
 
 #[allow(clippy::too_many_arguments)]
 fn render_item(
@@ -568,8 +641,10 @@ fn render_item(
         icon,
         selected,
         count: tally,
+        note,
         outline,
         tooltip,
+        leading,
         trailing,
         on_click,
         context_menu,
@@ -583,7 +658,7 @@ fn render_item(
         }
     };
     let (hovered, on_hover) = crate::motion::hovered((id.clone(), "hover"), window, cx);
-    let lit = hovered && !selected && form != Form::Rail;
+    let lit = hovered && !selected && !matches!(form, Form::Rail | Form::List);
     let fg = label_color(
         &id,
         "fg",
@@ -616,10 +691,17 @@ fn render_item(
             .opacity(shown.progress())
     });
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
+    let leading = leading
+        .filter(|_| !icon_only)
+        .map(|build| build(window, cx));
     let theme = cx.theme();
-    let accessible = match &tooltip {
-        Some(tooltip) => crate::ss!("{label} · {tooltip}"),
+    let accessible = match &note {
+        Some(note) => crate::ss!("{label} · {note}"),
         None => label.clone(),
+    };
+    let accessible = match &tooltip {
+        Some(tooltip) => crate::ss!("{accessible} · {tooltip}"),
+        None => accessible,
     };
     let accessible = match tally {
         Some(tally) => crate::tr_s!("tabs.with_count", label = accessible, count = tally).into(),
@@ -650,7 +732,7 @@ fn render_item(
             m,
             cx,
         )
-        .when(form != Form::Rail, |tab| {
+        .when(!matches!(form, Form::Rail | Form::List), |tab| {
             let on_hover = on_hover.clone();
             tab.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
         })
@@ -665,6 +747,7 @@ fn render_item(
             };
             this.child(icon.flex_none().text_color(color))
         })
+        .children(leading)
         .when(!icon_only, |this| {
             this.child(
                 div()
@@ -674,6 +757,7 @@ fn render_item(
                     })
                     .child(super::fade_text(label.clone())),
             )
+            .when_some(note, |this, note| this.child(material::tag(note, cx)))
             .when_some(tally, |this, tally| {
                 this.child(
                     div()
@@ -711,14 +795,16 @@ fn render_item(
             m,
             cx,
         )
-        .when(form != Form::Rail, |row| {
+        .when(!matches!(form, Form::Rail | Form::List), |row| {
             row.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
         }),
         {
             let mut tab = tab
                 .h_full()
                 .rounded(surface_radius(form, cx))
-                .when(form == Form::Rail, |tab| tab.grow_min().justify_start());
+                .when(matches!(form, Form::Rail | Form::List), |tab| {
+                    tab.grow_min().justify_start()
+                });
             let corners = tab.style().corner_radii.clone();
             crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
         },
@@ -758,6 +844,24 @@ fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
             .when(selected, |this| this.font_medium())
             .when(icon_only, |this| this.w(px(m.item)).px_0().justify_center())
             .when(!icon_only, |this| this.w_full().justify_start()),
+        Form::List => shaped(el, form, cx)
+            .h(px(m.item))
+            .w_full()
+            .px(px(m.pad))
+            .justify_start()
+            .when(selected, |this| this.font_semibold()),
+        Form::Folder | Form::Outlined => shaped(el, form, cx)
+            .h(px(m.item))
+            .pl(px(6.))
+            .pr(px(m.pad))
+            .when(selected, |this| this.font_semibold())
+            .when(form == Form::Outlined, |this| {
+                this.border_1().border_color(if selected {
+                    cx.theme().border.opacity(0.)
+                } else {
+                    cx.theme().border
+                })
+            }),
         Form::Underline | Form::Segmented => el
             .font_medium()
             .gap(px(if compact { 8. } else { 6. }))
@@ -782,7 +886,7 @@ fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
 fn surface_radius(form: Form, cx: &App) -> Pixels {
     match form {
         Form::Segmented => segment_radius(cx),
-        Form::Underline | Form::Rail => material::radius_button(cx),
+        _ => material::radius_button(cx),
     }
 }
 

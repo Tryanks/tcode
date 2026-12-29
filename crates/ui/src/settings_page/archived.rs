@@ -42,7 +42,7 @@ impl SettingsPage {
                             )
                         } else {
                             crate::material::empty_state(
-                                Icon::new(Section::Archived.icon()),
+                                Icon::new(IconName::Inbox),
                                 tr!("settings.archived_empty"),
                                 String::new(),
                                 cx,

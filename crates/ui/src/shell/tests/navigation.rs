@@ -641,7 +641,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     window_state.update(cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(!bound("settings-host-selector", cx));
     click("settings-nav-general", cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::SettingsSection)

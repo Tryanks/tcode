@@ -6,7 +6,6 @@ use std::rc::Rc;
 use gpui::{ClipboardItem, EntityId, Global, Subscription, Task, WeakEntity};
 
 crate::tr_scope!("spaces.");
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_core::project::Project;
 use tcode_protocol::{GroupAction, HostedDevice};
 use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceInfo};
@@ -27,7 +26,6 @@ crate::actions!(tcode_spaces =>
     pub(crate) struct SetHiddenFromThreads { pub space_id: String, pub hidden: bool }
 );
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use crate::store::AgentChoice;
 
 enum SpacesHost {
@@ -162,7 +160,6 @@ impl Spaces {
         self.state.is_some()
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn invitation(&self, cx: &App) -> Option<(String, u64)> {
         let state = self.state.as_ref()?;
         let read_for = cx
@@ -190,7 +187,6 @@ impl Spaces {
             .collect()
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn projects(&self, cx: &App) -> Option<Vec<Project>> {
         match &self.host {
             #[cfg(feature = "remote-hosting")]
@@ -199,7 +195,6 @@ impl Spaces {
         }
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn agent_choices(&self, cx: &App) -> Vec<AgentChoice> {
         let store = match &self.host {
             #[cfg(feature = "remote-hosting")]
@@ -456,7 +451,6 @@ impl Spaces {
         )
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn remove_member(
         &mut self,
         device_id: String,
@@ -619,7 +613,6 @@ pub(crate) fn share_items(menu: PopupMenu, target: &ShareTarget, cx: &App) -> Po
     )
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn dispatch_space(spaces: &Entity<Spaces>, action: SpaceAction, window: &mut Window, cx: &mut App) {
     let task = spaces.update(cx, |spaces, cx| spaces.act(vec![action], cx));
     report("spaces.failed", task, window, cx);
@@ -879,7 +872,6 @@ fn link_block(
     kids!(v_flex().w_full(), ..reason, ..qr).into_any_element()
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn summary(space: &SpaceInfo) -> String {
     let mut parts = vec![
         crate::i18n::counted(
@@ -906,13 +898,11 @@ fn summary(space: &SpaceInfo) -> String {
 
 pub(crate) type Resolve = fn(&Entity<WorkspaceStore>, &mut App) -> Option<Entity<Spaces>>;
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use section::{SpacesSection, member_badge};
 
 #[cfg(feature = "remote-hosting")]
 pub(super) use machines::machine_links;
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod section {
     use super::*;
     use crate::icon::IconName;
