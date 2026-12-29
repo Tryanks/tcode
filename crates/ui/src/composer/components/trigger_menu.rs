@@ -30,6 +30,14 @@ impl Composer {
             self.menu_highlight = 0;
             self.menu_dismissed = false;
         }
+        let token = |trigger: &Option<ComposerTrigger>| {
+            trigger
+                .as_ref()
+                .map(|trigger| (trigger.kind, trigger.range.start))
+        };
+        if token(&trigger) != token(&self.active_trigger) {
+            self.menu_settled_shown = false;
+        }
         if let Some(trigger) = trigger.as_ref().filter(|t| t.kind == TriggerKind::Path) {
             self.ensure_workspace(cx);
             if !trigger.query.is_empty()
@@ -77,10 +85,29 @@ impl Composer {
                     Some(Ok(listing)) => (listing.entries.as_slice(), ts!("no_files")),
                     None => (&[][..], ts!("no_files")),
                 };
-                let threads = self.thread_rows(&trigger.query, cx);
+                let (threads, settled) = self.thread_rows(&trigger.query, cx);
                 let agents = self.agent_rows(&trigger.query, cx);
                 let projects = self.project_rows(&trigger.query, cx);
-                let named = !threads.is_empty() || !agents.is_empty() || !projects.is_empty();
+                let named = !threads.is_empty()
+                    || !agents.is_empty()
+                    || !projects.is_empty()
+                    || !settled.is_empty();
+                let settled = if self.menu_settled_shown || settled.is_empty() {
+                    settled
+                } else {
+                    vec![MenuRow {
+                        primary: crate::i18n::counted(
+                            "composer.settled_found_one",
+                            "composer.settled_found",
+                            settled.len(),
+                        ),
+                        secondary: String::new(),
+                        machine: None,
+                        icon: MenuIcon::Fold,
+                        accept: MenuAccept::ShowSettled,
+                        group: None,
+                    }]
+                };
                 let file_group = named.then_some("composer.group_files");
                 let files = filter_entries(entries, &trigger.query, FILE_MENU_ROW_CAP)
                     .into_iter()
@@ -100,6 +127,7 @@ impl Composer {
                     .chain(agents)
                     .chain(projects)
                     .chain(files)
+                    .chain(settled)
                     .collect();
                 let loading = self.workspace_loading && self.workspace.is_none();
                 (rows, empty, loading)
@@ -292,12 +320,12 @@ impl Composer {
         }
     }
 
-    fn thread_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
+    fn thread_rows(&self, query: &str, cx: &App) -> (Vec<MenuRow>, Vec<MenuRow>) {
         let Some(session_id) = self.session_id.as_deref() else {
-            return Vec::new();
+            return Default::default();
         };
         if !self.reads_threads(cx) || query.is_empty() {
-            return Vec::new();
+            return Default::default();
         }
         let mut scored: Vec<_> = self
             .mention_stores(cx)
@@ -317,26 +345,40 @@ impl Composer {
             })
             .collect();
         scored.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
-        scored
+        let (settled, open): (Vec<_>, Vec<_>) = scored
             .into_iter()
-            .take(THREAD_MENU_ROW_CAP)
-            .map(|(_, meta, home)| {
-                let project = meta
-                    .project_id
-                    .as_deref()
-                    .and_then(|id| home.read(cx).project(id))
-                    .map(|project| project.name.clone())
-                    .unwrap_or_default();
-                self.mention_row(
-                    MentionRef::thread(meta.id),
-                    &home,
-                    (meta.title.clone(), meta.title),
-                    project,
-                    "control.reference.group",
-                    cx,
-                )
-            })
-            .collect()
+            .map(|(_, meta, home)| (meta, home))
+            .partition(|(meta, _)| meta.is_settled());
+        let rows = |threads: Vec<(SessionMeta, Entity<WorkspaceStore>)>, cap, group| {
+            threads
+                .into_iter()
+                .take(cap)
+                .map(|(meta, home)| {
+                    let project = meta
+                        .project_id
+                        .as_deref()
+                        .and_then(|id| home.read(cx).project(id))
+                        .map(|project| project.name.clone())
+                        .unwrap_or_default();
+                    self.mention_row(
+                        MentionRef::thread(meta.id),
+                        &home,
+                        (meta.title.clone(), meta.title),
+                        project,
+                        group,
+                        cx,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        (
+            rows(open, THREAD_MENU_ROW_CAP, "control.reference.group"),
+            rows(
+                settled,
+                crate::store::FOUND_SETTLED as usize,
+                "composer.group_settled",
+            ),
+        )
     }
 
     fn agent_rows(&self, query: &str, cx: &App) -> Vec<MenuRow> {
@@ -490,6 +532,11 @@ impl Composer {
             MenuAccept::OpenModelPicker => {
                 self.replace_trigger("", window, cx);
                 self.model_picker_token = self.model_picker_token.wrapping_add(1);
+            }
+            MenuAccept::ShowSettled => {
+                self.menu_settled_shown = true;
+                cx.notify();
+                return;
             }
         }
         self.active_trigger = None;
@@ -647,6 +694,7 @@ impl Composer {
 fn menu_row_key(row: &MenuRow) -> u64 {
     let target = match &row.accept {
         MenuAccept::InsertMention { target, .. } => Some(target.url()),
+        MenuAccept::ShowSettled => return crate::hash_key(&"settled-fold"),
         _ => None,
     };
     crate::hash_key(&(
@@ -669,6 +717,7 @@ fn render_menu_row(
     let icon = match &row.icon {
         MenuIcon::Command => Icon::empty().path("icons/box.svg").text_color(muted),
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg").text_color(muted),
+        MenuIcon::Fold => Icon::new(IconName::ChevronRight).text_color(muted),
         MenuIcon::Mention(target) => crate::mention_chip::icon(target, None, cx),
     };
     let secondary = match &row.machine {
@@ -699,6 +748,7 @@ fn render_menu_row(
     .cursor_pointer(), icon, div()
                 .dbg(format!("menu-row-{index}-title"))
                 .clip_min()
+                .when(row.icon == MenuIcon::Fold, |title| title.text_color(muted))
                 .child(fade_text(row.primary.clone())), if !row.secondary.is_empty() => div()
                 .when(row.machine.is_none(), |secondary| secondary.grow_clip())
                 .when(row.machine.is_some(), |secondary| secondary.clip_min())
