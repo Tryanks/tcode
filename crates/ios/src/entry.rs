@@ -49,13 +49,8 @@ pub extern "C" fn tcode_ios_start() {
                         system_locale,
                         lifecycle: Some(gpui_ios::platform()),
                         setup: ShellSetup {
-                            initial: tcode_ui::last_host_target(host.as_ref()),
-                            initial_pairing_error: None,
-                            local: None,
-                            local_failure: None,
-                            local_settings: None,
                             restore_navigation: true,
-                            reopen: None,
+                            ..Default::default()
                         },
                         ..Default::default()
                     }

@@ -311,38 +311,6 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn a_member_not_listed_on_devices_is_left_off_the_machines_page(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let member = |id: &str, hidden: Option<tcode_protocol::Hidden>| PairedHost {
-        groups: vec![tcode_client::pairing::HostGroup {
-            hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
-                hidden,
-                revision: 4,
-            }),
-            ..crate::test_client::host_group("home")
-        }],
-        ..paired_host(id, id)
-    };
-    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
-        member("studio", None),
-        member("attic", Some(tcode_protocol::Hidden::FromDevices)),
-        member("vault", Some(tcode_protocol::Hidden::FromGroup)),
-        member("den", Some(tcode_protocol::Hidden::No)),
-    ]);
-    let (_, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
-    draw(cx);
-    for listed in ["host-studio", "host-den"] {
-        assert!(cx.debug_bounds(listed).is_some(), "{listed} is listed");
-    }
-    for unlisted in ["host-attic", "host-vault"] {
-        assert!(
-            cx.debug_bounds(unlisted).is_none(),
-            "{unlisted} turned off being listed on other devices"
-        );
-    }
-}
-
-#[gpui::test]
 fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = crate::test_client::ScriptedHost::remote("nas", "NAS", cx);

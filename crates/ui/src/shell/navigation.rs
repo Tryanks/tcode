@@ -38,17 +38,14 @@ impl AppShell {
     }
 
     pub(super) fn layout_part(&self, key: &'static str, element: impl IntoElement) -> AnyElement {
-        match (&self.layout_reflow, &self.departing) {
-            (Some(reflow), None) => reflow.part(key, element),
-            _ => element.into_any_element(),
+        match &self.layout_reflow {
+            Some(reflow) => reflow.part(key, element),
+            None => element.into_any_element(),
         }
     }
 
     pub(super) fn destination(&self, cx: &App) -> Destination {
-        match &self.departing {
-            Some(departing) => departing.destination,
-            None => self.window_state.read(cx).destination(),
-        }
+        self.window_state.read(cx).destination()
     }
 
     pub(super) fn sync_nav(&mut self, motion: NavMotion, cx: &mut Context<Self>) {

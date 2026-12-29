@@ -100,9 +100,14 @@ pub(crate) fn project_action(
     let key = match place.store {
         Some(store) => {
             let store = store.read(cx);
+            let project_id = match store.mentioned_project(id) {
+                Some(project) => project.id.clone(),
+                None if !store.index_hydrated() => id.clone(),
+                None => return None,
+            };
             crate::sidebar::ProjectKey {
                 host: store.host_key(),
-                project_id: store.mentioned_project(id)?.id.clone(),
+                project_id,
             }
         }
         None => {
@@ -131,26 +136,26 @@ pub(crate) fn open_thread(
 }
 
 pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<WorkspaceStore>> {
-    let grouped = |store: &Entity<WorkspaceStore>| {
-        store.read(cx).scope().is_full()
-            && machine_of(store, cx).is_some()
-            && store
-                .read(cx)
-                .remote_host_id()
-                .is_none_or(|id| crate::machines::group_member(id, cx))
+    let reaching = |store: &Entity<WorkspaceStore>| {
+        store
+            .read(cx)
+            .scope()
+            .is_full()
+            .then(|| machine_of(store, cx))
+            .flatten()
     };
-    if !grouped(store) {
+    let Some(own) = reaching(store) else {
         return Vec::new();
-    }
+    };
     crate::shell::open_stores(cx)
         .into_iter()
         .filter(|peer| {
-            grouped(peer)
-                && peer.read(cx).remote_host_id().is_none_or(|id| {
-                    crate::machines::listed(id, cx) && !crate::machines::invisible(id, cx)
+            peer != store
+                && reaching(peer).is_some_and(|other| {
+                    crate::machines::share_group(&own, &other, cx)
+                        && !crate::machines::invisible(&other, cx)
                 })
         })
-        .filter(|peer| peer != store)
         .collect()
 }
 

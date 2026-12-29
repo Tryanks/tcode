@@ -105,8 +105,7 @@ pub use i18n::{
     set_locale, translate, translate_with_args,
 };
 pub use run::{
-    ShellOptions, THEME_JSON, flattened_theme_json, init_client, last_host_target,
-    open_client_window, run_shell,
+    ShellOptions, THEME_JSON, flattened_theme_json, init_client, open_client_window, run_shell,
 };
 pub(crate) use shell::window_drag_area;
 pub use shell::{

@@ -124,6 +124,7 @@ fn open_shell_window(
         None => cx.add_window_view(build).1,
     };
     let shell = mounted.borrow_mut().take().unwrap();
+    cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
     (shell, cx)
 }
 
@@ -175,13 +176,11 @@ fn mount_restored_with_outbox<'a>(
     };
     let client = returning_client(saved, transport, prefs, machine_exists, outbox);
     attach_remote_client(client.clone(), cx);
-    let setup_client = client.clone();
     let (shell, cx) = open_shell_window(Some(width), cx, move |window, cx| {
         let state = cx.new(|_| WindowState::default());
         AppShell::new(
             state,
             ShellSetup {
-                initial: crate::last_host_target(setup_client.as_ref()),
                 restore_navigation: true,
                 ..Default::default()
             },
@@ -343,9 +342,8 @@ fn mount_workspace(
             cx,
         )
     });
-    cx.update(|window, cx| {
+    cx.update(|window, _| {
         window.activate_window();
-        set_back_target(window.window_handle(), &shell, cx);
     });
     resize(cx, width);
     (shell, hosts, client, cx)
@@ -360,6 +358,43 @@ fn store_on(
     shell.read_with(cx, |shell, _| {
         shell.link_of(&key).expect("linked").store.clone()
     })
+}
+
+fn view(shell: &Entity<AppShell>, cx: &VisualTestContext) -> crate::scope::ScopeView {
+    shell.read_with(cx, |shell, cx| {
+        shell
+            .sidebar
+            .read(cx)
+            .scope_view()
+            .expect("the shell pushes the view")
+            .clone()
+    })
+}
+
+fn group_scope(id: &str) -> tcode_client::host::WorkspaceScope {
+    tcode_client::host::WorkspaceScope::Group {
+        group_id: id.into(),
+    }
+}
+
+fn host_scope(id: &str) -> tcode_client::host::WorkspaceScope {
+    tcode_client::host::WorkspaceScope::Host { host_id: id.into() }
+}
+
+fn scoped(scope: tcode_client::host::WorkspaceScope) -> tcode_client::host::ClientPreferences {
+    tcode_client::host::ClientPreferences {
+        workspace: Some(tcode_client::host::WorkspacePreference {
+            scope: Some(scope),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn ask(request: HostRequest, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| request_host(request, window, cx));
+    cx.run_until_parked();
+    draw(cx);
 }
 
 fn linked(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
@@ -784,7 +819,6 @@ fn mount_panes_with(
         cx.set_reduce_motion(true);
         window.activate_window();
         crate::shortcut::init(cx);
-        set_back_target(window.window_handle(), &shell, cx);
     });
     resize(cx, 2000.);
     host.send([ev_settings(Default::default()), panes_index(&[])]);
@@ -1196,7 +1230,6 @@ fn mount_on_host(
 
 pub(crate) fn shell_behind(store: &Entity<WorkspaceStore>, cx: &mut TestAppContext) {
     let (shell, host, cx) = mount(cx);
-    cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
     let own = store_of(&shell, cx);
     cx.update(|_, cx| {
         cx.subscribe(store, move |_, shown: &ShowThread, cx| {

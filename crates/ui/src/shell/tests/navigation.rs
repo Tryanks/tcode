@@ -106,7 +106,6 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppCon
     use gpui::TouchPhase::{Ended, Moved, Started};
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     while back_consumed(&shell, cx) {}
     assert!(!cx.cx.update(can_swipe_back));
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
@@ -139,7 +138,6 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppCon
 fn image_viewer_takes_back_before_the_page_underneath(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
     settle(cx);
     assert!(cx.cx.update(can_swipe_back));
@@ -237,7 +235,6 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         .unwrap();
     });
     let (shell, store) = (local.shell.clone(), local.store.clone());
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     store_show(&store, "first", cx);
     wait_baseline(&store, &mut local.driver, "first", cx);
 
@@ -312,7 +309,6 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     });
     let (shell, store) = (local.shell.clone(), local.store.clone());
     cx.update(|_, cx| crate::shortcut::init(cx));
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     store_show(&store, "first", cx);
     wait_baseline(&store, &mut local.driver, "first", cx);
     resize(cx, 1200.);
@@ -713,22 +709,6 @@ fn the_hosts_backdrop_blocks_thread_clicks_but_a_thread_request_opens_chat(
         [Destination::Threads, Destination::Thread]
     );
     assert!(!back_consumed(&shell, cx));
-}
-
-#[gpui::test]
-fn an_explicitly_empty_workspace_stays_empty_with_a_saved_machine(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (_shell, _hosts, _client, cx) = mount_workspace(
-        cx,
-        vec![saved_machine("studio", false)],
-        tcode_client::host::ClientPreferences {
-            workspace: Some(Default::default()),
-            ..Default::default()
-        },
-        1024.,
-    );
-    settle(cx);
-    assert!(bound("no-hosts", cx));
 }
 
 #[gpui::test]

@@ -86,7 +86,6 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
     prepare_canvas(canvas_id)?;
     let (dropped_tx, dropped_rx) = async_channel::unbounded();
     let host = Rc::new(WebHost::with_dropped_files(dropped_rx));
-    let initial = tcode_ui::last_host_target(host.as_ref());
     let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
         true,
         gpui_web::WebBackendPreference::Auto,
@@ -119,7 +118,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
                     activate: true,
                     system_locale: window().navigator().language(),
                     setup: tcode_ui::ShellSetup {
-                        initial,
+                        initial: None,
                         initial_pairing_error: None,
                         local: None,
                         local_failure: None,

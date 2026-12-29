@@ -51,7 +51,6 @@ crate::tr_scope!("hosts.");
 pub use crate::attachment::{AttachmentTarget, ClientAttachment, HostRequest, RequestHost};
 
 crate::actions!(tcode_hosts =>
-    struct DisconnectHost(String);
     struct MoveHost { host_id: String, earlier: bool }
     struct ForgetHost(String);
     struct SetHostLabel(String);
@@ -893,7 +892,13 @@ impl RemotePanel {
         )
         .on_click(move |_, window, cx| {
             let request = cx.global::<ClientAttachment>().requester();
-            request(HostRequest::OpenGroup(open_id.clone()), window, cx);
+            request(
+                HostRequest::Scope(tcode_client::host::WorkspaceScope::Group {
+                    group_id: open_id.clone(),
+                }),
+                window,
+                cx,
+            );
         })
         .into_any_element()
     }
@@ -1011,22 +1016,11 @@ impl RemotePanel {
                 );
             })
         })
-        .child(self.host_menu(
-            host,
-            current,
-            self.labels(host, local_group, group_managed, cx),
-            cx,
-        ));
+        .child(self.host_menu(host, self.labels(host, local_group, group_managed, cx), cx));
         row.into_any_element()
     }
 
-    fn host_menu(
-        &self,
-        host: &PairedHost,
-        current: bool,
-        labels: bool,
-        cx: &App,
-    ) -> impl IntoElement {
+    fn host_menu(&self, host: &PairedHost, labels: bool, cx: &App) -> impl IntoElement {
         let host_id = host.host_id.clone();
         let member = host.space_id.is_none() && !host.groups.is_empty();
         let waiting = self.updates.read(cx).waiting(&host.host_id);
@@ -1102,9 +1096,6 @@ impl RemotePanel {
                                             earlier: false,
                                         },
                                     )
-                                })
-                                .when(current && !member, |menu| {
-                                    menu.menu(ts!("disconnect"), DisconnectHost(host_id.clone()))
                                 });
                             menu.when(!member, |menu| {
                                 menu.menu(ts!("forget"), ForgetHost(host_id.clone()))
@@ -1174,21 +1165,13 @@ impl RemotePanel {
             Ok(hosts) => (hosts, None),
             Err(error) => (Vec::new(), Some(error)),
         };
-        let preference = crate::device::DevicePreferences::workspace(cx);
         let local_machine_id = client.local_machine_id().ok().flatten();
         let local_groups = client.local_machine_groups().unwrap_or_default();
         let local_group = local_groups.first();
         let can_local = cx.global::<ClientAttachment>().can_attach_local();
-        let last_host_id = client.last_host_id();
-        let active_scope = crate::workspace::active_scope(&crate::workspace::Device {
-            saved: &hosts,
-            preference: preference.as_ref(),
-            last_host_id: last_host_id.as_deref(),
-            local: can_local,
-            local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.map(|group| group.id.as_str()),
-            fixed_machine: self.fixed_machine,
-        });
+        let active_scope = crate::shell::machine_directory(cx)
+            .map(|directory| directory.read(cx).view().selected.clone())
+            .unwrap_or(tcode_client::host::WorkspaceScope::Empty);
         let viewing_group = matches!(
             active_scope,
             tcode_client::host::WorkspaceScope::Group { .. }
@@ -1200,7 +1183,6 @@ impl RemotePanel {
             .iter()
             .filter(|host| {
                 Some(host.host_id.as_str()) != local_machine_id.as_deref()
-                    && crate::workspace::listed(host)
                     && !crate::machines::invisible(&host.host_id, cx)
             })
             .cloned()
@@ -1237,8 +1219,7 @@ impl RemotePanel {
             if host.space_id.is_some() {
                 shared.push(host);
             } else if let Some(group_id) = host.groups.first().map(|group| group.id.clone()) {
-                if !crate::workspace::listed(&host) || crate::machines::invisible(&host.host_id, cx)
-                {
+                if crate::machines::invisible(&host.host_id, cx) {
                     continue;
                 }
                 if !grouped.contains_key(&group_id) {
@@ -1270,11 +1251,13 @@ impl RemotePanel {
             let includes_local =
                 can_local && local_group.is_some_and(|group| group.id == *group_id);
             let total = members.len() + usize::from(includes_local);
-            let group_name: SharedString =
-                crate::workspace::group_name(group_id, &members, local_group)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| tr_s!("group.section"))
-                    .into();
+            let group_name: SharedString = members
+                .iter()
+                .filter_map(|host| host.group(group_id))
+                .map(|group| group.name.clone())
+                .find(|name| !name.is_empty())
+                .unwrap_or_else(|| tr_s!("group.section"))
+                .into();
             let header = self.group_header_row(
                 GroupHeader {
                     id: group_id,
@@ -1714,7 +1697,6 @@ impl RemotePanel {
                 .overflow_y_scroll()
                 .lock_scroll_axis()
                 .track_scroll(scroll)
-                .on_action(cx.listener(Self::on_disconnect))
                 .on_action(cx.listener(Self::on_move))
                 .on_action(cx.listener(Self::on_forget))
                 .on_action(cx.listener(Self::on_set_label))
@@ -1750,20 +1732,6 @@ impl RemotePanel {
                     .child(action),
             )
         )
-    }
-
-    fn on_disconnect(
-        &mut self,
-        action: &DisconnectHost,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let request = cx.global::<ClientAttachment>().requester();
-        request(
-            HostRequest::Leave(HostKey::Remote(action.0.clone())),
-            window,
-            cx,
-        );
     }
 
     fn on_move(&mut self, action: &MoveHost, window: &mut Window, cx: &mut Context<Self>) {

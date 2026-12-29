@@ -49,6 +49,7 @@ pub(crate) struct TestHost {
     pub photos: Option<async_channel::Sender<PickedFile>>,
     pub files: Option<Rc<dyn FileSaver>>,
     pub hosts: RefCell<Vec<PairedHost>>,
+    pub machine: RefCell<(Option<String>, Vec<tcode_client::host::LocalGroup>)>,
     pub preferences: RefCell<ClientPreferences>,
     pub last_host_id: RefCell<Option<String>>,
     pub transports: RefCell<HashMap<String, Vec<Transport>>>,
@@ -142,6 +143,7 @@ impl Default for TestHost {
             photos: None,
             files: None,
             hosts: RefCell::new(Vec::new()),
+            machine: Default::default(),
             preferences: RefCell::new(ClientPreferences::default()),
             last_host_id: RefCell::new(None),
             transports: RefCell::new(HashMap::new()),
@@ -316,6 +318,12 @@ impl ClientHost for TestHost {
         let (watcher, changes) = async_channel::unbounded();
         self.watchers.borrow_mut().push(watcher);
         Some(changes)
+    }
+    fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
+        Ok(self.machine.borrow().0.clone())
+    }
+    fn local_machine_groups(&self) -> Result<Vec<tcode_client::host::LocalGroup>, FileFailure> {
+        Ok(self.machine.borrow().1.clone())
     }
     fn last_host_id(&self) -> Option<String> {
         self.last_host_id.borrow().clone()
