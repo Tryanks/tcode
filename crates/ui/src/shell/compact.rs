@@ -556,6 +556,12 @@ impl AppShell {
         {
             page.update(cx, |page, cx| page.open_section(&section, cx));
         }
+        if let Some(target) = self
+            .window_state
+            .update(cx, |state, _| state.pending_collaboration.take())
+        {
+            page.update(cx, |page, cx| page.open_collaboration(target, cx));
+        }
     }
 
     pub(super) fn render_usage_page(
@@ -603,6 +609,10 @@ impl AppShell {
             && self.destination(cx) == Destination::SettingsHarness
         {
             tr!("settings.providers").into()
+        } else if destination == Destination::SettingsSection
+            && self.destination(cx) == Destination::SettingsCollaboration
+        {
+            tr!("collaborations.title").into()
         } else if detail {
             settings.read(cx).section_title(cx)
         } else {
