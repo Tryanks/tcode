@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    group::Roster,
     identity::DeviceIdentity,
     lan::LanLookup,
     manifest::{Manifest, ManifestLoader, ManifestSource, live},
@@ -495,11 +496,13 @@ async fn pair_exchange(
                 host_name,
                 space_name,
                 group,
-                ..
+                groups,
             } => {
                 let mut host = invite.paired(host_name);
                 host.space_name = space_name;
-                host.groups = group
+                host.paired = groups.is_empty();
+                let rosters = rosters(group, groups);
+                host.groups = rosters
                     .iter()
                     .map(|roster| {
                         let row = roster
@@ -510,8 +513,12 @@ async fn pair_exchange(
                     })
                     .collect();
                 learn_addresses(&mut host, &connection);
-                if group.is_some() {
-                    persist_roster(device, &host.host_id, group.as_ref());
+                if !rosters.is_empty() {
+                    persist_rosters(device, |hosts, local| {
+                        for roster in &rosters {
+                            crate::hosts::apply_roster(hosts, roster, local);
+                        }
+                    });
                 }
                 Ok(host)
             }
@@ -943,6 +950,7 @@ async fn establish(
             HostLine::HelloOk {
                 protocol_version,
                 group,
+                groups,
                 version,
                 ..
             } => {
@@ -951,9 +959,10 @@ async fn establish(
                 if !device.version().connects_with(&theirs) {
                     return Err(ConnectionFailure::ProtocolMismatch(Some(Box::new(theirs))));
                 }
-                if group.is_some() || !host.groups.is_empty() {
-                    persist_roster(device, &host.host_id, group.as_ref());
-                }
+                let rosters = rosters(group, groups);
+                persist_rosters(device, |hosts, local| {
+                    crate::hosts::apply_hello(hosts, &host.host_id, &rosters, local);
+                });
                 Ok((send, reader, theirs))
             }
             HostLine::HelloRejected {
@@ -1023,7 +1032,18 @@ fn learn_addresses(host: &mut PairedHost, connection: &Connection) -> bool {
     (host.addrs.clone(), host.relay.clone()) != before
 }
 
-fn persist_roster(device: &DeviceIdentity, from: &str, roster: Option<&crate::group::Roster>) {
+fn rosters(group: Option<Roster>, groups: Vec<Roster>) -> Vec<Roster> {
+    if groups.is_empty() {
+        group.into_iter().collect()
+    } else {
+        groups
+    }
+}
+
+fn persist_rosters(
+    device: &DeviceIdentity,
+    apply: impl FnOnce(&mut Vec<PairedHost>, Option<&str>),
+) {
     let local = match crate::identity::existing_machine_id(device.data_dir()) {
         Ok(id) => id.map(|id| id.to_string()),
         Err(error) => {
@@ -1034,11 +1054,15 @@ fn persist_roster(device: &DeviceIdentity, from: &str, roster: Option<&crate::gr
             return;
         }
     };
+    let mut changed = false;
     let result = crate::hosts::update_hosts(device.data_dir(), |hosts| {
-        crate::hosts::apply_roster(hosts, from, roster, local.as_deref());
+        let before = hosts.clone();
+        apply(hosts, local.as_deref());
+        changed = *hosts != before;
     });
     match result {
-        Ok(()) => device.hosts_changed(),
+        Ok(()) if changed => device.hosts_changed(),
+        Ok(()) => {}
         Err(error) => log::error!("could not save the group's machines: {error}"),
     }
 }

@@ -1366,7 +1366,7 @@ impl Shared {
         }
         let local = self.endpoint.id().to_string();
         if let Err(error) = crate::hosts::update_hosts(&self.data_dir, |hosts| {
-            crate::hosts::apply_roster(hosts, &local, Some(&roster), Some(&local));
+            crate::hosts::apply_roster(hosts, &roster, Some(&local));
         }) {
             log::error!("could not save the group's machines: {error}");
         }

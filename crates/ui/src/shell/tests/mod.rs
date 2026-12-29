@@ -342,9 +342,7 @@ fn mount_workspace(
             cx,
         )
     });
-    cx.update(|window, _| {
-        window.activate_window();
-    });
+    cx.update(|window, _| window.activate_window());
     resize(cx, width);
     (shell, hosts, client, cx)
 }

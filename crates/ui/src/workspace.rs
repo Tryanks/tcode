@@ -1,6 +1,5 @@
 use tcode_client::host::{LocalGroup, WorkspaceHost, WorkspacePreference};
 use tcode_client::pairing::{HostGroup, PairedHost};
-use tcode_protocol::Hidden;
 
 use crate::attachment::AttachmentTarget;
 use crate::store::HostKey;
@@ -71,9 +70,7 @@ impl Device<'_> {
 }
 
 pub(crate) fn closed_towards(group: &HostGroup) -> bool {
-    group
-        .hidden
-        .is_some_and(|claim| claim.hidden == Hidden::FromGroup)
+    group.hidden.is_some_and(|claim| claim.hides_from_devices())
 }
 
 pub(crate) fn closed(host: &PairedHost) -> bool {
