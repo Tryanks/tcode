@@ -520,20 +520,8 @@ fn check_release_files(root: &Path, worktree: &Path) -> Result<(), WorktreeError
         if !seeds.contains(path)
             || !source.symlink_metadata().map_err(io_error)?.is_file()
             || !copy.symlink_metadata().map_err(io_error)?.is_file()
-            || !crate::git::git_command(root)
-                .args([
-                    "diff",
-                    "--no-index",
-                    "--quiet",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--",
-                ])
-                .arg(&source)
-                .arg(&copy)
-                .status()
-                .map_err(io_error)?
-                .success()
+            || std::fs::read(&source).map_err(io_error)?
+                != std::fs::read(&copy).map_err(io_error)?
         {
             return Err(WorktreeError(format!(
                 "ignored file is not an unchanged .worktreeinclude copy: {path:?}"
