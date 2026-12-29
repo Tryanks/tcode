@@ -1,5 +1,10 @@
 use super::*;
 
+struct LinkNotice {
+    line: SharedString,
+    refused: bool,
+}
+
 impl SessionsSidebar {
     pub(super) fn want_settled(&mut self, cx: &mut Context<Self>) {
         if self.expanded_settled.is_empty() {
@@ -38,8 +43,8 @@ impl SessionsSidebar {
 
     pub(super) fn host_lists(&mut self, cx: &App) -> ThreadLists {
         let cached = self.host_lists.take().unwrap_or_default();
-        let sectioned = self.sectioned();
-        let down = |host: &SidebarHost| sectioned && host_down(host.store.read(cx));
+        let hides_down = self.hides_down();
+        let down = |host: &SidebarHost| hides_down && !link_up(host.store.read(cx));
         let hidden = |host: &SidebarHost| {
             host.spaces_observer
                 .watched()
@@ -113,6 +118,16 @@ impl SessionsSidebar {
 
     pub(super) fn sectioned(&self) -> bool {
         self.shown_hosts().len() > 1
+    }
+
+    fn hides_down(&self) -> bool {
+        self.sectioned() || self.machine_selected()
+    }
+
+    fn machine_selected(&self) -> bool {
+        self.scope_view
+            .as_ref()
+            .is_some_and(|view| view.machine.is_some())
     }
 
     pub(super) fn sole_host(&self) -> Option<&SidebarHost> {
@@ -244,7 +259,8 @@ impl SessionsSidebar {
             let store = store.read(cx);
             let host_collapsed = DevicePreferences::host_collapsed(&of.host, cx);
             let host_key = fold_key(Fold::Host, of.host.name());
-            if sectioned {
+            let captioned = sectioned && !of.groups.is_empty();
+            if captioned {
                 rows.push((
                     GroupedListRow::Host {
                         host,
@@ -331,7 +347,7 @@ impl SessionsSidebar {
                 let progress = self.fold_progress(&project_key, !collapsed);
                 apply_fold_range(&mut rows[start..], |row| &mut row.1, progress);
             }
-            if sectioned {
+            if captioned {
                 let progress = self.fold_progress(&host_key, !host_collapsed);
                 apply_fold_range(&mut rows[host_start..], |row| &mut row.1, progress);
             }
@@ -532,6 +548,68 @@ impl SessionsSidebar {
             })
     }
 
+    fn link_notice(&self, cx: &App) -> Option<LinkNotice> {
+        let hosts = self.shown_hosts();
+        if hosts.iter().any(|host| link_up(host.store.read(cx))) {
+            return None;
+        }
+        if self.machine_selected()
+            && let [host] = hosts[..]
+        {
+            let store = host.store.read(cx);
+            return Some(LinkNotice {
+                line: crate::remote::connection_label_beside_pair_again(store, cx).into(),
+                refused: crate::remote::connection_failure(store.connection_state())
+                    == Some(tcode_client::ConnectionFailure::AuthenticationRejected),
+            });
+        }
+        if !hosts.is_empty() && (!self.sectioned() || self.threads_loading(cx)) {
+            return None;
+        }
+        let offline = hosts.iter().all(|host| {
+            matches!(
+                host.store.read(cx).connection_state(),
+                tcode_client::ConnectionState::Offline { .. }
+            )
+        });
+        Some(LinkNotice {
+            line: if offline {
+                tr!("remote.path.offline")
+            } else {
+                tr!("remote.state.reconnecting")
+            }
+            .into(),
+            refused: false,
+        })
+    }
+
+    fn render_link_notice(&self, notice: LinkNotice, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let compact = self.compact(cx);
+        let spacing = &cx.theme().tokens.spacing;
+        kids!(
+            v_flex()
+                .dbg("sidebar-link-state")
+                .grow_min_h()
+                .items_center()
+                .justify_center()
+                .gap(spacing.md)
+                .p(spacing.lg),
+            div()
+                .text_secondary(compact, cx)
+                .text_center()
+                .child(notice.line),
+            if notice.refused => Button::new_dbg("sidebar-pair-again")
+                .primary()
+                .when(!compact, |button| button.small())
+                .label(tr!("hosts.pair_again"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.window_state
+                        .update(cx, |state, cx| state.go(Destination::Pair, cx));
+                }))
+        )
+        .into_any_element()
+    }
+
     pub(super) fn loading_body(
         &mut self,
         loaded: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> gpui::AnyElement,
@@ -539,6 +617,16 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let loading = self.threads_loading(cx);
+        if let Some(notice) = self.link_notice(cx) {
+            let pending =
+                (loading || !self.compact(cx)).then(|| self.pending_thread_rows(window, cx));
+            return kids!(
+                v_flex().grow_min_h(),
+                ..pending,
+                self.render_link_notice(notice, cx)
+            )
+            .into_any_element();
+        }
         if loading
             && self
                 .shown_hosts()

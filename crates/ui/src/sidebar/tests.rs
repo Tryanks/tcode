@@ -1664,7 +1664,7 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestAppContext) {
+fn two_hosts_list_their_projects_and_threads_under_their_captions(cx: &mut TestAppContext) {
     let _locale_guard = english_locale(cx);
     let (_, window_state, a, b, cx) = sidebar_over_two_hosts(
         cx,
@@ -1681,11 +1681,11 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
     let drawn =
         |selector: &str, cx: &mut VisualTestContext| cx.debug_bounds(selector.to_owned().leak());
     let order = [
-        "host-heading-host-a".to_owned(),
+        "host-caption-host-a".to_owned(),
         format!("project-header-host-a/{project_a}"),
         "sidebar-thread-host-a/shared".into(),
         "sidebar-thread-host-a/a-only".into(),
-        "host-heading-host-b".into(),
+        "host-caption-host-b".into(),
         format!("project-header-host-b/{project_b}"),
         "sidebar-thread-host-b/shared".into(),
         "sidebar-thread-host-b/b-only".into(),
@@ -1708,7 +1708,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
     draw(cx);
     assert_eq!(*shown.borrow(), [("host-b", "shared".to_owned())]);
 
-    let heading = drawn("host-heading-host-a", cx).unwrap();
+    let heading = drawn("host-caption-host-a", cx).unwrap();
     cx.simulate_click(heading.center(), gpui::Modifiers::default());
     draw_settled(cx);
     for selector in &order[1..4] {
@@ -1721,14 +1721,14 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
     window_state.update(cx, |state, cx| state.set_compact(true, cx));
     draw_settled(cx);
     let compact = [
-        "compact-host-host-a",
-        "compact-host-host-b",
+        "host-caption-host-a",
+        "host-caption-host-b",
         "compact-row-host-b/shared",
         "compact-row-host-b/b-only",
     ];
     assert_tops(&compact, cx);
     assert!(drawn("compact-row-host-a/shared", cx).is_none());
-    let heading = drawn("compact-host-host-a", cx).unwrap();
+    let heading = drawn("host-caption-host-a", cx).unwrap();
     cx.simulate_click(heading.center(), gpui::Modifiers::default());
     draw_settled(cx);
     let opened = drawn("compact-row-host-a/shared", cx).expect("host A's section opens");
@@ -1934,26 +1934,51 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll(cx: &mut TestAppCont
             !after.iter().any(|(_, id)| id.starts_with("host-b/")),
             "{state:?} lists none of its threads"
         );
-        assert_eq!(after[0], ("host", "host-b".to_owned()));
-
-        list.scroll_to(gpui::ListOffset::default());
-        sidebar.update(cx, |_, cx| cx.notify());
-        draw(cx);
-        assert!(cx.debug_bounds("host-heading-host-b").is_some());
-        assert!(cx.debug_bounds("host-status-host-b").is_some());
-        assert_eq!(
-            cx.debug_bounds("host-pair-again-host-b").is_some(),
-            refused,
-            "{state:?}"
-        );
+        let show = |machine: Option<&str>, cx: &mut VisualTestContext| {
+            let strip = vec![
+                strip_entry("host-a", "Atlas"),
+                strip_entry("host-b", "Birch"),
+            ];
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_scope_view(group_view(strip, machine), cx)
+            });
+            draw_settled(cx);
+        };
+        for (layout, compact) in [
+            (SidebarLayout::Flat, false),
+            (SidebarLayout::Grouped, false),
+            (SidebarLayout::Flat, true),
+            (SidebarLayout::Grouped, true),
+        ] {
+            cx.update(|_, cx| DevicePreferences::set_sidebar_layout(layout, cx));
+            switch_compact(&window_state, &sidebar, compact, false, cx);
+            show(None, cx);
+            assert_eq!(
+                cx.debug_bounds("host-caption-host-a").is_some(),
+                layout == SidebarLayout::Grouped
+            );
+            assert!(cx.debug_bounds("host-caption-host-b").is_none());
+            assert!(cx.debug_bounds("sidebar-link-state").is_none());
+            show(Some("host-b"), cx);
+            assert!(cx.debug_bounds("host-caption-host-b").is_none());
+            assert!(cx.debug_bounds("sidebar-link-state").is_some());
+            assert_eq!(
+                cx.debug_bounds("sidebar-pair-again").is_some(),
+                refused,
+                "{state:?} {layout:?} compact={compact}"
+            );
+        }
+        if refused {
+            click(cx, "sidebar-pair-again");
+            assert_eq!(
+                window_state.read_with(cx, |state, _| state.destination()),
+                Destination::Pair
+            );
+        }
+        cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
+        switch_compact(&window_state, &sidebar, false, false, cx);
+        show(None, cx);
     }
-    let pair = cx.debug_bounds("host-pair-again-host-b").unwrap();
-    cx.simulate_click(pair.center(), gpui::Modifiers::default());
-    draw(cx);
-    assert_eq!(
-        window_state.read_with(cx, |state, _| state.destination()),
-        Destination::Pair
-    );
 
     a.shutdown(cx);
     b.shutdown(cx);
@@ -2060,17 +2085,6 @@ fn one_machine_lists_only_its_threads_and_the_others_keep_their_state(cx: &mut T
 
     cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     for compact in [false, true] {
-        let heading = |id: &str| -> &'static str {
-            format!(
-                "{}-{id}",
-                if compact {
-                    "compact-host"
-                } else {
-                    "host-heading"
-                }
-            )
-            .leak()
-        };
         switch_compact(
             &sidebar.read_with(cx, |sidebar, _| sidebar.window_state.clone()),
             &sidebar,
@@ -2079,10 +2093,10 @@ fn one_machine_lists_only_its_threads_and_the_others_keep_their_state(cx: &mut T
             cx,
         );
         show(None, cx);
-        assert!(cx.debug_bounds(heading("host-a")).is_some());
-        assert!(cx.debug_bounds(heading("host-b")).is_some());
+        assert!(cx.debug_bounds("host-caption-host-a").is_some());
+        assert!(cx.debug_bounds("host-caption-host-b").is_some());
         show(Some("host-b"), cx);
-        assert!(cx.debug_bounds(heading("host-b")).is_none());
+        assert!(cx.debug_bounds("host-caption-host-b").is_none());
         assert_eq!(listed(cx), ["b1", "b2"], "compact={compact}");
     }
 

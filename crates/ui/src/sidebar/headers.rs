@@ -207,7 +207,7 @@ impl SessionsSidebar {
             .shown_hosts()
             .into_iter()
             .map(|host| host.store.read(cx))
-            .filter(|store| !sectioned || !host_down(store))
+            .filter(|store| !sectioned || link_up(store))
             .collect();
         let filter_hosts: Vec<_> = hosts
             .iter()
@@ -493,22 +493,28 @@ impl SessionsSidebar {
         .into_any_element()
     }
 
-    pub(super) fn host_heading_parts(
+    pub(super) fn render_host_caption(
         &self,
         host: &HostKey,
-        compact: bool,
+        collapsed: bool,
+        first: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<HostHeadingParts> {
-        let store = self.store_of(host)?;
-        let title = crate::machines::host_title(&store, cx);
+    ) -> gpui::AnyElement {
+        let Some(store) = self.store_of(host) else {
+            return crate::empty();
+        };
+        let title = match host {
+            HostKey::Local => crate::machines::own_name(&store, cx)
+                .map(|name| ss!("{name} · {}", tr!("hosts.this_computer"))),
+            HostKey::Remote(_) => None,
+        }
+        .unwrap_or_else(|| crate::machines::host_title(&store, cx));
         let store = store.read(cx);
-        let state = store.connection_state();
-        let failure = crate::remote::connection_failure(state.clone());
-        let up = failure.is_none();
+        let view_only = store.view_only();
         let menu = HostMenu {
             host: host.clone(),
-            projects: (up && store.may_operate()).then(|| {
+            projects: store.may_operate().then(|| {
                 store
                     .projects()
                     .into_iter()
@@ -521,55 +527,18 @@ impl SessionsSidebar {
                     })
                     .collect()
             }),
-            sort: up.then(|| crate::settings::project_sort_label(store.project_sort())),
+            sort: crate::settings::project_sort_label(store.project_sort()),
         };
-        let status = (!matches!(
-            state,
-            tcode_client::ConnectionState::Connected { .. }
-                | tcode_client::ConnectionState::Syncing { .. }
-        ))
-        .then(|| crate::remote::connection_label_beside_pair_again(store, cx));
-        let refused = failure == Some(tcode_client::ConnectionFailure::AuthenticationRejected);
-        let view_only = up && store.view_only();
+        let compact = self.compact(cx);
         let id = host.name();
-        let part = |part: &str| ss!("host-{part}-{id}");
-        let dot = crate::motion::step(
-            (part("dot"), "connection"),
-            cx.theme().connection_color(&state),
-            window,
-            cx,
-        );
-        let status_id = part("status");
-        let status = crate::motion::shown(status_id.clone(), status, window, cx).map(|shown| {
-            shown.fold(
-                div()
-                    .dbg(status_id.as_ref())
-                    .text_secondary(compact, cx)
-                    .overflow_hidden()
-                    .child(fade_text(shown.value.clone())),
-            )
-        });
-        let pair = crate::motion::shown_if(part("pair"), refused, window, cx).map(|shown| {
-            shown.fade(
-                Button::new_dbg(part("pair-again"))
-                    .primary_xs()
-                    .compact()
-                    .label(tr!("hosts.pair_again"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.window_state
-                            .update(cx, |state, cx| state.go(Destination::Pair, cx));
-                    })),
-            )
-        });
-        let menu_id = gpui::ElementId::from(part("menu"));
+        let group = format!("host-{id}");
+        let menu_id = gpui::ElementId::from(ss!("host-menu-{id}"));
         let (menu_focus, menu_focused) =
             crate::motion::focus_ring::focus_reveal(&menu_id, true, window, cx);
         let reveal = if compact {
             1.
         } else {
-            self.hover_progress(&format!("host-{id}"), window, cx)
-                .max(menu_focused)
+            self.hover_progress(&group, window, cx).max(menu_focused)
         };
         let menu = Button::new(menu_id)
             .track_focus(&menu_focus)
@@ -579,77 +548,51 @@ impl SessionsSidebar {
             .opacity(reveal)
             .dropdown_menu(move |popup, _, _| menu.build(popup))
             .touch(compact);
-        let mark_id = part("view-only");
+        let mark_id = ss!("host-view-only-{id}");
         let mark = crate::motion::shown_if(mark_id.clone(), view_only, window, cx)
             .map(|shown| shown.fade(view_only_mark(mark_id, compact, cx)));
-        Some(HostHeadingParts {
-            title,
-            dot,
-            status,
-            pair,
-            mark,
-            menu: div()
+        let open = self.fold_progress(&fold_key(Fold::Host, id), !collapsed);
+        let toggle = host.clone();
+        let spacing = &cx.theme().tokens.spacing;
+        let (above, inset) = if compact {
+            (spacing.md, px(COMPACT_PAGE_INSET))
+        } else {
+            (spacing.xs, spacing.sm)
+        };
+        let above = if first { px(0.) } else { above };
+        let caption = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                ss!("host-caption-{id}"),
+                Role::Button,
+                t!("host", name = title.clone()),
+                cx,
+            )
+            .dbg(format!("host-caption-{id}"))
+            .w_full()
+            .items_center()
+            .gap(spacing.xs)
+            .px(inset)
+            .text_caption(cx)
+            .aria_expanded(!collapsed)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx))),
+            div().min_w_0().overflow_hidden().child(fade_text(title)),
+            collapse_chevron(open, cx)
+                .xsmall()
+                .opacity(reveal.max(1. - open)),
+            ..mark,
+            div().flex_1(),
+            div()
                 .flex_none()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(menu)
-                .into_any_element(),
-        })
-    }
-
-    pub(super) fn render_host_heading(
-        &self,
-        host: &HostKey,
-        collapsed: Option<bool>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let Some(parts) = self.host_heading_parts(host, false, window, cx) else {
-            return crate::empty();
-        };
-        let id = host.name().to_owned();
-        let group = format!("host-{id}");
-        let toggle = host.clone();
-        let heading = kids!(
-            selectable_row(
-                crate::material::accessible_clickable(
-                    h_flex(),
-                    ss!("host-heading-{id}"),
-                    Role::Button,
-                    t!("host", name = parts.title.clone()),
-                    cx,
-                ),
-                false,
-                false,
-                cx,
-            )
-            .dbg(format!("host-heading-{id}"))
-            .text_body(false, cx)
-            .when_some(collapsed, |heading, collapsed| {
-                heading
-                    .aria_expanded(!collapsed)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx)))
-                    .child(collapse_chevron(
-                        self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
-                        cx,
-                    ))
-            }),
-            crate::material::status_dot(parts.dot),
-            sidebar_label(parts.title)
-                .font_semibold()
-                .text_color(cx.theme().sidebar_foreground),
-            ..parts.mark,
-            ..parts.pair,
-            parts.menu
         );
-        kids!(
-            v_flex().w_full(),
-            self.track_hover(heading, &group),
-            ..parts
-                .status
-                .map(|status| div().pl(px(THREAD_INDENT)).pr_2().child(status))
-        )
-        .into_any_element()
+        div()
+            .w_full()
+            .pt(above)
+            .child(self.track_hover(caption, &group))
+            .into_any_element()
     }
 
     pub(super) fn render_grouped_row(
@@ -670,8 +613,13 @@ impl SessionsSidebar {
         };
         match row {
             GroupedListRow::Host { host, collapsed } => item
-                .when(index > 0, |item| item.pt(cx.theme().tokens.spacing.sm))
-                .child(self.render_host_heading(&lists[*host].host, Some(*collapsed), window, cx))
+                .child(self.render_host_caption(
+                    &lists[*host].host,
+                    *collapsed,
+                    index == 0,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
             GroupedListRow::Project {
                 host,

@@ -111,15 +111,6 @@ impl Theme {
         color
     }
 
-    pub(crate) fn connection_color(&self, state: &tcode_client::ConnectionState) -> Hsla {
-        match state {
-            tcode_client::ConnectionState::Connected { .. }
-            | tcode_client::ConnectionState::Syncing { .. } => self.success,
-            tcode_client::ConnectionState::Reconnecting { .. } => self.warning,
-            tcode_client::ConnectionState::Offline { .. } => self.danger,
-        }
-    }
-
     pub(crate) fn fast_mode_accent(&self) -> Hsla {
         gpui::rgb(0xF5A524).into()
     }
