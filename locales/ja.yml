@@ -1058,6 +1058,7 @@ permissions:
   restart_on_host: "画面収録の権限を付与したら、ホストで Tcode を再起動すると有効になります。"
   granted: "許可済み"
   missing: "未許可"
+  selected_apps: "選択したアプリのみ"
   grant: "アクセスを要求"
   open_settings: "システム設定を開く"
   recheck: "再確認"
@@ -1068,6 +1069,10 @@ permissions:
   accessibility:
     name: "アクセシビリティ"
     why: "画面上のアクセシビリティツリーを読み取り、キーボードとマウスのイベントを送信します。"
+  protection_override:
+    name: "システムとアプリの保護の上書き"
+    steps: "システム設定で「+」をクリックして Tcode を選び、左下の「システム保護を上書き」をクリックして、各項目を確認します。"
+    steps_selected_apps: "Tcode が制御できるのは、選択したアプリだけです。すべてのアプリを制御できるようにするには、システム設定で Tcode を選んで「−」で削除し、「+」で追加し直してから、左下の「システム保護を上書き」をクリックします。"
   screen_recording:
     name: "画面収録"
     why: "コンピューター操作の観察結果として、ウィンドウのスクリーンショットを撮影します。"

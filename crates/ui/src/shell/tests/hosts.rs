@@ -791,20 +791,14 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
         .expect("the chip's menu");
     click(format!("menu-item-{last}").leak(), cx);
     settle(cx);
-    assert_eq!(
-        cx.read_from_clipboard().and_then(|item| item.text()),
-        Some("tcode-thread://thread-2@host-b".into())
-    );
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("a copied link");
+    assert_eq!(copied, "tcode-thread://thread-2@host-b");
 
     type_into(&panes[0], cx);
-    keys(
-        if cfg!(target_os = "macos") {
-            "cmd-v"
-        } else {
-            "ctrl-v"
-        },
-        cx,
-    );
+    cx.simulate_input(&copied);
     settle(cx);
     let _ = sent(&hosts[&key_a].host);
     keys("enter", cx);

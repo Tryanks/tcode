@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use computer_use_mcp::permissions::{
-    self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
-    open_settings_pane, relaunch_app, request,
+    self, PermissionGrant, PermissionGrantAction, PermissionGrantFlow, PermissionKind,
+    PermissionStatus, open_settings_pane, relaunch_app, request,
 };
 use gpui::Subscription;
 
@@ -123,14 +123,20 @@ impl LocalPermissions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let granted = self.status.granted(kind);
+        let grant = self.status.grant(kind);
+        let protection_override =
+            kind == PermissionKind::Accessibility && permissions::has_protection_override();
         let grant_label = match self.grant_flow.action(kind) {
-            PermissionGrantAction::Request => tr!("permissions.grant"),
-            PermissionGrantAction::OpenSettings => tr!("permissions.open_settings"),
+            PermissionGrantAction::Request if !protection_override => tr!("permissions.grant"),
+            _ => tr!("permissions.open_settings"),
         };
         let (name_key, why_key, grant_id, recheck_id) = match kind {
             PermissionKind::Accessibility => (
-                "permissions.accessibility.name",
+                if protection_override {
+                    "permissions.protection_override.name"
+                } else {
+                    "permissions.accessibility.name"
+                },
                 "permissions.accessibility.why",
                 "perm-grant-accessibility",
                 "perm-recheck-accessibility",
@@ -144,27 +150,28 @@ impl LocalPermissions {
         };
         let chip = crate::motion::cross_fade(
             (gpui::ElementId::from(grant_id), "chip"),
-            granted,
+            grant,
             window,
             cx,
-            |&granted, _, cx| {
-                let (tone, chip) = if granted {
-                    (
-                        crate::material::StatusTone::Success,
-                        tr!("permissions.granted"),
-                    )
-                } else {
-                    (
-                        crate::material::StatusTone::Warning,
-                        tr!("permissions.missing"),
-                    )
-                };
-                crate::material::status_chip(tone, chip, cx).into_any_element()
-            },
+            |&grant, _, cx| crate::host_permissions::grant_chip(grant, cx).into_any_element(),
+        );
+        let steps = match grant {
+            _ if !protection_override => None,
+            PermissionGrant::Full => None,
+            PermissionGrant::Missing => Some(tr!("permissions.protection_override.steps")),
+            PermissionGrant::SelectedApps => {
+                Some(tr!("permissions.protection_override.steps_selected_apps"))
+            }
+        };
+        let steps = crate::motion::shown(
+            (gpui::ElementId::from(grant_id), "steps"),
+            steps,
+            window,
+            cx,
         );
         let asking = crate::motion::shown(
             (gpui::ElementId::from(grant_id), "asking"),
-            (!granted).then_some(grant_label),
+            (grant != PermissionGrant::Full).then_some(grant_label),
             window,
             cx,
         );
@@ -184,13 +191,27 @@ impl LocalPermissions {
                 )));
         }
         kids!(
-            crate::material::group_row(cx),
+            crate::material::group_row_stacked(cx).gap_0(),
             kids!(
-                v_flex().grow_min().gap_0p5(),
-                crate::typography::body(fade_text(tr!(name_key)), compact, cx,),
-                crate::typography::secondary(tr!(why_key), compact, cx)
+                h_flex()
+                    .w_full()
+                    .gap(cx.theme().tokens.spacing.md)
+                    .items_center(),
+                kids!(
+                    v_flex().grow_min().gap_0p5(),
+                    crate::typography::body(tr!(name_key), compact, cx),
+                    crate::typography::secondary(tr!(why_key), compact, cx)
+                ),
+                controls
             ),
-            controls
+            ..steps.map(|steps| {
+                let text = steps.value.clone();
+                steps.fold(
+                    div()
+                        .pt_2()
+                        .child(crate::typography::secondary(text, compact, cx)),
+                )
+            })
         )
         .into_any_element()
     }
