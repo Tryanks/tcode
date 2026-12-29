@@ -1,29 +1,8 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-30T03:50:42+08:00",
+  "updatedAt": "2026-12-30T03:57:21+08:00",
   "lead": "Take in the user's task and keep refining it with them until the goal, the scope and the acceptance criteria are clear; ask when the answer would change the plan, and otherwise state your assumption and go on. Make the decisions yourself. Once the work is ready to carry out, split it into bounded pieces and hand each to the collaborator whose mandate covers it, in parallel where the pieces are independent. Judge what comes back against what the user asked by looking at the actual result, and send back what falls short. Keep questions and trivial edits to yourself.",
   "plans": [
-    {
-      "id": "general",
-      "name": "General collaboration",
-      "lead": "",
-      "members": []
-    },
-    {
-      "id": "parallel-review",
-      "name": "Parallel development and independent review",
-      "lead": "Apply this workflow only to development. Skip it for research, audits and questions.\n\nRun ready tasks in parallel. Add direct dependencies between conflicting changes. Keep unrelated work moving.\n\nUse a fresh thread and separate worktree for every implementation, review and fix. Have implementers commit and report the branch and commit. Give each reviewer the comparison base and candidate commit for an independent verdict of approved or changes requested. For changes, have a new implementer build on that commit in their own branch, verify each finding and fix confirmed issues. Have a new reviewer recheck.\n\nAllow three rounds per task including the first review. Tool failures and pending approvals do not count as rejections. After a third rejection, pause the task and its dependents and report why.\n\nKeep the destination checkout clean and on a branch. Verify the branch tip is the approved commit and merge it back. Start each task as soon as all its prerequisites have merged. Settle finished threads and use Tcode git release_worktree to reclaim safe worktrees.",
-      "members": [
-        {
-          "name": "Implementer",
-          "mandate": "Implementer. Implements and verifies changes, checks each review finding and fixes confirmed issues."
-        },
-        {
-          "name": "Reviewer",
-          "mandate": "Reviewer. Independently checks the specified commit without editing files and explains the verdict with evidence."
-        }
-      ]
-    },
     {
       "id": "swarm",
       "name": "Swarm",

@@ -3499,7 +3499,6 @@ collaborations:
   new: "新建方案"
   new_name: "新方案"
   unnamed: "未命名方案"
-  empty: "还没有协作方案。在一个方案里，决策模型做决定，其他模型干活。"
   footnote: "协作方案会出现在模型选择器里，在那里选中即可用于线程。"
   name_placeholder: "例如：全栈交付"
   remove: "删除方案"
@@ -3568,8 +3567,8 @@ collaborations:
   templates:
     section: "模板"
     create: "从模板创建"
-    general: "通用协作"
-    parallel_review: "并行开发与独立审查"
+    swarm: "Swarm"
+    swarm_hint: "选择决策模型和协作模型，并行开发、独立审查。"
     count: "方案模板 %{plans} 个 · 职责模板 %{count} 个"
     updated: "版本 %{date}"
     loading: "加载中..."

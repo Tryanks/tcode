@@ -3506,7 +3506,6 @@ collaborations:
   new: "New collaboration"
   new_name: "New collaboration"
   unnamed: "Untitled collaboration"
-  empty: "No collaboration yet. In a collaboration, a decision model decides and other models do the work."
   footnote: "A collaboration appears in the model picker. Choose it there to use it in a thread."
   name_placeholder: "For example: Full-stack delivery"
   remove: "Delete collaboration"
@@ -3575,8 +3574,8 @@ collaborations:
   templates:
     section: "TEMPLATES"
     create: "From template"
-    general: "General collaboration"
-    parallel_review: "Parallel development and independent review"
+    swarm: "Swarm"
+    swarm_hint: "Choose a lead and collaborators for parallel development and independent review."
     count: "%{plans} collaboration templates · %{count} mandate templates"
     updated: "Version %{date}"
     loading: "Loading..."
