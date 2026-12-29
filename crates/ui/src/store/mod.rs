@@ -1881,6 +1881,7 @@ impl WorkspaceStore {
         let id = meta.id.as_str();
         tcode_core::thread_sort::Standing {
             attention: tcode_protocol::SessionActivity::attention(
+                meta,
                 self.activity(id),
                 self.session_unread(id),
             ),

@@ -121,22 +121,17 @@ impl LocalThreads {
     }
 
     fn attention(&self, meta: &SessionMeta) -> Attention {
-        match self.standing(meta).attention {
-            Attention::Idle
-                if self
-                    .activity(&meta.id)
-                    .is_some_and(|it| it.background.tasks > 0) =>
-            {
-                Attention::Working
-            }
-            attention => attention,
-        }
+        self.standing(meta).attention
     }
 
     fn standing(&self, meta: &SessionMeta) -> Standing {
         let activity = self.activity.get(&meta.id);
         Standing {
-            attention: SessionActivity::attention(activity, activity.is_some_and(|it| it.unread)),
+            attention: SessionActivity::attention(
+                meta,
+                activity,
+                activity.is_some_and(|it| it.unread),
+            ),
             last_activity_at: activity.and_then(|it| it.last_activity_at),
         }
     }

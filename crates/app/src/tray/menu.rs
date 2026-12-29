@@ -70,6 +70,10 @@ impl Thread {
                 tr!("tray.failed")
             } else if activity.background.tasks > 0 {
                 tr!("tray.background_tasks", count = activity.background.tasks)
+            } else if activity.background.agents + meta.agents_elsewhere() > 0 {
+                tr!("sidebar.background")
+            } else if !activity.wakes.is_empty() {
+                tr!("sidebar.waiting")
             } else {
                 return None;
             };
@@ -336,7 +340,7 @@ mod tests {
             [
                 vec!["asks"],
                 vec!["broke", "done"],
-                vec!["runs", "background"]
+                vec!["background", "runs"]
             ]
         );
         let [recent] = submenus(&menu.entries)[..] else {
