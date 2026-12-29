@@ -128,10 +128,11 @@ private final class MacDictation {
                 }
                 try Task.checkCancellation()
                 let engine = AVAudioEngine()
-                let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-                guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+                let hardwareFormat = engine.inputNode.inputFormat(forBus: 0)
+                guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
                     throw DictationFailure.noInputDevice
                 }
+                let inputFormat = engine.inputNode.outputFormat(forBus: 0)
                 guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: inputFormat) else {
                     throw DictationFailure.unsupported
                 }
