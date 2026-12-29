@@ -6,7 +6,7 @@ impl SessionsSidebar {
             return;
         }
         let lists = self.thread_lists(cx);
-        let filter = self.project_filter.clone();
+        let filter = self.project_scope().cloned();
         for shelf in &self.expanded_settled {
             let rows = self.settled_limits.get(shelf).copied().unwrap_or(10);
             for lists in lists.iter().filter(|lists| !lists.down) {
@@ -29,7 +29,15 @@ impl SessionsSidebar {
     }
 
     pub(super) fn thread_lists(&mut self, cx: &App) -> ThreadLists {
-        let cached = self.thread_lists.take().unwrap_or_default();
+        let lists = self.host_lists(cx);
+        self.shown_hosts()
+            .into_iter()
+            .filter_map(|host| lists.iter().find(|lists| lists.host == host.key).cloned())
+            .collect()
+    }
+
+    pub(super) fn host_lists(&mut self, cx: &App) -> ThreadLists {
+        let cached = self.host_lists.take().unwrap_or_default();
         let sectioned = self.sectioned();
         let down = |host: &SidebarHost| sectioned && host_down(host.store.read(cx));
         let hidden = |host: &SidebarHost| {
@@ -51,7 +59,7 @@ impl SessionsSidebar {
                 .zip(cached.iter())
                 .all(|(host, lists)| current(host, lists))
         {
-            self.thread_lists = Some(cached.clone());
+            self.host_lists = Some(cached.clone());
             return cached;
         }
         self.compact_model_dirty = true;
@@ -88,16 +96,42 @@ impl SessionsSidebar {
                 })
             })
             .collect();
-        self.thread_lists = Some(lists.clone());
+        self.host_lists = Some(lists.clone());
         lists
     }
 
+    pub(super) fn shown_hosts(&self) -> Vec<&SidebarHost> {
+        match &self.scope_view {
+            None => self.hosts.iter().collect(),
+            Some(view) => view
+                .visible
+                .iter()
+                .filter_map(|key| self.hosts.iter().find(|host| host.key == *key))
+                .collect(),
+        }
+    }
+
     pub(super) fn sectioned(&self) -> bool {
-        self.hosts.len() > 1
+        self.shown_hosts().len() > 1
+    }
+
+    pub(super) fn sole_host(&self) -> Option<&SidebarHost> {
+        match self.shown_hosts()[..] {
+            [host] => Some(host),
+            _ => None,
+        }
+    }
+
+    pub(super) fn project_scope(&self) -> Option<&ProjectKey> {
+        self.project_filter.as_ref().filter(|project| {
+            self.shown_hosts()
+                .iter()
+                .any(|host| host.key == project.host)
+        })
     }
 
     pub(super) fn full_scope(&self, cx: &App) -> bool {
-        self.hosts
+        self.shown_hosts()
             .iter()
             .any(|host| host.store.read(cx).scope().is_full())
     }
@@ -322,7 +356,7 @@ impl SessionsSidebar {
         let mut threads = Vec::new();
         match DevicePreferences::sidebar_layout(cx) {
             SidebarLayout::Flat => {
-                let rows = self.thread_rows(&lists, self.project_filter.as_ref(), &Shelf::Recent);
+                let rows = self.thread_rows(&lists, self.project_scope(), &Shelf::Recent);
                 threads.extend(
                     rows.pinned
                         .into_iter()
@@ -454,10 +488,10 @@ impl SessionsSidebar {
             }
         }
         let filter = self
-            .project_filter
-            .as_ref()
+            .project_scope()
             .map(|project| self.name(&project.host, &project.project_id));
-        let scope = format!("{layout:?}-{filter:?}-{compact}");
+        let shown: Vec<&str> = lists.iter().map(|lists| lists.host.name()).collect();
+        let scope = format!("{layout:?}-{filter:?}-{shown:?}-{compact}");
         let mut folds = HashMap::with_capacity(targets.len());
         let mut moving = false;
         for (key, open) in targets {
@@ -490,10 +524,12 @@ impl SessionsSidebar {
 
     pub(super) fn threads_loading(&self, cx: &App) -> bool {
         let sectioned = self.sectioned();
-        self.hosts.iter().all(|host| {
-            let store = host.store.read(cx);
-            store.threads_loading() && !(sectioned && host_down(store))
-        })
+        let hosts = self.shown_hosts();
+        !hosts.is_empty()
+            && hosts.iter().all(|host| {
+                let store = host.store.read(cx);
+                store.threads_loading() && !(sectioned && host_down(store))
+            })
     }
 
     pub(super) fn loading_body(
@@ -505,7 +541,7 @@ impl SessionsSidebar {
         let loading = self.threads_loading(cx);
         if loading
             && self
-                .hosts
+                .shown_hosts()
                 .iter()
                 .any(|host| !host.store.read(cx).is_remote())
         {
@@ -513,7 +549,7 @@ impl SessionsSidebar {
         }
         let skeleton = loading
             && self
-                .hosts
+                .shown_hosts()
                 .iter()
                 .all(|host| host.store.read(cx).pending_sessions().is_empty());
         let leaving = crate::motion::shown_if("sidebar-loading-skeleton", skeleton, window, cx);
