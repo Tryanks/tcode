@@ -493,6 +493,7 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let body = self.hosts_surface(false, window, cx);
+        let actions = self.hosts.update(cx, |panel, cx| panel.header_actions(cx));
         kids!(
             page_surface(window, cx).dbg("hosts-page"),
             nav_bar(
@@ -502,6 +503,7 @@ impl AppShell {
                     .as_ref()
                     .map(|_| self.palette_action(cx))
                     .into_iter()
+                    .chain(actions)
                     .collect(),
                 window,
                 cx,

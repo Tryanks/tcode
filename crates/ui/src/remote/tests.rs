@@ -1,15 +1,27 @@
 use super::*;
-use crate::test_client::{ScratchDir, TestHost, paired_host};
-use crate::test_frames::{draw, draw_settled};
+use crate::test_client::{ScratchDir, ScriptedHost, TestHost, paired_host};
+use crate::test_frames::{click, draw, draw_settled};
 use gpui::{AppContext as _, Render, TestAppContext};
+use tcode_protocol::{
+    ClientPayload, GroupAccess, GroupAction, GroupChoice, GroupInfo, GroupInvitation,
+    HostingAction, HostingState, MachineRoles, Query, ServerEvent, Topic,
+};
+
+type Requests = Rc<std::cell::RefCell<Vec<HostRequest>>>;
 
 struct HostsProbe(Entity<RemotePanel>);
 impl Render for HostsProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(
-            self.0
-                .update(cx, |panel, cx| panel.render_hosts(window, cx)),
-        )
+        v_flex().size_full().child(self.0.update(cx, |panel, cx| {
+            match panel.window_state.read(cx).destination() {
+                Destination::Pair => panel.render_pair(window, cx),
+                _ => v_flex()
+                    .size_full()
+                    .children(panel.header_actions(cx))
+                    .child(panel.render_hosts(window, cx))
+                    .into_any_element(),
+            }
+        }))
     }
 }
 
@@ -18,16 +30,114 @@ fn mount_hosts(
     local: bool,
     width: f32,
     cx: &mut TestAppContext,
-) -> (Entity<RemotePanel>, &mut gpui::VisualTestContext) {
+) -> (Entity<RemotePanel>, Requests, &mut gpui::VisualTestContext) {
     cx.update(crate::test_client::init);
-    cx.update(|cx| cx.set_global(ClientAttachment::new(host, local, |_, _, _| {})));
-    let window = cx.open_window(gpui::size(px(width), px(852.)), |window, cx| {
-        let state = cx.new(|_| WindowState::default());
-        HostsProbe(cx.new(|cx| RemotePanel::new(state, window, cx)))
+    let requests = Requests::default();
+    let seen = requests.clone();
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(ClientAttachment::new(host, local, move |request, _, _| {
+            seen.borrow_mut().push(request)
+        }))
     });
-    let panel = window.update(cx, |probe, _, _| probe.0.clone()).unwrap();
-    let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
-    (panel, cx)
+    let (probe, cx) = crate::test_client::add_root_view(cx, |window, cx| {
+        let state = cx.new(|_| WindowState::default());
+        let panel = cx.new(|cx| RemotePanel::new(state, window, cx));
+        cx.new(|_| HostsProbe(panel))
+    });
+    cx.simulate_resize(gpui::size(px(width), px(852.)));
+    let panel = probe.read_with(cx, |probe, _| probe.0.clone());
+    (panel, requests, cx)
+}
+
+fn member(id: &str, hidden: Option<tcode_protocol::Hidden>) -> PairedHost {
+    PairedHost {
+        groups: vec![tcode_client::pairing::HostGroup {
+            hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
+                hidden,
+                revision: 4,
+            }),
+            ..crate::test_client::host_group("home")
+        }],
+        ..paired_host(id, id)
+    }
+}
+
+fn hosting_a_group(host_id: &str, closed: bool, link: Option<&str>) -> HostingState {
+    let machine = |id: &str| tcode_protocol::GroupMachineInfo {
+        id: id.into(),
+        name: id.into(),
+        this_machine: id == host_id,
+        label: None,
+        accepts_threads: None,
+        accepts_projects: None,
+        accepts_updates: None,
+        version: None,
+        inbound: None,
+        hidden: None,
+        icon: None,
+        device_access: None,
+    };
+    HostingState {
+        roles: Some(MachineRoles::fresh()),
+        groups: vec![GroupInfo {
+            id: "home".into(),
+            name: "Home".into(),
+            machines: vec![machine("studio"), machine("den")],
+            declined: Vec::new(),
+            accept_threads: true,
+            accept_projects: true,
+            accept_updates: true,
+            device_access: Default::default(),
+            devices: Vec::new(),
+            direct: false,
+            access: closed.then_some(GroupAccess {
+                choice: GroupChoice::Closed,
+                custom: None,
+            }),
+            invitation: link.map(|url| GroupInvitation {
+                url: url.into(),
+                expires_in_secs: 300,
+                by: "den".into(),
+            }),
+        }],
+        ..crate::test_client::hosting_state(host_id, None, Vec::new())
+    }
+}
+
+fn linked(id: &str, cx: &mut TestAppContext) -> ScriptedHost {
+    ScriptedHost::manual(
+        crate::store::WorkspaceAttachment::Remote {
+            host_id: id.into(),
+            host_name: id.into(),
+        },
+        cx,
+    )
+}
+
+fn say(host: &ScriptedHost, state: HostingState) {
+    host.push(
+        Topic::Hosting,
+        ServerEvent::HostingReplaced(Box::new(state)),
+    );
+    host.poll();
+}
+
+fn invitations_asked(host: &ScriptedHost) -> usize {
+    host.drain_outgoing()
+        .into_iter()
+        .filter(|message| {
+            matches!(
+                &message.payload,
+                ClientPayload::Query(Query::Hosting {
+                    action: HostingAction::InGroup {
+                        group,
+                        action: GroupAction::NewInvitation,
+                    },
+                }) if group == "home"
+            )
+        })
+        .count()
 }
 
 #[gpui::test]
@@ -37,14 +147,14 @@ fn a_fixed_machine_client_has_no_way_to_add_one(cx: &mut TestAppContext) {
         .with_hosts(vec![paired_host("served-by", "Build server")])
         .with_last_host_id("served-by");
     browser.fixed_machine = true;
-    let (_, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
+    let (_, _, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
     draw(cx);
     assert!(
         cx.debug_bounds("host-served-by").is_some(),
         "the serving machine is listed"
     );
     assert!(
-        cx.debug_bounds("hosts-add-machine").is_none(),
+        cx.debug_bounds("hosts-pair").is_none(),
         "a browser has no way to add a machine"
     );
 }
@@ -59,7 +169,7 @@ fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
         dir.as_path().to_path_buf(),
         "phone",
     ));
-    let (_, cx) = mount_hosts(client, false, 1024., cx);
+    let (_, _, cx) = mount_hosts(client, false, 1024., cx);
     draw_settled(cx);
     assert!(cx.debug_bounds("hosts-unreadable").is_some());
 }
@@ -86,7 +196,7 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     });
     host.supports_qr = true;
     let phone = Rc::new(host);
-    let (panel, cx) = mount_hosts(phone.clone(), false, 393., cx);
+    let (panel, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
     let invite = PairInvite {
         host_id: "ab".repeat(32),
         secret: "AAECAwQFBgcICQoLDA0ODw".into(),
@@ -98,6 +208,8 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
         peer: false,
     };
     let link = tcode_client::pairing::pair_url(&invite);
+    panel.update(cx, |panel, cx| panel.add(cx));
+    draw(cx);
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| {
             assert!(panel.form.fill_invite(&link, window, cx));
@@ -145,68 +257,6 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     );
     assert!(cx.debug_bounds("hosts-pair-address").is_none());
 }
-
-#[cfg(feature = "remote-hosting")]
-#[gpui::test]
-fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
-    use gpui::BorrowAppContext as _;
-    use tcode_core::settings::TraverseSetting;
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.executor().allow_parking();
-    let dir = ScratchDir::new("hosts-invitation");
-    let root = dir.as_path().to_path_buf();
-    let (controller, _mux, _link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
-    cx.update(crate::test_client::init);
-    cx.update(|cx| cx.set_global(controller));
-    let client = Rc::new(tcode_traverse::NativeClientHost::new(root, "desk"));
-    let (_panel, cx) = mount_hosts(client, true, 1024., cx);
-    let draw_tick = |cx: &mut gpui::VisualTestContext| {
-        for _ in 0..2 {
-            draw(cx);
-            cx.executor().advance_clock(crate::edge_back::SETTLE);
-        }
-    };
-    draw_tick(cx);
-    assert!(
-        cx.debug_bounds("hosts-remote-settings").is_some(),
-        "with hosting off, the page leads to the setting"
-    );
-    assert!(cx.debug_bounds("remote-invitation").is_none());
-
-    cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|c, _| {
-            c.start_hosting(
-                &TraverseSetting {
-                    sources: Vec::new(),
-                },
-                "Studio".into(),
-            )
-            .unwrap()
-        });
-    });
-    draw_tick(cx);
-    assert!(
-        cx.debug_bounds("remote-invitation").is_some(),
-        "hosting and accepting devices, the invitation is on the page"
-    );
-    assert!(cx.debug_bounds("hosts-remote-settings").is_none());
-
-    cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|c, _| {
-            c.hosting(tcode_protocol::HostingAction::SetEnabled(false))
-                .unwrap();
-        });
-    });
-    draw_tick(cx);
-    assert!(cx.debug_bounds("remote-invitation").is_none());
-    assert!(
-        cx.debug_bounds("hosts-remote-settings").is_some(),
-        "with pairing off, the page leads to the setting"
-    );
-
-    cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
-}
-
 #[cfg(feature = "remote-hosting")]
 #[gpui::test]
 fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppContext) {
@@ -216,7 +266,7 @@ fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppConte
         dir.as_path().to_path_buf(),
         "phone",
     ));
-    let (panel, cx) = mount_hosts(client.clone(), false, 1024., cx);
+    let (panel, _, cx) = mount_hosts(client.clone(), false, 1024., cx);
     let host = |name: &str| {
         let mut h = paired_host(
             "09e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf",
@@ -283,7 +333,7 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
         ..Default::default()
     };
     let phone = Rc::new(phone);
-    let (_, cx) = mount_hosts(phone.clone(), false, 393., cx);
+    let (_, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
     draw_settled(cx);
     let button = cx.debug_bounds("hosts-update-all").unwrap().center();
     cx.simulate_click(button, gpui::Modifiers::default());
@@ -309,37 +359,6 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
         ))
     );
 }
-
-#[gpui::test]
-fn a_member_closed_to_its_group_is_left_off_the_machines_page(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let member = |id: &str, hidden: Option<tcode_protocol::Hidden>| PairedHost {
-        groups: vec![tcode_client::pairing::HostGroup {
-            hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
-                hidden,
-                revision: 4,
-            }),
-            ..crate::test_client::host_group("home")
-        }],
-        ..paired_host(id, id)
-    };
-    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
-        member("studio", None),
-        member("attic", Some(tcode_protocol::Hidden::FromDevices)),
-        member("vault", Some(tcode_protocol::Hidden::FromGroup)),
-        member("den", Some(tcode_protocol::Hidden::No)),
-    ]);
-    let (_, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
-    draw(cx);
-    for listed in ["host-studio", "host-attic", "host-den"] {
-        assert!(cx.debug_bounds(listed).is_some(), "{listed} is listed");
-    }
-    assert!(
-        cx.debug_bounds("host-vault").is_none(),
-        "vault closed itself to the group"
-    );
-}
-
 #[gpui::test]
 fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -355,22 +374,148 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
 }
 
 #[gpui::test]
+fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
+        member("studio", None),
+        member("attic", Some(tcode_protocol::Hidden::FromDevices)),
+        member("vault", Some(tcode_protocol::Hidden::FromGroup)),
+        paired_host("solo", "solo"),
+    ]);
+    let (_, requests, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    draw_settled(cx);
+    let group = HostRequest::Scope(WorkspaceScope::Group {
+        group_id: "home".into(),
+    });
+    let machine = |id: &str| HostRequest::Machine(Some(HostKey::Remote(id.into())));
+    for (row, asked) in [
+        (
+            "host-group-home",
+            vec![group.clone(), HostRequest::Machine(None)],
+        ),
+        (
+            "host-studio-in-home",
+            vec![group.clone(), machine("studio")],
+        ),
+        ("host-attic-in-home", vec![group, machine("attic")]),
+        ("host-vault-in-home", vec![]),
+        (
+            "host-solo",
+            vec![
+                HostRequest::Scope(WorkspaceScope::Host {
+                    host_id: "solo".into(),
+                }),
+                machine("solo"),
+            ],
+        ),
+    ] {
+        click(cx, row);
+        assert_eq!(requests.take(), asked, "{row}");
+    }
+}
+
+#[gpui::test]
 fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let member = |id: &str| PairedHost {
-        groups: vec![crate::test_client::host_group("home")],
-        ..paired_host(id, id)
-    };
-    let den = crate::test_client::ScriptedHost::remote("den", "den", cx);
-    let phone = TestHost::named("Phone", "phone").with_hosts(vec![member("studio"), member("den")]);
-    let (panel, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    let den = linked("den", cx);
+    let phone = TestHost::named("Phone", "phone")
+        .with_hosts(vec![member("studio", None), member("den", None)]);
+    let (panel, _, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
     panel.update(cx, |panel, cx| {
         panel.set_stores(vec![den.store.clone()], cx)
     });
-    draw(cx);
-    assert!(cx.debug_bounds("host-menu-den").is_some());
-    assert!(
-        cx.debug_bounds("host-menu-studio").is_some(),
-        "studio's name can be set through den, which this window has open"
+    say(&den, hosting_a_group("den", false, None));
+    draw_settled(cx);
+    panel.update_in(cx, |panel, window, cx| {
+        let label = SetHostLabel {
+            host_id: "studio".into(),
+            group: "home".into(),
+        };
+        panel.on_set_label(&label, window, cx)
+    });
+    draw_settled(cx);
+    assert!(cx.debug_bounds("group-label-dialog").is_some());
+}
+
+#[gpui::test]
+fn a_group_invitation_is_minted_on_a_member_that_accepts_connections(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (studio, den) = (linked("studio", cx), linked("den", cx));
+    let phone = TestHost::named("Phone", "phone")
+        .with_hosts(vec![member("studio", None), member("den", None)]);
+    let (panel, _, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![studio.store.clone(), den.store.clone()], cx)
+    });
+    draw_settled(cx);
+    say(&studio, hosting_a_group("studio", true, None));
+    let _ = (studio.drain_outgoing(), den.drain_outgoing());
+
+    click(cx, "host-group-invite-home");
+    assert_eq!(
+        invitations_asked(&den),
+        0,
+        "den has not said it is in the group"
     );
+    say(&den, hosting_a_group("den", false, None));
+    draw_settled(cx);
+    assert_eq!(invitations_asked(&den), 1);
+    assert_eq!(
+        invitations_asked(&studio),
+        0,
+        "studio takes nothing from the group"
+    );
+    assert!(cx.debug_bounds("remote-invitation").is_none());
+
+    say(
+        &den,
+        hosting_a_group("den", false, Some("tcode://pair?v=3")),
+    );
+    draw_settled(cx);
+    assert!(cx.debug_bounds("remote-invitation").is_some());
+    assert_eq!(invitations_asked(&den), 0);
+}
+
+#[cfg(feature = "remote-hosting")]
+#[gpui::test]
+fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in(
+    cx: &mut TestAppContext,
+) {
+    use gpui::BorrowAppContext as _;
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    cx.executor().allow_parking();
+    let dir = ScratchDir::new("half-joined");
+    let (controller, _mux, _link, _rx, _tx) =
+        crate::test_client::remote_controller(dir.as_path(), Some("Desk"));
+    let den = linked("den", cx);
+    cx.update(|cx| cx.set_global(controller));
+    let desk = TestHost::named("Desk", "desk").with_hosts(vec![member("den", None)]);
+    let (panel, _, cx) = mount_hosts(Rc::new(desk), true, 1024., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![den.store.clone()], cx)
+    });
+    say(&den, hosting_a_group("den", false, None));
+    draw_settled(cx);
+    assert_eq!(invitations_asked(&den), 1);
+    say(
+        &den,
+        hosting_a_group("den", false, Some("tcode://pair?v=3")),
+    );
+    draw_settled(cx);
+    assert_eq!(invitations_asked(&den), 0);
+    cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
+}
+
+#[test]
+fn joining_lets_the_group_in_only_when_asked_and_leaves_the_default_block_alone() {
+    let open = MachineRoles::fresh();
+    let closed = MachineRoles {
+        invisible: true,
+        ..open
+    };
+    for default in [open, closed] {
+        let towards = |let_in| default.towards(add::access_on_joining(let_in, default));
+        assert_eq!(towards(true), open);
+        assert!(towards(false).invisible);
+    }
 }
