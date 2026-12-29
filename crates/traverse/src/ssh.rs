@@ -26,14 +26,13 @@ pub(crate) struct Server {
 impl Server {
     pub(crate) fn load(data_dir: &Path) -> io::Result<Self> {
         let key = host_key(&data_dir.join(HOST_KEY_FILE))?;
+        let mut config = server::Config::default();
+        config.server_id = russh::SshId::Standard("SSH-2.0-Tcode".into());
+        config.methods = (&[MethodKind::None][..]).into();
+        config.keys = vec![key];
+        config.inactivity_timeout = None;
         Ok(Self {
-            config: Arc::new(server::Config {
-                server_id: russh::SshId::Standard("SSH-2.0-Tcode".into()),
-                methods: (&[MethodKind::None][..]).into(),
-                keys: vec![key],
-                inactivity_timeout: None,
-                ..Default::default()
-            }),
+            config: Arc::new(config),
         })
     }
 

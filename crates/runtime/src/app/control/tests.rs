@@ -502,8 +502,7 @@ fn machine_tools_are_offered_only_while_this_machine_is_in_a_group() {
         grouped: true,
         ..link.standing()
     });
-    cx.run_until_parked();
-    assert_eq!(offered(&alone), (true, true));
+    cx.run_until(|_| offered(&alone) == (true, true));
     let grouped = first_turn(&state, cx, &providers, "grouped", 1);
     assert_eq!(offered(&grouped), (true, true));
 }
