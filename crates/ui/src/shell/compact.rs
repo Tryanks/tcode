@@ -611,7 +611,13 @@ impl AppShell {
         };
         let machines = (!detail)
             .then(|| crate::settings_page::machine_tabs(&settings, true, cx))
-            .flatten();
+            .flatten()
+            .map(|tabs| {
+                div()
+                    .flex_none()
+                    .pb(cx.theme().tokens.spacing.sm)
+                    .child(tabs)
+            });
         let body = settings.update(cx, |page, cx| {
             if detail {
                 page.render_compact_section(destination, window, cx)

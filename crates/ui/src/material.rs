@@ -1142,18 +1142,15 @@ pub enum MachineFace {
 impl MachineFace {
     pub fn named(title: &str, icon: Option<&str>) -> Self {
         use unicode_segmentation::UnicodeSegmentation as _;
-        Self::Text(icon.map_or_else(
-            || {
-                title
-                    .trim()
-                    .graphemes(true)
-                    .next()
-                    .unwrap_or_default()
-                    .to_uppercase()
-                    .into()
-            },
-            |icon| icon.to_owned().into(),
-        ))
+        if let Some(icon) = icon {
+            return Self::Text(icon.to_owned().into());
+        }
+        let mut characters = title.trim().graphemes(true);
+        let first = characters.next().unwrap_or_default();
+        let second = characters.next().filter(|second| {
+            first.is_ascii() && second.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        });
+        Self::Text(crate::ss!("{first}{}", second.unwrap_or_default()))
     }
 }
 
@@ -1168,14 +1165,20 @@ pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
         .bg(theme.muted)
         .border_1()
         .border_color(theme.border)
-        .text_token(&theme.tokens.typography.xs)
+        .line_height(gpui::relative(1.))
         .font_semibold()
         .text_color(theme.foreground);
     match face {
         MachineFace::Glyph(icon) => {
             square.child(crate::icon::Icon::new(icon.clone()).size(size * 0.6))
         }
-        MachineFace::Text(text) => square.child(text.clone()),
+        MachineFace::Text(text) => {
+            use unicode_segmentation::UnicodeSegmentation as _;
+            let one = text.graphemes(true).nth(1).is_none();
+            square
+                .text_size(size * if one { 0.6 } else { 0.45 })
+                .child(text.clone())
+        }
     }
 }
 

@@ -342,6 +342,7 @@ pub(crate) fn machine_tabs(
                 if compact {
                     tabs.outlined()
                         .edge_fades(crate::material::content_surface(cx))
+                        .px(px(crate::material::COMPACT_PAGE_INSET))
                 } else {
                     tabs.folder().edge_fades(cx.theme().muted)
                 }
