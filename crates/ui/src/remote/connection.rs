@@ -8,7 +8,8 @@ use super::access::{self, NewInvitation, SetRoles};
 use super::spaces::{Resolve, Spaces, SpacesObserver};
 use super::{open_input_dialog, report};
 use crate::material::{
-    MachineFace, flat_labels, flat_note, flat_row, flat_section, quiet_action, section_gap,
+    MachineFace, flat_labels, flat_note, flat_row, flat_section, outlined_action, quiet_action,
+    section_gap,
 };
 use crate::overlay::ConfirmSpec;
 use crate::store::WorkspaceStore;
@@ -175,18 +176,22 @@ impl ConnectionSection {
                 let (link, remaining) = &shown.value;
                 let revoke =
                     Button::new_dbg("remote-revoke-invitation").label(tr!("remote.invite.revoke"));
-                let revoke =
-                    quiet_action(revoke, cx).on_click(clone_move!(spaces => move |_, window, cx| {
+                let revoke = quiet_action(revoke, compact, cx).on_click(
+                    clone_move!(spaces => move |_, window, cx| {
                         let task = spaces.update(cx, |spaces, cx| {
                             spaces.act_hosting(HostingAction::RevokeInvitation, cx)
                         });
                         report("remote.failed", task, window, cx);
-                    }));
+                    }),
+                );
                 shown.fold(access::invitation_card(
                     link,
                     *remaining,
                     None,
-                    vec![access::new_invitation_button(mint.clone()), revoke],
+                    vec![
+                        access::new_invitation_button(mint.clone(), compact, cx),
+                        revoke,
+                    ],
                     self.motion
                         .reflow_in("remote-invitation-qr", u64::from(compact), window, cx),
                     compact,
@@ -195,7 +200,11 @@ impl ConnectionSection {
                 ))
             });
         let none = crate::motion::fold_if("remote-invitation-none", none, window, cx, |_, cx| {
-            access::no_invitation_row(access::new_invitation_button(mint.clone()), compact, cx)
+            access::no_invitation_row(
+                access::new_invitation_button(mint.clone(), compact, cx),
+                compact,
+                cx,
+            )
         });
         flat_section(
             tr!("remote.invite.title"),
@@ -471,14 +480,13 @@ fn machine_row(
         ),
         if own => kids!(
             h_flex().flex_none().gap_2().items_center(),
-            Button::new_dbg(ss!("direct-promote-{}", group.id))
-                .ghost_outline_compact()
+            outlined_action(Button::new_dbg(ss!("direct-promote-{}", group.id)), compact, cx)
                 .label(tr!("remote.direct.promote"))
                 .on_click(promote),
             quiet_action(
                 Button::new_dbg(ss!("direct-remove-{}", group.id))
                     .label(tr!("remote.devices.revoke")),
-                cx
+                compact, cx
             )
             .on_click(remove)
         )
@@ -525,7 +533,7 @@ fn device_row(
         ),
         if own => quiet_action(
             Button::new_dbg(ss!("revoke-{}", device.id)).label(tr!("remote.devices.revoke")),
-            cx
+            compact, cx
         )
         .on_click(revoke)
     )

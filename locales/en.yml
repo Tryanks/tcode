@@ -2313,7 +2313,7 @@ hosts:
     unconfirmed: "The pairing could not be confirmed; try again with a new invitation."
     busy: "The machine could not record the pairing; try again."
     lost: "Lost the connection to the machine: %{reason}"
-    disabled: "This machine is not accepting new devices; turn on Accept new devices there."
+    disabled: "That machine is not accepting new devices. Update Tcode on it, then try again."
     address: "Machine's IP address"
     address_description: "Nothing found the machine on this network; enter the IP address from its network settings."
     address_placeholder: "192.168.1.20"
@@ -2527,13 +2527,6 @@ group:
     confirm: "Create group"
   join:
     action: "Join group"
-    title: "Join a machine group"
-    placeholder: "tcode://pair?…"
-    address: "Machine's IP address (optional)"
-    confirm: "Join group"
-    not_a_group_link: "That is not the invitation of a machine in a group."
-    joined: "Joined «%{name}»"
-    open: "Let the group's machines use this computer"
   machines:
     section: "Machines"
     this: "This machine"

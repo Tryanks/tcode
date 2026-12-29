@@ -9,7 +9,7 @@ use super::hosting::{
     RemoteController, apply_hosting_settings, custom_traverse_url, field_labels,
     reflowing_field_row,
 };
-use crate::material::StatusTone;
+use crate::material::{StatusTone, outlined_action};
 use crate::settings_rows::ToggleRow;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
@@ -349,8 +349,7 @@ impl TraversePanel {
             Some(Err(error)) => Some(error.clone()),
             _ => None,
         };
-        let add = Button::new("remote-traverse-add")
-            .ghost_outline_compact()
+        let add = outlined_action(Button::new("remote-traverse-add"), compact, cx)
             .icon(IconName::Plus)
             .label(t!("add"))
             .disabled(!matches!(addition, Some(Ok(_))))

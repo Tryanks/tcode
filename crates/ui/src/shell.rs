@@ -495,6 +495,20 @@ pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
     });
 }
 
+pub(crate) fn take_requested_group(cx: &mut App) -> Option<String> {
+    let window_state = current_shell(cx)?.read(cx).window_state.clone();
+    window_state.read(cx).pending_settings_group.as_ref()?;
+    window_state.update(cx, |state, _| state.pending_settings_group.take())
+}
+
+pub(crate) fn open_add_machine(cx: &mut App) {
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    let window_state = shell.read(cx).window_state.clone();
+    window_state.update(cx, |state, cx| state.go(Destination::Pair, cx));
+}
+
 pub(crate) fn settings_offer_update(cx: &App) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).offers_update(cx))
 }

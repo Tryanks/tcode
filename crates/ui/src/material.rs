@@ -1144,13 +1144,12 @@ impl MachineFace {
         use unicode_segmentation::UnicodeSegmentation as _;
         Self::Text(icon.map_or_else(
             || {
-                title
-                    .trim()
-                    .graphemes(true)
-                    .next()
-                    .unwrap_or_default()
-                    .to_uppercase()
-                    .into()
+                let mut characters = title.trim().graphemes(true);
+                let first = characters.next().unwrap_or_default();
+                let second = characters.next().filter(|second| {
+                    first.is_ascii() && second.chars().all(|c| c.is_ascii_alphanumeric())
+                });
+                format!("{first}{}", second.unwrap_or_default()).into()
             },
             |icon| icon.to_owned().into(),
         ))
@@ -1158,6 +1157,7 @@ impl MachineFace {
 }
 
 pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
+    use unicode_segmentation::UnicodeSegmentation as _;
     let theme = cx.theme();
     let square = gpui_base::h_flex()
         .flex_none()
@@ -1173,7 +1173,17 @@ pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
         MachineFace::Glyph(icon) => {
             square.child(crate::icon::Icon::new(icon.clone()).size(size * 0.6))
         }
-        MachineFace::Text(text) => square.child(text.clone()),
+        MachineFace::Text(text) => {
+            let share = if text.graphemes(true).nth(1).is_some() {
+                0.5
+            } else {
+                0.65
+            };
+            square
+                .text_size(size * share)
+                .line_height(size)
+                .child(text.clone())
+        }
     }
 }
 
@@ -1243,11 +1253,15 @@ pub fn flat_note(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div 
         .child(text.into())
 }
 
-pub fn quiet_action(button: Button, cx: &App) -> Button {
+pub fn quiet_action(button: Button, compact: bool, cx: &App) -> Button {
+    button.text().compact().text_secondary(compact, cx)
+}
+
+pub fn outlined_action(button: Button, compact: bool, cx: &App) -> Button {
     button
-        .text()
-        .compact()
-        .text_color(cx.theme().muted_foreground)
+        .ghost_outline_compact()
+        .text_secondary(compact, cx)
+        .text_color(cx.theme().foreground)
 }
 
 pub fn group_chip(id: impl Into<SharedString>, name: SharedString, selected: bool) -> Button {

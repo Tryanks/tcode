@@ -7,7 +7,9 @@ use tcode_protocol::{
 };
 
 use super::qr::beside_qr;
-use crate::material::{MachineFace, flat_children, flat_labels, flat_row, quiet_action};
+use crate::material::{
+    MachineFace, flat_children, flat_labels, flat_row, outlined_action, quiet_action,
+};
 use crate::settings_rows::ToggleRow;
 use crate::store::WorkspaceStore;
 use crate::widgets::choice::{Choice, ChoiceGroup};
@@ -30,15 +32,22 @@ pub(super) fn own_interface(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
             .is_some_and(|attachment| attachment.host().fixed_machine())
 }
 
+#[expect(dead_code, reason = "the Add flow of rr/u3 calls it once merged")]
 pub(super) fn joining_access(roles: Option<MachineRoles>, open: bool) -> GroupAccess {
-    let choice = match (open, roles.is_some_and(|roles| roles.invisible)) {
-        (false, _) => GroupChoice::Closed,
-        (true, true) => GroupChoice::Custom,
-        (true, false) => GroupChoice::Follow,
-    };
-    GroupAccess {
-        choice,
-        custom: None,
+    let closed = roles.filter(|roles| roles.invisible);
+    match (open, closed) {
+        (false, _) => GroupAccess {
+            choice: GroupChoice::Closed,
+            custom: None,
+        },
+        (true, Some(roles)) => GroupAccess {
+            choice: GroupChoice::Custom,
+            custom: Some(MachineRoles {
+                invisible: false,
+                ..roles
+            }),
+        },
+        (true, None) => GroupAccess::default(),
     }
 }
 
@@ -338,9 +347,8 @@ pub(super) fn default_block(
 
 pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
 
-pub(super) fn new_invitation_button(on_new: NewInvitation) -> Button {
-    Button::new_dbg("remote-new-invitation")
-        .ghost_outline_compact()
+pub(super) fn new_invitation_button(on_new: NewInvitation, compact: bool, cx: &App) -> Button {
+    outlined_action(Button::new_dbg("remote-new-invitation"), compact, cx)
         .label(tr!("remote.invite.new"))
         .on_click(move |_, window, cx| on_new(window, cx))
 }
@@ -375,6 +383,7 @@ pub(super) fn invitation_card(
         };
         quiet_action(
             Button::new_dbg("remote-invitation-show-qr").label(label),
+            compact,
             cx,
         )
         .on_click(move |_, _, cx| {
@@ -391,8 +400,7 @@ pub(super) fn invitation_card(
             .gap_2()
             .flex_wrap()
             .items_center(),
-        Button::new_dbg("remote-copy-invitation")
-            .ghost_outline_compact()
+        outlined_action(Button::new_dbg("remote-copy-invitation"), compact, cx)
             .label(tr!("remote.invite.copy"))
             .on_click(move |_, window, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
@@ -402,9 +410,9 @@ pub(super) fn invitation_card(
         ..toggle_qr
     );
     let text = kids!(
-        v_flex().w_full().grow_min().gap_2(),
+        h_flex().w_full().flex_wrap().gap_2().items_center(),
         kids!(
-            v_flex().w_full().min_w_0(),
+            v_flex().flex_1().min_w(px(200.)),
             fade_mono(link.to_owned(), compact, cx),
             crate::typography::secondary(standing, compact, cx)
         ),

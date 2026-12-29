@@ -1364,7 +1364,11 @@ impl RemotePanel {
                 link,
                 *remaining,
                 None,
-                vec![access::new_invitation_button(hosting::new_invitation())],
+                vec![access::new_invitation_button(
+                    hosting::new_invitation(),
+                    compact,
+                    cx,
+                )],
                 self.motion
                     .reflow_in("hosts-invite-qr", u64::from(compact), window, cx),
                 compact,
@@ -1379,7 +1383,7 @@ impl RemotePanel {
             cx,
             |_, cx| {
                 access::no_invitation_row(
-                    access::new_invitation_button(hosting::new_invitation()),
+                    access::new_invitation_button(hosting::new_invitation(), compact, cx),
                     compact,
                     cx,
                 )

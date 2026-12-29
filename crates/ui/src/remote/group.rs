@@ -13,12 +13,12 @@ use super::spaces::{Resolve, Spaces, SpacesObserver};
 use super::updates::{MachineUpdates, Offer, offer, reason_line};
 use super::{ClientAttachment, HostRequest, Submit, open_input_dialog, report, submit_actions};
 use crate::material::{
-    flat_labels, flat_note, flat_row, flat_section, group_chip, quiet_action, section_gap, tag,
+    MachineFace, flat_labels, flat_note, flat_row, flat_section, group_chip, outlined_action,
+    quiet_action, section_gap, tag,
 };
-use crate::overlay::Notification;
 use crate::store::WorkspaceStore;
 use crate::widgets::checkbox::Checkbox;
-use crate::widgets::input::{Input, InputState};
+use crate::widgets::input::InputState;
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::switch::Switch;
 
@@ -272,7 +272,13 @@ impl GroupSection {
         });
     }
 
-    fn bar(&self, spaces: &Entity<Spaces>, own: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn bar(
+        &self,
+        spaces: &Entity<Spaces>,
+        own: bool,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = self.page(cx).map(|page| page.group.id);
         let chips: Vec<_> = spaces
             .read(cx)
@@ -293,18 +299,14 @@ impl GroupSection {
             h_flex().w_full().flex_wrap().gap_2().items_center(),
             ..chips,
             div().flex_1(),
-            if own => Button::new_dbg("group-create")
-                .ghost_outline_compact()
+            if own => outlined_action(Button::new_dbg("group-create"), compact, cx)
                 .label(t!("create.action"))
                 .on_click(clone_move!(spaces => move |_, window, cx| {
                     open_create(spaces.clone(), window, cx)
                 })),
-            if own => Button::new_dbg("group-join")
-                .ghost_outline_compact()
+            if own => outlined_action(Button::new_dbg("group-join"), compact, cx)
                 .label(t!("join.action"))
-                .on_click(clone_move!(spaces => move |_, window, cx| {
-                    open_join(spaces.clone(), window, cx)
-                }))
+                .on_click(|_, _, cx| crate::shell::open_add_machine(cx))
         )
         .into_any_element()
     }
@@ -339,7 +341,7 @@ impl GroupSection {
                 .child(format!("· {machines} · {devices}")),
             if page.speaks_groups => quiet_action(
                 Button::new_dbg("group-rename").label(tr!("machines.label.rename")),
-                cx
+                compact, cx
             )
             .on_click(move |_, window, cx| open_rename(&rename, window, cx))
         )
@@ -369,6 +371,7 @@ impl GroupSection {
                 let reached = issuer.and_then(|issuer| spaces_on(page, issuer, cx));
                 let revoke = quiet_action(
                     Button::new_dbg("group-invitation-revoke").label(tr!("remote.invite.revoke")),
+                    compact,
                     cx,
                 );
                 let revoke = match reached {
@@ -395,9 +398,9 @@ impl GroupSection {
             window,
             cx,
             |_, cx| {
-                let create = Button::new_dbg("group-invitation-create")
-                    .ghost_outline_compact()
-                    .label(t!("invitation.create"));
+                let create =
+                    outlined_action(Button::new_dbg("group-invitation-create"), compact, cx)
+                        .label(t!("invitation.create"));
                 let create = match issuer(page, cx) {
                     Some(spaces) => create.on_click(move |_, window, cx| {
                         act_in(&spaces, &id, GroupAction::NewInvitation, window, cx)
@@ -443,16 +446,18 @@ impl GroupSection {
             .anchor(gpui::Anchor::TopRight)
             .bottom_sheet_if(compact, title.clone())
             .trigger(
-                Button::new_dbg("group-choice")
-                    .ghost_outline_compact()
+                outlined_action(Button::new_dbg("group-choice"), compact, cx)
+                    .aria_label(format!("{title}: {label}"))
                     .child(fade_text(label))
                     .child(muted_icon(IconName::ChevronDown, cx)),
             )
-            .on_open_change(move |_, _, cx| {
-                let _ = opened.update(cx, |section, cx| {
-                    section.editing = false;
-                    cx.notify();
-                });
+            .on_open_change(move |open, _, cx| {
+                if *open {
+                    let _ = opened.update(cx, |section, cx| {
+                        section.editing = false;
+                        cx.notify();
+                    });
+                }
             })
             .content(move |_, window, cx| {
                 let popover = cx.entity().downgrade();
@@ -526,6 +531,10 @@ impl GroupSection {
                                 );
                             }
                             if choice == GroupChoice::Custom {
+                                if let Some(popover) = popover.upgrade() {
+                                    let focus = gpui::Focusable::focus_handle(popover.read(cx), cx);
+                                    window.focus(&focus, cx);
+                                }
                                 let _ = section.update(cx, |section, cx| {
                                     section.editing = true;
                                     cx.notify();
@@ -740,8 +749,7 @@ impl GroupSection {
                     flat_labels(device.label.clone(), brought, compact, cx),
                     kids!(
                         h_flex().flex_none().gap_2().items_center(),
-                        if device.declined => Button::new_dbg(ss!("group-admit-{id}"))
-                            .ghost_outline_compact()
+                        if device.declined => outlined_action(Button::new_dbg(ss!("group-admit-{id}")), compact, cx)
                             .label(t!("devices.admit"))
                             .on_click(clone_move!(id => move |_, window, cx| {
                                 admit.act(GroupAction::Admit(id.clone()), window, cx);
@@ -749,7 +757,7 @@ impl GroupSection {
                         quiet_action(
                             Button::new_dbg(ss!("group-device-remove-{id}"))
                                 .label(t!("remove_device.action")),
-                            cx
+                            compact, cx
                         )
                             .on_click(move |_, window, cx| {
                                 confirm_device_removal(&remove, &removed, window, cx)
@@ -767,8 +775,7 @@ impl GroupSection {
     fn leave(&self, page: &Page, compact: bool, cx: &App) -> AnyElement {
         let label = SharedString::from(ts!("leave", name = page.group.name.clone()));
         let page = page.clone();
-        let leave = Button::new_dbg("group-leave")
-            .ghost_outline_compact()
+        let leave = outlined_action(Button::new_dbg("group-leave"), compact, cx)
             .text_color(cx.theme().danger_foreground)
             .label(label)
             .on_click(move |_, window, cx| {
@@ -822,6 +829,9 @@ impl GroupSection {
 impl gpui::Render for GroupSection {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
+        if let Some(group) = crate::shell::take_requested_group(cx) {
+            choose(group, cx);
+        }
         let spaces = (self.resolve)(&self.store, cx);
         self.observer.watch(spaces.as_ref(), cx);
         let section = on_actions!(
@@ -837,7 +847,7 @@ impl gpui::Render for GroupSection {
             return section;
         }
         let own = access::own_interface(&self.store, cx);
-        let bar = self.bar(&spaces, own, cx);
+        let bar = self.bar(&spaces, own, compact, cx);
         let page = self.page(cx);
         if page.is_none() {
             super::sync_countdown(&mut self.ticker, false, cx);
@@ -967,13 +977,7 @@ fn brought_line(compact: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn enter(
-    spaces: &Entity<Spaces>,
-    action: GroupAction,
-    entered: fn(&str) -> Option<String>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn create(spaces: &Entity<Spaces>, name: String, window: &mut Window, cx: &mut App) {
     use crate::WindowSpawnExt as _;
     let before: Vec<String> = spaces
         .read(cx)
@@ -981,23 +985,21 @@ fn enter(
         .iter()
         .map(|group| group.id.clone())
         .collect();
-    let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+    let task = spaces.update(cx, |spaces, cx| {
+        spaces.act_group(GroupAction::Create { name }, cx)
+    });
     window.spawn_then(
         cx,
         task,
         move |result: Result<HostingState, String>, window, cx| match result {
             Ok(state) => {
-                let Some(group) = state
+                let made = state
                     .groups
                     .into_iter()
                     .chain(state.group)
-                    .find(|group| !before.contains(&group.id))
-                else {
-                    return;
-                };
-                choose(group.id, cx);
-                if let Some(note) = entered(&group.name) {
-                    window.push_notification(Notification::info(note), cx);
+                    .find(|group| !before.contains(&group.id));
+                if let Some(group) = made {
+                    choose(group.id, cx);
                 }
             }
             Err(error) => window.notify_error(t!("failed", error = error), cx),
@@ -1005,7 +1007,7 @@ fn enter(
     );
 }
 
-fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
+pub(super) fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
     let brings = brings_devices(&spaces, cx);
     open_input_dialog(
@@ -1025,13 +1027,7 @@ fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
             if typed.is_empty() {
                 return false;
             }
-            enter(
-                &spaces,
-                GroupAction::Create { name: typed },
-                |_| None,
-                window,
-                cx,
-            );
+            create(&spaces, typed, window, cx);
             true
         },
         window,
@@ -1062,76 +1058,7 @@ fn open_rename(page: &Page, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
-    let link = cx.new(|cx| InputState::new(window, cx).placeholder(t!("join.placeholder")));
-    let address =
-        cx.new(|cx| InputState::new(window, cx).placeholder(tr!("hosts.pair.address_placeholder")));
-    let brings = brings_devices(&spaces, cx);
-    let open = Rc::new(std::cell::Cell::new(true));
-    let submit: Submit = Rc::new(clone_move!(link, address, open => move |window, cx| {
-        let typed = link.read(cx).value().trim().to_owned();
-        if typed.is_empty() {
-            return false;
-        }
-        if !tcode_client::pairing::parse_pair_url(&typed)
-            .is_some_and(|invite| invite.group.is_some())
-        {
-            window.notify_error(t!("join.not_a_group_link"), cx);
-            return false;
-        }
-        let address = address.read(cx).value().trim().to_owned();
-        let access = access::joining_access(spaces.read(cx).roles(), open.get());
-        enter(
-            &spaces,
-            GroupAction::Join {
-                link: typed,
-                address: (!address.is_empty()).then_some(address),
-                access: Some(access),
-            },
-            |name| Some(ts!("join.joined", name = name)),
-            window,
-            cx,
-        );
-        true
-    }));
-    let (link_field, address_field) = (link.clone(), address.clone());
-    window.open_dialog(cx, move |dialog, _, _| {
-        let (link_field, address_field) = (link_field.clone(), address_field.clone());
-        let open = open.clone();
-        submit_actions(
-            dialog
-                .title(ts!("join.title"))
-                .content(move |content, window, cx| {
-                    let compact = crate::window_seam::window_is_compact(window, cx);
-                    let toggled = open.clone();
-                    content.child(kids!(
-                        v_flex().gap_3().dbg("group-join-dialog"),
-                        Input::new(&link_field),
-                        crate::typography::caption(fade_text(t!("join.address")), cx),
-                        Input::new(&address_field),
-                        crate::settings_rows::ToggleRow::new(
-                            "group-join-open",
-                            t!("join.open"),
-                            open.get(),
-                            compact,
-                            move |on: &bool, window, _| {
-                                toggled.set(*on);
-                                window.refresh();
-                            },
-                        )
-                        .flat(),
-                        if brings => brought_line(compact, cx)
-                    ))
-                }),
-            "group-join",
-            t!("join.confirm").into(),
-            submit.clone(),
-        )
-    });
-    link.update(cx, |link, cx| link.focus(window, cx));
-}
-
-fn open_remove_machine(
+pub(super) fn open_remove_machine(
     spaces: Entity<Spaces>,
     machine: &GroupMachineInfo,
     group: &GroupInfo,
@@ -1319,7 +1246,10 @@ pub(crate) fn open_icon(
             "group-icon",
             tr_s!("machines.icon.title", name = machine.title()),
         ),
-        machine.name.trim().chars().take(1).collect(),
+        match MachineFace::named(machine.title(), None) {
+            MachineFace::Text(text) => text.into(),
+            MachineFace::Glyph(_) => String::new(),
+        },
         machine.icon.as_deref(),
         move |icon| GroupAction::SetIcon {
             machine: id.clone(),

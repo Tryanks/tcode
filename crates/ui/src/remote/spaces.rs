@@ -906,7 +906,13 @@ fn link_block(
             cx,
         )
         .zip(regenerate.clone())
-        .map(|(fix, regenerate)| fix.fade(regenerate_button(regenerate).ghost_outline_compact()));
+        .map(|(fix, regenerate)| {
+            fix.fade(crate::material::outlined_action(
+                regenerate_button(regenerate),
+                compact,
+                cx,
+            ))
+        });
         shown.fold(kids!(
             h_flex().w_full().gap_3().items_center().flex_wrap(),
             div()
@@ -924,12 +930,23 @@ fn link_block(
         let actions = h_flex()
             .gap_2()
             .flex_wrap()
-            .child_if(copy, || Button::new(ss!("space-copy-{}", space.id))
-                        .ghost_outline_compact()
-                        .label(t!("link.copy"))
-                        .on_click(clone_move!(link => move |_, window, cx| copy_link(link.clone(), window, cx))),)
+            .child_if(copy, || {
+                crate::material::outlined_action(
+                    Button::new(ss!("space-copy-{}", space.id)),
+                    compact,
+                    cx,
+                )
+                .label(t!("link.copy"))
+                .on_click(
+                    clone_move!(link => move |_, window, cx| copy_link(link.clone(), window, cx)),
+                )
+            })
             .when_some(regenerate.clone(), |actions, regenerate| {
-                actions.child(crate::material::quiet_action(regenerate_button(regenerate), cx))
+                actions.child(crate::material::quiet_action(
+                    regenerate_button(regenerate),
+                    compact,
+                    cx,
+                ))
             });
         let text = kids!(
             v_flex().w_full().grow_min().gap_3(),
@@ -938,8 +955,16 @@ fn link_block(
             if has_actions => actions
         );
         shown.fold(
-            super::qr::beside_qr(id("qr-code"), reflow, text, Some(&link), compact, window, cx)
-                .dbg("space-link"),
+            super::qr::beside_qr(
+                id("qr-code"),
+                reflow,
+                text,
+                Some(&link),
+                compact,
+                window,
+                cx,
+            )
+            .dbg("space-link"),
         )
     });
     kids!(v_flex().w_full(), ..reason, ..qr).into_any_element()
@@ -980,7 +1005,8 @@ mod section {
     use super::*;
     use crate::icon::IconName;
     use crate::material::{
-        flat_children, flat_labels, flat_note, flat_row, flat_section, quiet_action,
+        flat_children, flat_labels, flat_note, flat_row, flat_section, outlined_action,
+        quiet_action,
     };
     use crate::remote::access::stacking_row;
     use crate::scroll::ScrollableElement as _;
@@ -1166,8 +1192,7 @@ mod section {
                 },
             )
             .render(v_flex().w_full());
-            let new = Button::new_dbg("spaces-new")
-                .ghost_outline_compact()
+            let new = outlined_action(Button::new_dbg("spaces-new"), compact, cx)
                 .label(t!("new"))
                 .on_click(cx.listener(|section, _, window, cx| section.create(window, cx)));
             flat_section(
@@ -1243,12 +1268,15 @@ mod section {
                                 .grow_min()
                                 .text_secondary(compact, cx)
                                 .child(tr!("space_policy.agents.every")),
-                            Button::new(ss!("space-agents-choose-{space_id}"))
-                                .ghost_outline_compact()
-                                .label(tr!("space_policy.agents.choose"))
-                                .on_click(move |_, window, cx| {
-                                    window.dispatch_action(Box::new(action.clone()), cx)
-                                })
+                            outlined_action(
+                                Button::new(ss!("space-agents-choose-{space_id}")),
+                                compact,
+                                cx
+                            )
+                            .label(tr!("space_policy.agents.choose"))
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(Box::new(action.clone()), cx)
+                            })
                         )
                         .into_any_element(),
                     );
@@ -1687,11 +1715,14 @@ mod section {
                 })
                 .collect();
             let add = checked_menu(
-                Button::new(ss!("space-add-project-{space_id}"))
-                    .ghost_outline_compact()
-                    .icon(IconName::Plus)
-                    .label(t!("projects.add"))
-                    .disabled(options.is_empty()),
+                outlined_action(
+                    Button::new(ss!("space-add-project-{space_id}")),
+                    compact,
+                    cx,
+                )
+                .icon(IconName::Plus)
+                .label(t!("projects.add"))
+                .disabled(options.is_empty()),
                 options,
             );
             let (spaces, hidden_id, hidden) = (
@@ -1787,8 +1818,7 @@ mod section {
                     let move_to = (!others.is_empty()).then(|| {
                         let device_id = member.id.clone();
                         let others = others.to_vec();
-                        Button::new(ss!("member-move-{}", member.id))
-                            .ghost_compact()
+                        quiet_action(Button::new(ss!("member-move-{}", member.id)), compact, cx)
                             .label(t!("members.move"))
                             .dropdown_menu(move |mut menu, _, _| {
                                 for (space_id, name) in &others {
@@ -1818,6 +1848,7 @@ mod section {
                         quiet_action(
                             Button::new_dbg(ss!("member-remove-{}", member.id))
                                 .label(t!("members.remove")),
+                            compact,
                             cx,
                         )
                         .on_click(cx.listener(
@@ -1947,17 +1978,19 @@ mod section {
             let (spaces, renamed) = (self.spaces.clone(), space.clone());
             let rename = quiet_action(
                 Button::new_dbg(ss!("space-rename-{}", space.id)).label(t!("rename")),
+                compact,
                 cx,
             )
             .on_click(move |_, window, cx| open_rename(spaces.clone(), &renamed, window, cx));
             let (spaces, deleted) = (self.spaces.clone(), space.clone());
-            let delete = Button::new_dbg(ss!("space-delete-{}", space.id))
-                .ghost_outline_compact()
-                .text_color(cx.theme().danger_foreground)
-                .label(t!("delete"))
-                .on_click(move |_, window, cx| {
-                    confirm_delete(spaces.clone(), &deleted, window, cx)
-                });
+            let delete = outlined_action(
+                Button::new_dbg(ss!("space-delete-{}", space.id)),
+                compact,
+                cx,
+            )
+            .text_color(cx.theme().danger_foreground)
+            .label(t!("delete"))
+            .on_click(move |_, window, cx| confirm_delete(spaces.clone(), &deleted, window, cx));
             kids!(
                 flat_row(h_flex().items_center().justify_end(), compact, cx),
                 rename,
