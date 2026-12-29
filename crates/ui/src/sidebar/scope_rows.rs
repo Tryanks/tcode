@@ -1,0 +1,514 @@
+use super::*;
+use crate::motion::Instant;
+use crate::remote::{ClientAttachment, HostRequest};
+use crate::scope::{ChoiceKind, StripEntry};
+use gpui::{AvailableSpace, StatefulInteractiveElement as _};
+use unicode_segmentation::UnicodeSegmentation as _;
+
+const WIDE_CELL: f32 = 28.;
+const REVEAL_MARGIN: f32 = 28.;
+
+#[derive(Clone, Copy)]
+pub(super) enum StripReveal {
+    Pending,
+    Gliding {
+        from: Pixels,
+        to: Pixels,
+        since: Instant,
+    },
+}
+
+#[derive(Clone)]
+struct StripMachine {
+    entry: StripEntry,
+    state: SharedString,
+    offline: bool,
+    asks_user: bool,
+}
+
+struct Strip {
+    all: bool,
+    selected: Option<HostKey>,
+    machines: Vec<StripMachine>,
+    this_machine: Option<StripMachine>,
+}
+
+impl Strip {
+    fn asks_user(&self) -> bool {
+        self.machines
+            .iter()
+            .chain(&self.this_machine)
+            .any(|machine| machine.asks_user)
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        self.machines
+            .iter()
+            .position(|machine| Some(&machine.entry.key) == self.selected.as_ref())
+    }
+
+    fn split(&self, slots: usize) -> (Vec<&StripMachine>, Vec<&StripMachine>) {
+        if self.machines.len() <= slots {
+            return (self.machines.iter().collect(), Vec::new());
+        }
+        let (shown, rest) = self.machines.split_at(slots.saturating_sub(1));
+        let (mut shown, mut rest): (Vec<_>, Vec<_>) =
+            (shown.iter().collect(), rest.iter().collect());
+        if let Some(hidden) = self
+            .selected_index()
+            .and_then(|index| index.checked_sub(shown.len()))
+            && let Some(last) = shown.last_mut()
+        {
+            let displaced = std::mem::replace(last, rest.remove(hidden));
+            rest.insert(0, displaced);
+        }
+        (shown, rest)
+    }
+}
+
+pub(super) fn request(request: HostRequest, window: &mut Window, cx: &mut App) {
+    cx.global::<ClientAttachment>().requester()(request, window, cx);
+}
+
+fn monogram(entry: &StripEntry) -> SharedString {
+    entry.icon.clone().unwrap_or_else(|| {
+        entry
+            .title
+            .graphemes(true)
+            .next()
+            .unwrap_or_default()
+            .to_uppercase()
+            .into()
+    })
+}
+
+impl SessionsSidebar {
+    pub(super) fn render_scope_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let view = self.scope_view.as_ref()?;
+        if view.choices.len() < 2 {
+            return None;
+        }
+        let compact = self.compact(cx);
+        let title = view
+            .choices
+            .iter()
+            .find(|choice| choice.scope == view.selected)
+            .map(|choice| choice.title.clone())
+            .unwrap_or_default();
+        let (choices, selected) = (view.choices.clone(), view.selected.clone());
+        let trigger = kids!(
+            selectable_row(
+                crate::material::accessible_clickable(
+                    h_flex(),
+                    "sidebar-scope",
+                    Role::Button,
+                    title.clone(),
+                    cx,
+                ),
+                false,
+                compact,
+                cx,
+            )
+            .dbg("sidebar-scope")
+            .w_full()
+            .cursor_pointer()
+            .text_body(compact, cx),
+            div()
+                .min_w_0()
+                .font_semibold()
+                .child(crate::widgets::fade_text(title)),
+            crate::muted_icon(IconName::ChevronDown, cx).flex_none()
+        )
+        .dropdown_menu(move |menu, _, _| {
+            let mut section = None;
+            choices
+                .iter()
+                .fold(menu, |menu, choice| {
+                    let entered = section.replace(choice.kind) != Some(choice.kind);
+                    let caption = match choice.kind {
+                        ChoiceKind::All => None,
+                        ChoiceKind::Group => Some(tr!("sidebar.scope_groups")),
+                        ChoiceKind::Direct => Some(tr!("sidebar.scope_direct")),
+                        ChoiceKind::Space => Some(tr!("sidebar.scope_spaces")),
+                    };
+                    menu.when_some(caption.filter(|_| entered), |menu, caption| {
+                        menu.separator().label(caption)
+                    })
+                    .menu_with_check_and_detail(
+                        choice.title.clone(),
+                        choice.machines.to_string(),
+                        choice.scope == selected,
+                        SelectScope(choice.scope.clone()),
+                    )
+                })
+                .separator()
+                .menu(tr!("sidebar.scope_manage"), ManageHosts)
+        })
+        .touch(compact);
+        Some(
+            self.scope_frame(compact, cx)
+                .child(trigger)
+                .into_any_element(),
+        )
+    }
+
+    fn scope_frame(&self, compact: bool, cx: &App) -> gpui::Div {
+        let spacing = &cx.theme().tokens.spacing;
+        div()
+            .w_full()
+            .flex_none()
+            .px(if compact {
+                px(COMPACT_PAGE_INSET)
+            } else {
+                spacing.sm
+            })
+            .pb(spacing.xs)
+    }
+
+    fn strip(&mut self, cx: &mut Context<Self>) -> Option<Strip> {
+        let view = self.scope_view.as_ref()?;
+        let (entries, selected) = (view.strip.clone(), view.machine.clone());
+        if entries.is_empty() {
+            return None;
+        }
+        let lists = self.host_lists(cx);
+        let machine = |entry: StripEntry| {
+            let store = self.store_of(&entry.key);
+            let (state, offline) = match &store {
+                Some(store) => {
+                    let store = store.read(cx);
+                    (
+                        crate::remote::connection_label(store, cx).into(),
+                        host_down(store),
+                    )
+                }
+                None => (tr!("remote.path.offline").into(), true),
+            };
+            StripMachine {
+                asks_user: !offline
+                    && lists
+                        .iter()
+                        .any(|lists| lists.host == entry.key && lists.asks_user()),
+                entry,
+                state,
+                offline,
+            }
+        };
+        let (this_machine, machines): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .map(machine)
+            .partition(|machine| machine.entry.this_machine);
+        Some(Strip {
+            all: selected.is_none(),
+            selected,
+            machines,
+            this_machine: this_machine.into_iter().next(),
+        })
+    }
+
+    pub(super) fn render_machine_strip(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let strip = self.strip(cx)?;
+        let compact = self.compact(cx);
+        let frame = self.scope_frame(compact, cx);
+        let body = if compact {
+            self.render_scrolling_strip(&strip, window, cx)
+        } else {
+            gpui::canvas(
+                cx.processor(move |this, bounds: gpui::Bounds<Pixels>, window, cx| {
+                    let mut row = this.render_fitted_strip(&strip, bounds.size.width, window, cx);
+                    row.prepaint_as_root(
+                        bounds.origin,
+                        bounds.size.map(AvailableSpace::Definite),
+                        window,
+                        cx,
+                    );
+                    row
+                }),
+                |_, mut row, window, cx| row.paint(window, cx),
+            )
+            .w_full()
+            .h(px(WIDE_CELL))
+            .into_any_element()
+        };
+        Some(frame.child(body).into_any_element())
+    }
+
+    fn render_fitted_strip(
+        &self,
+        strip: &Strip,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let gap = cx.theme().tokens.spacing.xs;
+        let fixed = 1 + usize::from(strip.this_machine.is_some());
+        let cells = ((width + gap) / (px(WIDE_CELL) + gap)) as usize;
+        let (shown, rest) = strip.split(cells.saturating_sub(fixed));
+        let more = (!rest.is_empty()).then(|| {
+            let items: Vec<_> = rest
+                .iter()
+                .map(|machine| (machine.entry.clone(), machine.state.clone()))
+                .collect();
+            self.strip_cell(
+                "sidebar-strip-more",
+                tr!("sidebar.scope_more_machines").into(),
+                false,
+                rest.iter().any(|machine| machine.asks_user),
+                window,
+                cx,
+            )
+            .child(crate::muted_icon(IconName::Ellipsis, cx))
+            .dropdown_menu(move |menu, _, _| {
+                items.iter().fold(menu, |menu, (entry, state)| {
+                    menu.menu_with_check_and_detail(
+                        entry.title.clone(),
+                        state.clone(),
+                        false,
+                        SelectMachine(entry.key.clone()),
+                    )
+                })
+            })
+        });
+        let shown: Vec<_> = shown
+            .into_iter()
+            .map(|machine| self.machine_cell(strip, machine, window, cx))
+            .collect();
+        let this_machine = strip
+            .this_machine
+            .as_ref()
+            .map(|machine| self.machine_cell(strip, machine, window, cx));
+        kids!(
+            h_flex().size_full().items_center().gap(gap),
+            self.all_cell(strip, window, cx),
+            ..shown,
+            ..more,
+            div().flex_1(),
+            ..this_machine
+        )
+        .into_any_element()
+    }
+
+    fn render_scrolling_strip(
+        &mut self,
+        strip: &Strip,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let gap = cx.theme().tokens.spacing.sm;
+        self.advance_strip_reveal(window, cx);
+        let cells: Vec<_> = strip
+            .machines
+            .iter()
+            .map(|machine| self.machine_cell(strip, machine, window, cx))
+            .collect();
+        let selected = strip.selected_index();
+        let this_machine = strip
+            .this_machine
+            .as_ref()
+            .map(|machine| self.machine_cell(strip, machine, window, cx));
+        kids!(
+            h_flex().w_full().items_center().gap(gap),
+            self.all_cell(strip, window, cx),
+            kids!(
+                div().relative().flex_1().min_w_0(),
+                h_flex()
+                    .id("compact-machine-strip")
+                    .w_full()
+                    .gap(gap)
+                    .overflow_x_scroll_area()
+                    .track_scroll(&self.strip_scroll)
+                    .edge_fades(crate::material::content_surface(cx), px(0.))
+                    .children(cells),
+                gpui::canvas(
+                    cx.processor(move |this, _, _, cx| this.reveal_in_strip(selected, cx)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_0()
+            ),
+            ..this_machine
+        )
+        .into_any_element()
+    }
+
+    fn reveal_in_strip(&mut self, selected: Option<usize>, cx: &mut Context<Self>) {
+        if !matches!(self.strip_reveal, Some(StripReveal::Pending)) {
+            return;
+        }
+        self.strip_reveal = None;
+        let Some(cell) = selected.and_then(|index| self.strip_scroll.bounds_for_item(index)) else {
+            return;
+        };
+        let viewport = self.strip_scroll.bounds();
+        let from = self.strip_scroll.offset().x;
+        let margin = px(REVEAL_MARGIN);
+        let (first, last) = (
+            viewport.left() + margin - cell.left(),
+            viewport.right() - margin - cell.right(),
+        );
+        let to = from
+            .min(last)
+            .max(first)
+            .min(px(0.))
+            .max(-self.strip_scroll.max_offset().x);
+        if to != from {
+            self.strip_reveal = Some(StripReveal::Gliding {
+                from,
+                to,
+                since: cx.background_executor().now(),
+            });
+            cx.notify();
+        }
+    }
+
+    fn advance_strip_reveal(&mut self, window: &mut Window, cx: &App) {
+        let Some(StripReveal::Gliding { from, to, since }) = self.strip_reveal else {
+            return;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(since);
+        let progress = if cx.reduce_motion() {
+            1.
+        } else {
+            crate::motion::Curve::STEP.progress(elapsed)
+        };
+        self.strip_scroll
+            .set_offset(gpui::point(from + (to - from) * progress, px(0.)));
+        if progress < 1. {
+            window.request_animation_frame();
+        } else {
+            self.strip_reveal = None;
+        }
+    }
+
+    fn all_cell(
+        &self,
+        strip: &Strip,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        self.strip_cell(
+            "sidebar-strip-all",
+            tr!("sidebar.scope_all_machines").into(),
+            strip.all,
+            strip.asks_user(),
+            window,
+            cx,
+        )
+        .on_click(|_, window, cx| request(HostRequest::Machine(None), window, cx))
+        .child(Icon::new(IconName::Grid2x2))
+        .into_any_element()
+    }
+
+    fn machine_cell(
+        &self,
+        strip: &Strip,
+        machine: &StripMachine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let entry = &machine.entry;
+        let tooltip = if entry.this_machine {
+            entry.title.clone()
+        } else {
+            ss!("{}\n{}", entry.title, machine.state)
+        };
+        let theme = cx.theme();
+        let (fill, color) = (
+            theme.muted,
+            if machine.offline {
+                theme.muted_foreground
+            } else {
+                theme.foreground
+            },
+        );
+        let key = entry.key.clone();
+        let cell = self
+            .strip_cell(
+                ss!("sidebar-strip-{}", key.name()),
+                tooltip,
+                strip.selected.as_ref() == Some(&key),
+                machine.asks_user,
+                window,
+                cx,
+            )
+            .text_color(color)
+            .on_click(move |_, window, cx| {
+                request(HostRequest::Machine(Some(key.clone())), window, cx)
+            });
+        if entry.this_machine {
+            cell.child(Icon::new(IconName::Laptop)).into_any_element()
+        } else {
+            cell.bg(fill).child(monogram(entry)).into_any_element()
+        }
+    }
+
+    fn strip_cell(
+        &self,
+        id: impl Into<SharedString>,
+        tooltip: SharedString,
+        selected: bool,
+        asks_user: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::material::Clickable<gpui::Div> {
+        let id = id.into();
+        let compact = self.compact(cx);
+        let size = if compact {
+            crate::material::TOUCH_TARGET
+        } else {
+            WIDE_CELL
+        };
+        let radius = crate::material::radius_button(cx);
+        let primary = cx.theme().primary;
+        let outline = crate::motion::step(
+            (id.clone(), "outline"),
+            if selected {
+                primary
+            } else {
+                primary.opacity(0.)
+            },
+            window,
+            cx,
+        );
+        let dot = crate::motion::shown_if(ss!("{id}-asks"), asks_user, window, cx).map(|shown| {
+            shown.fade(
+                crate::material::status_chip_dot(cx.theme().warning)
+                    .dbg(format!("{id}-asks"))
+                    .absolute()
+                    .top(px(2.))
+                    .right(px(2.)),
+            )
+        });
+        let hover = cx.theme().list_hover;
+        crate::material::accessible_clickable(div(), id.clone(), Role::Button, tooltip.clone(), cx)
+            .dbg(id)
+            .aria_selected(selected)
+            .with_text_tooltip(tooltip)
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .center()
+            .rounded(radius)
+            .border_1()
+            .border_color(outline)
+            .cursor_pointer()
+            .text_body(compact, cx)
+            .font_medium()
+            .fg(cx)
+            .child(crate::motion::hover_layer(
+                None,
+                hover.opacity(0.),
+                hover,
+                radius,
+                crate::material::HOVER.into(),
+            ))
+            .children(dot)
+    }
+}

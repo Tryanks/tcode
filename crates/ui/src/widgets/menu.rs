@@ -324,6 +324,28 @@ impl PopupMenu {
         });
         self
     }
+    pub fn menu_with_check_and_detail(
+        self,
+        label: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        checked: bool,
+        action: impl Action,
+    ) -> Self {
+        let detail = detail.into();
+        let mut menu = self.menu_with_check(label, checked, action);
+        if let Some(MenuItem::Item { render, .. }) = menu.items.last_mut() {
+            *render = Some(Rc::new(move |_, cx| {
+                div()
+                    .flex_none()
+                    .ml_auto()
+                    .pl(cx.theme().tokens.spacing.md)
+                    .muted_fg(cx)
+                    .child(detail.clone())
+                    .into_any_element()
+            }));
+        }
+        menu
+    }
     pub fn menu_element<F, E>(mut self, action: impl Action, builder: F) -> Self
     where
         F: Fn(&mut Window, &mut App) -> E + 'static,

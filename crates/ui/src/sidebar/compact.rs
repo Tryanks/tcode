@@ -403,7 +403,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let mut pending: Vec<(SharedString, (ThreadKey, String))> = Vec::new();
-        for host in &self.hosts {
+        for host in self.shown_hosts() {
             let store = host.store.read(cx);
             let cached = store.sidebar_sessions();
             let loading = store.threads_loading();
@@ -501,7 +501,13 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let full_scope = self.full_scope(cx);
+        let (title, help) = if self.shown_hosts().is_empty() {
+            (tr!("remote.path.offline"), Cow::default())
+        } else if self.full_scope(cx) {
+            (tr!("mobile.projects_empty"), tr!("mobile.projects_help"))
+        } else {
+            (tr!("member.empty_title"), tr!("member.empty_description"))
+        };
         self.tidy_row_swipes(cx);
         let model = self.compact_model(Some(window), cx);
         let layout = DevicePreferences::sidebar_layout(cx);
@@ -516,16 +522,8 @@ impl SessionsSidebar {
                         .size_full()
                         .child(crate::material::empty_state(
                             Icon::new(IconName::Folder),
-                            if full_scope {
-                                tr!("mobile.projects_empty")
-                            } else {
-                                tr!("member.empty_title")
-                            },
-                            if full_scope {
-                                tr!("mobile.projects_help")
-                            } else {
-                                tr!("member.empty_description")
-                            },
+                            title,
+                            help,
                             cx,
                         ))
                         .into_any_element()
@@ -632,7 +630,7 @@ impl SessionsSidebar {
                 .bg(crate::material::content_surface(cx))
                 .fg(cx),
             cx,
-        ), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
+        ), ..self.render_scope_row(cx), ..self.render_machine_strip(window, cx), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
                 .items_center()
                 .justify_between(), crate::typography::secondary(
                     fade_text(match layout {

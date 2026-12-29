@@ -105,57 +105,62 @@ impl SessionsSidebar {
             .tooltip(t!("add_project"))
     }
 
-    pub(super) fn render_projects_header(
-        &self,
-        lead: &Entity<WorkspaceStore>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let host = lead.read(cx).host_key();
-        let sort_label = crate::settings::project_sort_label(lead.read(cx).project_sort());
-        let sort = lead.clone();
-        let one_host = !self.sectioned();
+    pub(super) fn render_projects_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sole = self
+            .sole_host()
+            .map(|host| (host.key.clone(), host.store.clone()));
         bar("sidebar-projects-header", Bar::Section, false, cx)
             .items_center()
             .justify_end()
             .child(
-                kids!(h_flex()
-                    .gap_xxs(cx), if one_host => Button::new("sort-projects")
-                                .ghost_xs()
-                                .compact()
-                                .icon(IconName::SortAscending)
-                                .tooltip(t!("sort", mode = sort_label))
-                                .on_click(move |_, _, cx| {
-                                    sort.update(cx, |store, cx| {
-                                        store.cycle_project_sort(cx);
-                                    });
-                                }), self.render_layout_toggle(SidebarLayout::Grouped, cx))
-                .when(one_host && lead.read(cx).may_operate(), |row| {
-                    let quick_chat = lead.clone();
-                    kids!(
-                        row,
-                        Button::new("quick-chat-grouped")
+                kids!(
+                    h_flex().gap_xxs(cx),
+                    ..sole.as_ref().map(|(_, store)| {
+                        let sort_label =
+                            crate::settings::project_sort_label(store.read(cx).project_sort());
+                        let sort = store.clone();
+                        Button::new("sort-projects")
                             .ghost_xs()
                             .compact()
-                            .icon(IconName::Plus)
-                            .tooltip(t!("quick_chat"))
+                            .icon(IconName::SortAscending)
+                            .tooltip(t!("sort", mode = sort_label))
                             .on_click(move |_, _, cx| {
-                                quick_chat.update(cx, |store, cx| store.start_scratch_draft(cx))
-                            }),
-                        self.add_project_button(cx).on_click(cx.listener(
-                            move |this, _, window, cx| this.add_project(&host, window, cx),
-                        ))
-                    )
-                }),
+                                sort.update(cx, |store, cx| {
+                                    store.cycle_project_sort(cx);
+                                });
+                            })
+                    }),
+                    self.render_layout_toggle(SidebarLayout::Grouped, cx)
+                )
+                .when_some(
+                    sole.filter(|(_, store)| store.read(cx).may_operate()),
+                    |row, (host, quick_chat)| {
+                        kids!(
+                            row,
+                            Button::new("quick-chat-grouped")
+                                .ghost_xs()
+                                .compact()
+                                .icon(IconName::Plus)
+                                .tooltip(t!("quick_chat"))
+                                .on_click(move |_, _, cx| {
+                                    quick_chat.update(cx, |store, cx| store.start_scratch_draft(cx))
+                                }),
+                            self.add_project_button(cx).on_click(cx.listener(
+                                move |this, _, window, cx| this.add_project(&host, window, cx),
+                            ))
+                        )
+                    },
+                ),
             )
     }
 
     fn start_flat_thread(&self, cx: &mut Context<Self>) {
-        let target = match &self.project_filter {
+        let target = match self.project_scope() {
             Some(filter) => crate::store::DraftTarget {
                 host: filter.host.clone(),
                 project_id: Some(filter.project_id.clone()),
             },
-            None if let [host] = self.hosts.as_slice()
+            None if let Some(host) = self.sole_host()
                 && let Some(project) = host.store.read(cx).sole_project() =>
             {
                 crate::store::DraftTarget {
@@ -164,7 +169,8 @@ impl SessionsSidebar {
                 }
             }
             None => {
-                let stores = self.hosts.iter().map(|host| host.store.read(cx));
+                let hosts = self.shown_hosts();
+                let stores = hosts.iter().map(|host| host.store.read(cx));
                 let Some(target) = crate::store::DraftTarget::most_recent(stores) else {
                     return;
                 };
@@ -182,7 +188,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let sectioned = self.sectioned();
-        let active_filter = self.project_filter.clone();
+        let active_filter = self.project_scope().cloned();
         let filter_icon_color = crate::motion::step(
             "sidebar-filter-icon",
             if active_filter.is_some() {
@@ -194,8 +200,8 @@ impl SessionsSidebar {
             cx,
         );
         let hosts: Vec<_> = self
-            .hosts
-            .iter()
+            .shown_hosts()
+            .into_iter()
             .map(|host| host.store.read(cx))
             .filter(|store| !sectioned || !host_down(store))
             .collect();
@@ -494,7 +500,6 @@ impl SessionsSidebar {
         let up = failure.is_none();
         let menu = HostMenu {
             host: host.clone(),
-            leave: matches!(host, HostKey::Remote(id) if !crate::machines::group_member(id, cx)),
             projects: (up && store.may_operate()).then(|| {
                 store
                     .projects()
