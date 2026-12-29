@@ -87,6 +87,8 @@ pub enum ClientLine {
         protocol_version: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<BuildVersion>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
     },
     Update {
         #[serde(flatten)]
@@ -154,6 +156,8 @@ pub enum HostLine {
         space_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<crate::group::Roster>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<crate::group::Roster>,
     },
     PairRejected {
         reason: PairRejection,
@@ -163,6 +167,8 @@ pub enum HostLine {
         protocol_version: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<crate::group::Roster>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<crate::group::Roster>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<BuildVersion>,
     },
@@ -448,8 +454,17 @@ mod tests {
                 ClientLine::Machine {
                     protocol_version: 40,
                     version: Some(build("0.6.0", UpdateMode::InPlace)),
+                    group: None,
                 },
                 json!({"type":"machine","protocol_version":40,"version":version}),
+            ),
+            (
+                ClientLine::Machine {
+                    protocol_version: 47,
+                    version: None,
+                    group: Some("home".into()),
+                },
+                json!({"type":"machine","protocol_version":47,"group":"home"}),
             ),
             (
                 ClientLine::Update {
@@ -480,6 +495,13 @@ mod tests {
             assert_eq!(serde_json::to_value(&line).unwrap(), literal);
             assert_eq!(serde_json::from_value::<ClientLine>(literal).unwrap(), line);
         }
+        let roster = |id: &str| crate::group::Roster {
+            id: id.into(),
+            name: "Home".into(),
+            direct: false,
+            title: None,
+            machines: Vec::new(),
+        };
         let managed = BuildVersion {
             update: UpdateWay {
                 command: Some("paru -Syu tcode-bin".into()),
@@ -508,8 +530,32 @@ mod tests {
                     protocol_version: 40,
                     group: None,
                     version: Some(build("0.6.0", UpdateMode::InPlace)),
+                    groups: Vec::new(),
                 },
                 json!({"type":"hello_ok","host_name":"Desk","protocol_version":40,"version":version}),
+            ),
+            (
+                HostLine::HelloOk {
+                    host_name: "Desk".into(),
+                    protocol_version: 47,
+                    group: Some(roster("home")),
+                    version: None,
+                    groups: vec![roster("home"), roster("work")],
+                },
+                json!({"type":"hello_ok","host_name":"Desk","protocol_version":47,
+                    "group":{"id":"home","name":"Home","machines":[]},
+                    "groups":[{"id":"home","name":"Home","machines":[]},{"id":"work","name":"Home","machines":[]}]}),
+            ),
+            (
+                HostLine::Paired {
+                    host_name: "Desk".into(),
+                    space_name: None,
+                    group: Some(roster("home")),
+                    groups: vec![roster("home")],
+                },
+                json!({"type":"paired","host_name":"Desk",
+                    "group":{"id":"home","name":"Home","machines":[]},
+                    "groups":[{"id":"home","name":"Home","machines":[]}]}),
             ),
             (
                 HostLine::HelloRejected {
@@ -598,6 +644,7 @@ mod tests {
         let ClientLine::Machine {
             protocol_version,
             version,
+            group: _,
         } = serde_json::from_str(r#"{"type":"machine","protocol_version":39}"#).unwrap()
         else {
             panic!("not a machine line");
@@ -621,7 +668,8 @@ mod tests {
                 host_name: "Released".into(),
                 protocol_version: 39,
                 group: None,
-                version: None
+                version: None,
+                groups: Vec::new(),
             }
         );
         assert_eq!(

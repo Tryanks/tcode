@@ -268,6 +268,7 @@ impl AppState {
         fork.resume_cursor = source.resume_cursor.clone();
         fork.session_transfer_from = source.session_transfer_from.clone();
         fork.pending_relay = source.pending_relay.clone();
+        fork.turn_reach = cx.reach.clone();
         if let Some(seat) = plan.seat {
             fork.provider = seat.provider;
             fork.model = seat.model;

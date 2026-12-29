@@ -5,7 +5,9 @@ use tcode_client::attachment::AttachmentMessage;
 use tcode_client::host::Transport;
 use tcode_client::pairing::{PairInvite, PairedHost};
 use tcode_client::{ConnectionFailure, ConnectionState};
-use tcode_protocol::{HostingAction, HostingState, ProtocolError, SpaceAction, SpaceInfo};
+use tcode_protocol::{
+    GroupAction, HostingAction, HostingState, ProtocolError, SpaceAction, SpaceInfo,
+};
 use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, PairError, TraverseHost};
 
 pub struct TestDir(pub PathBuf);
@@ -64,11 +66,34 @@ pub fn start_host(mux: HostMux, dir: &TestDir, name: &str, bind_port: Option<u16
             host_name: name.into(),
             data_dir: dir.0.clone(),
             traverse: Vec::new(),
-            pairing_enabled: true,
+            open_by_default: true,
             bind_port,
         },
     )
     .unwrap()
+}
+
+pub fn invite(host: &TraverseHost) -> PairInvite {
+    host.new_invitation().unwrap().invite
+}
+
+pub fn group_invitation(host: &TraverseHost, group: &str) -> String {
+    host.hosting(HostingAction::InGroup {
+        group: group.into(),
+        action: GroupAction::NewInvitation,
+    })
+    .unwrap()
+    .groups
+    .into_iter()
+    .find(|known| known.id == group)
+    .and_then(|known| known.invitation)
+    .unwrap()
+    .url
+}
+
+pub fn invite_to_group(host: &TraverseHost) -> String {
+    let group = host.hosting(HostingAction::State).unwrap().group.unwrap();
+    group_invitation(host, &group.id)
 }
 
 pub fn device(dir: &TestDir, name: &str) -> DeviceIdentity {

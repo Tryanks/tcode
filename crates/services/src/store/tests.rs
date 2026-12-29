@@ -1877,6 +1877,7 @@ fn a_tcode_db_from_before_queued_messages_keeps_a_thread_queue() {
         origin: tcode_core::session::MessageOrigin::Human,
         author: None,
         space: None,
+        reach: None,
         text: text.into(),
         relay_transcript: None,
         attachments: Vec::new(),

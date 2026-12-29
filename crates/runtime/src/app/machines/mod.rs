@@ -24,6 +24,7 @@ use super::*;
 pub(crate) struct MachinePeer {
     pub id: String,
     pub name: String,
+    pub group: Option<String>,
 }
 
 const SEND_AGAIN_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -100,9 +101,11 @@ impl AppState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn call_machine(
         &mut self,
         machine: &str,
+        reach: Option<Vec<String>>,
         key: Option<String>,
         request: MachineRequest,
         contact: bool,
@@ -128,6 +131,7 @@ impl AppState {
             let peer = MachinePeer {
                 id: machine.clone(),
                 name: String::new(),
+                group: None,
             };
             Ok(self.handle_machine_request(&peer, request, cx))
         } else {
@@ -136,7 +140,7 @@ impl AppState {
         HostCx::spawn_detached(cx, async move {
             let answer = match call {
                 Ok(here) => here.await,
-                Err(request) => link.call(&machine, request).await,
+                Err(request) => link.call(&machine, request, reach).await,
             };
             host_cx.enqueue(move |state, cx| {
                 let again = key
@@ -235,7 +239,7 @@ impl AppState {
         let Ok(link) = self.machine_link() else {
             return;
         };
-        let machines = link.machines(false);
+        let machines = link.machines(false, None);
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
             let Ok(machines) = machines.await else {
@@ -282,6 +286,7 @@ impl AppState {
         for machine in machines {
             self.call_machine(
                 &machine.clone(),
+                None,
                 Some(format!("ping:{machine}")),
                 MachineRequest::Ping,
                 false,

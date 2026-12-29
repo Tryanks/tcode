@@ -166,6 +166,14 @@ pub enum WorkspaceScope {
     Local,
     Host { host_id: String },
     Group { group_id: String },
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalGroup {
+    pub id: String,
+    pub name: String,
+    pub direct: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +182,10 @@ pub struct WorkspacePreference {
     pub scope: Option<WorkspaceScope>,
     #[serde(default)]
     pub hosts: Vec<WorkspaceHost>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left: Vec<String>,
+    #[serde(default, alias = "left", skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,8 +348,8 @@ pub trait ClientHost: 'static {
         Ok(None)
     }
 
-    fn local_machine_group(&self) -> Result<Option<(String, String)>, FileFailure> {
-        Ok(None)
+    fn local_machine_groups(&self) -> Result<Vec<LocalGroup>, FileFailure> {
+        Ok(Vec::new())
     }
 
     fn last_host_id(&self) -> Option<String>;

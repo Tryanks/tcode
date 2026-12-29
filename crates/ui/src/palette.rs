@@ -696,7 +696,17 @@ impl CommandPalette {
         current: Option<&DraftTarget>,
         cx: &Context<Self>,
     ) -> Group {
-        let items = draft_choices(self.hosts.iter().map(|host| host.store.read(cx)))
+        let visible = crate::machines::visible(cx);
+        let offered: Vec<&WorkspaceStore> = self
+            .hosts
+            .iter()
+            .map(|host| host.store.read(cx))
+            .filter(|store| {
+                let host = store.host_key();
+                visible.contains(&host) || current.is_some_and(|current| current.host == host)
+            })
+            .collect();
+        let items = draft_choices(offered.into_iter())
             .into_iter()
             .filter_map(|choice| {
                 let matches = fuzzy_score(query, &choice.label).is_some()

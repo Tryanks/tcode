@@ -1,4 +1,4 @@
-use tcode_client::machines::{MACHINE_REMOVED, RELATION_ENDED};
+use tcode_client::machines::{MACHINE_REMOVED, NOT_MEMBER, RELATION_ENDED};
 use tcode_core::control::{Owed, OwedItem, OwedOp, RemoteChildOp, RemoteChildState, TurnRef};
 use tcode_protocol::{MachineCaller, MachineRequest, MachineResponse};
 use tcode_services::store::Mutation;
@@ -264,6 +264,7 @@ impl AppState {
         let id = id.to_owned();
         self.call_machine(
             &owed.machine.clone(),
+            owed.reach.as_ref().and_then(Reach::limit),
             key,
             request,
             false,
@@ -418,13 +419,18 @@ impl AppState {
                     format!("that thread moved to machine {machine}; it is sent there"),
                 ))
             }
-            Heard::Removed => Delivery::Refused("that machine was removed from the group".into()),
+            Heard::Removed => {
+                Delivery::Refused("that machine is in no group with this one any more".into())
+            }
             Heard::Older => Delivery::Queued(ProtocolError::new(
                 "machine_version",
                 "that machine runs an older Tcode; it is sent when it is updated",
             )),
             Heard::Kept(error)
-                if error.code == REFUSED && matches!(owed.item, OwedItem::Op { .. }) =>
+                if (error.code == REFUSED
+                    || error.code == NOT_MEMBER
+                        && matches!(owed.reach, Some(Reach::Groups(_))))
+                    && matches!(owed.item, OwedItem::Op { .. }) =>
             {
                 self.forget_owed(&owed.id, cx);
                 Delivery::Refused(error.message)

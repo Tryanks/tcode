@@ -110,23 +110,33 @@ crate::wire::wire_types! {
     pub struct ExternalThread { pub source: SourceTool, pub file: PathBuf, pub external_id: String, pub title_hint: Option<String>, pub last_active_ms: u64, ? pub profile_id: String }
     pub struct ExternalHistory @default { pub dirs: Vec<RecentDir>, pub unreadable: Vec<String> }
     pub struct RecentDir { pub path: PathBuf, pub last_active_ms: u64, pub threads: Vec<ExternalThread> }
-    pub enum HostingAction @tagged { State, SetEnabled(bool), NewInvitation, RevokeDevice(String), Spaces(SpaceAction), Group(GroupAction) }
+    pub enum HostingAction @tagged {
+        State, SetEnabled(bool), NewInvitation, RevokeDevice(String), Spaces(SpaceAction), Group(GroupAction),
+        InGroup { group: String, action: GroupAction }, SetAccess(MachineRoles), RevokeInvitation,
+        Link { link: String, ? address: String },
+    }
     pub enum GroupAction @tagged {
         Create { name: String },
-        Join { link: String, ? address: String },
+        Join { link: String, ? address: String, ? access: GroupAccess },
         Leave, RemoveMachine(String), Admit(String),
         SetLabel { machine: String, ? label: String },
         SetAcceptThreads(bool), SetAcceptProjects(bool), SetAcceptUpdates(bool), SetDeviceAccess(GroupDeviceAccess),
         SetInbound(Inbound), SetListed(bool), SetViewOnly(bool), SetInvisible(bool),
         RemoveMachineAndDevices { machine: String, * devices: String },
+        SetAccess(GroupAccess), Rename { name: String }, SetIcon { machine: String, ? icon: String },
+        NewInvitation, RevokeInvitation, Promote { name: String }, RemoveDevice(String),
     }
     pub enum GroupDeviceAccess @copy @default @snake { #[default] Operate, View, None }
+    #[derive(PartialOrd, Ord)]
     pub enum Inbound @copy @default @snake { #[default] Off, ReadOnly, Dispatch, All }
     pub enum Hidden @copy @snake { No, FromDevices, FromGroup }
     pub struct MachineRoles @copy @default { ~ pub inbound: Inbound, ! pub listed: bool, ! pub accept_projects: bool, ! pub view_only: bool, ! pub accept_updates: bool, ! pub invisible: bool }
+    pub enum GroupChoice @copy @default @snake { #[default] Follow, Closed, Custom }
+    pub struct GroupAccess @copy @default { ~ pub choice: GroupChoice, ? pub custom: MachineRoles }
+    pub struct GroupInvitation { pub url: String, pub expires_in_secs: u64, pub by: String }
     pub struct OwnInterfaces @copy @default { ! pub window: bool, ! pub browser: bool }
-    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub accept_updates: bool, pub device_access: GroupDeviceAccess, * pub devices: GroupDeviceInfo }
-    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool, ? pub accepts_updates: bool, ? pub version: crate::BuildVersion, ? pub inbound: Inbound, ? pub hidden: Hidden }
+    pub struct GroupInfo { pub id: String, pub name: String, pub machines: Vec<GroupMachineInfo>, * pub declined: HostedDevice, pub accept_threads: bool, pub accept_projects: bool, pub accept_updates: bool, pub device_access: GroupDeviceAccess, * pub devices: GroupDeviceInfo, ! pub direct: bool, ? pub access: GroupAccess, ? pub invitation: GroupInvitation }
+    pub struct GroupMachineInfo { pub id: String, pub name: String, ! pub this_machine: bool, ? pub label: String, ? pub accepts_threads: bool, ? pub accepts_projects: bool, ? pub accepts_updates: bool, ? pub version: crate::BuildVersion, ? pub inbound: Inbound, ? pub hidden: Hidden, ? pub icon: String, ? pub device_access: GroupDeviceAccess }
     pub struct GroupDeviceInfo { pub id: String, pub name: String, ? pub platform: String, ? pub brought_by: String, ! pub window: bool }
     pub enum SpaceAction @tagged {
         Create { name: String }, Rename { id: String, name: String }, Delete { id: String },
@@ -139,7 +149,7 @@ crate::wire::wire_types! {
     pub struct SpacePolicy { pub agents: AgentScope, pub approval: SpaceApproval, pub terminals: bool, pub git_remote: bool, pub preview: bool, pub computer_use: bool, pub editor: bool }
     pub enum SpaceApproval @copy @snake { Any, NoUnrestricted, ReviewedOnly }
     pub enum DeviceAccess @default @tagged { #[default] Full, Space { space_id: String } }
-    pub struct HostingState { ? pub created_space_id: String, pub enabled: bool, pub expires_in_secs: u64, pub host_id: String, pub host_name: String, ? pub invite: String, pub devices: Vec<HostedDevice>, pub spaces: Vec<SpaceInfo>, pub traverse: Vec<TraverseSourceStatus>, ? pub group: GroupInfo, ? pub roles: MachineRoles, ? pub own_interfaces: OwnInterfaces }
+    pub struct HostingState { ? pub created_space_id: String, pub enabled: bool, pub expires_in_secs: u64, pub host_id: String, pub host_name: String, ? pub invite: String, pub devices: Vec<HostedDevice>, pub spaces: Vec<SpaceInfo>, pub traverse: Vec<TraverseSourceStatus>, ? pub group: GroupInfo, ? pub roles: MachineRoles, ? pub own_interfaces: OwnInterfaces, * pub groups: GroupInfo }
     pub struct TraverseSourceStatus { pub source: String, pub manifest: TraverseManifestStatus, pub relays: Vec<TraverseRelayStatus>, pub lookups: Vec<TraverseLookupStatus> }
     pub struct TraverseManifestStatus { pub state: TraverseManifestState, ? pub fetched_unix: u64, ? pub error: String }
     pub enum TraverseManifestState @copy @snake { Live, Cached, Bundled, Failed }
@@ -180,6 +190,36 @@ impl MachineRoles {
 
     pub fn takes_threads(&self) -> bool {
         matches!(self.effective_inbound(), Inbound::Dispatch | Inbound::All)
+    }
+
+    pub fn towards(self, access: GroupAccess) -> MachineRoles {
+        match access.choice {
+            GroupChoice::Follow => self,
+            GroupChoice::Closed => Self {
+                invisible: true,
+                ..self
+            },
+            GroupChoice::Custom => Self {
+                invisible: false,
+                ..access.custom.unwrap_or(self)
+            },
+        }
+    }
+
+    pub fn most_open(self, other: MachineRoles) -> MachineRoles {
+        match (self.invisible, other.invisible) {
+            (true, false) => return other,
+            (false, true) => return self,
+            _ => {}
+        }
+        Self {
+            inbound: self.inbound.max(other.inbound),
+            listed: self.listed || other.listed,
+            accept_projects: self.accept_projects || other.accept_projects,
+            view_only: self.view_only && other.view_only,
+            accept_updates: self.accept_updates || other.accept_updates,
+            invisible: self.invisible,
+        }
     }
 
     pub fn hidden(&self) -> Hidden {

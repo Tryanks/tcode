@@ -499,7 +499,7 @@ fn machine_tools_are_offered_only_while_this_machine_is_in_a_group() {
     let alone = first_turn(&state, cx, &providers, "alone", 0);
     assert_eq!(offered(&alone), (false, false));
     link.set_standing(MachineStanding {
-        grouped: true,
+        groups: vec![tcode_client::machines::GroupStanding::default()],
         ..link.standing()
     });
     cx.run_until(|_| offered(&alone) == (true, true));

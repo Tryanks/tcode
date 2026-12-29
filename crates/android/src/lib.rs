@@ -55,7 +55,6 @@ pub fn android_main(app: android_activity::AndroidApp) {
                     system_locale,
                     lifecycle: Some(gpui_android::platform()),
                     setup: ShellSetup {
-                        initial: tcode_ui::last_host_target(host.as_ref()),
                         restore_navigation: true,
                         ..Default::default()
                     },

@@ -6,12 +6,36 @@ use tcode_client::pairing::{PairError, PairInvite, PairedHost, parse_pair_url};
 use crate::widgets::input::InputState;
 
 crate::tr_scope!("hosts.pair.");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offer {
+    Pair,
+    Window,
+    Join,
+    Link,
+}
+
+impl Offer {
+    pub fn of(invite: &PairInvite, on_a_machine: bool) -> Self {
+        if !on_a_machine || invite.space.is_some() {
+            Self::Pair
+        } else if invite.group.is_some() {
+            Self::Join
+        } else if invite.peer {
+            Self::Link
+        } else {
+            Self::Window
+        }
+    }
+}
+
 pub struct PairForm {
     pub invitation: Entity<InputState>,
     pub address: Entity<InputState>,
     pub busy: bool,
     pub error: Option<String>,
     pub generation: u64,
+    pub let_in: bool,
     attempted: Option<String>,
     unreachable: Option<String>,
     attempted_address: Option<IpAddr>,
@@ -26,6 +50,7 @@ impl PairForm {
             busy: false,
             error: None,
             generation: 0,
+            let_in: true,
             attempted: None,
             unreachable: None,
             attempted_address: None,
@@ -40,14 +65,6 @@ impl PairForm {
     pub fn invalid(&self, cx: &App) -> bool {
         let value = self.invitation.read(cx).value();
         !value.trim().is_empty() && parse_pair_url(&value).is_none()
-    }
-
-    pub fn should_submit(&self, cx: &App) -> bool {
-        if self.busy {
-            return false;
-        }
-        let value = self.invitation.read(cx).value();
-        parse_pair_url(&value).is_some() && self.attempted.as_deref() != Some(value.trim())
     }
 
     pub fn needs_address(&self, cx: &App) -> bool {
@@ -77,7 +94,6 @@ impl PairForm {
     pub fn restart(&mut self) -> u64 {
         self.error = None;
         self.busy = false;
-        self.attempted = None;
         self.unreachable = None;
         self.address_error = None;
         self.generation = self.generation.wrapping_add(1);
@@ -99,19 +115,24 @@ impl PairForm {
         Some((request, address, self.generation))
     }
 
-    pub fn finish_pair(
-        &mut self,
-        generation: u64,
-        result: Result<PairedHost, PairError>,
-    ) -> Option<PairedHost> {
+    pub fn finish_machine<T>(&mut self, generation: u64, result: Result<T, String>) -> Option<T> {
+        let failed = result.is_err() && generation == self.generation;
+        let done = self.finish_pair(generation, result.map_err(PairError::Device));
+        if failed {
+            self.unreachable = self.attempted.clone();
+        }
+        done
+    }
+
+    pub fn finish_pair<T>(&mut self, generation: u64, result: Result<T, PairError>) -> Option<T> {
         if generation != self.generation {
             return None;
         }
         self.busy = false;
         match result {
-            Ok(host) => {
+            Ok(done) => {
                 self.unreachable = None;
-                Some(host)
+                Some(done)
             }
             Err(PairError::Unreachable(_)) => {
                 self.unreachable = self.attempted.clone();
@@ -145,7 +166,7 @@ impl PairForm {
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.error = None;
-        self.attempted = None;
+        self.let_in = true;
         self.unreachable = None;
         self.address_error = None;
         self.address
@@ -194,6 +215,7 @@ mod tests {
             port: 47420,
             space: None,
             group: None,
+            peer: false,
         }
     }
 
@@ -211,23 +233,6 @@ mod tests {
         form.read_with(cx, |holder, cx| {
             assert_eq!(holder.0.request(cx), Some(invite()));
             assert!(!holder.0.invalid(cx));
-            assert!(
-                holder.0.should_submit(cx),
-                "a link that parses is submitted without a button"
-            );
-        });
-        form.update(cx, |holder, cx| {
-            let (_, _, generation) = holder.0.begin_pair(cx).expect("a request");
-            assert!(!holder.0.should_submit(cx));
-            assert!(
-                holder
-                    .0
-                    .finish_pair(generation, Err(PairError::Disabled))
-                    .is_none()
-            );
-            assert!(!holder.0.busy);
-            assert!(holder.0.error.is_some());
-            assert!(!holder.0.should_submit(cx));
         });
         for rejected in [
             "tcode://pair?v=1&id=abc&code=123456",
@@ -257,8 +262,32 @@ mod tests {
         form.read_with(cx, |holder, cx| {
             assert!(!holder.0.invalid(cx), "an empty field is not an error");
             assert_eq!(holder.0.request(cx), None);
-            assert!(!holder.0.should_submit(cx));
         });
+    }
+
+    #[test]
+    fn a_link_decides_what_a_computer_becomes_and_a_phone_is_always_a_device() {
+        let peer = PairInvite {
+            peer: true,
+            ..invite()
+        };
+        let group = PairInvite {
+            group: Some("AAECAwQFBgcICQoLDA0ODw".into()),
+            ..invite()
+        };
+        let space = PairInvite {
+            space: Some("design".into()),
+            ..invite()
+        };
+        for (invite, on_a_machine) in [
+            (invite(), Offer::Window),
+            (peer, Offer::Link),
+            (group, Offer::Join),
+            (space, Offer::Pair),
+        ] {
+            assert_eq!(Offer::of(&invite, true), on_a_machine);
+            assert_eq!(Offer::of(&invite, false), Offer::Pair);
+        }
     }
 
     struct Holder(PairForm);

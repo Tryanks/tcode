@@ -868,6 +868,10 @@ impl ChatView {
             .then(|| self.location(cx))
             .flatten()
             .map(|project| self.crumb(&project, foreground, muted, cx));
+        let named_host = self
+            .named_host
+            .clone()
+            .filter(|_| crumb.is_none() || self.crumb_machine(cx).is_none());
         let panel = self
             .workspace_store
             .read(cx)
@@ -903,7 +907,7 @@ impl ChatView {
                 ..crumb,
                 window_caption::drag_region(title_el.flex_initial()).context_menu(title_menu)
             )
-            .when_some(self.named_host.clone(), |header, host| {
+            .when_some(named_host, |header, host| {
                 header.child(
                     div()
                         .dbg("chat-host")

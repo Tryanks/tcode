@@ -83,7 +83,7 @@ macro_rules! param_types {
 const SCOPE: &str = "\"project\" (yours, the default here), {\"projects\": [ids]}, or \"host\" (the default on another machine).";
 const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
-/// A tool's parameters with the machine of the group the call is for.
+/// A tool's parameters with the machine the call is for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OnMachine<P> {
     #[serde(default)]

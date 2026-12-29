@@ -30,10 +30,15 @@ is derived from it. **Process** is how to build, check and submit work.
 
 2. **Host and client.** A Tcode host owns all of its state: providers, threads,
    terminals, projects. A thread belongs to exactly one host at a time. A
-   group is the hosts of one person. Those hosts, that person's devices and
-   the threads on them act for that person at one level of trust: a device
-   may do on each host of a group what it may do on one, and so may a thread,
-   within the limits that person set (Principle 5). A host may hand a project
+   group is a set of hosts that trust one another, and a host may be in
+   several. The hosts of a group, the devices admitted to it and the threads
+   on them act at one level of trust: a device may do on each host of a group
+   what it may do on one, and so may a thread, within the limits each host
+   set (Principle 5). Groups stay apart: a member of one neither sees nor
+   reaches another through a host the two share, and a turn uses only the
+   groups it was started from. That separation orders what is shown and
+   offered; it is not a defence against a host that is in both. A link
+   between two hosts is a group of two. A host may hand a project
    and its threads over to another, after which they are that host's, and
    stores no copy of another host's thread, only a reference and its last
    known status. Every client — the desktop window, a phone, a
@@ -58,14 +63,19 @@ is derived from it. **Process** is how to build, check and submit work.
 
 5. **Remote access.** iroh, end to end encrypted, is the only transport for
    native clients; the browser client is a direct-access HTTP entry on the
-   machine and does not use iroh. There is no automatic discovery: a device's
-   first contact with a machine, or with a group of machines, is always an
-   invitation, scanned or pasted; a machine admits the devices it paired and
-   those a machine in its group admitted, and no others. The machines of a
+   machine and does not use iroh. There is no automatic discovery: a device's or a
+   machine's first contact with a machine, or with a group of machines, is
+   always an invitation, scanned or pasted; a machine admits the devices it
+   paired and those a machine in one of its groups admitted to that group,
+   and no others. The machines of a
    group reach each other over the same transport, each under its own key.
-   What threads do across a group unasked is that person's to limit, and so
-   is each machine's role towards the others, by settings on each machine; a
-   machine may also close itself to its group and still reach it. A setting
+   What a machine accepts — whether anyone may connect, what they may do,
+   what threads may do there unasked, whether projects may be moved to it —
+   is set on that machine, once as its default and, where it chooses, for
+   each group. Only the machine itself, from its own window or page, changes
+   that, and only it joins or leaves a group, links to another machine or
+   invites to itself alone. A machine may close itself to a group and still
+   reach it. A setting
    limits one thing and is the only limit; none stops what one machine owes
    another from arriving.
    An official service, **Traverse**,

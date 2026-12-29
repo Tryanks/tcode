@@ -5,33 +5,34 @@ pub(super) fn beside_qr(
     id: impl Into<ElementId>,
     reflow: crate::motion::reflow::Reflow,
     text: impl gpui::IntoElement,
-    payload: &str,
+    payload: Option<&str>,
     compact: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Div {
     let id = id.into();
-    let qr = qrcode::QrCode::new(payload.as_bytes()).is_ok().then(|| {
+    let payload = payload.filter(|payload| qrcode::QrCode::new(payload.as_bytes()).is_ok());
+    let qr = payload.map(|payload| {
         let qr = crate::motion::cross_fade(id, payload.to_owned(), window, cx, |payload, _, cx| {
             qr_element(payload, compact, cx).unwrap_or_else(crate::empty)
         });
         reflow.part("qr", qr)
     });
     let layout = if compact {
-        kids!(v_flex().items_center(), ..qr, reflow.part("text", text))
+        kids!(v_flex().items_center(), reflow.part("text", text), ..qr)
     } else {
         kids!(
-            h_flex().flex_wrap().items_start(),
-            reflow.part("text", div().flex_1().min_w(px(200.)).child(text)),
-            ..qr
+            h_flex().items_center(),
+            ..qr,
+            reflow.part("text", div().flex_1().min_w(px(200.)).child(text))
         )
     };
-    let layout = layout.w_full().gap(crate::material::section_gap(cx));
+    let layout = layout.w_full().gap(cx.theme().tokens.spacing.lg);
     div().w_full().child(reflow.render(layout))
 }
 
 pub(super) fn qr_element(payload: &str, compact: bool, cx: &App) -> Option<AnyElement> {
-    let module: f32 = if compact { 4. } else { 3. };
+    let module: f32 = if compact { 4. } else { 2. };
     let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
     let width = code.width() as f32;
     let svg_text = code
@@ -48,8 +49,8 @@ pub(super) fn qr_element(payload: &str, compact: bool, cx: &App) -> Option<AnyEl
     Some(
         div()
             .flex_none()
-            .p(px(crate::material::CARD_INSET))
-            .rounded(crate::material::radius_card(cx))
+            .p(cx.theme().tokens.spacing.sm)
+            .rounded(cx.theme().tokens.radius.sm)
             .bg(gpui::white())
             .border_1()
             .border_color(cx.theme().border)

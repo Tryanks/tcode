@@ -28,13 +28,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self
-            .departing
-            .as_ref()
-            .is_some_and(|departing| departing.hosts_withheld)
-        {
-            return div().flex_1().into_any_element();
-        }
         let hosts = self.hosts.clone();
         hosts.update(cx, |panel, cx| {
             if pairing {
@@ -71,9 +64,12 @@ impl AppShell {
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
         ));
+        let actions = (!pairing)
+            .then(|| self.hosts.update(cx, |panel, cx| panel.header_actions(cx)))
+            .flatten();
         crate::settings_rows::content_header(
             "hosts-header",
-            kids!(h_flex().grow_min().gap(gap), ..back, title),
+            kids!(h_flex().grow_min().gap(gap), ..back, title, ..actions),
             "hosts-close",
             tr!("hosts.close"),
             &self.window_state,
@@ -110,9 +106,14 @@ impl AppShell {
                     .child(self.usage_page(window, cx)),
                 Route::Settings => {
                     let page = self.settings_link(cx)?.settings_page.clone();
-                    dialog
-                        .page_size(px(960.), px(680.))
-                        .child(div().size_full().dbg("settings-route").child(page))
+                    dialog.page_size(px(960.), px(680.)).child(kids!(
+                        v_flex()
+                            .size_full()
+                            .dbg("settings-route")
+                            .bg(crate::material::content_surface(cx)),
+                        crate::settings_page::popup_header(&page, cx),
+                        crate::settings_page::machine_body(&page, page.clone(), window, cx)
+                    ))
                 }
                 Route::Hosts => {
                     let header = self.render_hosts_header(window, cx);
@@ -137,47 +138,18 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let route = self.window_state.read(cx).route();
-        let frame = self
-            .attachments
-            .sample("attachments", self.scene_key, window, cx);
-        let keys: Vec<u64> = frame.scenes().copied().collect();
-        self.departed
-            .retain(|departed| keys.contains(&departed.key));
-        let hosts_withheld = self.column.is_none() || route == Route::Hosts;
-        let mut layers = Vec::with_capacity(keys.len());
-        for key in keys {
-            if key == self.scene_key {
-                layers.push(self.render_workspace(window, cx));
-                continue;
-            }
-            let Some(ix) = self.departed.iter().position(|left| left.key == key) else {
-                layers.push(gpui::Empty.into_any_element());
-                continue;
-            };
-            let mut left = self.departed.remove(ix);
-            if left.column.as_ref().is_some_and(|column| {
-                column
-                    .all_panes(cx)
-                    .iter()
-                    .any(|pane| pane.focus_handle(cx).contains_focused(window, cx))
-            }) {
-                window.blur(cx);
-            }
-            std::mem::swap(&mut self.column, &mut left.column);
-            std::mem::swap(&mut self.links, &mut left.links);
-            std::mem::swap(&mut self.sidebar, &mut left.sidebar);
-            self.departing = Some(Departing {
-                destination: left.destination,
-                hosts_withheld,
-            });
-            layers.push(self.render_workspace(window, cx));
-            self.departing = None;
-            std::mem::swap(&mut self.column, &mut left.column);
-            std::mem::swap(&mut self.links, &mut left.links);
-            std::mem::swap(&mut self.sidebar, &mut left.sidebar);
-            self.departed.insert(ix, left);
-        }
+        let attached = self.column.is_some();
+        let frame = self.attachments.sample("attachments", attached, window, cx);
+        let layers: Vec<_> = frame
+            .scenes()
+            .map(|scene| {
+                if *scene == attached {
+                    self.render_workspace(window, cx)
+                } else {
+                    gpui::Empty.into_any_element()
+                }
+            })
+            .collect();
         frame.render(layers).into_any_element()
     }
 
@@ -196,22 +168,16 @@ impl AppShell {
                 .child(v_flex().id("hosts").size_full().child(page))
                 .into_any_element();
         }
-        let page = if self.departing.is_none() {
-            self.render_page_dialog(window, cx)
-        } else {
-            None
-        };
-        let palette_open = self.window_state.read(cx).palette_mounted() && self.departing.is_none();
+        let page = self.render_page_dialog(window, cx);
+        let palette_open = self.window_state.read(cx).palette_mounted();
         let fullscreen = window.is_fullscreen();
         let collapsed = DevicePreferences::sidebar_collapsed(cx);
         let column = self.column.as_mut().expect("checked above");
         if !collapsed || page.is_some() {
             column.sidebar_overlay_visible = false;
         }
-        if self.departing.is_none() {
-            for pane in column.all_panes(cx) {
-                ThreadPanel::sync_preview(&pane, cx);
-            }
+        for pane in column.all_panes(cx) {
+            ThreadPanel::sync_preview(&pane, cx);
         }
         let split = column.split.clone();
         let glide = column.panel_glide.sample(

@@ -490,6 +490,8 @@ async fn connection_loop(
                         Tick::Ping => {
                             let ping = tcode_protocol::ClientMessage {
                                 principal: None,
+                                group: None,
+                                reach: None,
                                 key: None,
                                 id: 0,
                                 payload: tcode_protocol::ClientPayload::Query(

@@ -1,4 +1,5 @@
 use super::*;
+use tcode_client::host::WorkspaceScope;
 
 fn two_host_keys() -> (HostKey, HostKey) {
     (
@@ -149,7 +150,8 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     };
 
     reject_auth(&hosts, &key_b, cx);
-    let again = bounds("host-pair-again-host-b", cx);
+    click_settle("sidebar-strip-host-b", cx);
+    let again = bounds("sidebar-pair-again", cx);
     a_unchanged(cx);
     assert_eq!(
         shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)),
@@ -168,11 +170,11 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     let b = store_on(&shell, "host-b", cx);
     paired_again.come_up(&b, Vec::new(), None, cx);
     settle(cx);
-    assert!(!bound("host-pair-again-host-b", cx));
+    assert!(!bound("sidebar-pair-again", cx));
     assert!(b.read_with(cx, |s, _| s.connection_state().is_connected()));
     a_unchanged(cx);
 
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_b, w, cx)));
+    cx.update(|w, cx| shell.update(cx, |s, cx| s.hide_host("host-b", true, w, cx)));
     settle(cx);
     a_unchanged(cx);
     assert_eq!(
@@ -340,7 +342,7 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppContext) {
+fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
@@ -348,125 +350,253 @@ fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppCont
         Default::default(),
         1200.,
     );
-    let key_solo = remote("solo");
     let solo = store_on(&shell, "solo", cx);
-    hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
 
     let _b = WorkspaceHost::offer(&client, "host-b", cx);
     let _c = WorkspaceHost::offer(&client, "host-c", cx);
-    client.remember_host(saved_machine("host-c", true)).unwrap();
     pair_with(&shell, &client, saved_machine("host-b", true), cx);
-    assert_eq!(linked(&shell, cx), [remote("host-c"), remote("host-b")]);
+    assert_eq!(view(&shell, cx).selected, group_scope("group"));
+    assert_eq!(view(&shell, cx).visible, [remote("host-b")]);
     assert_eq!(route(&shell, cx), Route::Chat);
 
-    let _d = WorkspaceHost::offer(&client, "host-d", cx);
-    pair_with(&shell, &client, saved_machine("host-d", false), cx);
-    assert_eq!(linked(&shell, cx), [remote("host-d")]);
+    pair_with(&shell, &client, saved_machine("host-c", false), cx);
+    assert_eq!(view(&shell, cx).selected, host_scope("host-c"));
 
-    let _e = WorkspaceHost::offer(&client, "host-e", cx);
+    let _d = WorkspaceHost::offer(&client, "host-d", cx);
     pair_with(
         &shell,
         &client,
         tcode_client::pairing::PairedHost {
             space_id: Some("space".into()),
             space_name: Some("Shared".into()),
-            ..saved_machine("host-e", false)
+            ..saved_machine("host-d", false)
         },
         cx,
     );
-    assert_eq!(linked(&shell, cx), [remote("host-e")]);
+    assert_eq!(view(&shell, cx).selected, host_scope("host-d"));
+    assert_eq!(
+        linked(&shell, cx),
+        ["solo", "host-b", "host-c", "host-d"].map(remote)
+    );
+    assert_eq!(store_of(&shell, cx), solo, "the conversation stays");
 }
 
 #[gpui::test]
-fn group_roster_updates_stay_out_of_standalone_views_and_open_in_their_group(
-    cx: &mut TestAppContext,
-) {
+fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
         vec![saved_machine("solo", false)],
-        Default::default(),
+        scoped(host_scope("solo")),
         1200.,
     );
-    let key_solo = remote("solo");
     let solo = store_on(&shell, "solo", cx);
-    hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
+    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
 
     let _b = WorkspaceHost::offer(&client, "host-b", cx);
     client.remember_host(saved_machine("host-b", true)).unwrap();
     draw(cx);
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
+    assert_eq!(linked(&shell, cx), ["solo", "host-b"].map(remote));
+    assert_eq!(view(&shell, cx).visible, [remote("solo")]);
     assert_eq!(store_of(&shell, cx), solo);
 
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.open_group("group".into(), None, w, cx)));
+    client.remove_host("host-b").unwrap();
     draw(cx);
-    assert_eq!(linked(&shell, cx), [remote("host-b")]);
-    let b = store_on(&shell, "host-b", cx);
+    assert_eq!(linked(&shell, cx), [remote("solo")]);
+    assert_eq!(store_on(&shell, "solo", cx), solo);
+}
 
-    let _c = WorkspaceHost::offer(&client, "host-c", cx);
-    client.remember_host(saved_machine("host-c", true)).unwrap();
-    let _other = WorkspaceHost::offer(&client, "other-solo", cx);
-    client
-        .remember_host(saved_machine("other-solo", false))
-        .unwrap();
-    draw(cx);
-    assert_eq!(linked(&shell, cx), [remote("host-b"), remote("host-c")]);
-    assert_eq!(store_on(&shell, "host-b", cx), b, "B's link is kept");
+fn click_on_machines(shell: &Entity<AppShell>, row: &'static str, cx: &mut VisualTestContext) {
+    ws_upd(shell, cx, |s, cx| s.go(Destination::Hosts, cx));
+    settle(cx);
+    click_settle(row, cx);
 }
 
 #[gpui::test]
-fn a_launch_outside_the_kept_view_leaves_that_view_behind(cx: &mut TestAppContext) {
+fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing(cx: &mut TestAppContext) {
     let _g = locale();
-    let (shell, _hosts, client, cx) = mount_workspace(
+    reduce_motion(cx);
+    let mut c = saved_machine("host-c", true);
+    c.groups = vec![crate::test_client::host_group("other")];
+    let (shell, hosts, client, cx) = mount_workspace(
+        cx,
+        two_hosts().into_iter().chain([c]).collect(),
+        Default::default(),
+        1600.,
+    );
+    for host in ["host-a", "host-b", "host-c"] {
+        hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
+    }
+    let a = store_on(&shell, "host-a", cx);
+    hosts[&remote("host-a")].host.send([panes_index(&[])]);
+    a.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
+    serve_and_load(&shell, &hosts[&remote("host-a")].host, "thread-1", cx);
+    assert_eq!(view(&shell, cx).selected, WorkspaceScope::All);
+    let all = ["host-a", "host-b", "host-c"].map(remote);
+    assert_eq!(view(&shell, cx).visible, all);
+
+    click_on_machines(&shell, "host-group-other", cx);
+    assert_eq!(view(&shell, cx).visible, [remote("host-c")]);
+    click_on_machines(&shell, "host-host-b-in-group", cx);
+    assert!(!bound("host-host-b-in-group", cx), "the page is left");
+    assert_eq!(view(&shell, cx).visible, [remote("host-b")]);
+    assert_eq!(linked(&shell, cx), all);
+    assert_eq!(store_of(&shell, cx), a);
+    assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
+    let kept = client.load_preferences().unwrap().workspace.unwrap();
+    assert_eq!(kept.scope, Some(group_scope("group")));
+    assert_eq!(kept.machine.as_deref(), Some("host-b"));
+
+    a.update(cx, |s, cx| s.show_thread("thread-2".into(), cx));
+    draw(cx);
+    let shown = view(&shell, cx);
+    assert_eq!(shown.selected, group_scope("group"));
+    assert_eq!(
+        shown.visible,
+        ["host-a", "host-b"].map(remote),
+        "opening a thread of a machine in the scope only clears the machine"
+    );
+    store_on(&shell, "host-c", cx).update(cx, |s, cx| s.start_scratch_draft(cx));
+    cx.run_until_parked();
+    ack_draft(&hosts[&remote("host-c")].host, "draft");
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(view(&shell, cx).selected, group_scope("other"));
+}
+
+#[gpui::test]
+fn messages_name_the_selected_group_to_its_machines_alone(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, hosts, _client, cx) = mount_workspace(
+        cx,
+        vec![saved_machine("host-a", true), saved_machine("solo", false)],
+        Default::default(),
+        1200.,
+    );
+    let named = |host: &str, cx: &mut VisualTestContext| {
+        let store = store_on(&shell, host, cx);
+        let host = &hosts[&remote(host)].host;
+        let _ = sent(host);
+        host.observed.borrow_mut().clear();
+        store.update(cx, |s, _| {
+            let _ = s.host_link().dispatch(Command::RefreshProviderUsage);
+        });
+        cx.run_until_parked();
+        host.drain_observed();
+        host.observed
+            .borrow()
+            .iter()
+            .find(|message| matches!(message.payload, ClientPayload::Command(_)))
+            .expect("the command is sent")
+            .group
+            .clone()
+    };
+    for host in ["host-a", "solo"] {
+        hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
+    }
+    assert_eq!(named("host-a", cx), None, "every group");
+    ask(HostRequest::Scope(group_scope("group")), cx);
+    assert_eq!(named("host-a", cx).as_deref(), Some("group"));
+    assert_eq!(named("solo", cx), None);
+    ask(HostRequest::Scope(WorkspaceScope::All), cx);
+    assert_eq!(named("host-a", cx), None);
+}
+
+#[gpui::test]
+fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again(cx: &mut TestAppContext) {
+    let _g = locale();
+    let preferences: tcode_client::host::ClientPreferences = serde_json::from_str(
+        r#"{"workspace": {"scope": {"kind": "group", "group_id": "group"}, "hosts": [{"host_id": "host-a"}], "left": ["host-b"]}}"#,
+    )
+    .unwrap();
+    let (shell, _hosts, _client, cx) = mount_workspace(cx, two_hosts(), preferences, 1200.);
+    assert_eq!(linked(&shell, cx), [remote("host-a")]);
+    let toggle = |cx: &mut VisualTestContext| {
+        click_on_machines(&shell, "host-menu-host-b-group", cx);
+        let item = (0..8)
+            .map(|index| &*format!("menu-item-{index}").leak())
+            .filter(|item| bound(item, cx))
+            .last()
+            .expect("the machine's menu");
+        click_settle(item, cx);
+    };
+    toggle(cx);
+    assert_eq!(linked(&shell, cx), ["host-a", "host-b"].map(remote));
+    assert_eq!(view(&shell, cx).visible, ["host-a", "host-b"].map(remote));
+    toggle(cx);
+    assert_eq!(linked(&shell, cx), [remote("host-a")]);
+    assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
+}
+
+#[gpui::test]
+fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it(cx: &mut TestAppContext) {
+    let _g = locale();
+    let client = Rc::new(TestHost::named("desk", "desk"));
+    let desktop: Rc<dyn ClientHost> = client.clone();
+    let (shell, _local, cx) = mount_with(cx, Some(desktop));
+    assert_eq!(view(&shell, cx).selected, WorkspaceScope::Local);
+    *client.machine.borrow_mut() = (
+        Some("desk".into()),
+        vec![tcode_client::host::LocalGroup {
+            id: "group".into(),
+            name: "Home".into(),
+            direct: false,
+        }],
+    );
+    let _nas = WorkspaceHost::offer(&client, "nas", cx);
+    client.remember_host(saved_machine("nas", true)).unwrap();
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(view(&shell, cx).selected, group_scope("group"));
+    assert_eq!(linked(&shell, cx), [HostKey::Local, remote("nas")]);
+    let strip: Vec<HostKey> = view(&shell, cx)
+        .strip
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(strip, [remote("nas"), HostKey::Local]);
+
+    click_on_machines(&shell, "hosts-local", cx);
+    assert_eq!(view(&shell, cx).visible, [HostKey::Local]);
+    assert_eq!(linked(&shell, cx), [HostKey::Local, remote("nas")]);
+}
+
+#[gpui::test]
+fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, _hosts, _client, cx) = mount_workspace(
         cx,
         vec![saved_machine("solo", false), saved_machine("host-b", true)],
         tcode_client::host::ClientPreferences {
             navigation: Some(
                 serde_json::json!({ "history": ["threads", "thread"], "thread": { "host": "solo", "session_id": "thread-1" }, "panel": "diff" }),
             ),
-            workspace: Some(tcode_client::host::WorkspacePreference {
-                scope: Some(tcode_client::host::WorkspaceScope::Group {
-                    group_id: "group".into(),
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
+            ..scoped(group_scope("group"))
         },
         1200.,
     );
-    let key_solo = remote("solo");
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
-    let _c = WorkspaceHost::offer(&client, "host-c", cx);
-    client.remember_host(saved_machine("host-c", true)).unwrap();
-    draw(cx);
-    assert_eq!(linked(&shell, cx), [key_solo]);
+    assert_eq!(store_of(&shell, cx), store_on(&shell, "solo", cx));
+    assert_eq!(view(&shell, cx).selected, group_scope("group"));
 }
 
 #[gpui::test]
-fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
-    use tcode_client::host::WorkspaceScope;
+fn a_desktop_launch_starts_on_the_kept_scopes_machine(cx: &mut TestAppContext) {
     let _g = locale();
-    let kept = WorkspaceScope::Host {
-        host_id: "studio".into(),
-    };
-    for (saved, opens, keeps) in [
+    for (saved, starts_on, links) in [
         (
             vec![saved_machine("studio", false)],
             remote("studio"),
-            kept.clone(),
+            vec![HostKey::Local, remote("studio")],
         ),
-        (Vec::new(), HostKey::Local, WorkspaceScope::Local),
+        (Vec::new(), HostKey::Local, vec![HostKey::Local]),
     ] {
+        let mut preferences = scoped(host_scope("studio"));
+        preferences.workspace.as_mut().unwrap().machine = Some("studio".into());
         let client = Rc::new(
             TestHost::named("tablet", "tablet")
                 .with_hosts(saved.clone())
-                .with_preferences(tcode_client::host::ClientPreferences {
-                    workspace: Some(tcode_client::host::WorkspacePreference {
-                        scope: Some(kept.clone()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
+                .with_preferences(preferences),
         );
         let _machines: Vec<_> = saved
             .iter()
@@ -474,63 +604,9 @@ fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
             .collect();
         let desktop: Rc<dyn ClientHost> = client.clone();
         let (shell, _local, cx) = mount_with(cx, Some(desktop));
-        assert_eq!(linked(&shell, cx), [opens]);
-        assert_eq!(
-            client
-                .load_preferences()
-                .unwrap()
-                .workspace
-                .and_then(|w| w.scope),
-            Some(keeps)
-        );
+        assert_eq!(linked(&shell, cx), links);
+        assert_eq!(pane_hosts(&shell, cx), [starts_on]);
     }
-}
-
-#[gpui::test]
-fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut TestAppContext) {
-    let _g = locale();
-    reduce_motion(cx);
-    let (shell, hosts, client, cx) = mount_workspace(
-        cx,
-        vec![
-            saved_machine("solo", false),
-            saved_machine("nas", true),
-            saved_machine("desk", true),
-        ],
-        Default::default(),
-        393.,
-    );
-    let key_solo = remote("solo");
-    let solo = store_on(&shell, "solo", cx);
-    hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
-
-    let open_hosts = |cx: &mut VisualTestContext| {
-        ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
-        settle(cx);
-    };
-
-    open_hosts(cx);
-    click("host-group-group", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas"), remote("desk")]);
-    let nas_store = store_on(&shell, "nas", cx);
-
-    open_hosts(cx);
-    click("host-nas", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas")]);
-    assert_eq!(
-        store_on(&shell, "nas", cx),
-        nas_store,
-        "reuses the already open link"
-    );
-
-    let _solo_again = WorkspaceHost::offer(&client, "solo", cx);
-    open_hosts(cx);
-    click("host-solo", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [key_solo]);
 }
 
 #[gpui::test]
@@ -792,12 +868,10 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     let (key_a, key_b) = two_host_keys();
     let returns_to = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            crate::last_host_target(
-                cx.global::<crate::remote::ClientAttachment>()
-                    .host()
-                    .as_ref(),
-            )
-            .map(|t| t.key())
+            cx.global::<crate::remote::ClientAttachment>()
+                .host()
+                .last_host_id()
+                .map(HostKey::Remote)
         })
     };
     assert_eq!(returns_to(cx), Some(key_a.clone()));
@@ -1189,7 +1263,7 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
 }
 
 #[gpui::test]
-fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut TestAppContext) {
+fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
@@ -1214,37 +1288,31 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
 
     ws_upd(&shell, cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(!bound("settings-machine-caption", cx));
     click("settings-nav-threads", cx);
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 1));
 
-    click("settings-host-selector", cx);
-    for host in ["settings-host-host-a", "settings-host-host-b"] {
-        assert!(bound(host, cx), "{host}");
-    }
-    click("settings-host-host-a", cx);
+    click("settings-machine-host-a", cx);
     settle(cx);
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (1, 0));
 
-    let device_name = || client.preferences.borrow().device_name.clone();
+    assert!(!bound("settings-nav-general", cx));
+    click("settings-machine-local", cx);
+    settle(cx);
+    assert!(!bound("settings-nav-threads", cx));
     click("settings-nav-general", cx);
     click("device-name-field", cx);
     cx.simulate_input(" desk");
-    assert_eq!(device_name().as_deref(), Some("tablet desk"));
-    click("settings-host-selector", cx);
-    click("settings-host-host-b", cx);
-    settle(cx);
-    click("device-name-field", cx);
-    cx.simulate_input("!");
-    assert_eq!(device_name().as_deref(), Some("tablet desk!"));
+    assert_eq!(
+        client.preferences.borrow().device_name.as_deref(),
+        Some("tablet desk")
+    );
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 0));
 
     resize(cx, 393.);
     settle(cx);
-    click("settings-host-selector", cx);
-    click("settings-host-host-a", cx);
+    click("settings-machine-host-a", cx);
     click("settings-nav-threads", cx);
     settle(cx);
     click("delete-confirm", cx);
@@ -1253,8 +1321,10 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     reject_auth(&hosts, &key_b, cx);
     resize(cx, 1200.);
     settle(cx);
-    assert!(!bound("settings-host-selector", cx));
-    assert!(bound("settings-machine-caption", cx));
+    click("settings-machine-host-b", cx);
+    settle(cx);
+    assert!(bound("settings-unserved", cx));
+    assert!(!bound("delete-confirm", cx));
 }
 
 #[gpui::test]
@@ -1381,6 +1451,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
         space_name: Some("Shared".into()),
         ..saved
     };
+    client.remember_host(member.clone()).unwrap();
     open(member, cx);
     assert!(
         client.fallback_transports.borrow().is_empty(),
@@ -1392,19 +1463,9 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
 fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mut TestAppContext) {
     let _g = locale();
     let studio = saved_machine("studio", false);
-    let (shell, _hosts, _client, cx) = mount_workspace(
-        cx,
-        vec![studio.clone()],
-        tcode_client::host::ClientPreferences {
-            workspace: Some(Default::default()),
-            ..Default::default()
-        },
-        393.,
-    );
-    ws_upd(&shell, cx, |s, cx| {
-        s.go(Destination::Thread, cx);
-        s.go(Destination::Panel, cx);
-    });
+    let (shell, _hosts, _client, cx) =
+        mount_workspace(cx, vec![studio.clone()], Default::default(), 393.);
+    ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
     let hosts = shell.read_with(cx, |s, _| s.hosts.clone());
     cx.update(|w, cx| {
         hosts.update(cx, |_, cx| {
@@ -1467,7 +1528,6 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
             cx,
         )
     });
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     resize(cx, 1024.);
     let attached = |cx: &mut VisualTestContext| {
         shell.read_with(cx, |s, cx| {
@@ -1498,9 +1558,9 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     click("hosts-local-retry", cx);
     assert_eq!(attempts.get(), 2);
     assert_eq!(
-        attached(cx),
-        Some(None),
-        "retrying This machine switches to the local host once it starts"
+        linked(&shell, cx),
+        [HostKey::Local, remote("studio")],
+        "retrying This machine opens it beside the others once it starts"
     );
     let store = shell
         .read_with(cx, |s, _| s.local_store())
@@ -1683,7 +1743,7 @@ fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine
 fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
-    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     threads_in_a_project(&hosts, cx);
     settle(cx);
     assert!(
@@ -1694,4 +1754,8 @@ fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut Te
         cx.debug_bounds("chat-crumb-machine").is_some(),
         "the header names the machine the thread is on"
     );
+    let b = store_on(&shell, "host-b", cx);
+    open_pane_on(&shell, &hosts, &b, &remote("host-b"), "thread-1", cx);
+    assert!(bound("chat-crumb-machine", cx));
+    assert!(!bound("chat-host", cx), "beside another machine's, once");
 }

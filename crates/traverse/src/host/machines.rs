@@ -35,18 +35,24 @@ pub(super) struct MachineBridge {
 }
 
 impl MachineBridge {
-    pub(super) fn attach(shared: &Shared, machine_id: String, machine_name: String) -> Self {
-        let attachment = shared.mux.attach(
+    pub(super) fn attach(
+        shared: &Shared,
+        network: &Network,
+        machine_id: String,
+        machine_name: String,
+    ) -> Self {
+        let attachment = shared.mux.attach_within(
             Principal::Machine {
                 machine_id,
                 machine_name,
             },
             tcode_client::attachment::AttachmentPolicy::network(),
+            Reach::Named,
         );
         let waiting: Waiting = Arc::default();
         let routes = waiting.clone();
         let from_host = attachment.from_host;
-        let reader = shared.tasks.spawn(async move {
+        let reader = network.tasks.spawn(async move {
             while let Ok(line) = from_host.recv().await {
                 let Ok(HostMessage::QueryResult { id, result }) =
                     tcode_protocol::decode_host_line(&line)
@@ -75,7 +81,11 @@ impl MachineBridge {
         }
     }
 
-    async fn ask(&self, request: MachineRequest) -> Result<MachineResponse, ProtocolError> {
+    async fn ask(
+        &self,
+        group: String,
+        request: MachineRequest,
+    ) -> Result<MachineResponse, ProtocolError> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = async_channel::bounded(1);
         self.waiting.lock().unwrap().insert(id, reply);
@@ -84,6 +94,8 @@ impl MachineBridge {
             key: None,
             payload: ClientPayload::Query(Query::Machine(request)),
             principal: None,
+            group: Some(group),
+            reach: None,
         })?;
         if self.to_host.send(line).await.is_err() {
             self.waiting.lock().unwrap().remove(&id);
@@ -107,6 +119,7 @@ impl StreamTask {
         &self,
         bridge: &MachineBridge,
         peer: BuildVersion,
+        group: Option<String>,
         mut send: SendStream,
         mut reader: LineReader,
     ) -> io::Result<()> {
@@ -127,8 +140,13 @@ impl StreamTask {
                 Err(decode) => Err(ProtocolError::decode(decode.to_string())),
                 Ok(request) => {
                     let remote = self.connection.remote_id().to_string();
-                    match self.shared.admit_machine_request(&remote, request.kind()) {
-                        Ok(()) => bridge.ask(request).await,
+                    let admitted = self.shared.admit_machine_request(
+                        &remote,
+                        group.as_deref(),
+                        request.kind(),
+                    );
+                    match admitted {
+                        Ok(group) => bridge.ask(group, request).await,
                         Err(refused) => Err(refused),
                     }
                 }
@@ -150,17 +168,21 @@ impl StreamTask {
 pub(super) async fn ask_update(
     mux: &HostMux,
     principal: Principal,
+    reach: Reach,
     request: UpdateRequest,
 ) -> UpdateReply {
-    let attachment = mux.attach(
+    let attachment = mux.attach_within(
         principal,
         tcode_client::attachment::AttachmentPolicy::network(),
+        reach,
     );
     let Ok(line) = tcode_protocol::encode_line(&ClientMessage {
         id: 1,
         key: None,
         payload: ClientPayload::Query(Query::UpdateTo(request)),
         principal: None,
+        group: None,
+        reach: None,
     }) else {
         return UpdateReply::refused(UpdateReply::FAILED);
     };
@@ -189,16 +211,17 @@ pub(super) async fn ask_update(
 }
 
 impl Shared {
-    pub(super) async fn machine_update(
+    async fn machine_update(
         &self,
+        network: &Network,
         machine_id: &str,
         request: UpdateRequest,
     ) -> io::Result<Result<UpdateReply, ProtocolError>> {
-        let peer = match self.member_peer(machine_id) {
-            Ok(peer) => peer,
+        let peer = match self.member_peer(machine_id, None, MachineRequestKind::Ping) {
+            Ok((peer, _)) => peer,
             Err(refused) => return Ok(Err(refused)),
         };
-        let connection = self.machine_connection(&peer).await?;
+        let connection = self.machine_connection(network, &peer).await?;
         let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
         wire::finish_line(&mut send, &ClientLine::Update { request }).await?;
         let mut reader = wire::reader(recv);
@@ -207,62 +230,108 @@ impl Shared {
         )))
     }
 
-    fn member_peer(&self, machine_id: &str) -> Result<GroupMachine, ProtocolError> {
+    fn member_peer(
+        &self,
+        machine_id: &str,
+        reach: Option<&[String]>,
+        kind: MachineRequestKind,
+    ) -> Result<(GroupMachine, String), ProtocolError> {
+        if machine_id == self.id {
+            return Err(error(NOT_MEMBER, "that is this machine"));
+        }
         let state = self.state.lock().unwrap();
-        let Some(group) = &state.identity.group else {
-            return Err(error(NO_GROUP, "this machine is not in a group"));
+        let identity = &state.identity;
+        let openness = |machine: &GroupMachine| match kind {
+            MachineRequestKind::Project => machine.accepts.is_none_or(|accepts| accepts.projects),
+            MachineRequestKind::Thread => machine.inbound != Some(Inbound::Off),
+            MachineRequestKind::Ping | MachineRequestKind::Reply => true,
         };
-        match group.state.machine(machine_id) {
-            Some(machine) if machine.id == self.endpoint.id().to_string() => {
-                Err(error(NOT_MEMBER, "that is this machine"))
-            }
-            Some(machine) if machine.is_member() => Ok(machine.clone()),
-            Some(_) => Err(error(
+        let shared = reached(identity, reach)
+            .filter_map(|group| Some((group.state.machine(machine_id)?, &group.state.id)))
+            .filter(|(machine, _)| machine.is_member())
+            .min_by_key(|(machine, _)| (!openness(machine), std::cmp::Reverse(machine.inbound)))
+            .map(|(machine, group)| (machine.clone(), group.clone()));
+        if let Some(shared) = shared {
+            return Ok(shared);
+        }
+        if identity.groups_with(machine_id).next().is_some() {
+            return Err(error(
+                NOT_MEMBER,
+                "that machine is in none of the groups this thread may use",
+            ));
+        }
+        let was_removed = identity
+            .groups
+            .iter()
+            .filter_map(|group| group.state.machine(machine_id))
+            .chain(
+                identity
+                    .left
+                    .iter()
+                    .flat_map(|left| &left.machines)
+                    .filter(|machine| machine.id == machine_id),
+            )
+            .any(|machine| machine.standing.is_removed());
+        Err(if was_removed {
+            error(
                 MACHINE_REMOVED,
                 "that machine was removed from this machine's group",
-            )),
-            None => Err(error(
+            )
+        } else if identity.groups.is_empty() {
+            error(NO_GROUP, "this machine is not in a group")
+        } else {
+            error(
                 NOT_MEMBER,
                 "that machine is not a member of this machine's group",
-            )),
-        }
+            )
+        })
     }
 
     pub(super) fn member_machine(&self, remote: &str) -> Option<String> {
-        if remote == self.endpoint.id().to_string() {
+        if remote == self.id {
             return None;
         }
         let state = self.state.lock().unwrap();
-        let group = state.identity.group.as_ref()?;
+        let group = state.identity.groups_with(remote).next()?;
         group
             .state
             .machine(remote)
-            .filter(|machine| machine.is_member())
             .map(|machine| machine.name.clone())
     }
 
     fn admit_machine_request(
         &self,
         remote: &str,
+        named: Option<&str>,
         kind: MachineRequestKind,
-    ) -> Result<(), ProtocolError> {
-        if self.member_machine(remote).is_none() {
+    ) -> Result<String, ProtocolError> {
+        let state = self.state.lock().unwrap();
+        let identity = &state.identity;
+        let shared = || {
+            identity
+                .groups_with(remote)
+                .filter(|group| named.is_none_or(|named| group.state.id == named))
+        };
+        let (Some(group), Some(roles)) = (
+            shared().next().map(|group| group.state.id.clone()),
+            shared()
+                .map(|group| identity.roles_towards(group))
+                .reduce(MachineRoles::most_open),
+        ) else {
             return Err(error(
                 NOT_MEMBER,
                 "the calling machine is not a member of this machine's group",
             ));
-        }
-        let state = self.state.lock().unwrap();
-        let identity = &state.identity;
+        };
         let host = &identity.host_name;
         match kind {
             MachineRequestKind::Ping | MachineRequestKind::Reply | MachineRequestKind::Thread => {
-                Ok(())
+                Ok(group)
             }
-            MachineRequestKind::Project if identity.roles.takes_projects() => Ok(()),
-            MachineRequestKind::Project if identity.roles.invisible => Err(error(
+            MachineRequestKind::Project if roles.takes_projects() => Ok(group),
+            MachineRequestKind::Project if roles.invisible => Err(error(
                 MACHINE_REFUSES,
-                format!("«{host}» is invisible to the group and takes no projects"),
+                format!("«{host}» accepts no connections and takes no projects"),
             )),
             MachineRequestKind::Project => Err(error(
                 MACHINE_REFUSES,
@@ -273,20 +342,23 @@ impl Shared {
 
     pub(super) async fn machine_request(
         &self,
+        network: &Network,
         machine_id: &str,
         request: MachineRequest,
+        reach: Option<&[String]>,
     ) -> io::Result<Result<MachineResponse, ProtocolError>> {
-        let peer = match self.member_peer(machine_id) {
-            Ok(peer) => peer,
+        let (peer, group) = match self.member_peer(machine_id, reach, request.kind()) {
+            Ok(shared) => shared,
             Err(refused) => return Ok(Err(refused)),
         };
-        let connection = self.machine_connection(&peer).await?;
+        let connection = self.machine_connection(network, &peer).await?;
         let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
         wire::write_line(
             &mut send,
             &ClientLine::Machine {
                 protocol_version: tcode_protocol::PROTOCOL_VERSION,
                 version: Some(self.version()),
+                group: Some(group),
             },
         )
         .await?;
@@ -306,8 +378,12 @@ impl Shared {
         })
     }
 
-    async fn machine_connection(&self, peer: &GroupMachine) -> io::Result<Connection> {
-        let kept = self.outbound.lock().unwrap().get(&peer.id).cloned();
+    async fn machine_connection(
+        &self,
+        network: &Network,
+        peer: &GroupMachine,
+    ) -> io::Result<Connection> {
+        let kept = network.outbound.lock().unwrap().get(&peer.id).cloned();
         if let Some(connection) = kept.filter(|connection| connection.close_reason().is_none()) {
             return Ok(connection);
         }
@@ -315,7 +391,7 @@ impl Shared {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid machine id"))?;
         let connection = tokio::time::timeout(
             GROUP_DIAL_BUDGET,
-            self.endpoint.connect(addr, wire::ALPN_MAIN),
+            network.endpoint.connect(addr, wire::ALPN_MAIN),
         )
         .await
         .map_err(|_| timed_out("dialling the machine"))?
@@ -323,36 +399,43 @@ impl Shared {
         let hints = connection_hints(&connection);
         {
             let mut state = self.state.lock().unwrap();
-            let hinted =
-                state.identity.group.as_mut().is_some_and(|group| {
-                    group.state.learn_hints(&peer.id, hints.relay, hints.addrs)
-                });
+            let mut hinted = false;
+            for group in &mut state.identity.groups {
+                let hints = hints.clone();
+                hinted |= group.state.learn_hints(&peer.id, hints.relay, hints.addrs);
+            }
             if hinted && let Err(error) = state.identity.save() {
                 log::warn!("could not record where {} was reached: {error}", peer.id);
             }
         }
-        self.outbound
+        network
+            .outbound
             .lock()
             .unwrap()
             .insert(peer.id.clone(), connection.clone());
         Ok(connection)
     }
 
-    async fn answer_call(self: Arc<Self>, call: MachineCall) {
+    async fn answer_call(self: Arc<Self>, network: Arc<Network>, call: MachineCall) {
         match call {
             MachineCall::Request {
                 machine,
                 request,
+                reach,
                 reply,
             } => {
                 let result = self
-                    .machine_request(&machine, *request)
+                    .machine_request(&network, &machine, *request, reach.as_deref())
                     .await
                     .unwrap_or_else(|failure| Err(error(MACHINE_UNREACHABLE, failure.to_string())));
                 let _ = reply.try_send(result);
             }
-            MachineCall::Machines { probe, reply } => {
-                let _ = reply.try_send(self.machines(probe).await);
+            MachineCall::Machines {
+                probe,
+                reach,
+                reply,
+            } => {
+                let _ = reply.try_send(self.machines(&network, probe, reach).await);
             }
             MachineCall::Update {
                 machine,
@@ -360,7 +443,7 @@ impl Shared {
                 reply,
             } => {
                 let result = self
-                    .machine_update(&machine, request)
+                    .machine_update(&network, &machine, request)
                     .await
                     .unwrap_or_else(|failure| Err(error(MACHINE_UNREACHABLE, failure.to_string())));
                 let _ = reply.try_send(result);
@@ -368,45 +451,54 @@ impl Shared {
         }
     }
 
-    async fn machines(self: &Arc<Self>, probe: bool) -> Result<Vec<MachineInfo>, ProtocolError> {
-        let this = self.endpoint.id().to_string();
-        let mut machines: Vec<MachineInfo> = {
+    async fn machines(
+        self: &Arc<Self>,
+        network: &Arc<Network>,
+        probe: bool,
+        reach: Option<Vec<String>>,
+    ) -> Result<Vec<MachineInfo>, ProtocolError> {
+        let mut machines: Vec<MachineInfo> = Vec::new();
+        {
             let state = self.state.lock().unwrap();
-            let group = state
-                .identity
-                .group
-                .as_ref()
-                .ok_or_else(|| error(NO_GROUP, "this machine is not in a group"))?;
-            group
-                .state
-                .member_machines()
-                .map(|machine| MachineInfo {
-                    id: machine.id.clone(),
-                    name: machine.name.clone(),
-                    label: machine.label.as_ref().and_then(|label| label.text.clone()),
-                    this_machine: machine.id == this,
-                    accepts_threads: machine.accepts.map(|accepts| accepts.threads),
-                    accepts_projects: machine.accepts.map(|accepts| accepts.projects),
-                    accepts_updates: machine.build.as_ref().map(|build| build.updates),
-                    version: machine.build.as_ref().map(|build| build.version.clone()),
-                    inbound: machine.inbound,
-                    hidden: machine.hidden,
-                    reachable: None,
-                    protocol_ok: None,
-                    relayed: None,
-                })
-                .collect()
-        };
+            if state.identity.groups.is_empty() {
+                return Err(error(NO_GROUP, "this machine is not in a group"));
+            }
+            for group in reached(&state.identity, reach.as_deref()) {
+                for machine in group.state.member_machines() {
+                    if machines.iter().any(|known| known.id == machine.id) {
+                        continue;
+                    }
+                    machines.push(MachineInfo {
+                        id: machine.id.clone(),
+                        name: machine.name.clone(),
+                        label: machine.label_text(),
+                        icon: machine.icon_text(),
+                        group: group.state.id.clone(),
+                        this_machine: machine.id == self.id,
+                        accepts_threads: machine.accepts.map(|accepts| accepts.threads),
+                        accepts_projects: machine.accepts.map(|accepts| accepts.projects),
+                        accepts_updates: machine.build.as_ref().map(|build| build.updates),
+                        version: machine.build.as_ref().map(|build| build.version.clone()),
+                        inbound: machine.inbound,
+                        hidden: machine.hidden,
+                        reachable: None,
+                        protocol_ok: None,
+                        relayed: None,
+                    });
+                }
+            }
+        }
         if !probe {
             return Ok(machines);
         }
         let mut probes = tokio::task::JoinSet::new();
         for machine in machines.iter().filter(|machine| !machine.this_machine) {
-            let (shared, id) = (self.clone(), machine.id.clone());
+            let (shared, network) = (self.clone(), network.clone());
+            let (id, reach) = (machine.id.clone(), reach.clone());
             probes.spawn(async move {
                 let answer = tokio::time::timeout(
                     PROBE_BUDGET,
-                    shared.machine_request(&id, MachineRequest::Ping),
+                    shared.machine_request(&network, &id, MachineRequest::Ping, reach.as_deref()),
                 )
                 .await;
                 (id, answer)
@@ -426,7 +518,8 @@ impl Shared {
             machine.protocol_ok = protocol_ok;
             machine.relayed = reachable
                 .then(|| {
-                    self.outbound
+                    network
+                        .outbound
                         .lock()
                         .unwrap()
                         .get(&id)
@@ -438,15 +531,25 @@ impl Shared {
     }
 }
 
+fn reached<'a>(
+    identity: &'a HostIdentity,
+    reach: Option<&'a [String]>,
+) -> impl Iterator<Item = &'a GroupRecord> {
+    let named = reach.unwrap_or_default().iter();
+    let every = identity.groups.iter().filter(move |_| reach.is_none());
+    named.filter_map(|id| identity.group(id)).chain(every)
+}
+
 pub(super) async fn serve_link(
     shared: std::sync::Weak<Shared>,
+    network: std::sync::Weak<Network>,
     calls: async_channel::Receiver<MachineCall>,
 ) {
     while let Ok(call) = calls.recv().await {
-        let Some(shared) = shared.upgrade() else {
+        let (Some(shared), Some(network)) = (shared.upgrade(), network.upgrade()) else {
             return;
         };
-        let tasks = shared.tasks.clone();
-        tasks.spawn(shared.answer_call(call));
+        let answered = shared.answer_call(network.clone(), call);
+        network.tasks.spawn(answered);
     }
 }

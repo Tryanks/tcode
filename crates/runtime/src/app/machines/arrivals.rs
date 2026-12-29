@@ -410,6 +410,7 @@ impl AppState {
                 to_thread: thread,
                 from_thread: meta.id.clone(),
                 item: tcode_core::control::OwedItem::Moved { to: here.clone() },
+                reach: None,
             };
             self.owe(owed, cx, None);
         }
@@ -419,7 +420,7 @@ impl AppState {
         let Ok(link) = self.machine_link() else {
             return;
         };
-        let machines = link.machines(false);
+        let machines = link.machines(false, None);
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
             let Ok(machines) = machines.await else {

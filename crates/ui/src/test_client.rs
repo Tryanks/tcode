@@ -14,7 +14,7 @@ use tcode_client::{
         PickedEntry, PickedFile, Transport,
     },
     outbox::Storage,
-    pairing::{PairError, PairInvite, PairedHost},
+    pairing::{HostGroup, PairError, PairInvite, PairedHost},
     speech::SpeechRecognizer,
 };
 use tcode_core::{
@@ -49,6 +49,7 @@ pub(crate) struct TestHost {
     pub photos: Option<async_channel::Sender<PickedFile>>,
     pub files: Option<Rc<dyn FileSaver>>,
     pub hosts: RefCell<Vec<PairedHost>>,
+    pub machine: RefCell<(Option<String>, Vec<tcode_client::host::LocalGroup>)>,
     pub preferences: RefCell<ClientPreferences>,
     pub last_host_id: RefCell<Option<String>>,
     pub transports: RefCell<HashMap<String, Vec<Transport>>>,
@@ -142,6 +143,7 @@ impl Default for TestHost {
             photos: None,
             files: None,
             hosts: RefCell::new(Vec::new()),
+            machine: Default::default(),
             preferences: RefCell::new(ClientPreferences::default()),
             last_host_id: RefCell::new(None),
             transports: RefCell::new(HashMap::new()),
@@ -317,6 +319,12 @@ impl ClientHost for TestHost {
         self.watchers.borrow_mut().push(watcher);
         Some(changes)
     }
+    fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
+        Ok(self.machine.borrow().0.clone())
+    }
+    fn local_machine_groups(&self) -> Result<Vec<tcode_client::host::LocalGroup>, FileFailure> {
+        Ok(self.machine.borrow().1.clone())
+    }
     fn last_host_id(&self) -> Option<String> {
         self.last_host_id.borrow().clone()
     }
@@ -444,12 +452,22 @@ pub(crate) fn paired_host(host_id: &str, name: &str) -> PairedHost {
         relay: None,
         addrs: Vec::new(),
         last_connected_unix: None,
-        group_id: None,
-        group_name: None,
+        groups: Vec::new(),
+        paired: true,
+        departures: Vec::new(),
         label: None,
+        icon: None,
         version: None,
         space_id: None,
         space_name: None,
+    }
+}
+
+pub(crate) fn host_group(id: &str) -> HostGroup {
+    HostGroup {
+        id: id.into(),
+        name: "Home".into(),
+        direct: false,
         hidden: None,
         removals: None,
     }
@@ -1445,6 +1463,7 @@ pub(crate) fn hosting_state(
         group: None,
         roles: None,
         own_interfaces: None,
+        groups: Vec::new(),
     }
 }
 

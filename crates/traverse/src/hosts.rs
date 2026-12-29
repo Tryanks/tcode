@@ -4,9 +4,17 @@ use std::{
     sync::Mutex,
 };
 
-use tcode_client::pairing::{HeardRemovals, HiddenClaim, MAX_ADDRS, PairedHost, valid_host_id};
+use tcode_client::pairing::{HiddenClaim, HostGroup, MAX_ADDRS, PairedHost, valid_host_id};
+
+use crate::group::{Roster, RosterMachine};
 
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
+    let mut hosts = read_hosts(data_dir)?;
+    hosts.retain(|host| !host.is_known_only_as_removed());
+    Ok(hosts)
+}
+
+fn read_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
     let hosts: Vec<PairedHost> =
         crate::identity::read_json_if_present(&data_dir.join("hosts.json"))?.unwrap_or_default();
     Ok(hosts
@@ -38,7 +46,7 @@ pub fn save_hosts(data_dir: &Path, hosts: &[PairedHost]) -> io::Result<()> {
 
 pub fn update_hosts(data_dir: &Path, update: impl FnOnce(&mut Vec<PairedHost>)) -> io::Result<()> {
     let _lock = hosts_lock(data_dir)?;
-    let mut hosts = load_hosts(data_dir)?;
+    let mut hosts = read_hosts(data_dir)?;
     let before = hosts.clone();
     update(&mut hosts);
     if hosts != before {
@@ -47,25 +55,49 @@ pub fn update_hosts(data_dir: &Path, update: impl FnOnce(&mut Vec<PairedHost>)) 
     Ok(())
 }
 
-pub fn apply_roster(
+pub fn apply_hello(
     hosts: &mut Vec<PairedHost>,
     from: &str,
-    roster: Option<&crate::group::Roster>,
+    rosters: &[Roster],
     local: Option<&str>,
 ) {
-    let Some(roster) = roster else {
-        if let Some(host) = hosts.iter_mut().find(|host| host.host_id == from) {
-            host.group_id = None;
-            host.group_name = None;
-            host.label = None;
+    if let Some(host) = hosts.iter_mut().find(|host| host.host_id == from) {
+        let left: Vec<String> = host
+            .groups
+            .iter()
+            .filter(|group| rosters.iter().all(|roster| roster.id != group.id))
+            .map(|group| group.id.clone())
+            .collect();
+        for id in &left {
+            host.leave_group(id);
         }
-        return;
+        if rosters.is_empty() {
+            host.paired = true;
+        }
+    }
+    for roster in rosters {
+        apply_roster(hosts, roster, local);
+    }
+}
+
+pub fn apply_roster(hosts: &mut Vec<PairedHost>, roster: &Roster, local: Option<&str>) {
+    let known_name = hosts
+        .iter()
+        .find_map(|host| host.group(&roster.id))
+        .map(|group| group.name.clone());
+    let name = roster
+        .title
+        .clone()
+        .or(known_name)
+        .unwrap_or_else(|| roster.name.clone());
+    let joined = |machine| HostGroup {
+        name: name.clone(),
+        ..host_group(roster, Some(machine))
     };
     for machine in &roster.machines {
         if Some(machine.id.as_str()) == local {
             continue;
         }
-        let claim = hidden_claim(machine);
         match hosts.iter_mut().find(|host| host.host_id == machine.id) {
             Some(host)
                 if machine.member
@@ -73,14 +105,10 @@ pub fn apply_roster(
                         .removed
                         .is_some_and(|count| host.missed_removal(&roster.id, count)) => {}
             Some(host) if machine.member => {
-                if let Some(count) = machine.removed {
-                    host.hear_removals(&roster.id, count);
-                }
-                host.hear_hidden(Some(&roster.id), claim);
-                host.group_id = Some(roster.id.clone());
-                host.group_name = Some(roster.name.clone());
+                host.enter_group(joined(machine));
                 host.name.clone_from(&machine.name);
                 host.label.clone_from(&machine.label);
+                host.icon.clone_from(&machine.icon);
                 if machine.version.is_some() {
                     host.version.clone_from(&machine.version);
                 }
@@ -100,11 +128,7 @@ pub fn apply_roster(
                 if let Some(count) = machine.removed {
                     host.hear_removals(&roster.id, count);
                 }
-                if host.group_id.as_deref() == Some(roster.id.as_str()) {
-                    host.group_id = None;
-                    host.group_name = None;
-                    host.label = None;
-                }
+                host.leave_group(&roster.id);
             }
             None if machine.member => hosts.push(PairedHost {
                 host_id: machine.id.clone(),
@@ -115,26 +139,32 @@ pub fn apply_roster(
                 relay: machine.relay.clone(),
                 addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
                 last_connected_unix: None,
-                group_id: Some(roster.id.clone()),
-                group_name: Some(roster.name.clone()),
+                paired: false,
+                groups: vec![joined(machine)],
+                departures: Vec::new(),
                 label: machine.label.clone(),
+                icon: machine.icon.clone(),
                 version: machine.version.clone(),
-                hidden: claim,
-                removals: machine.removed.map(|count| HeardRemovals {
-                    group: roster.id.clone(),
-                    count,
-                }),
             }),
             None => {}
         }
     }
+    hosts.retain(|host| !host.is_known_only_as_removed() || !host.departures.is_empty());
 }
 
-pub(crate) fn hidden_claim(machine: &crate::group::RosterMachine) -> Option<HiddenClaim> {
-    machine
-        .hidden
-        .zip(machine.revision)
-        .map(|(hidden, revision)| HiddenClaim { hidden, revision })
+pub(crate) fn host_group(roster: &Roster, machine: Option<&RosterMachine>) -> HostGroup {
+    HostGroup {
+        id: roster.id.clone(),
+        name: roster.title.as_ref().unwrap_or(&roster.name).clone(),
+        direct: roster.direct,
+        hidden: machine.and_then(|machine| {
+            machine
+                .hidden
+                .zip(machine.revision)
+                .map(|(hidden, revision)| HiddenClaim { hidden, revision })
+        }),
+        removals: machine.and_then(|machine| machine.removed),
+    }
 }
 
 fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
@@ -231,12 +261,12 @@ mod tests {
             relay: None,
             addrs: vec!["192.168.1.5:47420".into()],
             last_connected_unix: None,
-            group_id: None,
-            group_name: None,
+            paired: true,
+            groups: Vec::new(),
+            departures: Vec::new(),
             label: None,
+            icon: None,
             version: None,
-            hidden: None,
-            removals: None,
         }
     }
 
@@ -261,103 +291,168 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    const NAS: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
+    const HOME: &str = "AAAAAAAAAAAAAAAAAAAAAA";
+    const WORK: &str = "BBBBBBBBBBBBBBBBBBBBBB";
+
+    fn roster(group: &str, machines: serde_json::Value) -> Roster {
+        serde_json::from_value(serde_json::json!({
+            "id": group, "name": "First name", "machines": machines
+        }))
+        .unwrap()
+    }
+
+    fn groups<'a>(hosts: &'a [PairedHost], id: &str) -> Vec<&'a str> {
+        hosts
+            .iter()
+            .filter(|host| host.host_id == id)
+            .flat_map(|host| &host.groups)
+            .map(|group| group.id.as_str())
+            .collect()
+    }
+
     #[test]
     fn a_device_keeps_each_group_s_last_hidden_claim_and_the_route_to_a_hidden_machine() {
-        const OTHER: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
-        let roster = |group: &str, machines: serde_json::Value| -> crate::group::Roster {
-            serde_json::from_value(serde_json::json!({
-                "id": group, "name": "Home", "machines": machines
-            }))
-            .unwrap()
-        };
-        let home = |machines| roster("AAAAAAAAAAAAAAAAAAAAAA", machines);
         let mut hosts = vec![machine(MACHINE_ID)];
         apply_roster(
             &mut hosts,
-            MACHINE_ID,
-            Some(&home(serde_json::json!([
-                {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "from_devices", "revision": 4},
-                {"id": OTHER, "name": "NAS", "member": true, "hidden": "from_group", "revision": 2}
-            ]))),
+            &roster(
+                HOME,
+                serde_json::json!([
+                    {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "from_group", "revision": 4},
+                    {"id": NAS, "name": "NAS", "member": true, "hidden": "from_group", "revision": 2}
+                ]),
+            ),
             None,
         );
-        let claim = |hosts: &[PairedHost], id: &str| {
+        let claim = |hosts: &[PairedHost], id: &str, group: &str| {
             let host = hosts.iter().find(|host| host.host_id == id).unwrap();
-            host.hidden.map(|c| (c.hidden, c.revision))
+            host.group(group)?.hidden.map(|c| (c.hidden, c.revision))
         };
+        let closed = |revision| Some((tcode_protocol::Hidden::FromGroup, revision));
         assert_eq!(
-            claim(&hosts, OTHER),
-            Some((tcode_protocol::Hidden::FromGroup, 2)),
+            claim(&hosts, NAS, HOME),
+            closed(2),
             "a hidden member is kept, with its claim"
         );
-        assert_eq!(
-            claim(&hosts, MACHINE_ID),
-            Some((tcode_protocol::Hidden::FromDevices, 4))
-        );
+        assert_eq!(claim(&hosts, MACHINE_ID, HOME), closed(4));
 
         for older in [
             serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true}]),
             serde_json::json!([{"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 3}]),
         ] {
-            apply_roster(&mut hosts, MACHINE_ID, Some(&home(older)), None);
-            assert_eq!(
-                claim(&hosts, MACHINE_ID),
-                Some((tcode_protocol::Hidden::FromDevices, 4))
-            );
+            apply_roster(&mut hosts, &roster(HOME, older), None);
+            assert_eq!(claim(&hosts, MACHINE_ID, HOME), closed(4));
         }
         apply_roster(
             &mut hosts,
-            MACHINE_ID,
-            Some(&roster(
-                "BBBBBBBBBBBBBBBBBBBBBB",
+            &roster(
+                WORK,
                 serde_json::json!([
                     {"id": MACHINE_ID, "name": "Desk", "member": true, "hidden": "no", "revision": 1}
                 ]),
-            )),
+            ),
             None,
         );
+        let open_at_work = Some((tcode_protocol::Hidden::No, 1));
+        assert_eq!(claim(&hosts, MACHINE_ID, HOME), closed(4));
         assert_eq!(
-            claim(&hosts, MACHINE_ID),
-            Some((tcode_protocol::Hidden::No, 1)),
+            claim(&hosts, MACHINE_ID, WORK),
+            open_at_work,
             "a claim made in one group does not hold in another"
         );
 
-        let mut paired = machine(MACHINE_ID);
-        paired.group_id = Some("BBBBBBBBBBBBBBBBBBBBBB".into());
-        tcode_client::pairing::remember_host(&mut hosts, paired);
+        tcode_client::pairing::remember_host(&mut hosts, machine(MACHINE_ID));
         assert_eq!(
-            claim(&hosts, MACHINE_ID),
-            Some((tcode_protocol::Hidden::No, 1)),
-            "pairing again directly keeps the claim"
+            (
+                claim(&hosts, MACHINE_ID, HOME),
+                claim(&hosts, MACHINE_ID, WORK)
+            ),
+            (closed(4), open_at_work),
+            "pairing again directly keeps the groups and their claims"
         );
     }
 
     #[test]
     fn a_machine_removed_stays_out_until_a_roster_that_saw_the_removal_lists_it_again() {
-        const NAS: &str = "19e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
-        const STALE: &str = "29e5c592f3234ef329634a0baa6bfe06193be6b64801121d84242af1d27dbecf";
-        let home = |member: bool, removed: u64| -> crate::group::Roster {
-            serde_json::from_value(serde_json::json!({
-                "id": "AAAAAAAAAAAAAAAAAAAAAA", "name": "Home", "machines": [
+        let home = |member: bool, removed: u64| {
+            roster(
+                HOME,
+                serde_json::json!([
                     {"id": NAS, "name": "NAS", "member": member, "removed": removed}
-                ]
-            }))
-            .unwrap()
+                ]),
+            )
         };
-        let mut hosts = Vec::new();
-        apply_roster(&mut hosts, MACHINE_ID, Some(&home(true, 0)), None);
-        let grouped = |hosts: &[PairedHost]| hosts[0].group_id.is_some();
-        assert!(grouped(&hosts));
-
-        apply_roster(&mut hosts, MACHINE_ID, Some(&home(false, 1)), None);
-        assert!(!grouped(&hosts));
-        apply_roster(&mut hosts, STALE, Some(&home(true, 0)), None);
-        assert!(
-            !grouped(&hosts),
+        let dir = temp_dir("removed");
+        let hear = |roster: Roster| {
+            update_hosts(&dir, |hosts| apply_roster(hosts, &roster, None)).unwrap();
+            load_hosts(&dir).unwrap()
+        };
+        assert_eq!(groups(&hear(home(true, 0)), NAS), [HOME]);
+        assert_eq!(hear(home(false, 1)), []);
+        assert_eq!(
+            hear(home(true, 0)),
+            [],
             "a member that has not heard of the removal does not bring it back"
         );
+        assert_eq!(
+            groups(&hear(home(true, 1)), NAS),
+            [HOME],
+            "a re-admission that saw the removal does"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
 
-        apply_roster(&mut hosts, MACHINE_ID, Some(&home(true, 1)), None);
-        assert!(grouped(&hosts), "a re-admission that saw the removal does");
+    #[test]
+    fn a_machine_is_saved_while_a_group_or_its_own_pairing_admits_this_device() {
+        let both = |group: &str, nas: bool| {
+            roster(
+                group,
+                serde_json::json!([
+                    {"id": MACHINE_ID, "name": "Desk", "member": true},
+                    {"id": NAS, "name": "NAS", "member": nas}
+                ]),
+            )
+        };
+        let mut hosts = Vec::new();
+        apply_hello(
+            &mut hosts,
+            MACHINE_ID,
+            &[both(HOME, true), both(WORK, true)],
+            None,
+        );
+        assert_eq!(groups(&hosts, NAS), [HOME, WORK]);
+
+        apply_hello(&mut hosts, MACHINE_ID, &[both(WORK, true)], None);
+        assert_eq!(groups(&hosts, MACHINE_ID), [WORK]);
+        assert_eq!(
+            groups(&hosts, NAS),
+            [HOME, WORK],
+            "a machine speaks only for its own groups"
+        );
+        apply_roster(&mut hosts, &both(HOME, false), None);
+        assert_eq!(groups(&hosts, NAS), [WORK]);
+        apply_roster(&mut hosts, &both(WORK, false), None);
+        assert!(hosts.iter().all(|host| host.host_id != NAS));
+
+        apply_hello(&mut hosts, MACHINE_ID, &[], None);
+        assert!(
+            groups(&hosts, MACHINE_ID).is_empty() && hosts[0].paired,
+            "it admitted this device without a group"
+        );
+    }
+
+    #[test]
+    fn a_renamed_group_keeps_its_title_when_an_older_member_reports_it() {
+        let member = serde_json::json!([{"id": NAS, "name": "NAS", "member": true}]);
+        let mut hosts = Vec::new();
+        let titled = Roster {
+            title: Some("Studio".into()),
+            ..roster(HOME, member.clone())
+        };
+        for heard in [titled, roster(HOME, member)] {
+            apply_roster(&mut hosts, &heard, None);
+            assert_eq!(hosts[0].group(HOME).unwrap().name, "Studio");
+        }
     }
 }

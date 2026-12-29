@@ -107,6 +107,14 @@ impl Machine {
             .unwrap();
     }
 
+    pub(super) fn group_invitation(&self) -> String {
+        let endpoint = self.endpoint.as_ref().unwrap();
+        let state = endpoint
+            .hosting(HostingAction::Group(GroupAction::NewInvitation))
+            .unwrap();
+        state.group.unwrap().invitation.unwrap().url
+    }
+
     pub(super) fn command(&self, command: Command) -> Result<CommandResponse, ProtocolError> {
         self.client.command_blocking(command)
     }
@@ -155,10 +163,10 @@ pub(super) fn pair_group(desk: &Machine, laptop: &Machine) {
     desk.group(GroupAction::Create {
         name: "Home".into(),
     });
-    let link = desk.endpoint.as_ref().unwrap().new_invitation().url();
     laptop.group(GroupAction::Join {
-        link,
+        link: desk.group_invitation(),
         address: Some("127.0.0.1".into()),
+        access: None,
     });
 }
 
@@ -167,7 +175,7 @@ fn config(dir: &Path, name: &str, port: &FixedPort) -> HostConfig {
         host_name: name.into(),
         data_dir: dir.to_path_buf(),
         traverse: Vec::new(),
-        pairing_enabled: true,
+        open_by_default: true,
         bind_port: Some(port.number()),
     }
 }

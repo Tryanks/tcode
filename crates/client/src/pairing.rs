@@ -4,37 +4,45 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredHost")]
 pub struct PairedHost {
     pub host_id: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub space_name: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "traverse_list"
-    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub traverse: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub addrs: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_connected_unix: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<HostGroup>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub departures: Vec<HeardRemovals>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<tcode_protocol::BuildVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<HiddenClaim>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub removals: Option<HeardRemovals>,
+    pub removals: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +57,81 @@ pub struct HiddenClaim {
     pub revision: u64,
 }
 
+#[derive(Deserialize)]
+struct StoredHost {
+    host_id: String,
+    name: String,
+    space_id: Option<String>,
+    space_name: Option<String>,
+    #[serde(default, deserialize_with = "traverse_list")]
+    traverse: Vec<String>,
+    relay: Option<String>,
+    #[serde(default)]
+    addrs: Vec<String>,
+    last_connected_unix: Option<u64>,
+    paired: Option<bool>,
+    #[serde(default)]
+    groups: Vec<HostGroup>,
+    #[serde(default)]
+    departures: Vec<HeardRemovals>,
+    label: Option<String>,
+    icon: Option<String>,
+    version: Option<tcode_protocol::BuildVersion>,
+    group_id: Option<String>,
+    group_name: Option<String>,
+    hidden: Option<HiddenClaim>,
+    removals: Option<HeardRemovals>,
+}
+
+impl From<StoredHost> for PairedHost {
+    fn from(stored: StoredHost) -> Self {
+        let mut host = Self {
+            host_id: stored.host_id,
+            name: stored.name,
+            space_id: stored.space_id,
+            space_name: stored.space_name,
+            traverse: stored.traverse,
+            relay: stored.relay,
+            addrs: stored.addrs,
+            last_connected_unix: stored.last_connected_unix,
+            paired: stored.paired.unwrap_or(true),
+            groups: stored.groups,
+            departures: stored.departures,
+            label: stored.label,
+            icon: stored.icon,
+            version: stored.version,
+        };
+        if let Some(id) = stored.group_id {
+            host.groups.push(HostGroup {
+                name: stored.group_name.unwrap_or_default(),
+                direct: false,
+                hidden: stored.hidden,
+                removals: None,
+                id,
+            });
+        }
+        if let Some(heard) = stored.removals {
+            host.hear_removals(&heard.group, heard.count);
+        }
+        host
+    }
+}
+
 impl HiddenClaim {
     pub fn hides_from_devices(&self) -> bool {
-        self.hidden != tcode_protocol::Hidden::No
+        self.hidden == tcode_protocol::Hidden::FromGroup
+    }
+}
+
+impl HostGroup {
+    pub fn hear_hidden(&mut self, heard: Option<HiddenClaim>) {
+        if let Some(heard) = heard
+            && self
+                .hidden
+                .is_none_or(|known| heard.revision > known.revision)
+        {
+            self.hidden = Some(heard);
+        }
     }
 }
 
@@ -60,34 +140,71 @@ impl PairedHost {
         self.label.as_deref().unwrap_or(&self.name)
     }
 
-    pub fn hear_removals(&mut self, group: &str, count: u64) {
-        match &mut self.removals {
-            Some(known) if known.group == group => known.count = known.count.max(count),
-            _ => {
-                self.removals = Some(HeardRemovals {
-                    group: group.to_owned(),
-                    count,
-                })
+    pub fn group(&self, id: &str) -> Option<&HostGroup> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    pub fn enter_group(&mut self, heard: HostGroup) {
+        let id = heard.id.clone();
+        let departed = self
+            .departures
+            .iter()
+            .position(|known| known.group == id)
+            .map(|at| self.departures.remove(at).count);
+        let count = heard.removals.max(departed);
+        match self.groups.iter_mut().find(|group| group.id == id) {
+            Some(group) => {
+                group.name = heard.name;
+                group.direct = heard.direct;
+                group.hear_hidden(heard.hidden);
             }
+            None => self.groups.push(heard),
+        }
+        if let Some(count) = count {
+            self.hear_removals(&id, count);
+        }
+    }
+
+    pub fn leave_group(&mut self, id: &str) {
+        let Some(at) = self.groups.iter().position(|group| group.id == id) else {
+            return;
+        };
+        if let Some(count) = self.groups.remove(at).removals {
+            self.hear_removals(id, count);
+        }
+        if self.groups.is_empty() {
+            self.label = None;
+            self.icon = None;
+        }
+    }
+
+    pub fn is_known_only_as_removed(&self) -> bool {
+        !self.paired && self.groups.is_empty()
+    }
+
+    pub fn hear_removals(&mut self, group: &str, count: u64) {
+        if let Some(member) = self.groups.iter_mut().find(|member| member.id == group) {
+            member.removals = member.removals.max(Some(count));
+        } else if let Some(known) = self
+            .departures
+            .iter_mut()
+            .find(|known| known.group == group)
+        {
+            known.count = known.count.max(count);
+        } else {
+            self.departures.push(HeardRemovals {
+                group: group.to_owned(),
+                count,
+            });
         }
     }
 
     pub fn missed_removal(&self, group: &str, count: u64) -> bool {
-        self.removals
-            .as_ref()
-            .is_some_and(|known| known.group == group && known.count > count)
-    }
-
-    pub fn hear_hidden(&mut self, group: Option<&str>, heard: Option<HiddenClaim>) {
-        if self.group_id.as_deref() != group {
-            self.hidden = heard;
-        } else if let Some(heard) = heard
-            && self
-                .hidden
-                .is_none_or(|known| heard.revision > known.revision)
-        {
-            self.hidden = Some(heard);
-        }
+        let departed = self.departures.iter().find(|known| known.group == group);
+        self.group(group)
+            .and_then(|member| member.removals)
+            .max(departed.map(|known| known.count))
+            .is_some_and(|known| known > count)
     }
 }
 
@@ -146,12 +263,26 @@ impl std::fmt::Display for PairError {
 impl std::error::Error for PairError {}
 
 pub fn remember_host(hosts: &mut Vec<PairedHost>, mut host: PairedHost) {
-    if let Some(known) = hosts.iter().find(|known| known.host_id == host.host_id) {
-        let mut kept = known.clone();
-        kept.hear_hidden(host.group_id.as_deref(), host.hidden);
-        host.hidden = kept.hidden;
+    let known = hosts
+        .iter()
+        .position(|known| known.host_id == host.host_id)
+        .map(|at| hosts.remove(at));
+    if let Some(known) = known
+        && known.space_id.is_none()
+        && host.space_id.is_none()
+    {
+        let joined = std::mem::replace(&mut host.groups, known.groups);
+        host.departures = known.departures;
+        for group in joined {
+            if host.group(&group.id).is_none() {
+                host.enter_group(group);
+            }
+        }
+        host.paired |= known.paired;
+        host.label = host.label.or(known.label);
+        host.icon = host.icon.or(known.icon);
+        host.version = host.version.or(known.version);
     }
-    hosts.retain(|existing| existing.host_id != host.host_id);
     hosts.push(host);
 }
 
@@ -161,6 +292,7 @@ pub struct PairInvite {
     pub secret: String,
     pub space: Option<String>,
     pub group: Option<String>,
+    pub peer: bool,
     pub traverse: Vec<String>,
     pub relay: Option<String>,
     pub port: u16,
@@ -177,12 +309,12 @@ impl PairInvite {
             relay: self.relay.clone(),
             addrs: Vec::new(),
             last_connected_unix: None,
-            group_id: None,
-            group_name: None,
+            paired: true,
+            groups: Vec::new(),
+            departures: Vec::new(),
             label: None,
+            icon: None,
             version: None,
-            hidden: None,
-            removals: None,
         }
     }
 }
@@ -267,6 +399,11 @@ pub fn parse_pair_url(value: &str) -> Option<PairInvite> {
     {
         return None;
     }
+    let peer = match field("peer").ok()?.as_deref() {
+        None => false,
+        Some("1") if space.is_none() && group.is_none() => true,
+        Some(_) => return None,
+    };
     let entries: Vec<&str> = all("traverse").collect();
     let off_alone = entries == [TRAVERSE_OFF];
     if entries.len() > MAX_TRAVERSE
@@ -294,6 +431,7 @@ pub fn parse_pair_url(value: &str) -> Option<PairInvite> {
         secret,
         space,
         group,
+        peer,
         traverse,
         relay,
         port,
@@ -312,6 +450,9 @@ pub fn pair_url(invite: &PairInvite) -> String {
     }
     if let Some(group) = &invite.group {
         query.append_pair("group", group);
+    }
+    if invite.peer {
+        query.append_pair("peer", "1");
     }
     for traverse in invite.traverse.iter().take(MAX_TRAVERSE) {
         query.append_pair("traverse", traverse);
@@ -341,12 +482,12 @@ mod tests {
             relay: None,
             addrs: vec!["192.168.1.2:47420".into()],
             last_connected_unix: None,
-            group_id: None,
-            group_name: None,
+            paired: true,
+            groups: Vec::new(),
+            departures: Vec::new(),
             label: None,
+            icon: None,
             version: None,
-            hidden: None,
-            removals: None,
         };
         let mut hosts = vec![host("desk", "first"), host("laptop", "laptop")];
         remember_host(&mut hosts, host("desk", "second"));
@@ -393,6 +534,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_saved_host_from_the_single_group_fields_keeps_its_membership_and_heard_removals() {
+        let load = |fields: serde_json::Value| -> PairedHost {
+            let mut stored = serde_json::json!({"host_id": ID, "name": "Desk"});
+            stored
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            serde_json::from_value(stored).unwrap()
+        };
+        let member = load(serde_json::json!({
+            "group_id": "home", "group_name": "Home",
+            "hidden": {"hidden": "from_group", "revision": 3},
+            "removals": {"group": "home", "count": 2}
+        }));
+        let home = HostGroup {
+            id: "home".into(),
+            name: "Home".into(),
+            direct: false,
+            hidden: Some(HiddenClaim {
+                hidden: tcode_protocol::Hidden::FromGroup,
+                revision: 3,
+            }),
+            removals: Some(2),
+        };
+        assert_eq!(member.groups, [home]);
+        assert_eq!(
+            serde_json::from_str::<PairedHost>(&serde_json::to_string(&member).unwrap()).unwrap(),
+            member
+        );
+
+        let removed = load(serde_json::json!({"removals": {"group": "home", "count": 2}}));
+        assert!(removed.groups.is_empty());
+        assert!(removed.missed_removal("home", 1));
+        assert!(!removed.missed_removal("home", 2));
+    }
+
     const SECRET: &str = "AAECAwQFBgcICQoLDA0ODw";
 
     #[test]
@@ -408,6 +586,7 @@ mod tests {
                 secret: encode_secret(&std::array::from_fn(|i| i as u8)),
                 space: None,
                 group: None,
+                peer: false,
                 traverse: Vec::new(),
                 relay: Some("https://use1-1.relay.n0.iroh.link./".into()),
                 port: 47420,
@@ -426,6 +605,7 @@ mod tests {
                 secret: SECRET.into(),
                 space: Some("shared".into()),
                 group: None,
+                peer: false,
                 traverse: vec![TRAVERSE_OFFICIAL.into(), "https://traverse.example/".into()],
                 relay: Some("https://relay.example/".into()),
                 port: 5000,
@@ -455,6 +635,15 @@ mod tests {
         assert!(
             parse_pair_url(&group_link.replace(&format!("group={SECRET}"), "group=home")).is_none()
         );
+
+        let direct_link =
+            format!("tcode://pair?v=3&id={ID}&secret={SECRET}&peer=1&traverse=off&port=47420");
+        let direct = parse_pair_url(&direct_link).unwrap();
+        assert!(direct.peer);
+        assert_eq!(pair_url(&direct), direct_link);
+        for refused in ["peer=0", "peer=1&space=shared", "peer=1&peer=1"] {
+            assert!(parse_pair_url(&direct_link.replace("peer=1", refused)).is_none());
+        }
 
         let url_safe_secret = "__-_AAAAAAAAAAAAAAAAAA";
         assert_eq!(

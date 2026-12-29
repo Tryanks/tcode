@@ -18,6 +18,7 @@ fn capabilities(
         hosting,
         local_permissions,
         remote_attachment,
+        fixed_machine: false,
         voice: false,
     }
 }
@@ -190,7 +191,7 @@ fn about_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppCo
     assert!(!shown(cx), "the card leaves once the move is done");
 
     cx.update(|window, _| window.activate_window());
-    page.update(cx, |page, cx| page.select_section(Section::General, cx));
+    page.update(cx, |page, cx| page.select_section(Section::Threads, cx));
     cx.run_until_parked();
     assert!(follows(false).is_some(), "only About follows it");
 }
@@ -407,105 +408,50 @@ impl Render for CompactSettingsProbe {
 }
 
 #[gpui::test]
-fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut TestAppContext) {
+fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut TestAppContext) {
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (probe, cx) = cx.add_window_view(|window, cx| {
-        let page = cx.new(|cx| {
-            let mut page = SettingsPage::new(store.clone(), window_state.clone(), window, cx);
-            page.capabilities = capabilities(false, false, false, true);
-            page
-        });
+        let page = cx.new(|cx| SettingsPage::new(store.clone(), window_state.clone(), window, cx));
         CompactSettingsProbe { page }
     });
     resize_phone(cx);
-    for (capabilities, local_permissions, folded, browser, remote, machine_spaces) in [
-        (
-            capabilities(true, true, true, false),
-            true,
-            false,
-            true,
-            true,
-            false,
-        ),
-        (
-            capabilities(true, true, true, true),
-            false,
-            false,
-            true,
-            true,
-            true,
-        ),
-        (
-            capabilities(false, false, false, true),
-            false,
-            true,
-            false,
-            false,
-            true,
-        ),
+    let of_the_device = ["settings-nav-general", "settings-nav-usage"];
+    let of_the_machine = [
+        "settings-nav-remote",
+        "settings-nav-group",
+        "settings-nav-spaces",
+        "settings-nav-threads",
+        "settings-nav-computer-use",
+        "settings-nav-about",
+    ];
+    for (remote, chosen, device, machine) in [
+        (false, None, true, true),
+        (true, None, false, true),
+        (true, Some(HostKey::Local), true, false),
     ] {
+        window_state.update(cx, |state, _| state.settings_host = chosen.clone());
         probe.update(cx, |probe, cx| {
             probe.page.update(cx, |page, cx| {
-                page.capabilities = capabilities;
-                page.advanced_expanded = None;
-                assert_eq!(
-                    page.capabilities.can_manage_local_permissions(),
-                    local_permissions
-                );
+                page.capabilities = capabilities(false, !remote, false, remote);
                 cx.notify();
             });
             cx.notify();
         });
         draw(cx);
-        for selector in [
-            "settings-device-caption",
-            "settings-machine-caption",
-            "settings-nav-general",
-            "settings-nav-threads",
-            "settings-nav-providers",
-            "settings-nav-usage",
-            "settings-nav-archived",
-            "settings-nav-about",
+        for (sections, listed) in [
+            (&of_the_device[..], device),
+            (&of_the_machine[..], machine),
+            (&["settings-nav-browser"][..], false),
         ] {
-            assert!(
-                cx.debug_bounds(selector).is_some(),
-                "{capabilities:?}: {selector}"
-            );
-        }
-        assert_eq!(cx.debug_bounds("settings-nav-browser").is_some(), browser);
-        #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-        assert_eq!(cx.debug_bounds("settings-nav-remote").is_some(), remote);
-        #[cfg(not(any(feature = "remote-hosting", target_family = "wasm")))]
-        let _ = remote;
-        #[cfg(feature = "remote-hosting")]
-        assert_eq!(
-            cx.debug_bounds("settings-nav-machine-spaces").is_some(),
-            machine_spaces,
-            "{capabilities:?}"
-        );
-        #[cfg(not(feature = "remote-hosting"))]
-        let _ = machine_spaces;
-        assert_eq!(
-            cx.debug_bounds("settings-nav-machine-group").is_some(),
-            capabilities.remote_attachment,
-            "{capabilities:?}: a machine reached from this device has its own group page"
-        );
-        assert!(
-            cx.debug_bounds("settings-advanced-toggle").is_some(),
-            "{capabilities:?}: advanced disclosure remains available in either state"
-        );
-        assert_eq!(
-            cx.debug_bounds("settings-nav-computer-use").is_some(),
-            !folded
-        );
-        if folded {
-            let toggle = cx.debug_bounds("settings-advanced-toggle").unwrap();
-            cx.simulate_click(toggle.center(), gpui::Modifiers::default());
-            draw(cx);
-            assert!(cx.debug_bounds("settings-nav-computer-use").is_some());
-            assert!(cx.debug_bounds("settings-nav-browser").is_none());
+            for section in sections {
+                assert_eq!(
+                    cx.debug_bounds(section).is_some(),
+                    listed,
+                    "{section} with remote {remote} and {chosen:?} chosen"
+                );
+            }
         }
     }
 
@@ -879,23 +825,25 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset(cx: &mut TestAppContext)
     assert!(!device.preferences.borrow().opaque_background);
 }
 
-#[test]
-fn a_view_only_machine_leaves_this_devices_sections_and_its_own_group_page() {
-    let attached = capabilities(true, true, false, true);
-    let shown = |full_scope: bool| {
-        SECTIONS
-            .iter()
-            .copied()
-            .filter(|section| section.available(&attached, full_scope))
-            .collect::<Vec<_>>()
+#[gpui::test]
+fn a_view_only_machine_says_so_in_place_of_the_controls_it_refuses(cx: &mut TestAppContext) {
+    let host = ScriptedHost::unseeded(
+        crate::store::WorkspaceAttachment::Remote {
+            host_id: "studio".into(),
+            host_name: "Studio".into(),
+        },
+        cx,
+    );
+    crate::test_client::seed_scope_reply(&host.store, &host.incoming, 1, Vec::new(), true, cx);
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    let shown = |section: &'static str, cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| page.open_section(section, cx));
+        draw_settled(cx);
+        (
+            cx.debug_bounds("delete-confirm").is_some(),
+            cx.debug_bounds("settings-unserved").is_some(),
+        )
     };
-    let view_only = shown(false);
-    for section in shown(true) {
-        if section.group() == SectionGroup::Device {
-            assert!(view_only.contains(&section), "{section:?}");
-        }
-    }
-    #[cfg(not(target_family = "wasm"))]
-    assert!(view_only.contains(&Section::MachineGroup));
-    assert!(!view_only.contains(&Section::Threads));
+    assert_eq!(shown("threads", cx), (false, true));
+    assert_eq!(shown("about", cx), (false, false));
 }

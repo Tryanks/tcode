@@ -243,7 +243,7 @@ impl SessionsSidebar {
         } else if self.compact(cx) {
             None
         } else {
-            self.project_filter.clone()
+            self.project_scope().cloned()
         }
     }
 
@@ -480,7 +480,7 @@ impl SessionsSidebar {
         else {
             return;
         };
-        let lists = self.thread_lists(cx);
+        let lists = self.host_lists(cx);
         let (Some(of), Some(store)) = (
             lists.iter().find(|lists| lists.host == host),
             self.store_of(&host),

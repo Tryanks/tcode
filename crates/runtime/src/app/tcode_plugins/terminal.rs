@@ -8,7 +8,7 @@ use crate::host::HostCx;
 use crate::terminal::TerminalEntry;
 use std::sync::Arc;
 use std::time::Duration;
-use tcode_core::control::{ControlAction, action, recorded};
+use tcode_core::control::{ControlAction, Reach, action, recorded};
 use tcode_core::notice::{TerminalEnding, terminal_notice_text};
 use tcode_core::plugin::TERMINAL;
 use tcode_core::project::{SessionMeta, TerminalRun};
@@ -332,17 +332,20 @@ impl AppState {
         let action = TerminalSpawnAction::Model {
             run,
             space: self.turn_space_of(&meta.id),
+            reach: self.turn_reach_of(&meta.id),
             reply,
         };
         self.schedule_terminal_spawn(meta.id, meta.cwd, action, cx);
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn model_terminal_spawned(
         &mut self,
         thread_id: &str,
         run: Option<ModelRun>,
         space: Option<String>,
+        reach: Reach,
         spawned: std::io::Result<term::Terminal>,
         reply: Reply,
         cx: &mut HostCx,
@@ -383,7 +386,16 @@ impl AppState {
             None => (action::TERMINAL_OPEN, "shell"),
         };
         if command.is_some() {
-            self.owe_run(meta, id, space, label.clone(), cx);
+            self.owe_run(
+                meta,
+                TerminalRun {
+                    terminal_id: id,
+                    space,
+                    reach: Some(reach),
+                    label: label.clone(),
+                },
+                cx,
+            );
         }
         if let Some(secs) = deadline {
             stop_at_deadline(thread_id.to_owned(), id, secs, cx);
@@ -396,14 +408,7 @@ impl AppState {
         Some(id)
     }
 
-    fn owe_run(
-        &mut self,
-        meta: SessionMeta,
-        terminal_id: u64,
-        space: Option<String>,
-        label: Option<String>,
-        cx: &mut HostCx,
-    ) {
+    fn owe_run(&mut self, meta: SessionMeta, run: TerminalRun, cx: &mut HostCx) {
         let id = meta.id.clone();
         if self.resident(&id).is_none() {
             self.load_background_session(meta, cx);
@@ -412,11 +417,7 @@ impl AppState {
             session.idle_since = None;
         }
         self.mutate_meta(&id, false, false, cx, |meta| {
-            meta.terminal_runs.push(TerminalRun {
-                terminal_id,
-                space,
-                label,
-            });
+            meta.terminal_runs.push(run);
             true
         });
     }
@@ -498,6 +499,7 @@ impl AppState {
         if let Some(text) = text {
             let mut cx = cx.clone();
             cx.space = run.space;
+            cx.reach = run.reach;
             self.deliver_callback(thread_id, text, None, &mut cx);
         }
         self.background_work_changed(thread_id, cx);

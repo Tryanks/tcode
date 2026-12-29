@@ -184,6 +184,7 @@ pub struct WindowState {
     pub(crate) palette_mode: PaletteMode,
     pub quit_prompt_open: bool,
     pub pending_settings_section: Option<String>,
+    pub pending_settings_group: Option<String>,
     pub(crate) pending_collaboration: Option<crate::collaboration_settings::PlanTarget>,
     pub settings_host: Option<HostKey>,
 }
@@ -200,6 +201,7 @@ impl Default for WindowState {
             palette_mode: PaletteMode::Commands,
             quit_prompt_open: false,
             pending_settings_section: None,
+            pending_settings_group: None,
             pending_collaboration: None,
             settings_host: None,
         }

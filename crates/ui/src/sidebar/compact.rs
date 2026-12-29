@@ -65,13 +65,6 @@ impl SessionsSidebar {
                 .collect();
             let group_count: usize = hosts.iter().map(|(_, _, groups)| groups.len()).sum();
             let sectioned = self.sectioned();
-            let host_row = |host: &HostKey, collapsed| {
-                CompactListRow::Host(CompactHostRow {
-                    host: host.clone(),
-                    row_id: format!("compact-host-{}", host.name()).into(),
-                    collapsed,
-                })
-            };
 
             let mut rows = Vec::new();
             let mut folds: Vec<f32> = Vec::new();
@@ -139,12 +132,6 @@ impl SessionsSidebar {
             if layout == SidebarLayout::Flat {
                 let key = "recent";
                 let shelf = Shelf::Recent;
-                rows.extend(
-                    lists
-                        .iter()
-                        .filter(|lists| lists.down)
-                        .map(|lists| host_row(&lists.host, None)),
-                );
                 let ThreadSections {
                     pinned,
                     active,
@@ -212,9 +199,15 @@ impl SessionsSidebar {
                 for ((host, _, groups), of) in hosts.iter().zip(lists.iter()) {
                     let host_collapsed = DevicePreferences::host_collapsed(host, cx);
                     let host_key = fold_key(Fold::Host, host.name());
-                    if sectioned {
+                    let captioned = sectioned && !groups.is_empty();
+                    if captioned {
                         folds.resize(rows.len(), 1.);
-                        rows.push(host_row(host, Some(host_collapsed)));
+                        rows.push(CompactListRow::Host(CompactHostRow {
+                            host: host.clone(),
+                            row_id: format!("compact-host-{}", host.name()).into(),
+                            collapsed: host_collapsed,
+                            first: rows.is_empty(),
+                        }));
                         folds.push(1.);
                         if !self.fold_shown(&host_key, !host_collapsed) {
                             continue;
@@ -289,7 +282,7 @@ impl SessionsSidebar {
                             );
                         }
                     }
-                    if sectioned {
+                    if captioned {
                         folds.resize(rows.len(), 1.);
                         let progress = self.fold_progress(&host_key, !host_collapsed);
                         apply_fold_range(&mut folds[host_start..], |factor| factor, progress);
@@ -372,7 +365,7 @@ impl SessionsSidebar {
             self.compact_model = Some(Rc::new(CompactListModel {
                 rows,
                 folds,
-                has_rows: group_count > 0 || sectioned,
+                has_rows: group_count > 0,
                 locale: locale.to_string(),
                 minute: now / 60,
             }));
@@ -403,7 +396,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let mut pending: Vec<(SharedString, (ThreadKey, String))> = Vec::new();
-        for host in &self.hosts {
+        for host in self.shown_hosts() {
             let store = host.store.read(cx);
             let cached = store.sidebar_sessions();
             let loading = store.threads_loading();
@@ -473,7 +466,9 @@ impl SessionsSidebar {
                 self.render_settled_more(shelf, *count, cx)
             }
             CompactListRow::Empty { .. } => self.render_active_empty(cx),
-            CompactListRow::Host(row) => self.render_compact_host_heading(row, window, cx),
+            CompactListRow::Host(row) => {
+                self.render_host_caption(&row.host, row.collapsed, row.first, window, cx)
+            }
             CompactListRow::Project(row) => self
                 .render_compact_group_header(row, window, cx)
                 .into_any_element(),
@@ -501,7 +496,11 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let full_scope = self.full_scope(cx);
+        let (title, help) = if self.full_scope(cx) {
+            (tr!("mobile.projects_empty"), tr!("mobile.projects_help"))
+        } else {
+            (tr!("member.empty_title"), tr!("member.empty_description"))
+        };
         self.tidy_row_swipes(cx);
         let model = self.compact_model(Some(window), cx);
         let layout = DevicePreferences::sidebar_layout(cx);
@@ -516,16 +515,8 @@ impl SessionsSidebar {
                         .size_full()
                         .child(crate::material::empty_state(
                             Icon::new(IconName::Folder),
-                            if full_scope {
-                                tr!("mobile.projects_empty")
-                            } else {
-                                tr!("member.empty_title")
-                            },
-                            if full_scope {
-                                tr!("mobile.projects_help")
-                            } else {
-                                tr!("member.empty_description")
-                            },
+                            title,
+                            help,
                             cx,
                         ))
                         .into_any_element()
@@ -643,7 +634,7 @@ impl SessionsSidebar {
                 .bg(crate::material::content_surface(cx))
                 .fg(cx),
             cx,
-        ), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
+        ), ..self.render_machine_strip(window, cx), self.render_compact_search(cx), kids!(bar("compact-layout-bar", Bar::Section, true, cx)
                 .items_center()
                 .justify_between(), crate::typography::secondary(
                     fade_text(match layout {
@@ -672,63 +663,6 @@ impl SessionsSidebar {
                 true,
                 cx,
             ))
-    }
-
-    pub(super) fn render_compact_host_heading(
-        &self,
-        row: &CompactHostRow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let Some(parts) = self.host_heading_parts(&row.host, true, window, cx) else {
-            return crate::empty();
-        };
-        let id = row.host.name().to_owned();
-        let toggle = row.host.clone();
-        let spacing = &cx.theme().tokens.spacing;
-        let heading = kids!(
-            crate::material::accessible_clickable(
-                h_flex(),
-                row.row_id.clone(),
-                Role::Button,
-                tr!("sidebar.host", name = parts.title.clone()),
-                cx,
-            )
-            .dbg(format!("compact-host-{id}"))
-            .w_full()
-            .items_center()
-            .gap(spacing.sm)
-            .text_body(true, cx)
-            .font_semibold(),
-            crate::material::status_dot(parts.dot),
-            fade_flex(parts.title),
-            ..parts.mark,
-            ..parts.pair,
-            parts.menu
-        )
-        .when_some(row.collapsed, |heading, collapsed| {
-            heading
-                .aria_expanded(!collapsed)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx)))
-                .child(
-                    collapse_chevron(
-                        self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
-                        cx,
-                    )
-                    .fg(cx),
-                )
-        });
-        kids!(
-            v_flex()
-                .w_full()
-                .px(px(COMPACT_PAGE_INSET))
-                .pt(spacing.lg)
-                .pb(spacing.xs),
-            heading,
-            ..parts.status
-        )
-        .into_any_element()
     }
 
     pub(super) fn render_compact_group_header(

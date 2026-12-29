@@ -65,6 +65,7 @@ pub mod remote;
 mod run;
 pub(crate) mod runtime_event;
 mod save_file;
+pub mod scope;
 mod scroll;
 pub mod scroll_capture;
 pub mod settings;
@@ -104,8 +105,7 @@ pub use i18n::{
     set_locale, translate, translate_with_args,
 };
 pub use run::{
-    ShellOptions, THEME_JSON, flattened_theme_json, init_client, last_host_target,
-    open_client_window, run_shell,
+    ShellOptions, THEME_JSON, flattened_theme_json, init_client, open_client_window, run_shell,
 };
 pub(crate) use shell::window_drag_area;
 pub use shell::{

@@ -1,4 +1,5 @@
 use super::*;
+use tcode_client::host::WorkspaceScope;
 
 impl AppShell {
     pub(super) fn navigation_snapshot(&self, cx: &App) -> NavigationSnapshot {
@@ -171,38 +172,19 @@ impl AppShell {
     }
 
     fn with_device<R>(&self, cx: &App, f: impl FnOnce(&crate::workspace::Device<'_>) -> R) -> R {
-        let client = &self.client;
-        let saved = client.load_hosts().unwrap_or_default();
         let preference = DevicePreferences::workspace(cx);
-        let last_host_id = client.last_host_id();
-        let local_machine_id = client.local_machine_id().ok().flatten();
-        let local_group = client.local_machine_group().ok().flatten();
-        f(&crate::workspace::Device {
-            saved: &saved,
-            preference: preference.as_ref(),
-            last_host_id: last_host_id.as_deref(),
-            local: self.setup.local.is_some(),
-            local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
-            fixed_machine: client.fixed_machine(),
-        })
+        let fixed_machine = self.client.fixed_machine();
+        let last_host_id = fixed_machine.then(|| self.client.last_host_id()).flatten();
+        f(&self.machines.read(cx).device(
+            preference.as_ref(),
+            self.setup.local.is_some(),
+            fixed_machine,
+            last_host_id.as_deref(),
+        ))
     }
 
-    pub(super) fn active_scope(&self, cx: &App) -> tcode_client::host::WorkspaceScope {
-        self.with_device(cx, crate::workspace::active_scope)
-    }
-
-    pub(super) fn active_group_name(&self, cx: &App) -> Option<String> {
-        let tcode_client::host::WorkspaceScope::Group { group_id } = self.active_scope(cx) else {
-            return None;
-        };
-        let saved = self.client.load_hosts().unwrap_or_default();
-        let local_group = self.client.local_machine_group().ok().flatten();
-        crate::workspace::group_name(&group_id, &saved, local_group.as_ref()).map(str::to_owned)
-    }
-
-    pub(super) fn members(&self, cx: &App) -> Vec<AttachmentTarget> {
-        self.with_device(cx, crate::workspace::members)
+    fn linked_targets(&self, cx: &App) -> Vec<AttachmentTarget> {
+        self.with_device(cx, |device| device.linked())
     }
 
     pub(super) fn arrange_workspace(
@@ -222,162 +204,222 @@ impl AppShell {
     pub(super) fn open_workspace(
         &mut self,
         initial: Option<AttachmentTarget>,
+        returning: Option<HostKey>,
         with_local: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let scope = self.active_scope(cx);
-        let mut targets = self.members(cx);
-        if !with_local {
-            targets.retain(|target| *target != AttachmentTarget::Local);
+        let asked = initial.as_ref().map(AttachmentTarget::key);
+        if let Some(asked) = &asked {
+            self.set_hidden(asked.name(), false, cx);
         }
-        let initial = initial.or_else(|| {
-            (targets.is_empty() && with_local && self.setup.local.is_some())
-                .then_some(AttachmentTarget::Local)
-        });
-        let mut outside = false;
-        let persisted_scope = if let Some(initial) = &initial {
-            if targets.iter().any(|target| same_target(target, initial))
-                || (*initial == AttachmentTarget::Local && !with_local)
-            {
-                scope
-            } else {
-                outside = true;
-                targets = vec![initial.clone()];
-                match initial {
-                    AttachmentTarget::Local => tcode_client::host::WorkspaceScope::Local,
-                    AttachmentTarget::Remote(host) => tcode_client::host::WorkspaceScope::Host {
-                        host_id: host.host_id.clone(),
-                    },
-                }
-            }
-        } else {
-            scope
-        };
-        let kept =
-            DevicePreferences::workspace(cx).is_some_and(|workspace| workspace.scope.is_some());
-        if outside || (!kept && with_local) {
-            self.arrange_workspace(
-                |workspace| crate::workspace::set_scope(workspace, persisted_scope),
-                cx,
-            );
-        }
-        for target in targets {
-            if self.link_of(&target.key()).is_none() {
+        for target in self.linked_targets(cx) {
+            if with_local || target != AttachmentTarget::Local {
                 self.open_target(target, window, cx);
             }
         }
-        self.order_links(cx);
         self.sync_hosts(cx);
         let opened = |key: &HostKey| self.link_of(key).is_some();
-        let host = initial
-            .map(|initial| initial.key())
-            .filter(opened)
-            .or_else(|| Some(HostKey::Local).filter(opened))
-            .or_else(|| self.links.first().map(Link::key));
+        let asked = asked.filter(opened);
+        let host = asked
+            .clone()
+            .or(returning.filter(opened))
+            .or_else(|| {
+                self.client
+                    .last_host_id()
+                    .map(HostKey::Remote)
+                    .filter(opened)
+            })
+            .or_else(|| self.first_host(None, cx));
         let Some(host) = host else {
             self.window_state
                 .update(cx, |state, cx| state.leave_workspace(cx));
             cx.notify();
             return;
         };
+        if let Some(asked) = asked {
+            self.reveal(&asked, cx);
+        }
+        self.enter_workspace(host, window, cx);
+        cx.notify();
+    }
+
+    fn first_host(&self, except: Option<&Entity<WorkspaceStore>>, cx: &App) -> Option<HostKey> {
+        let visible = &self.machines.read(cx).view().visible;
+        let left: Vec<HostKey> = self
+            .links
+            .iter()
+            .filter(|link| Some(&link.store) != except)
+            .map(Link::key)
+            .collect();
+        visible
+            .iter()
+            .find(|host| left.contains(host))
+            .or(left.first())
+            .cloned()
+    }
+
+    fn enter_workspace(&mut self, host: HostKey, window: &mut Window, cx: &mut Context<Self>) {
         self.show_column(host.clone(), window, cx);
         self.window_state
             .update(cx, |state, cx| state.enter_workspace(cx));
         self.show_pending_session(&host, cx);
-        cx.notify();
     }
 
-    pub(super) fn on_saved_hosts_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reread_machines(&self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.machines
             .update(cx, |machines, _| machines.reread(client.as_ref()));
-        if let Ok(saved) = self.client.load_hosts() {
-            for link in &self.links {
-                let Some(host) = link
-                    .store
-                    .read(cx)
-                    .remote_host_id()
-                    .and_then(|id| saved.iter().find(|host| host.host_id == id))
-                else {
-                    continue;
-                };
-                let title = host.title().to_owned();
+        for host in self.machines.read(cx).hosts().to_vec() {
+            if let Some(link) = self.link_of(&HostKey::Remote(host.host_id.clone())) {
                 link.store
-                    .update(cx, |store, cx| store.retitle_host(&title, cx));
+                    .update(cx, |store, cx| store.retitle_host(host.title(), cx));
             }
         }
-        let current_local_group = self
-            .client
-            .local_machine_group()
-            .ok()
-            .flatten()
-            .map(|(id, _)| id);
-        if current_local_group != self.known_local_group {
-            let previous =
-                std::mem::replace(&mut self.known_local_group, current_local_group.clone());
-            match (previous, current_local_group, self.active_scope(cx)) {
-                (_, Some(group_id), tcode_client::host::WorkspaceScope::Local) => {
-                    self.arrange_workspace(
-                        |workspace| {
-                            crate::workspace::set_scope(
-                                workspace,
-                                tcode_client::host::WorkspaceScope::Group {
-                                    group_id: group_id.clone(),
-                                },
-                            );
-                        },
-                        cx,
-                    );
-                }
-                (
-                    Some(left_group),
-                    None,
-                    tcode_client::host::WorkspaceScope::Group { group_id },
-                ) if left_group == group_id => {
-                    self.arrange_workspace(
-                        |workspace| {
-                            crate::workspace::set_scope(
-                                workspace,
-                                tcode_client::host::WorkspaceScope::Local,
-                            );
-                        },
-                        cx,
-                    );
-                    let targets = self.members(cx);
-                    self.apply_scope_targets(targets, Some(HostKey::Local), false, window, cx);
-                    self.hosts.update(cx, |_, cx| cx.notify());
-                    return;
-                }
-                _ => {}
-            }
+    }
+
+    pub(super) fn on_saved_hosts_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let known: Vec<String> = self
+            .machines
+            .read(cx)
+            .local_groups()
+            .iter()
+            .map(|group| group.id.clone())
+            .collect();
+        self.reread_machines(cx);
+        self.reconcile_links(None, window, cx);
+        let joined = self
+            .machines
+            .read(cx)
+            .local_groups()
+            .iter()
+            .find(|group| !known.contains(&group.id))
+            .cloned();
+        if let Some(joined) = joined {
+            self.show_joined(joined, cx);
         }
-        if matches!(
-            self.active_scope(cx),
-            tcode_client::host::WorkspaceScope::Group { .. }
-        ) {
-            let new: Vec<_> = self
-                .members(cx)
-                .into_iter()
-                .filter(|target| *target != AttachmentTarget::Local)
-                .filter(|target| self.link_of(&target.key()).is_none())
-                .collect();
-            if !new.is_empty() {
-                for target in new {
-                    self.open_target(target, window, cx);
-                }
-                match self.shown_links(cx).first().map(|link| link.key()) {
-                    Some(host) if self.column.is_none() => self.enter_first_host(host, window, cx),
-                    _ => {
-                        self.order_links(cx);
-                        self.sync_hosts(cx);
-                    }
-                }
-            }
-        }
-        self.withdraw_invisible(window, cx);
         self.hosts.update(cx, |_, cx| cx.notify());
         cx.notify();
+    }
+
+    fn show_joined(&mut self, joined: tcode_client::host::LocalGroup, cx: &mut Context<Self>) {
+        if !joined.direct {
+            self.select_scope(
+                WorkspaceScope::Group {
+                    group_id: joined.id,
+                },
+                None,
+                cx,
+            );
+            return;
+        }
+        let other = self.links.iter().map(Link::key).find(|key| {
+            self.machines
+                .read(cx)
+                .hosts()
+                .iter()
+                .any(|host| host.host_id == key.name() && host.group(&joined.id).is_some())
+        });
+        if let Some(HostKey::Remote(host_id)) = other {
+            self.select_scope(WorkspaceScope::Host { host_id }, None, cx);
+        }
+    }
+
+    fn reconcile_links(
+        &mut self,
+        focus: Option<HostKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.linked_targets(cx);
+        let gone: Vec<HostKey> = self
+            .links
+            .iter()
+            .filter(|link| {
+                !targets
+                    .iter()
+                    .any(|target| same_target(&link.target, target))
+            })
+            .map(Link::key)
+            .collect();
+        for host in gone {
+            self.close_link(&host, window, cx);
+        }
+        for target in targets {
+            if target != AttachmentTarget::Local && self.link_of(&target.key()).is_none() {
+                self.open_target(target, window, cx);
+            }
+        }
+        self.order_links(cx);
+        self.sync_hosts(cx);
+        if self.column.is_none()
+            && let Some(host) = focus
+                .filter(|host| self.link_of(host).is_some())
+                .or_else(|| self.first_host(None, cx))
+        {
+            self.blur_navigation(window, cx);
+            self.enter_workspace(host, window, cx);
+        }
+    }
+
+    pub(super) fn leave_refusing(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let host = store.read(cx).host_key();
+        if self.client.fixed_machine()
+            || !store.read(cx).closed_to_devices()
+            || self.link_of(&host).is_none_or(|link| link.store != *store)
+            || !self
+                .machines
+                .update(cx, |machines, _| machines.refuse(host.name()))
+        {
+            return false;
+        }
+        self.reconcile_links(None, window, cx);
+        self.hosts.update(cx, |_, cx| cx.notify());
+        cx.notify();
+        true
+    }
+
+    pub(super) fn ask_again(
+        &mut self,
+        host: &HostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .machines
+            .update(cx, |machines, _| machines.readmit(host.name()))
+        {
+            self.reconcile_links(Some(host.clone()), window, cx);
+        }
+    }
+
+    pub(super) fn link_host(
+        &mut self,
+        target: AttachmentTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let host = target.key();
+        self.set_hidden(host.name(), false, cx);
+        self.reread_machines(cx);
+        self.machines
+            .update(cx, |machines, _| machines.readmit(host.name()));
+        if self
+            .link_of(&host)
+            .is_some_and(|link| refused(&link.store, cx) || !same_target(&link.target, &target))
+        {
+            self.close_link(&host, window, cx);
+        }
+        if self.link_of(&host).is_none() {
+            self.open_target(target, window, cx);
+        }
+        self.reconcile_links(Some(host.clone()), window, cx);
+        self.link_of(&host).is_some()
     }
 
     pub(super) fn open_host(
@@ -387,287 +429,134 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let host = target.key();
-        if let [current] = self.links.as_slice()
-            && same_target(&current.target, &target)
-            && !refused(&current.store, cx)
-        {
-            let scope = match &target {
-                AttachmentTarget::Local => tcode_client::host::WorkspaceScope::Local,
-                AttachmentTarget::Remote(saved) => tcode_client::host::WorkspaceScope::Host {
-                    host_id: saved.host_id.clone(),
-                },
-            };
-            self.arrange_workspace(
-                |workspace| crate::workspace::set_scope(workspace, scope),
-                cx,
-            );
+        if self.link_host(target, window, cx) {
+            self.select_machine(Some(host.clone()), cx);
             self.show_host_section(&host, cx);
-            return;
         }
-        let prestarted_local = if target == AttachmentTarget::Local {
-            if self.link_of(&HostKey::Local).is_some() {
-                None
-            } else {
-                let Ok(local) = self.start_local(&target, cx) else {
-                    return;
-                };
-                local
-            }
-        } else {
-            None
-        };
-        if target == AttachmentTarget::Local && self.setup.local.is_none() {
-            log::error!("this client cannot reach {target:?}");
-            return;
-        }
-        let scope = match &target {
-            AttachmentTarget::Local => tcode_client::host::WorkspaceScope::Local,
-            AttachmentTarget::Remote(saved) => tcode_client::host::WorkspaceScope::Host {
-                host_id: saved.host_id.clone(),
-            },
-        };
-        self.arrange_workspace(
-            |workspace| crate::workspace::set_scope(workspace, scope),
-            cx,
-        );
-        self.apply_scope_targets_with_local(
-            vec![target],
-            prestarted_local,
-            Some(host),
-            true,
-            window,
-            cx,
-        );
-    }
-
-    pub(super) fn open_group(
-        &mut self,
-        group_id: String,
-        focus: Option<HostKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.arrange_workspace(
-            |workspace| {
-                crate::workspace::set_scope(
-                    workspace,
-                    tcode_client::host::WorkspaceScope::Group {
-                        group_id: group_id.clone(),
-                    },
-                );
-            },
-            cx,
-        );
-        let mut targets = self.members(cx);
-        if let Some(HostKey::Remote(id)) = &focus
-            && !targets
-                .iter()
-                .any(|target| target.key() == HostKey::Remote(id.clone()))
-            && let Some(unlisted) = self
-                .client
-                .load_hosts()
-                .unwrap_or_default()
-                .into_iter()
-                .find(|host| {
-                    host.host_id == *id
-                        && host.space_id.is_none()
-                        && host.group_id.as_deref() == Some(group_id.as_str())
-                })
-        {
-            targets.push(AttachmentTarget::Remote(Box::new(unlisted)));
-        }
-        self.apply_scope_targets(targets, focus, true, window, cx);
+        cx.notify();
     }
 
     pub(super) fn open_paired(
         &mut self,
-        host: tcode_client::pairing::PairedHost,
+        paired: tcode_client::pairing::PairedHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if host.space_id.is_none()
-            && let Some(group_id) = host.group_id.clone()
-        {
-            self.open_group(group_id, Some(HostKey::Remote(host.host_id)), window, cx);
-            return;
-        }
-        self.open_host(AttachmentTarget::Remote(Box::new(host)), window, cx);
-    }
-
-    fn apply_scope_targets(
-        &mut self,
-        targets: Vec<AttachmentTarget>,
-        focus: Option<HostKey>,
-        reveal: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.apply_scope_targets_with_local(targets, None, focus, reveal, window, cx);
-    }
-
-    fn apply_scope_targets_with_local(
-        &mut self,
-        targets: Vec<AttachmentTarget>,
-        mut prestarted_local: Option<tcode_client::host::Transport>,
-        focus: Option<HostKey>,
-        reveal: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if targets.is_empty() {
-            let links = std::mem::take(&mut self.links);
-            self.retire(links, cx);
-            self.sync_hosts(cx);
-            self.window_state
-                .update(cx, |state, cx| state.leave_workspace(cx));
-            cx.notify();
-            return;
-        }
-        let keeps_any = self.links.iter().any(|link| {
-            !refused(&link.store, cx)
-                && targets
-                    .iter()
-                    .any(|target| same_target(&link.target, target))
-        });
-        if !keeps_any {
-            self.pending_navigation_restore = None;
-            self.blur_navigation(window, cx);
-            let links = std::mem::take(&mut self.links);
-            self.retire(links, cx);
-            for target in targets {
-                if target == AttachmentTarget::Local
-                    && let Some(local) = prestarted_local.take()
-                {
-                    self.open_link(target, Some(local), window, cx);
-                } else {
-                    self.open_target(target, window, cx);
-                }
-            }
-            self.order_links(cx);
-            self.sync_hosts(cx);
-            let opened = |key: &HostKey| self.link_of(key).is_some();
-            let host = focus
-                .filter(opened)
-                .or_else(|| Some(HostKey::Local).filter(opened))
-                .or_else(|| self.links.first().map(Link::key));
-            let Some(host) = host else {
-                self.window_state
-                    .update(cx, |state, cx| state.leave_workspace(cx));
-                cx.notify();
-                return;
-            };
-            self.show_column(host.clone(), window, cx);
-            self.window_state
-                .update(cx, |state, cx| state.enter_workspace(cx));
-            self.show_pending_session(&host, cx);
-            cx.notify();
-            return;
-        }
-        let to_close: Vec<HostKey> = self
-            .links
+        let known: Vec<String> = {
+            let machines = self.machines.read(cx);
+            machines
+                .hosts()
+                .iter()
+                .flat_map(|host| &host.groups)
+                .map(|group| group.id.clone())
+                .chain(machines.local_groups().iter().map(|group| group.id.clone()))
+                .collect()
+        };
+        let joined = paired
+            .groups
             .iter()
-            .filter(|link| {
-                refused(&link.store, cx)
-                    || !targets
-                        .iter()
-                        .any(|target| same_target(&link.target, target))
-            })
-            .map(Link::key)
-            .collect();
-        for key in to_close {
-            self.close_link(&key, window, cx);
-        }
-        for target in targets {
-            if self.link_of(&target.key()).is_none() {
-                if target == AttachmentTarget::Local
-                    && let Some(local) = prestarted_local.take()
-                {
-                    self.open_link(target, Some(local), window, cx);
-                } else {
-                    self.open_target(target, window, cx);
-                }
+            .find(|group| !group.direct && !known.contains(&group.id))
+            .map(|group| group.id.clone());
+        let host = HostKey::Remote(paired.host_id.clone());
+        if self.link_host(AttachmentTarget::Remote(Box::new(paired)), window, cx) {
+            let scope = joined
+                .map(|group_id| WorkspaceScope::Group { group_id })
+                .or_else(|| self.scope_showing(&host, cx));
+            if let Some(scope) = scope {
+                self.select_scope(scope, None, cx);
             }
-        }
-        if self.column.is_none() {
-            if let Some(host) = focus
-                .clone()
-                .filter(|key| self.link_of(key).is_some())
-                .or_else(|| self.links.first().map(Link::key))
-            {
-                self.blur_navigation(window, cx);
-                self.enter_first_host(host, window, cx);
-            }
-        } else {
-            self.order_links(cx);
-            self.sync_hosts(cx);
-        }
-        if reveal
-            && let Some(host) = focus
-                .filter(|key| self.link_of(key).is_some())
-                .or_else(|| self.links.first().map(Link::key))
-        {
             self.show_host_section(&host, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn enter_first_host(
-        &mut self,
-        host: HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.retire(Vec::new(), cx);
-        self.order_links(cx);
-        self.sync_hosts(cx);
-        self.show_column(host.clone(), window, cx);
-        self.window_state
-            .update(cx, |state, cx| state.enter_workspace(cx));
-        self.show_pending_session(&host, cx);
+    fn scope_showing(&self, host: &HostKey, cx: &App) -> Option<WorkspaceScope> {
+        let view = self.machines.read(cx).view();
+        self.with_device(cx, |device| view.showing(device, host))
     }
 
-    pub fn close_links(&mut self, cx: &mut Context<Self>) {
-        let links = std::mem::take(&mut self.links);
-        self.retire(links, cx);
-        self.sync_hosts(cx);
-        cx.notify();
-    }
-
-    pub(super) fn leave_host(
+    fn select_scope(
         &mut self,
-        host: &HostKey,
-        window: &mut Window,
+        scope: WorkspaceScope,
+        machine: Option<HostKey>,
         cx: &mut Context<Self>,
     ) {
-        if *host == HostKey::Local || self.link_of(host).is_none() {
-            return;
-        }
-        if matches!(
-            self.active_scope(cx),
-            tcode_client::host::WorkspaceScope::Group { .. }
-        ) {
-            return;
-        }
-        if self.setup.local.is_some() {
-            self.open_host(AttachmentTarget::Local, window, cx);
-            return;
-        }
         self.arrange_workspace(
             |workspace| {
-                crate::workspace::set_scope(workspace, tcode_client::host::WorkspaceScope::Empty);
+                workspace.scope = Some(scope);
+                workspace.machine = machine.map(String::from);
             },
             cx,
         );
-        self.close_link(host, window, cx);
+        self.sync_scope(cx);
+        cx.notify();
     }
 
-    pub(super) fn move_host(&mut self, host: &HostKey, earlier: bool, cx: &mut Context<Self>) {
-        let members: Vec<HostKey> = self.members(cx).iter().map(AttachmentTarget::key).collect();
-        self.arrange_workspace(
-            |workspace| crate::workspace::shift(workspace, &members, host, earlier),
-            cx,
-        );
-        self.order_links(cx);
+    pub(super) fn choose_scope(&mut self, scope: WorkspaceScope, cx: &mut Context<Self>) {
+        match scope {
+            WorkspaceScope::Local => self.select_machine(Some(HostKey::Local), cx),
+            scope => self.select_scope(scope, None, cx),
+        }
+    }
+
+    pub(super) fn select_machine(&mut self, machine: Option<HostKey>, cx: &mut Context<Self>) {
+        let view = self.machines.read(cx).view();
+        let kept = view.selected.clone();
+        let scope = match &machine {
+            Some(host) if !view.holds(host) => self.scope_showing(host, cx).unwrap_or(kept),
+            _ => kept,
+        };
+        self.select_scope(scope, machine, cx);
+    }
+
+    pub(super) fn reveal(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+        let view = self.machines.read(cx).view();
+        if view.visible.contains(host) {
+            return;
+        }
+        let scope = if view.holds(host) {
+            Some(view.selected.clone())
+        } else {
+            self.scope_showing(host, cx)
+        };
+        if let Some(scope) = scope {
+            self.select_scope(scope, None, cx);
+        }
+    }
+
+    fn set_hidden(&self, host_id: &str, hidden: bool, cx: &mut App) {
+        if crate::machines::hidden(host_id, cx) != hidden {
+            self.arrange_workspace(
+                |workspace| crate::workspace::set_hidden(workspace, host_id, hidden),
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn hide_host(
+        &mut self,
+        host_id: &str,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_hidden(host_id, hidden, cx);
+        self.reconcile_links(None, window, cx);
+        self.hosts.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    pub fn close_links(&mut self, cx: &mut Context<Self>) {
+        for link in &mut self.links {
+            link.close(cx);
+        }
+        self.links.clear();
+        self.pending_navigation_restore = None;
+        if let Some(column) = self.column.take() {
+            for pane in column.all_panes(cx) {
+                pane.update(cx, |pane, cx| pane.release_preview(cx));
+            }
+        }
         self.sync_hosts(cx);
         cx.notify();
     }
@@ -682,12 +571,9 @@ impl AppShell {
             return;
         };
         if self.links.len() == 1 {
-            let links = std::mem::take(&mut self.links);
-            self.retire(links, cx);
-            self.sync_hosts(cx);
+            self.close_links(cx);
             self.window_state
                 .update(cx, |state, cx| state.leave_workspace(cx));
-            cx.notify();
             return;
         }
         let mut link = self.links.remove(at);
@@ -739,8 +625,10 @@ impl AppShell {
                 remaining -= 1;
                 continue;
             }
-            let shown = self.shown_links(cx);
-            let Some(link) = shown.into_iter().find(|link| link.store != *store) else {
+            let Some(link) = self
+                .first_host(Some(store), cx)
+                .and_then(|host| self.link_of(&host))
+            else {
                 return;
             };
             let (store, preview) = (link.store.clone(), link.preview.clone());
@@ -755,7 +643,11 @@ impl AppShell {
     }
 
     pub(super) fn order_links(&mut self, cx: &App) {
-        let order: Vec<HostKey> = self.members(cx).iter().map(AttachmentTarget::key).collect();
+        let order: Vec<HostKey> = self
+            .linked_targets(cx)
+            .iter()
+            .map(AttachmentTarget::key)
+            .collect();
         self.links.sort_by_key(|link| {
             order
                 .iter()
@@ -767,72 +659,9 @@ impl AppShell {
     pub(super) fn show_host_section(&mut self, host: &HostKey, cx: &mut Context<Self>) {
         self.window_state
             .update(cx, |state, cx| state.leave_hosts(cx));
+        self.reveal(host, cx);
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.reveal_host(host, cx));
-    }
-
-    pub(super) fn retire(&mut self, mut links: Vec<Link>, cx: &mut Context<Self>) {
-        for link in &mut links {
-            link.close(cx);
-        }
-        let column = self.column.take().map(|mut column| {
-            column._subscriptions.clear();
-            for pane in column.all_panes(cx) {
-                pane.update(cx, |pane, cx| pane.release_preview(cx));
-            }
-            column
-        });
-        let window_state = self.window_state.clone();
-        let sidebar = std::mem::replace(
-            &mut self.sidebar,
-            cx.new(|cx| SessionsSidebar::new(Vec::new(), window_state, cx)),
-        );
-        if !self.compact(cx) {
-            self.departed.push(Departed {
-                key: self.scene_key,
-                column,
-                links,
-                sidebar,
-                destination: self.destination(cx),
-            });
-        }
-        self.scene_key += 1;
-    }
-
-    fn withdraw_invisible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown: Vec<HostKey> = self.shown_links(cx).into_iter().map(Link::key).collect();
-        if self.links.is_empty() || self.sidebar.read(cx).lists_hosts(&shown) {
-            return;
-        }
-        let Some(first) = shown.first().cloned() else {
-            let links = std::mem::take(&mut self.links);
-            let name = links[0].store.read(cx).host_title();
-            self.retire(links, cx);
-            self.sync_hosts(cx);
-            self.window_state
-                .update(cx, |state, cx| state.leave_workspace(cx));
-            window.push_notification(
-                Notification::info(crate::machines::invisible_note(&name))
-                    .id::<crate::machines::InvisibleMachine>(),
-                cx,
-            );
-            return;
-        };
-        let withdrawn: Vec<_> = self
-            .links
-            .iter()
-            .filter(|link| !shown.contains(&link.key()))
-            .map(|link| link.store.clone())
-            .collect();
-        for store in withdrawn {
-            self.close_panes_of(&store, window, cx);
-        }
-        if self.column.is_none() {
-            self.enter_first_host(first, window, cx);
-        } else {
-            self.order_links(cx);
-            self.sync_hosts(cx);
-        }
     }
 
     pub(super) fn sync_hosts(&self, cx: &mut Context<Self>) {
@@ -843,11 +672,7 @@ impl AppShell {
             .collect();
         self.machines
             .update(cx, |machines, _| machines.set_stores(keyed));
-        let stores: Vec<_> = self
-            .shown_links(cx)
-            .into_iter()
-            .map(|link| link.store.clone())
-            .collect();
+        let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_hosts(stores.clone(), cx));
         self.palette
@@ -858,6 +683,32 @@ impl AppShell {
         }
         self.hosts
             .update(cx, |hosts, cx| hosts.set_stores(stores, cx));
+        self.sync_scope(cx);
+    }
+
+    pub(super) fn sync_scope(&self, cx: &mut Context<Self>) {
+        let linked: Vec<HostKey> = self.links.iter().map(Link::key).collect();
+        let view = self.with_device(cx, |device| {
+            let view = crate::scope::ScopeView::of(device, &linked);
+            for link in &self.links {
+                let group = match &view.selected {
+                    WorkspaceScope::Group { group_id }
+                        if crate::scope::in_group(device, &link.key(), group_id) =>
+                    {
+                        Some(group_id.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(connection) = link.link() {
+                    connection.set_group(group);
+                }
+            }
+            view
+        });
+        self.machines
+            .update(cx, |machines, _| machines.set_view(view.clone()));
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_scope_view(view, cx));
     }
 
     pub(super) fn start_local(
@@ -1426,6 +1277,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.leave_refusing(store, window, cx) {
+            return;
+        }
         let host = store.read(cx).host_key();
         self.reconcile_panes(store, window, cx);
         self.reconcile_pending_moved(&host, window, cx);
@@ -1445,7 +1299,6 @@ impl AppShell {
         }
         self.reconcile_navigation_restore(window, cx);
         self.schedule_navigation_save(cx);
-        self.withdraw_invisible(window, cx);
         cx.notify();
     }
 
@@ -1463,6 +1316,8 @@ impl AppShell {
             self.moved_on(cx);
             self.window_state
                 .update(cx, |state, cx| state.close_settings(cx));
+            let host = store.read(cx).host_key();
+            self.reveal(&host, cx);
         }
         let thread = store.read(cx).thread_key(&shown.session_id);
         if self.compact(cx) {

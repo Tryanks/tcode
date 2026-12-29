@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{Global, Task};
 use tcode_client::HostLink;
-use tcode_client::host::{ClientHost, FileFailure, Transport};
+use tcode_client::host::{ClientHost, FileFailure, Transport, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::store::{HostKey, WorkspaceAttachment, WorkspaceStore};
@@ -263,10 +263,10 @@ impl AttachmentTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRequest {
     Open(AttachmentTarget),
-    OpenGroup(String),
     Paired(Box<PairedHost>),
-    Leave(HostKey),
-    Move { host: HostKey, earlier: bool },
+    Scope(WorkspaceScope),
+    Machine(Option<HostKey>),
+    Hide { host_id: String, hidden: bool },
 }
 
 pub type RequestHost = Rc<dyn Fn(HostRequest, &mut Window, &mut App)>;

@@ -103,6 +103,8 @@ impl Write {
             id,
             key: Some(entry.key.clone()),
             payload: ClientPayload::Command(entry.command.clone()),
+            group: entry.group.clone(),
+            reach: None,
         })?
         .len();
         let stored_bytes = if entry.command.contains_secret() {
@@ -154,6 +156,7 @@ struct HostLinkInner {
     subscribed_topics: Mutex<HashMap<Topic, Subscription>>,
     subscription_requests: Mutex<HashMap<Topic, SubscriptionRequest>>,
     connection_state: Mutex<ConnectionState>,
+    group: Mutex<Option<String>>,
     connection_state_tx: async_channel::Sender<ConnectionState>,
     connection_state_rx: async_channel::Receiver<ConnectionState>,
     speech: speech::host::Routes,
@@ -202,6 +205,7 @@ impl HostLink {
                 subscribed_topics: Mutex::new(HashMap::new()),
                 subscription_requests: Mutex::new(HashMap::new()),
                 connection_state: Mutex::new(ConnectionState::Connected { path: None }),
+                group: Mutex::new(None),
                 connection_state_tx,
                 connection_state_rx,
                 speech: Default::default(),
@@ -217,6 +221,14 @@ impl HostLink {
         let mut link = Self::new(to_host, from_host);
         Arc::get_mut(&mut link.inner).unwrap().originals = OriginalRoute::Local(originals);
         link
+    }
+
+    pub fn set_group(&self, group: Option<String>) {
+        *self.inner.group.lock().unwrap() = group;
+    }
+
+    fn group(&self) -> Option<String> {
+        self.inner.group.lock().unwrap().clone()
     }
 
     pub fn is_remote(&self) -> bool {
@@ -538,7 +550,7 @@ impl HostLink {
     }
 
     pub fn retry_failed(&self, key: &str) -> Result<(), ProtocolError> {
-        let command = self
+        let entry = self
             .inner
             .delivery
             .lock()
@@ -546,9 +558,9 @@ impl HostLink {
             .failed
             .iter()
             .find(|(entry, _)| entry.key == key)
-            .map(|(entry, _)| entry.command.clone());
-        if let Some(command) = command {
-            self.dispatch(command)?;
+            .map(|(entry, _)| entry.clone());
+        if let Some(entry) = entry {
+            self.enqueue(self.next_id(), entry.command, entry.group)?;
             self.discard_failed(key);
         }
         Ok(())
@@ -572,7 +584,12 @@ impl HostLink {
         }
     }
 
-    fn enqueue(&self, id: u64, command: Command) -> Result<(), ProtocolError> {
+    fn enqueue(
+        &self,
+        id: u64,
+        command: Command,
+        group: Option<String>,
+    ) -> Result<(), ProtocolError> {
         let state = command
             .contains_secret()
             .then(|| self.inner.connection_state.lock().unwrap());
@@ -585,6 +602,7 @@ impl HostLink {
         let entry = outbox::Entry {
             key: uuid::Uuid::new_v4().to_string(),
             command,
+            group,
         };
         let mut write = Write::new(id, entry, true)?;
         let mut delivery = self.inner.delivery.lock().unwrap();
@@ -649,6 +667,8 @@ impl HostLink {
                 id: write.id,
                 key: Some(write.entry.key.clone()),
                 payload: ClientPayload::Command(write.entry.command.clone()),
+                group: write.entry.group.clone(),
+                reach: None,
             };
             let Ok(line) = encode_line(&message) else {
                 break;
@@ -670,6 +690,8 @@ impl HostLink {
             key: None,
             id,
             payload,
+            group: self.group(),
+            reach: None,
         })?;
         self.inner
             .to_host
@@ -715,7 +737,7 @@ impl HostLink {
         if let ClientPayload::Command(command) = &payload
             && command.requires_delivery_key()
         {
-            if let Err(error) = self.enqueue(id, command.clone()) {
+            if let Err(error) = self.enqueue(id, command.clone(), self.group()) {
                 self.inner.pending.lock().unwrap().remove(&id);
                 return Err(error);
             }
@@ -743,7 +765,7 @@ impl HostLink {
     pub fn dispatch(&self, command: Command) -> Result<(), ProtocolError> {
         let id = self.next_id();
         if command.requires_delivery_key() {
-            self.enqueue(id, command)
+            self.enqueue(id, command, self.group())
         } else {
             self.send_payload(id, ClientPayload::Command(command))
         }
@@ -1366,6 +1388,47 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_write_keeps_the_group_it_was_made_in_and_a_read_asks_for_the_selected_one() {
+        let (storage, link, _outgoing, _incoming) = stored_link();
+        set_reconnecting(&link);
+        link.set_group(Some("home".into()));
+        link.dispatch(message("in home")).unwrap();
+        link.set_group(Some("work".into()));
+        link.dispatch(message("in work")).unwrap();
+        let mut saving = std::pin::pin!(link.pump());
+        poll_pending(saving.as_mut());
+        link.close();
+        poll_ready(saving.as_mut());
+
+        let (reopened, outgoing, incoming) = unbounded_link();
+        reopened.restore_outbox(storage).unwrap();
+        reopened.set_group(Some("work".into()));
+        set_syncing(&reopened);
+        let mut pump = std::pin::pin!(reopened.pump());
+        let sent = [request(&outgoing), request(&outgoing)];
+        assert_eq!(
+            sent.each_ref().map(|sent| sent.group.as_deref()),
+            [Some("home"), Some("work")]
+        );
+        push_ack(
+            &incoming,
+            pump.as_mut(),
+            sent[0].id,
+            Err(error("rejected", "no")),
+        );
+        let refused = reopened.failed_commands().remove(0).0.key;
+        reopened.retry_failed(&refused).unwrap();
+        poll_pending(pump.as_mut());
+        assert_eq!(request(&outgoing).group.as_deref(), Some("home"));
+
+        let mut query = std::pin::pin!(reopened.query(Query::Ping));
+        poll_pending(query.as_mut());
+        assert_eq!(request(&outgoing).group.as_deref(), Some("work"));
+        reopened.close();
+        poll_ready(pump.as_mut());
     }
 
     #[test]

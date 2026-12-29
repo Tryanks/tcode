@@ -429,6 +429,8 @@ fn runtime_read_budget_comes_from_the_attachment() {
             path,
             max_bytes: Some(u64::MAX),
         }),
+        group: None,
+        reach: None,
     })
     .unwrap();
     let network = AttachmentPolicy {
@@ -627,6 +629,8 @@ fn import_finalizes_the_index_before_finished_and_survives_clients() {
                     project_id: project_id.clone(),
                     threads,
                 }),
+                group: None,
+                reach: None,
             })
             .unwrap(),
         )

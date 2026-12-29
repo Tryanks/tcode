@@ -461,7 +461,7 @@ pub(crate) fn machine_directory(cx: &App) -> Option<Entity<crate::machines::Dire
 }
 
 pub(crate) fn several_hosts(cx: &App) -> bool {
-    current_shell(cx).is_some_and(|shell| shell.read(cx).shown_links(cx).len() > 1)
+    current_shell(cx).is_some_and(|shell| shell.read(cx).links.len() > 1)
 }
 
 pub(crate) fn choose_settings_host(host: HostKey, cx: &mut App) {
@@ -494,6 +494,20 @@ pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
         state.pending_settings_section = Some(section.into());
         state.open_settings(cx);
     });
+}
+
+pub(crate) fn take_requested_group(cx: &mut App) -> Option<String> {
+    let window_state = current_shell(cx)?.read(cx).window_state.clone();
+    window_state.read(cx).pending_settings_group.as_ref()?;
+    window_state.update(cx, |state, _| state.pending_settings_group.take())
+}
+
+pub(crate) fn open_add_machine(cx: &mut App) {
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    let window_state = shell.read(cx).window_state.clone();
+    window_state.update(cx, |state, cx| state.go(Destination::Pair, cx));
 }
 
 pub(crate) fn open_collaboration(
@@ -594,7 +608,7 @@ pub struct ShellSetup {
 }
 
 pub struct ShellPlace {
-    target: Option<AttachmentTarget>,
+    host: Option<HostKey>,
     navigation: NavigationSnapshot,
 }
 
@@ -616,7 +630,6 @@ pub struct AppShell {
     client: Rc<dyn ClientHost>,
     links: Vec<Link>,
     column: Option<Column>,
-    known_local_group: Option<String>,
     machines: Entity<crate::machines::Directory>,
     sidebar: Entity<SessionsSidebar>,
     palette: Entity<CommandPalette>,
@@ -635,28 +648,12 @@ pub struct AppShell {
     next_toast_id: ToastId,
     palette_was_open: bool,
     window_title: String,
-    scene_key: u64,
-    attachments: crate::motion::Scene<u64>,
-    departed: Vec<Departed>,
-    departing: Option<Departing>,
+    attachments: crate::motion::Scene<bool>,
     layout_flipped: bool,
     layout_reflow: Option<crate::motion::reflow::Reflow>,
     _saved_hosts: Option<Task<()>>,
     _dropped_files: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-}
-
-struct Departed {
-    key: u64,
-    column: Option<Column>,
-    links: Vec<Link>,
-    sidebar: Entity<SessionsSidebar>,
-    destination: Destination,
-}
-
-struct Departing {
-    destination: Destination,
-    hosts_withheld: bool,
 }
 
 struct BackSwipe {
@@ -737,9 +734,10 @@ impl AppShell {
         if let Some(mode) = DevicePreferences::appearance(cx) {
             crate::theme::apply_theme(mode, window, cx);
         }
+        let mut returning = None;
         let mut restored = match setup.reopen.take() {
             Some(place) => {
-                setup.initial = place.target;
+                returning = place.host;
                 Some(place.navigation)
             }
             None => setup
@@ -753,22 +751,7 @@ impl AppShell {
             .as_ref()
             .and_then(|snapshot| snapshot.thread.as_ref())
         {
-            match &thread.host {
-                HostKey::Local => {
-                    if setup.local.is_some() {
-                        setup.initial = Some(AttachmentTarget::Local);
-                    }
-                }
-                HostKey::Remote(host_id) => {
-                    if let Some(saved) = client
-                        .load_hosts()
-                        .ok()
-                        .and_then(|hosts| hosts.into_iter().find(|saved| saved.host_id == *host_id))
-                    {
-                        setup.initial = Some(AttachmentTarget::Remote(Box::new(saved)));
-                    }
-                }
-            }
+            returning = Some(thread.host.clone());
         }
         if let Some(host) = client.load_hosts().ok().and_then(|hosts| {
             hosts.into_iter().find(|host| {
@@ -777,7 +760,7 @@ impl AppShell {
                 })
             })
         }) {
-            setup.initial = Some(AttachmentTarget::Remote(Box::new(host)));
+            returning = Some(HostKey::Remote(host.host_id));
             restored = None;
         }
         let compact = crate::window_seam::window_is_compact(window, cx);
@@ -786,6 +769,7 @@ impl AppShell {
         });
         let subscriptions = vec![
             preferences_failures,
+            cx.observe(&device, |this, _, cx| this.sync_scope(cx)),
             cx.observe_in(&window_state, window, |this, _, window, cx| {
                 if this.mounted != this.window_state.read(cx).history() {
                     this.blur_navigation(window, cx);
@@ -812,18 +796,12 @@ impl AppShell {
         });
         let sidebar = cx.new(|cx| SessionsSidebar::new(Vec::new(), window_state.clone(), cx));
         let palette = cx.new(|cx| CommandPalette::new(window_state.clone(), window, cx));
-        let known_local_group = client
-            .local_machine_group()
-            .ok()
-            .flatten()
-            .map(|(id, _)| id);
         let machines = cx.new(|_| crate::machines::Directory::read(client.as_ref()));
         let mut shell = Self {
             window_state,
             client,
             links: Vec::new(),
             column: None,
-            known_local_group,
             machines,
             sidebar,
             palette,
@@ -845,10 +823,7 @@ impl AppShell {
             next_toast_id: 1,
             palette_was_open: false,
             window_title: String::new(),
-            scene_key: 0,
             attachments: Default::default(),
-            departed: Vec::new(),
-            departing: None,
             layout_flipped: false,
             layout_reflow: None,
             _saved_hosts: None,
@@ -861,15 +836,12 @@ impl AppShell {
                 shell
                     .hosts
                     .update(cx, |hosts, cx| hosts.set_local_failure(Some(reason), cx));
-                if shell.setup.initial == Some(AttachmentTarget::Local) {
-                    shell.setup.initial = None;
-                }
                 false
             }
             None => true,
         };
         let initial = shell.setup.initial.take();
-        shell.open_workspace(initial, local_started, window, cx);
+        shell.open_workspace(initial, returning, local_started, window, cx);
         use crate::ContextSpawnExt as _;
         shell._saved_hosts = shell.client.saved_hosts_changes().map(|changes| {
             cx.spawn_in_recv(window, changes, |shell, (), window, cx| {
@@ -930,7 +902,7 @@ impl AppShell {
 
     pub fn current_place(&self, cx: &App) -> ShellPlace {
         ShellPlace {
-            target: self.current_link(cx).map(|link| link.target.clone()),
+            host: self.current_link(cx).map(Link::key),
             navigation: self.navigation_snapshot(cx),
         }
     }
@@ -939,20 +911,11 @@ impl AppShell {
         self.links.iter().find(|link| link.key() == *host)
     }
 
-    fn shown_links(&self, cx: &App) -> Vec<&Link> {
-        let machines = self.machines.read(cx);
-        let invisible = |link: &Link| match link.key() {
-            HostKey::Local => false,
-            HostKey::Remote(id) => machines.invisible(&id, cx),
-        };
-        let withheld = self.links.iter().any(invisible)
-            && matches!(
-                self.active_scope(cx),
-                tcode_client::host::WorkspaceScope::Group { .. }
-            );
+    fn visible_links(&self, cx: &App) -> Vec<&Link> {
+        let visible = &self.machines.read(cx).view().visible;
         self.links
             .iter()
-            .filter(|link| !withheld || !invisible(link))
+            .filter(|link| visible.contains(&link.key()))
             .collect()
     }
 
@@ -977,11 +940,7 @@ impl AppShell {
         let page = window.use_keyed_state("usage-page", cx, |_, cx| {
             crate::usage_page::UsagePage::new(current.store.clone(), self.window_state.clone(), cx)
         });
-        let hosts = self
-            .shown_links(cx)
-            .into_iter()
-            .map(|link| link.store.clone())
-            .collect();
+        let hosts = self.links.iter().map(|link| link.store.clone()).collect();
         page.update(cx, |page, cx| page.set_hosts(hosts, cx));
         page.into_any_element()
     }
@@ -991,11 +950,7 @@ impl AppShell {
             .read(cx)
             .settings_host
             .as_ref()
-            .and_then(|host| {
-                self.shown_links(cx)
-                    .into_iter()
-                    .find(|link| link.key() == *host)
-            })
+            .and_then(|host| self.link_of(host))
             .or_else(|| self.current_link(cx))
     }
 }
@@ -1139,10 +1094,15 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
     window.defer(cx, move |window, cx| {
         shell.update(cx, |shell, cx| match request {
             HostRequest::Open(target) => shell.open_host(target, window, cx),
-            HostRequest::OpenGroup(group_id) => shell.open_group(group_id, None, window, cx),
             HostRequest::Paired(host) => shell.open_paired(*host, window, cx),
-            HostRequest::Leave(host) => shell.leave_host(&host, window, cx),
-            HostRequest::Move { host, earlier } => shell.move_host(&host, earlier, cx),
+            HostRequest::Scope(scope) => shell.choose_scope(scope, cx),
+            HostRequest::Machine(machine) => {
+                if let Some(host) = &machine {
+                    shell.ask_again(host, window, cx);
+                }
+                shell.select_machine(machine, cx)
+            }
+            HostRequest::Hide { host_id, hidden } => shell.hide_host(&host_id, hidden, window, cx),
         });
     });
 }
@@ -1242,7 +1202,6 @@ impl Render for AppShell {
             .reflowed(std::mem::take(&mut self.layout_flipped));
         self.layout_reflow = Some(reflow.clone());
         let body = if self.compact(cx) {
-            self.departed.clear();
             self.attachments = Default::default();
             self.render_compact(window, cx)
         } else {

@@ -126,6 +126,7 @@ enum MenuItem {
         action: Box<dyn Action>,
         disabled: bool,
         checked: bool,
+        muted: bool,
     },
     Submenu {
         label: SharedString,
@@ -143,6 +144,13 @@ impl MenuItem {
             Self::Separator | Self::Label(_) => false,
         }
     }
+}
+
+pub struct ListingItem {
+    pub label: SharedString,
+    pub detail: Option<SharedString>,
+    pub checked: bool,
+    pub muted: bool,
 }
 
 #[derive(Default)]
@@ -220,6 +228,7 @@ fn settle_items(items: &mut Vec<MenuItem>, place: &impl Fn(&mut MenuItem) -> boo
 // upstream: #1340
 pub struct PopupMenu {
     touch: bool,
+    listing: Option<Pixels>,
     focus: FocusHandle,
     items: Vec<MenuItem>,
     levels: Vec<Level>,
@@ -235,6 +244,7 @@ impl PopupMenu {
     fn new(cx: &mut Context<Self>) -> Self {
         Self {
             touch: false,
+            listing: None,
             focus: cx.focus_handle(),
             items: Vec::new(),
             levels: vec![Level::default()],
@@ -284,6 +294,7 @@ impl PopupMenu {
             action,
             disabled: !enable,
             checked: false,
+            muted: false,
         });
         self
     }
@@ -321,6 +332,34 @@ impl PopupMenu {
             action: Box::new(action),
             disabled: false,
             checked,
+            muted: false,
+        });
+        self
+    }
+    pub fn listing(mut self, min_width: Pixels) -> Self {
+        self.listing = Some(min_width);
+        self
+    }
+    pub fn listing_item(mut self, item: ListingItem, action: impl Action) -> Self {
+        let detail = item.detail;
+        self.items.push(MenuItem::Item {
+            label: Some(item.label),
+            icon: None,
+            render: detail.map(|detail| -> ItemRenderer {
+                Rc::new(move |_, cx| {
+                    div()
+                        .flex_none()
+                        .ml_auto()
+                        .pl(px(10.))
+                        .text_secondary(false, cx)
+                        .child(detail.clone())
+                        .into_any_element()
+                })
+            }),
+            action: Box::new(action),
+            disabled: false,
+            checked: item.checked,
+            muted: item.muted,
         });
         self
     }
@@ -338,6 +377,7 @@ impl PopupMenu {
             action: Box::new(action),
             disabled: false,
             checked: false,
+            muted: false,
         });
         self
     }
@@ -769,6 +809,10 @@ impl Render for PopupMenu {
         }
         let root = crate::on_actions!(
             menu_surface(cx)
+                .when_some(self.listing, |menu, width| {
+                    menu.min_w(width)
+                        .max_w((window.viewport_size().width - px(16.)).min(px(420.)))
+                })
                 .id("tcode-popup-menu")
                 .debug_selector(|| "tcode-popup-menu".into())
                 .key_context(CONTEXT)
@@ -824,6 +868,12 @@ fn menu_surface(cx: &App) -> crate::material::Raised<gpui::Div> {
 }
 
 impl PopupMenu {
+    fn listing_checks(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, MenuItem::Item { checked: true, .. }))
+    }
+
     fn open_path(&self) -> String {
         self.levels[..self.levels.len() - 1]
             .iter()
@@ -976,6 +1026,14 @@ impl PopupMenu {
                 MenuItem::Separator => {
                     rows.child(div().h(px(1.)).mx_1().my_1().bg(cx.theme().border))
                 }
+                MenuItem::Label(label) if self.listing.is_some() => rows.child(
+                    div()
+                        .px(cx.theme().tokens.spacing.sm)
+                        .pt(px(6.))
+                        .pb(px(2.))
+                        .text_secondary(false, cx)
+                        .child(super::fade_text(label.clone())),
+                ),
                 MenuItem::Label(label) => {
                     rows.child(crate::material::list_caption(label.clone(), false, cx))
                 }
@@ -1013,6 +1071,10 @@ impl PopupMenu {
             cx,
         )
         .text_body(self.touch, cx)
+        .when(self.listing.is_some(), |row| row.gap(px(6.)))
+        .when(self.listing.is_some() && !self.touch, |row| {
+            row.h(px(26.)).py_0()
+        })
         .id(ss(&path, "row"))
         .debug_selector(move || path.clone())
         .role(Role::MenuItem)
@@ -1030,6 +1092,7 @@ impl PopupMenu {
                 render,
                 action,
                 checked,
+                muted,
                 ..
             } => {
                 let content = render.as_ref().map(|render| render(window, cx));
@@ -1040,10 +1103,19 @@ impl PopupMenu {
                     (true, _) => Some(IconName::Check),
                     (false, icon) => icon,
                 };
-                row.when_some(label.clone(), |el, label| el.aria_label(label))
-                    .child(lead_slot(
+                let slot = if self.listing.is_some() {
+                    self.listing_checks().then(|| {
+                        lead_slot(lead.map(|icon| Icon::new(icon).size(px(12.)).into_any_element()))
+                            .w_3()
+                    })
+                } else {
+                    Some(lead_slot(
                         lead.map(|icon| Icon::new(icon).into_any_element()),
                     ))
+                };
+                row.when_some(label.clone(), |el, label| el.aria_label(label))
+                    .when(*muted, |el| el.muted_fg(cx))
+                    .children(slot)
                     .when_some(label.clone(), |el, label| el.child(super::fade_text(label)))
                     .when_some(content, |el, content| el.child(content))
                     .when_some(key, |el, key| {
@@ -1111,6 +1183,7 @@ fn lead_slot(lead: Option<AnyElement>) -> gpui::Div {
 
 type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 type ItemRenderer = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type TriggerMark<T> = Box<dyn FnOnce(T, bool) -> T>;
 type AfterChoose = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Default)]
@@ -1120,7 +1193,7 @@ struct MenuState {
 
 fn menu_popover<T>(
     id: ElementId,
-    trigger: T,
+    trigger: impl FnOnce(bool) -> T + 'static,
     button: MouseButton,
     builder: MenuBuilder,
     touch: bool,
@@ -1156,8 +1229,8 @@ where
                     .is_some_and(|menu| menu.read(cx).covers(position))
             }
         })
-        .trigger_with(move |_, toggle, _, _| {
-            trigger
+        .trigger_with(move |open, toggle, _, _| {
+            trigger(open)
                 .when_some(toggle, |trigger, toggle| {
                     trigger.on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
                         toggle(window, cx);
@@ -1443,6 +1516,7 @@ pub trait DropdownMenu: gpui::StatefulInteractiveElement + IntoElement + 'static
             trigger: self,
             builder: Rc::new(builder),
             touch: false,
+            mark: None,
         }
     }
 }
@@ -1454,8 +1528,13 @@ pub struct DropdownMenuPopover<T: gpui::StatefulInteractiveElement + IntoElement
     trigger: T,
     builder: MenuBuilder,
     touch: bool,
+    mark: Option<TriggerMark<T>>,
 }
 impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> DropdownMenuPopover<T> {
+    pub fn marks_open(mut self, mark: impl FnOnce(T, bool) -> T + 'static) -> Self {
+        self.mark = Some(Box::new(mark));
+        self
+    }
     pub fn touch(mut self, touch: bool) -> Self {
         self.touch = touch;
         self
@@ -1467,7 +1546,10 @@ impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> RenderOnce
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         menu_popover(
             self.id,
-            self.trigger,
+            move |open| match self.mark {
+                Some(mark) => mark(self.trigger, open),
+                None => self.trigger,
+            },
             MouseButton::Left,
             self.builder,
             self.touch,

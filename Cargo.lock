@@ -11982,6 +11982,7 @@ dependencies = [
  "term",
  "tokio",
  "tokio-tungstenite",
+ "unicode-segmentation",
  "ureq",
  "url",
  "uuid",

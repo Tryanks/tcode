@@ -528,7 +528,7 @@ mod tests {
     fn loads_legacy_file_and_migrates_binary_paths() {
         let f = TempStore::new("legacy");
         f.write(
-            br#"{"claude_binary":"/usr/bin/claude","theme_mode":"light","favorite_models":["opus"],"remote_hosting_enabled":true,"remote_port":47421}"#,
+            br#"{"claude_binary":"/usr/bin/claude","theme_mode":"light","favorite_models":["opus"],"remote_port":47421}"#,
         );
 
         let loaded = f.store.try_load().unwrap();
@@ -545,7 +545,6 @@ mod tests {
         let codex = loaded.provider(ProviderKind::Codex);
         assert!(codex.enabled && codex.binary_path.is_none());
         assert!(!loaded.word_wrap_diffs && !loaded.skip_delete_confirmation);
-        assert!(loaded.remote_hosting_enabled);
         f.store.save(&loaded).unwrap();
         assert!(
             !fs::read_to_string(&f.store.path)

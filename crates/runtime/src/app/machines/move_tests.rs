@@ -407,6 +407,7 @@ fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
         MachineRequest::MoveCommit {
             move_id: begun[0].move_id.clone(),
         },
+        None,
     ));
     assert_eq!(
         again,
@@ -430,7 +431,7 @@ fn a_repeated_commit_makes_nothing_twice_and_a_known_thread_is_refused() {
         project_id: None,
         former_ids: Vec::new(),
     };
-    let known = smol::block_on(desk.link.call(&laptop.id(), req));
+    let known = smol::block_on(desk.link.call(&laptop.id(), req, None));
     assert_eq!(known.map_err(|e| e.code), Err("thread_exists".into()));
     assert!(!laptop_dir.0.join("store/moves/in/another").exists());
 }
@@ -616,6 +617,7 @@ fn a_moving_project_takes_no_new_thread_and_its_threads_acknowledge_nothing_unti
                 thread_id: seeded.threads[0].id.clone(),
                 machine: from.id(),
             },
+            None,
         ))
     };
     assert_eq!(
@@ -632,10 +634,11 @@ fn a_moving_project_takes_no_new_thread_and_its_threads_acknowledge_nothing_unti
 }
 
 fn join(member: &Machine, newcomer: &Machine) {
-    let link = member.endpoint.as_ref().unwrap().new_invitation().url();
+    let link = member.group_invitation();
     newcomer.group(GroupAction::Join {
         link,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
 }
 
@@ -650,7 +653,7 @@ fn only_the_machine_that_began_a_move_can_write_commit_or_end_it() {
     let move_id = refused(&desk).move_id;
     let staged = laptop_dir.0.join("store/moves/in").join(&move_id);
     let begin = std::fs::read(staged.join("begin.json")).unwrap();
-    let from_phone = |request| smol::block_on(phone.link.call(&laptop.id(), request));
+    let from_phone = |request| smol::block_on(phone.link.call(&laptop.id(), request, None));
     let part = MovePart {
         name: "manifest.json".into(),
         size: 2,

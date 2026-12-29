@@ -1,20 +1,19 @@
 use crate::ui_prelude::*;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::MouseButton;
-use gpui::ScrollHandle;
-use gpui::Subscription;
+use gpui::{MouseButton, ScrollHandle, Subscription};
 use gpui_base::InteractiveElementExt as _;
-use tcode_client::host::ClientHost;
+use tcode_client::host::{ClientHost, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
-use crate::material::{
-    CARD_INSET, COMPACT_PAGE_INSET, group_row, group_row_stacked, panel_row, section_gap,
+use crate::material::flat::{
+    flat_body, flat_caption, flat_entry, flat_heading, flat_hover, flat_row, square_size,
 };
+use crate::material::{MachineFace, machine_square, outlined_action, quiet_action, tag};
 use crate::overlay::DialogActions;
 use crate::overlay::Notification;
 use crate::pairing::PairForm;
-use crate::settings_rows::{CONTENT_MAX_WIDTH, settings_group};
 use crate::store::{HostKey, WorkspaceStore};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::DropdownMenu as _;
@@ -25,23 +24,26 @@ mod hosting;
 #[cfg(feature = "remote-hosting")]
 mod traverse;
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
+mod add;
+mod connection;
 mod group;
+mod invite;
+#[cfg(feature = "remote-hosting")]
+mod membership;
 mod qr;
 pub(crate) mod spaces;
 mod updates;
 
-#[cfg(target_family = "wasm")]
-pub(crate) use access::AccessSection;
+pub(crate) use connection::ConnectionSection;
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
-pub use hosting::{HostingPanel, RemoteController, machine_name};
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+pub use hosting::{RemoteController, machine_name};
 pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
 
+use crate::scope::{Group, Grouping};
 use updates::{Offer, offer};
 
 crate::tr_scope!("hosts.");
@@ -49,11 +51,13 @@ crate::tr_scope!("hosts.");
 pub use crate::attachment::{AttachmentTarget, ClientAttachment, HostRequest, RequestHost};
 
 crate::actions!(tcode_hosts =>
-    struct DisconnectHost(String);
-    struct MoveHost { host_id: String, earlier: bool }
+    struct OpenMachine { host_id: String, group: Option<String> }
+    struct MachineSettings(String);
+    struct HideMachine { host_id: String, hidden: bool }
+    struct SetHostLabel { host_id: String, group: String }
+    struct RemoveFromGroup { host_id: String, group: String }
+    struct Unlink { host_id: String, group: String }
     struct ForgetHost(String);
-    struct SetHostLabel(String);
-    struct UpdateHost { host_id: String, version: String, now: bool }
 );
 
 pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
@@ -66,19 +70,6 @@ pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
     {
         let _ = cx;
         None
-    }
-}
-
-fn hosting(cx: &App) -> bool {
-    #[cfg(feature = "remote-hosting")]
-    {
-        cx.try_global::<RemoteController>()
-            .is_some_and(RemoteController::is_hosting)
-    }
-    #[cfg(not(feature = "remote-hosting"))]
-    {
-        let _ = cx;
-        false
     }
 }
 
@@ -304,7 +295,6 @@ fn report<T: 'static>(
     window.report_err(task, move |error| tr!(failed, error = error).into(), cx);
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn sync_countdown<V: 'static>(
     ticker: &mut Option<gpui::Task<()>>,
     live: bool,
@@ -326,24 +316,6 @@ fn sync_countdown<V: 'static>(
         (false, true) => *ticker = None,
         _ => {}
     }
-}
-
-fn footnote_with_docs(
-    text: impl Into<SharedString>,
-    anchor: &str,
-    compact: bool,
-    cx: &App,
-) -> gpui::Div {
-    crate::settings_rows::footnote(text, compact, cx)
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap_1()
-        .child(crate::settings_rows::external_link(
-            format!("remote-docs-{anchor}"),
-            tr!("remote.learn_more").into(),
-            format!("https://github.com/Tryanks/tcode/blob/main/docs/remote.md#{anchor}"),
-        ))
 }
 
 fn confirm_destructive(
@@ -414,17 +386,6 @@ fn secondary_line(text: impl Into<SharedString>, compact: bool, cx: &App) -> Any
         .into_any_element()
 }
 
-fn entry_body(title: SharedString, lines: Vec<AnyElement>, cx: &App) -> gpui::Div {
-    kids!(
-        v_flex().grow_min().gap_xxs(cx),
-        div()
-            .text_title(cx)
-            .overflow_hidden()
-            .child(fade_text(title)),
-        ..lines
-    )
-}
-
 fn submit_actions(
     dialog: crate::overlay::Dialog,
     id: &'static str,
@@ -449,23 +410,93 @@ fn submit_actions(
         ))
 }
 
-struct GroupHeader<'a> {
-    id: &'a str,
-    name: SharedString,
-    total: usize,
-    includes_local: bool,
-    active: bool,
+fn own_machine(cx: &App) -> bool {
+    #[cfg(feature = "remote-hosting")]
+    {
+        cx.has_global::<RemoteController>()
+    }
+    #[cfg(not(feature = "remote-hosting"))]
+    {
+        let _ = cx;
+        false
+    }
 }
 
-type Row = crate::material::Clickable<gpui::Div>;
+fn own_interface(cx: &App) -> bool {
+    own_machine(cx) || cx.global::<ClientAttachment>().host().fixed_machine()
+}
 
-fn group_entry(
-    id: impl Into<gpui::ElementId>,
-    label: SharedString,
-    compact: bool,
-    cx: &App,
-) -> Row {
-    panel_row(id, label, compact, cx).px(px(CARD_INSET))
+fn own_spaces(cx: &mut App) -> Option<Entity<spaces::Spaces>> {
+    #[cfg(feature = "remote-hosting")]
+    {
+        spaces::local(cx)
+    }
+    #[cfg(not(feature = "remote-hosting"))]
+    {
+        let _ = cx;
+        None
+    }
+}
+
+fn roles_line(roles: tcode_protocol::MachineRoles) -> String {
+    if roles.invisible {
+        return ts!("access.closed");
+    }
+    let mut parts = vec![
+        if roles.view_only {
+            ts!("access.view")
+        } else {
+            ts!("access.operate")
+        },
+        match roles.inbound {
+            tcode_protocol::Inbound::Off => ts!("access.threads_off"),
+            tcode_protocol::Inbound::ReadOnly => ts!("access.threads_read_only"),
+            tcode_protocol::Inbound::Dispatch => ts!("access.threads_dispatch"),
+            tcode_protocol::Inbound::All => ts!("access.threads_all"),
+        },
+    ];
+    if roles.accept_projects {
+        parts.push(ts!("access.projects"));
+    }
+    parts.join(" · ")
+}
+
+fn open_group_page(window_state: &Entity<WindowState>, host: HostKey, group: String, cx: &mut App) {
+    window_state.update(cx, |state, cx| {
+        state.pending_settings_section = Some("group".into());
+        state.pending_settings_group = Some(group);
+        state.open_settings_on(host, cx);
+    });
+}
+
+fn controls() -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn section(caption: impl Into<SharedString>, rows: AnyElement, cx: &App) -> gpui::Div {
+    kids!(
+        v_flex().w_full(),
+        flat_heading(cx).child(flat_caption(caption, cx)),
+        rows
+    )
+}
+
+#[derive(Clone)]
+enum Removal {
+    FromGroup(String),
+    Link(String),
+    Record,
+}
+
+struct OwnMachine {
+    title: SharedString,
+    icon: Option<String>,
+    roles: Option<tcode_protocol::MachineRoles>,
+    groups: Vec<tcode_protocol::GroupInfo>,
 }
 
 pub struct RemotePanel {
@@ -478,14 +509,13 @@ pub struct RemotePanel {
     fixed_machine: bool,
     hosts_scroll: ScrollHandle,
     pair_scroll: ScrollHandle,
+    own_observer: spaces::SpacesObserver,
+    followed: HashMap<gpui::EntityId, (Entity<spaces::Spaces>, Subscription)>,
     #[cfg(feature = "remote-hosting")]
-    invitation_ticker: Option<gpui::Task<()>>,
-    #[cfg(feature = "remote-hosting")]
-    space_qr: Option<String>,
-    #[cfg(feature = "remote-hosting")]
-    spaces_observer: spaces::SpacesObserver,
+    considered: std::collections::HashSet<String>,
     motion: crate::motion::owned::Owned,
     updates: Entity<updates::MachineUpdates>,
+    _stores: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -525,9 +555,6 @@ impl RemotePanel {
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         this.form.error = None;
-                        if this.form.should_submit(cx) {
-                            this.submit(window, cx);
-                        }
                         cx.notify();
                     }
                     InputEvent::PressEnter {
@@ -560,20 +587,57 @@ impl RemotePanel {
             fixed_machine,
             hosts_scroll: ScrollHandle::new(),
             pair_scroll: ScrollHandle::new(),
+            own_observer: spaces::SpacesObserver::default(),
+            followed: HashMap::new(),
             #[cfg(feature = "remote-hosting")]
-            invitation_ticker: None,
-            #[cfg(feature = "remote-hosting")]
-            space_qr: None,
-            #[cfg(feature = "remote-hosting")]
-            spaces_observer: spaces::SpacesObserver::default(),
+            considered: Default::default(),
             motion: Default::default(),
             updates,
+            _stores: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
 
     pub fn set_stores(&mut self, stores: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
+        self.followed
+            .retain(|id, _| stores.iter().any(|store| store.entity_id() == *id));
+        self._stores = stores
+            .iter()
+            .map(|store| cx.observe(store, |panel, store, cx| panel.follow(&store, cx)))
+            .collect();
+        for store in &stores {
+            self.follow(store, cx);
+        }
         self.stores = stores;
+        cx.notify();
+    }
+
+    fn follow(&mut self, store: &Entity<WorkspaceStore>, cx: &mut Context<Self>) {
+        if !store.read(cx).is_remote() {
+            return;
+        }
+        let Some(spaces) = spaces::for_store(store, cx) else {
+            self.followed.remove(&store.entity_id());
+            return;
+        };
+        if self
+            .followed
+            .get(&store.entity_id())
+            .is_some_and(|(known, _)| *known == spaces)
+        {
+            return;
+        }
+        let subscription = cx.observe(&spaces, |panel, _, cx| panel.on_group_state(cx));
+        self.followed
+            .insert(store.entity_id(), (spaces, subscription));
+        self.on_group_state(cx);
+    }
+
+    fn on_group_state(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "remote-hosting")]
+        if own_machine(cx) {
+            self.complete_memberships(cx);
+        }
         cx.notify();
     }
 
@@ -590,65 +654,80 @@ impl RemotePanel {
         cx.global::<ClientAttachment>().host()
     }
 
-    fn scan(&mut self, cx: &mut Context<Self>) {
-        let host = self.client(cx);
-        self.form.error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let scanned = host.scan_qr().await;
-            let _ = this.update_in(cx, |panel, window, cx| {
-                match scanned {
-                    Ok(Some(value)) => {
-                        if panel.form.fill_invite(&value, window, cx) {
-                            panel.submit(window, cx);
-                        } else {
-                            panel.form.error = Some(ts!("pair.bad_invite"));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => panel.form.error = Some(crate::i18n::device_failure(&error)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let client = self.client(cx);
-        let Some((request, address, generation)) = self.form.begin_pair(cx) else {
-            return;
-        };
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = client.pair(request, address).await;
-            let _ = this.update_in(cx, |panel, window, cx| {
-                panel.finish_pair(generation, result, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn finish_pair(
-        &mut self,
-        generation: u64,
-        result: Result<PairedHost, tcode_client::pairing::PairError>,
+    fn select(
+        &self,
+        scope: WorkspaceScope,
+        machine: Option<HostKey>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) {
-        if let Some(host) = self.form.finish_pair(generation, result) {
-            if let Some(message) = crate::pairing::joined_message(&host) {
-                window.push_notification(Notification::success(message), cx);
-            }
-            let attachment = cx.global::<ClientAttachment>();
-            if let Err(error) = attachment.save_host(host.clone()) {
-                window.notify_error(t!("pair.unsaved", name = host.title(), error = error), cx);
-            }
-            let attachment = cx.global::<ClientAttachment>();
-            let request = attachment.requester();
-            request(HostRequest::Paired(Box::new(host)), window, cx);
+        let request = cx.global::<ClientAttachment>().requester();
+        request(HostRequest::Scope(scope), window, cx);
+        if let Some(machine) = machine {
+            request(HostRequest::Machine(Some(machine)), window, cx);
         }
-        cx.notify();
+        self.window_state
+            .update(cx, |state, cx| state.leave_hosts(cx));
+    }
+
+    fn select_machine(
+        &self,
+        host_id: &str,
+        group: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scope = match group {
+            Some(id) => WorkspaceScope::Group {
+                group_id: id.to_owned(),
+            },
+            None => WorkspaceScope::Host {
+                host_id: host_id.to_owned(),
+            },
+        };
+        self.select(scope, Some(HostKey::Remote(host_id.to_owned())), window, cx);
+    }
+
+    fn group_spaces(
+        &self,
+        hosts: &[PairedHost],
+        group: &str,
+        cx: &mut App,
+    ) -> Vec<Entity<spaces::Spaces>> {
+        let own = own_spaces(cx).filter(|own| own.read(cx).in_group(group).is_some());
+        let members: Vec<_> = self
+            .stores
+            .iter()
+            .filter(|store| {
+                store.read(cx).remote_host_id().is_some_and(|id| {
+                    hosts.iter().any(|host| {
+                        host.host_id == id && host.space_id.is_none() && host.group(group).is_some()
+                    })
+                })
+            })
+            .cloned()
+            .collect();
+        own.into_iter()
+            .chain(
+                members
+                    .iter()
+                    .filter_map(|store| spaces::for_store(store, cx)),
+            )
+            .collect()
+    }
+
+    fn known_group(
+        &self,
+        hosts: &[PairedHost],
+        group: &str,
+        cx: &mut App,
+    ) -> Option<(Entity<spaces::Spaces>, tcode_protocol::GroupInfo)> {
+        self.group_spaces(hosts, group, cx)
+            .into_iter()
+            .find_map(|spaces| {
+                let info = spaces.read(cx).in_group(group)?.clone();
+                Some((spaces, info))
+            })
     }
 
     fn latest_tcode(&self, cx: &App) -> Option<String> {
@@ -669,15 +748,14 @@ impl RemotePanel {
             })
     }
 
-    fn update_offer(&self, host: &PairedHost, latest: Option<&str>) -> Option<Offer> {
-        if self.fixed_machine {
+    fn update_offer(&self, host: &PairedHost, latest: Option<&str>, cx: &App) -> Option<Offer> {
+        if self.fixed_machine || host.space_id.is_some() || self.closed(host, None, cx) {
             return None;
         }
         let latest = latest?;
         match &host.version {
-            Some(version) if host.space_id.is_none() => offer(version, true, latest),
-            None if host.space_id.is_none() => Some(Offer::Update(latest.to_owned())),
-            _ => None,
+            Some(version) => offer(version, true, latest),
+            None => Some(Offer::Update(latest.to_owned())),
         }
     }
 
@@ -697,18 +775,6 @@ impl RemotePanel {
             .update(cx, |updates, cx| updates.start(id, version, now, ask, cx));
     }
 
-    fn on_update_host(&mut self, action: &UpdateHost, _: &mut Window, cx: &mut Context<Self>) {
-        let host = self
-            .client(cx)
-            .load_hosts()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|host| host.host_id == action.host_id);
-        if let Some(host) = host {
-            self.update_host(host, action.version.clone(), action.now, cx);
-        }
-    }
-
     fn updates_group(
         &self,
         hosts: &[PairedHost],
@@ -720,7 +786,7 @@ impl RemotePanel {
         let offered: Vec<PairedHost> = hosts
             .iter()
             .filter(|host| {
-                matches!(self.update_offer(host, latest), Some(Offer::Update(_)))
+                matches!(self.update_offer(host, latest, cx), Some(Offer::Update(_)))
                     && !self.updates.read(cx).underway(&host.host_id)
             })
             .cloned()
@@ -744,29 +810,17 @@ impl RemotePanel {
             )
         };
         let row = kids!(
-            crate::settings_rows::row_frame(compact, cx).dbg("hosts-updates"),
-            entry_body(
-                title.into(),
-                vec![
-                    div()
-                        .text_secondary(compact, cx)
-                        .child(t!("updates.description"))
-                        .into_any_element()
-                ],
-                cx,
-            ),
-            Button::new_dbg("hosts-update-all")
-                .primary()
-                .compact()
+            flat_row(compact, cx).dbg("hosts-updates"),
+            div().grow_min().text_body(compact, cx).child(title),
+            outlined_action(Button::new_dbg("hosts-update-all"), compact, cx)
                 .label(t!("updates.all"))
                 .on_click(cx.listener(move |panel, _, _, cx| {
                     for host in &offered {
                         panel.update_host(host.clone(), version.clone(), false, cx);
                     }
                 }))
-        )
-        .into_any_element();
-        Some(shown.fold(settings_group(t!("updates.section"), vec![row], cx)))
+        );
+        Some(shown.fold(row))
     }
 
     fn store_of(&self, host: &HostKey, cx: &App) -> Option<&Entity<WorkspaceStore>> {
@@ -775,149 +829,327 @@ impl RemotePanel {
             .find(|store| store.read(cx).host_key() == *host)
     }
 
-    fn status_glyph(&self, host_id: &str, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let color = self
-            .store_of(&HostKey::Remote(host_id.to_owned()), cx)
-            .map(|store| {
-                cx.theme()
-                    .connection_color(&store.read(cx).connection_state())
-            })
-            .unwrap_or(cx.theme().success);
-        let color = crate::motion::step((ss!("host-status-{host_id}"), "color"), color, window, cx);
-        crate::material::status_dot(color)
+    fn remote_store(&self, host_id: &str, cx: &App) -> Option<&Entity<WorkspaceStore>> {
+        self.store_of(&HostKey::Remote(host_id.to_owned()), cx)
     }
 
-    fn current_glyph(cx: &App) -> impl IntoElement {
-        Icon::new(IconName::Check).flex_none().muted_fg(cx)
+    fn closed(&self, host: &PairedHost, group: Option<&str>, cx: &App) -> bool {
+        let claimed = match group {
+            Some(id) => host.group(id).is_some_and(crate::workspace::closed_towards),
+            None => crate::workspace::closed(host),
+        };
+        claimed
+            || crate::machines::invisible(&host.host_id, cx)
+            || self
+                .remote_store(&host.host_id, cx)
+                .is_some_and(|store| store.read(cx).closed_to_devices())
+    }
+
+    fn own(&mut self, cx: &mut Context<Self>) -> OwnMachine {
+        let spaces = own_spaces(cx);
+        self.own_observer.watch(spaces.as_ref(), cx);
+        let (roles, groups) = spaces
+            .map(|spaces| {
+                let spaces = spaces.read(cx);
+                (spaces.roles(), spaces.groups().to_vec())
+            })
+            .unwrap_or_default();
+        let row = groups
+            .iter()
+            .flat_map(|group| &group.machines)
+            .find(|machine| machine.this_machine);
+        OwnMachine {
+            title: row
+                .map(|machine| machine.title().to_owned())
+                .or_else(|| local_machine_name(cx))
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| ts!("this_computer"))
+                .into(),
+            icon: row.and_then(|machine| machine.icon.clone()),
+            roles,
+            groups,
+        }
+    }
+
+    fn own_square(own: &OwnMachine, compact: bool, cx: &App) -> gpui::Div {
+        let face = match &own.icon {
+            Some(icon) => MachineFace::named(&own.title, Some(icon)),
+            None => MachineFace::Glyph(IconName::Laptop),
+        };
+        machine_square(&face, square_size(compact), cx)
     }
 
     fn local_row(
         &self,
-        viewing_group: bool,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Row> {
-        cx.global::<ClientAttachment>().can_attach_local().then(|| {
-            let current = self.store_of(&HostKey::Local, cx).is_some() && !viewing_group;
-            let failure = self.local_failure.clone();
-            let failed = failure.is_some();
-            let failure =
-                crate::motion::shown("hosts-local-failure", failure, window, cx).map(|shown| {
-                    shown.fold(
-                        div()
-                            .dbg("hosts-local-failure")
-                            .text_secondary(compact, cx)
-                            .text_color(cx.theme().danger_foreground)
-                            .child(t!("local.unavailable", reason = shown.value.clone())),
-                    )
-                });
-            let current =
-                crate::motion::fade_if("hosts-local-current", current, window, cx, |_, cx| {
-                    Self::current_glyph(cx).into_any_element()
-                });
-            let actions =
-                crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
-                    shown.fade(kids!(
-                        h_flex().gap_2(),
-                        Button::new_dbg("hosts-local-retry")
-                            .primary()
-                            .compact()
-                            .label(t!("local.retry"))
-                            .on_click(|_, window, cx| {
-                                let request = cx.global::<ClientAttachment>().requester();
-                                request(HostRequest::Open(AttachmentTarget::Local), window, cx);
-                            }),
-                        Button::new("hosts-local-quit")
-                            .compact()
-                            .label(tr!("quit.confirm"))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::shell::Quit), cx);
-                            })
-                    ))
-                });
-            kids!(
-                group_entry("hosts-local", t!("this_computer").into(), compact, cx,),
-                entry_body(
-                    t!("this_computer").into(),
-                    failure.into_iter().collect(),
-                    cx,
-                ),
-                ..current,
-                ..actions
-            )
-            .when(!failed, |row| {
-                row.on_click(|_, window, cx| {
-                    let request = cx.global::<ClientAttachment>().requester();
-                    request(HostRequest::Open(AttachmentTarget::Local), window, cx);
-                })
-            })
-        })
-    }
-
-    fn group_header_row(
-        &self,
-        group: GroupHeader<'_>,
+        own: &OwnMachine,
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let subtitle: SharedString = if group.includes_local {
-            ts!("group_machines_with_local", count = group.total).into()
-        } else if group.total == 1 {
-            t!("group_machine_one").into()
-        } else {
-            ts!("group_machines", count = group.total).into()
-        };
-        let current = crate::motion::shown_if(
-            ss!("host-group-current-{}", group.id),
-            group.active,
-            window,
-            cx,
-        )
-        .map(|shown| shown.fade(Self::current_glyph(cx)));
-        let open_id = group.id.to_owned();
-        let selector = format!("host-group-{}", group.id);
+        let failure = self.local_failure.clone();
+        let failed = failure.is_some();
+        let failure =
+            crate::motion::shown("hosts-local-failure", failure, window, cx).map(|shown| {
+                shown.fold(
+                    div()
+                        .dbg("hosts-local-failure")
+                        .text_secondary(compact, cx)
+                        .text_color(cx.theme().danger_foreground)
+                        .child(t!("local.unavailable", reason = shown.value.clone())),
+                )
+            });
+        let actions =
+            crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
+                shown.fade(kids!(
+                    h_flex().gap_2(),
+                    Button::new_dbg("hosts-local-retry")
+                        .primary()
+                        .compact()
+                        .label(t!("local.retry"))
+                        .on_click(|_, window, cx| {
+                            let request = cx.global::<ClientAttachment>().requester();
+                            request(HostRequest::Open(AttachmentTarget::Local), window, cx);
+                        }),
+                    Button::new("hosts-local-quit")
+                        .compact()
+                        .label(tr!("quit.confirm"))
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::shell::Quit), cx);
+                        })
+                ))
+            });
+        let lines = own
+            .roles
+            .map(|roles| secondary_line(roles_line(roles), compact, cx))
+            .into_iter()
+            .chain(failure)
+            .collect();
+        let settings = (own_machine(cx) && !failed).then(|| self.local_controls(compact, cx));
         kids!(
-            group_entry(
-                SharedString::from(selector.clone()),
-                group.name.clone(),
-                compact,
-                cx,
-            )
-            .dbg(selector),
-            entry_body(group.name, vec![secondary_line(subtitle, compact, cx)], cx,),
-            ..current
+            flat_entry("hosts-local".into(), own.title.clone(), compact, cx),
+            if !failed => flat_hover(cx),
+            Self::own_square(own, compact, cx),
+            flat_body(own.title.clone(), false, Vec::new(), lines, compact, cx),
+            ..settings,
+            ..actions
         )
-        .on_click(move |_, window, cx| {
-            let request = cx.global::<ClientAttachment>().requester();
-            request(HostRequest::OpenGroup(open_id.clone()), window, cx);
+        .when(!failed, |row| {
+            row.on_click(cx.listener(|panel, _, window, cx| {
+                panel.select(WorkspaceScope::Local, None, window, cx);
+            }))
         })
         .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn host_row(
+    fn local_controls(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let invite = outlined_action(Button::new_dbg("hosts-invite"), compact, cx)
+            .label(t!("invite.action"))
+            .on_click(cx.listener(|panel, _, window, cx| panel.invite_here(window, cx)));
+        kids!(
+            controls(),
+            invite,
+            quiet_action(Button::new_dbg("hosts-remote-settings"), compact, cx)
+                .label(t!("settings"))
+                .on_click(cx.listener(|panel, _, _, cx| {
+                    panel.window_state.update(cx, |state, cx| {
+                        state.pending_settings_section = Some("remote".into());
+                        state.open_settings_on(HostKey::Local, cx);
+                    });
+                }))
+        )
+    }
+
+    fn group_header(&self, group: &Group<'_>, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = group.id.to_owned();
+        let opens = group.includes_local
+            || group.machines.iter().any(|host| {
+                !crate::machines::hidden(&host.host_id, cx)
+                    && !self.closed(host, Some(group.id), cx)
+            });
+        let manager = if group.includes_local {
+            Some(HostKey::Local)
+        } else {
+            group
+                .machines
+                .iter()
+                .filter_map(|host| self.remote_store(&host.host_id, cx))
+                .find(|store| store.read(cx).can_manage_host())
+                .map(|store| store.read(cx).host_key())
+        };
+        let scope = id.clone();
+        let (invite_id, invite_name) = (id.clone(), group.name.clone());
+        let buttons = manager.map(|manager| {
+            let managed = id.clone();
+            kids!(
+                controls(),
+                quiet_action(Button::new_dbg(ss!("host-group-invite-{id}")), compact, cx)
+                    .label(t!("group_invite"))
+                    .on_click(cx.listener(move |panel, _, window, cx| {
+                        panel.invite_to_group(&invite_id, invite_name.clone(), window, cx)
+                    })),
+                quiet_action(Button::new_dbg(ss!("host-group-manage-{id}")), compact, cx)
+                    .label(t!("manage"))
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        open_group_page(&panel.window_state, manager.clone(), managed.clone(), cx)
+                    }))
+            )
+        });
+        kids!(
+            crate::material::accessible_clickable(
+                flat_heading(cx),
+                ss!("host-group-{id}"),
+                gpui::Role::Button,
+                group.name.clone(),
+                cx,
+            )
+            .dbg(format!("host-group-{id}"))
+            .relative()
+            .when(compact, |heading| {
+                heading.min_h(px(crate::material::TOUCH_TARGET))
+            }),
+            if opens => flat_hover(cx),
+            flat_caption(group.name.clone(), cx),
+            tag(t!("group_section"), cx),
+            div().flex_1(),
+            ..buttons
+        )
+        .when(opens, |header| {
+            header.on_click(cx.listener(move |panel, _, window, cx| {
+                panel.select(
+                    WorkspaceScope::Group {
+                        group_id: scope.clone(),
+                    },
+                    None,
+                    window,
+                    cx,
+                );
+            }))
+        })
+        .into_any_element()
+    }
+
+    fn group_section(
         &self,
-        host: &PairedHost,
-        current: bool,
-        local_group: Option<&str>,
-        group_managed: bool,
+        group: &Group<'_>,
+        own: &OwnMachine,
+        saved: &[PairedHost],
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let reason = if current {
-            self.store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                .and_then(|store| connection_failure(store.read(cx).connection_state()))
-        } else {
-            None
-        };
+        let managed = self.known_group(saved, group.id, cx).is_some();
+        let header = self.group_header(group, compact, cx);
+        let rows = group
+            .machines
+            .iter()
+            .map(|host| (ss!("host-{}", host.host_id), Some((*host).clone())))
+            .chain(group.includes_local.then(|| ("host-local".into(), None)));
+        let rows = crate::motion::keyed(
+            ss!("hosts-group-{}", group.id),
+            rows,
+            window,
+            cx,
+            |_, host: &Option<PairedHost>, window, cx| match host {
+                Some(host) => self.host_row(host, Some((group.id, managed)), compact, window, cx),
+                None => self.member_row(group, own, compact, cx),
+            },
+        );
+        kids!(v_flex().w_full(), header, rows.render(v_flex().w_full())).into_any_element()
+    }
+
+    fn member_row(
+        &self,
+        group: &Group<'_>,
+        own: &OwnMachine,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let closed = own.roles.is_some_and(|roles| {
+            let access = own
+                .groups
+                .iter()
+                .find(|known| known.id == group.id)
+                .and_then(|known| known.access)
+                .unwrap_or_default();
+            roles.towards(access).invisible
+        });
+        let tags = std::iter::once(t!("this_computer"))
+            .chain(closed.then(|| t!("tag.closed")))
+            .map(|label| tag(label, cx))
+            .collect();
+        let scope = group.id.to_owned();
+        kids!(
+            flat_entry(
+                ss!("host-group-local-{}", group.id),
+                own.title.clone(),
+                compact,
+                cx
+            ),
+            flat_hover(cx),
+            Self::own_square(own, compact, cx),
+            flat_body(own.title.clone(), false, tags, Vec::new(), compact, cx)
+        )
+        .on_click(cx.listener(move |panel, _, window, cx| {
+            panel.select(
+                WorkspaceScope::Group {
+                    group_id: scope.clone(),
+                },
+                Some(HostKey::Local),
+                window,
+                cx,
+            );
+        }))
+        .into_any_element()
+    }
+
+    fn host_row(
+        &self,
+        host: &PairedHost,
+        group: Option<(&str, bool)>,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group_id = group.map(|(id, _)| id);
+        let closed = self.closed(host, group_id, cx);
+        let hidden = crate::machines::hidden(&host.host_id, cx);
+        let store = self.remote_store(&host.host_id, cx);
+        let reason = store
+            .and_then(|store| connection_failure(store.read(cx).connection_state()))
+            .filter(|reason| {
+                *reason != tcode_client::ConnectionFailure::AccessClosed || closed_as_older(host)
+            });
+        let offline = store.is_some_and(|store| {
+            matches!(
+                store.read(cx).connection_state(),
+                tcode_client::ConnectionState::Offline { .. }
+            )
+        });
+        let path = store.and_then(|store| match store.read(cx).connection_state() {
+            tcode_client::ConnectionState::Connected { path: Some(path) }
+            | tcode_client::ConnectionState::Syncing { path: Some(path) } => {
+                Some(path_label(Some(&path)))
+            }
+            tcode_client::ConnectionState::Connected { path: None }
+            | tcode_client::ConnectionState::Syncing { path: None } => {
+                Some(tr_s!("remote.state.connected"))
+            }
+            tcode_client::ConnectionState::Reconnecting { .. } => {
+                Some(tr_s!("remote.state.reconnecting"))
+            }
+            tcode_client::ConnectionState::Offline { .. } => None,
+        });
         let needs_pairing = reason == Some(tcode_client::ConnectionFailure::AuthenticationRejected)
             && !self.fixed_machine;
-        let name = SharedString::from(host.title().to_owned());
-        let connect_host = host.clone();
-        let part = |part: &str| ss!("host-{part}-{}", host.host_id);
+        let (name, on) = match &host.space_name {
+            Some(space) => (space.clone(), Some(host.title().to_owned())),
+            None => (host.title().to_owned(), None),
+        };
+        let name = SharedString::from(name);
+        let part = |part: &str| match group_id {
+            Some(group) => ss!("host-{part}-{}-{group}", host.host_id),
+            None => ss!("host-{part}-{}", host.host_id),
+        };
         let reason = crate::motion::shown(
             part("reason"),
             reason
@@ -934,231 +1166,225 @@ impl RemotePanel {
                     .child(shown.value.clone()),
             )
         });
-        let status = crate::motion::fade_if(part("current"), current, window, cx, |window, cx| {
-            self.status_glyph(&host.host_id, window, cx)
-                .into_any_element()
-        });
         let repair =
             crate::motion::shown_if(part("repair"), needs_pairing, window, cx).map(|shown| {
                 shown.fade(
-                    Button::new(ss!("repair-{}", host.host_id))
-                        .primary()
-                        .compact()
+                    outlined_action(Button::new(ss!("repair-{}", host.host_id)), compact, cx)
                         .label(t!("pair_again"))
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            panel
-                                .window_state
-                                .update(cx, |state, cx| state.go(Destination::Pair, cx));
-                        })),
+                        .on_click(cx.listener(move |panel, _, _, cx| panel.add(cx))),
                 )
             });
+        let facts: Vec<String> = on
+            .into_iter()
+            .chain(path)
+            .chain(
+                host.version
+                    .as_ref()
+                    .map(|version| version_label(&version.app_version, version.protocol_version)),
+            )
+            .collect();
         let mut lines = Vec::new();
-        if host.label.is_some() {
-            lines.push(secondary_line(
-                tr_s!("machines.label.machine_name", name = host.name.as_str()),
-                compact,
-                cx,
-            ));
+        if !facts.is_empty() {
+            lines.push(secondary_line(facts.join(" · "), compact, cx));
         }
-        if let Some(space) = host.space_name.as_deref() {
-            lines.push(secondary_line(
-                tr_s!("member.space", space = space),
-                compact,
-                cx,
-            ));
-        }
-        if let Some(version) = &host.version {
-            lines.push(secondary_line(
-                version_label(&version.app_version, version.protocol_version),
-                compact,
-                cx,
-            ));
-        }
-        let offer = self.update_offer(host, self.latest_tcode(cx).as_deref());
-        let update = self
-            .updates
-            .read(cx)
+        let latest = self.latest_tcode(cx);
+        let offer = self.update_offer(host, latest.as_deref(), cx);
+        let updates = self.updates.read(cx);
+        let waiting = updates.waiting(&host.host_id);
+        let underway = updates.underway(&host.host_id);
+        let update = updates
             .line(&host.host_id)
             .or_else(|| match &offer {
                 Some(Offer::LeftOut(reason)) => Some(updates::reason_line(reason)),
                 _ => None,
-            });
-        if let Some(update) = update {
-            lines.push(
+            })
+            .map(|line| {
                 div()
                     .text_secondary(compact, cx)
-                    .child(update)
-                    .into_any_element(),
-            );
-        }
+                    .child(line)
+                    .into_any_element()
+            });
+        lines.extend(update);
         lines.extend(reason);
-        let row = kids!(
-            group_entry(ss!("host-{}", host.host_id), name.clone(), compact, cx)
-                .dbg(format!("host-{}", host.host_id)),
-            entry_body(name.clone(), lines, cx),
-            ..status,
-            ..repair
-        )
-        .when(!needs_pairing, |row| {
-            row.on_click(move |_, window, cx| {
-                let request = cx.global::<ClientAttachment>().requester();
-                request(
-                    HostRequest::Open(AttachmentTarget::Remote(Box::new(connect_host.clone()))),
-                    window,
-                    cx,
-                );
-            })
-        })
-        .child(self.host_menu(
-            host,
-            current,
-            self.labels(host, local_group, group_managed, cx),
-            cx,
-        ));
-        row.into_any_element()
-    }
-
-    fn host_menu(
-        &self,
-        host: &PairedHost,
-        current: bool,
-        labels: bool,
-        cx: &App,
-    ) -> impl IntoElement {
-        let host_id = host.host_id.clone();
-        let member = host.space_id.is_none() && host.group_id.is_some();
-        let waiting = self.updates.read(cx).waiting(&host.host_id);
-        let latest = self.latest_tcode(cx);
-        let update = match self.update_offer(host, latest.as_deref()) {
-            Some(Offer::Update(version))
-                if waiting || !self.updates.read(cx).underway(&host.host_id) =>
-            {
-                Some(version)
+        let update = match offer {
+            Some(Offer::Update(version)) if waiting || !underway => {
+                let host = host.clone();
+                let label = if waiting {
+                    tr_s!("group.machines.update.now")
+                } else {
+                    tr_s!("group.machines.update.action", version = version.clone())
+                };
+                Some(
+                    outlined_action(Button::new_dbg(part("update")), compact, cx)
+                        .label(label)
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            panel.update_host(host.clone(), version.clone(), waiting, cx)
+                        })),
+                )
             }
             _ => None,
         };
-        let key = HostKey::Remote(host.host_id.clone());
-        let place = self
-            .stores
-            .iter()
-            .position(|store| store.read(cx).host_key() == key)
-            .filter(|_| self.stores.len() > 1);
-        let last = self.stores.len().saturating_sub(1);
-        let label = ts!("actions", name = host.title());
-        let offered = update.is_some() || labels || place.is_some() || !member;
-        div()
-            .flex_none()
-            .size(px(crate::material::TOUCH_TARGET))
-            .center()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(offered, |slot| {
-                slot.child(
-                    Button::new_dbg(ss!("host-menu-{host_id}"))
-                        .ghost()
-                        .icon(IconName::Ellipsis)
-                        .aria_label(label)
-                        .dropdown_menu(move |menu, _window, _cx| {
-                            let menu = menu
-                                .when_some(update.clone(), |menu, version| {
-                                    let label = if waiting {
-                                        tr_s!("group.machines.update.now")
-                                    } else {
-                                        tr_s!(
-                                            "group.machines.update.action",
-                                            version = version.clone()
-                                        )
-                                    };
-                                    menu.menu(
-                                        label,
-                                        UpdateHost {
-                                            host_id: host_id.clone(),
-                                            version,
-                                            now: waiting,
-                                        },
-                                    )
-                                })
-                                .when(labels, |menu| {
-                                    menu.menu(
-                                        tr_s!("machines.label.set"),
-                                        SetHostLabel(host_id.clone()),
-                                    )
-                                })
-                                .when(place.is_some_and(|place| place > 0), |menu| {
-                                    menu.menu(
-                                        ts!("move_up"),
-                                        MoveHost {
-                                            host_id: host_id.clone(),
-                                            earlier: true,
-                                        },
-                                    )
-                                })
-                                .when(place.is_some_and(|place| place < last), |menu| {
-                                    menu.menu(
-                                        ts!("move_down"),
-                                        MoveHost {
-                                            host_id: host_id.clone(),
-                                            earlier: false,
-                                        },
-                                    )
-                                })
-                                .when(current && !member, |menu| {
-                                    menu.menu(ts!("disconnect"), DisconnectHost(host_id.clone()))
-                                });
-                            menu.when(!member, |menu| {
-                                menu.menu(ts!("forget"), ForgetHost(host_id.clone()))
-                            })
-                        }),
-                )
-            })
+        let row_id = match group_id {
+            Some(group) => ss!("host-{}-in-{group}", host.host_id),
+            None => ss!("host-{}", host.host_id),
+        };
+        let opens = !hidden && !needs_pairing && (!closed || host.paired);
+        let (host_id, scope) = (host.host_id.clone(), group_id.map(str::to_owned));
+        let muted = offline || hidden || closed;
+        let tags = [
+            offline.then(|| tr_s!("remote.path.offline")),
+            hidden.then(|| ts!("tag.hidden")),
+            closed.then(|| ts!("tag.closed")),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|label| tag(label, cx))
+        .collect();
+        let face = MachineFace::named(&name, host.icon.as_deref());
+        let menu = self.host_menu(host, group, opens, hidden, part("menu"), compact, cx);
+        kids!(
+            flat_entry(row_id, name.clone(), compact, cx),
+            if opens => flat_hover(cx),
+            machine_square(&face, square_size(compact), cx)
+                .when(muted, |square| square.text_color(cx.theme().muted_foreground)),
+            flat_body(name.clone(), muted, tags, lines, compact, cx),
+            controls().children(update).children(repair).child(menu)
+        )
+        .when(opens, |row| {
+            row.on_click(cx.listener(move |panel, _, window, cx| {
+                panel.select_machine(&host_id, scope.as_deref(), window, cx);
+            }))
+        })
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn host_menu(
+        &self,
+        host: &PairedHost,
+        group: Option<(&str, bool)>,
+        opens: bool,
+        hidden: bool,
+        id: SharedString,
+        compact: bool,
+        cx: &App,
+    ) -> impl IntoElement {
+        let host_id = host.host_id.clone();
+        let linked = self.remote_store(&host_id, cx).is_some();
+        let removal = match group {
+            Some((group, true)) => Some(Removal::FromGroup(group.to_owned())),
+            Some((_, false)) => None,
+            None => {
+                let own = self.client(cx).local_machine_groups().unwrap_or_default();
+                let direct = host
+                    .groups
+                    .iter()
+                    .find(|group| group.direct && own.iter().any(|own| own.id == group.id));
+                Some(match direct {
+                    Some(group) => Removal::Link(group.id.clone()),
+                    None => Removal::Record,
+                })
+            }
+        };
+        let label_in = group
+            .filter(|(_, managed)| *managed)
+            .map(|(group, _)| group.to_owned());
+        let scope = group.map(|(group, _)| group.to_owned());
+        let hideable = !self.fixed_machine;
+        quiet_action(Button::new_dbg(id), compact, cx)
+            .icon(IconName::Ellipsis)
+            .aria_label(ts!("actions", name = host.title()))
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu
+                    .when(opens, |menu| {
+                        menu.menu(
+                            t!("open"),
+                            OpenMachine {
+                                host_id: host_id.clone(),
+                                group: scope.clone(),
+                            },
+                        )
+                    })
+                    .when(linked, |menu| {
+                        menu.menu(t!("machine_settings"), MachineSettings(host_id.clone()))
+                    })
+                    .when_some(label_in.clone(), |menu, group| {
+                        menu.menu(
+                            tr_s!("machines.label.set"),
+                            SetHostLabel {
+                                host_id: host_id.clone(),
+                                group,
+                            },
+                        )
+                    })
+                    .when(hideable, |menu| {
+                        menu.menu(
+                            t_if!(hidden, "show_here", "hide_here"),
+                            HideMachine {
+                                host_id: host_id.clone(),
+                                hidden: !hidden,
+                            },
+                        )
+                    });
+                let host_id = host_id.clone();
+                match removal.clone() {
+                    Some(Removal::FromGroup(group)) => {
+                        menu.menu(t!("forget"), RemoveFromGroup { host_id, group })
+                    }
+                    Some(Removal::Link(group)) => {
+                        menu.menu(t!("forget"), Unlink { host_id, group })
+                    }
+                    Some(Removal::Record) => menu.menu(t!("forget"), ForgetHost(host_id)),
+                    None => menu,
+                }
+            })
+    }
+
     fn host_rows(
         &self,
         id: &'static str,
-        hosts: Vec<PairedHost>,
-        unreadable: Option<&tcode_client::host::FileFailure>,
-        local_group_id: Option<&str>,
+        hosts: &[&PairedHost],
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows: Vec<(SharedString, Option<(PairedHost, bool)>)> = if hosts.is_empty() {
-            let key = if unreadable.is_some() {
-                "hosts-unreadable"
-            } else {
-                "hosts-empty"
-            };
-            vec![(key.into(), None)]
-        } else {
+        crate::motion::keyed(
+            id,
             hosts
-                .into_iter()
-                .map(|host| {
-                    let current = self
-                        .store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                        .is_some();
-                    (
-                        format!("host-{}", host.host_id).into(),
-                        Some((host, current)),
-                    )
-                })
-                .collect()
-        };
-        crate::motion::keyed(id, rows, window, cx, |_, row, window, cx| match row {
-            Some((host, current)) => {
-                self.host_row(host, *current, local_group_id, false, compact, window, cx)
-            }
-            None => match unreadable {
-                Some(error) => {
-                    crate::material::empty_row(tr!("errors.file_unreadable", error = error), cx)
-                        .dbg("hosts-unreadable")
-                }
-                None => crate::material::empty_row(t!("empty"), cx),
-            }
-            .text_secondary(compact, cx)
-            .into_any_element(),
-        })
+                .iter()
+                .map(|host| (ss!("host-{}", host.host_id), (*host).clone())),
+            window,
+            cx,
+            |_, host, window, cx| self.host_row(host, None, compact, window, cx),
+        )
         .render(v_flex().w_full())
+    }
+
+    fn add(&self, cx: &mut Context<Self>) {
+        self.window_state
+            .update(cx, |state, cx| state.go(Destination::Pair, cx));
+    }
+
+    pub(crate) fn header_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let compact = self.window_state.read(cx).compact;
+        let create = own_machine(cx).then(|| {
+            outlined_action(Button::new_dbg("hosts-create-group"), compact, cx)
+                .label(t!("create_group"))
+                .on_click(cx.listener(|_, _, window, cx| match own_spaces(cx) {
+                    Some(spaces) => group::open_create(spaces, window, cx),
+                    None => window.notify_error(tr!("spaces.not_hosting"), cx),
+                }))
+        });
+        Some(
+            kids!(
+                h_flex().flex_none().gap_2(),
+                outlined_action(Button::new_dbg("hosts-pair"), compact, cx)
+                    .label(t!("add"))
+                    .on_click(cx.listener(|panel, _, _, cx| panel.add(cx))),
+                ..create
+            )
+            .into_any_element(),
+        )
     }
 
     pub(crate) fn render_hosts(
@@ -1168,529 +1394,63 @@ impl RemotePanel {
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         let client = self.client(cx);
-        let (hosts, unreadable) = match client.load_hosts() {
+        let (saved, unreadable) = match client.load_hosts() {
             Ok(hosts) => (hosts, None),
             Err(error) => (Vec::new(), Some(error)),
         };
-        let preference = crate::device::DevicePreferences::workspace(cx);
-        let local_machine_id = client.local_machine_id().ok().flatten();
-        let local_group = client.local_machine_group().ok().flatten();
-        let can_local = cx.global::<ClientAttachment>().can_attach_local();
-        let last_host_id = client.last_host_id();
-        let active_scope = crate::workspace::active_scope(&crate::workspace::Device {
-            saved: &hosts,
-            preference: preference.as_ref(),
-            last_host_id: last_host_id.as_deref(),
-            local: can_local,
-            local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
-            fixed_machine: self.fixed_machine,
-        });
-        let viewing_group = matches!(
-            active_scope,
-            tcode_client::host::WorkspaceScope::Group { .. }
+        let own_id = client.local_machine_id().ok().flatten();
+        let own_groups = client.local_machine_groups().unwrap_or_default();
+        let sections = Grouping::of(
+            saved
+                .iter()
+                .filter(|host| Some(host.host_id.as_str()) != own_id.as_deref()),
+            &own_groups,
+            |_| true,
         );
-        let local_group_id = local_group.as_ref().map(|(id, _)| id.as_str());
+        let local = cx.global::<ClientAttachment>().can_attach_local();
+        let own = self.own(cx);
 
-        let mut column = v_flex().gap(section_gap(cx));
-        let others: Vec<PairedHost> = hosts
+        let others: Vec<PairedHost> = saved
             .iter()
-            .filter(|host| {
-                Some(host.host_id.as_str()) != local_machine_id.as_deref()
-                    && crate::workspace::listed(host)
-                    && !crate::machines::invisible(&host.host_id, cx)
-            })
+            .filter(|host| Some(host.host_id.as_str()) != own_id.as_deref())
             .cloned()
             .collect();
         let latest = self.latest_tcode(cx);
-        column =
-            column.children(self.updates_group(&others, latest.as_deref(), compact, window, cx));
-
-        let mut this_machine: Vec<AnyElement> = Vec::new();
-        if let Some(local) = self.local_row(viewing_group, compact, window, cx) {
-            this_machine.push(local.into_any_element());
+        let mut column = v_flex()
+            .gap(cx.theme().tokens.spacing.lg)
+            .children(self.updates_group(&others, latest.as_deref(), compact, window, cx));
+        if local {
+            let row = self.local_row(&own, compact, window, cx);
+            column = column.child(section(t!("this_computer"), row, cx));
         }
-        #[cfg(feature = "remote-hosting")]
-        if cx.has_global::<RemoteController>() {
-            this_machine.push(self.invitation_row(compact, window, cx));
+        if let Some(error) = &unreadable {
+            column = column.child(kids!(
+                flat_row(compact, cx).dbg("hosts-unreadable"),
+                div()
+                    .text_secondary(compact, cx)
+                    .text_color(cx.theme().danger_foreground)
+                    .child(tr!("errors.file_unreadable", error = error))
+            ));
+        } else if !local && others.is_empty() {
+            column = column.child(
+                flat_row(compact, cx)
+                    .border_t_0()
+                    .child(div().text_secondary(compact, cx).child(t!("empty"))),
+            );
         }
-        if !this_machine.is_empty() {
-            column = column.child(settings_group(t!("this_machine_section"), this_machine, cx));
+        for group in &sections.groups {
+            column = column.child(self.group_section(group, &own, &saved, compact, window, cx));
         }
-        #[cfg(feature = "remote-hosting")]
-        if cx.has_global::<RemoteController>() {
-            column = column.children(self.space_links(compact, window, cx));
-        }
-
-        let mut group_order: Vec<String> = Vec::new();
-        let mut grouped: std::collections::HashMap<String, Vec<PairedHost>> =
-            std::collections::HashMap::new();
-        let mut standalone: Vec<PairedHost> = Vec::new();
-        let mut shared: Vec<PairedHost> = Vec::new();
-        for host in hosts {
-            if Some(host.host_id.as_str()) == local_machine_id.as_deref() {
-                continue;
+        for (id, caption, hosts) in [
+            ("hosts-direct", t!("direct_section"), &sections.direct),
+            ("hosts-shared", t!("shared_section"), &sections.spaces),
+        ] {
+            if !hosts.is_empty() {
+                let rows = self.host_rows(id, hosts, compact, window, cx);
+                column = column.child(section(caption, rows, cx));
             }
-            if host.space_id.is_some() {
-                shared.push(host);
-            } else if let Some(group_id) = host.group_id.clone() {
-                if !crate::workspace::listed(&host) || crate::machines::invisible(&host.host_id, cx)
-                {
-                    continue;
-                }
-                if !grouped.contains_key(&group_id) {
-                    group_order.push(group_id.clone());
-                }
-                grouped.entry(group_id).or_default().push(host);
-            } else {
-                standalone.push(host);
-            }
-        }
-
-        let card_gap = cx.theme().tokens.spacing.sm;
-        let mut yours: Vec<AnyElement> = Vec::new();
-        for group_id in &group_order {
-            let mut members = grouped.remove(group_id).unwrap_or_default();
-            let active = active_scope
-                == tcode_client::host::WorkspaceScope::Group {
-                    group_id: group_id.clone(),
-                };
-            if active {
-                members.sort_by_key(|host| {
-                    let key = HostKey::Remote(host.host_id.clone());
-                    self.stores
-                        .iter()
-                        .position(|store| store.read(cx).host_key() == key)
-                        .unwrap_or(self.stores.len())
-                });
-            }
-            let includes_local =
-                can_local && local_group.as_ref().is_some_and(|(id, _)| id == group_id);
-            let total = members.len() + usize::from(includes_local);
-            let group_name: SharedString =
-                crate::workspace::group_name(group_id, &members, local_group.as_ref())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| tr_s!("group.section"))
-                    .into();
-            let header = self.group_header_row(
-                GroupHeader {
-                    id: group_id,
-                    name: group_name,
-                    total,
-                    includes_local,
-                    active,
-                },
-                compact,
-                window,
-                cx,
-            );
-            let group_managed = members.iter().any(|host| {
-                self.store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                    .is_some_and(|store| store.read(cx).can_manage_host())
-            });
-            let member_items: Vec<(SharedString, (PairedHost, bool))> = members
-                .into_iter()
-                .map(|host| {
-                    let current = self
-                        .store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                        .is_some();
-                    (format!("host-{}", host.host_id).into(), (host, current))
-                })
-                .collect();
-            let member_rows = crate::motion::keyed(
-                ss!("hosts-group-{group_id}"),
-                member_items,
-                window,
-                cx,
-                |_, (host, current), window, cx| {
-                    self.host_row(
-                        host,
-                        *current,
-                        local_group_id,
-                        group_managed,
-                        compact,
-                        window,
-                        cx,
-                    )
-                },
-            );
-            yours.push(
-                crate::material::group(cx)
-                    .child(header)
-                    .child(member_rows.render(v_flex().w_full()))
-                    .into_any_element(),
-            );
-        }
-
-        if !standalone.is_empty() || group_order.is_empty() || unreadable.is_some() {
-            let saved = self.host_rows(
-                "hosts-saved",
-                standalone,
-                unreadable.as_ref(),
-                local_group_id,
-                compact,
-                window,
-                cx,
-            );
-            yours.push(crate::material::group(cx).child(saved).into_any_element());
-        }
-        column = column.child(kids!(
-            v_flex().dbg("hosts-yours"),
-            crate::material::group_caption(t!("saved"), cx),
-            v_flex().gap(card_gap).children(yours)
-        ));
-        if !shared.is_empty() {
-            let rows = self.host_rows(
-                "hosts-shared",
-                shared,
-                None,
-                local_group_id,
-                compact,
-                window,
-                cx,
-            );
-            column = column.child(settings_group(t!("shared_section"), vec![rows], cx));
-        }
-        if !self.fixed_machine {
-            column = column.child(self.add_machine(compact, window, cx));
         }
         self.page(column, &self.hosts_scroll, window, cx)
-    }
-
-    #[cfg(feature = "remote-hosting")]
-    fn invitation_row(
-        &mut self,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use hosting::{InvitationOffer, RemoteController};
-        let offer = cx
-            .try_global::<RemoteController>()
-            .map(RemoteController::invitation_offer)
-            .unwrap_or(InvitationOffer::NotHosting);
-        let live = matches!(offer, InvitationOffer::Live { .. });
-        sync_countdown(&mut self.invitation_ticker, live, cx);
-        let live = match &offer {
-            InvitationOffer::Live {
-                invitation,
-                remaining,
-            } => Some((
-                invitation.url(),
-                *remaining,
-                spaces::local(cx)
-                    .and_then(|spaces| spaces.read(cx).group().map(|group| group.name.clone())),
-            )),
-            _ => None,
-        };
-        let live = crate::motion::shown("hosts-invite-live", live, window, cx).map(|shown| {
-            let (link, remaining, group) = &shown.value;
-            shown.fold(access::invitation_card(
-                link,
-                *remaining,
-                group.as_deref(),
-                self.motion
-                    .reflow_in("hosts-invite-qr", u64::from(compact), window, cx),
-                compact,
-                hosting::new_invitation(),
-                window,
-                cx,
-            ))
-        });
-        let expired = crate::motion::fold_if(
-            "hosts-invite-expired",
-            offer == InvitationOffer::Expired,
-            window,
-            cx,
-            |_, cx| access::expired_invitation_row(compact, hosting::new_invitation(), cx),
-        );
-        let note = matches!(
-            offer,
-            InvitationOffer::NotHosting | InvitationOffer::PairingOff
-        )
-        .then_some(offer == InvitationOffer::PairingOff);
-        let note = crate::motion::shown("hosts-invite-note", note, window, cx).map(|shown| {
-            let note = if shown.value {
-                t!("invite.pairing_off")
-            } else {
-                t!("invite.disabled")
-            };
-            shown.fold(kids!(
-                crate::settings_rows::row_frame(compact, cx),
-                crate::settings_rows::row_labels(note, None, None, compact, cx,),
-                Button::new_dbg("hosts-remote-settings")
-                    .ghost_outline_compact()
-                    .label(t!("invite.open_settings"))
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.window_state.update(cx, |state, cx| {
-                            state.pending_settings_section = Some("remote".into());
-                            state.open_settings(cx);
-                        });
-                    }))
-            ))
-        });
-        kids!(v_flex().w_full(), ..live, ..expired, ..note).into_any_element()
-    }
-
-    #[cfg(feature = "remote-hosting")]
-    fn space_links(
-        &mut self,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let spaces = spaces::local(cx);
-        self.spaces_observer.watch(spaces.as_ref(), cx);
-        spaces.and_then(|spaces| {
-            spaces::machine_links(
-                &spaces,
-                &self.motion,
-                self.space_qr.as_deref(),
-                |panel: &mut Self, id, cx| {
-                    panel.space_qr = (panel.space_qr.as_deref() != Some(id.as_str())).then_some(id);
-                    cx.notify();
-                },
-                compact,
-                window,
-                cx,
-            )
-        })
-    }
-
-    fn add_machine(
-        &self,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let scannable = self.client(cx).supports_qr();
-        let entry = |id: &'static str, title: SharedString, cx: &mut Context<Self>| {
-            kids!(
-                group_entry(id, title.clone(), compact, cx).dbg(id),
-                div()
-                    .grow_min()
-                    .text_body(compact, cx)
-                    .overflow_hidden()
-                    .child(fade_text(title)),
-                Icon::new(IconName::ChevronRight).flex_none().muted_fg(cx)
-            )
-        };
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if scannable {
-            rows.push(
-                entry("hosts-scan", t!("pair.scan").into(), cx)
-                    .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
-                    .into_any_element(),
-            );
-        }
-        rows.push(
-            entry("hosts-pair", t!("pair.paste").into(), cx)
-                .on_click(cx.listener(|panel, _, _, cx| {
-                    panel
-                        .window_state
-                        .update(cx, |state, cx| state.go(Destination::Pair, cx));
-                }))
-                .into_any_element(),
-        );
-        let in_row = |line: AnyElement, cx: &App| group_row(cx).child(line);
-        rows.extend(self.attempt_status(compact, in_row, window, cx));
-        rows.extend(self.address_prompt(true, compact, in_row, window, cx));
-        settings_group(t!("pair.title"), rows, cx)
-            .dbg("hosts-add-machine")
-            .into_any_element()
-    }
-
-    fn attempt_status(
-        &self,
-        compact: bool,
-        frame: impl Fn(AnyElement, &App) -> gpui::Div,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<AnyElement> {
-        let busy =
-            crate::motion::shown_if("hosts-pairing", self.form.busy, window, cx).map(|shown| {
-                shown.fold(frame(
-                    kids!(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .text_secondary(compact, cx)
-                            .dbg("hosts-pairing"),
-                        crate::widgets::spinner::Spinner::new(),
-                        div().min_w_0().child(fade_text(t!("pair.connecting")))
-                    )
-                    .into_any_element(),
-                    cx,
-                ))
-            });
-        let error = (!self.form.busy)
-            .then(|| {
-                self.form
-                    .error
-                    .clone()
-                    .or_else(|| self.form.invalid(cx).then(|| ts!("pair.bad_invite")))
-            })
-            .flatten();
-        let error = crate::motion::shown("hosts-pair-error", error, window, cx).map(|shown| {
-            shown.fold(frame(
-                div()
-                    .w_full()
-                    .text_secondary(compact, cx)
-                    .min_w_0()
-                    .text_color(cx.theme().danger_foreground)
-                    .dbg("hosts-pair-error")
-                    .child(shown.value.clone())
-                    .into_any_element(),
-                cx,
-            ))
-        });
-        busy.into_iter().chain(error).collect()
-    }
-
-    fn address_prompt(
-        &self,
-        retry: bool,
-        compact: bool,
-        frame: impl Fn(AnyElement, &App) -> gpui::Div,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let shown = crate::motion::shown_if(
-            "hosts-pair-address",
-            self.form.needs_address(cx),
-            window,
-            cx,
-        )?;
-        let invalid = self.form.typed_address(cx).is_err();
-        let error = if invalid {
-            Some(ts!("pair.bad_address"))
-        } else {
-            self.form.address_error(cx).map(str::to_owned)
-        };
-        let error =
-            crate::motion::shown("hosts-pair-address-error", error, window, cx).map(|shown| {
-                shown.fold(
-                    div()
-                        .pt_1p5()
-                        .text_secondary(compact, cx)
-                        .min_w_0()
-                        .text_color(cx.theme().danger_foreground)
-                        .dbg("hosts-pair-address-error")
-                        .child(shown.value.clone()),
-                )
-            });
-        let busy = self.form.busy;
-        Some(
-            shown.fold(frame(
-                kids!(v_flex()
-                    .w_full()
-                    .dbg("hosts-pair-address"), kids!(v_flex()
-                            .w_full()
-                            .gap_1p5(), crate::typography::body(
-                                t!("pair.address"),
-                                compact,
-                                cx,
-                            ), div()
-                                    .text_secondary(compact, cx)
-                                    .min_w_0()
-                                    .child(t!("pair.address_description")), Input::new(&self.form.address)
-                                    .placeholder(t!("pair.address_placeholder"))), ..error, if retry => div().pt_1p5().child(
-                                Button::new("hosts-pair-retry")
-                                    .primary()
-                                    .when(compact, |button| button.w_full())
-                                    .loading(busy)
-                                    .disabled(busy || invalid)
-                                    .label(t!("pair.retry"))
-                                    .on_click(
-                                        cx.listener(|panel, _, window, cx| {
-                                            panel.submit(window, cx)
-                                        }),
-                                    ),
-                            ))
-                    .into_any_element(),
-                cx,
-            )),
-        )
-    }
-
-    pub(crate) fn render_pair(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let compact = self.window_state.read(cx).compact;
-        if std::mem::take(&mut self.focus_invitation) {
-            self.form
-                .invitation
-                .update(cx, |input, cx| input.focus(window, cx));
-        }
-        let busy = self.form.busy;
-        let ready = !busy && self.form.request(cx).is_some() && self.form.typed_address(cx).is_ok();
-        let scannable = self.client(cx).supports_qr();
-        let action = Button::new("hosts-pair-submit")
-            .primary()
-            .loading(busy)
-            .disabled(!ready)
-            .label(t!("pair.action"))
-            .on_click(cx.listener(|panel, _, window, cx| panel.submit(window, cx)));
-        let scan = scannable.then(|| {
-            Button::new("hosts-scan")
-                .ghost()
-                .outline()
-                .disabled(busy)
-                .label(t!("pair.scan"))
-                .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
-        });
-        let field =
-            Input::new(&self.form.invitation).placeholder(t!("pair.invitation_placeholder"));
-        let as_is = |line: AnyElement, _: &App| div().w_full().child(line);
-        let reflow = self
-            .motion
-            .reflow_in("hosts-pair", u64::from(compact), window, cx);
-        if !compact {
-            let form = kids!(
-                group_row_stacked(cx),
-                crate::settings_rows::row_labels(
-                    t!("pair.invitation"),
-                    Some(t!("pair.description").into()),
-                    None,
-                    false,
-                    cx,
-                ),
-                kids!(
-                    h_flex().w_full().gap_sm(cx).items_center(),
-                    reflow.part("field", div().grow_min().child(field)),
-                    ..scan.map(|scan| reflow.part("scan", scan)),
-                    reflow.part("action", action)
-                ),
-                ..self.attempt_status(compact, as_is, window, cx),
-                ..self.address_prompt(false, compact, as_is, window, cx)
-            );
-            let page = v_flex().child(
-                crate::material::group(cx)
-                    .dbg("hosts-pair-form")
-                    .child(form),
-            );
-            return reflow.render(self.page(page, &self.pair_scroll, window, cx));
-        }
-        let body = kids!(
-            v_flex().gap(section_gap(cx)),
-            div()
-                .text_secondary(compact, cx)
-                .min_w_0()
-                .child(t!("pair.description")),
-            kids!(
-                v_flex().w_full().gap_1p5(),
-                crate::typography::caption(fade_text(t!("pair.invitation")), cx,),
-                reflow.part("field", field)
-            ),
-            ..self.attempt_status(compact, as_is, window, cx),
-            ..self.address_prompt(false, compact, as_is, window, cx),
-            ..scan.map(|scan| reflow.part("scan", scan.w_full()))
-        );
-        let action = reflow.part("action", action.w_full());
-        reflow.render(self.page_with_footer(body, action, window, cx))
     }
 
     fn page(
@@ -1701,166 +1461,150 @@ impl RemotePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
-        crate::scroll::page_viewport(
-            "hosts-scroll-bounce",
-            scroll,
+        let content = on_actions!(
             div()
                 .id("hosts-scroll")
                 .grow_min_h()
                 .w_full()
                 .overflow_y_scroll()
                 .lock_scroll_axis()
-                .track_scroll(scroll)
-                .on_action(cx.listener(Self::on_disconnect))
-                .on_action(cx.listener(Self::on_move))
-                .on_action(cx.listener(Self::on_forget))
-                .on_action(cx.listener(Self::on_set_label))
-                .on_action(cx.listener(Self::on_update_host))
-                .child(crate::settings_rows::content_column(
-                    body,
-                    compact,
-                    &self.motion,
-                    window,
-                    cx,
-                )),
+                .track_scroll(scroll),
+            cx => Self::on_open, Self::on_machine_settings, Self::on_hide, Self::on_forget,
+                Self::on_unlink, Self::on_remove_from_group, Self::on_set_label
+        );
+        crate::scroll::page_viewport(
+            "hosts-scroll-bounce",
+            scroll,
+            content.child(crate::settings_rows::content_column(
+                body,
+                compact,
+                &self.motion,
+                window,
+                cx,
+            )),
         )
         .into_any_element()
     }
 
-    fn page_with_footer(
-        &self,
-        body: gpui::Div,
-        action: AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        kids!(
-            v_flex().size_full(),
-            self.page(body, &self.pair_scroll, window, cx),
-            h_flex().flex_none().w_full().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(CONTENT_MAX_WIDTH))
-                    .px(px(COMPACT_PAGE_INSET))
-                    .pb(px(COMPACT_PAGE_INSET))
-                    .pt(cx.theme().tokens.spacing.sm)
-                    .child(action),
-            )
-        )
+    fn on_open(&mut self, action: &OpenMachine, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_machine(&action.host_id, action.group.as_deref(), window, cx);
     }
 
-    fn on_disconnect(
+    fn on_machine_settings(
         &mut self,
-        action: &DisconnectHost,
-        window: &mut Window,
+        action: &MachineSettings,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let request = cx.global::<ClientAttachment>().requester();
-        request(
-            HostRequest::Leave(HostKey::Remote(action.0.clone())),
-            window,
-            cx,
-        );
+        self.window_state.update(cx, |state, cx| {
+            state.open_settings_on(HostKey::Remote(action.0.clone()), cx)
+        });
     }
 
-    fn on_move(&mut self, action: &MoveHost, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_hide(&mut self, action: &HideMachine, window: &mut Window, cx: &mut Context<Self>) {
         let request = cx.global::<ClientAttachment>().requester();
         request(
-            HostRequest::Move {
-                host: HostKey::Remote(action.host_id.clone()),
-                earlier: action.earlier,
+            HostRequest::Hide {
+                host_id: action.host_id.clone(),
+                hidden: action.hidden,
             },
             window,
             cx,
         );
     }
 
-    fn labels(
+    fn machine_in_group(
         &self,
-        host: &PairedHost,
-        local_group: Option<&str>,
-        group_managed: bool,
-        cx: &App,
-    ) -> bool {
-        cfg!(any(feature = "remote-hosting", target_family = "wasm"))
-            && host.space_id.is_none()
-            && host.group_id.as_deref().is_some_and(|group_id| {
-                (local_group == Some(group_id) && hosting(cx))
-                    || group_managed
-                    || self
-                        .store_of(&HostKey::Remote(host.host_id.clone()), cx)
-                        .is_some_and(|store| store.read(cx).can_manage_host())
-            })
+        host_id: &str,
+        group: &str,
+        cx: &mut App,
+    ) -> Option<(
+        Entity<spaces::Spaces>,
+        tcode_protocol::GroupInfo,
+        tcode_protocol::GroupMachineInfo,
+    )> {
+        let saved = self.client(cx).load_hosts().unwrap_or_default();
+        let (spaces, info) = self.known_group(&saved, group, cx)?;
+        let machine = info.machines.iter().find(|known| known.id == host_id)?;
+        let machine = machine.clone();
+        Some((spaces, info, machine))
     }
 
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     fn on_set_label(&mut self, action: &SetHostLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let hosts = self.client(cx).load_hosts().unwrap_or_default();
-        let Some(host) = hosts.iter().find(|host| host.host_id == action.0).cloned() else {
-            return;
-        };
-        let Some(group_id) = host.group_id.clone() else {
-            return;
-        };
-        #[cfg(feature = "remote-hosting")]
-        let local = spaces::local(cx).filter(|local| {
-            local
-                .read(cx)
-                .group()
-                .is_some_and(|group| group.id == group_id)
-        });
-        #[cfg(not(feature = "remote-hosting"))]
-        let local: Option<Entity<spaces::Spaces>> = None;
-        let stores: Vec<_> = std::iter::once(host.host_id.clone())
-            .chain(
-                hosts
-                    .iter()
-                    .filter(|other| {
-                        other.space_id.is_none() && other.group_id.as_deref() == Some(&group_id)
-                    })
-                    .map(|other| other.host_id.clone()),
-            )
-            .filter_map(|id| self.store_of(&HostKey::Remote(id), cx).cloned())
-            .collect();
-        let Some(spaces) =
-            local.or_else(|| stores.iter().find_map(|store| spaces::for_store(store, cx)))
+        if let Some((spaces, _, machine)) =
+            self.machine_in_group(&action.host_id, &action.group, cx)
+        {
+            let label = machine.label.as_deref();
+            group::open_label(
+                spaces,
+                vec![action.group.clone()],
+                &machine.id,
+                &machine.name,
+                label,
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn on_remove_from_group(
+        &mut self,
+        action: &RemoveFromGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((spaces, info, machine)) =
+            self.machine_in_group(&action.host_id, &action.group, cx)
+        {
+            let modern = spaces.read(cx).roles().is_some();
+            group::open_remove_machine(spaces, &machine, &info, modern, window, cx);
+        }
+    }
+
+    fn saved_title(&self, host_id: &str, cx: &App) -> Option<String> {
+        self.client(cx)
+            .load_hosts()
+            .ok()?
+            .into_iter()
+            .find(|host| host.host_id == host_id)
+            .map(|host| host.title().to_owned())
+    }
+
+    fn on_unlink(&mut self, action: &Unlink, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(name), Some(spaces)) = (self.saved_title(&action.host_id, cx), own_spaces(cx))
         else {
             return;
         };
-        let (name, label) = spaces
-            .read(cx)
-            .group()
-            .filter(|group| group.id == group_id)
-            .and_then(|group| {
-                group
-                    .machines
-                    .iter()
-                    .find(|machine| machine.id == host.host_id)
-            })
-            .map_or((host.name.clone(), host.label.clone()), |machine| {
-                (machine.name.clone(), machine.label.clone())
-            });
-        group::open_label(spaces, &host.host_id, &name, label.as_deref(), window, cx);
+        let group = action.group.clone();
+        confirm_destructive(
+            ts!("forget_title", name = name),
+            ts!("unlink_description"),
+            ts!("forget"),
+            move |window, cx| {
+                let left = spaces.update(cx, |spaces, cx| {
+                    spaces.act_hosting(
+                        tcode_protocol::HostingAction::InGroup {
+                            group: group.clone(),
+                            action: tcode_protocol::GroupAction::Leave,
+                        },
+                        cx,
+                    )
+                });
+                report("remote.failed", left, window, cx);
+            },
+            window,
+            cx,
+        );
     }
-
-    #[cfg(not(any(feature = "remote-hosting", target_family = "wasm")))]
-    fn on_set_label(&mut self, _: &SetHostLabel, _: &mut Window, _: &mut Context<Self>) {}
 
     fn on_forget(&mut self, action: &ForgetHost, window: &mut Window, cx: &mut Context<Self>) {
         let id = action.0.clone();
-        let Some(name) = self
-            .client(cx)
-            .load_hosts()
-            .ok()
-            .and_then(|hosts| hosts.into_iter().find(|host| host.host_id == id))
-            .map(|host| host.title().to_owned())
-        else {
+        let Some(name) = self.saved_title(&id, cx) else {
             return;
         };
         let panel = cx.entity().downgrade();
-        let title = ts!("forget_title", name = name.as_str());
         confirm_destructive(
-            title,
+            ts!("forget_title", name = name.as_str()),
             ts!("forget_description"),
             ts!("forget"),
             move |window, cx| {
@@ -2019,9 +1763,7 @@ pub(crate) fn connection_failure(
 const ROLES_PROTOCOL: u32 = 45;
 
 fn closed_as_older(host: &PairedHost) -> bool {
-    !host
-        .hidden
-        .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+    !host.groups.iter().any(crate::workspace::closed_towards)
         && host
             .version
             .as_ref()

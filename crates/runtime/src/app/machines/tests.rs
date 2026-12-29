@@ -395,31 +395,19 @@ fn a_machine_invisible_to_the_group_is_not_among_the_machines_a_thread_lists() {
             .iter()
             .any(|m| m["id"] == pair.laptop_id.as_str())
     };
-    let desk_sees = |hidden: Hidden| {
-        let desk = pair.desk.machine.endpoint.as_ref().unwrap();
-        let changes = desk.hosting_events();
-        let seen = || {
-            desk.hosting(HostingAction::State)
-                .unwrap()
-                .group
-                .is_some_and(|group| {
-                    group
-                        .machines
-                        .iter()
-                        .any(|m| m.id == pair.laptop_id && m.hidden == Some(hidden))
-                })
-        };
-        while !seen() {
-            changes.recv_blocking().expect("the desk stopped hosting");
-        }
-    };
-
-    pair.laptop.machine.group(GroupAction::SetListed(false));
-    desk_sees(Hidden::FromDevices);
     assert!(listed());
 
     pair.laptop.machine.group(GroupAction::SetInvisible(true));
-    desk_sees(Hidden::FromGroup);
+    let desk = pair.desk.machine.endpoint.as_ref().unwrap();
+    let changes = desk.hosting_events();
+    let closed = || {
+        let group = desk.hosting(HostingAction::State).unwrap().group.unwrap();
+        let mut machines = group.machines.iter();
+        machines.any(|m| m.id == pair.laptop_id && m.hidden == Some(Hidden::FromGroup))
+    };
+    while !closed() {
+        changes.recv_blocking().expect("the desk stopped hosting");
+    }
     assert!(!listed());
 }
 
@@ -744,7 +732,7 @@ fn a_report_reaches_a_lead_that_lost_the_receipt_of_its_dispatch() {
         args,
     };
     let Ok(MachineResponse::Control(started)) =
-        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached, None))
     else {
         panic!("the laptop did not start the thread");
     };
@@ -789,7 +777,7 @@ fn a_report_and_a_watch_firing_reach_the_lead_after_their_thread_is_deleted() {
         args,
     };
     let Ok(MachineResponse::Control(started)) =
-        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached, None))
     else {
         panic!("the laptop did not start the thread");
     };
@@ -836,23 +824,17 @@ fn a_report_reaches_its_lead_after_the_project_moves_to_a_third_machine() {
     let mut pair = pair("third");
     let box_dir = super::real_group::TestDir::new("third-box");
     let mut boxed = site(&box_dir, "Box");
-    let invitation = pair
-        .desk
-        .machine
-        .endpoint
-        .as_ref()
-        .unwrap()
-        .new_invitation()
-        .url();
+    let invitation = pair.desk.machine.group_invitation();
     boxed.machine.group(tcode_protocol::GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
     boxed
         .machine
         .group(tcode_protocol::GroupAction::SetAcceptProjects(true));
     let box_id = boxed.machine.id();
-    while !smol::block_on(pair.laptop.machine.link.machines(false))
+    while !smol::block_on(pair.laptop.machine.link.machines(false, None))
         .unwrap()
         .iter()
         .any(|m| m.id == box_id)
@@ -952,20 +934,14 @@ fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
     begin_turn(&pair.laptop.harness, "child-1");
     let other_dir = super::real_group::TestDir::new("third-op-other");
     let other = super::real_group::Machine::start(&other_dir.0, "Other");
-    let invitation = pair
-        .desk
-        .machine
-        .endpoint
-        .as_ref()
-        .unwrap()
-        .new_invitation()
-        .url();
+    let invitation = pair.desk.machine.group_invitation();
     other.group(GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
     let other_id = other.id();
-    while !smol::block_on(pair.laptop.machine.link.machines(false))
+    while !smol::block_on(pair.laptop.machine.link.machines(false, None))
         .unwrap()
         .iter()
         .any(|m| m.id == other_id)
@@ -977,7 +953,7 @@ fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
         lead_thread_id: "lead".into(),
         op: tcode_core::control::OwedOp::Cancel { turn: None },
     };
-    let answer = smol::block_on(other.link.call(&pair.laptop_id, cancel));
+    let answer = smol::block_on(other.link.call(&pair.laptop_id, cancel, None));
     assert!(
         !matches!(answer, Ok(MachineResponse::Done)),
         "another machine cancelled the desk's subagent: {answer:?}"
@@ -1269,7 +1245,7 @@ fn attachments_from_another_machine_are_kept_all_or_none() {
             ],
         }),
     };
-    let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, request));
+    let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, request, None));
     assert!(answer.is_err(), "{answer:?}");
     let dir =
         tcode_services::user_files::attachment_dir(&pair.dirs.1.0.join("store"), "laptop-own");

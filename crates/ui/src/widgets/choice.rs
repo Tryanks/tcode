@@ -1,5 +1,8 @@
 use crate::ui_prelude::*;
-use crate::widgets::tabs::{Glide, item_key, label_color, segment, segment_list, segmented_track};
+use crate::widgets::tabs::{
+    Glide, item_key, label_color, outlined_segment, outlined_track, segment, segment_list,
+    segmented_track,
+};
 use gpui::{Axis, RenderOnce, StyleRefinement};
 use gpui_base::{Radio, RadioGroup, StyledExt as _};
 use std::rc::Rc;
@@ -34,6 +37,7 @@ impl Choice {
 pub struct ChoiceGroup {
     id: ElementId,
     compact: bool,
+    outlined: bool,
     aria_label: Option<SharedString>,
     choices: Vec<Choice>,
     style: StyleRefinement,
@@ -44,12 +48,14 @@ impl ChoiceGroup {
         Self {
             id: id.into(),
             compact: false,
+            outlined: false,
             aria_label: None,
             choices: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
     crate::builders!(val => pub compact(bool));
+    crate::builders!(flag => pub outlined);
     crate::builders!(into into => pub aria_label(impl Into<SharedString>));
     pub fn choice(mut self, choice: Choice) -> Self {
         self.choices.push(choice);
@@ -68,6 +74,7 @@ impl RenderOnce for ChoiceGroup {
         let Self {
             id,
             compact,
+            outlined,
             aria_label,
             choices,
             style,
@@ -84,27 +91,43 @@ impl RenderOnce for ChoiceGroup {
         let radios: Vec<_> = choices
             .into_iter()
             .enumerate()
-            .map(|(ix, choice)| render_choice(choice, ix, count, compact, &glide, window, cx))
+            .map(|(ix, choice)| {
+                render_choice(choice, ix, count, compact, outlined, &glide, window, cx)
+            })
             .collect();
+        let pill = if outlined {
+            glide.flat_pill(cx)
+        } else {
+            glide.pill(dim, cx)
+        };
         let group = kids!(
             RadioGroup::new(id.clone())
                 .axis(Axis::Horizontal)
                 .when_some(aria_label, |this, label| this.aria_label(label)),
-            glide.pill(dim, cx),
+            pill,
             ..radios
         )
         .relative();
+        if outlined {
+            return outlined_track(id.clone(), group, compact, cx)
+                .dbg(id.to_string())
+                .refine_style(&style)
+                .into_any_element();
+        }
         segmented_track(id.clone(), segment_list(group), compact, cx)
             .dbg(id.to_string())
             .refine_style(&style)
+            .into_any_element()
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_choice(
     choice: Choice,
     ix: usize,
     count: usize,
     compact: bool,
+    outlined: bool,
     glide: &Glide,
     window: &mut Window,
     cx: &mut App,
@@ -156,10 +179,18 @@ fn render_choice(
         .track_focus(&focus)
         .flex()
         .items_center()
-        .px(px(if compact { 14. } else { 12. }))
+        .px(px(match (compact, outlined) {
+            (true, _) => 14.,
+            (false, true) => 8.,
+            (false, false) => 12.,
+        }))
         .gap(px(if compact { 8. } else { 6. }))
         .text_body(compact, cx)
-        .font_medium()
+        .map(|radio| match (outlined, selected) {
+            (false, _) => radio.font_medium(),
+            (true, true) => radio.font_semibold(),
+            (true, false) => radio.font_normal(),
+        })
         .whitespace_nowrap()
         .text_color(fg)
         .when(!disabled, |this| this.cursor_pointer())
@@ -173,7 +204,12 @@ fn render_choice(
             this.child(Icon::new(IconName::Star).flex_none())
                 .with_text_tooltip(tr!("choice.recommended"))
         });
-    let mut radio = glide.measure(key, segment(radio, hover_fill, compact, cx));
+    let radio = if outlined {
+        outlined_segment(radio, hover_fill, cx)
+    } else {
+        segment(radio, hover_fill, compact, cx)
+    };
+    let mut radio = glide.measure(key, radio);
     let corners = radio.style().corner_radii.clone();
     crate::motion::focus_ring::Ringed::new(radio, &focus, corners, cx)
 }

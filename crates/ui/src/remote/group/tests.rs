@@ -1,86 +1,26 @@
-use gpui::{AppContext as _, Render, TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext};
 use tcode_protocol::{
-    ClientPayload, GroupAction, GroupDeviceAccess, GroupDeviceInfo, GroupInfo, GroupMachineInfo,
-    HostingAction, HostingState, MachineRoles, OwnInterfaces, Query, ServerEvent, Topic,
+    GroupDeviceAccess, GroupDeviceInfo, GroupInvitation, Hidden, HostingAction, Inbound,
 };
 
 use super::*;
-use crate::remote::RemoteController;
-use crate::store::WorkspaceAttachment;
-use crate::test_client::{ScratchDir, ScriptedHost};
-use crate::test_frames::{click, draw_settled};
+use crate::remote::tests::{PageHost, group_of, home};
+use crate::test_frames::{assert_shown, click, draw_settled};
 
-struct Probe(Entity<GroupSection>);
-
-impl Render for Probe {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.0.clone())
-    }
+fn mount<'a>(
+    host: &PageHost,
+    state: HostingState,
+    cx: &'a mut TestAppContext,
+) -> &'a mut VisualTestContext {
+    host.mount(
+        |store, cx| cx.new(|cx| GroupSection::new(store, super::super::spaces::for_store, cx)),
+        state,
+        cx,
+    )
 }
 
-fn mount(store: Entity<WorkspaceStore>, cx: &mut TestAppContext) -> &mut VisualTestContext {
-    let (_, cx) = crate::test_client::add_root_view(cx, move |_, cx| {
-        cx.new(|cx| {
-            Probe(cx.new(|cx| GroupSection::new(store, super::super::spaces::for_store, cx)))
-        })
-    });
-    cx
-}
-
-#[gpui::test]
-fn an_invisible_machine_outside_any_group_turns_invisibility_off_in_its_own_window(
-    cx: &mut TestAppContext,
-) {
-    use gpui::BorrowAppContext as _;
-    let _locale = crate::settings::TestLocaleGuard::acquire();
-    cx.executor().allow_parking();
-    let dir = ScratchDir::new("group-invisible-alone");
-    let (controller, _mux, _link, _rx, _tx) =
-        crate::test_client::remote_controller(dir.as_path(), Some("Studio"));
-    cx.update(crate::test_client::init);
-    cx.update(|cx| cx.set_global(controller));
-    let roles = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            cx.global::<RemoteController>()
-                .hosting(HostingAction::State)
-                .unwrap()
-        })
-    };
-    cx.update(|cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| {
-            controller
-                .hosting(HostingAction::Group(GroupAction::SetInvisible(true)))
-                .unwrap();
-        })
-    });
-    let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
-    let cx = mount(host.store.clone(), cx);
-    let state = roles(cx);
-    assert!(state.group.is_none());
-    assert!(state.roles.is_some_and(|roles| roles.invisible));
-    draw_settled(cx);
-
-    click(cx, "group-invisible");
-    assert!(
-        roles(cx).roles.is_some_and(|roles| !roles.invisible),
-        "the machine's own window turns invisibility off without a group"
-    );
-    cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
-}
-
-fn machine(id: &str, this_machine: bool) -> GroupMachineInfo {
-    GroupMachineInfo {
-        id: id.into(),
-        name: id.into(),
-        this_machine,
-        label: None,
-        accepts_threads: Some(true),
-        accepts_projects: Some(true),
-        accepts_updates: Some(true),
-        version: None,
-        inbound: Some(tcode_protocol::Inbound::All),
-        hidden: None,
-    }
+fn in_groups(groups: Vec<GroupInfo>) -> HostingState {
+    HostingState { groups, ..home() }
 }
 
 fn device(id: &str, brought_by: Option<&str>, window: bool) -> GroupDeviceInfo {
@@ -93,98 +33,86 @@ fn device(id: &str, brought_by: Option<&str>, window: bool) -> GroupDeviceInfo {
     }
 }
 
+fn in_group(group: &str, action: GroupAction) -> HostingAction {
+    HostingAction::InGroup {
+        group: group.into(),
+        action,
+    }
+}
+
+fn choose_menu(menu: &'static str, item: usize, cx: &mut VisualTestContext) {
+    click(cx, menu);
+    draw_settled(cx);
+    for _ in 0..item {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+}
+
+const REMOVE: usize = 3;
+
 #[gpui::test]
 fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
-        },
+    let host = PageHost::of_another_machine(cx);
+    let cx = mount(
+        &host,
+        in_groups(vec![GroupInfo {
+            devices: vec![
+                device("phone", Some("studio"), false),
+                device("studio-window", Some("studio"), true),
+                device("laptop", Some("home"), false),
+                device("tablet", None, false),
+            ],
+            ..group_of("desk", &["home", "studio"])
+        }]),
         cx,
     );
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let cx = mount(host.store.clone(), cx);
-    host.push(
-        Topic::Hosting,
-        ServerEvent::HostingReplaced(Box::new(HostingState {
-            created_space_id: None,
-            enabled: true,
-            expires_in_secs: 0,
-            host_id: "home".into(),
-            host_name: "Home".into(),
-            invite: None,
-            devices: Vec::new(),
-            spaces: Vec::new(),
-            traverse: Vec::new(),
-            roles: Some(MachineRoles::fresh()),
-            own_interfaces: Some(OwnInterfaces {
-                window: true,
-                browser: false,
-            }),
-            group: Some(GroupInfo {
-                id: "group".into(),
-                name: "Desk".into(),
-                machines: vec![machine("home", true), machine("studio", false)],
-                declined: Vec::new(),
-                accept_threads: true,
-                accept_projects: true,
-                accept_updates: true,
-                device_access: GroupDeviceAccess::Operate,
-                devices: vec![
-                    device("phone", Some("studio"), false),
-                    device("studio-window", Some("studio"), true),
-                    device("laptop", Some("home"), false),
-                    device("tablet", None, false),
-                ],
-            }),
-        })),
-    );
-    host.poll();
-    draw_settled(cx);
-    let _ = host.drain_outgoing();
 
-    click(cx, "group-machine-remove-studio");
+    choose_menu("group-machine-menu-studio", REMOVE, cx);
     click(cx, "group-remove-device-studio-window");
     click(cx, "group-remove-device-tablet");
     click(cx, "group-remove-machine-ok");
-    host.poll();
-    let asked: Vec<HostingAction> = host
-        .drain_outgoing()
-        .into_iter()
-        .filter_map(|message| match message.payload {
-            ClientPayload::Query(Query::Hosting { action }) => Some(action),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        asked,
-        [HostingAction::Group(GroupAction::RemoveMachineAndDevices {
-            machine: "studio".into(),
-            devices: vec!["phone".into(), "tablet".into()],
-        })],
+        host.asked(),
+        [in_group(
+            "desk",
+            GroupAction::RemoveMachineAndDevices {
+                machine: "studio".into(),
+                devices: vec!["phone".into(), "tablet".into()],
+            }
+        )],
         "the devices it brought start checked, and the list sent is what is checked when confirmed"
     );
 }
 
-fn roles_only(host_id: &str) -> HostingState {
-    HostingState {
-        created_space_id: None,
-        enabled: true,
-        expires_in_secs: 0,
-        host_id: host_id.into(),
-        host_name: host_id.into(),
-        invite: None,
-        devices: Vec::new(),
-        spaces: Vec::new(),
-        traverse: Vec::new(),
-        roles: Some(MachineRoles::fresh()),
-        own_interfaces: Some(OwnInterfaces {
-            window: true,
-            browser: false,
-        }),
-        group: None,
-    }
+#[gpui::test]
+fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::of_another_machine(cx);
+    let cx = mount(
+        &host,
+        in_groups(vec![GroupInfo {
+            devices: vec![
+                device("home-window", Some("home"), true),
+                device("studio-window", Some("studio"), true),
+                device("desktop", Some("home"), false),
+            ],
+            ..group_of("desk", &["home", "studio"])
+        }]),
+        cx,
+    );
+
+    choose_menu("group-machine-menu-studio", REMOVE, cx);
+    assert!(cx.debug_bounds("group-remove-device-home-window").is_none());
+    assert_shown(
+        cx,
+        &[
+            "group-remove-device-studio-window",
+            "group-remove-device-desktop",
+        ],
+    );
 }
 
 #[gpui::test]
@@ -192,13 +120,7 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
     cx: &mut TestAppContext,
 ) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
-        },
-        cx,
-    );
+    let PageHost(host) = PageHost::of_another_machine(cx);
     host.link
         .set_connection_state(tcode_client::ConnectionState::Reconnecting {
             attempt: 1,
@@ -206,122 +128,204 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
         });
     host.poll();
     cx.run_until_parked();
-    let section =
-        cx.new(|cx| GroupSection::new(host.store.clone(), super::super::spaces::for_store, cx));
-    let (shown, connection) = cx.update(|cx| {
-        (
-            section.read(cx).unavailable_line(cx),
-            crate::remote::connection_detail(host.store.read(cx), cx),
-        )
+    cx.update(|cx| {
+        assert!(super::super::spaces::for_store(&host.store, cx).is_none());
+        assert_eq!(
+            super::super::spaces::unavailable_line(&host.store, cx).as_ref(),
+            tr!("remote.failure.closed_hint")
+        );
     });
-    assert_eq!(shown.as_ref(), connection);
-    assert_eq!(connection, tr!("remote.failure.closed_hint"));
-}
-
-#[gpui::test]
-fn a_machine_with_its_own_window_brings_it_into_the_group_even_with_no_paired_device(
-    cx: &mut TestAppContext,
-) {
-    let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
-        },
-        cx,
-    );
-    let cx = mount(host.store.clone(), cx);
-    host.push(
-        Topic::Hosting,
-        ServerEvent::HostingReplaced(Box::new(roles_only("home"))),
-    );
-    host.poll();
-    draw_settled(cx);
-    let brought = cx.update(|_, cx| {
-        let spaces = super::super::spaces::for_store(&host.store, cx).expect("spaces");
-        brought(&spaces, cx)
-    });
-    assert!(brought.window && brought.devices.is_empty());
 }
 
 #[gpui::test]
 fn another_machines_group_page_does_not_call_that_machine_this_one(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
-        },
+    let host = PageHost::of_another_machine(cx);
+    let cx = mount(
+        &host,
+        in_groups(vec![group_of("desk", &["home", "studio"])]),
         cx,
     );
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let cx = mount(host.store.clone(), cx);
-    let mut state = roles_only("home");
-    state.group = Some(GroupInfo {
-        id: "group".into(),
-        name: "Desk".into(),
-        machines: vec![machine("home", true), machine("studio", false)],
-        declined: Vec::new(),
-        accept_threads: true,
-        accept_projects: true,
-        accept_updates: true,
-        device_access: GroupDeviceAccess::Operate,
-        devices: Vec::new(),
-    });
-    host.push(
-        Topic::Hosting,
-        ServerEvent::HostingReplaced(Box::new(state)),
-    );
-    host.poll();
-    draw_settled(cx);
-    assert!(cx.debug_bounds("group-machine-home").is_some());
-    assert!(cx.debug_bounds("group-machine-this-home").is_none());
+    assert_shown(cx, &["group-machine-home"]);
+    for absent in [
+        "group-machine-this-home",
+        "group-choice",
+        "group-leave",
+        "group-create",
+        "group-join",
+    ] {
+        assert!(cx.debug_bounds(absent).is_none(), "`{absent}` is its own");
+    }
 }
 
 #[gpui::test]
-fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut TestAppContext) {
+fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    let host = ScriptedHost::manual(
-        WorkspaceAttachment::Remote {
-            host_id: "home".into(),
-            host_name: "Home".into(),
+    let host = PageHost::own_page(cx);
+    let custom = MachineRoles {
+        inbound: Inbound::ReadOnly,
+        view_only: true,
+        ..MachineRoles::fresh()
+    };
+    let state = |access| {
+        in_groups(vec![
+            group_of("desk", &["home", "studio"]),
+            GroupInfo {
+                access: Some(access),
+                ..group_of("lab", &["home", "rack"])
+            },
+        ])
+    };
+    let customised = GroupAccess {
+        choice: GroupChoice::Custom,
+        custom: Some(custom),
+    };
+    let cx = mount(&host, state(customised), cx);
+    click(cx, "group-chip-lab");
+    draw_settled(cx);
+    assert_shown(cx, &["group-machine-rack"]);
+
+    click(cx, "group-choice");
+    click(cx, "group-choice-closed");
+    let closed = GroupAccess {
+        choice: GroupChoice::Closed,
+        custom: Some(custom),
+    };
+    assert_eq!(
+        host.asked(),
+        [in_group("lab", GroupAction::SetAccess(closed))]
+    );
+
+    host.say(state(closed), cx);
+    assert_shown(cx, &["group-machine-closed-home"]);
+    click(cx, "group-choice");
+    click(cx, "group-choice-custom");
+    assert_eq!(
+        host.asked(),
+        [in_group("lab", GroupAction::SetAccess(customised))]
+    );
+}
+
+#[gpui::test]
+fn a_first_custom_choice_starts_from_an_opened_default(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::own_page(cx);
+    let default = MachineRoles {
+        invisible: true,
+        view_only: true,
+        ..MachineRoles::fresh()
+    };
+    let cx = mount(
+        &host,
+        HostingState {
+            roles: Some(default),
+            ..in_groups(vec![group_of("desk", &["home", "studio"])])
         },
         cx,
     );
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let cx = mount(host.store.clone(), cx);
-    let mut state = roles_only("home");
-    state.group = Some(GroupInfo {
-        id: "group".into(),
-        name: "Desk".into(),
-        machines: vec![machine("home", true), machine("studio", false)],
-        declined: Vec::new(),
-        accept_threads: true,
-        accept_projects: true,
-        accept_updates: true,
-        device_access: GroupDeviceAccess::Operate,
-        devices: vec![
-            device("home-window", Some("home"), true),
-            device("studio-window", Some("studio"), true),
-            device("desktop", Some("home"), false),
-        ],
-    });
-    host.push(
-        Topic::Hosting,
-        ServerEvent::HostingReplaced(Box::new(state)),
-    );
-    host.poll();
+    click(cx, "group-choice");
+    click(cx, "group-choice-custom");
     draw_settled(cx);
+    assert_eq!(
+        host.asked(),
+        [in_group(
+            "desk",
+            GroupAction::SetAccess(GroupAccess {
+                choice: GroupChoice::Custom,
+                custom: Some(MachineRoles {
+                    invisible: false,
+                    ..default
+                }),
+            })
+        )]
+    );
+    assert_shown(cx, &["group-custom-block"]);
+}
 
-    click(cx, "group-machine-remove-studio");
+#[gpui::test]
+fn a_direct_link_is_no_group(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::own_page(cx);
+    let cx = mount(
+        &host,
+        in_groups(vec![GroupInfo {
+            direct: true,
+            ..group_of("link", &["home", "studio"])
+        }]),
+        cx,
+    );
+    assert_shown(cx, &["group-create", "group-join"]);
+    assert!(cx.debug_bounds("group-detail").is_none());
+}
+
+#[gpui::test]
+fn an_invitation_another_member_issued_is_not_revoked_on_this_machine(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::own_page(cx);
+    let state = |by: &str| {
+        in_groups(vec![GroupInfo {
+            invitation: Some(GroupInvitation {
+                url: "tcode://pair?invitation".into(),
+                expires_in_secs: 600,
+                by: by.into(),
+            }),
+            ..group_of("desk", &["home", "studio"])
+        }])
+    };
+    let cx = mount(&host, state("studio"), cx);
+    assert_shown(cx, &["remote-invitation"]);
+    click(cx, "group-invitation-revoke");
+    assert_eq!(host.asked(), []);
+
+    host.say(state("home"), cx);
+    click(cx, "group-invitation-revoke");
+    assert_eq!(
+        host.asked(),
+        [in_group("desk", GroupAction::RevokeInvitation)]
+    );
+}
+
+#[gpui::test]
+fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself(
+    cx: &mut TestAppContext,
+) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::own_page(cx);
+    let closed = in_groups(vec![GroupInfo {
+        access: Some(GroupAccess {
+            choice: GroupChoice::Closed,
+            custom: None,
+        }),
+        ..group_of("desk", &["home", "studio"])
+    }]);
+    let cx = mount(&host, closed, cx);
+    click(cx, "group-invitation-create");
+    assert_eq!(host.asked(), [in_group("desk", GroupAction::NewInvitation)]);
+}
+
+#[gpui::test]
+fn a_machine_that_knows_one_group_is_asked_in_its_own_words(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::of_another_machine(cx);
+    let mut group = group_of("desk", &["home", "studio"]);
+    group.machines[1].device_access = None;
+    group.machines[1].hidden = Some(Hidden::No);
+    group.device_access = GroupDeviceAccess::Operate;
+    group.devices = vec![device("phone", None, false)];
+    let cx = mount(
+        &host,
+        HostingState {
+            group: Some(group),
+            ..home()
+        },
+        cx,
+    );
+    assert_shown(cx, &["group-machine-outdated-studio"]);
+    for unknown in ["group-rename", "group-invitation-create"] {
+        assert!(cx.debug_bounds(unknown).is_none(), "`{unknown}`");
+    }
+    click(cx, "group-device-remove-phone");
+    cx.simulate_keystrokes("enter");
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("group-remove-device-home-window").is_none(),
-        "the window of the machine doing the removal is not offered for removal"
-    );
-    assert!(
-        cx.debug_bounds("group-remove-device-studio-window")
-            .is_some()
-    );
-    assert!(cx.debug_bounds("group-remove-device-desktop").is_some());
+    assert_eq!(host.asked(), [HostingAction::RevokeDevice("phone".into())]);
 }

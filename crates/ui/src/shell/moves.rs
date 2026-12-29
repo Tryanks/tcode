@@ -212,7 +212,9 @@ impl AppShell {
         let open = self.saved_machine(machine).map(|saved| {
             let open: crate::panes::OpenMachine = Rc::new(move |window, cx| {
                 let saved = saved.clone();
-                let _ = shell.update(cx, |shell, cx| shell.open_paired(saved, window, cx));
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.open_host(AttachmentTarget::Remote(Box::new(saved)), window, cx)
+                });
             });
             (label, open)
         });
@@ -252,6 +254,19 @@ impl AppShell {
         );
     }
 
+    fn note_withheld(&self, machine: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
+        let name = crate::machines::machine_in_groups(&stores, machine, cx).name;
+        let Some(note) = crate::machines::withheld_note(machine, &name, cx) else {
+            return false;
+        };
+        window.push_notification(
+            Notification::info(note).id::<crate::machines::WithheldMachine>(),
+            cx,
+        );
+        true
+    }
+
     pub(super) fn follow_machine_thread(
         &mut self,
         target: MachineThread,
@@ -259,21 +274,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if crate::machines::invisible(&target.machine, cx) {
-            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
-            let name = crate::machines::machine_in_groups(&stores, &target.machine, cx).name;
-            window.push_notification(
-                Notification::info(crate::machines::invisible_note(&name))
-                    .id::<crate::machines::InvisibleMachine>(),
-                cx,
-            );
+        if self.note_withheld(&target.machine, window, cx) {
             return;
         }
         let opened = match self.machine_host(&target.machine, cx) {
             Some(host) => Some(host),
             None if !target.moved => self.saved_machine(&target.machine).map(|saved| {
                 let host = HostKey::Remote(saved.host_id.clone());
-                self.open_paired(saved, window, cx);
+                self.open_host(AttachmentTarget::Remote(Box::new(saved)), window, cx);
                 host
             }),
             None => None,
@@ -469,13 +477,19 @@ impl AppShell {
             self.open_machine_project(machine, project_id, window, cx);
             return;
         };
-        self.pending_drafts.retain(|pending| pending.host != host);
-        self.pending_drafts.push(PendingDraft {
-            host: host.clone(),
-            project_id,
-        });
-        self.show_host_section(&host, cx);
+        self.await_draft(host.clone(), project_id, cx);
         self.reconcile_pending_drafts(&host, window, cx);
+    }
+
+    pub(super) fn await_draft(
+        &mut self,
+        host: HostKey,
+        project_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_host_section(&host, cx);
+        self.pending_drafts.retain(|pending| pending.host != host);
+        self.pending_drafts.push(PendingDraft { host, project_id });
     }
 
     pub(super) fn open_machine_project(
@@ -485,23 +499,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if crate::machines::invisible(&machine, cx) {
-            let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
-            let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
-            window.push_notification(
-                Notification::info(crate::machines::invisible_note(&name))
-                    .id::<crate::machines::InvisibleMachine>(),
-                cx,
-            );
+        if self.note_withheld(&machine, window, cx) {
             return;
         }
         let host = HostKey::Remote(machine.clone());
         let Some(saved) = self.saved_machine(&machine) else {
             return;
         };
-        self.pending_drafts.retain(|pending| pending.host != host);
-        self.pending_drafts.push(PendingDraft { host, project_id });
-        self.open_paired(saved, window, cx);
+        self.await_draft(host, project_id, cx);
+        self.open_host(AttachmentTarget::Remote(Box::new(saved)), window, cx);
     }
 
     pub(super) fn reconcile_pending_drafts(

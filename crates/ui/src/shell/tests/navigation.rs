@@ -106,7 +106,6 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppCon
     use gpui::TouchPhase::{Ended, Moved, Started};
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     while back_consumed(&shell, cx) {}
     assert!(!cx.cx.update(can_swipe_back));
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
@@ -139,7 +138,6 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath(cx: &mut TestAppCon
 fn image_viewer_takes_back_before_the_page_underneath(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
     settle(cx);
     assert!(cx.cx.update(can_swipe_back));
@@ -237,7 +235,6 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         .unwrap();
     });
     let (shell, store) = (local.shell.clone(), local.store.clone());
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     store_show(&store, "first", cx);
     wait_baseline(&store, &mut local.driver, "first", cx);
 
@@ -312,7 +309,6 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     });
     let (shell, store) = (local.shell.clone(), local.store.clone());
     cx.update(|_, cx| crate::shortcut::init(cx));
-    cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     store_show(&store, "first", cx);
     wait_baseline(&store, &mut local.driver, "first", cx);
     resize(cx, 1200.);
@@ -641,7 +637,6 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     window_state.update(cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(!bound("settings-host-selector", cx));
     click("settings-nav-general", cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::SettingsSection)
@@ -713,22 +708,6 @@ fn the_hosts_backdrop_blocks_thread_clicks_but_a_thread_request_opens_chat(
         [Destination::Threads, Destination::Thread]
     );
     assert!(!back_consumed(&shell, cx));
-}
-
-#[gpui::test]
-fn an_explicitly_empty_workspace_stays_empty_with_a_saved_machine(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (_shell, _hosts, _client, cx) = mount_workspace(
-        cx,
-        vec![saved_machine("studio", false)],
-        tcode_client::host::ClientPreferences {
-            workspace: Some(Default::default()),
-            ..Default::default()
-        },
-        1024.,
-    );
-    settle(cx);
-    assert!(bound("no-hosts", cx));
 }
 
 #[gpui::test]
@@ -995,4 +974,70 @@ fn the_restore_prompt_does_not_offer_a_thread_the_host_promised_to_continue_itse
         })
         .collect();
     assert_eq!(restored, [["unpromised".to_owned()]]);
+}
+
+#[gpui::test]
+fn the_phone_home_title_chooses_the_scope_and_opens_the_machines_page(cx: &mut TestAppContext) {
+    use crate::scope::{ChoiceKind, ScopeChoice, ScopeView};
+    use tcode_client::host::WorkspaceScope;
+    let _g = locale();
+    let (shell, host, cx) = mount_mobile(cx);
+    host.send([
+        ev_index(Vec::new(), Vec::new()),
+        ev_settings(Default::default()),
+    ]);
+    settle(cx);
+    let choices: Vec<_> = ["home", "work"]
+        .into_iter()
+        .map(|id| ScopeChoice {
+            scope: WorkspaceScope::Group {
+                group_id: id.into(),
+            },
+            kind: ChoiceKind::Group,
+            title: id.into(),
+            machines: 2,
+        })
+        .collect();
+    let offer = |choices: &[ScopeChoice], cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.sidebar.update(cx, |sidebar, cx| {
+                let view = ScopeView {
+                    choices: choices.to_vec(),
+                    selected: choices[0].scope.clone(),
+                    strip: Vec::new(),
+                    machine: None,
+                    visible: vec![HostKey::Local],
+                };
+                sidebar.set_scope_view(view, cx)
+            })
+        });
+        settle(cx);
+    };
+    offer(&choices[..1], cx);
+    assert!(bound("compact-machines", cx) && !bound("sidebar-scope", cx));
+    offer(&choices, cx);
+    assert!(!bound("compact-machines", cx) && bound("sidebar-scope", cx));
+
+    let requests = Rc::<RefCell<Vec<crate::remote::HostRequest>>>::default();
+    let seen = requests.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::remote::ClientAttachment::new(
+            Rc::new(crate::test_client::TestHost::default()),
+            true,
+            move |request, _, _| seen.borrow_mut().push(request),
+        ))
+    });
+    tap(bounds("sidebar-scope", cx).center(), cx);
+    settle(cx);
+    tap(bounds("menu-item-2", cx).center(), cx);
+    assert_eq!(
+        *requests.borrow(),
+        [crate::remote::HostRequest::Scope(choices[1].scope.clone())]
+    );
+    settle(cx);
+    tap(bounds("sidebar-scope", cx).center(), cx);
+    settle(cx);
+    tap(bounds("menu-item-4", cx).center(), cx);
+    settle(cx);
+    assert!(bound("hosts-page", cx));
 }
