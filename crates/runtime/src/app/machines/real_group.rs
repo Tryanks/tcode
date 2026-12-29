@@ -1,3 +1,4 @@
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 
 use tcode_client::HostLink;
@@ -28,6 +29,23 @@ impl Drop for TestDir {
     }
 }
 
+struct FixedPort(TcpListener);
+
+impl FixedPort {
+    fn reserve() -> Self {
+        const BELOW_EPHEMERAL: std::ops::Range<u16> = 20_000..32_768;
+        BELOW_EPHEMERAL
+            .filter_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok())
+            .map(Self)
+            .find(|port| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port.number())).is_ok())
+            .expect("a port to host on")
+    }
+
+    fn number(&self) -> u16 {
+        self.0.local_addr().unwrap().port()
+    }
+}
+
 pub(super) struct Machine {
     pub(super) endpoint: Option<TraverseHost>,
     pub(super) runtime: Option<SpawnedHost>,
@@ -38,7 +56,7 @@ pub(super) struct Machine {
     pub(super) events: async_channel::Receiver<EventEnvelope>,
     pub(super) link: MachineLink,
     pub(super) store: SessionStore,
-    port: Option<u16>,
+    port: FixedPort,
 }
 
 impl Machine {
@@ -53,7 +71,8 @@ impl Machine {
         let runtime = spawn_host(store.clone(), services).unwrap();
         let mux = HostMux::new(runtime.attachments.clone(), runtime.from_host.clone())
             .with_machine_link(link.clone());
-        let endpoint = TraverseHost::start(mux.clone(), config(dir, name)).unwrap();
+        let port = FixedPort::reserve();
+        let endpoint = TraverseHost::start(mux.clone(), config(dir, name, &port)).unwrap();
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
             tcode_client::attachment::AttachmentPolicy::LOCAL,
@@ -72,7 +91,7 @@ impl Machine {
             events,
             link,
             store,
-            port: None,
+            port,
         }
     }
 
@@ -108,20 +127,12 @@ impl Machine {
 
     pub(super) fn stop_hosting(&mut self) {
         if let Some(endpoint) = self.endpoint.take() {
-            self.port = endpoint
-                .direct_addrs()
-                .iter()
-                .find(|addr| addr.is_ipv4())
-                .map(|addr| addr.port());
             endpoint.shutdown();
         }
     }
 
     pub(super) fn start_hosting(&mut self) {
-        let config = HostConfig {
-            bind_port: self.port,
-            ..config(&self.dir, &self.name)
-        };
+        let config = config(&self.dir, &self.name, &self.port);
         self.endpoint = Some(TraverseHost::start(self.mux.clone(), config).unwrap());
     }
 }
@@ -151,12 +162,12 @@ pub(super) fn pair_group(desk: &Machine, laptop: &Machine) {
     });
 }
 
-pub(super) fn config(dir: &Path, name: &str) -> HostConfig {
+fn config(dir: &Path, name: &str, port: &FixedPort) -> HostConfig {
     HostConfig {
         host_name: name.into(),
         data_dir: dir.to_path_buf(),
         traverse: Vec::new(),
         pairing_enabled: true,
-        bind_port: None,
+        bind_port: Some(port.number()),
     }
 }
