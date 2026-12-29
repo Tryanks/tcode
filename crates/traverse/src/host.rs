@@ -2558,6 +2558,10 @@ fn close_device_except(state: &mut State, id: &str, kept: Option<usize>, code: u
         .into_iter()
         .partition(|connection| Some(connection.stable_id()) == kept);
     for connection in closed {
+        log::info!(
+            "closing a connection of {id}: {}",
+            String::from_utf8_lossy(reason)
+        );
         connection.close(code.into(), reason);
     }
     if !kept.is_empty() {
@@ -2663,6 +2667,10 @@ async fn accept_control_bi<T: serde::de::DeserializeOwned, R: serde::Serialize>(
     let line = match wire::read_control_within::<T>(&mut reader, max).await {
         Ok(line) => line,
         Err(error) => {
+            log::warn!(
+                "closing {} after an unreadable {label} line: {error}",
+                connection.remote_id()
+            );
             connection.close(2_u32.into(), b"protocol");
             return Err(AcceptError::from_err(error));
         }
@@ -2795,9 +2803,19 @@ async fn serve_streams(
             tunnels: tunnels.clone(),
             machine: machine.clone(),
         };
+        let remote = connection.remote_id();
         shared.tasks.spawn(async move {
-            if let Err(error) = stream.run(send, wire::reader(recv)).await {
-                log::debug!("main stream ended: {error}");
+            match stream.run(send, wire::reader(recv)).await {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::ConnectionAborted
+                    ) =>
+                {
+                    log::warn!("closed the main stream of {remote}: {error}");
+                }
+                Err(error) => log::debug!("main stream ended: {error}"),
+                Ok(()) => {}
             }
         });
     }
@@ -3154,6 +3172,10 @@ impl StreamTask {
         send.finish();
         if let Ok(true) = result {
             send.stopped().await;
+            log::info!(
+                "closing {}: its access changed",
+                self.connection.remote_id()
+            );
             self.connection.close(5_u32.into(), b"access changed");
             return Ok(());
         }
