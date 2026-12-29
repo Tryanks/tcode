@@ -251,9 +251,15 @@ Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 
 ### Before you open a pull request
 
-CI checks formatting, Clippy and the workspace tests on macOS, Windows and
-Linux, on every push, with no change-scoped shortcuts. Run the same checks
-locally:
+CI runs on every push, with no change-scoped shortcuts. On Linux it checks
+formatting, runs Clippy and runs every test in the workspace. On Windows and
+macOS it runs Clippy on the whole workspace and the tests of the crates that
+meet the operating system: files, processes, git, terminals, desktop
+automation and the network (`cargo platform-tests`, an alias in
+[`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
+GPUI's test platform, which is the same on each system, so their tests run on
+Linux alone; a test there that is compiled only for Windows or macOS is not
+run by CI. Run the same checks locally:
 
 ```sh
 cargo fmt --all --check
@@ -270,9 +276,9 @@ CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Andro
 and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
 bundle, runs Clippy on `tcode-headless --features web` (the container image's
 binary) and checks the container scripts and Compose files. On Windows it also
-runs Clippy on the speech engine built in for Windows on Arm. Use the commands and
-tool version in [the workflow](.github/workflows/ci.yml) to reproduce those
-checks. Fix warnings
+runs Clippy on the speech engine built in for Windows on Arm. Use the commands in
+[the workflow](.github/workflows/ci.yml) and the tool versions in
+[`tool.sh`](.github/scripts/tool.sh) to reproduce those checks. Fix warnings
 at their source; a platform-specific lint exception needs a concrete reason at
 the declaration. For a dependency imported under a different crate name, use
 Cargo's `package` alias or machete's `renamed` metadata so unused imports remain
@@ -496,8 +502,8 @@ abstractions are needed or removed ones redundant, and the contract protected
 by changed tests. Report the checks actually run, including platform or
 live-service gaps. The same criteria apply to human and AI contributions;
 passing CI cannot decide whether an abstraction or a test is useful. Merge only
-after all checks on the final commit pass, including dependency hygiene and the
-mobile and Web checks.
+after the `CI` check on the final commit passes; it requires every job of the
+workflow, the mobile, Web and container checks included.
 
 ### Releasing
 
@@ -511,7 +517,9 @@ the folded pull request list. The notes are words only, and that file is all a
 release adds to the repository. A pull request that adds only that file is
 merged without waiting for its checks, on a `main` whose own checks passed.
 Pushing a tag by hand still starts a release; it fails in its first step when
-the tag carries no notes, which only a prerelease may go without. The
+the tag carries no notes, which only a prerelease may go without. Started by
+hand on a branch with no tag given, the Release workflow builds, signs and
+packages that branch as a trial and publishes nothing. The
 [`release` skill](.agents/skills/release/SKILL.md) has the steps and says how
 the notes are chosen and written.
 
@@ -522,6 +530,7 @@ macOS app and DMG when all six `MACOS_*` secrets are configured, publishes
 unsigned builds when none are, and fails naming the missing ones when the set is
 partial. The credentials must come from the maintainer's Apple Developer
 account; the secret names, how to obtain each value and how to verify a signed
-build are documented in the workflow next to the signing step. Windows builds
+build are documented in
+[`package-macos.sh`](.github/scripts/package-macos.sh). Windows builds
 ship unsigned. The Android APK is a release build signed with Gradle's debug
 keystore until a release key exists.
