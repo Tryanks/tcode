@@ -992,7 +992,7 @@ impl AppState {
     ) {
         self.reactivate_session(target, cx);
         let default_window = self.default_context_window(target);
-        let space = cx.space.clone();
+        let asked = cx.clone();
         self.queue_turn(
             target,
             |session| {
@@ -1000,7 +1000,7 @@ impl AppState {
                     session.queue_held = false;
                 }
                 session.push_queued(text, attachments);
-                session.stamp_origin(default_window, MessageOrigin::Agent, space);
+                session.stamp_origin(default_window, MessageOrigin::Agent, &asked);
                 session.seal_last(envelope);
             },
             cx,
@@ -1021,7 +1021,7 @@ impl AppState {
             return;
         };
         session.push_scheduled(text, attachments, UNIX_EPOCH + Duration::from_secs(at));
-        session.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
+        session.stamp_origin(default_window, MessageOrigin::Agent, cx);
         session.seal_last(Envelope {
             steer_when_running: false,
             ..envelope

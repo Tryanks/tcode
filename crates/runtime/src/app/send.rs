@@ -209,11 +209,13 @@ impl AppState {
         if let Some(base) = self.worktree_draft_base(target_id) {
             let author = std::mem::replace(&mut cx.author, message.author);
             let space = std::mem::replace(&mut cx.space, message.space);
+            let reach = std::mem::replace(&mut cx.reach, message.reach);
             let origin = cx.origin.replace(message.origin);
             let key = std::mem::replace(&mut cx.delivery_key, message.delivery_key);
             self.begin_worktree_prep(target_id, message.text, message.attachments, base, cx);
             cx.author = author;
             cx.space = space;
+            cx.reach = reach;
             cx.origin = origin;
             cx.delivery_key = key;
             return;
@@ -1063,12 +1065,13 @@ impl AppState {
         };
         let request_id = steer.request_id.clone();
         let attachments = steer.attachments.clone();
-        let space = steer.space.clone();
+        let (space, reach) = (steer.space.clone(), steer.reach.clone());
         active.pending_steers.push(steer);
         if active
             .steer_now(request_id.clone(), wire_text, attachments)
             .is_ok()
         {
+            active.enter_reach(reach);
             if space.is_some() {
                 self.enter_turn_space(target_id, space);
             }
@@ -1184,6 +1187,7 @@ impl AppState {
         commands.try_send(SessionCommand::RetryTurn { turn_id })?;
         active.takes_on_work();
         active.turn_began();
+        active.enter_reach(cx.reach.clone());
         self.enter_member_turn(target_id, cx);
         Ok(())
     }

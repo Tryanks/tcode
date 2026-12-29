@@ -7,7 +7,7 @@ use tcode_client::machines::{
     MACHINE_REFUSES, MACHINE_REMOVED, MACHINE_UNREACHABLE, MachineLink, NO_GROUP, NOT_MEMBER,
     PROTOCOL_MISMATCH,
 };
-use tcode_core::control::{RemoteChild, RemoteChildState, RemoteParent};
+use tcode_core::control::{Reach, RemoteChild, RemoteChildState, RemoteParent};
 use tcode_core::settlement::AgentReport;
 use tcode_core::ui::ConversationDestination;
 use tcode_protocol::{
@@ -68,6 +68,8 @@ struct Journal {
     stage: Stage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     former_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reach: Option<Reach>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +82,10 @@ enum Stage {
 }
 
 impl Journal {
+    fn limit(&self) -> Option<Vec<String>> {
+        self.reach.as_ref().and_then(Reach::limit)
+    }
+
     fn ended(&self, outcome: MoveOutcome) -> EndedProjectMove {
         EndedProjectMove {
             move_id: self.move_id.clone(),
@@ -369,6 +375,7 @@ impl AppState {
             Ok((link, project, threads))
         });
         let host = cx.clone();
+        let reach = cx.reach.clone();
         let (machine, root, project_id) =
             (machine.to_owned(), root.to_owned(), project_id.to_owned());
         cx.spawn_background(async move {
@@ -387,7 +394,7 @@ impl AppState {
                         root: Some(root.clone()),
                         thread_ids: thread_ids.clone(),
                     },
-                    None,
+                    reach.as_ref().and_then(Reach::limit),
                 )
                 .await?
             {
@@ -411,6 +418,7 @@ impl AppState {
                     thread_ids: threads.iter().map(|meta| meta.id.clone()).collect(),
                     stage: Stage::Sending,
                     former_ids: project.former_ids.clone(),
+                    reach,
                 };
                 app.stop_moving_providers(&journal.thread_ids, cx);
                 app.insert_outgoing(journal, MovePhase::Preparing);
@@ -655,6 +663,7 @@ impl AppState {
             (link, project, threads, blockers)
         });
         let host = cx.clone();
+        let reach = cx.reach.as_ref().and_then(Reach::limit);
         let machine = machine.to_owned();
         cx.spawn_background(async move {
             let (link, project, threads, mut blockers) = prepared?;
@@ -664,7 +673,7 @@ impl AppState {
             };
             let mut code = code.map_err(|message| refusal("move_preview_failed", message))?;
             blockers.append(&mut code.blockers);
-            let machines = link.machines(true, None).await?;
+            let machines = link.machines(true, reach.clone()).await?;
             let target = machines
                 .iter()
                 .find(|candidate| candidate.id == machine && !candidate.this_machine);
@@ -685,7 +694,7 @@ impl AppState {
                             root: None,
                             thread_ids: threads.iter().map(|meta| meta.id.clone()).collect(),
                         },
-                        None,
+                        reach,
                     )
                     .await
                 {
@@ -846,6 +855,7 @@ impl AppState {
                 report_taken_unsent: taken,
                 turn: None,
                 heard: Vec::new(),
+                reach: Some(self.turn_reach_of(&child.id)),
             };
             self.change_meta(&lead, cx, |meta| {
                 meta.remote_children
@@ -1151,7 +1161,7 @@ impl Driver {
         request: MachineRequest,
     ) -> Result<MachineResponse, Stop> {
         self.link
-            .call(&journal.machine, request, None)
+            .call(&journal.machine, request, journal.limit())
             .await
             .map_err(stop_for)
     }
@@ -1264,13 +1274,25 @@ impl Driver {
             .ok_or(Stop::Unreachable(MovePause::NoGroup))?
             .id;
         let (ids, move_id) = (journal.thread_ids.clone(), journal.move_id.clone());
+        let (machine, reach) = (journal.machine.clone(), journal.reach.clone());
         let (barrier, threads) = self
             .host
             .enqueue_and_wait(move |app, cx| {
+                let shared = reach
+                    .unwrap_or(Reach::Every)
+                    .within(&app.groups_shared_with(&machine))
+                    .limit()
+                    .unwrap_or_default();
                 let threads: Vec<SessionMeta> = ids
                     .iter()
                     .filter_map(|id| app.find_meta(id))
-                    .map(|meta| app.lead_left_behind(meta, &ids, &here, &move_id))
+                    .map(|mut meta| {
+                        meta.turn_reach = Some(app.turn_reach_of(&meta.id));
+                        meta.each_reach(|reach| {
+                            *reach = reach.take().map(|reach| reach.within(&shared));
+                        });
+                        app.lead_left_behind(meta, &ids, &here, &move_id)
+                    })
                     .collect();
                 (app.store_write_barrier(cx), threads)
             })
@@ -1313,7 +1335,7 @@ impl Driver {
                 MachineRequest::MoveCommit {
                     move_id: journal.move_id.clone(),
                 },
-                None,
+                journal.limit(),
             )
             .await;
         self.settle(journal, answer).await
@@ -1375,7 +1397,7 @@ impl Driver {
                         MachineRequest::MoveCommit {
                             move_id: journal.move_id.clone(),
                         },
-                        None,
+                        journal.limit(),
                     )
                     .await;
                 self.settle(journal, answer).await

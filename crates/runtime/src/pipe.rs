@@ -2,6 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use tcode_client::HostLink;
 use tcode_client::attachment::{AttachmentMessage, AttachmentPolicy, AttachmentSender};
+use tcode_core::control::Reach;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, HostMessage, Principal, ProtocolError,
     Query, QueryResponse, decode_client_line,
@@ -10,7 +11,7 @@ use tcode_protocol::{
 use tcode_protocol::{EventEnvelope, ServerEvent, Subscription, Topic};
 use tcode_services::store::SessionStore;
 
-use crate::app::{AppState, DomainDiff};
+use crate::app::{AppState, DomainDiff, UpdateAsker};
 use crate::host::{HostCx, HostFn};
 
 #[derive(Default)]
@@ -366,7 +367,7 @@ pub(crate) fn after_input(state: &mut AppState, domain_diff: &mut DomainDiff, cx
     state.sync_terminal_handles();
     state.reap_terminal_projections();
     state.store_changed_queues(cx);
-    state.store_turn_spaces(cx);
+    state.store_turn_scopes(cx);
     domain_diff.emit_changes(state, cx);
 }
 
@@ -382,12 +383,17 @@ pub(crate) fn handle_client_message(
         key,
         principal,
         group: _,
-        reach: _,
+        reach,
     } = message;
     cx.principal = principal.unwrap_or(Principal::Full);
     cx.space = match &cx.principal {
         Principal::Full | Principal::Machine { .. } | Principal::Viewer { .. } => None,
         Principal::Space { space_id, .. } => Some(space_id.clone()),
+    };
+    cx.reach = match (&cx.principal, reach) {
+        (_, Some(groups)) => Some(Reach::Groups(groups)),
+        (Principal::Machine { .. }, None) => None,
+        (_, None) => Some(Reach::Every),
     };
     cx.origin = Some(tcode_core::session::MessageOrigin::Human);
     cx.author = match &cx.principal {
@@ -410,12 +416,15 @@ pub(crate) fn handle_client_message(
             ClientPayload::Query(Query::UpdateTo(_))
                 | ClientPayload::Command(Command::ApplyTcodeUpdate { .. })
         );
-    let authorized = state.authorize(&cx.principal, &payload, cx).and_then(|()| {
-        match state.remote_update_refusal() {
-            Some(reason) if update_from_afar => Err(ProtocolError::new("updates_off", reason)),
-            _ => Ok(()),
-        }
-    });
+    let asker = update_from_afar.then(|| UpdateAsker::of(cx));
+    let authorized = state
+        .authorize(&cx.principal, &payload, cx)
+        .and_then(|()| match &asker {
+            Some(asker) => state.remote_update_refusal(asker).map_or(Ok(()), |reason| {
+                Err(ProtocolError::new("updates_off", reason))
+            }),
+            None => Ok(()),
+        });
     if let Err(error) = authorized {
         let reply = if matches!(payload, ClientPayload::Query(_)) {
             HostMessage::QueryResult {
@@ -429,13 +438,10 @@ pub(crate) fn handle_client_message(
             }
         };
         cx.send_message(reply);
-        cx.principal = Principal::Full;
-        cx.author = None;
-        cx.space = None;
-        cx.origin = None;
+        cx.act_for_nobody();
         return;
     }
-    state.update_asked_from_afar(update_from_afar);
+    state.update_asked_by(asker);
     match payload {
         ClientPayload::Command(command) => {
             let scoped_key = key.filter(|_| command.requires_delivery_key()).map(|key| {
@@ -450,19 +456,14 @@ pub(crate) fn handle_client_message(
                     let cached = cache.remove(index).unwrap();
                     let result = cached.1.clone();
                     cache.push_back(cached);
+                    drop(completed);
                     cx.send_message(HostMessage::Ack { id, result });
-                    cx.principal = Principal::Full;
-                    cx.author = None;
-                    cx.space = None;
-                    cx.origin = None;
+                    cx.act_for_nobody();
                     return;
                 }
             }
             if scoped_key.is_some() && state.leaves_to_the_next_run(&command) {
-                cx.principal = Principal::Full;
-                cx.author = None;
-                cx.space = None;
-                cx.origin = None;
+                cx.act_for_nobody();
                 return;
             }
             cx.delivery_key = scoped_key.as_ref().map(|(_, key)| key.clone());
@@ -509,11 +510,8 @@ pub(crate) fn handle_client_message(
             });
         }
     }
-    state.update_asked_from_afar(false);
-    cx.principal = Principal::Full;
-    cx.author = None;
-    cx.space = None;
-    cx.origin = None;
+    state.update_asked_by(None);
+    cx.act_for_nobody();
 }
 
 async fn store_flushed(
@@ -885,9 +883,13 @@ fn dispatch_query(
         }
         Query::Machine(request) => {
             let Principal::Machine { machine_id, machine_name } = cx.principal.clone() else {
-                return query_value(cx, Err(ProtocolError::out_of_scope("only another machine of the group sends machine requests")));
+                return query_value(cx, Err(ProtocolError::out_of_scope("only another machine sends machine requests")));
             };
-            let peer = crate::app::machines::MachinePeer { id: machine_id, name: machine_name };
+            let group = match &cx.reach {
+                Some(Reach::Groups(groups)) => groups.first().cloned(),
+                _ => None,
+            };
+            let peer = crate::app::machines::MachinePeer { id: machine_id, name: machine_name, group };
             let task = app.handle_machine_request(&peer, request, cx);
             cx.spawn_background(async move { task.await.map(QueryResponse::Machine) })
         }

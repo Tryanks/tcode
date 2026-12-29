@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::machines::MachinePeer;
 use crate::app::orchestrate::approval_request_summary;
 use control_mcp::{BatchResult, CancelNotifyParams, NotifyWhenParams, Outcome};
 use tcode_core::control::{ControlWatch, WatchEvent, action};
@@ -110,7 +111,7 @@ impl AppState {
             return Err("notify_when needs at least one event".into());
         }
         if let Some(remote) = &caller.machine {
-            return Ok(self.watch_for_machine(caller, &remote.peer.id, params, cx));
+            return Ok(self.watch_for_machine(caller, &remote.peer, params, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
         if let Some(watch) = params.request_id.as_deref().and_then(|request_id| {
@@ -132,6 +133,7 @@ impl AppState {
             thread_ids,
             events: params.events.into_iter().collect(),
             space: cx.space.clone(),
+            reach: cx.reach.clone(),
             machine: None,
         };
         let answer = serde_json::json!(WatchAnswer {
@@ -159,7 +161,7 @@ impl AppState {
     fn watch_for_machine(
         &mut self,
         caller: &Caller,
-        machine: &str,
+        peer: &MachinePeer,
         params: NotifyWhenParams,
         cx: &mut HostCx,
     ) -> serde_json::Value {
@@ -171,15 +173,16 @@ impl AppState {
         let mut watched = Vec::new();
         for (target, mut meta) in targets {
             let held = meta.remote_watches.iter().any(|watch| {
-                watch.id == id && watch.machine == machine && watch.thread_id == caller.thread_id
+                watch.id == id && watch.machine == peer.id && watch.thread_id == caller.thread_id
             });
             if !held {
                 meta.remote_watches.push(tcode_core::control::RemoteWatch {
                     id: id.clone(),
-                    machine: machine.to_owned(),
+                    machine: peer.id.clone(),
                     thread_id: caller.thread_id.clone(),
                     events: events.clone(),
                     fired: None,
+                    group: peer.group.clone(),
                 });
                 self.store_meta(meta, cx);
                 self.audit(caller, &target, action::NOTIFY_WHEN, Some(id.clone()), cx);
@@ -253,14 +256,13 @@ impl AppState {
             return Ok(self.unwatch_for_machine(caller, &remote.peer.id.clone(), params.ids, cx));
         }
         let mut meta = self.find_meta(&caller.thread_id).ok_or("unknown thread")?;
-        if caller.space.is_some()
-            && let Some(watch) = meta
-                .control_watches
-                .iter()
-                .find(|watch| watch.machine.is_some() && params.ids.contains(&watch.id))
-        {
+        if let Some(watch) = meta.control_watches.iter().find(|watch| {
+            watch.machine.as_ref().is_some_and(|machine| {
+                caller.space.is_some() || !self.reaches_machine(&caller.reach, machine)
+            }) && params.ids.contains(&watch.id)
+        }) {
             return Err(format!(
-                "refused: watch {} is on another machine, which a turn in a space does not reach",
+                "refused: watch {} is on another machine, which this turn does not reach",
                 watch.id
             ));
         }
@@ -279,7 +281,7 @@ impl AppState {
                 .retain(|watch| !removed.contains(&watch.id));
             self.store_meta(meta, cx);
             for watch in elsewhere {
-                self.unwatch_on_machine(&caller.thread_id, watch, cx);
+                self.unwatch_on_machine(caller, watch, cx);
             }
             let detail = removed.join(", ");
             self.audit(
@@ -345,17 +347,16 @@ impl AppState {
             if !self.open_to(&caller, &target) {
                 continue;
             }
-            let space = meta
-                .control_watches
-                .iter()
-                .filter(|watch| fires(watch))
-                .find_map(|watch| watch.space.clone());
+            let firing = || meta.control_watches.iter().filter(|watch| fires(watch));
+            let space = firing().find_map(|watch| watch.space.clone());
+            let reach = firing().find_map(|watch| watch.reach.clone());
             unwatch(&mut meta.control_watches, |watch, id| {
                 id == target_id && watch.events.contains(&event)
             });
             self.store_meta(meta, cx);
             let mut watch_cx = cx.clone();
             watch_cx.space = space;
+            watch_cx.reach = reach;
             self.deliver_orchestrate_callback_to_parent(&watcher, text.clone(), &mut watch_cx);
         }
     }

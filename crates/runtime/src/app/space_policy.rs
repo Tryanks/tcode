@@ -308,20 +308,34 @@ impl AppState {
         self.resident(thread_id)?.turn_space.clone()
     }
 
-    pub(crate) fn store_turn_spaces(&mut self, cx: &mut HostCx) {
-        let entered: Vec<(String, Option<String>)> = self
+    pub(crate) fn store_turn_scopes(&mut self, cx: &mut HostCx) {
+        let entered: Vec<(String, Option<String>, Option<Reach>)> = self
             .residents
             .values()
             .filter(|session| {
                 (session.continuing
                     || session.turn_in_flight
                     || session.delivery_in_flight.is_some())
-                    && session.meta.turn_space != session.turn_space
+                    && (session.meta.turn_space != session.turn_space
+                        || session.turn_reach.is_some()
+                            && session.meta.turn_reach != session.turn_reach)
             })
-            .map(|session| (session.meta.id.clone(), session.turn_space.clone()))
+            .map(|session| {
+                (
+                    session.meta.id.clone(),
+                    session.turn_space.clone(),
+                    session
+                        .turn_reach
+                        .clone()
+                        .or_else(|| session.meta.turn_reach.clone()),
+                )
+            })
             .collect();
-        for (id, space) in entered {
-            self.mutate_resident_meta(&id, false, cx, |meta| meta.turn_space = space);
+        for (id, space, reach) in entered {
+            self.mutate_resident_meta(&id, false, cx, |meta| {
+                meta.turn_space = space;
+                meta.turn_reach = reach;
+            });
         }
     }
 

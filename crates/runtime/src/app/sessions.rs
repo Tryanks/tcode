@@ -2018,6 +2018,7 @@ impl AppState {
         let delivery_key = cx.delivery_key.clone();
         let author = cx.author.clone();
         let space = cx.space.clone();
+        let reach = cx.reach.clone();
         cx.unblock_then(
             move || provision(&root_for_task, &session_id_for_task, Some(&base), &data_dir),
             move |state, result, cx| {
@@ -2056,10 +2057,12 @@ impl AppState {
                         let previous_key = std::mem::replace(&mut cx.delivery_key, delivery_key);
                         let previous_author = std::mem::replace(&mut cx.author, author);
                         let previous_space = std::mem::replace(&mut cx.space, space);
+                        let previous_reach = std::mem::replace(&mut cx.reach, reach);
                         state.send_turn_assembled(&target_id, text, attachments, cx);
                         cx.delivery_key = previous_key;
                         cx.author = previous_author;
                         cx.space = previous_space;
+                        cx.reach = previous_reach;
                     }
                     Err(err) => {
                         active.draft_workspace = WorkspaceMode::LocalCheckout;

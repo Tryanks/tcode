@@ -2,6 +2,7 @@ use super::*;
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
+use tcode_client::attachment::AttachmentPolicy;
 
 macro_rules! extract {
     ($expr:expr, $pat:pat => $out:expr) => {
@@ -544,22 +545,71 @@ impl TestEntity {
         key: Option<String>,
         payload: ClientPayload,
     ) {
+        let message = ClientMessage {
+            principal,
+            key,
+            id,
+            payload,
+            group: None,
+            reach: None,
+        };
+        self.deliver_message(cx, message, AttachmentPolicy::LOCAL);
+    }
+
+    fn deliver_message(
+        &self,
+        cx: &mut TestAppContext,
+        message: ClientMessage,
+        policy: AttachmentPolicy,
+    ) {
         let mut host_cx = cx.host_cx();
         let mut state = self.0.borrow_mut();
-        crate::pipe::handle_client_message(
-            &mut state,
-            &mut host_cx,
-            ClientMessage {
-                principal,
-                key,
-                id,
-                payload,
-                group: None,
-                reach: None,
-            },
-            tcode_client::attachment::AttachmentPolicy::LOCAL,
-        );
+        crate::pipe::handle_client_message(&mut state, &mut host_cx, message, policy);
         cx.after_input(&mut state);
+    }
+
+    fn deliver_within(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Principal,
+        groups: &[&str],
+        payload: ClientPayload,
+    ) -> u64 {
+        let id = cx.request_id();
+        let message = ClientMessage {
+            principal: Some(principal),
+            key: None,
+            id,
+            payload,
+            group: None,
+            reach: Some(groups.iter().map(|group| group.to_string()).collect()),
+        };
+        self.deliver_message(cx, message, AttachmentPolicy::network());
+        id
+    }
+
+    pub(super) fn command_within(
+        &self,
+        cx: &mut TestAppContext,
+        groups: &[&str],
+        command: Command,
+    ) -> Result<CommandResponse, ProtocolError> {
+        let payload = ClientPayload::Command(command);
+        let id = self.deliver_within(cx, Principal::Full, groups, payload);
+        cx.run_until_seen(|view| view.acks.contains_key(&id));
+        cx.view.acks.remove(&id).unwrap()
+    }
+
+    pub(super) fn query_within(
+        &self,
+        cx: &mut TestAppContext,
+        principal: Principal,
+        groups: &[&str],
+        query: Query,
+    ) -> Result<QueryResponse, ProtocolError> {
+        let id = self.deliver_within(cx, principal, groups, ClientPayload::Query(query));
+        cx.run_until_seen(|view| view.answers.contains_key(&id));
+        cx.view.answers.remove(&id).unwrap()
     }
 
     fn send_cmd(
