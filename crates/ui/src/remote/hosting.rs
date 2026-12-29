@@ -8,12 +8,7 @@ use tcode_protocol::{Command, HostingAction, HostingState, SettingsPatch, Traver
 use tcode_traverse::manifest::ManifestSource;
 use tcode_traverse::{DeviceInfo, HostConfig, HostMux, Invitation, TraverseHost};
 
-use super::access::AccessSection;
-use super::spaces::{SpacesObserver, this_machine};
-use crate::material::{group_row, group_row_stacked};
-use crate::settings_rows::{ToggleRow, row_labels, settings_group};
-use crate::store::WorkspaceStore;
-use crate::widgets::input::{Input, InputEvent, InputState};
+use crate::material::flat_labels;
 
 pub struct RemoteController {
     mux: HostMux,
@@ -259,14 +254,6 @@ pub fn machine_name() -> String {
     tcode_traverse::native_host::default_device_name()
 }
 
-pub(super) fn field_row(compact: bool, cx: &App) -> gpui::Div {
-    if compact {
-        group_row_stacked(cx)
-    } else {
-        group_row(cx).flex_wrap()
-    }
-}
-
 pub(super) fn reflowing_field_row(
     id: impl Into<SharedString>,
     labels: impl IntoElement,
@@ -278,7 +265,11 @@ pub(super) fn reflowing_field_row(
 ) -> AnyElement {
     let row = crate::settings_rows::flip_row_in(motion, id, compact, window, cx);
     let field = field(&row, cx);
-    let layout = kids!(field_row(compact, cx), labels, row.part("field", field));
+    let layout = kids!(
+        super::access::stacking_row(compact, cx).when(!compact, |row| row.flex_wrap()),
+        labels,
+        row.part("field", field)
+    );
     row.render(layout)
 }
 
@@ -290,7 +281,7 @@ pub(super) fn field_labels(
     compact: bool,
     cx: &App,
 ) -> gpui::Div {
-    row_labels(title, description, None, compact, cx)
+    flat_labels(title, description, compact, cx)
         .when(!compact, |labels| labels.flex_basis(px(FIELD_LABEL_BASIS)))
 }
 
@@ -336,294 +327,4 @@ pub(super) fn new_invitation() -> super::access::NewInvitation {
         cx.update_global::<RemoteController, _>(|controller, _| controller.new_invitation());
         window.refresh();
     })
-}
-
-pub struct HostingPanel {
-    host_name_input: Entity<InputState>,
-    access: Entity<AccessSection>,
-    observer: SpacesObserver,
-    motion: crate::motion::owned::Owned,
-    _subscriptions: [gpui::Subscription; 2],
-}
-
-impl HostingPanel {
-    pub fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let saved = cx
-            .try_global::<RemoteController>()
-            .and_then(|controller| controller.local_settings().remote_host_name.clone())
-            .unwrap_or_default();
-        let host_name_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(machine_name())
-                .default_value(saved)
-        });
-        let subscription = cx.subscribe_in(
-            &host_name_input,
-            window,
-            |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::Blur | InputEvent::PressEnter { .. } => this.apply_name(cx),
-                InputEvent::Change | InputEvent::Focus => {}
-            },
-        );
-        let follow = cx.observe_global_in::<RemoteController>(window, |this, window, cx| {
-            let saved = cx
-                .global::<RemoteController>()
-                .local_settings()
-                .remote_host_name
-                .clone()
-                .unwrap_or_default();
-            crate::settings_rows::follow_input(&this.host_name_input, &saved, window, cx);
-        });
-        Self {
-            host_name_input,
-            access: cx.new(|_| AccessSection::new(store, this_machine, false)),
-            observer: SpacesObserver::default(),
-            motion: Default::default(),
-            _subscriptions: [subscription, follow],
-        }
-    }
-
-    fn typed_name(&self, cx: &App) -> Option<String> {
-        let typed = self.host_name_input.read(cx).value().trim().to_owned();
-        (!typed.is_empty()).then_some(typed)
-    }
-
-    fn set_hosting(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let Some(traverse) = cx
-            .try_global::<RemoteController>()
-            .map(|controller| controller.local_settings().traverse.clone())
-        else {
-            return;
-        };
-        let name = self.typed_name(cx);
-        let _ = switch_hosting(enabled, traverse, name, cx);
-        cx.notify();
-    }
-
-    fn apply_name(&mut self, cx: &mut Context<Self>) {
-        let Some(controller) = cx.try_global::<RemoteController>() else {
-            return;
-        };
-        let name = self.typed_name(cx);
-        if name == controller.local_settings().remote_host_name {
-            return;
-        }
-        let traverse = controller.local_settings().traverse.clone();
-        let _ = apply_hosting_settings(traverse, name, cx);
-        cx.notify();
-    }
-
-    fn set_pairing_enabled(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(spaces) = super::spaces::local(cx) {
-            let task = spaces.update(cx, |spaces, cx| {
-                spaces.act_hosting(HostingAction::SetEnabled(enabled), cx)
-            });
-            super::report("remote.failed", task, window, cx);
-        }
-        cx.notify();
-    }
-
-    fn render_machine(
-        &mut self,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (hosting, pairing, failure) = cx
-            .try_global::<RemoteController>()
-            .map(|controller| {
-                (
-                    controller.is_hosting(),
-                    controller.pairing_enabled(),
-                    controller.start_failure().map(SharedString::from),
-                )
-            })
-            .unwrap_or_default();
-        let mut rows = vec![
-            ToggleRow::new(
-                "remote-hosting",
-                tr!("remote.host.title"),
-                hosting,
-                compact,
-                cx.listener(|this, checked: &bool, _, cx| {
-                    this.set_hosting(*checked, cx);
-                }),
-            )
-            .error(failure)
-            .into_any_element(),
-        ];
-        if let Some(shown) = crate::motion::shown_if("remote-pairing", hosting, window, cx) {
-            rows.push(shown.fold(ToggleRow::new(
-                "remote-pairing",
-                tr!("remote.pairing.title"),
-                pairing,
-                compact,
-                cx.listener(|this, checked: &bool, window, cx| {
-                    this.set_pairing_enabled(*checked, window, cx);
-                }),
-            )));
-        }
-        let labels = field_labels(
-            tr!("remote.host_name.title").into(),
-            Some(tr_s!("remote.host_name.description").into()),
-            compact,
-            cx,
-        );
-        let input = self.host_name_input.clone();
-        rows.push(reflowing_field_row(
-            "remote-host-name",
-            labels,
-            |row, cx| {
-                row.field(Input::new(&input), cx)
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .into_any_element()
-            },
-            compact,
-            &self.motion,
-            window,
-            cx,
-        ));
-        settings_group(tr!("remote.host.section"), rows, cx).into_any_element()
-    }
-}
-
-impl Render for HostingPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = crate::window_seam::window_is_compact(window, cx);
-        let spaces = super::spaces::local(cx);
-        self.observer.watch(spaces.as_ref(), cx);
-        let hosting = spaces.is_some();
-        let gap = crate::material::section_gap(cx);
-        let access = crate::motion::shown_if("remote-access-gap", hosting, window, cx)
-            .map(|shown| shown.fold(div().h(gap)));
-        kids!(
-            v_flex().full_min(),
-            self.render_machine(compact, window, cx),
-            ..access,
-            self.access.clone()
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::TestAppContext;
-
-    #[gpui::test]
-    fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        let root = crate::store::tests::scratch_root("hosting-name");
-        let (controller, _mux, link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
-        cx.update(crate::test_client::init);
-        cx.update(|cx| cx.set_global(controller));
-        let pages: Vec<gpui::WindowHandle<HostingPanel>> = (0..2)
-            .map(|_| {
-                cx.add_window(|window, cx| {
-                    let store = cx.new(|cx| {
-                        WorkspaceStore::new_attached(
-                            link.clone(),
-                            crate::store::WorkspaceAttachment::Local,
-                            None,
-                            None,
-                            cx,
-                        )
-                    });
-                    HostingPanel::new(store, window, cx)
-                })
-            })
-            .collect();
-        pages[0]
-            .update(cx, |panel, window, cx| {
-                panel.host_name_input.update(cx, |input, cx| {
-                    input.set_value("Studio", window, cx);
-                    cx.emit(InputEvent::Blur);
-                });
-            })
-            .unwrap();
-        cx.run_until_parked();
-        pages[1]
-            .update(cx, |panel, _, cx| {
-                assert_eq!(panel.host_name_input.read(cx).value(), "Studio");
-            })
-            .unwrap();
-    }
-
-    #[gpui::test]
-    fn the_remote_page_shows_the_invitation_while_accepting_devices(cx: &mut TestAppContext) {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.executor().allow_parking();
-        let root = crate::store::tests::scratch_root("hosting-pairing");
-        let (controller, _mux, link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
-        cx.update(crate::test_client::init);
-        cx.update(|cx| cx.set_global(controller));
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let store = cx.new(|cx| {
-                WorkspaceStore::new_attached(
-                    link,
-                    crate::store::WorkspaceAttachment::Local,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            HostingPanel::new(store, window, cx)
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1200.)));
-        crate::test_frames::draw_settled(cx);
-        assert!(
-            cx.debug_bounds("remote-pairing").is_none(),
-            "no pairing switch while not hosting"
-        );
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-        cx.update(|_, cx| {
-            cx.update_global::<RemoteController, _>(|controller, _| {
-                controller
-                    .start_hosting(
-                        &TraverseSetting {
-                            sources: Vec::new(),
-                        },
-                        "Studio".into(),
-                    )
-                    .unwrap()
-            });
-        });
-        crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("remote-pairing").is_some());
-        assert!(
-            cx.debug_bounds("remote-invitation").is_some(),
-            "hosting and accepting devices, the invitation is beside its switch"
-        );
-
-        let switch = cx.debug_bounds("remote-pairing").unwrap();
-        cx.simulate_click(switch.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
-        cx.read(|cx| {
-            let controller = cx.global::<RemoteController>();
-            assert!(!controller.pairing_enabled());
-            assert_eq!(
-                controller.invitation_offer(),
-                InvitationOffer::PairingOff,
-                "no invitation is offered while pairing is off"
-            );
-        });
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-
-        let switch = cx.debug_bounds("remote-pairing").unwrap();
-        cx.simulate_click(switch.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
-        assert!(
-            cx.debug_bounds("remote-invitation").is_some(),
-            "turning pairing on mints an invitation at once"
-        );
-
-        cx.update(|_, cx| {
-            cx.update_global::<RemoteController, _>(|controller, _| controller.stop_hosting());
-        });
-        crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("remote-pairing").is_none());
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-        let _ = std::fs::remove_dir_all(root);
-    }
 }

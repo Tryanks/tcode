@@ -2,6 +2,124 @@ use super::*;
 use crate::test_client::{ScratchDir, TestHost, paired_host};
 use crate::test_frames::{draw, draw_settled};
 use gpui::{AppContext as _, Render, TestAppContext};
+use tcode_protocol::{
+    ClientPayload, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostingAction, HostingState,
+    Inbound, MachineRoles, Query, ServerEvent, Topic,
+};
+
+use crate::store::WorkspaceAttachment;
+use crate::test_client::ScriptedHost;
+
+pub(super) struct PageHost(pub(super) ScriptedHost);
+
+impl PageHost {
+    pub(super) fn of_another_machine(cx: &mut TestAppContext) -> Self {
+        let scripted = ScriptedHost::manual(
+            WorkspaceAttachment::Remote {
+                host_id: "home".into(),
+                host_name: "Home".into(),
+            },
+            cx,
+        );
+        cx.update(|cx| cx.set_reduce_motion(true));
+        Self(scripted)
+    }
+
+    pub(super) fn own_page(cx: &mut TestAppContext) -> Self {
+        let host = Self::of_another_machine(cx);
+        let mut browser = TestHost::named("Safari", "browser");
+        browser.fixed_machine = true;
+        cx.update(|cx| crate::test_client::attach(Rc::new(browser), false, cx));
+        host
+    }
+
+    pub(super) fn mount<'a, V: Render + 'static>(
+        &self,
+        section: impl FnOnce(Entity<crate::store::WorkspaceStore>, &mut App) -> Entity<V> + 'static,
+        state: HostingState,
+        cx: &'a mut TestAppContext,
+    ) -> &'a mut gpui::VisualTestContext {
+        let store = self.0.store.clone();
+        let (_, cx) = crate::test_client::add_root_view(cx, move |_, cx| {
+            let section = section(store, cx);
+            cx.new(|_| PageProbe(section))
+        });
+        crate::test_frames::resize(cx, 900., 1400.);
+        self.say(state, cx);
+        cx
+    }
+
+    pub(super) fn say(&self, state: HostingState, cx: &mut gpui::VisualTestContext) {
+        self.0.push(
+            Topic::Hosting,
+            ServerEvent::HostingReplaced(Box::new(state)),
+        );
+        self.0.poll();
+        draw_settled(cx);
+        self.0.drain_outgoing();
+    }
+
+    pub(super) fn asked(&self) -> Vec<HostingAction> {
+        self.0.poll();
+        self.0
+            .drain_outgoing()
+            .into_iter()
+            .filter_map(|message| match message.payload {
+                ClientPayload::Query(Query::Hosting { action }) => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+struct PageProbe<V>(Entity<V>);
+
+impl<V: Render + 'static> Render for PageProbe<V> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex().size_full().child(self.0.clone())
+    }
+}
+
+pub(super) fn home() -> HostingState {
+    HostingState {
+        roles: Some(MachineRoles::fresh()),
+        ..crate::test_client::hosting_state("home", None, Vec::new())
+    }
+}
+
+pub(super) fn member(id: &str) -> GroupMachineInfo {
+    GroupMachineInfo {
+        id: id.into(),
+        name: id.into(),
+        this_machine: id == "home",
+        label: None,
+        accepts_threads: Some(true),
+        accepts_projects: Some(true),
+        accepts_updates: Some(true),
+        version: None,
+        inbound: Some(Inbound::All),
+        hidden: None,
+        icon: None,
+        device_access: Some(GroupDeviceAccess::Operate),
+    }
+}
+
+pub(super) fn group_of(id: &str, machines: &[&str]) -> GroupInfo {
+    GroupInfo {
+        id: id.into(),
+        name: id.into(),
+        machines: machines.iter().map(|id| member(id)).collect(),
+        declined: Vec::new(),
+        accept_threads: true,
+        accept_projects: true,
+        accept_updates: true,
+        device_access: GroupDeviceAccess::Operate,
+        devices: Vec::new(),
+        direct: false,
+        access: None,
+        invitation: None,
+    }
+}
 
 struct HostsProbe(Entity<RemotePanel>);
 impl Render for HostsProbe {

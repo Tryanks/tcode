@@ -9,6 +9,7 @@ pub struct Switch {
     style: StyleRefinement,
     checked: bool,
     disabled: bool,
+    small: bool,
     label: Option<SharedString>,
     aria_label: Option<SharedString>,
     on_click: Option<super::ToggleHandler>,
@@ -22,6 +23,7 @@ impl Switch {
             style: StyleRefinement::default(),
             checked: false,
             disabled: false,
+            small: false,
             label: None,
             aria_label: None,
             on_click: None,
@@ -29,6 +31,7 @@ impl Switch {
         }
     }
     crate::builders!(val => pub checked(bool), pub disabled(bool));
+    crate::builders!(flag => pub small);
     crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>), pub tooltip(impl Into<SharedString>));
     crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
 }
@@ -37,10 +40,18 @@ crate::impl_styled!(Switch => style);
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
-        let (width, height, thumb) = (px(36.), px(20.), px(16.));
+        let (width, height, thumb) = if self.small {
+            (px(28.), px(16.), px(12.))
+        } else {
+            (px(36.), px(20.), px(16.))
+        };
         let inset = px(2.);
         let checked_bg = cx.theme().primary;
-        let unchecked_bg = cx.theme().muted;
+        let unchecked_bg = if self.small {
+            cx.theme().border
+        } else {
+            cx.theme().muted
+        };
         let thumb_bg = cx.theme().background;
         let track_bg = crate::motion::step(
             (self.id.clone(), "track-bg"),

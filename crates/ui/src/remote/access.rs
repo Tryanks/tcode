@@ -1,21 +1,346 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{ClipboardItem, Task};
-use tcode_protocol::{DeviceAccess, HostingAction};
+use gpui::ClipboardItem;
+use tcode_protocol::{
+    GroupAccess, GroupChoice, GroupDeviceAccess, GroupMachineInfo, Hidden, Inbound, MachineRoles,
+};
 
 use super::qr::beside_qr;
-use super::report;
-use super::spaces::{Resolve, Spaces, SpacesObserver};
-use crate::material::{empty_row, group_row};
-use crate::settings_rows::{ToggleRow, row_frame, row_labels, settings_group};
+use crate::material::{MachineFace, flat_children, flat_labels, flat_row, quiet_action};
+use crate::settings_rows::ToggleRow;
 use crate::store::WorkspaceStore;
+use crate::widgets::choice::{Choice, ChoiceGroup};
+
+crate::tr_scope!("remote.access.");
+
+pub(super) type SetRoles = Rc<dyn Fn(MachineRoles, &mut Window, &mut App)>;
+
+const INBOUND: [Inbound; 4] = [
+    Inbound::Off,
+    Inbound::ReadOnly,
+    Inbound::Dispatch,
+    Inbound::All,
+];
+
+pub(super) fn own_interface(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+    !store.read(cx).is_remote()
+        || cx
+            .try_global::<super::ClientAttachment>()
+            .is_some_and(|attachment| attachment.host().fixed_machine())
+}
+
+pub(super) fn joining_access(roles: Option<MachineRoles>, open: bool) -> GroupAccess {
+    let choice = match (open, roles.is_some_and(|roles| roles.invisible)) {
+        (false, _) => GroupChoice::Closed,
+        (true, true) => GroupChoice::Custom,
+        (true, false) => GroupChoice::Follow,
+    };
+    GroupAccess {
+        choice,
+        custom: None,
+    }
+}
+
+fn inbound_name(inbound: Inbound) -> &'static str {
+    match inbound {
+        Inbound::Off => "off",
+        Inbound::ReadOnly => "read_only",
+        Inbound::Dispatch => "dispatch",
+        Inbound::All => "all",
+    }
+}
+
+fn words(
+    devices: Option<GroupDeviceAccess>,
+    inbound: Option<Inbound>,
+    projects: Option<bool>,
+) -> Option<SharedString> {
+    let mut words = Vec::new();
+    match devices {
+        Some(GroupDeviceAccess::Operate) => words.push(ts!("words.operate")),
+        Some(GroupDeviceAccess::View) => words.push(ts!("words.view")),
+        Some(GroupDeviceAccess::None) | None => {}
+    }
+    if let Some(inbound) = inbound {
+        words.push(tr_s!(&format!(
+            "remote.access.words.threads_{}",
+            inbound_name(inbound)
+        )));
+    }
+    if projects == Some(true) {
+        words.push(ts!("words.projects"));
+    }
+    (!words.is_empty()).then(|| words.join(" · ").into())
+}
+
+pub(super) fn roles_words(roles: MachineRoles) -> SharedString {
+    if roles.invisible {
+        return ts!("closed").into();
+    }
+    words(
+        Some(roles.device_access()),
+        Some(roles.inbound),
+        Some(roles.accept_projects),
+    )
+    .unwrap_or_default()
+}
+
+pub(super) fn closed_to_group(machine: &GroupMachineInfo) -> bool {
+    machine.hidden == Some(Hidden::FromGroup)
+}
+
+pub(super) fn machine_words(machine: &GroupMachineInfo) -> Option<SharedString> {
+    if closed_to_group(machine) {
+        return None;
+    }
+    words(
+        machine.device_access,
+        machine.inbound,
+        machine.accepts_projects,
+    )
+}
+
+pub(super) fn machine_face(machine: &GroupMachineInfo, this: bool) -> MachineFace {
+    if this && machine.icon.is_none() {
+        MachineFace::Glyph(IconName::Laptop)
+    } else {
+        MachineFace::named(machine.title(), machine.icon.as_deref())
+    }
+}
+
+pub(super) fn machine_square(face: &MachineFace, compact: bool, cx: &App) -> gpui::Div {
+    crate::material::machine_square(face, px(if compact { 24. } else { 20. }), cx)
+}
+
+fn value_row(
+    title: SharedString,
+    value: impl Into<SharedString>,
+    compact: bool,
+    cx: &App,
+) -> AnyElement {
+    kids!(
+        flat_row(h_flex().items_center(), compact, cx),
+        flat_labels(title, None, compact, cx),
+        div()
+            .flex_none()
+            .text_secondary(compact, cx)
+            .child(value.into())
+    )
+    .into_any_element()
+}
+
+pub(super) fn stacking_row(compact: bool, cx: &App) -> gpui::Div {
+    let row = if compact {
+        v_flex().items_start()
+    } else {
+        h_flex().items_center()
+    };
+    flat_row(row, compact, cx)
+}
+
+fn choice_row(
+    id: SharedString,
+    title: SharedString,
+    options: Vec<(SharedString, SharedString, bool, MachineRoles)>,
+    set: &SetRoles,
+    compact: bool,
+    cx: &App,
+) -> AnyElement {
+    let choices = options.into_iter().map(|(id, label, selected, roles)| {
+        let set = set.clone();
+        Choice::new(id, label)
+            .selected(selected)
+            .on_select(move |window, cx| set(roles, window, cx))
+    });
+    kids!(
+        stacking_row(compact, cx),
+        flat_labels(title.clone(), None, compact, cx),
+        ChoiceGroup::new(id)
+            .outlined()
+            .compact(compact)
+            .flex_none()
+            .aria_label(title)
+            .choices(choices)
+            .when(compact, |group| group.w_full())
+    )
+    .into_any_element()
+}
+
+fn toggle_row(
+    id: SharedString,
+    title: SharedString,
+    on: bool,
+    with: impl Fn(bool) -> MachineRoles + 'static,
+    set: Option<&SetRoles>,
+    compact: bool,
+    cx: &App,
+) -> AnyElement {
+    match set.cloned() {
+        Some(set) => ToggleRow::new(id, title, on, compact, move |on: &bool, window, cx| {
+            set(with(*on), window, cx)
+        })
+        .flat()
+        .into_any_element(),
+        None => value_row(title, t_if!(on, "on", "off"), compact, cx),
+    }
+}
+
+pub(super) fn access_rows(
+    id: &'static str,
+    roles: MachineRoles,
+    set: Option<&SetRoles>,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let roles = MachineRoles {
+        listed: true,
+        ..roles
+    };
+    let people_title = SharedString::from(ts!("people.title"));
+    let threads_title = SharedString::from(ts!("threads.title"));
+    let threads_label = |inbound| {
+        SharedString::from(tr_s!(&format!(
+            "remote.access.threads.{}",
+            inbound_name(inbound)
+        )))
+    };
+    let (people, threads) = match set {
+        Some(set) => (
+            choice_row(
+                ss!("{id}-people"),
+                people_title,
+                [
+                    ("view", ts!("people.view"), true),
+                    ("operate", ts!("people.operate"), false),
+                ]
+                .into_iter()
+                .map(|(name, label, view_only)| {
+                    (
+                        ss!("{id}-{name}"),
+                        label.into(),
+                        roles.view_only == view_only,
+                        MachineRoles { view_only, ..roles },
+                    )
+                })
+                .collect(),
+                set,
+                compact,
+                cx,
+            ),
+            choice_row(
+                ss!("{id}-threads"),
+                threads_title,
+                INBOUND
+                    .into_iter()
+                    .map(|inbound| {
+                        (
+                            ss!("{id}-threads-{}", inbound_name(inbound).replace('_', "-")),
+                            threads_label(inbound),
+                            roles.inbound == inbound,
+                            MachineRoles { inbound, ..roles },
+                        )
+                    })
+                    .collect(),
+                set,
+                compact,
+                cx,
+            ),
+        ),
+        None => (
+            value_row(
+                people_title,
+                t_if!(roles.view_only, "people.view", "people.operate"),
+                compact,
+                cx,
+            ),
+            value_row(threads_title, threads_label(roles.inbound), compact, cx),
+        ),
+    };
+    let updates = crate::motion::fold_if(
+        ss!("{id}-updates-shown"),
+        !roles.view_only,
+        window,
+        cx,
+        |_, cx| {
+            flat_children(
+                toggle_row(
+                    ss!("{id}-updates"),
+                    ts!("updates").into(),
+                    roles.accept_updates,
+                    move |accept_updates| MachineRoles {
+                        accept_updates,
+                        ..roles
+                    },
+                    set,
+                    compact,
+                    cx,
+                ),
+                cx,
+            )
+        },
+    );
+    let projects = toggle_row(
+        ss!("{id}-projects"),
+        ts!("projects").into(),
+        roles.accept_projects,
+        move |accept_projects| MachineRoles {
+            accept_projects,
+            ..roles
+        },
+        set,
+        compact,
+        cx,
+    );
+    kids!(v_flex().w_full(), people, ..updates, threads, projects).into_any_element()
+}
+
+pub(super) fn default_block(
+    roles: MachineRoles,
+    set: Option<&SetRoles>,
+    error: Option<SharedString>,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let title = ts!("title");
+    let open = !roles.invisible;
+    let top = match set.cloned() {
+        Some(set) => ToggleRow::new(
+            "access-open",
+            title,
+            open,
+            compact,
+            move |open, window, cx| {
+                set(
+                    MachineRoles {
+                        invisible: !*open,
+                        listed: true,
+                        ..roles
+                    },
+                    window,
+                    cx,
+                )
+            },
+        )
+        .flat()
+        .error(error)
+        .into_any_element(),
+        None => value_row(title.into(), t_if!(open, "on", "off"), compact, cx),
+    };
+    let children = crate::motion::fold_if("access-block", open, window, cx, |window, cx| {
+        let rows = access_rows("access", roles, set, compact, window, cx);
+        flat_children(rows, cx)
+    });
+    kids!(v_flex().w_full(), top, ..children)
+}
 
 pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
 
-fn new_invitation_button(on_new: NewInvitation) -> Button {
-    Button::new("remote-new-invitation")
-        .compact()
+pub(super) fn new_invitation_button(on_new: NewInvitation) -> Button {
+    Button::new_dbg("remote-new-invitation")
+        .ghost_outline_compact()
         .label(tr!("remote.invite.new"))
         .on_click(move |_, window, cx| on_new(window, cx))
 }
@@ -24,324 +349,82 @@ fn new_invitation_button(on_new: NewInvitation) -> Button {
 pub(super) fn invitation_card(
     link: &str,
     remaining: u64,
-    group: Option<&str>,
+    by: Option<SharedString>,
+    actions: Vec<Button>,
     reflow: crate::motion::reflow::Reflow,
     compact: bool,
-    on_new: NewInvitation,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement {
+) -> gpui::Div {
     let copied = link.to_owned();
-    let text = kids!(
-        v_flex().grow_min().gap_3(),
-        crate::typography::body(tr!("hosts.invite.description"), compact, cx,),
-        ..group.map(|name| super::group::invitation_note(name, compact, cx)),
-        crate::typography::secondary(
-            tr!(
-                "remote.invite.expires",
-                time = crate::time::format_countdown(remaining)
-            ),
-            compact,
-            cx,
-        ),
-        kids!(
-            h_flex().gap_2().flex_wrap(),
-            Button::new("remote-copy-invitation")
-                .ghost_outline_compact()
-                .label(tr!("remote.invite.copy"))
-                .on_click(move |_, window, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                    window.notify_info(tr!("remote.invite.copied"), cx);
-                }),
-            new_invitation_button(on_new).ghost().outline()
-        )
+    let expires = tr_s!(
+        "remote.invite.expires",
+        time = crate::time::format_countdown(remaining)
     );
-    beside_qr(
-        "remote-invitation-qr",
-        reflow,
-        text,
-        link,
-        compact,
-        window,
-        cx,
-    )
-    .p(px(crate::material::CARD_INSET))
-    .dbg("remote-invitation")
-}
-
-pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &App) -> AnyElement {
-    kids!(
-        group_row(cx).dbg("remote-invitation-expired"),
-        div()
-            .grow_min()
-            .text_body(compact, cx)
-            .child(tr!("remote.invite.expired")),
-        new_invitation_button(on_new).primary()
-    )
-    .into_any_element()
-}
-
-pub(crate) struct AccessSection {
-    store: Entity<WorkspaceStore>,
-    resolve: Resolve,
-    pairing_switch: bool,
-    observer: SpacesObserver,
-    ticker: Option<Task<()>>,
-    motion: crate::motion::owned::Owned,
-}
-
-impl AccessSection {
-    pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
-        resolve: Resolve,
-        pairing_switch: bool,
-    ) -> Self {
-        Self {
-            store,
-            resolve,
-            pairing_switch,
-            observer: SpacesObserver::default(),
-            ticker: None,
-            motion: Default::default(),
-        }
-    }
-
-    fn invitation(
-        &mut self,
-        spaces: &Entity<Spaces>,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let model = spaces.read(cx);
-        let invitation = model.invitation(cx);
-        let group = model.group().map(|group| group.name.clone());
-        let on_new: NewInvitation = Rc::new(clone_move!(spaces => move |window, cx| {
-            let task = spaces.update(cx, |spaces, cx| {
-                spaces.act_hosting(HostingAction::NewInvitation, cx)
-            });
-            report("remote.failed", task, window, cx);
-        }));
-        super::sync_countdown(&mut self.ticker, invitation.is_some(), cx);
-        let expired = invitation.is_none().then_some(());
-        let live = crate::motion::shown(
-            "remote-invitation-live",
-            invitation.map(|(link, remaining)| (link, remaining, group)),
-            window,
-            cx,
-        )
-        .map(|shown| {
-            let (link, remaining, group) = &shown.value;
-            shown.fold(invitation_card(
-                link,
-                *remaining,
-                group.as_deref(),
-                self.motion
-                    .reflow_in("remote-invitation-qr", u64::from(compact), window, cx),
-                compact,
-                on_new.clone(),
-                window,
-                cx,
-            ))
-        });
-        let expired = crate::motion::shown("remote-invitation-expired", expired, window, cx)
-            .map(|shown| shown.fold(expired_invitation_row(compact, on_new, cx)));
-        settings_group(
-            tr!("remote.invite.title"),
-            live.into_iter().chain(expired).collect(),
-            cx,
-        )
-    }
-
-    fn devices(
-        &self,
-        spaces: &Entity<Spaces>,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let model = spaces.read(cx);
-        let (known, devices) = (model.spaces().to_vec(), model.devices().to_vec());
-        let space_name = |space_id: &str| {
-            known
-                .iter()
-                .find(|space| space.id == space_id)
-                .map(|space| space.name.clone())
-        };
-        let group = model.group().map(|group| group.name.clone());
-        let rows = if devices.is_empty() {
-            vec![(SharedString::from("devices-empty"), None)]
+    let standing = match by {
+        Some(by) => format!("{expires} · {}", tr!("remote.invite.by", name = by)),
+        None => expires,
+    };
+    let qr_open = window.use_keyed_state("remote-invitation-qr-open", cx, |_, _| false);
+    let shows_qr = !compact || *qr_open.read(cx);
+    let toggle_qr = compact.then(|| {
+        let label = if shows_qr {
+            tr!("spaces.machines.hide_qr")
         } else {
-            devices
-                .into_iter()
-                .map(|device| (ss!("device-{}", device.id), Some(device)))
-                .collect()
+            tr!("spaces.machines.show_qr")
         };
-        let reflow = self
-            .motion
-            .reflow_in("remote-devices", u64::from(compact), window, cx);
-        let rows = crate::motion::keyed(
-            "remote-devices",
-            rows,
-            window,
+        quiet_action(
+            Button::new_dbg("remote-invitation-show-qr").label(label),
             cx,
-            |_, device, window, cx| {
-                let Some(device) = device else {
-                    return empty_row(tr!("remote.devices.empty"), cx).into_any_element();
-                };
-                let space = match &device.access {
-                    DeviceAccess::Space { space_id } => space_name(space_id),
-                    DeviceAccess::Full => None,
-                };
-                let in_group = group.clone().filter(|_| {
-                    device.access == DeviceAccess::Full
-                        && tcode_client::pairing::valid_host_id(&device.id)
-                });
-                let status_color = crate::motion::step(
-                    (ss!("device-status-{}", device.id), "color"),
-                    match &device.path {
-                        Some(_) => cx.theme().success_foreground,
-                        None => cx.theme().muted_foreground,
-                    },
-                    window,
-                    cx,
-                );
-                let path = crate::motion::cross_fade(
-                    ss!("device-path-{}", device.id),
-                    super::path_label(device.path.as_ref()),
-                    window,
-                    cx,
-                    move |label, _, cx| {
-                        div()
-                            .text_secondary(compact, cx)
-                            .text_color(status_color)
-                            .child(fade_text(label.clone()))
-                            .into_any_element()
-                    },
-                );
-                let spaces = spaces.clone();
-                let id = device.id.clone();
-                let name = device.name.clone();
-                let revoke = move |window: &mut Window, cx: &mut App| {
-                    let task = spaces.update(cx, |spaces, cx| {
-                        spaces.act_hosting(HostingAction::RevokeDevice(id.clone()), cx)
-                    });
-                    report("remote.devices.revoke_failed", task, window, cx);
-                };
-                kids!(
-                    row_frame(compact, cx),
-                    kids!(
-                        h_flex().grow_min().gap_2().items_center(),
-                        row_labels(
-                            super::device_label(&device.name, device.platform.as_deref()),
-                            device.protocol_version.map(|protocol| {
-                                super::version_label(
-                                    device.app_version.as_deref().unwrap_or_default(),
-                                    protocol,
-                                )
-                                .into()
-                            }),
-                            None,
-                            compact,
-                            cx,
-                        ),
-                        ..space.map(|name| super::spaces::member_badge(&name, cx))
-                    ),
-                    reflow.part(
-                        format!("controls-{}", device.id),
-                        kids!(
-                            h_flex()
-                                .gap_3()
-                                .items_center()
-                                .when(compact, |controls| controls.w_full().justify_between()),
-                            path,
-                            Button::new(ss!("revoke-{}", device.id))
-                                .ghost_compact()
-                                .danger()
-                                .label(tr!("remote.devices.revoke"))
-                                .on_click(move |_, window, cx| match in_group.clone() {
-                                    Some(group) => super::group::confirm_group_removal(
-                                        name.clone(),
-                                        group,
-                                        revoke.clone(),
-                                        window,
-                                        cx,
-                                    ),
-                                    None => super::confirm_destructive(
-                                        tr_s!("remote.devices.revoke_title", name = name.clone()),
-                                        tr_s!("remote.devices.revoke_description"),
-                                        tr_s!("remote.devices.revoke"),
-                                        revoke.clone(),
-                                        window,
-                                        cx,
-                                    ),
-                                })
-                        ),
-                    )
-                )
-                .into_any_element()
-            },
-        );
-        reflow.render(settings_group(
-            tr!("remote.devices.section"),
-            vec![rows.render(v_flex().w_full())],
+        )
+        .on_click(move |_, _, cx| {
+            qr_open.update(cx, |open, cx| {
+                *open = !*open;
+                cx.notify();
+            })
+        })
+    });
+    let buttons = kids!(
+        h_flex()
+            .flex_none()
+            .max_w_full()
+            .gap_2()
+            .flex_wrap()
+            .items_center(),
+        Button::new_dbg("remote-copy-invitation")
+            .ghost_outline_compact()
+            .label(tr!("remote.invite.copy"))
+            .on_click(move |_, window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                window.notify_info(tr!("remote.invite.copied"), cx);
+            }),
+        ..actions,
+        ..toggle_qr
+    );
+    let text = kids!(
+        v_flex().w_full().grow_min().gap_2(),
+        kids!(
+            v_flex().w_full().min_w_0(),
+            fade_mono(link.to_owned(), compact, cx),
+            crate::typography::secondary(standing, compact, cx)
+        ),
+        buttons
+    );
+    flat_row(v_flex(), compact, cx)
+        .child(beside_qr(
+            "remote-invitation-qr",
+            reflow,
+            text,
+            shows_qr.then_some(link),
+            compact,
+            window,
             cx,
         ))
-    }
+        .dbg("remote-invitation")
 }
 
-impl gpui::Render for AccessSection {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = crate::window_seam::window_is_compact(window, cx);
-        let spaces = (self.resolve)(&self.store, cx);
-        self.observer.watch(spaces.as_ref(), cx);
-        let loaded = spaces.filter(|spaces| spaces.read(cx).loaded());
-        let Some(shown) = crate::motion::shown("remote-access", loaded, window, cx) else {
-            super::sync_countdown(&mut self.ticker, false, cx);
-            return crate::empty();
-        };
-        let spaces = shown.value.clone();
-        let accepting = spaces.read(cx).accepting();
-        let gap = crate::material::section_gap(cx);
-        let mut column = v_flex().w_full().dbg("remote-access");
-        if self.pairing_switch {
-            let switch = spaces.clone();
-            column = column.child(div().pb(gap).child(settings_group(
-                tr!("remote.host.section"),
-                vec![
-                    ToggleRow::new(
-                        "headless-pairing-enabled",
-                        tr!("remote.pairing.title"),
-                        accepting,
-                        compact,
-                        move |enabled: &bool, window, cx| {
-                            let task = switch.update(cx, |spaces, cx| {
-                                spaces.act_hosting(HostingAction::SetEnabled(*enabled), cx)
-                            });
-                            report("remote.failed", task, window, cx);
-                        },
-                    )
-                    .into_any_element(),
-                ],
-                cx,
-            )));
-        }
-        if !accepting {
-            super::sync_countdown(&mut self.ticker, false, cx);
-        }
-        let invitation = crate::motion::shown_if("remote-invitation-group", accepting, window, cx)
-            .map(|fold| {
-                fold.fold(
-                    div()
-                        .pb(gap)
-                        .child(self.invitation(&spaces, compact, window, cx)),
-                )
-            });
-        column = kids!(
-            column,
-            ..invitation,
-            self.devices(&spaces, compact, window, cx)
-        );
-        shown.fold(column)
-    }
+pub(super) fn no_invitation_row(create: Button, compact: bool, cx: &App) -> gpui::Div {
+    flat_row(h_flex().items_center(), compact, cx)
+        .dbg("remote-invitation-none")
+        .child(create)
 }

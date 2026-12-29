@@ -25,21 +25,17 @@ mod hosting;
 #[cfg(feature = "remote-hosting")]
 mod traverse;
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
-#[expect(dead_code)]
 mod connection;
 mod group;
 mod qr;
 pub(crate) mod spaces;
 mod updates;
 
-#[cfg(target_family = "wasm")]
-pub(crate) use access::AccessSection;
+pub(crate) use connection::ConnectionSection;
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
-pub use hosting::{HostingPanel, RemoteController, machine_name};
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+pub use hosting::{RemoteController, machine_name};
 pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
@@ -306,7 +302,6 @@ fn report<T: 'static>(
     window.report_err(task, move |error| tr!(failed, error = error).into(), cx);
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn sync_countdown<V: 'static>(
     ticker: &mut Option<gpui::Task<()>>,
     live: bool,
@@ -328,24 +323,6 @@ fn sync_countdown<V: 'static>(
         (false, true) => *ticker = None,
         _ => {}
     }
-}
-
-fn footnote_with_docs(
-    text: impl Into<SharedString>,
-    anchor: &str,
-    compact: bool,
-    cx: &App,
-) -> gpui::Div {
-    crate::settings_rows::footnote(text, compact, cx)
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap_1()
-        .child(crate::settings_rows::external_link(
-            format!("remote-docs-{anchor}"),
-            tr!("remote.learn_more").into(),
-            format!("https://github.com/Tryanks/tcode/blob/main/docs/remote.md#{anchor}"),
-        ))
 }
 
 fn confirm_destructive(
@@ -1378,24 +1355,19 @@ impl RemotePanel {
             InvitationOffer::Live {
                 invitation,
                 remaining,
-            } => Some((
-                invitation.url(),
-                *remaining,
-                spaces::local(cx)
-                    .and_then(|spaces| spaces.read(cx).group().map(|group| group.name.clone())),
-            )),
+            } => Some((invitation.url(), *remaining)),
             _ => None,
         };
         let live = crate::motion::shown("hosts-invite-live", live, window, cx).map(|shown| {
-            let (link, remaining, group) = &shown.value;
+            let (link, remaining) = &shown.value;
             shown.fold(access::invitation_card(
                 link,
                 *remaining,
-                group.as_deref(),
+                None,
+                vec![access::new_invitation_button(hosting::new_invitation())],
                 self.motion
                     .reflow_in("hosts-invite-qr", u64::from(compact), window, cx),
                 compact,
-                hosting::new_invitation(),
                 window,
                 cx,
             ))
@@ -1405,7 +1377,13 @@ impl RemotePanel {
             offer == InvitationOffer::Expired,
             window,
             cx,
-            |_, cx| access::expired_invitation_row(compact, hosting::new_invitation(), cx),
+            |_, cx| {
+                access::no_invitation_row(
+                    access::new_invitation_button(hosting::new_invitation()),
+                    compact,
+                    cx,
+                )
+            },
         );
         let note = matches!(
             offer,
@@ -1847,7 +1825,15 @@ impl RemotePanel {
             .map_or((host.name.clone(), host.label.clone()), |machine| {
                 (machine.name.clone(), machine.label.clone())
             });
-        group::open_label(spaces, &host.host_id, &name, label.as_deref(), window, cx);
+        group::open_label(
+            spaces,
+            vec![group_id],
+            &host.host_id,
+            &name,
+            label.as_deref(),
+            window,
+            cx,
+        );
     }
 
     #[cfg(not(any(feature = "remote-hosting", target_family = "wasm")))]

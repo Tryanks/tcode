@@ -256,6 +256,12 @@ impl Glide {
         .into_any_element()
     }
 
+    pub(crate) fn flat_pill(&self, cx: &App) -> AnyElement {
+        let mut pill = div()
+            .rounded(outlined_radius(cx) - px(1.))
+            .bg(cx.theme().muted);
+        self.mark(|_, item, _| item, pill.style().clone())
+    }
     pub(crate) fn pill(&self, dim: bool, cx: &App) -> AnyElement {
         let raised = raised_segment(cx);
         let mut pill = div()
@@ -801,6 +807,38 @@ pub(crate) fn segment_list<E: Styled>(list: E) -> E {
         .flex_shrink_0()
         .gap(px(SEGMENT_GAP))
         .p(px(TRACK_INSET))
+}
+
+fn outlined_radius(cx: &App) -> Pixels {
+    cx.theme().tokens.radius.sm
+}
+
+pub(crate) fn outlined_segment<E: Styled>(el: E, hover_fill: Hsla, cx: &App) -> E {
+    el.relative()
+        .h_full()
+        .rounded(outlined_radius(cx) - px(1.))
+        .bg(hover_fill)
+}
+
+pub(crate) fn outlined_track<E: IntoElement + Styled>(
+    id: impl Into<ElementId>,
+    list: E,
+    compact: bool,
+    cx: &App,
+) -> ScrollArea<Stateful<Div>> {
+    let height = px(if compact { 34. } else { 26. });
+    div()
+        .id((id.into(), "viewport"))
+        .flex()
+        .h(height)
+        .min_h(height)
+        .min_w_0()
+        .rounded(outlined_radius(cx))
+        .border_1()
+        .border_color(cx.theme().border)
+        .overflow_x_scroll_area()
+        .wheel_sideways()
+        .child(list.flex().h_full().min_w_full().flex_shrink_0())
 }
 
 pub(crate) fn segmented_track(

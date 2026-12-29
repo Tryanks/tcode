@@ -55,7 +55,6 @@ struct MachineUpdate {
 #[derive(Default)]
 pub(super) struct MachineUpdates {
     machines: HashMap<String, MachineUpdate>,
-    awaiting: Vec<(Vec<String>, async_channel::Sender<()>)>,
 }
 
 struct Shared(Entity<MachineUpdates>);
@@ -141,7 +140,6 @@ impl MachineUpdates {
                     if let Some(update) = updates.machines.get_mut(&id) {
                         update.shown = shown;
                     }
-                    updates.release_awaiting();
                     cx.notify();
                 });
                 if kept.is_err() || !again {
@@ -159,30 +157,6 @@ impl MachineUpdates {
             },
         );
         cx.notify();
-    }
-
-    pub(super) fn answered(&mut self, machines: Vec<String>, cx: &mut Context<Self>) -> Task<()> {
-        let (done, answered) = async_channel::bounded(1);
-        self.awaiting.push((machines, done));
-        self.release_awaiting();
-        cx.spawn(async move |_, _| {
-            let _ = answered.recv().await;
-        })
-    }
-
-    fn release_awaiting(&mut self) {
-        let machines = &self.machines;
-        self.awaiting.retain(|(awaited, done)| {
-            let asking = awaited.iter().any(|machine| {
-                machines
-                    .get(machine)
-                    .is_some_and(|update| matches!(update.shown, Shown::Asking))
-            });
-            if !asking {
-                let _ = done.try_send(());
-            }
-            asking
-        });
     }
 }
 

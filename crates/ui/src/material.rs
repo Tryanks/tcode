@@ -1110,6 +1110,155 @@ pub fn marked_status_chip(mark: Hsla, label: impl Into<SharedString>, cx: &App) 
         .child(crate::widgets::fade_text(label.into()))
 }
 
+pub fn tag(label: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .px(px(4.))
+        .rounded(theme.tokens.radius.sm)
+        .border_1()
+        .border_color(theme.border)
+        .text_token(&theme.tokens.typography.xs)
+        .font_normal()
+        .text_color(theme.muted_foreground)
+        .child(label.into())
+}
+
+pub fn flat_row<E: Styled>(row: E, compact: bool, cx: &App) -> E {
+    row.w_full()
+        .min_h(px(if compact { TOUCH_TARGET } else { 36. }))
+        .py(px(8.))
+        .gap(px(10.))
+        .border_t_1()
+        .border_color(cx.theme().border)
+}
+
+#[derive(Clone)]
+pub enum MachineFace {
+    Glyph(crate::icon::IconName),
+    Text(SharedString),
+}
+
+impl MachineFace {
+    pub fn named(title: &str, icon: Option<&str>) -> Self {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        Self::Text(icon.map_or_else(
+            || {
+                title
+                    .trim()
+                    .graphemes(true)
+                    .next()
+                    .unwrap_or_default()
+                    .to_uppercase()
+                    .into()
+            },
+            |icon| icon.to_owned().into(),
+        ))
+    }
+}
+
+pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
+    let theme = cx.theme();
+    let square = gpui_base::h_flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(theme.tokens.radius.sm)
+        .bg(theme.muted)
+        .text_token(&theme.tokens.typography.xs)
+        .font_semibold()
+        .text_color(theme.foreground);
+    match face {
+        MachineFace::Glyph(icon) => {
+            square.child(crate::icon::Icon::new(icon.clone()).size(size * 0.6))
+        }
+        MachineFace::Text(text) => square.child(text.clone()),
+    }
+}
+
+pub fn flat_section(
+    caption: impl Into<SharedString>,
+    actions: Vec<gpui::AnyElement>,
+    rows: Vec<gpui::AnyElement>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .child(
+            h_flex()
+                .w_full()
+                .pb(theme.tokens.spacing.xs)
+                .gap(px(10.))
+                .items_center()
+                .text_token(&theme.tokens.typography.xs)
+                .text_color(theme.muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(crate::widgets::fade_text(caption.into())),
+                )
+                .children(actions),
+        )
+        .children(rows)
+}
+
+pub fn flat_children(children: impl IntoElement, cx: &App) -> Div {
+    div().w_full().pl(px(6.)).child(
+        div()
+            .w_full()
+            .pl(px(12.))
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(children),
+    )
+}
+
+pub fn flat_labels(
+    title: impl IntoElement,
+    line: Option<SharedString>,
+    compact: bool,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .w_full()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_body(compact, cx)
+                .font_medium()
+                .child(title),
+        )
+        .children(line.map(|line| crate::typography::secondary(line, compact, cx)))
+}
+
+pub fn flat_note(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div {
+    flat_row(h_flex().items_center(), compact, cx)
+        .text_secondary(compact, cx)
+        .child(text.into())
+}
+
+pub fn quiet_action(button: Button, cx: &App) -> Button {
+    button
+        .text()
+        .compact()
+        .text_color(cx.theme().muted_foreground)
+}
+
+pub fn group_chip(id: impl Into<SharedString>, name: SharedString, selected: bool) -> Button {
+    let chip = Button::new_dbg(id).label(name).compact().chip();
+    if selected {
+        chip.secondary().font_semibold()
+    } else {
+        chip.ghost().outline()
+    }
+}
+
 pub(crate) fn tracked_uppercase(text: &str) -> Div {
     gpui_base::h_flex().gap(px(0.84)).children(
         text.to_uppercase()

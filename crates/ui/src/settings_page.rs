@@ -155,7 +155,7 @@ const fn device_or_machine() -> SectionGroup {
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 struct RemotePanels {
-    remote: gpui::AnyView,
+    remote: Entity<crate::remote::ConnectionSection>,
     spaces: Entity<crate::remote::SpacesSection>,
     #[cfg(feature = "remote-hosting")]
     machine_spaces: Entity<crate::remote::SpacesSection>,
@@ -167,24 +167,11 @@ struct RemotePanels {
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 impl RemotePanels {
     fn new(store: &Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) -> Self {
-        #[cfg(feature = "remote-hosting")]
-        let (remote, resolve): (gpui::AnyView, crate::remote::spaces::Resolve) = (
-            cx.new(|cx| crate::remote::HostingPanel::new(store.clone(), window, cx))
-                .into(),
-            crate::remote::spaces::this_machine,
-        );
         #[cfg(not(feature = "remote-hosting"))]
-        let (remote, resolve): (gpui::AnyView, crate::remote::spaces::Resolve) = {
-            let _ = window;
-            let resolve: crate::remote::spaces::Resolve = crate::remote::spaces::for_store;
-            (
-                cx.new(|_| crate::remote::AccessSection::new(store.clone(), resolve, true))
-                    .into(),
-                resolve,
-            )
-        };
+        let _ = window;
+        let resolve = crate::remote::spaces::for_store;
         Self {
-            remote,
+            remote: cx.new(|_| crate::remote::ConnectionSection::new(store.clone(), resolve)),
             spaces: cx.new(|_| crate::remote::SpacesSection::new(store.clone(), resolve)),
             #[cfg(feature = "remote-hosting")]
             machine_spaces: cx.new(|_| {
