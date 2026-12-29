@@ -756,7 +756,7 @@ fn settings_restart_waits_for_the_running_turn() {
 }
 
 #[test]
-fn commands_holding_back_a_steer_are_moved_to_the_background() {
+fn calls_holding_back_a_steer_are_moved_to_the_background() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-steer-background-test");
     stored_thread(
@@ -772,7 +772,17 @@ fn commands_holding_back_a_steer_are_moved_to_the_background() {
     let moved = |cx: &mut TestAppContext, id: &str| matches!(actor.next_command(cx), SessionCommand::MoveToBackground { item_id } if item_id == id);
     let build = |id: &str| ev::started(item::cmd(id, "cargo build", ItemStatus::InProgress));
 
-    actor.play([build("toolu-build")]);
+    let explore = |id: &str| {
+        ev::started(item::subagent(
+            id,
+            None,
+            "Explore",
+            "Find the caller",
+            ItemStatus::InProgress,
+        ))
+    };
+
+    actor.play([build("toolu-build"), explore("toolu-explore")]);
     actor.fence(cx, "steered");
     state.cmd_ok(
         cx,
@@ -786,10 +796,12 @@ fn commands_holding_back_a_steer_are_moved_to_the_background() {
         panic!("steer goes out first");
     };
     assert!(moved(cx, "toolu-build"));
+    assert!(moved(cx, "toolu-explore"));
 
-    actor.play([build("toolu-test")]);
+    actor.play([build("toolu-test"), explore("toolu-review")]);
     actor.fence(cx, "steered");
     assert!(moved(cx, "toolu-test"));
+    assert!(moved(cx, "toolu-review"));
 
     actor.play([
         AgentEvent::SteerAccepted { request_id },
