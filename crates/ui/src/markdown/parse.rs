@@ -1,3 +1,4 @@
+use rushdown::as_type_data;
 use rushdown::parser::ParserExtension as _;
 
 use rushdown::ast::{
@@ -46,7 +47,8 @@ fn parse_document_inner(source: &str) -> ParsedDocument {
         rushdown::parser::Options::default(),
         rushdown::parser::gfm(rushdown::parser::GfmOptions::default())
             .and(super::math_parse::MathParser)
-            .and(super::math_parse::MathBlockParser),
+            .and(super::math_parse::MathBlockParser)
+            .and(super::directive::DirectiveParser),
     );
     let (arena, doc_ref) = parser.parse(source, rushdown::parser::ParseOptions::default());
     let mut root_starts = Vec::new();
@@ -109,6 +111,17 @@ fn block_node(
                 return None;
             }
             split_math_blocks(paragraph)
+        }
+        KindData::Extension(extension) => {
+            let directive = extension
+                .as_any()
+                .downcast_ref::<super::directive::DirectiveBlock>()?;
+            let lines = as_type_data!(node, Block)
+                .source()
+                .iter()
+                .map(|line| line.str(source))
+                .collect::<Vec<_>>();
+            return directive.node(&lines);
         }
         KindData::Heading(heading) => BlockNode::Heading {
             level: heading.level(),
@@ -308,6 +321,7 @@ fn inline_paragraph(arena: &Arena, parent: NodeRef, source: &str) -> Paragraph {
     for child in arena[parent].children(arena) {
         parse_inline(&mut paragraph, arena, child, source);
     }
+    paragraph.children = super::directive::with_source_marks(paragraph.children);
     paragraph
 }
 
@@ -318,6 +332,16 @@ fn parse_inline(
     source: &str,
 ) -> String {
     match arena[node_ref].kind_data() {
+        KindData::Extension(extension)
+            if let Some(directive) = extension
+                .as_any()
+                .downcast_ref::<super::directive::DirectiveSpan>() =>
+        {
+            let node = directive.node();
+            let label = node.text.to_string();
+            paragraph.children.push(node);
+            label
+        }
         KindData::Extension(extension) => {
             let Some(math) = extension
                 .as_any()
@@ -422,7 +446,7 @@ fn merge_children_with_mark(
         let mut child_paragraph = Paragraph::default();
         text.push_str(&parse_inline(&mut child_paragraph, arena, child, source));
         for node in child_paragraph.children {
-            if node.math.is_some() {
+            if node.math.is_some() || node.directive.is_some() {
                 push_merged(paragraph, &mut merged_text, &mut merged_marks, mark.clone());
                 paragraph.children.push(node);
                 continue;

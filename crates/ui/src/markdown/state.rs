@@ -87,6 +87,9 @@ pub struct MarkdownState {
     pub(super) math_sources: std::collections::HashSet<String>,
     pub(super) diagram_sources: std::collections::HashSet<String>,
     pub(super) diagrams: mermaid::Diagrams,
+    pub(super) pages: HashMap<String, crate::chat::components::visualize::Visual>,
+    pub(super) page_resizes: Vec<gpui::Subscription>,
+    held: String,
     pub(super) streaming: bool,
     last_append_burst: bool,
     pub(super) link_press_origin: Option<Point<Pixels>>,
@@ -155,6 +158,9 @@ impl MarkdownState {
             math_sources: Default::default(),
             diagram_sources: Default::default(),
             diagrams: mermaid::Diagrams::default(),
+            pages: HashMap::new(),
+            page_resizes: Vec::new(),
+            held: String::new(),
             streaming: false,
             last_append_burst: false,
             link_press_origin: None,
@@ -209,8 +215,16 @@ impl MarkdownState {
         if text.is_empty() {
             return;
         }
+        let shown = self.text.len();
+        self.text.push_str(&std::mem::take(&mut self.held));
         self.text.push_str(text);
-        self.reparse_append(cx);
+        if self.streaming {
+            let whole = super::directive::unfinished_from(&self.text).max(shown);
+            self.held = self.text.split_off(whole);
+        }
+        if self.text.len() > shown {
+            self.reparse_append(cx);
+        }
     }
 
     pub fn set_streaming(&mut self, streaming: bool, cx: &mut Context<Self>) {
@@ -218,6 +232,10 @@ impl MarkdownState {
             return;
         }
         self.streaming = streaming;
+        if !streaming && !self.held.is_empty() {
+            self.text.push_str(&std::mem::take(&mut self.held));
+            self.reparse_append(cx);
+        }
         cx.notify();
     }
 
@@ -228,6 +246,9 @@ impl MarkdownState {
         self.math_sources.clear();
         self.diagram_sources.clear();
         self.diagrams = mermaid::Diagrams::default();
+        self.pages.clear();
+        self.page_resizes.clear();
+        self.held.clear();
         self.text.clear();
         self.text.push_str(text);
         self.reparse_reset(cx);
@@ -558,6 +579,10 @@ impl MarkdownState {
         }
         let items = self.items_of(path);
         self.remeasure(items, cx);
+    }
+
+    pub(super) fn remeasure_all(&mut self, cx: &mut Context<Self>) {
+        self.remeasure(0..self.items.len(), cx);
     }
 
     fn remeasure(&mut self, items: Range<usize>, cx: &mut Context<Self>) {

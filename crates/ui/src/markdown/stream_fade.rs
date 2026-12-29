@@ -351,7 +351,8 @@ fn same_code_lines(
             BlockNode::Root { children }
             | BlockNode::Blockquote { children }
             | BlockNode::List { children, .. }
-            | BlockNode::ListItem { children, .. } => Some(children),
+            | BlockNode::ListItem { children, .. }
+            | BlockNode::Directive { children, .. } => Some(children),
             _ => None,
         }
     }

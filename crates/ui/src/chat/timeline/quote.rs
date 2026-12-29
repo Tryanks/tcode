@@ -150,14 +150,12 @@ impl TimelineView {
                             return false;
                         };
                         entry.id == source.entry_id
-                            && crate::markdown::parse::parse_document(
-                                &crate::chat::model::assistant_markdown(markdown),
-                            )
-                            .root
-                            .visible_text()
-                            .text
-                            .get(source.span.clone())
-                            .is_some_and(|passage| same_passage(passage, &text))
+                            && crate::markdown::parse::parse_document(markdown)
+                                .root
+                                .visible_text()
+                                .text
+                                .get(source.span.clone())
+                                .is_some_and(|passage| same_passage(passage, &text))
                     })
                 },
                 cx,
