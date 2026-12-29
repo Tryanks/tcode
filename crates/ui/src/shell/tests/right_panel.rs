@@ -281,10 +281,9 @@ fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppCon
             "link",
             agent::ItemContent::ToolCall {
                 name: "mcp__tcode_pull_requests__link_pull_request".into(),
-                input: serde_json::json!({"url": "https://github.com/acme/api/pull/3"}),
-                output: (status == agent::ItemStatus::Completed).then(|| {
-                    r#"{"host":"github.com","repository":"acme/api","number":3,"url":"https://github.com/acme/api/pull/3","alreadyLinked":false,"wasLinked":false}"#.into()
-                }),
+                input: serde_json::json!({"url": "https://github.com/Acme/api/pull/3"}),
+                output: (status == agent::ItemStatus::Completed)
+                    .then(|| r#"{"alreadyLinked":false}"#.into()),
                 status,
                 image_reads: Vec::new(),
                 family: None,

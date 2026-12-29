@@ -60,6 +60,7 @@ pub struct SearchFilter {
 pub struct SearchHit {
     pub hit: SessionSearchHit,
     pub position: u64,
+    pub ts: Option<u64>,
     pub kind: SearchKind,
 }
 
@@ -155,6 +156,7 @@ impl SessionSearch {
                 ..ThreadHits::default()
             };
             let mut turn_rows: HashMap<usize, usize> = HashMap::new();
+            let first_hit = results.hits.len();
             let visited = self
                 .store
                 .visit_search_matches(&meta.id, &folded, |matched| {
@@ -193,12 +195,22 @@ impl SessionSearch {
                         results.hits.push(SearchHit {
                             hit: protocol_hit(meta, &matched, snippet),
                             position: matched.position,
+                            ts: None,
                             kind,
                         });
                     }
                     true
                 });
-            if let Err(error) = visited {
+            let timed = visited.and_then(|()| {
+                results.hits[first_hit..].iter_mut().try_for_each(|hit| {
+                    let row = self
+                        .store
+                        .read_rows(&meta.id, hit.position..hit.position + 1)?;
+                    hit.ts = row.records.first().and_then(|record| record.ts);
+                    Ok(())
+                })
+            });
+            if let Err(error) = timed {
                 results.unreadable.push(unreadable_session(meta, &error));
             }
             if thread.hits > 0 {

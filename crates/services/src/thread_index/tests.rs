@@ -98,7 +98,7 @@ fn an_entry_keeps_the_position_that_first_recorded_it() {
 }
 
 #[test]
-fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
+fn an_outline_picks_headings_outside_fences() {
     let mut thread = Thread::default();
     thread.turn(
         1,
@@ -110,11 +110,6 @@ fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
         "And the relay?",
         "Short answer first line.\nSecond line about IrohEndpoint in src/transport.rs.\n```\n# not a heading\n```",
     );
-    thread.turn(
-        3,
-        "Ship it?",
-        "# Summary\nShip it in #929 after commit abc1234def; src/transport.rs is done and IrohEndpoint is final.",
-    );
     let log = thread.index();
     let coarse = outline(&log, OutlineLevel::Coarse, None, 64 * 1024);
     assert_eq!(coarse.turns[0].headings, ["Decision", "Why"]);
@@ -122,8 +117,122 @@ fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
         coarse.turns[1].headings.is_empty(),
         "fenced text is not a heading"
     );
-    assert_eq!(coarse.turns[2].commits_and_prs, ["#929", "abc1234def"]);
-    assert_eq!(coarse.hints, ["IrohEndpoint", "src/transport.rs", "#929"]);
+}
+
+#[test]
+fn an_outline_lists_a_pull_request_only_where_the_text_names_one() {
+    let mut thread = Thread::default();
+    thread.turn(
+        1,
+        "Fix #12 and the #333 border",
+        "Opened PR #929 for issue #41, see https://github.com/o/r/pull/929/files#diff-1.",
+    );
+    for (id, output) in [
+        ("c1", "Merged pull request o/r#930 (Fix it)"),
+        (
+            "c2",
+            "Create a pull request by visiting https://github.com/o/r/pull/new/fix",
+        ),
+        ("c3", "commit abc1234def\n    Close #17"),
+    ] {
+        thread.record(ev::completed(item::cmd_done(id, "run", output, Some(0))));
+    }
+    let outline = outline(&thread.index(), OutlineLevel::Turns, None, 64 * 1024);
+    assert_eq!(
+        outline.turns[0].commits_and_prs,
+        [
+            "#929",
+            "https://github.com/o/r/pull/929",
+            "o/r#930",
+            "abc1234def"
+        ]
+    );
+}
+
+#[test]
+fn a_segmented_turn_gives_its_activity_once_in_its_segments() {
+    let mut thread = Thread::default();
+    thread.record(ev::user("u1", "Build it"));
+    thread.record(ev::turn_started("turn-1"));
+    thread.record(ev::assistant("a1", "Building."));
+    thread.record(ev::completed(item::cmd_done("c1", "make", "", Some(0))));
+    thread.record(ev::assistant("a2", "Reading."));
+    thread.record(ev::completed(ThreadItem::new("t1", tool(Some("")))));
+    let log = thread.index();
+    let commands = |commands: &[OutlineCommand]| -> Vec<String> {
+        commands.iter().map(|c| c.command_head.clone()).collect()
+    };
+
+    let turn = &outline(&log, OutlineLevel::Segments, None, 64 * 1024).turns[0];
+    let [first, second] = turn.segments.as_slice() else {
+        panic!("{turn:?}");
+    };
+    assert_eq!(commands(&first.commands), ["make"]);
+    assert_eq!(
+        (&second.tools[..], &second.files[..]),
+        (
+            &["read_file".to_owned()][..],
+            &["src/lib.rs".to_owned()][..]
+        )
+    );
+    assert!(turn.commands.is_empty() && turn.tools.is_empty() && turn.files.is_empty());
+
+    let turn = &outline(&log, OutlineLevel::Turns, None, 64 * 1024).turns[0];
+    assert_eq!(commands(&turn.commands), ["make"]);
+}
+
+#[test]
+fn a_turn_names_its_final_reply_where_its_end_anchor_is_something_else() {
+    let mut thread = Thread::default();
+    thread.turn(1, "Is it done?", "Not yet.");
+    thread.record(ev::user("u2", "And now?"));
+    thread.record(ev::turn_started("turn-2"));
+    let reply = thread.record(ev::assistant("a2", "Done."));
+    let action = thread.record(AgentEvent::ControlAction(
+        agent::test_support::control_action("other", "Lead", "notify_when"),
+    ));
+    let turns = outline(&thread.index(), OutlineLevel::Coarse, None, 64 * 1024).turns;
+    assert_eq!(turns[0].reply_anchor, None);
+    assert_eq!(
+        (turns[1].end_anchor, turns[1].reply_anchor),
+        (action, Some(reply))
+    );
+}
+
+#[test]
+fn a_read_that_finds_nothing_names_the_entries_to_read_instead() {
+    let mut thread = Thread::default();
+    let user = thread.record(ev::user("u1", "Look"));
+    let started = thread.record(ev::turn_started("turn-1"));
+    let call = thread.record(ev::started(ThreadItem::new("t1", tool(None))));
+    let reply = thread.record(ev::assistant("a1", "Looking."));
+    let result = thread.record(ev::completed(ThreadItem::new("t1", tool(Some("found")))));
+    let done = thread.record(ev::turn_done("turn-1"));
+    let log = thread.index();
+    let missed = |selection| {
+        let read = read(&log, selection, 4096);
+        assert!(read.entries.is_empty(), "{read:?}");
+        read.omitted.unwrap()
+    };
+
+    let note = missed(ReadSelection::Anchors(vec![started]));
+    assert!(
+        note.contains(&format!("{user} (user_message), {call} (tool_call)")),
+        "{note}"
+    );
+    let note = missed(ReadSelection::Range {
+        from: result,
+        to: u64::MAX,
+    });
+    assert!(
+        note.contains(&format!("continues the entry at {call} (tool_call)")),
+        "{note}"
+    );
+    let note = missed(ReadSelection::Anchors(vec![done]));
+    assert!(
+        note.contains(&format!("nearest: {reply} (assistant_message)")),
+        "{note}"
+    );
 }
 
 #[test]

@@ -174,13 +174,13 @@ fn mount(host: &mut mcp_host::Host) -> Mounted {
 control_dtos! {
     struct TerminalAnswer { terminal: u64, state: &'static str }
     struct TerminalFacts {
-        terminal: u64, title: String, state: &'static str, ?exit_code: i32, ?command: String,
+        terminal: u64, ?title: String, state: &'static str, ?exit_code: i32, ?command: String,
         ?label: String, by_model: bool,
     }
     struct ListAnswer { terminals: Vec<TerminalFacts>, limit: usize }
     struct ReadAnswer {
         terminal: u64, ?thread_id: String, ?title: String, state: &'static str, ?exit_code: i32,
-        redacted: usize, lines: usize, earlier_lines: usize, lost_lines: u64, text: String,
+        %redacted: usize, lines: usize, earlier_lines: usize, lost_lines: u64, text: String,
     }
 }
 
@@ -549,7 +549,7 @@ impl AppState {
                 let (state, exit_code) = state_of(entry);
                 TerminalFacts {
                     terminal: entry.id,
-                    title: entry.title(),
+                    title: entry.command.is_none().then(|| entry.title()),
                     state,
                     exit_code,
                     command: entry.command.clone(),

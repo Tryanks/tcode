@@ -91,7 +91,7 @@
     return ref;
   };
 
-  const resolve = (args) => {
+  const resolve = (args, reading) => {
     if (args.ref) {
       const ref = String(args.ref).replace(/^@/, "");
       const held = refs.get(ref);
@@ -101,7 +101,7 @@
           "ref " + ref + " is not on the page any more (the page navigated or re-rendered since your snapshot); take a new snapshot"
         );
       }
-      if (generation !== snapshotGeneration) {
+      if (!reading && generation !== snapshotGeneration) {
         throw new Error("the user acted on the page since your snapshot; take a new snapshot before using its refs");
       }
       return el;
@@ -136,6 +136,15 @@
     "cell", "columnheader", "rowheader", "checkbox", "radio", "switch", "tooltip", "generic",
   ]);
   const collapse = (text) => String(text || "").replace(/\s+/g, " ").trim();
+  const cut = (text, limit) => {
+    if (text.length <= limit) return text;
+    const head = text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+    return head + "…(+" + (text.length - head.length) + " chars)";
+  };
+  const HREF = 100;
+  const VALUE = 200;
+  const shortHref = (href) => (/^(data|javascript):/i.test(href) ? "" : cut(href, HREF));
+  const shortValue = (value) => cut(value, /^data:/i.test(value) ? 24 : VALUE);
   const textOf = (el) => {
     const text = collapse(el.innerText != null ? el.innerText : el.textContent);
     if (text) return text;
@@ -222,7 +231,7 @@
     return null;
   };
 
-  const nameOf = (el, role) => {
+  const labelOf = (el, role) => {
     const labelledby = el.getAttribute("aria-labelledby");
     if (labelledby) {
       const text = collapse(
@@ -255,12 +264,12 @@
       if (legend) return textOf(legend);
     }
     if (tag === "table" && el.caption) return textOf(el.caption);
-    if (NAMED_BY_CONTENT.has(role)) {
-      const text = textOf(el);
-      if (text) return text;
-    }
-    return collapse(el.getAttribute("title") || el.getAttribute("placeholder"));
+    return "";
   };
+  const nameOf = (el, role) =>
+    labelOf(el, role) ||
+    (NAMED_BY_CONTENT.has(role) && textOf(el)) ||
+    collapse(el.getAttribute("title") || el.getAttribute("placeholder"));
 
   const valueOf = (el, role) => {
     const tag = el.localName;
@@ -299,7 +308,6 @@
     if (el.required || el.getAttribute("aria-required") === "true") details.push("required");
     if (el.readOnly || el.getAttribute("aria-readonly") === "true") details.push("readonly");
     if (el === el.ownerDocument.activeElement && el !== el.ownerDocument.body) details.push("focused");
-    if (role === "generic") details.push("clickable");
     return details;
   };
 
@@ -313,19 +321,29 @@
       .replace(/\t/g, "\\t") +
     '"';
 
-  const line = (depth, el, role, name, value, details) => {
-    let text = "  ".repeat(depth) + "@" + refOf(el) + " " + role;
-    if (name) text += " " + quote(name);
-    if (value && value !== name) text += " value=" + quote(value);
-    if (details && details.length) text += " " + details.join(" ");
-    return text;
-  };
+  const ACTIONABLE = new Set([
+    "button", "link", "textbox", "searchbox", "checkbox", "radio", "switch", "slider", "spinbutton", "combobox",
+    "listbox", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "treeitem",
+  ]);
+  const DIALOG_ROLES = new Set(["dialog", "alertdialog"]);
+  const PARTS = new Set(["main", "navigation", "region", "form", "table", "iframe"]);
+  const STRUCTURE = new Set([
+    "main", "navigation", "banner", "contentinfo", "complementary", "region", "search", "dialog", "alertdialog",
+    "iframe", "table", "grid", "treegrid", "tree", "menu", "menubar", "tablist", "tabpanel", "toolbar", "listbox",
+    "radiogroup", "cell", "gridcell", "columnheader", "rowheader", "progressbar", "meter", "alert", "status",
+  ]);
+  const REPEATABLE = new Set(["text", "heading", "img"]);
+
+  const clickable = (el, style) =>
+    el.hasAttribute("onclick") ||
+    (el.hasAttribute("tabindex") && el.tabIndex >= 0) ||
+    (style.cursor === "pointer" && !!el.parentElement && getComputedStyle(el.parentElement).cursor !== "pointer");
+  const scrollable = (el, style) =>
+    el !== document.body &&
+    ((/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) ||
+      (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1));
 
   const outline = (root) => {
-    const lines = [];
-    const push = (text) => lines.push(text);
-    // The nodes a box's children render from: an open shadow root's, with
-    // its slots' assigned nodes, else its light children.
     const childNodes = (node) => {
       const source = node.shadowRoot || node;
       const out = [];
@@ -339,64 +357,241 @@
     };
     const directText = (nodes) => collapse(nodes.filter((node) => node.nodeType === 3).map((node) => node.data).join(" "));
 
-    // Emit `el`'s subtree at `depth`; whether it emitted any line.
-    const visit = (el, depth) => {
-      if (SKIPPED.has(el.localName) || el.getAttribute("aria-hidden") === "true") return false;
+    const box = (el, role, style, name, value, details, children) => {
+      let target = ACTIONABLE.has(role) && el.localName !== "option";
+      if (!target && role !== "text" && el.localName !== "option") {
+        if (role === "generic" || clickable(el, style)) {
+          target = true;
+          details.push("clickable");
+        }
+        if (scrollable(el, style)) {
+          target = true;
+          details.push("scrollable");
+        }
+      }
+      target = target || DIALOG_ROLES.has(role) || (!!name && PARTS.has(role));
+      return { el, role, name, value, details, children, target };
+    };
+    const folded = (node) => {
+      if (node.target || node.name || node.value || STRUCTURE.has(node.role) || node.children.length > 1) return [node];
+      if (node.details.length && node.role !== "heading") return [node];
+      return node.children;
+    };
+    const repeats = (node, text) =>
+      REPEATABLE.has(node.role) && !node.target && !node.value && !node.children.length && text.includes(node.name);
+
+    const visit = (el) => {
+      if (SKIPPED.has(el.localName) || el.getAttribute("aria-hidden") === "true") return [];
       const style = getComputedStyle(el);
-      if (style.display === "none") return false;
+      if (style.display === "none") return [];
       const invisible = style.visibility === "hidden" || style.visibility === "collapse";
       const role = invisible ? null : roleOf(el, style);
-      const nodes = childNodes(el);
       if (role === "iframe") {
         let inner = null;
         try {
           inner = el.contentDocument;
         } catch (_) {}
-        const name = nameOf(el, role) || el.getAttribute("src") || "";
-        if (!inner || !inner.body) {
-          push(line(depth, el, role, name, "", ["cross-origin"]));
-          return true;
-        }
-        push(line(depth, el, role, name, "", []));
-        visit(inner.body, depth + 1);
-        return true;
+        const name = nameOf(el, role) || shortHref(el.getAttribute("src") || "");
+        const open = inner && inner.body;
+        return [box(el, role, style, name, "", open ? [] : ["cross-origin"], open ? visit(inner.body) : [])];
       }
       if (role && LEAVES.has(role)) {
-        push(line(depth, el, role, nameOf(el, role), valueOf(el, role), detailsOf(el, role)));
-        return true;
+        const whole = valueOf(el, role);
+        const value = el === root ? whole : role === "link" ? shortHref(whole) : shortValue(whole);
+        return folded(box(el, role, style, nameOf(el, role), value, detailsOf(el, role), []));
       }
+      const nodes = childNodes(el);
+      let children = [];
+      for (const child of nodes) if (child.nodeType === 1) children.push(...visit(child));
       if (role) {
-        const at = lines.length;
-        push("");
-        let any = false;
-        for (const child of nodes) if (child.nodeType === 1 && visit(child, depth + 1)) any = true;
-        const name = nameOf(el, role) || (any ? directText(nodes) : invisible ? "" : textOf(el));
-        const text = line(depth, el, role, name, valueOf(el, role), detailsOf(el, role));
-        lines[at] = text;
-        return true;
+        const node = box(el, role, style, "", shortValue(valueOf(el, role)), detailsOf(el, role), children);
+        node.name = labelOf(el, role);
+        if (node.name) {
+          node.children = children.filter((child) => child.role !== "text" || child.name !== node.name);
+        } else if (!children.length) {
+          node.name = nameOf(el, role) || textOf(el);
+        } else {
+          const content = NAMED_BY_CONTENT.has(role) ? textOf(el) : "";
+          const rest = children.filter((child) => !repeats(child, content));
+          if (content && (node.target || !rest.length)) {
+            node.name = content;
+            node.children = rest;
+          } else {
+            node.name = directText(nodes) || collapse(el.getAttribute("title"));
+          }
+        }
+        node.target = node.target || (!!node.name && PARTS.has(role));
+        return folded(node);
       }
-      // A box with no role of its own: its children stand in its place,
-      // and its text is one line in its name.
-      const at = lines.length;
-      let any = false;
-      for (const child of nodes) if (child.nodeType === 1 && visit(child, depth)) any = true;
-      if (invisible) return any;
-      // A label's text is its control's name.
-      if (el.localName === "label" && el.control) return any;
-      const text = any ? directText(nodes) : textOf(el);
-      if (!text) return any;
-      const entry = line(depth, el, "text", text, "", []);
-      if (any) lines.splice(at, 0, entry);
-      else push(entry);
-      return true;
+      if (invisible || (el.localName === "label" && el.control)) return children;
+      const text = children.length ? directText(nodes) : textOf(el);
+      if (text) children.unshift({ el, role: "text", name: text, value: "", details: [], children: [], target: false });
+      return children;
     };
-    visit(root, 0);
-    return { text: lines.join("\n"), lines: lines.length };
+
+    const lines = [];
+    const flatten = (node, depth) => {
+      lines.push({ node, depth });
+      for (const child of node.children) flatten(child, depth + 1);
+    };
+    for (const node of visit(root)) flatten(node, 0);
+    return lines;
+  };
+
+  const line = ({ node, depth }) => {
+    let text = "  ".repeat(depth) + (node.target ? "@" + refOf(node.el) + " " : "") + node.role;
+    if (node.name) text += " " + quote(node.name);
+    if (node.value && node.value !== node.name) text += " value=" + quote(node.value);
+    if (node.details.length) text += " " + node.details.join(" ");
+    return text;
+  };
+
+  const OUTLINE_BYTES = 25000;
+  const page = (lines, from) => {
+    const encoder = new TextEncoder();
+    const out = [];
+    let bytes = 0;
+    let at = from;
+    for (; at < lines.length; at += 1) {
+      let text = line(lines[at]);
+      let size = encoder.encode(text).length + 1;
+      if (bytes + size > OUTLINE_BYTES) {
+        if (out.length) break;
+        text = cut(text, OUTLINE_BYTES / 4);
+        size = encoder.encode(text).length + 1;
+      }
+      bytes += size;
+      out.push(text);
+    }
+    return { text: out.join("\n"), next: at };
   };
 
   const describe = (el) => {
     const role = roleOf(el, getComputedStyle(el)) || el.localName;
-    return { ref: refOf(el), role, name: nameOf(el, role) };
+    const name = cut(nameOf(el, role), VALUE);
+    return name ? { role, name } : { role };
+  };
+  const reference = (el) => Object.assign({ ref: refOf(el) }, describe(el));
+
+  const QUIET_MS = 150;
+  const LONGEST_MS = 1000;
+  const EXCERPT = 500;
+  const GONE = 200;
+  const DIALOGS = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+
+  const pageLines = () => {
+    const boxes = new Map();
+    const boxOf = (el) => {
+      if (!boxes.has(el)) {
+        const style = getComputedStyle(el);
+        const inline = (style.display === "inline" || style.display === "contents") && el.parentElement;
+        const box = inline ? boxOf(el.parentElement).box : el;
+        boxes.set(el, { box, shown: style.visibility === "visible" && box.getClientRects().length > 0 });
+      }
+      return boxes.get(el);
+    };
+    const lines = [];
+    let last = null;
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const { data, parentElement } = walker.currentNode;
+      if (!data.trim() || !parentElement) {
+        if (last) lines[lines.length - 1] += " ";
+        continue;
+      }
+      const { box, shown } = boxOf(parentElement);
+      if (!shown) continue;
+      if (box === last) lines[lines.length - 1] += data;
+      else lines.push(data);
+      last = box;
+    }
+    return lines.map(collapse);
+  };
+  const excerpt = () => cut(pageLines().join("\n"), EXCERPT);
+  const openDialogs = () =>
+    Array.from(document.querySelectorAll(DIALOGS)).filter(
+      (el) =>
+        el.getClientRects().length && getComputedStyle(el).visibility !== "hidden" && !el.closest('[aria-hidden="true"]')
+    );
+  const stateOf = (el) =>
+    detailsOf(el, roleOf(el, getComputedStyle(el)))
+      .filter((detail) => detail !== "focused")
+      .join(" ");
+
+  const fieldValue = (el) =>
+    /^(input|textarea|select)$/.test(el.localName) || el.isContentEditable ? valueOf(el, "textbox") : "";
+
+  const watchPage = () => {
+    let mutated = false;
+    let moved = () => {};
+    const observer = new MutationObserver(() => {
+      mutated = true;
+      moved();
+    });
+    observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+    return {
+      mutated: () => mutated,
+      rest: () =>
+        new Promise((resolve) => {
+          let quiet = null;
+          const finish = () => {
+            observer.disconnect();
+            clearTimeout(quiet);
+            clearTimeout(longest);
+            resolve();
+          };
+          const longest = setTimeout(finish, LONGEST_MS);
+          moved = () => {
+            clearTimeout(quiet);
+            quiet = setTimeout(finish, QUIET_MS);
+          };
+          moved();
+        }),
+    };
+  };
+
+  const acting = async (el, acted, act) => {
+    const target = describe(el);
+    const before = {
+      url: location.href,
+      lines: pageLines(),
+      dialogs: new Set(openDialogs()),
+      focus: activeElement(),
+      state: stateOf(el),
+      value: fieldValue(el),
+    };
+    const watching = watchPage();
+    act();
+    const result = { target };
+    checkUrl();
+    acted({ target });
+    await watching.rest();
+
+    if (el.isConnected && stateOf(el) !== before.state) target.state = stateOf(el);
+    if (fieldValue(el) !== before.value) result.value = shortValue(fieldValue(el));
+    if (location.href !== before.url) result.url = location.href;
+    const dialog = openDialogs().find((el) => !before.dialogs.has(el));
+    if (dialog) result.dialog = reference(dialog);
+    const focused = activeElement();
+    if (focused && focused !== before.focus && focused !== el) result.focus = reference(focused);
+    const kept = new Map();
+    for (const text of before.lines) kept.set(text, (kept.get(text) || 0) + 1);
+    const appeared = pageLines().filter((text) => {
+      const count = kept.get(text) || 0;
+      if (count) kept.set(text, count - 1);
+      return !count;
+    });
+    const gone = before.lines.filter((text) => {
+      const count = kept.get(text) || 0;
+      if (count) kept.set(text, count - 1);
+      return count;
+    });
+    if (appeared.length) result.textAppeared = cut(appeared.join("\n"), EXCERPT);
+    if (gone.length) result.textGone = cut(gone.join("\n"), GONE);
+    if (Object.keys(result).length === 1 && !("state" in target)) {
+      result.changed = watching.mutated() ? "no visible text" : "nothing";
+    }
+    return result;
   };
 
   // --- Synthetic input -------------------------------------------------------
@@ -442,64 +637,66 @@
     else el.value = value;
   };
 
-  const methods = {
-    status: () => ({
-      url: location.href,
-      title: document.title,
-      loading: document.readyState !== "complete",
-      generation,
-    }),
+  const described = (answer) => (generation ? Object.assign(answer, { generation }) : answer);
 
-    snapshot: () => {
-      const result = outline(document.body || document.documentElement);
+  const methods = {
+    status: () => described({ url: location.href, title: document.title, loading: document.readyState !== "complete" }),
+
+    snapshot: (args) => {
+      const part = args.ref || args.selector;
+      const lines = outline(part ? resolve(args, true) : document.body || document.documentElement);
+      const from = Math.max(0, Math.trunc(Number(args.from) || 0));
+      const shown = page(lines, from);
       snapshotGeneration = generation;
       reported = false;
-      return {
-        url: location.href,
-        title: document.title,
-        loading: document.readyState !== "complete",
-        generation,
-        elements: result.lines,
-        outline: result.text,
-      };
+      const answer = described({ url: location.href, title: document.title });
+      if (document.readyState !== "complete") answer.loading = true;
+      answer.outline = shown.text;
+      if (from >= lines.length && lines.length) answer.note = "the outline has only " + lines.length + " lines";
+      else if (part && !lines.length) answer.note = "that element shows nothing";
+      else if (shown.next < lines.length) {
+        answer.note =
+          "lines " + from + "-" + (shown.next - 1) + " of " + lines.length + "; for the rest pass from=" + shown.next +
+          ", or a ref or selector for one part";
+      }
+      return answer;
     },
 
-    click: (args) => {
+    click: (args, acted) => {
       const el = resolve(args);
-      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const rect = el.getBoundingClientRect();
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      pointer(el, "pointerdown", x, y);
-      pointer(el, "mousedown", x, y);
-      if (typeof el.focus === "function") focus(el, { preventScroll: true });
-      pointer(el, "pointerup", x, y);
-      pointer(el, "mouseup", x, y);
-      if (typeof el.click === "function") el.click();
-      else pointer(el, "click", x, y);
-      checkUrl();
-      return { ok: true, target: describe(el) };
+      return acting(el, acted, () => {
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const rect = el.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        pointer(el, "pointerdown", x, y);
+        pointer(el, "mousedown", x, y);
+        if (typeof el.focus === "function") focus(el, { preventScroll: true });
+        pointer(el, "pointerup", x, y);
+        pointer(el, "mouseup", x, y);
+        if (typeof el.click === "function") el.click();
+        else pointer(el, "click", x, y);
+      });
     },
 
-    type: (args) => {
+    type: async (args, acted) => {
       const el = resolve(args);
       const text = String(args.text == null ? "" : args.text);
-      focus(el);
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        setValue(el, text);
+      const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+      if (!field && !el.isContentEditable) throw new Error("element is not editable");
+      const result = await acting(el, acted, () => {
+        focus(el);
+        if (field) setValue(el, text);
+        else el.textContent = text;
         el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: text, inputType: "insertText" }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        return { ok: true, target: describe(el) };
-      }
-      if (el.isContentEditable) {
-        el.textContent = text;
-        el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: text, inputType: "insertText" }));
-        return { ok: true, target: describe(el) };
-      }
-      throw new Error("element is not editable");
+        if (field) el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      delete result.changed;
+      if ((field ? el.value : el.textContent) === text) delete result.value;
+      return result;
     },
 
-    press: (args) => {
+    press: (args, acted) => {
       const key = String(args.key);
       const modifiers = args.modifiers || [];
       const target = document.activeElement || document.body;
@@ -514,43 +711,43 @@
         metaKey: modifiers.includes("Meta"),
         shiftKey: modifiers.includes("Shift"),
       };
-      const proceed = target.dispatchEvent(new KeyboardEvent("keydown", init));
-      if (proceed && Array.from(key).length === 1 && !init.ctrlKey && !init.metaKey) {
-        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-          const start = target.selectionStart == null ? target.value.length : target.selectionStart;
-          const end = target.selectionEnd == null ? start : target.selectionEnd;
-          setValue(target, target.value.slice(0, start) + key + target.value.slice(end));
-          try {
-            target.setSelectionRange(start + key.length, start + key.length);
-          } catch (_) {}
-          target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: key, inputType: "insertText" }));
-        } else if (target.isContentEditable) {
-          const selection = getSelection();
-          let range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
-          if (!range || !target.contains(range.commonAncestorContainer)) {
-            range = document.createRange();
-            range.selectNodeContents(target);
-            range.collapse(false);
+      return acting(target, acted, () => {
+        const proceed = target.dispatchEvent(new KeyboardEvent("keydown", init));
+        if (proceed && Array.from(key).length === 1 && !init.ctrlKey && !init.metaKey) {
+          if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+            const start = target.selectionStart == null ? target.value.length : target.selectionStart;
+            const end = target.selectionEnd == null ? start : target.selectionEnd;
+            setValue(target, target.value.slice(0, start) + key + target.value.slice(end));
+            try {
+              target.setSelectionRange(start + key.length, start + key.length);
+            } catch (_) {}
+            target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: key, inputType: "insertText" }));
+          } else if (target.isContentEditable) {
+            const selection = getSelection();
+            let range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+            if (!range || !target.contains(range.commonAncestorContainer)) {
+              range = document.createRange();
+              range.selectNodeContents(target);
+              range.collapse(false);
+            }
+            range.deleteContents();
+            const node = document.createTextNode(key);
+            range.insertNode(node);
+            range.setStartAfter(node);
+            range.collapse(true);
+            if (selection) {
+              selection.removeAllRanges();
+              selection.addRange(range);
+            }
+            target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: key, inputType: "insertText" }));
           }
-          range.deleteContents();
-          const node = document.createTextNode(key);
-          range.insertNode(node);
-          range.setStartAfter(node);
-          range.collapse(true);
-          if (selection) {
-            selection.removeAllRanges();
-            selection.addRange(range);
-          }
-          target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: key, inputType: "insertText" }));
         }
-      }
-      if (proceed && key === "Enter" && target instanceof HTMLInputElement) {
-        const form = target.closest("form");
-        if (form && typeof form.requestSubmit === "function") form.requestSubmit();
-      }
-      target.dispatchEvent(new KeyboardEvent("keyup", init));
-      checkUrl();
-      return { ok: true, key, target: describe(target) };
+        if (proceed && key === "Enter" && target instanceof HTMLInputElement) {
+          const form = target.closest("form");
+          if (form && typeof form.requestSubmit === "function") form.requestSubmit();
+        }
+        target.dispatchEvent(new KeyboardEvent("keyup", init));
+      });
     },
 
     scroll: (args) => {
@@ -588,8 +785,6 @@
       };
     },
 
-    // Resolves once every DOM condition holds, or with what is still unmet
-    // when `timeoutMs` runs out.
     wait: (args) =>
       new Promise((done) => {
         const unmet = () => {
@@ -613,10 +808,10 @@
         const settle = (pending) => {
           if (observer) observer.disconnect();
           if (timer) clearTimeout(timer);
-          done({ matched: pending.length === 0, url: location.href, pending });
+          done({ pending, text: pending.length || args.last ? excerpt() : null });
         };
         const now = unmet();
-        if (!now.length) return settle(now);
+        if (!now.length || args.last) return settle(now);
         observer = new MutationObserver(() => {
           const pending = unmet();
           if (!pending.length) settle(pending);
@@ -624,17 +819,39 @@
         observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
         timer = setTimeout(() => settle(unmet()), Math.max(0, Number(args.timeoutMs) || 0));
       }),
+
+    arrived: async (args) => {
+      await watchPage().rest();
+      const answer = { url: location.href, title: document.title };
+      if (document.readyState !== "complete") answer.loading = true;
+      if (args.text) answer.text = excerpt();
+      return answer;
+    },
+
+    settled: (args) =>
+      new Promise((done, fail) => {
+        window.addEventListener(
+          args.event,
+          (event) => {
+            const outcome = JSON.parse(event.detail);
+            if ("error" in outcome) fail(new Error(outcome.error));
+            else done(outcome.value);
+          },
+          { once: true }
+        );
+        window.dispatchEvent(new CustomEvent(args.event + "?"));
+      }),
   };
   // Whether a method reads or acts on the document, so waits for it to be
   // parsed: the agent is ready at document start.
-  const OF_DOCUMENT = new Set(["snapshot", "click", "type", "press", "scroll", "wait", "rect"]);
+  const OF_DOCUMENT = new Set(["snapshot", "click", "type", "press", "scroll", "wait", "rect", "arrived"]);
 
   const reply = (id, ok, payload) => send(ok ? { t: "reply", id, ok: true, value: payload } : { t: "reply", id, ok: false, error: payload });
   const call = (id, method, args) => {
     const run = Object.prototype.hasOwnProperty.call(methods, method) ? methods[method] : null;
     if (!run) return reply(id, false, "unknown page agent method " + method);
     (OF_DOCUMENT.has(method) ? parsed() : Promise.resolve())
-      .then(() => run(args || {}))
+      .then(() => run(args || {}, (value) => send({ t: "acted", id, value })))
       .then(
         (value) => reply(id, true, value === undefined ? null : value),
         (error) => reply(id, false, String((error && error.message) || error))

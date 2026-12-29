@@ -38,7 +38,7 @@ crate::wire::wire_types! {
         TerminalDelta { terminal_id: u64, delta: Box<crate::terminal::TerminalDelta> },
         CommandOutputReplaced(Box<crate::terminal::TerminalFrame>),
         CommandOutputDelta(Box<crate::terminal::TerminalDelta>),
-        PreviewRequest { request_id: u64, session_id: String, request: crate::PreviewRequest },
+        PreviewRequest { request_id: u64, session_id: String, request: crate::PreviewRequest, ? part: crate::PreviewPart },
         PreviewRequestCancelled { request_id: u64 },
         PreviewRenderingReplaced(Vec<crate::PreviewSession>),
         PreviewSessionReplaced(crate::PreviewSession),

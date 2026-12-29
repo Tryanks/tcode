@@ -90,7 +90,7 @@ fn refused(
 impl AppState {
     fn machine_roles(&self) -> MachineRoles {
         self.machine_link()
-            .map(|link| link.roles())
+            .map(|link| link.standing().roles)
             .unwrap_or_default()
     }
 
@@ -178,20 +178,21 @@ impl AppState {
         .map(|reason| format!("{MACHINE_REFUSES}: {reason}"))
     }
 
-    pub(crate) fn follow_machine_roles(&mut self, cx: &mut HostCx) {
+    pub(crate) fn follow_machine_standing(&mut self, cx: &mut HostCx) {
         let Ok(link) = self.machine_link() else {
             return;
         };
-        let changes = link.role_changes();
+        let changes = link.standing_changes();
         let host = cx.clone();
         HostCx::spawn_detached(cx, async move {
-            while let Ok(roles) = changes.recv().await {
-                host.enqueue(move |state, cx| state.machine_roles_changed(roles, cx));
+            while let Ok(standing) = changes.recv().await {
+                host.enqueue(move |state, cx| state.machine_standing_changed(standing.roles, cx));
             }
         });
     }
 
-    fn machine_roles_changed(&mut self, roles: MachineRoles, cx: &mut HostCx) {
+    fn machine_standing_changed(&mut self, roles: MachineRoles, cx: &mut HostCx) {
+        self.refresh_control_access();
         self.end_watches_beyond(roles.effective_inbound(), cx);
         if !roles.remote_updates() {
             self.drop_remote_update_intent();

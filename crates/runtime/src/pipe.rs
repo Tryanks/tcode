@@ -252,7 +252,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.attach_machine_link(services.machines.take());
             let mut cx = HostCx::new(mailbox_tx, event_tx, services.clock.clone());
             state.attach_self_update(services.self_update.take(), &mut cx);
-            state.follow_machine_roles(&mut cx);
+            state.follow_machine_standing(&mut cx);
             state.attach_speech(services.speech.take(), &mut cx);
             state.start(&mut cx);
             state.resume_project_moves(&mut cx);

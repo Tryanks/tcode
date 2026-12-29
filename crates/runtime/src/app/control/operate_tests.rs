@@ -32,6 +32,7 @@ fn start_with(project_id: &str, edit: impl FnOnce(&mut StartThreadParams)) -> Co
         options: None,
         title: Some("Investigate the flaky test".into()),
         message: MESSAGE.into(),
+        notify: None,
         attachments: None,
         request_id: "start-1".into(),
     };
@@ -168,7 +169,7 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
             }),
         )
         .unwrap();
-    assert_eq!(first["created"], true);
+    assert_eq!((first.get("created"), first.get("title")), (None, None));
     let id = first["thread_id"].as_str().unwrap().to_owned();
     state.open(cx, &id);
     let threads = started(cx);
@@ -220,7 +221,7 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     assert_eq!(started(cx).len(), 1);
 
     // An untitled started thread gets its title from its first message.
-    let untitled = restarted
+    let answer = restarted
         .control_op(
             cx,
             "caller",
@@ -229,10 +230,12 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
                 p.title = None;
             }),
         )
-        .unwrap()["thread_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+        .unwrap();
+    let untitled = answer["thread_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        answer["title"].as_str(),
+        Some(cx.seen().session(&untitled).unwrap().title.as_str())
+    );
     let provider = _providers.started(cx, 0);
     let (delivery_id, _) = provider.next_turn(cx);
     provider.play([AgentEvent::TurnAccepted { delivery_id }]);
@@ -287,7 +290,6 @@ fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
         let reply = state
             .control_op(cx, "caller", sub(&format!("child-{n}"), &|_| {}))
             .unwrap();
-        assert_eq!(reply["subagent"], true, "{reply}");
         let id = reply["thread_id"].as_str().unwrap().to_owned();
         let (_, message) = providers.started(cx, n).next_turn(cx);
         assert!(message.starts_with(MESSAGE));
@@ -423,6 +425,7 @@ fn acp_test_settings() -> Settings {
             .acp_agents
             .insert(id.into(), agent(id, name, enabled));
     }
+    settings.providers.entry("pi".into()).or_default().enabled = false;
     settings
 }
 
@@ -451,11 +454,18 @@ fn start_thread_validates_acp_agent_and_list_providers_filters_duplicates() {
         .iter()
         .filter_map(|r| r["id"].as_str())
         .collect();
-    assert!(ids.contains(&"custom:antigravity"), "{ids:?}");
+    assert_eq!(ids, ["custom:antigravity"], "no native duplicate");
+    let kinds: Vec<_> = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["kind"].as_str())
+        .collect();
     assert!(
-        !ids.contains(&"cursor"),
-        "native duplicate must not appear: {ids:?}"
+        kinds.contains(&"codex") && !kinds.contains(&"pi"),
+        "{kinds:?}"
     );
+    assert_eq!(listed["disabled"], json!(["pi", "Disabled"]));
 
     let sub = |req: &str, f: &dyn Fn(&mut StartThreadParams)| {
         start_with("a", |p| {
@@ -560,7 +570,6 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
         );
     });
     let reply = state.control_op(cx, "caller", op).unwrap();
-    assert_eq!(reply["subagent"], true, "{reply}");
     let id = reply["thread_id"].as_str().unwrap().to_owned();
     state.subscribe(
         cx,
@@ -1297,7 +1306,6 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
     let collaborator = state
         .control_op(cx, "lead", with("collaborator", true, "executor", None))
         .unwrap();
-    assert_eq!(collaborator["subagent"], true, "{collaborator}");
     let effort = |meta: &SessionMeta| {
         meta.option_selections
             .iter()
@@ -1528,6 +1536,7 @@ fn start_thread_rejects_raw_agent_mention_urls_with_split_field_hints() {
                 options: None,
                 title: None,
                 message: "review".into(),
+                notify: None,
                 attachments: None,
                 request_id: "r1".into(),
             }),
@@ -1553,6 +1562,7 @@ fn start_thread_rejects_raw_agent_mention_urls_with_split_field_hints() {
                 options: None,
                 title: None,
                 message: "review".into(),
+                notify: None,
                 attachments: None,
                 request_id: "r2".into(),
             }),
@@ -1564,4 +1574,81 @@ fn start_thread_rejects_raw_agent_mention_urls_with_split_field_hints() {
         in_model.contains("options: {\"acp:model\": \"sonnet\"}"),
         "{in_model}"
     );
+}
+
+#[test]
+fn start_thread_takes_only_the_options_list_providers_names() {
+    let store = TestStore::new("tcode-control-start-options");
+    let select = |id: &str, values: &[&str]| {
+        agent::OptionDescriptor::select(
+            id,
+            id,
+            values
+                .iter()
+                .map(|value| agent::SelectOption::new(*value, *value))
+                .collect(),
+        )
+    };
+    let model = |id: &str, options| agent::ModelSpec {
+        options,
+        ..ev::model_spec(id, id == "large")
+    };
+    let effort = select(agent::EFFORT_OPTION_ID, &["low", "high"]);
+    let models = [
+        model(
+            "large",
+            vec![
+                effort.clone(),
+                agent::OptionDescriptor::boolean("fastMode", "Fast"),
+            ],
+        ),
+        model("small", vec![effort]),
+    ];
+    store.save_models(ProviderKind::Codex, &models).unwrap();
+    let cx = &mut TestAppContext::default();
+    let (_, state, _providers) = host_with_caller(&store, cx);
+
+    let listed = state
+        .control_op(cx, "caller", ControlOp::ListProviders(Default::default()))
+        .unwrap();
+    let codex = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|provider| provider["kind"] == "codex")
+        .unwrap();
+    assert_eq!(
+        (&codex["options"], &codex["model_options"]),
+        (
+            &json!({"reasoningEffort": ["low", "high"], "fastMode": "boolean"}),
+            &json!([{"models": ["small"], "options": {"reasoningEffort": ["low", "high"]}}])
+        )
+    );
+
+    let with = |request: &str, model: &str, key: &str, value: serde_json::Value| {
+        start_with("a", |p| {
+            p.request_id = request.into();
+            p.model = Some(model.into());
+            p.options = Some([(key.to_owned(), value)].into_iter().collect());
+        })
+    };
+    for (model, key, value) in [
+        ("large", "effort", json!("high")),
+        ("large", "fastMode", json!("true")),
+        ("large", "reasoningEffort", json!(3)),
+        ("small", "fastMode", json!(true)),
+        ("ours-only", "reasoning_effort", json!("high")),
+    ] {
+        let refusal = state
+            .control_op(cx, "caller", with("refused", model, key, value))
+            .unwrap_err();
+        assert!(
+            refusal.contains(key) && refusal.contains(r#""reasoningEffort":["low","high"]"#),
+            "{refusal}"
+        );
+    }
+    cx.run_until_parked();
+    assert!(started(cx).is_empty());
+    let taken = with("taken", "large", "fastMode", json!(true));
+    state.control_op(cx, "caller", taken).unwrap();
 }

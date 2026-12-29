@@ -91,6 +91,7 @@ pub fn observe(root: &RootInfo, request: ObserveRequest) -> Result<RootObservati
     Ok(RootObservation {
         root: root.clone(),
         tree,
+        window_only: !request.semantic,
         text_sparse,
         screenshot,
         screenshot_mime: "image/png",
@@ -150,7 +151,7 @@ pub(crate) fn perform_action_with_feedback(
             let (x, y) = action_point(root, request)?;
             Ok(posted(
                 input::click(root, x, y, request.button, request.click_count),
-                MOUSE_MESSAGES.to_string(),
+                String::new(),
             ))
         }
         ActionKind::SetText => {
@@ -190,7 +191,7 @@ pub(crate) fn perform_action_with_feedback(
             }
             Ok(posted(
                 input::keyboard_window(root).and_then(|window| input::type_text(window, text)),
-                "the text was posted as WM_CHAR messages to the target's focused window".into(),
+                String::new(),
             ))
         }
         ActionKind::Keypress => {
@@ -207,15 +208,14 @@ pub(crate) fn perform_action_with_feedback(
                     || chord.modifiers.option
                     || chord.modifiers.shift
             });
-            let mut message = "key messages were posted to the target's focused window".to_string();
-            if modified {
-                message.push_str(
-                    "; posted messages leave the target's key state unchanged, so an application that reads modifiers with GetKeyState sees the key without them",
-                );
-            }
+            let message = if modified {
+                "posted messages leave the target's key state unchanged, so an application that reads modifiers with GetKeyState sees the key without them"
+            } else {
+                ""
+            };
             Ok(posted(
                 input::keyboard_window(root).and_then(|window| input::keypress(window, keys)),
-                message,
+                message.into(),
             ))
         }
         ActionKind::Scroll => {
@@ -257,14 +257,14 @@ pub(crate) fn perform_action_with_feedback(
                 .ok_or_else(|| invalid("drag requires a path"))?;
             Ok(posted(
                 input::drag(root, path, request.button),
-                "mouse drag messages were posted to the target window; an OLE drag-and-drop follows the real pointer and does not start from them".into(),
+                "an OLE drag-and-drop follows the real pointer and does not start from them".into(),
             ))
         }
         ActionKind::MoveMouse => {
             let (x, y) = action_point(root, request)?;
             Ok(posted(
                 input::move_mouse(root, x, y),
-                "a mouse-move message was posted to the target window; hover that the application tracks from the real pointer, such as TrackMouseEvent tooltips, may not appear".into(),
+                "hover that the application tracks from the real pointer, such as TrackMouseEvent tooltips, may not appear".into(),
             ))
         }
     }
@@ -810,22 +810,10 @@ impl AutomationRoot {
     fn press(&self) -> Result<&'static str, String> {
         let mut failures = Vec::new();
         if let Ok(pattern) = self.element.get_pattern::<UIInvokePattern>() {
-            attempt!(
-                failures,
-                "InvokePattern",
-                pattern
-                    .invoke()
-                    .map(|()| "uiautomation InvokePattern completed")
-            );
+            attempt!(failures, "InvokePattern", pattern.invoke().map(|()| ""));
         }
         if let Ok(pattern) = self.element.get_pattern::<UITogglePattern>() {
-            attempt!(
-                failures,
-                "TogglePattern",
-                pattern
-                    .toggle()
-                    .map(|()| "uiautomation TogglePattern completed")
-            );
+            attempt!(failures, "TogglePattern", pattern.toggle().map(|()| ""));
         }
         if let Ok(pattern) = self.element.get_pattern::<UIExpandCollapsePattern>() {
             attempt!(
@@ -833,13 +821,9 @@ impl AutomationRoot {
                 "ExpandCollapsePattern",
                 match pattern.get_state() {
                     Ok(ExpandCollapseState::Expanded | ExpandCollapseState::PartiallyExpanded) => {
-                        pattern
-                            .collapse()
-                            .map(|()| "uiautomation ExpandCollapsePattern collapsed")
+                        pattern.collapse().map(|()| "the target was collapsed")
                     }
-                    _ => pattern
-                        .expand()
-                        .map(|()| "uiautomation ExpandCollapsePattern expanded"),
+                    _ => pattern.expand().map(|()| "the target was expanded"),
                 }
             );
         }
@@ -847,9 +831,7 @@ impl AutomationRoot {
             attempt!(
                 failures,
                 "SelectionItemPattern",
-                pattern
-                    .select()
-                    .map(|()| "uiautomation SelectionItemPattern selected the target")
+                pattern.select().map(|()| "the target was selected")
             );
         }
         if let Ok(pattern) = self.element.get_pattern::<UILegacyIAccessiblePattern>()
@@ -860,9 +842,7 @@ impl AutomationRoot {
             attempt!(
                 failures,
                 "legacy default action",
-                pattern
-                    .do_default_action()
-                    .map(|()| "uiautomation legacy default action completed")
+                pattern.do_default_action().map(|()| "")
             );
         }
         Err(uia_failure("press", failures))
@@ -874,9 +854,7 @@ impl AutomationRoot {
             attempt!(
                 failures,
                 "ValuePattern",
-                pattern
-                    .set_value(text)
-                    .map(|()| "uiautomation ValuePattern value was set")
+                pattern.set_value(text).map(|()| "")
             );
         }
         if let Ok(pattern) = self.element.get_pattern::<UIRangeValuePattern>() {
@@ -884,9 +862,7 @@ impl AutomationRoot {
                 Ok(value) => attempt!(
                     failures,
                     "RangeValuePattern",
-                    pattern
-                        .set_value(value)
-                        .map(|()| "uiautomation RangeValuePattern value was set")
+                    pattern.set_value(value).map(|()| "")
                 ),
                 Err(error) => {
                     failures.push(format!("RangeValuePattern requires a number: {error}"));
@@ -897,9 +873,7 @@ impl AutomationRoot {
             attempt!(
                 failures,
                 "legacy value",
-                pattern
-                    .set_value(text)
-                    .map(|()| "uiautomation legacy value was set")
+                pattern.set_value(text).map(|()| "")
             );
         }
         Err(uia_failure("set_text", failures))
@@ -915,9 +889,7 @@ impl AutomationRoot {
                 attempt!(
                     failures,
                     "ScrollPattern",
-                    pattern
-                        .scroll(horizontal, vertical)
-                        .map(|()| "uiautomation ScrollPattern completed")
+                    pattern.scroll(horizontal, vertical).map(|()| "")
                 );
             }
             let Ok(parent) = self.walker.get_parent(&current) else {
@@ -931,7 +903,7 @@ impl AutomationRoot {
                 "ScrollItemPattern",
                 pattern
                     .scroll_into_view()
-                    .map(|()| "uiautomation ScrollItemPattern scrolled the target into view")
+                    .map(|()| "the target was scrolled into view instead of by the deltas")
             );
         }
         Err(uia_failure("scroll", failures))

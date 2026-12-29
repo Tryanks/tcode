@@ -1,22 +1,40 @@
 use agent::{ItemStatus, McpRegistration};
 use serde::Deserialize;
-use tcode_core::pull_request::PullRequestKey;
+use tcode_core::pull_request::{PullRequestKey, ThreadPullRequestLink};
 use tcode_core::session::TimelineEntry;
 
 use super::Call;
 
 pub(in crate::chat) struct Linked {
-    pub(in crate::chat) key: PullRequestKey,
+    pub(in crate::chat) target: Target,
     pub(in crate::chat) already: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(in crate::chat) enum Target {
+    Key(PullRequestKey),
+    Url(String),
+}
+
+impl Target {
+    pub(in crate::chat) fn names(&self, link: &ThreadPullRequestLink) -> bool {
+        match self {
+            Self::Key(key) => link.key == *key,
+            Self::Url(url) => link.url.eq_ignore_ascii_case(url),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LinkInput<'a> {
+    #[serde(default, borrow)]
+    url: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Linking {
-    host: String,
-    repository: String,
-    number: u64,
-    #[serde(default)]
+    url: Option<String>,
     already_linked: bool,
 }
 
@@ -74,7 +92,7 @@ fn self_link<'a>(call: &Call<'a>) -> Option<SelfLink<'a>> {
         thread_id: answer.thread_id,
         reference: input.reference.or(input.key)?,
         linked: Linked {
-            key,
+            target: Target::Key(key),
             already: already_linked,
         },
     })
@@ -88,14 +106,12 @@ fn linking(call: &Call<'_>) -> Option<Linked> {
         return None;
     }
     let linking = serde_json::from_str::<Linking>(call.output?.trim()).ok()?;
-    let key = PullRequestKey::deserialize(serde_json::json!({
-        "host": linking.host,
-        "repository": linking.repository,
-        "number": linking.number,
-    }))
-    .ok()?;
+    let url = linking.url.or_else(|| {
+        let passed = call.input::<LinkInput>()?.url?;
+        Some(passed.trim().to_owned())
+    })?;
     Some(Linked {
-        key,
+        target: Target::Url(url),
         already: linking.already_linked,
     })
 }
@@ -188,11 +204,28 @@ mod tests {
                 &answer(answered),
             )
         };
-        let entries = [
+        let link = |id: &str, input: Value, answer: &str| {
             call(
-                "linked",
+                id,
                 "mcp__tcode_pull_requests__link_pull_request",
+                input,
+                answer,
+            )
+        };
+        let entries = [
+            link(
+                "linked",
                 serde_json::json!({"url": "https://github.com/o/r/pull/7"}),
+                r#"{"alreadyLinked":true}"#,
+            ),
+            link(
+                "numbered",
+                serde_json::json!({"repository": "o/r", "number": 7}),
+                r#"{"alreadyLinked":true,"url":"https://github.com/o/r/pull/7"}"#,
+            ),
+            link(
+                "released-answer",
+                serde_json::json!({"repository": "o/r", "number": 7}),
                 r#"{"host":"github.com","repository":"o/r","number":7,"url":"https://github.com/o/r/pull/7","alreadyLinked":true,"wasLinked":false}"#,
             ),
             control("own", "self", "me"),
@@ -227,20 +260,23 @@ mod tests {
             shown,
             [
                 "record linked",
+                "record numbered",
+                "record released-answer",
                 "record own",
                 "run other",
                 "divider other-audit",
                 "divider linked-here",
             ]
         );
-        let record = super::card(&entries[0]).expect("a link is its record");
-        assert_eq!(
-            (
-                record.key.repository.as_str(),
-                record.key.number,
-                record.already
-            ),
-            ("o/r", 7, true)
-        );
+        for entry in &entries[..3] {
+            let record = super::card(entry).expect("a link is its record");
+            assert_eq!(
+                (record.target, record.already),
+                (
+                    super::Target::Url("https://github.com/o/r/pull/7".into()),
+                    true
+                )
+            );
+        }
     }
 }

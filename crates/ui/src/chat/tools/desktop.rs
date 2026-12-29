@@ -84,6 +84,8 @@ struct Condition {
     value: Option<String>,
     #[serde(default)]
     until: Option<String>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +253,9 @@ impl Action {
 impl Condition {
     fn describe(&self) -> String {
         let mut parts = Vec::new();
+        if let Some(delay) = self.delay_ms {
+            parts.push(format!("{delay} ms"));
+        }
         if let Some(text) = &self.text {
             parts.push(format!("\"{}\"", one_line(text)));
         }
@@ -415,9 +420,7 @@ impl Desktop<'_> {
         let theme = cx.theme();
         let rows = act.actions.iter().enumerate().map(|(index, action)| {
             let number = index as u64 + 1;
-            let result = results
-                .iter()
-                .find(|step| step.get("index").and_then(Value::as_u64) == Some(number));
+            let result = results.get(index);
             let outcome = result.and_then(|step| step.get("outcome")?.as_str());
             let message = result.and_then(|step| step.get("message")?.as_str());
             let skipped = result.is_none() && stopped_at.is_some_and(|stop| number > stop);

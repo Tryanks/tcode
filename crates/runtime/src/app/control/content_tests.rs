@@ -182,7 +182,7 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
             .lines()
             .next()
             .unwrap()
-            .contains(&format!("target#{run}"))
+            .contains(&format!("quoted data: #{run} "))
     );
     assert!(entries[2].contains("Working on it."));
     assert!(answer["omitted"].is_string());
@@ -285,6 +285,18 @@ fn reading_a_very_long_thread_stays_within_budget_and_says_what_it_left_out() {
         .trim()
         .parse()
         .unwrap();
+    assert!(
+        continued["omitted"].to_string().contains("1000000 lowered"),
+        "{}",
+        continued["omitted"]
+    );
+    let whole = call(
+        &state,
+        &mut cx,
+        "read",
+        json!({ "anchors": [format!("target#{first}")], "max_bytes": 1_000_000 }),
+    );
+    assert!(whole.get("omitted").is_none(), "{whole:#}");
     let body = unfenced(continued["entries"][0]["text"].as_str().unwrap());
     assert!(body.starts_with(&format!("compiling crate {}\n", last_shown + 1)));
 
@@ -339,11 +351,11 @@ fn a_discussion_outline_shows_each_turns_conclusion() {
     assert_eq!(
         outline["lifecycle"],
         json!([
-            { "kind": "settled", "at": settled, "after": format!("target#{last}") },
-            { "kind": "unsettled", "at": settled + 60, "after": format!("target#{last}") },
+            { "kind": "settled", "at": settled * 1000, "after": format!("target#{last}") },
+            { "kind": "unsettled", "at": (settled + 60) * 1000, "after": format!("target#{last}") },
         ])
     );
-    assert_eq!(outline["as_of"], format!("target#{}", last + 1));
+    assert_eq!(outline["as_of_position"], last + 1);
 
     let range = call(
         &state,
@@ -389,6 +401,40 @@ fn search_in_item_finds_an_error_inside_a_large_output() {
         "{excerpt}"
     );
     assert!(!answer.to_string().contains("AKIAIOSFODNN7EXAMPLE"));
+
+    let answer = call(
+        &state,
+        &mut cx,
+        "search_in_item",
+        json!({ "anchor": format!("target#{run}"), "query": "cargo test" }),
+    );
+    let hits = answer["hits"].as_array().unwrap();
+    assert_eq!(
+        (hits.len(), &hits[0]["part"], &hits[0]["line_no"]),
+        (1, &json!("command"), &json!(1))
+    );
+}
+
+#[test]
+fn search_in_item_searches_a_long_message_too() {
+    let store = TestStore::new("tcode-control-content-search-message");
+    let (mut caller, mut target) = (
+        StoredThread::new("caller", "p"),
+        StoredThread::new("target", "p"),
+    );
+    let mut reply: String = (1..=400).map(|l| format!("point {l}\n")).collect();
+    reply.push_str("五、最近 29 次提交\n");
+    let (_, said) = target.turn(1, "Summarise the branch", &reply);
+    let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
+
+    let answer = call(
+        &state,
+        &mut cx,
+        "search_in_item",
+        json!({ "anchor": format!("target#{said}"), "query": "最近 29 次提交" }),
+    );
+    let hits = answer["hits"].as_array().unwrap();
+    assert_eq!((hits.len(), &hits[0]["line_no"]), (1, &json!(401)));
 }
 
 #[test]

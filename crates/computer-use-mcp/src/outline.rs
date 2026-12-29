@@ -302,6 +302,14 @@ fn render_subtree_children(node: &UiNode, indent: usize, depth: usize, lines: &m
     }
 }
 
+fn describes(node: &UiNode) -> bool {
+    let description = node.description.trim().to_lowercase();
+    !description.is_empty()
+        && !canonical_role(&node.role)
+            .replace('_', " ")
+            .contains(&description)
+}
+
 pub fn render_line(node: &UiNode, depth: usize) -> String {
     let mut line = format!(
         "{}{} {}",
@@ -311,6 +319,8 @@ pub fn render_line(node: &UiNode, depth: usize) -> String {
     );
     if !node.title.is_empty() {
         line.push_str(&format!(" \"{}\"", display_string(&node.title, 240)));
+    } else if node.is_interactive() && describes(node) {
+        line.push_str(&format!(" \"{}\"", display_string(&node.description, 240)));
     }
     if !node.value.is_empty() && node.value != node.title {
         line.push_str(&format!(" value=\"{}\"", display_string(&node.value, 320)));
@@ -504,7 +514,6 @@ fn edit_distance_with_limit(left: &str, right: &str, limit: usize) -> Option<usi
 #[derive(Debug, Clone)]
 pub struct TreeDiff {
     pub text: String,
-    pub confidence: f32,
     pub use_full_view: bool,
 }
 
@@ -544,11 +553,14 @@ pub fn diff_trees(previous: &UiNode, successor: &UiNode) -> TreeDiff {
         .filter(|(index, _)| !used_old.contains(index))
         .map(|(_, entry)| entry)
         .collect();
-    let updated: Vec<(&FlatNode<'_>, &FlatNode<'_>)> = matched
+    let updated: Vec<String> = matched
         .iter()
-        .copied()
-        .filter(|(old_entry, new_entry)| node_changed(old_entry.node, new_entry.node))
+        .filter_map(|(old_entry, new_entry)| update_line(old_entry, new_entry))
         .collect();
+    let moved = matched
+        .iter()
+        .filter(|(old_entry, new_entry)| old_entry.node.frame != new_entry.node.frame)
+        .count();
     let confidence = if old.len().max(new.len()) == 0 {
         1.0
     } else {
@@ -563,16 +575,13 @@ pub fn diff_trees(previous: &UiNode, successor: &UiNode) -> TreeDiff {
         removed.len(),
         confidence * 100.0
     )];
+    if moved > 0 {
+        lines.push(format!("moved or resized: {moved}"));
+    }
     for entry in added.iter().take(80) {
         lines.push(format!("+ {}", render_line(entry.node, 0)));
     }
-    for (old_entry, new_entry) in updated.iter().take(80) {
-        lines.push(format!(
-            "~ {} -> {}",
-            old_entry.ref_id,
-            render_line(new_entry.node, 0)
-        ));
-    }
+    lines.extend(updated.iter().take(80).cloned());
     for entry in removed.iter().take(80) {
         lines.push(format!(
             "- {} {} \"{}\"",
@@ -587,18 +596,29 @@ pub fn diff_trees(previous: &UiNode, successor: &UiNode) -> TreeDiff {
     }
     TreeDiff {
         text: lines.join("\n"),
-        confidence,
         use_full_view,
     }
 }
 
-fn node_changed(left: &UiNode, right: &UiNode) -> bool {
-    left.value != right.value
-        || left.description != right.description
-        || left.frame != right.frame
-        || left.actions != right.actions
-        || left.enabled != right.enabled
-        || left.focused != right.focused
+fn update_line(old: &FlatNode<'_>, new: &FlatNode<'_>) -> Option<String> {
+    let mut line = render_line(new.node, 0);
+    if line == render_line(old.node, 0) {
+        if old.node.description != new.node.description {
+            line.push_str(&format!(
+                " description=\"{}\"",
+                display_string(&new.node.description, 240)
+            ));
+        } else if old.node.value != new.node.value {
+            line.push_str(" value changed, see read_text");
+        } else {
+            return None;
+        }
+    }
+    Some(if old.ref_id == new.ref_id {
+        format!("~ {line}")
+    } else {
+        format!("~ {} -> {line}", old.ref_id)
+    })
 }
 
 struct FlatNode<'a> {
@@ -749,5 +769,35 @@ mod tests {
         assert!(diff_trees(&new, &new).text.contains("+0 ~0 -0"));
         new.title = "Different window".into();
         assert!(diff_trees(&old, &new).use_full_view);
+    }
+
+    #[test]
+    fn a_diff_line_shows_what_changed_and_elements_that_only_moved_are_counted() {
+        let mut old = node(
+            "window",
+            "Doc",
+            vec![
+                node("button", "Save", Vec::new()),
+                node("button", "Mute", Vec::new()),
+                node("text_area", "Body", Vec::new()),
+                node("checkbox", "Wrap", Vec::new()),
+            ],
+        );
+        old.children[2].value = "x".repeat(400);
+        assign_refs(&mut old);
+        let mut new = old.clone();
+        for child in &mut new.children {
+            child.frame.y = 40.0;
+        }
+        new.children[1].description = "muted".into();
+        new.children[2].value.push('y');
+        new.children[3].value = "1".into();
+        let diff = diff_trees(&old, &new).text;
+        let lines: Vec<_> = diff.lines().skip(1).collect();
+        assert_eq!(lines.len(), 4, "{diff}");
+        assert_eq!(lines[0], "moved or resized: 4");
+        assert_eq!(lines[1], "~ @e3 button \"Mute\" description=\"muted\"");
+        assert!(lines[2].starts_with("~ @e4 ") && lines[2].ends_with("see read_text"));
+        assert_eq!(lines[3], "~ @e5 checkbox \"Wrap\" value=\"1\"");
     }
 }

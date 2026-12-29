@@ -64,6 +64,8 @@ struct WaitFor<'a> {
     text: Option<&'a str>,
     #[serde(default, borrow)]
     url_includes: Option<&'a str>,
+    #[serde(default)]
+    delay_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -161,7 +163,7 @@ impl ToolView for Preview<'_> {
                 let count = page
                     .as_ref()
                     .and_then(|page| text_of(page, "outline"))
-                    .map(|outline| outline::nodes(outline).len())
+                    .map(|outline| outline::page_nodes(outline).len())
                     .map(|count| Chip::Count(super::counted("tools.elements", count)));
                 browser("snapshot")
                     .argument(page.as_ref().and_then(page_name).and_then(Argument::plain))
@@ -203,18 +205,14 @@ impl ToolView for Preview<'_> {
                     wait.selector.map(str::to_owned),
                     wait.text.map(|text| format!("\"{}\"", one_line(text))),
                     wait.url_includes.map(str::to_owned),
+                    wait.delay_ms.map(|delay| format!("{delay} ms")),
                 ]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" · ");
-                let timed_out = page
-                    .as_ref()
-                    .filter(|page| page.get("matched").and_then(Value::as_bool) == Some(false))
-                    .map(|_| Chip::Warning(tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition))
-                    .chip(timed_out)
             }
             Tool::Resize(resize) => {
                 let size = match (resize.preset, resize.width, resize.height) {
@@ -249,7 +247,7 @@ impl ToolView for Preview<'_> {
                     return super::body(output_section(call, Bound::OUTPUT, ctx));
                 };
                 let nodes = text_of(&page, "outline")
-                    .map(outline::nodes)
+                    .map(outline::page_nodes)
                     .unwrap_or_default();
                 let elements = outline::section_of(
                     call,

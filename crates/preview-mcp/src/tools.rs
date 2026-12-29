@@ -8,6 +8,8 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use std::sync::Arc;
+use std::time::Duration;
+use tcode_protocol::PreviewPart;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Broker, PREVIEW_PRESETS, PreviewOp, PreviewReply};
@@ -29,9 +31,27 @@ pub struct NavigateParams {
 
 /// A JavaScript expression to evaluate in the page.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct EvaluateParams {
-    /// A JS expression; its value is returned (must be JSON-serializable).
+    /// A JS expression; its value is returned (must be JSON-serializable). A promise is awaited.
     pub js: String,
+    /// How long to await a promise (default 15000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// What to outline; the whole page by default.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct SnapshotParams {
+    /// Only this element and what is in it.
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
+    /// Instead of ref; the first match is used.
+    #[serde(default)]
+    pub selector: Option<String>,
+    /// First line to return, to continue an outline that was cut.
+    #[serde(default)]
+    pub from: Option<u32>,
 }
 
 /// The element to act on.
@@ -112,12 +132,12 @@ pub struct ScreenshotParams {
     /// An element's ref from preview_snapshot, to capture only it.
     #[serde(default, rename = "ref")]
     pub reference: Option<String>,
-    /// The whole document.
+    /// The whole document. Refused on macOS, iOS and Android.
     #[serde(default)]
     pub full_page: Option<bool>,
 }
 
-/// Page conditions to poll until all are satisfied.
+/// Page conditions to poll until all are satisfied, or a plain delay.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitForParams {
@@ -130,6 +150,9 @@ pub struct WaitForParams {
     /// Substring that must appear in the current URL.
     #[serde(default)]
     pub url_includes: Option<String>,
+    /// Instead of a condition: just wait this long, then return the status.
+    #[serde(default)]
+    pub delay_ms: Option<u64>,
     /// Maximum wait in milliseconds (default 15000).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
@@ -179,6 +202,39 @@ fn resize_op(params: ResizeParams) -> Result<PreviewOp, String> {
     }
 }
 
+const EVALUATED_BYTES: usize = 25_000;
+
+fn evaluated_text(value: &serde_json::Value) -> String {
+    let whole = value.to_string();
+    if whole.len() <= EVALUATED_BYTES {
+        return whole;
+    }
+    if let Some(text) = value.as_str() {
+        let mut bytes = 2;
+        let mut units = 0;
+        let mut end = 0;
+        for (at, ch) in text.char_indices() {
+            bytes += serde_json::Value::from(ch.to_string()).to_string().len() - 2;
+            if bytes > EVALUATED_BYTES {
+                break;
+            }
+            units += ch.len_utf16();
+            end = at + ch.len_utf8();
+        }
+        return format!(
+            "{}\n[the first {units} of {} characters; return its .slice({units}) for the rest]",
+            serde_json::Value::from(&text[..end]),
+            text.encode_utf16().count(),
+        );
+    }
+    let shown = &whole[..whole.floor_char_boundary(EVALUATED_BYTES)];
+    format!(
+        "{shown}\n[the first {} of {} bytes of JSON; return fewer fields or a slice for the rest]",
+        shown.len(),
+        whole.len(),
+    )
+}
+
 fn tool_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
@@ -201,7 +257,7 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Open the Tcode preview browser, optionally at a URL, and return its status. Do not switch to Chrome, Playwright or another browser because the preview is closed or a first call fails; only when preview_open explicitly reports unsupported or unavailable."
+        description = "Open the Tcode preview browser, optionally at a URL. Do not switch to Chrome, Playwright or another browser because the preview is closed or a first call fails; only when preview_open explicitly reports unsupported or unavailable."
     )]
     async fn preview_open(
         &self,
@@ -211,7 +267,9 @@ impl PreviewTools {
         self.run(&ct, PreviewOp::Open { url: params.url }).await
     }
 
-    #[tool(description = "Navigate the preview and return its status.")]
+    #[tool(
+        description = "Navigate the preview; returns the title, the URL when it led elsewhere, and `loading` if it is still loading."
+    )]
     async fn preview_navigate(
         &self,
         ct: CancellationToken,
@@ -221,7 +279,7 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Report the preview browser's current URL, title, and loading state; call this first for browser work. If no automation-capable preview is attached, call preview_open. Includes load_error on failure, plus console counts and recent errors since navigation."
+        description = "Report the preview browser's current URL, title, and loading state; call this first for browser work. If no automation-capable preview is attached, call preview_open. Includes load_error on failure, plus console counts and recent errors since navigation, and a non-default canvas, renderer or user action."
     )]
     async fn preview_status(&self, ct: CancellationToken) -> CallToolResult {
         self.run(&ct, PreviewOp::Status).await
@@ -233,10 +291,21 @@ impl PreviewTools {
         ct: CancellationToken,
         Parameters(params): Parameters<EvaluateParams>,
     ) -> CallToolResult {
-        self.run(&ct, PreviewOp::Evaluate { js: params.js }).await
+        let op = PreviewOp::Evaluate {
+            js: params.js,
+            timeout_ms: params.timeout_ms.map(|ms| ms.min(i32::MAX as u64)),
+        };
+        match self.ask(&ct, op, None).await {
+            Ok(PreviewReply::Json(value)) => {
+                CallToolResult::success(vec![ContentBlock::text(evaluated_text(&value))])
+            }
+            reply => answer(reply),
+        }
     }
 
-    #[tool(description = "Click an element by ref or CSS selector.")]
+    #[tool(
+        description = "Click an element by ref or CSS selector; returns what it hit and what changed."
+    )]
     async fn preview_click(
         &self,
         ct: CancellationToken,
@@ -252,7 +321,9 @@ impl PreviewTools {
         .await
     }
 
-    #[tool(description = "Set a field's text by ref or CSS selector.")]
+    #[tool(
+        description = "Set a field's text by ref or CSS selector; returns what changed besides."
+    )]
     async fn preview_type(
         &self,
         ct: CancellationToken,
@@ -270,20 +341,32 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Resize the preview canvas. Fixed mode takes width and height, or one preset: iphone-se, iphone-xr, iphone-12-pro, iphone-14-pro-max, pixel-7, galaxy-s20-ultra, ipad-mini, ipad-air, ipad-pro-12-9, surface-pro-7."
+        description = "Resize the preview canvas, at most to the panel's size. Fixed mode takes width and height, or one preset: iphone-se, iphone-xr, iphone-12-pro, iphone-14-pro-max, pixel-7, galaxy-s20-ultra, ipad-mini, ipad-air, ipad-pro-12-9, surface-pro-7."
     )]
     async fn preview_resize(
         &self,
         ct: CancellationToken,
         Parameters(params): Parameters<ResizeParams>,
     ) -> CallToolResult {
-        match resize_op(params) {
-            Ok(op) => self.run(&ct, op).await,
-            Err(message) => tool_error(message),
+        let from_preset = params.preset.is_some();
+        let op = match resize_op(params) {
+            Ok(op) => op,
+            Err(message) => return tool_error(message),
+        };
+        let size = match &op {
+            PreviewOp::Resize {
+                width: Some(width),
+                height: Some(height),
+            } if from_preset => format!("{width}x{height}"),
+            _ => "resized".to_owned(),
+        };
+        match self.ask(&ct, op, None).await {
+            Ok(_) => CallToolResult::success(vec![ContentBlock::text(size)]),
+            reply => answer(reply),
         }
     }
 
-    #[tool(description = "Press a key in the preview page.")]
+    #[tool(description = "Press a key in the preview page; returns what changed.")]
     async fn preview_press(
         &self,
         ct: CancellationToken,
@@ -330,15 +413,34 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Wait until every given condition holds, across navigations; ends early when a load fails."
+        description = "Wait until every given condition holds, across navigations, or for delayMs; ends early when a load fails."
     )]
     async fn preview_wait_for(
         &self,
         ct: CancellationToken,
         Parameters(params): Parameters<WaitForParams>,
     ) -> CallToolResult {
-        if params.selector.is_none() && params.text.is_none() && params.url_includes.is_none() {
-            return tool_error("preview_wait_for requires selector, text, or urlIncludes");
+        let conditional =
+            params.selector.is_some() || params.text.is_some() || params.url_includes.is_some();
+        match (params.delay_ms, conditional) {
+            (Some(_), true) => return tool_error("give delayMs or conditions, not both"),
+            (None, false) => {
+                return tool_error(
+                    "preview_wait_for requires selector, text, urlIncludes, or delayMs",
+                );
+            }
+            (Some(delay), false) => {
+                let delay = Duration::from_millis(delay.min(i32::MAX as u64));
+                if ct
+                    .run_until_cancelled(tokio::time::sleep(delay))
+                    .await
+                    .is_none()
+                {
+                    return tool_error("cancelled");
+                }
+                return self.run(&ct, PreviewOp::Status).await;
+            }
+            (None, true) => {}
         }
         let timeout_ms = params.timeout_ms.unwrap_or(15_000).min(i32::MAX as u64);
         self.run(
@@ -354,10 +456,20 @@ impl PreviewTools {
     }
 
     #[tool(
-        description = "Snapshot the preview page as an accessibility outline: one line per element, `@e7 button \"Save\"`, with its value and state; same-origin frames and open shadow roots inline. Act on elements by their ref (`e7`). Refs last for the document; after the user acts on the page, take a new snapshot."
+        description = "Snapshot the preview page, or one element of it, as an accessibility outline: one line per element, `@e7 button \"Save\"`, with its value and state; same-origin frames and open shadow roots inline. Act on elements by their ref (`e7`); what cannot be acted on has none. Refs last for the document; after the user acts on the page, take a new snapshot."
     )]
-    async fn preview_snapshot(&self, ct: CancellationToken) -> CallToolResult {
-        self.run(&ct, PreviewOp::Snapshot).await
+    async fn preview_snapshot(
+        &self,
+        ct: CancellationToken,
+        Parameters(params): Parameters<SnapshotParams>,
+    ) -> CallToolResult {
+        let part = PreviewPart {
+            r#ref: params.reference,
+            selector: params.selector,
+            from: params.from,
+        };
+        let part = (part != PreviewPart::default()).then_some(part);
+        answer(self.ask(&ct, PreviewOp::Snapshot, part).await)
     }
 
     #[tool(description = "Capture a PNG of the preview page: by default what is on screen.")]
@@ -381,25 +493,35 @@ impl PreviewTools {
     }
 
     async fn run(&self, ct: &CancellationToken, op: PreviewOp) -> CallToolResult {
-        let reply = ct.run_until_cancelled(self.broker.invoke(|reply| crate::BrokerRequest {
+        answer(self.ask(ct, op, None).await)
+    }
+
+    async fn ask(
+        &self,
+        ct: &CancellationToken,
+        op: PreviewOp,
+        part: Option<PreviewPart>,
+    ) -> Result<PreviewReply, String> {
+        ct.run_until_cancelled(self.broker.invoke(|reply| crate::BrokerRequest {
             session_id: self.session_id.clone(),
             op,
+            part,
             reply,
-        }));
-        let Some(reply) = reply.await else {
-            return tool_error("cancelled");
-        };
-        match reply {
-            Ok(PreviewReply::Json(value)) => {
-                let text =
-                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-                CallToolResult::success(vec![ContentBlock::text(text)])
-            }
-            Ok(PreviewReply::Image { mime, data_base64 }) => {
-                CallToolResult::success(vec![ContentBlock::image(data_base64, mime)])
-            }
-            Err(message) => tool_error(message),
+        }))
+        .await
+        .unwrap_or_else(|| Err("cancelled".into()))
+    }
+}
+
+fn answer(reply: Result<PreviewReply, String>) -> CallToolResult {
+    match reply {
+        Ok(PreviewReply::Json(value)) => {
+            CallToolResult::success(vec![ContentBlock::text(value.to_string())])
         }
+        Ok(PreviewReply::Image { mime, data_base64 }) => {
+            CallToolResult::success(vec![ContentBlock::image(data_base64, mime)])
+        }
+        Err(message) => tool_error(message),
     }
 }
 
@@ -507,5 +629,90 @@ mod tests {
         assert!(
             matches!(disconnected.content.as_slice(), [ContentBlock::Text(text)] if text.text == "preview UI is not available")
         );
+    }
+
+    fn text(result: &CallToolResult) -> &str {
+        match result.content.as_slice() {
+            [ContentBlock::Text(text)] => &text.text,
+            other => panic!("expected one text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_long_evaluated_string_says_where_the_rest_starts() {
+        let value: String = "a\"\n😀".chars().cycle().take(60_000).collect();
+        let shown = evaluated_text(&value.clone().into());
+        let (json, note) = shown.rsplit_once('\n').unwrap();
+        assert!(json.len() <= EVALUATED_BYTES);
+        let head: String = serde_json::from_str(json).unwrap();
+        let next: usize = note
+            .split_once(".slice(")
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .unwrap()
+            .0
+            .parse()
+            .unwrap();
+        let rest: Vec<u16> = value.encode_utf16().skip(next).collect();
+        assert_eq!(head + &String::from_utf16(&rest).unwrap(), value);
+    }
+
+    #[test]
+    fn a_long_evaluated_structure_says_how_much_was_left_out() {
+        let value = serde_json::json!(vec!["é"; 20_000]);
+        let whole = value.to_string();
+        let shown = evaluated_text(&value);
+        let (json, note) = shown.rsplit_once('\n').unwrap();
+        assert!(whole.starts_with(json) && json.len() <= EVALUATED_BYTES);
+        assert!(note.contains(&format!("{} of {} bytes", json.len(), whole.len())));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_plain_delay_waits_it_out_and_returns_the_status() {
+        let (broker, rx) = broker();
+        let tools = PreviewTools::new(broker, "session-a".into());
+        let started = tokio::time::Instant::now();
+        let page = tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            assert_eq!(request.op, PreviewOp::Status);
+            let status = serde_json::json!({"url": "https://x/"});
+            request
+                .reply
+                .send(Ok(PreviewReply::Json(status)))
+                .await
+                .unwrap();
+            started.elapsed()
+        });
+        let params = serde_json::from_value(serde_json::json!({"delayMs": 2000})).unwrap();
+        let waited = tools
+            .preview_wait_for(CancellationToken::new(), Parameters(params))
+            .await;
+        assert_eq!(waited.is_error, Some(false));
+        assert_eq!(text(&waited), r#"{"url":"https://x/"}"#);
+        assert!(page.await.unwrap() >= Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn a_part_is_asked_beside_the_snapshot_an_older_client_still_reads() {
+        let (broker, rx) = broker();
+        let page = tokio::spawn(async move {
+            let request = rx.recv().await.unwrap();
+            let _ = request
+                .reply
+                .send(Ok(PreviewReply::Json(serde_json::json!({}))))
+                .await;
+            (
+                serde_json::to_value(request.op).unwrap(),
+                serde_json::to_value(request.part).unwrap(),
+            )
+        });
+        let tools = PreviewTools::new(broker, "session-a".into());
+        let params = serde_json::json!({"ref": "e7", "from": 40});
+        tools
+            .preview_snapshot(
+                CancellationToken::new(),
+                Parameters(serde_json::from_value(params.clone()).unwrap()),
+            )
+            .await;
+        assert_eq!(page.await.unwrap(), ("Snapshot".into(), params));
     }
 }

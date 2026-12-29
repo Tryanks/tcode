@@ -11,29 +11,35 @@ impl TimelineView {
         let Some(linked) = tools::pull_request::card(entry) else {
             unreachable!();
         };
-        let key = linked.key;
         let store = self.workspace_store.read(cx);
         let links = self
             .session_id
             .as_deref()
             .map_or(&[][..], |session_id| store.pull_requests(session_id));
-        let snapshot = links
-            .iter()
-            .find(|link| link.key == key)
-            .and_then(|link| link.snapshot.as_ref());
-        let title = snapshot.map_or_else(
-            || format!("{}#{}", key.repository, key.number),
-            |snapshot| snapshot.title.clone(),
-        );
+        let link = links.iter().find(|link| linked.target.names(link));
+        let snapshot = link.and_then(|link| link.snapshot.as_ref());
+        let (name, numbered, host) = match (link.map(|link| &link.key), &linked.target) {
+            (Some(key), _) | (None, tools::pull_request::Target::Key(key)) => (
+                format!("{}#{}", key.repository, key.number),
+                format!("{} #{}", key.repository, key.number),
+                key.host.clone(),
+            ),
+            (None, tools::pull_request::Target::Url(url)) => {
+                let address = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+                let host = address.split('/').next().unwrap_or_default();
+                (address.to_owned(), address.to_owned(), host.to_owned())
+            }
+        };
+        let title = snapshot.map_or(name, |snapshot| snapshot.title.clone());
         let (place, branches) = match snapshot {
             Some(snapshot) => (
-                format!("{} #{}", key.repository, key.number),
+                numbered,
                 Some((
                     snapshot.head_branch.clone().into(),
                     snapshot.base_branch.clone().into(),
                 )),
             ),
-            None => (key.host.clone(), None),
+            None => (host, None),
         };
         let said = if linked.already {
             tr!("pull_requests.record_already_linked")
@@ -43,8 +49,10 @@ impl TimelineView {
         let at = entry
             .ts
             .map(|at| crate::chat::model::format_local_time(at).into());
-        let shown = tcode_core::pull_request::shown(links, &key);
-        let on_open = self.session_id.clone().filter(|_| shown).map(|session_id| {
+        let open = link
+            .map(|link| link.key.clone())
+            .filter(|key| tcode_core::pull_request::shown(links, key));
+        let on_open = self.session_id.clone().zip(open).map(|(session_id, key)| {
             let store = self.workspace_store.clone();
             let window_state = self.window_state.clone();
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

@@ -229,7 +229,7 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
 
     let started = start_subagent(&pair, "build-1").unwrap();
     let child = started["thread_id"].as_str().unwrap().to_owned();
-    assert_eq!(started["created"], true);
+    assert_eq!(started.get("created"), None);
     assert_eq!(started["machine"]["id"], pair.laptop_id.as_str());
     assert_eq!(
         started["link"],
@@ -329,7 +329,7 @@ fn a_thread_of_another_machine_the_user_names_is_read_there() {
         json!({ "changes": [{ "thread_id": "laptop-own", "op": "pin" }] }),
     )
     .unwrap();
-    assert_eq!(item(pinned).0, "applied");
+    assert_eq!(pinned["applied"], 1);
 }
 
 #[test]
@@ -797,7 +797,10 @@ fn a_report_and_a_watch_firing_reach_the_lead_after_their_thread_is_deleted() {
     begin_turn(&pair.laptop.harness, "child-1");
     let watch = json!({ "thread_ids": [child], "events": ["turn_completed"] });
     let watched = on_machine(&pair, "notify_when", watch).unwrap();
-    assert_eq!(watched["thread_ids"], json!([child]));
+    assert!(
+        watched["id"].is_string() && watched.get("skipped").is_none(),
+        "{watched}"
+    );
     pair.laptop.machine.stop_hosting();
 
     let lost = start_subagent(&pair, "build-1").unwrap_err();
@@ -1061,7 +1064,10 @@ fn what_a_lead_owes_its_subagent_passes_an_inbound_that_is_off_item_by_item() {
         json!({ "changes": [{ "thread_id": child, "op": "settle" }] }),
     )
     .unwrap();
-    assert_eq!(item(settled), ("applied".to_owned(), String::new()));
+    assert_eq!(
+        (&settled["applied"], settled.get("others")),
+        (&json!(1), None)
+    );
     pair.laptop.index.thread(&child, |m| m.settled_at.is_some());
 }
 

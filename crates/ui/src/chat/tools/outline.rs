@@ -34,7 +34,9 @@ pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
     {
         node.mark = mark.chars().next();
         rest = marked;
-        if let Some((_, new)) = rest.split_once(" -> ") {
+        if let Some((old, new)) = rest.split_once(" -> ")
+            && !old.contains(' ')
+        {
             rest = new;
         }
     }
@@ -44,7 +46,11 @@ pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
         return None;
     }
     node.reference = Some(reference.to_owned());
-    let (role, mut after) = after.split_once(' ').unwrap_or((after, ""));
+    describe(node, after)
+}
+
+fn describe(mut node: Node, text: &str) -> Option<Node> {
+    let (role, mut after) = text.split_once(' ').unwrap_or((text, ""));
     if role.is_empty() {
         return None;
     }
@@ -78,6 +84,22 @@ fn quoted(text: &str) -> Option<(String, &str)> {
         }
     }
     None
+}
+
+pub(in crate::chat) fn page_nodes(outline: &str) -> Vec<Node> {
+    outline
+        .lines()
+        .filter_map(|line| {
+            parse_line(line).or_else(|| {
+                let text = line.trim_start_matches(' ');
+                let node = Node {
+                    depth: (line.len() - text.len()) / 2,
+                    ..Node::default()
+                };
+                describe(node, text)
+            })
+        })
+        .collect()
 }
 
 const NOTES_OPEN: &str = "<computer_use_harness>";
@@ -215,4 +237,53 @@ pub(in crate::chat) fn section_of(
         ctx.app(),
     );
     Some(section(caption, body, ctx.app()).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_line_reads_with_or_without_the_ref_it_had_before() {
+        for line in [
+            "~ @e3 button \"Copy -> Paste\" [press]",
+            "~ @e2 -> @e3 button \"Copy -> Paste\" [press]",
+        ] {
+            let node = parse_line(line).expect("an element line");
+            assert_eq!(node.mark, Some('~'));
+            assert_eq!(node.reference.as_deref(), Some("@e3"));
+            assert_eq!(node.name.as_deref(), Some("Copy -> Paste"));
+        }
+    }
+
+    #[test]
+    fn a_page_outline_shows_the_lines_that_carry_no_ref() {
+        let nodes =
+            page_nodes("main\n  heading \"Orders\" level=1\n  @e4 link \"All\" value=\"/orders\"");
+        let named = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            nodes,
+            [
+                Node {
+                    role: "main".into(),
+                    ..Node::default()
+                },
+                Node {
+                    depth: 1,
+                    role: "heading".into(),
+                    name: named("Orders"),
+                    detail: named("level=1"),
+                    ..Node::default()
+                },
+                Node {
+                    depth: 1,
+                    role: "link".into(),
+                    name: named("All"),
+                    value: named("/orders"),
+                    reference: named("@e4"),
+                    ..Node::default()
+                },
+            ]
+        );
+    }
 }

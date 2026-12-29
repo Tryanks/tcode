@@ -234,7 +234,7 @@ fn moves_follow_accept_projects_and_invisibility_replies_always_come_back_and_a_
     a.group(GroupAction::SetAcceptProjects(true));
     a.group(GroupAction::SetInvisible(true));
     assert!(refused(b.call(&to_a, project())) && !refused(b.call(&to_a, reply())));
-    assert_eq!(a.link.roles().effective_inbound(), Inbound::Off);
+    assert_eq!(a.link.standing().roles.effective_inbound(), Inbound::Off);
     assert!(
         a.host()
             .hosting(tcode_protocol::HostingAction::Group(
@@ -244,7 +244,7 @@ fn moves_follow_accept_projects_and_invisibility_replies_always_come_back_and_a_
         "what invisibility covers stays locked"
     );
     a.group(GroupAction::SetInvisible(false));
-    assert_eq!(a.link.roles().effective_inbound(), Inbound::All);
+    assert_eq!(a.link.standing().roles.effective_inbound(), Inbound::All);
     assert!(!refused(b.call(&to_a, project())));
 
     let to_b = b.id();

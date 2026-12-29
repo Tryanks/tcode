@@ -285,3 +285,165 @@ fn a_threads_tools_keep_the_hosts_they_were_registered_with() {
         assert!(text.contains("without asking GitHub or Forgejo."), "{text}");
     });
 }
+
+fn pr_tools_host(
+    cx: &mut TestAppContext,
+    links: Vec<pull_request::ThreadPullRequestLink>,
+) -> (TestStore, mcp_host::Host, TestEntity) {
+    let store = TestStore::new("tcode-pr-tool-answers");
+    let state = cx.new_entity(TestClientState::new((*store).clone()));
+    let mut host = mcp_host::Host::bind().unwrap();
+    let server = pull_request_mcp::start(&mut host);
+    state.update(cx, |s, cx| {
+        s.pump_pull_request_requests(Some(server), cx);
+        let mut meta = SessionMeta::new(
+            ProviderKind::ClaudeCode,
+            PathBuf::from("/tmp/synthetic-checkout"),
+            None,
+        );
+        meta.id = "thread".into();
+        meta.pull_requests = links;
+        store.upsert_meta(&meta).unwrap();
+        s.pull_request_registration_for(&meta).unwrap();
+        s.sessions.push(meta);
+    });
+    (store, host, state)
+}
+
+fn ask(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    operation: pull_request_mcp::Operation,
+) -> serde_json::Value {
+    let (reply, answer) = smol::channel::bounded(1);
+    state.update(cx, |s, cx| {
+        s.handle_pull_request_request(
+            pull_request_mcp::BrokerRequest {
+                session_id: "thread".into(),
+                operation,
+                reply,
+            },
+            cx,
+        )
+    });
+    cx.run_until_recv(&answer).unwrap()
+}
+
+fn by_url(url: &str) -> pull_request_mcp::Target {
+    pull_request_mcp::Target {
+        url: Some(url.into()),
+        repository: None,
+        number: None,
+        host: None,
+    }
+}
+
+#[test]
+fn an_answer_names_the_pull_request_only_when_the_call_did_not() {
+    use pull_request_mcp::Operation;
+    use serde_json::json;
+    let mut cx = TestAppContext::default();
+    let link = tcode_core::test_support::pr_link("sample/project", 7, PullRequestState::Open);
+    let (_store, _host, state) = pr_tools_host(&mut cx, vec![link]);
+    let url = "https://github.com/sample/project/pull/7";
+    let mut ask = |operation| ask(&state, &mut cx, operation);
+
+    assert_eq!(
+        ask(Operation::Link(by_url(
+            "https://github.com/Sample/Project/pull/7"
+        ))),
+        json!({"alreadyLinked": true})
+    );
+    assert_eq!(
+        ask(Operation::Link(by_url(&format!("{url}/files")))),
+        json!({"alreadyLinked": true, "url": url})
+    );
+    assert_eq!(
+        ask(Operation::Watch(pull_request_mcp::Target {
+            url: None,
+            repository: Some("sample/project".into()),
+            number: Some(7),
+            host: Some("github.com".into()),
+        })),
+        json!({"wasWatching": false, "url": url})
+    );
+    assert_eq!(
+        ask(Operation::Watch(by_url(url))),
+        json!({"wasWatching": true})
+    );
+    assert_eq!(
+        ask(Operation::Unwatch(by_url(url))),
+        json!({"wasWatching": true})
+    );
+    assert_eq!(
+        ask(Operation::Unwatch(by_url(url))),
+        json!({"wasWatching": false})
+    );
+    assert_eq!(
+        ask(Operation::Unlink(by_url(url))),
+        json!({"wasLinked": true})
+    );
+}
+
+#[test]
+fn watching_while_monitoring_is_paused_says_so() {
+    let mut cx = TestAppContext::default();
+    let link = tcode_core::test_support::pr_link("sample/project", 7, PullRequestState::Open);
+    let url = link.url.clone();
+    let (_store, _host, state) = pr_tools_host(&mut cx, vec![link]);
+    state.update(&mut cx, |s, _| {
+        s.sessions[0].pull_request_watches_paused = true
+    });
+    assert_eq!(
+        ask(
+            &state,
+            &mut cx,
+            pull_request_mcp::Operation::Watch(by_url(&url))
+        ),
+        serde_json::json!({"wasWatching": false, "paused": true})
+    );
+}
+
+#[test]
+fn the_list_details_open_pull_requests_and_reduces_finished_ones_to_their_state() {
+    use tcode_core::test_support::pr_link;
+    let mut cx = TestAppContext::default();
+    let linked = |number, state, source| pull_request::ThreadPullRequestLink {
+        source,
+        ..pr_link("sample/project", number, state)
+    };
+    let mut unread = linked(4, PullRequestState::Open, PullRequestSource::Agent);
+    unread.snapshot = None;
+    let (_store, _host, state) = pr_tools_host(
+        &mut cx,
+        vec![
+            linked(1, PullRequestState::Merged, PullRequestSource::Agent),
+            linked(2, PullRequestState::Closed, PullRequestSource::Manual),
+            linked(3, PullRequestState::Open, PullRequestSource::Manual),
+            unread,
+            linked(5, PullRequestState::Open, PullRequestSource::Agent),
+        ],
+    );
+    let open = |number: u64| {
+        serde_json::json!({
+            "url": format!("https://github.com/sample/project/pull/{number}"),
+            "state": "open",
+            "title": format!("PR #{number}"),
+            "headBranch": format!("branch-{number}"),
+            "baseBranch": "main",
+            "isDraft": false,
+        })
+    };
+    let mut manual = open(3);
+    manual["source"] = "manual".into();
+    assert_eq!(
+        ask(&state, &mut cx, pull_request_mcp::Operation::List),
+        serde_json::json!({"pullRequests": [
+            {"url": "https://github.com/sample/project/pull/1", "state": "merged"},
+            {"url": "https://github.com/sample/project/pull/2", "state": "closed"},
+            manual,
+            {"url": "https://github.com/sample/project/pull/4"},
+            open(5),
+        ]})
+    );
+}

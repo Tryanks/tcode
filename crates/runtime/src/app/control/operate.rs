@@ -6,15 +6,16 @@ use crate::app::orchestrate::{resolve_child_permission, resolve_child_worktree};
 use crate::app::sessions::{directory_within, fork_refusal, read_attachments};
 use control_mcp::{
     ActionResponse, BatchResult, ControlThreadParams, ControlThreadResponse, CreateProjectParams,
-    CreateProjectResponse, GitOp, GitParams, MoveThreadParams, MoveThreadResponse, Outcome,
-    PatchSettingsParams, PullRequestOp, PullRequestParams, RewindParams, RewindScope, RunChange,
-    RunOp, RunResult, SendDelivery, SendMessageParams, SendMode, SendResponse, SendResult,
-    SetModelGuideParams, StartThreadParams, StartThreadResponse, Workspace,
+    CreateProjectResponse, GitOp, GitParams, MoveThreadParams, MoveThreadResponse,
+    NotifyWhenParams, Outcome, PatchSettingsParams, PullRequestOp, PullRequestParams, RewindParams,
+    RewindScope, RunChange, RunOp, RunResult, SendDelivery, SendMessageParams, SendMode,
+    SendResponse, SendResult, SetModelGuideParams, StartThreadParams, StartThreadResponse,
+    Workspace,
 };
-use tcode_core::control::{StartedBy, action};
+use tcode_core::control::{StartedBy, WatchEvent, action};
 use tcode_core::mention::{AgentTarget, MentionRef};
 use tcode_core::project::ChildExpectation;
-use tcode_core::pull_request::{PullRequestKey, PullRequestSource};
+use tcode_core::pull_request::PullRequestSource;
 use tcode_core::settings::{provider_from_key, provider_key};
 use tcode_protocol::{
     Command, CommandResponse, PullRequestAction, PullRequestActionResult, QueuedPending,
@@ -23,10 +24,11 @@ use tcode_protocol::{
 type ActionWork = Pin<Box<dyn Future<Output = Result<Option<serde_json::Value>, String>> + Send>>;
 
 enum StartPlan {
-    Started(StartThreadResponse),
+    Started(serde_json::Value),
     Install {
         meta: Box<SessionMeta>,
         message: String,
+        notify: Vec<WatchEvent>,
         attachments: Vec<Attachment>,
         isolate: bool,
     },
@@ -78,20 +80,6 @@ fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
         };
         to_json(&response)
     }))
-}
-
-fn linked_key(meta: &SessionMeta, name: &str) -> Option<PullRequestKey> {
-    let name = name.trim().to_ascii_lowercase();
-    meta.pull_requests
-        .iter()
-        .filter(|link| link.visible())
-        .find(|link| {
-            let key = &link.key;
-            link.url.to_ascii_lowercase() == name
-                || format!("{}#{}", key.repository, key.number) == name
-                || format!("{}/{}#{}", key.host, key.repository, key.number) == name
-        })
-        .map(|link| link.key.clone())
 }
 
 fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
@@ -296,16 +284,25 @@ impl AppState {
     ) -> Answer {
         match self.prepare_start_thread(caller, params, cx) {
             Err(error) => Answer::Now(Err(error)),
-            Ok(StartPlan::Started(response)) => Answer::Now(to_json(&response)),
+            Ok(StartPlan::Started(answer)) => Answer::Now(Ok(answer)),
             Ok(StartPlan::Install {
                 meta,
                 message,
+                notify,
                 attachments,
                 isolate: false,
-            }) => Answer::Now(self.finish_start_thread(caller, *meta, message, attachments, cx)),
+            }) => Answer::Now(self.finish_start_thread(
+                caller,
+                *meta,
+                message,
+                notify,
+                attachments,
+                cx,
+            )),
             Ok(StartPlan::Install {
                 mut meta,
                 message,
+                notify,
                 attachments,
                 isolate: true,
             }) => {
@@ -323,7 +320,14 @@ impl AppState {
                             meta.cwd = cwd;
                             meta.worktree = Some(worktree);
                             finish_on_host(host_cx, move |state, cx| {
-                                state.finish_start_thread(&caller, *meta, message, attachments, cx)
+                                state.finish_start_thread(
+                                    &caller,
+                                    *meta,
+                                    message,
+                                    notify,
+                                    attachments,
+                                    cx,
+                                )
                             })
                             .await
                         }
@@ -556,6 +560,12 @@ impl AppState {
             acp_agent_id.as_deref(),
             model.as_deref(),
         )?;
+        self.check_start_options(
+            provider,
+            acp_agent_id.as_deref(),
+            model.as_deref(),
+            &options,
+        )?;
         if subagent && caller.machine.is_none() {
             self.collaboration_allows_collaborator(
                 caller,
@@ -623,6 +633,7 @@ impl AppState {
         Ok(StartPlan::Install {
             meta: Box::new(meta),
             message: params.message,
+            notify: params.notify.unwrap_or_default(),
             attachments,
             isolate,
         })
@@ -697,7 +708,7 @@ impl AppState {
         ))
     }
 
-    fn started_by_request(&self, caller: &Caller, request_id: &str) -> Option<StartThreadResponse> {
+    fn started_by_request(&self, caller: &Caller, request_id: &str) -> Option<serde_json::Value> {
         let machine = caller.machine.as_ref().map(|remote| &remote.peer.id);
         let meta = self.sessions.iter().find(|meta| {
             meta.started_by.as_ref().is_some_and(|by| {
@@ -706,7 +717,7 @@ impl AppState {
                     && by.machine.as_ref() == machine
             })
         })?;
-        Some(start_thread_response(meta, false))
+        start_answer(caller, meta, false, None).ok()
     }
 
     fn finish_start_thread(
@@ -714,13 +725,14 @@ impl AppState {
         caller: &Caller,
         meta: SessionMeta,
         message: String,
+        notify: Vec<WatchEvent>,
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         if let Some(by) = &meta.started_by
             && let Some(started) = self.started_by_request(caller, &by.request_id)
         {
-            return to_json(&started);
+            return Ok(started);
         }
         if caller.machine.is_none()
             && !self
@@ -729,7 +741,6 @@ impl AppState {
         {
             return Err("this thread was archived before its subagent could start".into());
         }
-        let response = start_thread_response(&meta, true);
         let envelope = Envelope {
             sender: Some(self.caller_ref(caller)),
             sent_at: Some(cx.clock().unix_millis()),
@@ -748,7 +759,18 @@ impl AppState {
             self.refresh_collaboration_briefs();
         }
         self.audit_action(&id, started, cx);
-        to_json(&response)
+        let mut watch = None;
+        if !notify.is_empty() {
+            let params = NotifyWhenParams {
+                thread_ids: vec![id.clone()],
+                events: notify,
+                request_id: None,
+            };
+            let answer = self.op_notify_when(caller, params, cx)?;
+            watch = answer["id"].as_str().map(str::to_owned);
+        }
+        let meta = self.find_meta(&id).ok_or("unknown thread")?;
+        start_answer(caller, &meta, true, watch)
     }
 
     pub(super) fn op_send_message(
@@ -1315,7 +1337,10 @@ impl AppState {
                 cx,
             );
         }
-        let Some(key) = name.as_deref().and_then(|name| linked_key(&meta, name)) else {
+        let Some(key) = (name.as_deref())
+            .and_then(|name| observe::find_pull_request(&meta, name))
+            .map(|link| link.key.clone())
+        else {
             return Answer::Now(Err(format!(
                 "no pull request linked to thread {thread} matches {}; pass its URL or \
                  owner/repo#number",
@@ -1779,8 +1804,34 @@ impl AppState {
     }
 }
 
-fn start_thread_response(meta: &SessionMeta, created: bool) -> StartThreadResponse {
-    StartThreadResponse {
+control_dtos! {
+    struct StartAnswer {
+        thread_id: String, ?created: bool, ?title: String, cwd: String,
+        ?worktree_branch: String, ?watch: String,
+    }
+}
+
+pub(in crate::app) fn lean_start(
+    started: StartThreadResponse,
+    title_given: bool,
+) -> Result<serde_json::Value, String> {
+    to_json(&StartAnswer {
+        thread_id: started.thread_id,
+        created: (!started.created).then_some(false),
+        title: (!title_given).then_some(started.title),
+        cwd: started.cwd,
+        worktree_branch: started.worktree_branch,
+        watch: started.watch,
+    })
+}
+
+fn start_answer(
+    caller: &Caller,
+    meta: &SessionMeta,
+    created: bool,
+    watch: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let started = StartThreadResponse {
         thread_id: meta.id.clone(),
         created,
         title: meta.title.clone(),
@@ -1790,7 +1841,12 @@ fn start_thread_response(meta: &SessionMeta, created: bool) -> StartThreadRespon
             .worktree
             .as_ref()
             .map(|worktree| worktree.branch.clone()),
+        watch,
+    };
+    if caller.machine.is_some() {
+        return to_json(&started);
     }
+    lean_start(started, meta.title_origin == Some(TitleOrigin::Given))
 }
 
 #[cfg(test)]

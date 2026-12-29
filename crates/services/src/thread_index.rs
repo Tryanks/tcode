@@ -14,6 +14,7 @@ pub struct IndexedLog {
     timeline: Timeline,
     positions: Vec<u64>,
     rewinds: Vec<(u64, usize)>,
+    continued: Vec<(u64, u64)>,
     as_of: u64,
 }
 
@@ -48,10 +49,12 @@ impl IndexedLog {
                 positions.resize(timeline.entries.len(), row);
             }
         }
+        let continued = continued_rows(log, &timeline, &positions);
         Self {
             timeline,
             positions,
             rewinds,
+            continued,
             as_of: log.rows.last().copied().unwrap_or(0),
         }
     }
@@ -74,6 +77,23 @@ impl IndexedLog {
     fn at(&self, position: u64) -> impl Iterator<Item = (u64, &TimelineEntry)> {
         self.entries().filter(move |(at, _)| *at == position)
     }
+}
+
+fn continued_rows(log: &EventLog, timeline: &Timeline, positions: &[u64]) -> Vec<(u64, u64)> {
+    let mut starting: HashMap<u64, Vec<&str>> = HashMap::new();
+    for (position, entry) in positions.iter().zip(&timeline.entries) {
+        starting.entry(*position).or_default().push(&entry.id);
+    }
+    let mut started: HashMap<&str, u64> = HashMap::new();
+    let mut continued = Vec::new();
+    for (record, &row) in log.records.iter().zip(&log.rows) {
+        if let Some(ids) = starting.get(&row) {
+            started.extend(ids.iter().map(|id| (*id, row)));
+        } else if let Some(&position) = record.item_id().and_then(|id| started.get(id)) {
+            continued.push((row, position));
+        }
+    }
+    continued
 }
 
 fn reorders_entries(event: &AgentEvent) -> bool {
@@ -125,8 +145,7 @@ pub struct Outline {
     pub as_of_position: u64,
     pub level: OutlineLevel,
     pub turns: Vec<OutlineTurn>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hints: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero")]
     pub redacted: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted: Option<String>,
@@ -137,6 +156,8 @@ pub struct OutlineTurn {
     pub turn: usize,
     pub start_anchor: u64,
     pub end_anchor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_anchor: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -207,7 +228,6 @@ const HEAD_CHARS: usize = 200;
 const COARSE_HEAD_CHARS: usize = 120;
 const COMMAND_HEAD_CHARS: usize = 120;
 const SEGMENT_GAP_MS: u64 = 5 * 60 * 1000;
-const HINT_LIMIT: usize = 20;
 const REFERENCE_SCAN_BYTES: usize = 4096;
 
 pub fn outline(
@@ -224,12 +244,6 @@ pub fn outline(
             .or_default()
             .push((position, entry));
     }
-    let hints = identifier_hints(
-        by_turn
-            .values()
-            .flatten()
-            .filter_map(|(_, entry)| hint_text(&entry.content)),
-    );
     let mut requested = level;
     let mut notes = Vec::new();
     loop {
@@ -251,11 +265,13 @@ pub fn outline(
                 turn.end_anchor = turn.end_anchor.max(position);
             }
         }
+        for turn in &mut turns {
+            turn.reply_anchor = turn.reply_anchor.filter(|reply| *reply != turn.end_anchor);
+        }
         let mut outline = Outline {
             as_of_position: log.as_of_position(),
             level: requested,
             turns: Vec::new(),
-            hints: hints.clone(),
             redacted: 0,
             omitted: None,
         };
@@ -308,6 +324,10 @@ fn level_name(level: OutlineLevel) -> &'static str {
         OutlineLevel::Turns => "turns",
         OutlineLevel::Segments => "segments",
     }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 fn json_len<T: Serialize>(value: &T) -> usize {
@@ -467,7 +487,7 @@ fn summarize_turn(
     let mut activity = Activity::default();
     let mut last_assistant = None;
     let mut compactions = (0usize, 0usize);
-    for (_, entry) in entries {
+    for (position, entry) in entries {
         match &entry.content {
             EntryContent::Item(ItemContent::UserMessage { text, .. })
                 if summary.user_message_head.is_none() =>
@@ -481,7 +501,7 @@ fn summarize_turn(
                 for heading in headings(text) {
                     push_unique(&mut summary.headings, heading);
                 }
-                last_assistant = Some(text.as_str());
+                last_assistant = Some((*position, text.as_str()));
             }
             EntryContent::ModelChanged { from, to, .. } => {
                 summary.markers.push(Marker::ModelChanged {
@@ -512,21 +532,24 @@ fn summarize_turn(
     summary
         .markers
         .extend(std::iter::repeat_n(Marker::ContextCompacted, compactions));
-    summary.assistant_head = last_assistant.and_then(|text| first_lines(text, 2, head_chars));
-    summary.commits_and_prs = activity.references.clone();
+    summary.reply_anchor = last_assistant.map(|(position, _)| position);
+    summary.assistant_head = last_assistant.and_then(|(_, text)| first_lines(text, 2, head_chars));
+    summary.commits_and_prs = std::mem::take(&mut activity.references);
     if level == OutlineLevel::Coarse {
         return summary;
+    }
+    if level == OutlineLevel::Segments {
+        let segments = segments(entries);
+        if segments.len() > 1 {
+            summary.segments = segments.into_iter().map(summarize_segment).collect();
+            summary.steers.clear();
+            return summary;
+        }
     }
     summary.tools = activity.tool_names();
     summary.files = activity.files;
     summary.commands = activity.commands;
     summary.errors = activity.errors;
-    if level == OutlineLevel::Segments {
-        let segments = segments(entries);
-        if segments.len() > 1 {
-            summary.segments = segments.into_iter().map(summarize_segment).collect();
-        }
-    }
     summary
 }
 
@@ -688,156 +711,49 @@ fn is_hex(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn is_issue_ref(token: &str) -> bool {
+fn digits(text: &str) -> usize {
+    text.bytes().take_while(u8::is_ascii_digit).count()
+}
+
+fn pull_request_url(token: &str) -> Option<&str> {
+    let lower = token.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return None;
+    }
+    ["/pull/", "/pulls/", "/merge_requests/", "/pull-requests/"]
+        .iter()
+        .find_map(|marker| {
+            let number = lower.find(marker)? + marker.len();
+            let length = digits(&token[number..]);
+            (length > 0).then(|| &token[..number + length])
+        })
+}
+
+fn is_request_number(token: &str, sign: char) -> bool {
     token
-        .strip_prefix('#')
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        .rsplit_once(sign)
+        .is_some_and(|(_, number)| !number.is_empty() && digits(number) == number.len())
 }
 
 fn collect_references(text: &str, out: &mut Vec<String>) {
-    let mut after_commit = false;
+    let (mut before, mut previous) = (String::new(), String::new());
     for token in tokens(text) {
         let lower = token.to_ascii_lowercase();
-        if after_commit && (7..=40).contains(&token.len()) && is_hex(token) {
+        if previous == "commit" && (7..=40).contains(&token.len()) && is_hex(token) {
             push_unique(out, lower.clone());
         }
-        after_commit = lower == "commit";
-        if is_issue_ref(token)
-            || ((lower.starts_with("http://") || lower.starts_with("https://"))
-                && ["/pull/", "/pulls/", "/merge_requests/", "/pull-requests/"]
-                    .iter()
-                    .any(|marker| lower.contains(marker)))
-        {
+        let named = match (before.as_str(), previous.as_str()) {
+            (_, "pr") | ("pull", "request") => is_request_number(token, '#'),
+            (_, "mr") | ("merge", "request") => is_request_number(token, '!'),
+            _ => false,
+        };
+        if named {
             push_unique(out, token.to_owned());
+        } else if let Some(url) = pull_request_url(token) {
+            push_unique(out, url.to_owned());
         }
+        before = std::mem::replace(&mut previous, lower);
     }
-}
-
-fn hint_text(content: &EntryContent) -> Option<String> {
-    match content {
-        EntryContent::Item(item) => match item {
-            ItemContent::UserMessage { text, .. } => Some(text.clone()),
-            ItemContent::AssistantMessage { text, .. } => Some(text.clone()),
-            ItemContent::CommandExecution { command, .. } => Some(command.clone()),
-            ItemContent::FileChange { changes, .. } => Some(
-                changes
-                    .iter()
-                    .map(|change| change.path.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
-            ItemContent::ToolCall { input, .. } => {
-                let mut values = Vec::new();
-                string_values(input, &mut values);
-                Some(values.join(" "))
-            }
-            ItemContent::ImageRead { path, .. } => Some(path.clone()),
-            _ => None,
-        },
-        EntryContent::Steer { text, .. } => Some(text.clone()),
-        EntryContent::Error { message, .. } => Some(message.clone()),
-        EntryContent::ProviderStartError { error } => Some(error.clone()),
-        _ => None,
-    }
-}
-
-fn string_values(value: &serde_json::Value, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) => out.push(text.clone()),
-        serde_json::Value::Array(items) => items.iter().for_each(|item| string_values(item, out)),
-        serde_json::Value::Object(fields) => {
-            fields.values().for_each(|field| string_values(field, out))
-        }
-        _ => {}
-    }
-}
-
-fn identifier_hints(texts: impl Iterator<Item = String>) -> Vec<String> {
-    let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
-    for text in texts {
-        for token in tokens(&text) {
-            if let Some((token, needed)) = classify_hint(token) {
-                counts.entry(token).or_insert((0, needed)).0 += 1;
-            }
-        }
-    }
-    let mut hints: Vec<(String, usize)> = counts
-        .into_iter()
-        .filter(|(_, (count, needed))| count >= needed)
-        .map(|(token, (count, _))| (token, count))
-        .collect();
-    hints.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    hints.truncate(HINT_LIMIT);
-    hints.into_iter().map(|(token, _)| token).collect()
-}
-
-fn classify_hint(token: &str) -> Option<(String, usize)> {
-    if token.len() < 3 || token.starts_with("http://") || token.starts_with("https://") {
-        return None;
-    }
-    if is_issue_ref(token) {
-        return Some((token.to_owned(), 1));
-    }
-    if token.contains('/') {
-        let path = token.trim_end_matches('/');
-        let plain = path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~'));
-        let segments = path.split('/').filter(|s| !s.is_empty()).count();
-        let anchored = path.starts_with('/')
-            || path.starts_with("./")
-            || path.starts_with("../")
-            || path.starts_with("~/");
-        let has_extension = path
-            .rsplit('/')
-            .next()
-            .is_some_and(|last| last.contains('.'));
-        if plain
-            && path.chars().any(|c| c.is_ascii_alphabetic())
-            && (anchored || segments >= 2 || has_extension)
-        {
-            return Some((path.to_owned(), 2));
-        }
-        return None;
-    }
-    let bytes = token.as_bytes();
-    if bytes
-        .iter()
-        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
-    {
-        let errno = token.len() >= 4
-            && token.starts_with('E')
-            && bytes.iter().all(u8::is_ascii_uppercase)
-            && token.len() <= 12;
-        let rustc = token.len() == 5
-            && token.starts_with('E')
-            && bytes[1..].iter().all(|b| b.is_ascii_digit());
-        let named = token.contains('_') && (token.contains("ERR") || token.contains("FAIL"));
-        return (errno || rustc || named).then(|| (token.to_owned(), 1));
-    }
-    let symbol = token.trim_end_matches("()");
-    if symbol.len() < 4 || symbol.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let ident = symbol
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':');
-    if !ident
-        || !symbol
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-    {
-        return None;
-    }
-    let camel = symbol
-        .as_bytes()
-        .windows(2)
-        .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase());
-    let snake =
-        symbol.contains('_') && symbol.split('_').filter(|part| !part.is_empty()).count() >= 2;
-    let scoped = symbol.contains("::") && !symbol.ends_with(':') && !symbol.starts_with(':');
-    (camel || snake || scoped).then(|| (symbol.to_owned(), 3))
 }
 
 fn redact_outline(outline: &mut Outline) {
@@ -857,7 +773,6 @@ fn redact_outline(outline: &mut Outline) {
             strings.extend(segment.errors.iter_mut());
         }
     }
-    strings.extend(outline.hints.iter_mut());
     for string in strings {
         let (clean, redacted) = redact(string);
         if redacted > 0 {
@@ -880,6 +795,7 @@ pub struct ReadResult {
     pub as_of_position: u64,
     pub entries: Vec<ReadEntry>,
     pub redacted: usize,
+    pub cut: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted: Option<String>,
 }
@@ -913,22 +829,26 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
         as_of_position: log.as_of_position(),
         entries: Vec::new(),
         redacted: 0,
+        cut: false,
         omitted: None,
     };
     let mut notes = Vec::new();
     let mut selected: Vec<(u64, &TimelineEntry, usize)> = Vec::new();
+    let range = match selection {
+        ReadSelection::Range { from, to } => Some((from, to)),
+        _ => None,
+    };
     match selection {
         ReadSelection::Anchors(anchors) => {
-            let mut missing = Vec::new();
             for anchor in anchors {
                 let before = selected.len();
                 selected.extend(log.at(anchor).map(|(p, e)| (p, e, 0)));
                 if selected.len() == before {
-                    missing.push(anchor.to_string());
+                    notes.push(format!(
+                        "no entry at position {anchor}{}",
+                        instead_of(log, anchor, anchor)
+                    ));
                 }
-            }
-            if !missing.is_empty() {
-                notes.push(format!("no entry at position {}", missing.join(", ")));
             }
         }
         ReadSelection::Range { from, to } => {
@@ -937,15 +857,15 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
                     .filter(|(p, _)| (from..=to).contains(p))
                     .map(|(p, e)| (p, e, 0)),
             );
-            if selected.is_empty() {
-                notes.push(format!("no entries at positions {from}..={to}"));
-            }
         }
         ReadSelection::Cursor(cursor) => match parse_cursor(&cursor) {
             Some((position, offset)) => {
                 selected.extend(log.at(position).map(|(p, e)| (p, e, offset)));
                 if selected.is_empty() {
-                    notes.push(format!("no entry at position {position}"));
+                    notes.push(format!(
+                        "no entry at position {position}{}",
+                        instead_of(log, position, position)
+                    ));
                 }
             }
             None => notes.push(format!(
@@ -964,13 +884,20 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
                 rest.last().map(|(p, _, _)| *p).unwrap_or(*position),
                 position
             ));
+            result.cut = true;
             break;
         }
         let (kind, text) = entry_text(entry);
+        if range.is_some() && text.is_empty() {
+            continue;
+        }
         let (text, redacted) = redact(&text);
         result.redacted += redacted;
         let (shown, truncated) = view(&text, *offset, remaining.max(MIN_ENTRY_BYTES), *position);
         remaining = remaining.saturating_sub(shown.len());
+        result.cut |= truncated
+            .as_ref()
+            .is_some_and(|truncated| truncated.cursor.is_some());
         result.entries.push(ReadEntry {
             position: *position,
             turn: entry.turn,
@@ -980,10 +907,58 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
             truncated,
         });
     }
+    if let Some((from, to)) = range
+        && result.entries.is_empty()
+    {
+        let to = to.min(log.as_of_position().max(from));
+        notes.push(format!(
+            "nothing to read at positions {from}..={to}{}",
+            instead_of(log, from, to)
+        ));
+    }
     if !notes.is_empty() {
         result.omitted = Some(notes.join("; "));
     }
     result
+}
+
+fn instead_of(log: &IndexedLog, from: u64, to: u64) -> String {
+    let named = |(position, entry): (u64, &TimelineEntry)| {
+        let (kind, text) = entry_text(entry);
+        (!text.is_empty()).then(|| format!("{position} ({kind})"))
+    };
+    let mut positions: Vec<u64> = log
+        .continued
+        .iter()
+        .filter(|(row, _)| (from..=to).contains(row))
+        .map(|(_, position)| *position)
+        .collect();
+    positions.sort_unstable();
+    positions.dedup();
+    let continued: Vec<String> = positions
+        .into_iter()
+        .filter_map(|position| log.at(position).find_map(named))
+        .collect();
+    if !continued.is_empty() {
+        return format!(", which continues the entry at {}", continued.join(", "));
+    }
+    let mut entries: Vec<_> = log.entries().collect();
+    entries.sort_by_key(|(position, _)| *position);
+    let after = entries.partition_point(|(position, _)| *position <= to);
+    let before = entries.partition_point(|(position, _)| *position < from);
+    let nearest: Vec<String> = entries[..before]
+        .iter()
+        .rev()
+        .copied()
+        .find_map(named)
+        .into_iter()
+        .chain(entries[after..].iter().copied().find_map(named))
+        .collect();
+    if nearest.is_empty() {
+        String::new()
+    } else {
+        format!("; nearest: {}", nearest.join(", "))
+    }
 }
 
 fn parse_cursor(cursor: &str) -> Option<(u64, usize)> {
@@ -1028,7 +1003,7 @@ fn view(
     let tail_start = tail_start.max(head_end);
     let hidden = tail_start - head_end;
     let shown = format!(
-        "{}\n[… {hidden} bytes omitted; continue with cursor {position}@{head_end} …]\n{}",
+        "{}\n[… {hidden} bytes omitted …]\n{}",
         &text[..head_end],
         &text[tail_start..]
     );

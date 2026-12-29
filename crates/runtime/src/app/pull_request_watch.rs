@@ -895,17 +895,17 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let (now, before) = self
-            .set_pull_request_watch(thread, &key, Some(url.clone()), watching, cx)
+            .set_pull_request_watch(thread, &key, Some(url), watching, cx)
             .map_err(|error| error.message)?;
-        Ok(serde_json::json!({
-            "host": key.host,
-            "repository": key.repository,
-            "number": key.number,
-            "url": url,
-            "watching": now,
-            "wasWatching": before,
-            "paused": self.find_meta(thread).is_some_and(|meta| meta.pull_request_watches_paused),
-        }))
+        let mut answer = serde_json::json!({ "wasWatching": before });
+        if now
+            && self
+                .find_meta(thread)
+                .is_some_and(|meta| meta.pull_request_watches_paused)
+        {
+            answer["paused"] = true.into();
+        }
+        Ok(answer)
     }
 }
 

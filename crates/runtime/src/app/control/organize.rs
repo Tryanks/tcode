@@ -12,6 +12,22 @@ use tcode_core::project::SettledOverride;
 use tcode_core::pull_request::PullRequestState;
 use tcode_protocol::{Command, Principal};
 
+control_dtos! {
+    struct UpdateAnswer { applied: usize, *others: BatchResult }
+}
+
+pub(in crate::app) fn update_answer(
+    results: Vec<BatchResult>,
+) -> Result<serde_json::Value, String> {
+    let (plain, others): (Vec<_>, Vec<_>) = results
+        .into_iter()
+        .partition(|result| result.outcome == Outcome::Applied && result.reason.is_none());
+    to_json(&UpdateAnswer {
+        applied: plain.len(),
+        others,
+    })
+}
+
 const UNSETTLE_NOTE: &str = "override becomes active; nothing is restored";
 
 impl AppState {
@@ -83,7 +99,10 @@ impl AppState {
             .into_iter()
             .map(|change| self.update_thread(caller, change, dry_run, log_ends, cx))
             .collect();
-        Ok(serde_json::json!({ "dry_run": dry_run, "results": results }))
+        if dry_run || caller.machine.is_some() {
+            return Ok(serde_json::json!({ "dry_run": dry_run, "results": results }));
+        }
+        update_answer(results)
     }
 
     fn update_thread(
@@ -129,10 +148,14 @@ impl AppState {
             return skipped("would archive the calling thread itself".into());
         }
         if let Err(error) = self.validate_command_target(&command) {
-            return skipped(if error.code == "thread_busy" {
-                "busy".into()
-            } else {
-                error.message
+            let waits = match change.op {
+                ThreadOp::Settle => self.settle_waits_for(&target),
+                _ => Vec::new(),
+            };
+            return skipped(match (error.code == "thread_busy", waits.is_empty()) {
+                (true, true) => "busy".into(),
+                (true, false) => format!("busy: {}", waits.join(", ")),
+                (false, _) => error.message,
             });
         }
         let side_effects = if dry_run {
@@ -409,7 +432,6 @@ impl AppState {
             granted_at: cx.clock().unix_secs(),
             turn_ended: false,
         };
-        let when = describe_when(&grant.when);
         let detail = grant.consent_quote.clone();
         self.change_meta(&caller.thread_id, cx, |meta| meta.self_settle = Some(grant));
         self.audit(
@@ -419,13 +441,7 @@ impl AppState {
             Some(detail),
             cx,
         );
-        Ok(serde_json::json!({
-            "status": "armed",
-            "when": when,
-            "note": "The host settles this thread only after its current turn has ended. A new \
-                     message from the user withdraws the grant, a new turn withdraws one for \
-                     end_of_turn, and the user can revoke it.",
-        }))
+        Ok(serde_json::json!({ "status": "armed" }))
     }
 
     fn op_settle_finished(
@@ -463,21 +479,8 @@ impl AppState {
             });
         });
         self.audit(caller, &caller.thread_id, action::SETTLE_SELF, None, cx);
-        let (status, note) = if suggested {
-            (
-                "suggested",
-                "Once this turn has ended, Tcode suggests to the user that they settle this \
-                 thread. It stays open until they do. A new turn withdraws the suggestion.",
-            )
-        } else {
-            (
-                "armed",
-                "The host settles this thread once this turn has ended, nothing it started is \
-                 running, and the user has read it and left the thread. A new message or turn \
-                 withdraws it, and the user can keep the thread open.",
-            )
-        };
-        Ok(serde_json::json!({ "status": status, "note": note }))
+        let status = if suggested { "suggested" } else { "armed" };
+        Ok(serde_json::json!({ "status": status }))
     }
 
     fn settles_finished(&self, meta: &SessionMeta) -> bool {
@@ -728,14 +731,6 @@ fn thread_op_name(op: &ThreadOp) -> &'static str {
     }
 }
 
-fn describe_when(when: &SelfSettleWhen) -> String {
-    match when {
-        SelfSettleWhen::EndOfTurn => "end of turn".into(),
-        SelfSettleWhen::PrMerged { url } => format!("when {url} merges"),
-        SelfSettleWhen::PrClosed { url } => format!("when {url} closes"),
-    }
-}
-
 fn describe_settle(effects: SettleEffects) -> Vec<String> {
     let count =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -765,7 +760,11 @@ fn describe_settle(effects: SettleEffects) -> Vec<String> {
 }
 
 fn pull_request_state(meta: &SessionMeta, url: &str) -> Option<Option<PullRequestState>> {
-    let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
+    let same = |other: &str| {
+        other
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(url.trim_end_matches('/'))
+    };
     meta.pull_requests
         .iter()
         .filter(|link| link.visible())

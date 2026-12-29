@@ -3,6 +3,7 @@ use serde_json::Value;
 
 const AGENT: &str = include_str!("agent.js");
 const HOOKS: &str = include_str!("hooks.js");
+const EVALUATE: &str = include_str!("evaluate.js");
 
 pub struct Transport<'a> {
     pub post: &'a str,
@@ -82,6 +83,10 @@ pub enum Message {
         #[serde(default)]
         error: Option<String>,
     },
+    Acted {
+        id: u64,
+        value: Value,
+    },
     Input {
         generation: u64,
     },
@@ -99,12 +104,29 @@ pub struct ConsoleEntry {
     pub location: Option<String>,
 }
 
-pub fn evaluate(expression: &str) -> String {
-    format!("(() => {{ return ({expression}); }})()")
+pub fn evaluate(expression: &str, settled_event: &str) -> String {
+    let event = Value::String(settled_event.to_owned());
+    format!("{EVALUATE}({event}, function () {{ return ({expression}\n); }})")
 }
 
-pub fn parse_result(raw: &str) -> Value {
-    serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+#[derive(Debug, Clone, PartialEq)]
+pub enum Evaluated {
+    Value(Value),
+    Pending,
+}
+
+pub fn parse_evaluated(raw: &str) -> Result<Evaluated, String> {
+    let outcome = serde_json::from_str::<String>(raw)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .ok_or("the script did not run; js must be one valid JavaScript expression")?;
+    if let Some(error) = outcome["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    if outcome["pending"] == true {
+        return Ok(Evaluated::Pending);
+    }
+    Ok(Evaluated::Value(outcome["value"].clone()))
 }
 
 #[cfg(test)]
@@ -155,6 +177,13 @@ mod tests {
                 },
             ),
             (
+                r#"{"t":"acted","id":5,"value":{"target":{"role":"link"}},"n":"k","doc":"d1"}"#,
+                Message::Acted {
+                    id: 5,
+                    value: json!({"target": {"role": "link"}}),
+                },
+            ),
+            (
                 r#"{"t":"input","generation":1,"n":"k","doc":"d1"}"#,
                 Message::Input { generation: 1 },
             ),
@@ -188,6 +217,30 @@ mod tests {
                 ("k", "d1")
             );
             assert_eq!(envelope.message, message, "{raw}");
+        }
+    }
+
+    #[test]
+    fn an_evaluated_script_gives_a_value_an_error_or_a_promise_to_wait_for() {
+        let raw = |outcome: Value| Value::String(outcome.to_string()).to_string();
+        assert_eq!(
+            parse_evaluated(&raw(json!({"value": {"error": "the page's own"}}))),
+            Ok(Evaluated::Value(json!({"error": "the page's own"})))
+        );
+        assert_eq!(
+            parse_evaluated(&raw(json!({}))),
+            Ok(Evaluated::Value(Value::Null))
+        );
+        assert_eq!(
+            parse_evaluated(&raw(json!({"pending": true}))),
+            Ok(Evaluated::Pending)
+        );
+        assert_eq!(
+            parse_evaluated(&raw(json!({"error": "TypeError: x is null"}))),
+            Err("TypeError: x is null".into())
+        );
+        for unanswered in ["", "null"] {
+            assert!(parse_evaluated(unanswered).is_err());
         }
     }
 }

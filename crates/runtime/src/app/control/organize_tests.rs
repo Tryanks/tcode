@@ -30,6 +30,14 @@ fn results(answer: &serde_json::Value) -> Vec<BatchResult> {
     serde_json::from_value(answer["results"].clone()).unwrap()
 }
 
+fn outcome(answer: &serde_json::Value) -> (u64, Vec<BatchResult>) {
+    let others = match answer.get("others") {
+        Some(others) => serde_json::from_value(others.clone()).unwrap(),
+        None => Vec::new(),
+    };
+    (answer["applied"].as_u64().unwrap(), others)
+}
+
 fn audited_in(view: &ClientView, id: &str, action: &str) -> bool {
     view.timeline(id).entries.iter().any(|e| {
         matches!(&e.content, EntryContent::ControlAction(m) if m.actor_thread_id == "caller" && m.action == action)
@@ -110,13 +118,17 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
     };
     let preview = results(&state.control_op(cx, "caller", batch(true)).unwrap());
     assert_eq!(preview[0].outcome, Outcome::WouldApply);
-    let foretold = preview[0].side_effects.clone();
-    assert!(foretold.as_ref().is_some_and(|e| !e.is_empty()));
+    assert!(
+        preview[0]
+            .side_effects
+            .as_ref()
+            .is_some_and(|e| { e.iter().any(|effect| effect == "provider detached") })
+    );
     assert_eq!(
         preview[1..],
         [
-            skipped("running", "busy"),
-            skipped("queued", "busy"),
+            skipped("running", "busy: a running turn"),
+            skipped("queued", "busy: 1 queued message"),
             skipped("stale", "changed_since_preview")
         ]
     );
@@ -127,20 +139,17 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
     );
     assert!(!audited_in(cx.seen(), "done", "settle"));
 
-    let applied = results(&state.control_op(cx, "caller", batch(false)).unwrap());
+    let applied = state.control_op(cx, "caller", batch(false)).unwrap();
     assert_eq!(
-        applied,
-        vec![
-            BatchResult {
-                target: "done".into(),
-                outcome: Outcome::Applied,
-                reason: None,
-                side_effects: foretold
-            },
-            skipped("running", "busy"),
-            skipped("queued", "busy"),
-            skipped("stale", "changed_since_preview"),
-        ]
+        outcome(&applied),
+        (
+            1,
+            vec![
+                skipped("running", "busy: a running turn"),
+                skipped("queued", "busy: 1 queued message"),
+                skipped("stale", "changed_since_preview"),
+            ]
+        )
     );
     assert!(matches!(done.next_command(cx), SessionCommand::Shutdown));
     cx.run_until_seen(|v| audited_in(v, "done", "settle"));
@@ -168,8 +177,8 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
         )
         .unwrap();
     assert_eq!(
-        results(&stale_state),
-        vec![skipped("done", "changed_since_preview")]
+        outcome(&stale_state),
+        (0, vec![skipped("done", "changed_since_preview")])
     );
     let unsettled = state
         .control_op(
@@ -178,7 +187,7 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
             update(vec![change("done", ThreadOp::Unsettle, None)], false),
         )
         .unwrap();
-    assert_eq!(results(&unsettled)[0].outcome, Outcome::Applied);
+    assert_eq!(outcome(&unsettled), (1, Vec::new()));
     cx.run_until_parked();
     let shown = cx.seen().session("done").unwrap();
     assert_eq!(shown.settled_override, Some(SettledOverride::Active));
@@ -452,8 +461,8 @@ fn unreadable_own_files_do_not_stop_the_host_and_are_never_written_over() {
             false,
         );
         assert_eq!(
-            results(&state.control_op(cx, "caller", rename).unwrap())[0].outcome,
-            Outcome::Applied
+            outcome(&state.control_op(cx, "caller", rename).unwrap()),
+            (1, Vec::new())
         );
     }
     let refusals = cx

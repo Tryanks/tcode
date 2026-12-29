@@ -14,6 +14,7 @@ use iroh::{
     endpoint::{Connection, SendStream, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
+use tcode_client::machines::MachineStanding;
 use tcode_client::pairing::{
     MAX_ADDRS, PairInvite, TRAVERSE_OFF, TRAVERSE_OFFICIAL, encode_secret, pair_url, parse_pair_url,
 };
@@ -279,7 +280,7 @@ impl TraverseHost {
                 tasks: Tasks::new(),
             });
             shared.observe_spaces(&shared.state.lock().unwrap());
-            shared.publish_roles(shared.state.lock().unwrap().identity.roles);
+            shared.publish_standing(&shared.state.lock().unwrap().identity);
             for (index, loader) in shared.loaders.iter().enumerate() {
                 let weak = Arc::downgrade(&shared);
                 shared.tasks.spawn(loader.refresh_loop(move |manifest| {
@@ -400,6 +401,12 @@ impl TraverseHost {
     pub fn shutdown(self) {
         drop(self.advertisement);
         self.shared.hosting_listeners.clear();
+        if let Some(link) = self.shared.mux.machine_link() {
+            link.set_standing(MachineStanding {
+                grouped: false,
+                ..link.standing()
+            });
+        }
         let router = self.router;
         let tasks = self.shared.tasks.clone();
         block_on(async move {
@@ -700,9 +707,12 @@ impl Shared {
         self.hosting_changed.notify_one();
     }
 
-    fn publish_roles(&self, roles: MachineRoles) {
+    fn publish_standing(&self, identity: &HostIdentity) {
         if let Some(link) = self.mux.machine_link() {
-            link.set_roles(roles);
+            link.set_standing(MachineStanding {
+                roles: identity.roles,
+                grouped: identity.group.is_some(),
+            });
         }
     }
 
@@ -751,7 +761,7 @@ impl Shared {
             state.identity = previous;
             return Err(error);
         }
-        self.publish_roles(state.identity.roles);
+        self.publish_standing(&state.identity);
         Ok(out)
     }
 
@@ -1275,7 +1285,7 @@ impl Shared {
             state.identity = previous;
             return Err(error);
         }
-        self.publish_roles(state.identity.roles);
+        self.publish_standing(&state.identity);
         for id in &removed {
             close_device(state, id, 3, b"revoked");
         }

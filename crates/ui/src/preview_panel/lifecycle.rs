@@ -10,17 +10,22 @@ use super::webview2::WebView;
 use gpui::{EntityId, WeakEntity};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
+use preview_mcp::page::{self, Evaluated};
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
 
 use super::capture;
-use super::events::{Answer, Event, LoadError, Outcome, PageEvents, WaitFor};
+use super::events::{
+    Answer, Evaluating, Evaluation, Event, LoadError, LogicalUrl, Outcome, PageEvents, WaitFor,
+};
 use super::page_agent;
-use super::{ReplyTx, unavailable_message};
+use super::unavailable_message;
 use crate::store::WorkspaceStore;
 
 #[cfg(any(target_os = "windows", target_os = "android"))]
 pub(super) const STARTING_MESSAGE: &str = "preview is starting; retry the operation shortly";
+
+const CLOSED: &str = "preview browser was closed";
 
 #[derive(Clone)]
 pub enum Availability {
@@ -252,17 +257,27 @@ impl BrowserLifecycle {
     }
 
     fn load(&mut self, key: &str, webview: &Entity<WebView>, url: &str, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let mapped = self
+            .remote_browser(key)
+            .map(|remote| remote.navigate(url))
+            .transpose();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let actual = mapped
+            .as_ref()
+            .ok()
+            .and_then(Option::as_deref)
+            .unwrap_or(url);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let actual = url;
         if let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) {
-            let outcome = page.events.navigate(cx.background_executor().now());
+            let now = cx.background_executor().now();
+            let outcome = page.events.navigate_to(actual, now);
             self.apply(key, outcome, cx);
         }
         let raw = webview.read(cx).raw();
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let mapped = match self
-            .remote_browser(key)
-            .map(|remote| remote.navigate(url))
-            .transpose()
-        {
+        let mapped = match mapped {
             Ok(mapped) => mapped,
             Err(message) => {
                 self.fail_load(key, url, "RemotePreview", message, cx);
@@ -638,9 +653,12 @@ impl BrowserLifecycle {
             for script in &outcome.scripts {
                 page_agent::run(view.read(cx).raw(), script);
             }
-            for (script, reply) in outcome.evaluations {
-                evaluate_in_page(&view, &script, reply, cx);
+            for evaluating in outcome.evaluations {
+                self.run_evaluation(key, &view, evaluating, cx);
             }
+        }
+        for (call, after) in outcome.timers {
+            self.expire_after(key, call, after, cx);
         }
         if outcome.user_acted {
             log::debug!("preview: the user acted on {key}'s page");
@@ -653,37 +671,79 @@ impl BrowserLifecycle {
         }
     }
 
-    fn watch(
+    fn run_evaluation(
         &self,
         key: &str,
-        call: u64,
-        answer: Answer,
-        deadline: Option<Duration>,
+        view: &Entity<WebView>,
+        evaluating: Evaluating,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = self
-            .slots
-            .get(key)
-            .and_then(WebViewSlot::page)
-            .map(|page| page.id)
-        else {
+        let Evaluating {
+            evaluation: Evaluation { js, timeout, reply },
+            doc,
+        } = evaluating;
+        let settled = format!("tcode-{}", page_agent::nonce());
+        let (done, evaluated) = async_channel::bounded(1);
+        evaluate_in_page(view, &page::evaluate(&js, &settled), done, cx);
+        let key = key.to_owned();
+        cx.spawn(async move |this, cx| {
+            let answer = async {
+                let raw = evaluated.recv().await.map_err(|_| CLOSED.to_owned())??;
+                match page::parse_evaluated(&raw)? {
+                    Evaluated::Value(value) => Ok(value),
+                    Evaluated::Pending => this
+                        .update(cx, |lifecycle, cx| {
+                            lifecycle.ask(&key, cx, |events, answer, now| {
+                                events.promise(&settled, doc.as_deref(), timeout, answer, now)
+                            })
+                        })
+                        .map_err(|_| CLOSED.to_owned())?
+                        .recv()
+                        .await
+                        .map_err(|_| CLOSED.to_owned())?,
+                }
+            };
+            let answer = futures_lite::future::or(async { Some(answer.await) }, async {
+                reply.closed().await;
+                None
+            });
+            if let Some(answer) = answer.await {
+                let _ = reply.try_send(answer.map(PreviewResponse::Json));
+            }
+        })
+        .detach();
+    }
+
+    fn expire_after(&self, key: &str, call: u64, after: Duration, cx: &mut Context<Self>) {
+        let Some(page) = self.page_id(key) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let abandoned = async {
-                answer.closed().await;
-                false
-            };
-            let expired = match deadline {
-                Some(after) => {
-                    futures_lite::future::or(abandoned, async {
-                        cx.background_executor().timer(after).await;
-                        true
-                    })
-                    .await
-                }
-                None => abandoned.await,
-            };
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |lifecycle, cx| {
+                let now = cx.background_executor().now();
+                let Some((key, outcome)) = lifecycle.slots.iter_mut().find_map(|(key, slot)| {
+                    let page = slot.page_mut().filter(|candidate| candidate.id == page)?;
+                    Some((key.clone(), page.events.expire(call, now)))
+                }) else {
+                    return;
+                };
+                lifecycle.apply(&key, outcome, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn page_id(&self, key: &str) -> Option<u64> {
+        Some(self.slots.get(key)?.page()?.id)
+    }
+
+    fn forget_when_abandoned(&self, key: &str, call: u64, answer: Answer, cx: &mut Context<Self>) {
+        let Some(page) = self.page_id(key) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            answer.closed().await;
             let _ = this.update(cx, |lifecycle, _| {
                 if let Some(page) = lifecycle
                     .slots
@@ -691,15 +751,29 @@ impl BrowserLifecycle {
                     .filter_map(WebViewSlot::page_mut)
                     .find(|candidate| candidate.id == page)
                 {
-                    if expired {
-                        page.events.expire(call);
-                    } else {
-                        page.events.forget(call);
-                    }
+                    page.events.forget(call);
                 }
             });
         })
         .detach();
+    }
+
+    fn ask(
+        &mut self,
+        key: &str,
+        cx: &mut Context<Self>,
+        ask: impl FnOnce(&mut PageEvents, Answer, std::time::Instant) -> (u64, Outcome),
+    ) -> async_channel::Receiver<Result<Value, String>> {
+        let (answer, answered): (Answer, _) = async_channel::bounded(1);
+        let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) else {
+            let _ = answer.try_send(Err("preview browser is not open".into()));
+            return answered;
+        };
+        let now = cx.background_executor().now();
+        let (id, outcome) = ask(&mut page.events, answer.clone(), now);
+        self.apply(key, outcome, cx);
+        self.forget_when_abandoned(key, id, answer, cx);
+        answered
     }
 
     pub fn call(
@@ -709,17 +783,29 @@ impl BrowserLifecycle {
         args: Value,
         cx: &mut Context<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
-        let (answer, answered): (Answer, _) = async_channel::bounded(1);
-        let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) else {
-            let _ = answer.try_send(Err("preview browser is not open".into()));
-            return answered;
-        };
-        let (id, outcome) =
-            page.events
-                .call(method, args, answer.clone(), cx.background_executor().now());
-        self.apply(key, outcome, cx);
-        self.watch(key, id, answer, None, cx);
-        answered
+        self.ask(key, cx, |events, answer, now| {
+            events.call(method, args, answer, now)
+        })
+    }
+
+    pub fn act(
+        &mut self,
+        key: &str,
+        method: &'static str,
+        args: Value,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<Value, String>> {
+        self.ask(key, cx, |events, answer, now| {
+            events.act(method, args, answer, now)
+        })
+    }
+
+    pub fn arrive(
+        &mut self,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<Value, String>> {
+        self.ask(key, cx, |events, answer, now| events.arrive(answer, now))
     }
 
     pub fn wait(
@@ -731,36 +817,29 @@ impl BrowserLifecycle {
         timeout: Duration,
         cx: &mut Context<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
-        let (answer, answered): (Answer, _) = async_channel::bounded(1);
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let routes = self.remote_browser(key).map(|remote| remote.routes.clone());
-        let url = url_includes.map(|needle| -> super::events::UrlMatch {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            if let Some(routes) = routes.clone() {
-                return Box::new(move |actual| {
-                    routes.borrow().logical_url(actual).contains(&needle)
-                });
+        let logical: LogicalUrl = match self.remote_browser(key) {
+            Some(remote) => {
+                let routes = remote.routes.clone();
+                Box::new(move |actual| routes.borrow().logical_url(actual))
             }
-            Box::new(move |actual| actual.contains(&needle))
-        });
-        let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) else {
-            let _ = answer.try_send(Err("preview browser is not open".into()));
-            return answered;
+            None => Box::new(str::to_owned),
         };
-        let now = cx.background_executor().now();
-        let (id, outcome) = page.events.wait(
-            WaitFor {
-                selector,
-                text,
-                url,
-                deadline: now + timeout,
-            },
-            answer.clone(),
-            now,
-        );
-        self.apply(key, outcome, cx);
-        self.watch(key, id, answer, Some(timeout), cx);
-        answered
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let logical: LogicalUrl = Box::new(str::to_owned);
+        self.ask(key, cx, |events, answer, now| {
+            events.wait(
+                WaitFor {
+                    selector,
+                    text,
+                    url_includes,
+                    logical,
+                    deadline: now + timeout,
+                },
+                answer,
+                now,
+            )
+        })
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -860,8 +939,8 @@ impl BrowserLifecycle {
             .is_some_and(|page| page.events.navigating())
     }
 
-    pub fn page_summary(&self, key: &str) -> Option<Value> {
-        Some(self.slots.get(key)?.page()?.events.summary())
+    pub fn console(&self, key: &str) -> Option<Value> {
+        self.slots.get(key)?.page()?.events.console()
     }
 
     pub(super) fn reload(&self, key: &str, cx: &App) {
@@ -876,8 +955,7 @@ impl BrowserLifecycle {
         &mut self,
         key: &str,
         initial_url: Option<&str>,
-        script: &str,
-        reply: ReplyTx,
+        evaluation: Evaluation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -885,20 +963,22 @@ impl BrowserLifecycle {
             Availability::Ready(_) => {}
             #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
-                let _ = reply.try_send(Err(STARTING_MESSAGE.into()));
+                let _ = evaluation.reply.try_send(Err(STARTING_MESSAGE.into()));
                 return;
             }
             Availability::Unavailable => {
                 let error = self.unavailable_error().unwrap_or_default();
-                let _ = reply.try_send(Err(unavailable_message(error)));
+                let _ = evaluation.reply.try_send(Err(unavailable_message(error)));
                 return;
             }
         }
         let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) else {
-            let _ = reply.try_send(Err("preview browser is not open".into()));
+            let _ = evaluation
+                .reply
+                .try_send(Err("preview browser is not open".into()));
             return;
         };
-        let outcome = page.events.evaluate(script.to_owned(), reply);
+        let outcome = page.events.evaluate(evaluation);
         self.apply(key, outcome, cx);
     }
 
@@ -988,28 +1068,25 @@ impl BrowserLifecycle {
 fn evaluate_in_page(
     view: &Entity<WebView>,
     script: &str,
-    reply: ReplyTx,
+    done: async_channel::Sender<Result<String, String>>,
     cx: &Context<BrowserLifecycle>,
 ) {
     #[cfg(target_os = "android")]
-    view.read(cx).raw().evaluate_json(script, reply, cx);
+    view.read(cx).raw().evaluate_json(script, done, cx);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     page_agent::evaluate(view.read(cx).raw(), script, move |result| {
-        let _ = reply.try_send(
-            result.map(|raw| PreviewResponse::Json(preview_mcp::page::parse_result(&raw))),
-        );
+        let _ = done.try_send(result);
     });
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         let result = view.read(cx).raw().evaluate_script_with_callback(
             script,
-            clone_move!(reply => move |raw: String| {
-                let value = preview_mcp::page::parse_result(&raw);
-                let _ = reply.try_send(Ok(PreviewResponse::Json(value)));
+            clone_move!(done => move |raw: String| {
+                let _ = done.try_send(Ok(raw));
             }),
         );
         if result.is_err() {
-            let _ = reply.try_send(Err("failed to evaluate script in preview".into()));
+            let _ = done.try_send(Err("failed to evaluate script in preview".into()));
         }
     }
 }

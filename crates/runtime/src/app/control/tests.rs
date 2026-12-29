@@ -411,6 +411,140 @@ fn a_watch_wakes_the_watcher_when_the_thread_asks_and_finishes() {
 }
 
 #[test]
+fn a_thread_started_with_notify_wakes_its_starter_when_it_asks() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-start-notify");
+    let root = store.root().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut project = tcode_core::project::Project::from_root(root.clone());
+    project.id = "p".into();
+    store.upsert_project(&project).unwrap();
+    let scene = Scene::new(cx, &store, &["caller"]);
+    let caller = scene.turn(cx, "caller", "Have the build checked");
+    let started = caller
+        .control(
+            cx,
+            "start_thread",
+            json!({
+                "provider": "claude", "message": "Check the build", "title": "Build",
+                "notify": ["needs_input"], "request_id": "build-1",
+            }),
+        )
+        .unwrap();
+    assert!(started["watch"].is_string(), "{started}");
+    scene.end_turn(cx, &caller, "caller");
+
+    let worker = scene.providers.started_in(cx, &root);
+    worker.start_turn(cx, "build");
+    worker.play([question("q1")]);
+    let (_, callback) = caller.next_turn(cx);
+    let id = started["thread_id"].as_str().unwrap();
+    assert!(
+        callback.starts_with(CONTROL_CALLBACK_PREFIX)
+            && callback.contains(id)
+            && callback.contains("needs_input"),
+        "{callback}"
+    );
+}
+
+#[test]
+fn a_subagent_is_titled_by_tcode_and_not_offered_set_title() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-subagent-title");
+    store.save_settings(&Settings {
+        agent_titles: true,
+        ..Settings::default()
+    });
+    stored(&store, &[("lead", "p")]);
+    let mut child = thread_in("child", Path::new("/tmp/synthetic-checkout"), "p");
+    child.parent_session_id = Some("lead".into());
+    store.upsert_meta(&child).unwrap();
+    let (state, providers) = controlled_host(cx, &store);
+    let offered = |played: &Played| {
+        let control =
+            McpClient::connect_server(&played.options, agent::McpRegistration::SERVER_NAME_CONTROL);
+        let named = |text: &str| text.contains("set_title");
+        (
+            control.listed().iter().any(|tool| named(tool)),
+            control.instructions().is_some_and(|told| named(&told)),
+        )
+    };
+    let lead = first_turn(&state, cx, &providers, "lead", 0);
+    assert_eq!(offered(&lead), (true, true));
+    let child = first_turn(&state, cx, &providers, "child", 1);
+    assert_eq!(offered(&child), (false, false));
+}
+
+#[test]
+fn machine_tools_are_offered_only_while_this_machine_is_in_a_group() {
+    use tcode_client::machines::{MachineLink, MachineStanding};
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-machine-group");
+    stored(&store, &[("alone", "p"), ("grouped", "p")]);
+    let (state, providers) = controlled_host(cx, &store);
+    let link = MachineLink::new();
+    state.update(cx, |state, cx| {
+        state.attach_machine_link(Some(link.clone()));
+        state.follow_machine_standing(cx);
+    });
+    let offered = |played: &Played| {
+        let control =
+            McpClient::connect_server(&played.options, agent::McpRegistration::SERVER_NAME_CONTROL);
+        let named = |text: &str| text.contains("list_machines");
+        (
+            control.listed().iter().any(|tool| named(tool)),
+            control.instructions().is_some_and(|told| named(&told)),
+        )
+    };
+    let alone = first_turn(&state, cx, &providers, "alone", 0);
+    assert_eq!(offered(&alone), (false, false));
+    link.set_standing(MachineStanding {
+        grouped: true,
+        ..link.standing()
+    });
+    cx.run_until_parked();
+    assert_eq!(offered(&alone), (true, true));
+    let grouped = first_turn(&state, cx, &providers, "grouped", 1);
+    assert_eq!(offered(&grouped), (true, true));
+}
+
+#[test]
+fn a_cut_thread_id_names_the_one_thread_it_begins_but_never_one_to_delete() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-cut-id");
+    let one = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let twins = [
+        "22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    ];
+    stored(
+        &store,
+        &[
+            ("caller", "p"),
+            (one, "p"),
+            (twins[0], "p"),
+            (twins[1], "p"),
+        ],
+    );
+    let state = cx.new_entity(TestClientState::new((*store).clone()));
+    state.subscribe(cx, Topic::Index);
+    let mut get = |id: &str| {
+        let op = ControlOp::GetThread(GetThreadParams {
+            thread_id: id.into(),
+        });
+        state.control_op(cx, "caller", op)
+    };
+    assert_eq!(get("11111111").unwrap()["id"], one);
+    let ambiguous = get("22222222").unwrap_err();
+    assert!(ambiguous.contains("in full"), "{ambiguous}");
+    let delete = ControlOp::parse("delete_threads", json!({ "thread_ids": ["11111111"] })).unwrap();
+    let kept = state.control_op(cx, "caller", delete).unwrap();
+    assert_eq!(kept["results"][0]["outcome"], "skipped");
+    cx.run_until_parked();
+    assert!(cx.seen().session(one).is_some());
+}
+
+#[test]
 fn mutual_watchers_do_not_wake_each_other_forever() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-watch-loop");
@@ -724,9 +858,9 @@ fn a_thread_reads_its_lead_and_does_not_archive_itself_through_it() {
             )
             .is_ok()
     );
-    for (id, outcome) in [("lead", "skipped"), ("sibling", "applied")] {
+    for (id, applied) in [("lead", 0), ("sibling", 1)] {
         let archived = state.control_op(cx, "caller", archive(id)).unwrap();
-        assert_eq!(archived["results"][0]["outcome"], outcome, "{id}");
+        assert_eq!(archived["applied"], applied, "{id}");
     }
     cx.run_until_parked();
     let archived = |id: &str| {

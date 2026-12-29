@@ -725,7 +725,7 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         )
     );
 
-    applied(state.control_op(
+    let settled = state.control_op(
         cx,
         "lead",
         control_mcp::ControlOp::UpdateThreads(control_mcp::UpdateThreadsParams {
@@ -736,7 +736,8 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
             }],
             dry_run: None,
         }),
-    ));
+    );
+    assert_eq!(settled.unwrap()["applied"], 1);
     assert_eq!(
         activity(&state, "worker").agent,
         agent(AgentExecution::Finished, AgentDelivery::Settled)

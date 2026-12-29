@@ -13,17 +13,35 @@ mod observe;
 mod operate;
 mod organize;
 mod respond;
+mod start_options;
 #[cfg(test)]
 mod tests;
 mod watches;
 
 pub(in crate::app) use observe::tail;
+pub(in crate::app) use operate::lean_start;
+pub(in crate::app) use organize::update_answer;
 
 const CONTROL_ACTIVITY_LIMIT: usize = 200;
 pub(in crate::app) const RESPONSE_CAP: usize = 32 * 1024;
 
 fn json_len<T: serde::Serialize>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(0, |json| json.len())
+}
+
+pub(in crate::app) fn is_zero<T: Default + PartialEq>(count: &T) -> bool {
+    *count == T::default()
+}
+
+fn strip_nulls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.retain(|_, field| !field.is_null());
+            fields.values_mut().for_each(strip_nulls);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_nulls),
+        _ => {}
+    }
 }
 
 pub(super) fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, String> {
@@ -63,6 +81,9 @@ macro_rules! control_dtos {
     };
     (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ~ $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
         crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "<[_]>::is_empty")] $fn: $ft,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* % $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "crate::app::control::is_zero")] $fn: $ft,] $($($r)*)?);
     };
     (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ! $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
         crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "std::ops::Not::not")] $fn: $ft,] $($($r)*)?);
@@ -204,8 +225,9 @@ impl AppState {
             enabled: self.settings.control.enabled,
             subagent: meta.has_lead(),
             model_guide: meta.guide_for.is_some(),
-            machines: self.settings.control.machines && self.machine_link().is_ok(),
-            title: self.settings.agent_titles,
+            machines: self.settings.control.machines
+                && (self.machine_link()).is_ok_and(|link| link.standing().grouped),
+            title: self.settings.agent_titles && !meta.has_lead(),
             hand_over: meta.dual.is_some(),
             settles_finished: self.settings.settlement_automation != SettlementAutomation::Off,
         }
@@ -228,8 +250,8 @@ impl AppState {
     }
 
     pub(super) fn control_server_offered(&self, meta: &SessionMeta) -> bool {
-        (self.settings.control.enabled || self.settings.agent_titles || meta.dual.is_some())
-            && self.control_reachable(meta)
+        let access = self.control_access(meta);
+        (access.enabled || access.title || access.hand_over) && self.control_reachable(meta)
     }
 
     fn control_reachable(&self, meta: &SessionMeta) -> bool {
@@ -251,7 +273,7 @@ impl AppState {
     }
 
     pub(in crate::app) fn names_itself(&self, meta: &SessionMeta) -> bool {
-        self.settings.agent_titles
+        self.control_access(meta).title
             && self.mcp.control.registrations.contains_key(&meta.id)
             && self
                 .resident(&meta.id)
@@ -366,6 +388,7 @@ impl AppState {
             _ => (!self.settings.control.enabled)
                 .then_some("tcode_control is turned off in Settings → Control"),
         };
+        let settings_asked = matches!(op, ControlOp::GetSettings(_));
         let answer = match (turned_off, self.find_meta(&thread_id)) {
             (Some(refusal), _) => Answer::Now(Err(refusal.into())),
             (None, Some(meta)) if meta.archived_at.is_some() => {
@@ -377,6 +400,7 @@ impl AppState {
                     Some(machine) => self.forward_control_op(&caller, machine, op, cx),
                     None => {
                         self.name_moved_projects(&mut op);
+                        op.name_in_full(|id| self.id_in_full(&caller, id));
                         match self.authorize_control(&caller, &op) {
                             Ok(()) => self.dispatch_control_op(&caller, op, cx),
                             Err(refusal) => Answer::Now(Err(refusal)),
@@ -386,18 +410,25 @@ impl AppState {
             }
             (None, None) => Answer::Now(Err("unknown thread".into())),
         };
-        self.answer_control_call(answer, reply, cx);
+        self.answer_control_call(answer, !settings_asked, reply, cx);
     }
 
-    pub(in crate::app) fn answer_control_call(
+    fn answer_control_call(
         &mut self,
         answer: Answer,
+        lean: bool,
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
         cx: &mut HostCx,
     ) {
+        let lean = move |mut result: Result<serde_json::Value, String>| {
+            if let (true, Ok(value)) = (lean, &mut result) {
+                strip_nulls(value);
+            }
+            result
+        };
         match answer {
             Answer::Now(result) => {
-                let _ = reply.try_send(result);
+                let _ = reply.try_send(lean(result));
             }
             Answer::Later(task) => HostCx::spawn_detached(cx, async move {
                 let answered = smol::future::or(async { Some(task.await) }, async {
@@ -406,7 +437,7 @@ impl AppState {
                 })
                 .await;
                 if let Some(answer) = answered {
-                    let _ = reply.send(answer).await;
+                    let _ = reply.send(lean(answer)).await;
                 }
             }),
         }
@@ -468,6 +499,18 @@ impl AppState {
         Ok(())
     }
 
+    fn id_in_full(&self, caller: &Caller, id: &str) -> Option<String> {
+        if !cut_id(id) || self.find_meta(id).is_some() {
+            return None;
+        }
+        let mut named = self
+            .sessions
+            .iter()
+            .filter(|meta| meta.id.starts_with(id) && self.open_to(caller, meta));
+        let found = named.next()?;
+        named.next().is_none().then(|| found.id.clone())
+    }
+
     fn check_target(&self, caller: &Caller, target: &str) -> Result<SessionMeta, TargetRefusal> {
         let Some(meta) = self.find_meta(target) else {
             return Err(match self.moved_thread_machine(target) {
@@ -523,7 +566,7 @@ impl AppState {
             *item = serde_json::json!({
                 "target": meta.id,
                 "outcome": item["outcome"],
-                "reason": refusal.per_item(),
+                "reason": refusal.per_item(&meta.id),
             });
         }
     }
@@ -539,7 +582,7 @@ impl AppState {
         target: &str,
     ) -> Result<SessionMeta, String> {
         self.check_target(caller, target)
-            .map_err(|refusal| refusal.per_item())
+            .map_err(|refusal| refusal.per_item(target))
     }
 
     pub(in crate::app) fn dispatch_control_op(
@@ -555,7 +598,7 @@ impl AppState {
             ControlOp::ReviewCandidates(p) => return self.op_review_candidates(caller, p, cx),
             ControlOp::UpdateThreads(p) => return self.op_update_threads(caller, p, cx),
             ControlOp::ListProjects(p) => self.op_list_projects(caller, p, cx),
-            ControlOp::GetThread(p) => self.op_get_thread(caller, p, cx),
+            ControlOp::GetThread(p) => return self.op_get_thread(caller, p, cx),
             ControlOp::Outline(p) => return self.op_outline(caller, p, cx),
             ControlOp::Read(p) => return self.op_read(caller, p, cx),
             ControlOp::SearchInItem(p) => return self.op_search_in_item(caller, p, cx),
@@ -725,6 +768,19 @@ impl AppState {
     }
 }
 
+const CUT_ID_BYTES: std::ops::Range<usize> = 8..36;
+
+fn cut_id(id: &str) -> bool {
+    CUT_ID_BYTES.contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+fn unix_ms(secs: u64) -> u64 {
+    secs.saturating_mul(1000)
+}
+
 enum TargetRefusal {
     Unknown(Vec<String>),
     OutsideSpace,
@@ -738,6 +794,9 @@ impl TargetRefusal {
             Self::Unknown(lived_on) if !lived_on.is_empty() => {
                 format!("unknown thread: {target}; {}", lived_before(lived_on))
             }
+            Self::Unknown(_) if cut_id(target) => {
+                format!("unknown thread: {target}; pass the thread's id in full")
+            }
             Self::Unknown(_) => format!("unknown thread: {target}"),
             Self::Moved(machine) => {
                 format!("thread {target} moved to machine {machine} of the group")
@@ -749,10 +808,13 @@ impl TargetRefusal {
         }
     }
 
-    fn per_item(&self) -> String {
+    fn per_item(&self, target: &str) -> String {
         match self {
             Self::Unknown(lived_on) if !lived_on.is_empty() => {
                 format!("unknown_thread: {}", lived_before(lived_on))
+            }
+            Self::Unknown(_) if cut_id(target) => {
+                "unknown_thread: pass the thread's id in full".to_owned()
             }
             Self::Unknown(_) => "unknown_thread".to_owned(),
             Self::Moved(machine) => format!("thread_moved: to machine {machine}"),

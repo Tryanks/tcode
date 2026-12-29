@@ -105,6 +105,7 @@ pub fn observe(root: &RootInfo, request: ObserveRequest) -> Result<RootObservati
     Ok(RootObservation {
         root: root.clone(),
         tree,
+        window_only: !request.semantic,
         text_sparse,
         screenshot,
         screenshot_mime: "image/jpeg",
@@ -135,7 +136,7 @@ pub(crate) fn perform_action_with_feedback(
         ActionKind::Press => {
             let target = target(root, request)?;
             Ok(match target.press() {
-                Ok(()) => ActionResult::worked("AXPress completed", Delivery::Ax),
+                Ok(()) => ActionResult::worked("", Delivery::Ax),
                 Err(error) => ActionResult::didnt(error.to_string(), Delivery::None),
             })
         }
@@ -153,26 +154,18 @@ pub(crate) fn perform_action_with_feedback(
             {
                 let target = target(root, request)?;
                 if target.press().is_ok() {
-                    return Ok(ActionResult::worked(
-                        "AXPress completed for click target",
-                        Delivery::Ax,
-                    ));
+                    return Ok(ActionResult::worked("", Delivery::Ax));
                 }
                 let (x, y) = target.frame().center();
                 return Ok(click(
                     x,
                     y,
-                    "AXPress was rejected; click events were posted directly to the target pid",
+                    "AXPress was rejected; click events were posted instead",
                     "AXPress was rejected; background click delivery failed",
                 ));
             }
             let (x, y) = action_point(root, request)?;
-            Ok(click(
-                x,
-                y,
-                "click events were posted directly to the target pid",
-                "background click delivery failed",
-            ))
+            Ok(click(x, y, "", "background click delivery failed"))
         }
         ActionKind::SetText => {
             let text = request
@@ -181,7 +174,7 @@ pub(crate) fn perform_action_with_feedback(
                 .ok_or_else(|| invalid("set_text requires text"))?;
             let target = target(root, request)?;
             let Err(ax_error) = target.set_text(text) else {
-                return Ok(ActionResult::worked("AXValue was set", Delivery::Ax));
+                return Ok(ActionResult::worked("", Delivery::Ax));
             };
             let Some(click_point) = focus_or_click_point(&target) else {
                 return Ok(ActionResult::didnt(
@@ -194,7 +187,8 @@ pub(crate) fn perform_action_with_feedback(
             Ok(keyboard(
                 root,
                 click_point,
-                &format!("{ax_error}; keyboard replacement events"),
+                &format!("{ax_error}; keyboard replacement events were posted instead"),
+                "keyboard replacement events",
                 |dispatcher| {
                     dispatcher.keypress(&["cmd+a".into()])?;
                     dispatcher.type_text(text)
@@ -215,6 +209,7 @@ pub(crate) fn perform_action_with_feedback(
             Ok(keyboard(
                 root,
                 click_point,
+                "",
                 "Unicode keyboard events",
                 |dispatcher| dispatcher.type_text(text),
             ))
@@ -233,6 +228,7 @@ pub(crate) fn perform_action_with_feedback(
             Ok(keyboard(
                 root,
                 click_point,
+                "",
                 "keyboard events",
                 |dispatcher| dispatcher.keypress(keys),
             ))
@@ -252,7 +248,7 @@ pub(crate) fn perform_action_with_feedback(
                         request.scroll_y.unwrap_or(0.0),
                     )
                 }),
-                "scroll-wheel events were posted directly to the target pid",
+                "",
                 "background scroll delivery failed",
             ))
         }
@@ -263,7 +259,7 @@ pub(crate) fn perform_action_with_feedback(
                 .ok_or_else(|| invalid("drag requires a path"))?;
             Ok(delivered(
                 background(root, |dispatcher| dispatcher.drag(path, request.button)),
-                "drag events were posted directly to the target pid",
+                "",
                 "background drag delivery failed",
             ))
         }
@@ -271,7 +267,7 @@ pub(crate) fn perform_action_with_feedback(
             let (x, y) = action_point(root, request)?;
             Ok(delivered(
                 background(root, |dispatcher| dispatcher.move_mouse(x, y)),
-                "a mouse-move event was posted directly to the target pid; hover that the app tracks with AppKit tracking areas may not respond to it, and the user's own pointer over the window replaces it, so observe to check",
+                "hover that the app tracks with AppKit tracking areas may not respond, and the user's own pointer over the window replaces this one",
                 "background mouse-move delivery failed",
             ))
         }
@@ -301,7 +297,8 @@ fn delivered(attempt: Result<(), BackendError>, worked: &str, failed: &str) -> A
 fn keyboard(
     root: &RootInfo,
     click_point: Option<(f64, f64)>,
-    action_name: &str,
+    sent: &str,
+    events: &str,
     send: impl FnOnce(&BackgroundDispatcher) -> Result<(), BackendError>,
 ) -> ActionResult {
     let attempt = background(root, |dispatcher| {
@@ -312,8 +309,8 @@ fn keyboard(
     });
     delivered(
         attempt,
-        &format!("{action_name} were posted directly to the target pid"),
-        &format!("{action_name} were not sent: background key delivery could not start"),
+        sent,
+        &format!("{events} were not sent: background key delivery could not start"),
     )
 }
 
