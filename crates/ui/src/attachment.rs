@@ -264,7 +264,6 @@ impl AttachmentTarget {
 pub enum HostRequest {
     Open(AttachmentTarget),
     Paired(Box<PairedHost>),
-    Move { host: HostKey, earlier: bool },
     Scope(WorkspaceScope),
     Machine(Option<HostKey>),
     Hide { host_id: String, hidden: bool },

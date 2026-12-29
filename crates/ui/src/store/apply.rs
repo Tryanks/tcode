@@ -449,13 +449,13 @@ impl WorkspaceStore {
                     self.baseline_topics.insert(Topic::Providers);
                 }
                 (Topic::Hosting, ServerEvent::HostingReplaced(state)) => {
-                    self.group_label = state.group.as_ref().and_then(|group| {
-                        group
-                            .machines
-                            .iter()
-                            .find(|machine| machine.this_machine)
-                            .and_then(|machine| machine.label.clone())
-                    });
+                    self.group_label = state
+                        .groups
+                        .iter()
+                        .chain(&state.group)
+                        .flat_map(|group| &group.machines)
+                        .filter(|machine| machine.this_machine)
+                        .find_map(|machine| machine.label.clone());
                     cx.emit((**state).clone())
                 }
                 (Topic::StorageMigration, ServerEvent::StorageMigrationReplaced(migration))

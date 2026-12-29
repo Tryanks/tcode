@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use gpui::SharedString;
-use tcode_client::host::WorkspaceScope;
-use tcode_client::pairing::PairedHost;
+use tcode_client::host::{LocalGroup, WorkspaceScope};
+use tcode_client::pairing::{HostGroup, PairedHost};
 
 use crate::store::HostKey;
 use crate::workspace::{Device, closed_towards};
@@ -153,33 +153,104 @@ fn members(device: &Device<'_>, linked: &[HostKey], scope: &WorkspaceScope) -> V
         .collect()
 }
 
-fn choices(device: &Device<'_>, linked: &[HostKey]) -> Vec<ScopeChoice> {
-    let hosts: Vec<&PairedHost> = linked
+pub(crate) fn group_name<'a>(
+    id: &str,
+    hosts: impl IntoIterator<Item = &'a PairedHost>,
+    local: &'a [LocalGroup],
+) -> Option<String> {
+    local
         .iter()
-        .filter_map(|key| match key {
-            HostKey::Local => None,
-            HostKey::Remote(id) => device.saved(id),
-        })
-        .collect();
-    let mut groups: Vec<(&str, &str)> = Vec::new();
-    let local_groups = device
-        .local_groups
-        .iter()
-        .filter(|group| device.local && !group.direct)
-        .map(|group| (group.id.as_str(), group.name.as_str()));
-    let heard_groups = hosts
-        .iter()
-        .filter(|host| host.space_id.is_none())
-        .flat_map(|host| &host.groups)
-        .filter(|group| !group.direct && !closed_towards(group))
-        .map(|group| (group.id.as_str(), group.name.as_str()));
-    for (id, name) in local_groups.chain(heard_groups) {
-        match groups.iter_mut().find(|(known, _)| *known == id) {
-            Some((_, known)) if known.is_empty() => *known = name,
-            Some(_) => {}
-            None => groups.push((id, name)),
+        .filter(|group| group.id == id)
+        .map(|group| &group.name)
+        .chain(
+            hosts
+                .into_iter()
+                .filter(|host| host.space_id.is_none())
+                .filter_map(|host| host.group(id))
+                .map(|group| &group.name),
+        )
+        .find(|name| !name.is_empty())
+        .cloned()
+}
+
+pub(crate) struct Group<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) name: SharedString,
+    pub(crate) includes_local: bool,
+    pub(crate) machines: Vec<&'a PairedHost>,
+}
+
+pub(crate) struct Grouping<'a> {
+    pub(crate) groups: Vec<Group<'a>>,
+    pub(crate) direct: Vec<&'a PairedHost>,
+    pub(crate) spaces: Vec<&'a PairedHost>,
+}
+
+impl<'a> Grouping<'a> {
+    pub(crate) fn of(
+        hosts: impl IntoIterator<Item = &'a PairedHost>,
+        local: &'a [LocalGroup],
+        counts: impl Fn(&HostGroup) -> bool,
+    ) -> Self {
+        let (spaces, machines): (Vec<_>, Vec<_>) =
+            hosts.into_iter().partition(|host| host.space_id.is_some());
+        let joined = |host: &'a PairedHost| host.groups.iter().filter(|group| counts(group));
+        let mut ids: Vec<&str> = Vec::new();
+        for id in local
+            .iter()
+            .filter(|group| !group.direct)
+            .map(|group| &group.id)
+            .chain(
+                machines
+                    .iter()
+                    .flat_map(|host| joined(host))
+                    .filter(|group| !group.direct)
+                    .map(|group| &group.id),
+            )
+        {
+            if !ids.contains(&id.as_str()) {
+                ids.push(id);
+            }
+        }
+        let groups = ids
+            .into_iter()
+            .map(|id| Group {
+                id,
+                name: group_name(id, machines.iter().copied(), local)
+                    .unwrap_or_else(|| tr_s!("hosts.group_section"))
+                    .into(),
+                includes_local: local.iter().any(|group| group.id == id),
+                machines: machines
+                    .iter()
+                    .copied()
+                    .filter(|host| joined(host).any(|group| group.id == id))
+                    .collect(),
+            })
+            .collect();
+        let direct = machines
+            .iter()
+            .copied()
+            .filter(|host| joined(host).next().is_none() || joined(host).any(|group| group.direct))
+            .collect();
+        Self {
+            groups,
+            direct,
+            spaces,
         }
     }
+}
+
+fn choices(device: &Device<'_>, linked: &[HostKey]) -> Vec<ScopeChoice> {
+    let hosts = linked.iter().filter_map(|key| match key {
+        HostKey::Local => None,
+        HostKey::Remote(id) => device.saved(id),
+    });
+    let own_groups = if device.local {
+        device.local_groups
+    } else {
+        &[]
+    };
+    let grouping = Grouping::of(hosts, own_groups, |group| !closed_towards(group));
     let of_host = |host: &PairedHost, kind| ScopeChoice {
         scope: WorkspaceScope::Host {
             host_id: host.host_id.clone(),
@@ -188,41 +259,29 @@ fn choices(device: &Device<'_>, linked: &[HostKey]) -> Vec<ScopeChoice> {
         title: title(host),
         machines: 1,
     };
-    let mut choices: Vec<ScopeChoice> = groups
+    let mut choices: Vec<ScopeChoice> = grouping
+        .groups
         .into_iter()
-        .map(|(id, name)| {
-            let scope = WorkspaceScope::Group {
-                group_id: id.to_owned(),
-            };
-            ScopeChoice {
-                kind: ChoiceKind::Group,
-                title: if name.is_empty() {
-                    tr!("group.section").into()
-                } else {
-                    name.to_owned().into()
-                },
-                machines: members(device, linked, &scope).len(),
-                scope,
-            }
+        .map(|group| ScopeChoice {
+            scope: WorkspaceScope::Group {
+                group_id: group.id.to_owned(),
+            },
+            kind: ChoiceKind::Group,
+            title: group.name,
+            machines: group.machines.len()
+                + usize::from(group.includes_local && linked.contains(&HostKey::Local)),
         })
         .collect();
     choices.extend(
-        hosts
-            .iter()
-            .filter(|host| {
-                host.space_id.is_none()
-                    && (host.groups.is_empty()
-                        || host
-                            .groups
-                            .iter()
-                            .any(|group| group.direct && !closed_towards(group)))
-            })
+        grouping
+            .direct
+            .into_iter()
             .map(|host| of_host(host, ChoiceKind::Direct)),
     );
     choices.extend(
-        hosts
-            .iter()
-            .filter(|host| host.space_id.is_some())
+        grouping
+            .spaces
+            .into_iter()
             .map(|host| of_host(host, ChoiceKind::Space)),
     );
     if choices.len() > 1 {
@@ -276,7 +335,7 @@ fn showing(device: &Device<'_>, choices: &[ScopeChoice], host: &HostKey) -> Opti
 mod tests {
     use super::*;
     use crate::test_client::{host_group, paired_host};
-    use tcode_client::host::{LocalGroup, WorkspacePreference};
+    use tcode_client::host::WorkspacePreference;
 
     fn saved(id: &str, groups: &[&str]) -> PairedHost {
         let mut host = paired_host(id, id);
@@ -420,6 +479,7 @@ mod tests {
             };
             let device = Device {
                 saved: &machines,
+                refused: &[],
                 preference: Some(&preference),
                 local: case.local,
                 local_machine_id: Some("desk"),

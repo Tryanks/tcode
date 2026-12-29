@@ -6,6 +6,7 @@ use crate::store::HostKey;
 
 pub(crate) struct Device<'a> {
     pub saved: &'a [PairedHost],
+    pub refused: &'a [PairedHost],
     pub preference: Option<&'a WorkspacePreference>,
     pub local: bool,
     pub local_machine_id: Option<&'a str>,
@@ -53,6 +54,7 @@ impl Device<'_> {
                         Some(host.host_id.as_str()) != self.local_machine_id
                             && !self.hidden(&host.host_id)
                             && !closed(host)
+                            && !self.refused.contains(host)
                     })
                     .map(remote),
             )
@@ -74,7 +76,10 @@ pub(crate) fn closed_towards(group: &HostGroup) -> bool {
 }
 
 pub(crate) fn closed(host: &PairedHost) -> bool {
-    host.space_id.is_none() && !host.groups.is_empty() && host.groups.iter().all(closed_towards)
+    !host.paired
+        && host.space_id.is_none()
+        && !host.groups.is_empty()
+        && host.groups.iter().all(closed_towards)
 }
 
 pub(crate) fn hidden(workspace: &WorkspacePreference, host_id: &str) -> bool {
@@ -93,41 +98,6 @@ pub(crate) fn collapsed(workspace: &WorkspacePreference, host_id: &str) -> bool 
         .hosts
         .iter()
         .any(|listed| listed.host_id == host_id && listed.collapsed)
-}
-
-pub(crate) fn shift(
-    workspace: &mut WorkspacePreference,
-    members: &[HostKey],
-    host: &HostKey,
-    earlier: bool,
-) {
-    let Some(at) = members.iter().position(|member| member == host) else {
-        return;
-    };
-    let to = if earlier {
-        at.checked_sub(1)
-    } else {
-        Some(at + 1).filter(|to| *to < members.len())
-    };
-    let Some(to) = to else {
-        return;
-    };
-    let mut order = members.to_vec();
-    order.swap(at, to);
-    let mut kept: Vec<WorkspaceHost> = workspace
-        .hosts
-        .iter()
-        .filter(|listed| !order.iter().any(|key| key.name() == listed.host_id))
-        .cloned()
-        .collect();
-    for key in order {
-        let collapsed = collapsed(workspace, key.name());
-        kept.push(WorkspaceHost {
-            host_id: key.name().to_owned(),
-            collapsed,
-        });
-    }
-    workspace.hosts = kept;
 }
 
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {

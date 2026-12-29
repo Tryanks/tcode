@@ -362,6 +362,42 @@ impl AppShell {
         }
     }
 
+    pub(super) fn leave_refusing(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let host = store.read(cx).host_key();
+        if self.client.fixed_machine()
+            || !store.read(cx).closed_to_devices()
+            || self.link_of(&host).is_none_or(|link| link.store != *store)
+            || !self
+                .machines
+                .update(cx, |machines, _| machines.refuse(host.name()))
+        {
+            return false;
+        }
+        self.reconcile_links(None, window, cx);
+        self.hosts.update(cx, |_, cx| cx.notify());
+        cx.notify();
+        true
+    }
+
+    pub(super) fn ask_again(
+        &mut self,
+        host: &HostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .machines
+            .update(cx, |machines, _| machines.readmit(host.name()))
+        {
+            self.reconcile_links(Some(host.clone()), window, cx);
+        }
+    }
+
     pub(super) fn link_host(
         &mut self,
         target: AttachmentTarget,
@@ -371,6 +407,8 @@ impl AppShell {
         let host = target.key();
         self.set_hidden(host.name(), false, cx);
         self.reread_machines(cx);
+        self.machines
+            .update(cx, |machines, _| machines.readmit(host.name()));
         if self
             .link_of(&host)
             .is_some_and(|link| refused(&link.store, cx) || !same_target(&link.target, &target))
@@ -519,21 +557,6 @@ impl AppShell {
                 pane.update(cx, |pane, cx| pane.release_preview(cx));
             }
         }
-        self.sync_hosts(cx);
-        cx.notify();
-    }
-
-    pub(super) fn move_host(&mut self, host: &HostKey, earlier: bool, cx: &mut Context<Self>) {
-        let order: Vec<HostKey> = self
-            .linked_targets(cx)
-            .iter()
-            .map(AttachmentTarget::key)
-            .collect();
-        self.arrange_workspace(
-            |workspace| crate::workspace::shift(workspace, &order, host, earlier),
-            cx,
-        );
-        self.order_links(cx);
         self.sync_hosts(cx);
         cx.notify();
     }
@@ -1254,6 +1277,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.leave_refusing(store, window, cx) {
+            return;
+        }
         let host = store.read(cx).host_key();
         self.reconcile_panes(store, window, cx);
         self.reconcile_pending_moved(&host, window, cx);

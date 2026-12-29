@@ -450,7 +450,7 @@ in to a headless machine.
   marked **Accepts nothing**. A device that also shares another group the
   machine is open to uses that one. The device is still paired, and has the machine back by itself once the machine accepts
   connections from the group. A link to the machine opens nothing and says
-  **‹machine› is invisible to the group, so it can't be opened from here**;
+  **‹machine› accepts nothing, so it can't be opened from here**;
 - no project can be moved to it from the group, and nothing in the group can
   update it.
 
@@ -1262,7 +1262,10 @@ A native window keeps a link to this machine, on a desktop, and to every saved
 machine ([`Device::linked`](../crates/ui/src/workspace.rs)), except:
 
 - a machine hidden on this device;
-- a machine that accepts nothing from any group it is known through.
+- a machine known only through groups that accepts nothing from any of them;
+- a machine this device was paired with that answered that it accepts nothing.
+  It is asked again when what is saved about it changes, when it is chosen on
+  **Machines**, and at the next launch.
 
 What the threads list shows is chosen separately
 ([`ScopeView`](../crates/ui/src/scope.rs)):
@@ -1283,7 +1286,7 @@ chooses it.
 
 Opening a thread or a project on a machine the list does not show changes the
 choice to one that shows it. A link to a machine that accepts nothing from the
-group opens nothing and says **‹machine› is invisible to the group, so it
+group opens nothing and says **‹machine› accepts nothing, so it
 can't be opened from here**.
 
 **Hide here**, in a machine's **⋯** menu on **Machines**, hides it on this
@@ -1737,7 +1740,7 @@ is running: it holds the allow list in memory and writes it back.
 | Browser says the machine is too old or too new for this app | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
 | Browser shows 404 | Use a `tcode-headless` build with `web`. The desktop app and builds without the bundle do not serve the browser app. |
 | Preview cannot load a dev server | Check that the dev server runs on the machine, the device is still paired, and its WebView supports proxy routing. Use `localhost` for a machine-loopback server. If a request was interrupted by a network move, wait for the main connection to recover and use Reload. |
-| A machine reads **Invisible to the group · Turn it off on that machine itself**, or **Accepts nothing** | That machine accepts nothing from the groups this device knows it through. The device is still paired. In that machine's own window or its browser page, turn on **Other devices and machines can connect** in **Settings → Remote**, or choose **Follow default** or **Custom…** for the group in **Settings → Machine group**; no other device can. |
+| A machine reads **Accepts nothing**, or **Accepts nothing · Change that on that machine itself** | That machine accepts nothing from the groups this device knows it through. The device is still paired. In that machine's own window or its browser page, turn on **Other devices and machines can connect** in **Settings → Remote**, or choose **Follow default** or **Custom…** for the group in **Settings → Machine group**; no other device can. |
 | **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | You can read that machine and change nothing. Set **People on them can** to **Operate** in **Settings → Remote** in that machine's own window or its browser page, or its choice for the group in **Settings → Machine group**. Its own window, a space member and a headless machine's browser login are not affected. |
 | A machine of the group is missing from a device's list | Another group or machine is chosen at the top of the list, the machine is hidden on this device (**Hidden here** on **Machines**), or it accepts nothing from the group (**Accepts nothing**). **Machines** and **Settings → Machine group** list it in every case. |
 | A thread card reads **Cannot be reached** | The machine the thread was started on did not answer, and the thread was running when it was last heard from; it may still be running. A cancel, interrupt or settle waits (**Will be cancelled when ‹machine› is back**) and is sent when the machine can be reached. **Its machine left the group** means the machine is no longer a member. |

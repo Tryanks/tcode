@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{MouseButton, ScrollHandle, Subscription};
 use gpui_base::InteractiveElementExt as _;
-use tcode_client::host::{ClientHost, LocalGroup, WorkspaceScope};
+use tcode_client::host::{ClientHost, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::material::flat::{
@@ -43,6 +43,7 @@ pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
 
+use crate::scope::{Group, Grouping};
 use updates::{Offer, offer};
 
 crate::tr_scope!("hosts.");
@@ -409,84 +410,6 @@ fn submit_actions(
         ))
 }
 
-struct GroupEntry {
-    id: String,
-    name: SharedString,
-    includes_local: bool,
-    machines: Vec<PairedHost>,
-}
-
-#[derive(Default)]
-struct Sections {
-    groups: Vec<GroupEntry>,
-    direct: Vec<PairedHost>,
-    shared: Vec<PairedHost>,
-}
-
-fn group_name(id: &str, saved: &[PairedHost], local: &[LocalGroup]) -> Option<String> {
-    local
-        .iter()
-        .filter(|group| group.id == id)
-        .map(|group| &group.name)
-        .chain(
-            saved
-                .iter()
-                .filter(|host| host.space_id.is_none())
-                .filter_map(|host| host.group(id))
-                .map(|group| &group.name),
-        )
-        .find(|name| !name.is_empty())
-        .cloned()
-}
-
-impl Sections {
-    fn of(saved: &[PairedHost], local_id: Option<&str>, local: &[LocalGroup]) -> Self {
-        let mut sections = Self::default();
-        let mut ids: Vec<&str> = local
-            .iter()
-            .filter(|group| !group.direct)
-            .map(|group| group.id.as_str())
-            .collect();
-        for host in saved
-            .iter()
-            .filter(|host| Some(host.host_id.as_str()) != local_id)
-        {
-            if host.space_id.is_some() {
-                sections.shared.push(host.clone());
-                continue;
-            }
-            if host.groups.is_empty() || host.groups.iter().any(|group| group.direct) {
-                sections.direct.push(host.clone());
-            }
-            for group in host.groups.iter().filter(|group| !group.direct) {
-                if !ids.contains(&group.id.as_str()) {
-                    ids.push(&group.id);
-                }
-            }
-        }
-        sections.groups = ids
-            .into_iter()
-            .map(|id| GroupEntry {
-                id: id.to_owned(),
-                name: group_name(id, saved, local)
-                    .unwrap_or_else(|| ts!("group_section"))
-                    .into(),
-                includes_local: local.iter().any(|group| group.id == id),
-                machines: saved
-                    .iter()
-                    .filter(|host| {
-                        Some(host.host_id.as_str()) != local_id
-                            && host.space_id.is_none()
-                            && host.group(id).is_some()
-                    })
-                    .cloned()
-                    .collect(),
-            })
-            .collect();
-        sections
-    }
-}
-
 fn own_machine(cx: &App) -> bool {
     #[cfg(feature = "remote-hosting")]
     {
@@ -739,7 +662,9 @@ impl RemotePanel {
     ) {
         let request = cx.global::<ClientAttachment>().requester();
         request(HostRequest::Scope(scope), window, cx);
-        request(HostRequest::Machine(machine), window, cx);
+        if let Some(machine) = machine {
+            request(HostRequest::Machine(Some(machine)), window, cx);
+        }
         self.window_state
             .update(cx, |state, cx| state.leave_hosts(cx));
     }
@@ -908,16 +833,12 @@ impl RemotePanel {
     }
 
     fn closed(&self, host: &PairedHost, group: Option<&str>, cx: &App) -> bool {
-        let closed_in = |group: &tcode_client::pairing::HostGroup| {
-            group
-                .hidden
-                .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
-        };
         let claimed = match group {
-            Some(id) => host.group(id).is_some_and(closed_in),
-            None => !host.groups.is_empty() && host.groups.iter().all(closed_in),
+            Some(id) => host.group(id).is_some_and(crate::workspace::closed_towards),
+            None => crate::workspace::closed(host),
         };
         claimed
+            || crate::machines::invisible(&host.host_id, cx)
             || self
                 .remote_store(&host.host_id, cx)
                 .is_some_and(|store| store.read(cx).closed_to_devices())
@@ -1037,13 +958,13 @@ impl RemotePanel {
         )
     }
 
-    fn group_header(
-        &self,
-        group: &GroupEntry,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = group.id.clone();
+    fn group_header(&self, group: &Group<'_>, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let id = group.id.to_owned();
+        let opens = group.includes_local
+            || group.machines.iter().any(|host| {
+                !crate::machines::hidden(&host.host_id, cx)
+                    && !self.closed(host, Some(group.id), cx)
+            });
         let manager = if group.includes_local {
             Some(HostKey::Local)
         } else {
@@ -1085,40 +1006,42 @@ impl RemotePanel {
             .when(compact, |heading| {
                 heading.min_h(px(crate::material::TOUCH_TARGET))
             }),
-            flat_hover(cx),
+            if opens => flat_hover(cx),
             flat_caption(group.name.clone(), cx),
             state_tag(t!("group_section"), cx),
             div().flex_1(),
             ..buttons
         )
-        .on_click(cx.listener(move |panel, _, window, cx| {
-            panel.select(
-                WorkspaceScope::Group {
-                    group_id: scope.clone(),
-                },
-                None,
-                window,
-                cx,
-            );
-        }))
+        .when(opens, |header| {
+            header.on_click(cx.listener(move |panel, _, window, cx| {
+                panel.select(
+                    WorkspaceScope::Group {
+                        group_id: scope.clone(),
+                    },
+                    None,
+                    window,
+                    cx,
+                );
+            }))
+        })
         .into_any_element()
     }
 
     fn group_section(
         &self,
-        group: &GroupEntry,
+        group: &Group<'_>,
         own: &OwnMachine,
         saved: &[PairedHost],
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let managed = self.known_group(saved, &group.id, cx).is_some();
+        let managed = self.known_group(saved, group.id, cx).is_some();
         let header = self.group_header(group, compact, cx);
         let rows = group
             .machines
             .iter()
-            .map(|host| (ss!("host-{}", host.host_id), Some(host.clone())))
+            .map(|host| (ss!("host-{}", host.host_id), Some((*host).clone())))
             .chain(group.includes_local.then(|| ("host-local".into(), None)));
         let rows = crate::motion::keyed(
             ss!("hosts-group-{}", group.id),
@@ -1126,7 +1049,7 @@ impl RemotePanel {
             window,
             cx,
             |_, host: &Option<PairedHost>, window, cx| match host {
-                Some(host) => self.host_row(host, Some((&group.id, managed)), compact, window, cx),
+                Some(host) => self.host_row(host, Some((group.id, managed)), compact, window, cx),
                 None => self.member_row(group, own, compact, cx),
             },
         );
@@ -1135,7 +1058,7 @@ impl RemotePanel {
 
     fn member_row(
         &self,
-        group: &GroupEntry,
+        group: &Group<'_>,
         own: &OwnMachine,
         compact: bool,
         cx: &mut Context<Self>,
@@ -1153,7 +1076,7 @@ impl RemotePanel {
             .chain(closed.then(|| t!("tag.closed")))
             .map(|label| state_tag(label, cx))
             .collect();
-        let scope = group.id.clone();
+        let scope = group.id.to_owned();
         kids!(
             flat_entry(
                 ss!("host-group-local-{}", group.id),
@@ -1188,7 +1111,7 @@ impl RemotePanel {
     ) -> AnyElement {
         let group_id = group.map(|(id, _)| id);
         let closed = self.closed(host, group_id, cx);
-        let hidden = hidden_here(&host.host_id, cx);
+        let hidden = crate::machines::hidden(&host.host_id, cx);
         let store = self.remote_store(&host.host_id, cx);
         let reason = store
             .and_then(|store| connection_failure(store.read(cx).connection_state()))
@@ -1304,7 +1227,7 @@ impl RemotePanel {
             Some(group) => ss!("host-{}-in-{group}", host.host_id),
             None => ss!("host-{}", host.host_id),
         };
-        let opens = !hidden && !closed && !needs_pairing;
+        let opens = !hidden && !needs_pairing && (!closed || host.paired);
         let (host_id, scope) = (host.host_id.clone(), group_id.map(str::to_owned));
         let muted = offline || hidden || closed;
         let tags = [
@@ -1419,7 +1342,7 @@ impl RemotePanel {
     fn host_rows(
         &self,
         id: &'static str,
-        hosts: &[PairedHost],
+        hosts: &[&PairedHost],
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1428,7 +1351,7 @@ impl RemotePanel {
             id,
             hosts
                 .iter()
-                .map(|host| (ss!("host-{}", host.host_id), host.clone())),
+                .map(|host| (ss!("host-{}", host.host_id), (*host).clone())),
             window,
             cx,
             |_, host, window, cx| self.host_row(host, None, compact, window, cx),
@@ -1479,7 +1402,13 @@ impl RemotePanel {
         };
         let own_id = client.local_machine_id().ok().flatten();
         let own_groups = client.local_machine_groups().unwrap_or_default();
-        let sections = Sections::of(&saved, own_id.as_deref(), &own_groups);
+        let sections = Grouping::of(
+            saved
+                .iter()
+                .filter(|host| Some(host.host_id.as_str()) != own_id.as_deref()),
+            &own_groups,
+            |_| true,
+        );
         let local = cx.global::<ClientAttachment>().can_attach_local();
         let own = self.own(cx);
 
@@ -1516,7 +1445,7 @@ impl RemotePanel {
         }
         for (id, caption, hosts) in [
             ("hosts-direct", t!("direct_section"), &sections.direct),
-            ("hosts-shared", t!("shared_section"), &sections.shared),
+            ("hosts-shared", t!("shared_section"), &sections.spaces),
         ] {
             if !hosts.is_empty() {
                 let rows = self.host_rows(id, hosts, compact, window, cx);
@@ -1693,11 +1622,6 @@ impl RemotePanel {
     }
 }
 
-fn hidden_here(host_id: &str, cx: &App) -> bool {
-    crate::device::DevicePreferences::workspace(cx)
-        .is_some_and(|workspace| workspace.hidden.iter().any(|hidden| hidden == host_id))
-}
-
 pub(crate) fn version_label(app_version: &str, protocol_version: u32) -> String {
     if app_version.is_empty() {
         tr!("remote.version.protocol", version = protocol_version).into_owned()
@@ -1841,11 +1765,7 @@ pub(crate) fn connection_failure(
 const ROLES_PROTOCOL: u32 = 45;
 
 fn closed_as_older(host: &PairedHost) -> bool {
-    !host
-        .groups
-        .iter()
-        .filter_map(|group| group.hidden)
-        .any(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+    !host.groups.iter().any(crate::workspace::closed_towards)
         && host
             .version
             .as_ref()

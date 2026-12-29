@@ -403,6 +403,7 @@ fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut Test
 
 fn closed_to_the_group(id: &str, revision: u64) -> tcode_client::pairing::PairedHost {
     let mut host = saved_machine(id, true);
+    host.paired = false;
     host.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
         hidden: tcode_protocol::Hidden::FromGroup,
         revision,
@@ -559,7 +560,12 @@ fn retrying(reason: tcode_client::ConnectionFailure) -> tcode_client::Connection
 fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
-    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 390.);
+    let members = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {
+        paired: false,
+        ..saved_machine(id, true)
+    });
+    let (shell, hosts, client, cx) =
+        mount_workspace(cx, members.to_vec(), Default::default(), 390.);
     for host in ["host-a", "host-b"] {
         hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
     }
@@ -593,5 +599,76 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut
     let mut open = closed_to_the_group("host-a", 3);
     open.groups[0].hidden.as_mut().unwrap().hidden = tcode_protocol::Hidden::No;
     hear(open, cx);
+    assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
+}
+
+#[gpui::test]
+fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut TestAppContext) {
+    let _g = locale();
+    reduce_motion(cx);
+    let paired = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {
+        paired: true,
+        ..closed_to_the_group(id, 2)
+    });
+    let (shell, mut hosts, client, cx) =
+        mount_workspace(cx, paired.to_vec(), Default::default(), 1200.);
+    let both = ["host-a", "host-b"].map(remote);
+    for host in ["host-a", "host-b"] {
+        hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
+    }
+    assert_eq!(linked(&shell, cx), both);
+    let offered: Vec<_> = view(&shell, cx)
+        .choices
+        .into_iter()
+        .map(|choice| choice.scope)
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            tcode_client::host::WorkspaceScope::All,
+            host_scope("host-a"),
+            host_scope("host-b")
+        ]
+    );
+
+    let refuse = |hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut VisualTestContext| {
+        connection(
+            hosts,
+            "host-a",
+            retrying(tcode_client::ConnectionFailure::AccessClosed),
+            cx,
+        );
+        settle(cx);
+    };
+    refuse(&hosts, cx);
+    assert_eq!(linked(&shell, cx), [remote("host-b")]);
+    assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
+
+    let again = WorkspaceHost::offer(&client, "host-a", cx);
+    let rename = |id: &str, cx: &mut VisualTestContext| {
+        let mut saved = client.load_hosts().unwrap();
+        let host = saved.iter_mut().find(|host| host.host_id == id).unwrap();
+        host.name.push('!');
+        client.save_hosts(&saved).unwrap();
+        cx.run_until_parked();
+        settle(cx);
+    };
+    rename("host-b", cx);
+    assert_eq!(
+        linked(&shell, cx),
+        [remote("host-b")],
+        "news of another machine asks it nothing"
+    );
+    rename("host-a", cx);
+    assert_eq!(linked(&shell, cx), both, "news of it asks it again");
+
+    hosts.insert(remote("host-a"), again);
+    refuse(&hosts, cx);
+    assert_eq!(linked(&shell, cx), [remote("host-b")]);
+    let _again = WorkspaceHost::offer(&client, "host-a", cx);
+    ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
+    settle(cx);
+    click_settle("host-host-a-in-group", cx);
+    assert_eq!(linked(&shell, cx), both, "choosing it asks it again");
     assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
 }

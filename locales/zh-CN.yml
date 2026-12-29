@@ -2218,8 +2218,8 @@ remote:
     machine_too_old: "这台主机运行的是 %{version}，对本应用来说太旧 · 请更新主机上的 Tcode"
     app_too_old: "这台主机运行的是 %{version}，对本应用来说太新 · 请更新本应用"
     host_closed: "主机已关闭连接"
-    closed: "对主机组隐身"
-    closed_hint: "对主机组隐身 · 只能在那台主机上关闭"
+    closed: "不接受连接"
+    closed_hint: "不接受连接 · 只能在那台主机上更改"
     closed_older: "不允许其他设备打开"
     closed_older_hint: "其他设备不能打开它 · 只能在那台主机上更改"
   state:
@@ -4144,7 +4144,7 @@ html:
   image_too_large: "此图片过大，无法绘制：%{width} × %{height} 像素。"
 
 machines:
-  invisible: "%{machine} 已对主机组隐身，无法从这里打开"
+  invisible: "%{machine} 不接受连接，无法从这里打开"
   hidden: "%{machine} 已在这台设备上隐藏"
   dispatch:
     on_machine: "%{machine} 上的 %{actor}"
@@ -4160,8 +4160,8 @@ machines:
     machines_one: "1 台主机"
     machines: "%{count} 台主机"
   move:
-    machine_takes_no_projects: "它已关闭“接受移入的项目”。请在那台主机的“设置 → 主机组”里开启。"
-    machine_invisible: "它对主机组隐身。请在那台主机自己的“设置 → 主机组”里关闭。"
+    machine_takes_no_projects: "它不接受移入的项目。请在那台主机的“设置 → 远程连接”里更改。"
+    machine_invisible: "它不接受连接。请在那台主机的“设置 → 远程连接”里更改。"
     menu_item: "移到主机…"
     show_move: "查看迁移…"
     title: "把“%{project}”移到主机"
@@ -4268,7 +4268,7 @@ machines:
     open_machine: "打开 %{machine}"
   access:
     mark: "仅查看"
-    composer: "%{machine} 只允许其他设备查看。可在 %{machine} 自己的界面里，于“设置 → 主机组”中更改。"
+    composer: "%{machine} 只允许其他设备查看。可在 %{machine} 自己的界面里，于“设置 → 远程连接”中更改。"
   label:
     rename: "重命名"
     set: "设置标签…"

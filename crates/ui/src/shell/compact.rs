@@ -167,6 +167,20 @@ fn ensure_leased_open(store: &Entity<WorkspaceStore>, lease: &str, open: &str, c
     });
 }
 
+fn down_label(store: &WorkspaceStore, cx: &App) -> Option<String> {
+    let up = matches!(
+        store.connection_state(),
+        tcode_client::ConnectionState::Connected { .. }
+            | tcode_client::ConnectionState::Syncing { .. }
+    );
+    (store.is_remote() && !up).then(|| crate::remote::connection_label(store, cx))
+}
+
+fn subtitle(parts: impl Iterator<Item = String>) -> Option<SharedString> {
+    let parts: Vec<String> = parts.collect();
+    (!parts.is_empty()).then(|| parts.join(" · ").into())
+}
+
 impl AppShell {
     pub(super) fn top_thread_page(&self, cx: &App) -> Option<EntityId> {
         if !self.compact(cx) || self.pending_navigation_restore.is_some() {
@@ -714,16 +728,11 @@ impl AppShell {
             match store.remote_host_name().filter(|_| self.links.len() == 1) {
                 Some(_) => (
                     store.machine_label().into(),
-                    Some(if store.view_only() {
-                        format!(
-                            "{} · {}",
-                            crate::remote::connection_label(store, cx),
-                            tr!("machines.access.mark")
-                        )
-                        .into()
-                    } else {
-                        crate::remote::connection_label(store, cx).into()
-                    }),
+                    subtitle(
+                        down_label(store, cx)
+                            .into_iter()
+                            .chain(store.view_only().then(|| tr_s!("machines.access.mark"))),
+                    ),
                 ),
                 None => (tr!("mobile.threads").into(), None),
             };
@@ -910,30 +919,11 @@ impl AppShell {
                     .find(|project| project.root == *cwd)
             })
             .map(|project| project.name);
-        let subtitle = if !store.scope().is_full() {
-            Some(store.machine_label())
-        } else if self.links.len() > 1 {
-            let state = store.connection_state();
-            let down = !matches!(
-                state,
-                tcode_client::ConnectionState::Connected { .. }
-                    | tcode_client::ConnectionState::Syncing { .. }
-            );
-            let parts: Vec<String> = project
-                .into_iter()
-                .chain([store.host_title().to_string()])
-                .chain(down.then(|| crate::remote::connection_label(store, cx)))
-                .collect();
-            Some(parts.join(" · "))
+        let subtitle = if store.scope().is_full() {
+            let host = (self.links.len() > 1).then(|| store.host_title().to_string());
+            subtitle(project.into_iter().chain(host).chain(down_label(store, cx)))
         } else {
-            match (project, store.remote_host_name()) {
-                (Some(project), Some(_)) => Some(format!(
-                    "{project} · {}",
-                    crate::remote::connection_label(store, cx)
-                )),
-                (None, Some(_)) => Some(crate::remote::connection_label(store, cx)),
-                (project, None) => project,
-            }
+            Some(store.machine_label().into())
         };
         let directory = active
             .as_ref()

@@ -190,7 +190,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
     ] {
         assert!(
             cx.debug_bounds(chosen).is_none() && cx.debug_bounds(listed).is_some(),
-            "a machine that takes no projects, or is invisible to the group, is listed with the setting that keeps it out and cannot be chosen: {listed}"
+            "a machine that takes no projects, or accepts nothing, is listed with the setting that keeps it out and cannot be chosen: {listed}"
         );
     }
     assert!(

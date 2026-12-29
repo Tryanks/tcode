@@ -2225,8 +2225,8 @@ remote:
     machine_too_old: "This machine runs %{version}, too old for this app · Update Tcode on the machine"
     app_too_old: "This machine runs %{version}, too new for this app · Update this app"
     host_closed: "The machine closed the connection"
-    closed: "Invisible to the group"
-    closed_hint: "Invisible to the group · Turn it off on that machine itself"
+    closed: "Accepts nothing"
+    closed_hint: "Accepts nothing · Change that on that machine itself"
     closed_older: "Closed to other devices"
     closed_older_hint: "Other devices may not open it · Change that on the machine itself"
   state:
@@ -4151,7 +4151,7 @@ html:
   image_too_large: "This image is too large to draw: %{width} × %{height} pixels."
 
 machines:
-  invisible: "%{machine} is invisible to the group, so it can't be opened from here"
+  invisible: "%{machine} accepts nothing, so it can't be opened from here"
   hidden: "%{machine} is hidden on this device"
   dispatch:
     on_machine: "%{actor} on %{machine}"
@@ -4167,8 +4167,8 @@ machines:
     machines_one: "1 machine"
     machines: "%{count} machines"
   move:
-    machine_takes_no_projects: "Accept projects moved here is off on it. Turn it on in Settings → Machine group on that machine."
-    machine_invisible: "It is invisible to the group. Turn that off on that machine itself, in Settings → Machine group."
+    machine_takes_no_projects: "It does not accept moved projects. Change that on that machine itself, in Settings → Remote."
+    machine_invisible: "It accepts nothing. Change that on that machine itself, in Settings → Remote."
     menu_item: "Move to machine…"
     show_move: "Show move…"
     title: "Move “%{project}” to a machine"
@@ -4275,7 +4275,7 @@ machines:
     open_machine: "Open %{machine}"
   access:
     mark: "View only"
-    composer: "%{machine} only lets other devices view. Change it on %{machine} itself, in Settings → Machine group."
+    composer: "%{machine} only lets other devices view. Change it on %{machine} itself, in Settings → Remote."
   label:
     rename: "Rename"
     set: "Set label…"
