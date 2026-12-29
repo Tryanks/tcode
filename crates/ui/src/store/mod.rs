@@ -2053,11 +2053,14 @@ impl WorkspaceStore {
         cx.spawn(async |_| Err(tr_s!("member.unavailable")))
     }
 
-    fn has_full_scope(&self) -> bool {
+    pub(crate) fn has_full_scope(&self) -> bool {
         self.scope.is_full() && self.baseline_topics.contains(&Topic::Scope)
     }
 
     query_intents! {
+        #[guard(Self::has_full_scope)]
+        pub(crate) fn usage_report(boundaries_ms: Vec<u64>) -> Task<Result<Box<tcode_protocol::UsageReport>, String>>
+            => Query::UsageReport { boundaries_ms } => QueryResponse::UsageReport(report) => report, "usage-report";
         #[guard(Self::can_manage_host)]
         pub fn scan_external_history() -> Task<Result<tcode_protocol::ExternalHistory, String>>
             => Query::ScanExternalHistory => QueryResponse::ExternalHistory(recent) => recent, "external-history";

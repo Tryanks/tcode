@@ -271,7 +271,14 @@ fn cold_start_discards_transient_settings_and_pair_pages(cx: &mut TestAppContext
     let _g = locale();
     for (saved, expected) in [
         (
-            vec!["hosts", "threads", "thread", "settings", "settings_section"],
+            vec![
+                "hosts",
+                "threads",
+                "thread",
+                "settings",
+                "settings_section",
+                "usage",
+            ],
             vec![Destination::Threads, Destination::Thread],
         ),
         (

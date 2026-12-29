@@ -52,6 +52,7 @@ impl ExternalRoots {
     }
 }
 
+pub(crate) use codex::{is_read_rollout, open_rollout};
 pub use scan::scan_recent_dirs;
 
 pub fn existing_external_ids(metas: &[SessionMeta]) -> HashSet<String> {
@@ -322,7 +323,10 @@ fn title_from_text(text: &str) -> String {
 }
 
 fn timestamp_ms(value: &serde_json::Value) -> Option<u64> {
-    let text = value.as_str()?;
+    parse_timestamp_ms(value.as_str()?)
+}
+
+pub(crate) fn parse_timestamp_ms(text: &str) -> Option<u64> {
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()
         .and_then(|timestamp| u64::try_from(timestamp.timestamp_millis()).ok())

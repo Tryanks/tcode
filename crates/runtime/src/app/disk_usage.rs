@@ -24,12 +24,7 @@ impl AppState {
                 .into_iter()
                 .flat_map(|kind| settings.profiles_for_kind(kind))
                 .map(|profile| {
-                    let launch_env = launch_env_for_profile(
-                        &settings,
-                        &profile.id,
-                        secrets.profile_secrets(&Settings::harness_secret_id(profile.kind))?,
-                        secrets.profile_secrets(&profile.id)?,
-                    );
+                    let launch_env = account_env(&settings, &secrets, profile.kind, &profile.id)?;
                     Ok(Account {
                         provider: profile.kind,
                         dirs: disk_usage::state_dirs(profile.kind, &launch_env),
@@ -59,4 +54,18 @@ impl AppState {
             ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
         );
     }
+}
+
+pub(super) fn account_env(
+    settings: &Settings,
+    secrets: &SettingsStore,
+    provider: ProviderKind,
+    profile_id: &str,
+) -> std::io::Result<LaunchEnv> {
+    Ok(launch_env_for_profile(
+        settings,
+        profile_id,
+        secrets.profile_secrets(&Settings::harness_secret_id(provider))?,
+        secrets.profile_secrets(profile_id)?,
+    ))
 }

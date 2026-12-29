@@ -2,7 +2,7 @@ use super::compact::back_button;
 use super::*;
 
 impl AppShell {
-    pub(super) fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pairing = self.destination(cx) == Destination::Pair;
         let fade = crate::motion::CrossFade::new("hosts-body", usize::from(pairing), 2, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..2)
@@ -45,17 +45,7 @@ impl AppShell {
         })
     }
 
-    pub(super) fn render_hosts_header(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let hosts_caption = window_caption::hosts_caption_for_state(
-            window_caption::CaptionSurface::Hosts,
-            self.window_state.read(cx).route(),
-            false,
-            RightTab::Diff,
-        );
+    fn render_hosts_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pairing = self.destination(cx) == Destination::Pair;
         let title: SharedString = if pairing {
             tr!("hosts.pair.page_title").into()
@@ -81,69 +71,65 @@ impl AppShell {
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
         ));
-        let close =
-            self.window_state
-                .read(cx)
-                .history()
-                .iter()
-                .any(|destination| destination.route() != Route::Hosts)
-                .then(|| {
-                    crate::widgets::button::close_button("hosts-close", tr!("hosts.close"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.window_state.update(cx, |state, cx| {
-                                state.back(cx);
-                            });
-                        }))
-                });
-        let (close, below_caption) = if hosts_caption {
-            (
-                None,
-                close.map(|close| window_caption::below_caption(close, cx)),
-            )
-        } else {
-            (close, None)
-        };
-        let right_end = if hosts_caption {
-            window_caption::CAPTION_CLUSTER_WIDTH
-        } else {
-            0.
-        } + if close.is_some() {
-            crate::chat::PANE_CLOSE_WIDTH
-        } else {
-            0.
-        };
-        let strip = kids!(
-            window_drag_area(
-                "hosts-header-drag",
-                crate::settings_rows::content_header(
-                    crate::material::bar("hosts-header", crate::material::Bar::Strip, false, cx),
-                    cx,
-                )
-                .relative(),
+        crate::settings_rows::content_header(
+            "hosts-header",
+            kids!(h_flex().grow_min().gap(gap), ..back, title),
+            "hosts-close",
+            tr!("hosts.close"),
+            &self.window_state,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn render_page_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sidebar = self.sidebar.clone();
+        let (route, dialog) = self.window_state.update(cx, |state, cx| {
+            let route = state.route();
+            let page = (route != Route::Chat).then_some(route);
+            let state_handle = cx.entity();
+            crate::overlay::PageDialog::sample(
+                &mut state.page_dialog,
+                page,
+                sidebar.read(cx).page_origin(route),
                 window,
                 cx,
-            ),
-            kids!(
-                crate::settings_rows::content_header_column()
-                    .items_center()
-                    .gap(gap)
-                    .pr(px(right_end)),
-                ..back,
-                window_caption::drag_region(title)
-            ),
-            kids!(
-                h_flex()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .h_full()
-                    .items_center()
-                    .when(!hosts_caption, |end| end.pr(cx.theme().tokens.spacing.sm)),
-                ..close,
-                ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
+                move |cx| {
+                    state_handle.update(cx, |state, cx| state.back(cx));
+                },
             )
-        );
-        kids!(v_flex().flex_none().w_full(), strip, ..below_caption).into_any_element()
+        })?;
+        Some(
+            match route {
+                Route::Usage => dialog
+                    .page_size(px(840.), px(580.))
+                    .child(self.usage_page(window, cx)),
+                Route::Settings => {
+                    let page = self.settings_link(cx)?.settings_page.clone();
+                    dialog
+                        .page_size(px(960.), px(680.))
+                        .child(div().size_full().dbg("settings-route").child(page))
+                }
+                Route::Hosts => {
+                    let header = self.render_hosts_header(window, cx);
+                    let body = self.hosts_body(window, cx);
+                    dialog.page_size(px(560.), px(480.)).child(kids!(
+                        v_flex()
+                            .size_full()
+                            .dbg("hosts-route")
+                            .bg(crate::material::content_surface(cx)),
+                        header,
+                        body
+                    ))
+                }
+                Route::Chat => unreachable!("chat is the workspace"),
+            }
+            .into_any_element(),
+        )
     }
 
     pub(super) fn render_wide(
@@ -162,7 +148,7 @@ impl AppShell {
         let mut layers = Vec::with_capacity(keys.len());
         for key in keys {
             if key == self.scene_key {
-                layers.push(self.render_workspace(route, window, cx));
+                layers.push(self.render_workspace(window, cx));
                 continue;
             }
             let Some(ix) = self.departed.iter().position(|left| left.key == key) else {
@@ -185,7 +171,7 @@ impl AppShell {
                 destination: left.destination,
                 hosts_withheld,
             });
-            layers.push(self.render_workspace(left.route, window, cx));
+            layers.push(self.render_workspace(window, cx));
             self.departing = None;
             std::mem::swap(&mut self.column, &mut left.column);
             std::mem::swap(&mut self.links, &mut left.links);
@@ -195,13 +181,7 @@ impl AppShell {
         frame.render(layers).into_any_element()
     }
 
-    pub(super) fn render_workspace(
-        &mut self,
-        route: Route,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let fullscreen = window.is_fullscreen();
+    fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.column.is_none() {
             let page = match self.destination(cx) {
                 Destination::Pair => self.render_pair_page(window, cx),
@@ -216,146 +196,23 @@ impl AppShell {
                 .child(v_flex().id("hosts").size_full().child(page))
                 .into_any_element();
         }
-        let Some(column) = &mut self.column else {
-            unreachable!("checked above");
+        let page = if self.departing.is_none() {
+            self.render_page_dialog(window, cx)
+        } else {
+            None
         };
+        let palette_open = self.window_state.read(cx).palette_mounted() && self.departing.is_none();
+        let fullscreen = window.is_fullscreen();
         let collapsed = DevicePreferences::sidebar_collapsed(cx);
-        if !collapsed || route != Route::Chat {
+        let column = self.column.as_mut().expect("checked above");
+        if !collapsed || page.is_some() {
             column.sidebar_overlay_visible = false;
         }
-
         if self.departing.is_none() {
             for pane in column.all_panes(cx) {
                 ThreadPanel::sync_preview(&pane, cx);
             }
         }
-
-        let scene = column.routes.sample("routes", route, window, cx);
-        let scenes: Vec<Route> = scene.scenes().copied().collect();
-        if !scenes.contains(&Route::Chat) {
-            column.panel_glide.reset();
-        }
-        let sidebar_scene = scenes
-            .iter()
-            .copied()
-            .find(|shown| !collapsed && *shown != Route::Settings);
-        let layers: Vec<AnyElement> = scenes
-            .into_iter()
-            .map(|shown| {
-                let sidebar = collapsed || sidebar_scene == Some(shown);
-                let column = scene.unshared(&shown, |above| {
-                    (*above == Route::Settings) == (shown == Route::Settings)
-                });
-                let sidebar = sidebar.then_some(column);
-                match shown {
-                    Route::Settings => self.render_settings_route(fullscreen, column, cx),
-                    Route::Hosts => self.render_hosts_route(sidebar, fullscreen, window, cx),
-                    Route::Chat => self.render_chat_route(sidebar, window, cx),
-                }
-            })
-            .collect();
-        scene.render(layers).into_any_element()
-    }
-
-    pub(super) fn render_settings_route(
-        &mut self,
-        fullscreen: bool,
-        rail: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let link = self
-            .settings_link(cx)
-            .expect("a workspace route has a column");
-        SettingsPage::fade_rail(&link.settings_page, rail, cx);
-        self.shell_root(fullscreen, cx)
-            .child(
-                div()
-                    .id("workspace")
-                    .flex_1()
-                    .full_min_h()
-                    .overflow_hidden()
-                    .dbg("settings-route")
-                    .child(link.settings_page.clone()),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_hosts_route(
-        &mut self,
-        sidebar: Option<f32>,
-        fullscreen: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let collapsed = DevicePreferences::sidebar_collapsed(cx);
-        let column = self
-            .column
-            .as_ref()
-            .expect("a workspace route has a column");
-        let sidebar_width = column.sidebar_width.get();
-        let sidebar = match sidebar {
-            Some(opacity) => div()
-                .size_full()
-                .opacity(opacity)
-                .child(self.layout_part("sidebar", self.sidebar.clone()))
-                .into_any_element(),
-            None => crate::empty(),
-        };
-        let shown_width = crate::motion::step(
-            "hosts-route-sidebar",
-            if collapsed { px(0.) } else { sidebar_width },
-            window,
-            cx,
-        );
-        let body = self.hosts_body(window, cx);
-        let header = self.render_hosts_header(window, cx);
-        let column = kids!(
-            crate::window_seam::inset_from_seam(
-                v_flex()
-                    .grow_min()
-                    .h_full()
-                    .dbg("hosts-route")
-                    .bg(crate::material::content_surface(cx))
-                    .shadow_sm(),
-                "hosts-column-seam",
-                gpui::Edges {
-                    left: collapsed,
-                    ..gpui::Edges::all(true)
-                },
-                window,
-                cx,
-            ),
-            header,
-            body
-        );
-        self.shell_root(fullscreen, cx)
-            .child(
-                kids!(h_flex()
-                    .id("workspace")
-                    .full_min_h()
-                    .overflow_hidden(), if shown_width > px(0.) => h_flex()
-                                .flex_none()
-                                .w(shown_width)
-                                .h_full()
-                                .justify_end()
-                                .overflow_hidden()
-                                .child(div().flex_none().w(sidebar_width).h_full().child(sidebar)), column),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_chat_route(
-        &mut self,
-        draw_sidebar: Option<f32>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let palette_open = self.window_state.read(cx).palette_mounted() && self.departing.is_none();
-        let fullscreen = window.is_fullscreen();
-        let collapsed = DevicePreferences::sidebar_collapsed(cx);
-        let Some(column) = &mut self.column else {
-            unreachable!("a workspace route has a column");
-        };
         let split = column.split.clone();
         let glide = column.panel_glide.sample(
             &[
@@ -377,16 +234,11 @@ impl AppShell {
             ));
         let column = self.column.as_ref().expect("checked above");
         let remembered_sidebar = column.sidebar_width.clone();
-        let sidebar = match draw_sidebar {
-            Some(opacity) => div()
-                .id("sidebar-focus-scope")
-                .track_focus(&column.sidebar_focus)
-                .size_full()
-                .opacity(opacity)
-                .child(self.layout_part("sidebar", self.sidebar.clone()))
-                .into_any_element(),
-            None => crate::empty(),
-        };
+        let sidebar = div()
+            .id("sidebar-focus-scope")
+            .track_focus(&column.sidebar_focus)
+            .size_full()
+            .child(self.layout_part("sidebar", self.sidebar.clone()));
         let overlay_width = column.sidebar_width.get();
         let overlay_visible = column.sidebar_overlay_visible;
         let palette = self.palette.clone();
@@ -455,13 +307,17 @@ impl AppShell {
         )
         .into_any_element();
 
-        kids!(self.shell_root(fullscreen, cx), div()
+        kids!(
+            div().size_full(),
+            kids!(self.shell_root(fullscreen, cx), div()
                     .id("workspace")
                     .flex_1()
                     .full_min_h()
                     .overflow_hidden()
                     .dbg("chat-route")
-                    .child(workspace), if palette_open => palette)
+                    .child(workspace), if palette_open => palette),
+            ..page
+        )
         .into_any_element()
     }
 

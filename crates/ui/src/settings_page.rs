@@ -35,8 +35,6 @@ use crate::settings::{
 };
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
-use crate::window_caption;
-use crate::window_drag_area;
 use crate::window_state::WindowState;
 use tcode_core::project::SessionMeta;
 use tcode_core::settings::TitleGenerationSettings;
@@ -272,7 +270,7 @@ impl Section {
             Self::Providers => m!("providers", Bot, "settings.providers", G::Machine),
             Self::Harness => m!("harness", Bot, "settings.providers", G::Machine),
             Self::Network => m!("network", Network, "settings.network.title", G::Machine),
-            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Machine),
+            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Device),
             Self::Browser => m!("browser", Globe, "settings.browser", G::Machine, true),
             Self::ComputerUse => {
                 m!(
@@ -428,8 +426,6 @@ pub struct SettingsPage {
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
     advanced_expanded: Option<bool>,
-    rail_opacity: f32,
-    usage_refresh_sent: bool,
     home_url_input: SettingsInput,
     network_proxy_input: SettingsInput,
     proxy_test: network::ConnectionTest,
@@ -728,8 +724,6 @@ impl SettingsPage {
             disk_usage_open: Default::default(),
             capabilities,
             advanced_expanded: None,
-            rail_opacity: 1.,
-            usage_refresh_sent: false,
             home_url_input: SettingsInput::new(home_url_input.clone()),
             proxy_test: network::ConnectionTest::Idle,
             network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
@@ -1114,44 +1108,6 @@ impl SettingsPage {
         self.providers_shown = providers;
     }
 
-    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let hosts_caption = window_caption::hosts_caption_for_state(
-            window_caption::CaptionSurface::Settings,
-            self.window_state.read(cx).route(),
-            false,
-            Default::default(),
-        );
-        kids!(
-            window_drag_area(
-                "settings-header-drag",
-                crate::settings_rows::content_header(
-                    crate::material::bar("settings-header", crate::material::Bar::Strip, false, cx),
-                    cx,
-                )
-                .when(hosts_caption, |strip| strip.relative()),
-                window,
-                cx,
-            ),
-            crate::settings_rows::content_header_column()
-                .when(hosts_caption, |column| {
-                    column.pr(px(window_caption::CAPTION_CLUSTER_WIDTH))
-                })
-                .child(window_caption::drag_region(crate::material::bar_title(
-                    tr!("settings.title"),
-                    cx,
-                ))),
-            ..hosts_caption.then(|| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .h_full()
-                    .child(window_caption::caption_controls(window, cx))
-            })
-        )
-        .into_any_element()
-    }
-
     fn confirm_restore(&self, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let page = cx.entity();
@@ -1196,15 +1152,6 @@ impl SettingsPage {
         if !self.section_applies(&self.section, cx) {
             self.section = Section::General;
         }
-        if self.section == Section::Usage {
-            if !self.usage_refresh_sent {
-                self.usage_refresh_sent = true;
-                self.store
-                    .update(cx, |store, _cx| store.refresh_provider_usage());
-            }
-        } else {
-            self.usage_refresh_sent = false;
-        }
         if self.section != Section::ComputerUse {
             self.host_permissions = None;
         }
@@ -1232,7 +1179,7 @@ impl SettingsPage {
             Section::SourceControlHost => v_flex().children(self.source_control_host.clone()),
             Section::Providers => self.render_providers(window, cx),
             Section::Harness => v_flex().children(self.harness_page.clone()),
-            Section::Usage => self.render_usage(window, cx),
+            Section::Usage => self.render_usage(cx),
             Section::Browser => self.render_browser(cx),
             Section::ComputerUse => self.render_computer_use(cx),
             Section::Control => self.render_control(window, cx),
@@ -1536,25 +1483,46 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = crate::window_seam::compact_for(window.viewport_size().width);
+        let title = if narrow {
+            let page = cx.entity();
+            crate::widgets::Popover::new("settings-navigation")
+                .trigger(
+                    Button::new("settings-section")
+                        .ghost_sm()
+                        .label(self.section_title(cx))
+                        .icon(IconName::ChevronDown),
+                )
+                .content(move |_, window, cx| {
+                    let popover = cx.entity();
+                    let height = window.viewport_size().height
+                        - px(crate::window_caption::CAPTION_STRIP_HEIGHT) * 3.;
+                    page.update(cx, |page, cx| {
+                        div()
+                            .h(height)
+                            .child(page.render_nav(Some(&popover), window, cx))
+                    })
+                })
+                .into_any_element()
+        } else {
+            crate::material::bar_title(tr!("settings.title"), cx).into_any_element()
+        };
         kids!(
             gpui_base::h_flex().size_full().fg(cx),
-            self.render_nav(window, cx),
+            if !narrow => self.render_nav(None, window, cx),
             kids!(
-                crate::window_seam::inset_from_seam(
-                    v_flex()
-                        .grow_min()
-                        .h_full()
-                        .bg(crate::material::content_surface(cx))
-                        .shadow_sm(),
-                    "settings-content-seam",
-                    gpui::Edges {
-                        left: false,
-                        ..gpui::Edges::all(true)
-                    },
-                    window,
+                v_flex()
+                    .grow_min()
+                    .h_full()
+                    .bg(crate::material::content_surface(cx)),
+                crate::settings_rows::content_header(
+                    "settings-header",
+                    div().grow_min().child(title),
+                    "settings-close",
+                    tr!("settings.close"),
+                    &self.window_state,
                     cx,
                 ),
-                self.render_header(window, cx),
                 self.render_content(window, cx)
             )
         )

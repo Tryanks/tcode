@@ -144,6 +144,7 @@ impl Render for DestinationView {
                     Destination::Panel => shell.render_panel_page(window, cx),
                     Destination::PullRequest => shell.render_pull_request_page(window, cx),
                     Destination::Terminal => shell.render_terminal_page(window, cx),
+                    Destination::Usage => shell.render_usage_page(window, cx),
                     Destination::Settings => {
                         shell.render_settings_page(Destination::Settings, window, cx)
                     }
@@ -166,7 +167,6 @@ struct Column {
     window_seen: Option<(gpui::Size<Pixels>, (bool, bool))>,
     zoom: crate::panes::Zoom,
     layout_swap: crate::panes::LayoutSwap,
-    routes: crate::motion::Scene<Route>,
     thread_body: crate::motion::Scene<ThreadBody>,
     thread_body_shown: Option<ThreadBody>,
     leads: Vec<ThreadPage>,
@@ -634,7 +634,6 @@ struct Departed {
     column: Option<Column>,
     links: Vec<Link>,
     sidebar: Entity<SessionsSidebar>,
-    route: Route,
     destination: Destination,
 }
 
@@ -954,6 +953,22 @@ impl AppShell {
         })
     }
 
+    fn usage_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(current) = self.current_link(cx) else {
+            return empty();
+        };
+        let page = window.use_keyed_state("usage-page", cx, |_, cx| {
+            crate::usage_page::UsagePage::new(current.store.clone(), self.window_state.clone(), cx)
+        });
+        let hosts = self
+            .shown_links(cx)
+            .into_iter()
+            .map(|link| link.store.clone())
+            .collect();
+        page.update(cx, |page, cx| page.set_hosts(hosts, cx));
+        page.into_any_element()
+    }
+
     fn settings_link(&self, cx: &App) -> Option<&Link> {
         self.window_state
             .read(cx)
@@ -1212,9 +1227,6 @@ impl Render for AppShell {
         let body = if self.compact(cx) {
             self.departed.clear();
             self.attachments = Default::default();
-            if let Some(column) = self.column.as_mut() {
-                column.routes = Default::default();
-            }
             self.render_compact(window, cx)
         } else {
             self.render_wide(window, cx)

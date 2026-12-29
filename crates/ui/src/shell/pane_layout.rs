@@ -423,7 +423,7 @@ impl AppShell {
 
     pub(super) fn glide_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let compact = self.compact(cx);
-        let column_shown = !compact && self.window_state.read(cx).route() == Route::Chat;
+        let column_shown = !compact;
         let Some(column) = self.column.as_mut() else {
             return;
         };
@@ -1203,7 +1203,7 @@ impl AppShell {
         let Some(column) = self.column.as_ref() else {
             return Default::default();
         };
-        if self.compact(cx) || self.window_state.read(cx).route() != Route::Chat {
+        if self.compact(cx) {
             return Default::default();
         }
         let row = |pane: &Entity<ThreadPanel>| {

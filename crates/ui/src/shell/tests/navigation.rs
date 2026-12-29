@@ -354,12 +354,12 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
         Some("second"),
         "shortcuts work without a focused input"
     );
-    shell.update(cx, |s, cx| s.go(Destination::Settings, cx));
-    draw(cx);
+    click_settle("sidebar-settings", cx);
+    assert!(bound("settings-route", cx));
     keys(first_key, cx);
+    settle(cx);
     assert_eq!(dest(&shell, cx), Destination::Thread);
-    resize(cx, 1200.);
-    draw(cx);
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("first"));
     let row = bounds("sidebar-thread-second", cx);
     let settle_at = gpui::point(row.right() - px(18.), row.top() + px(14.));
     cx.simulate_mouse_move(settle_at, None, Default::default());
@@ -665,81 +665,54 @@ fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, _host, cx) = mount(cx);
     resize(cx, 1024.);
-    ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
-    draw(cx);
+    click_settle("sidebar-feature-hosts", cx);
     assert!(!bound("hosts-back", cx), "Machines is a root");
-    click("hosts-pair", cx);
+    click_settle("hosts-pair", cx);
     cx.simulate_input("not an invitation");
-    draw(cx);
+    settle(cx);
     assert!(
         bound("hosts-pair-error", cx),
         "the paste page flags what is not an invitation"
     );
-    settle(cx);
-    click("hosts-back", cx);
-    settle(cx);
+    click_settle("hosts-back", cx);
     assert_eq!(dest(&shell, cx), Destination::Hosts);
     assert!(bound("hosts-route", cx));
     assert!(
         !bound("hosts-pair-error", cx),
         "the error does not follow the user back to Machines"
     );
+    click_settle("hosts-pair", cx);
+    click_settle("hosts-close", cx);
+    assert!(!bound("hosts-route", cx));
+    assert_eq!(route(&shell, cx), Route::Chat);
 }
 
 #[gpui::test]
-fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppContext) {
+fn the_hosts_backdrop_blocks_thread_clicks_but_a_thread_request_opens_chat(
+    cx: &mut TestAppContext,
+) {
     let _g = locale();
-    reduce_motion(cx);
-    let (shell, _host, cx) = mount(cx);
-    resize(cx, 1024.);
-    draw(cx);
-    for thread in ["thread-1", "thread-2"] {
-        let feature = bounds("sidebar-feature-hosts", cx);
-        let none = gpui::Modifiers::default();
-        cx.simulate_mouse_down(feature.center(), gpui::MouseButton::Left, none);
-        cx.simulate_mouse_up(feature.center(), gpui::MouseButton::Left, none);
-        draw(cx);
-        assert!(bound("hosts-route", cx));
-        assert!(bound("sidebar-feature-hosts", cx));
-        assert_eq!(route(&shell, cx), Route::Hosts);
+    let (shell, host, cx) = mount_panes(cx);
+    let before = history(&shell, cx);
+    click_settle("sidebar-feature-hosts", cx);
+    assert!(bound("hosts-route", cx));
+    assert!(bound("chat-route", cx));
+    click_settle("sidebar-thread-thread-2", cx);
+    assert!(!bound("hosts-route", cx));
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
+    assert_eq!(history(&shell, cx), before);
 
-        store_of(&shell, cx).update(cx, |s, cx| s.show_thread(thread.into(), cx));
-        settle(cx);
-        shell.read_with(cx, |s, cx| {
-            assert_eq!(s.window_state.read(cx).route(), Route::Chat)
-        });
-        assert!(
-            !bound("hosts-route", cx),
-            "the chat content replaces Machines as soon as the store selection changes"
-        );
-        assert_eq!(
-            history(&shell, cx),
-            vec![Destination::Threads, Destination::Thread]
-        );
-    }
-    let state = shell.read_with(cx, |s, _| s.window_state());
-    state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
-    draw(cx);
-    assert!(back_consumed(&shell, cx));
-    settle(cx);
-    assert_eq!(state.read_with(cx, |s, _| s.route()), Route::Chat);
+    click_settle("sidebar-feature-hosts", cx);
+    assert!(bound("hosts-route", cx));
+    show(&shell, "thread-2", cx);
+    serve_and_load(&shell, &host, "thread-2", cx);
+    assert!(!bound("hosts-route", cx));
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-2"));
+    assert_eq!(
+        history(&shell, cx),
+        [Destination::Threads, Destination::Thread]
+    );
     assert!(!back_consumed(&shell, cx));
-
-    for pairing in [false, true] {
-        tap_settle(bounds("sidebar-feature-hosts", cx).center(), cx);
-        assert_eq!(state.read_with(cx, |s, _| s.route()), Route::Hosts);
-        if pairing {
-            state.update(cx, |s, cx| s.go(Destination::Pair, cx));
-            draw(cx);
-        }
-        tap_settle(bounds("sidebar-feature-hosts", cx).center(), cx);
-        assert_eq!(
-            state.read_with(cx, |s, _| s.history().to_vec()),
-            vec![Destination::Threads, Destination::Thread],
-            "pairing: {pairing}"
-        );
-        assert!(!bound("hosts-route", cx));
-    }
 }
 
 #[gpui::test]
@@ -759,29 +732,26 @@ fn an_explicitly_empty_workspace_stays_empty_with_a_saved_machine(cx: &mut TestA
 }
 
 #[gpui::test]
-fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestAppContext) {
+fn wide_settings_keeps_chat_underneath_and_returns_the_keyboard(cx: &mut TestAppContext) {
     let _g = locale();
-    let (shell, _host, cx) = mount(cx);
-    resize(cx, 1024.);
-    let window_state = shell.read_with(cx, |s, _| s.window_state());
-    window_state.update(cx, |s, cx| s.open_settings(cx));
-    settle(cx);
-    shell.read_with(cx, |s, cx| {
-        assert_eq!(s.window_state.read(cx).route(), Route::Settings)
-    });
-    assert!(bound("settings-route", cx), "settings fills the window");
-    assert!(
-        !bound("sidebar-feature-hosts", cx),
-        "and the workspace sidebar is not beside it"
-    );
-    assert!(
-        bound("settings-device-caption", cx),
-        "the rail carries the settings group captions instead"
-    );
-    click("settings-nav-general", cx);
-    assert!(back_consumed(&shell, cx));
-    assert_eq!(window_state.read_with(cx, |s, _| s.route()), Route::Chat);
+    let (shell, host, cx) = mount_panes(cx);
+    click_settle("sidebar-settings", cx);
+    assert!(bound("settings-route", cx));
+    assert!(bound("chat-route", cx));
     assert!(bound("sidebar-feature-hosts", cx));
+    click_settle("settings-nav-general", cx);
+    click_settle("settings-close", cx);
+    assert!(!bound("settings-route", cx));
+    assert_eq!(route(&shell, cx), Route::Chat);
+
+    tap_composer_field(cx);
+    cx.update(|_, cx| crate::shell::open_settings_section("threads", cx));
+    settle(cx);
+    assert!(bound("delete-confirm", cx), "the requested section opens");
+    keys("escape", cx);
+    settle(cx);
+    assert!(!bound("settings-route", cx));
+    assert_eq!(typed_reaches(&host, cx), ["thread-1"]);
     assert!(!back_consumed(&shell, cx));
 }
 

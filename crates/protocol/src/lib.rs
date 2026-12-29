@@ -33,6 +33,11 @@ pub use pull_request::{
     PullRequestViewedState, max_pull_request_media_bytes,
 };
 pub mod terminal;
+mod usage;
+pub use usage::{
+    AccountUsage, ModelUsage, ProjectUsage, UsagePricing, UsageReport, UsageScan, UsageSource,
+    UsageSourceStatus, UsageTotals, UsageUnavailable,
+};
 mod wire;
 
 pub use command::{

@@ -26,10 +26,10 @@ type ReplyTx = async_channel::Sender<Result<PreviewResponse, String>>;
 fn visible_preview_key(
     active_key: Option<&str>,
     route: Route,
-    palette_open: bool,
+    overlay_mounted: bool,
     preview_panel_showing: bool,
 ) -> Option<&str> {
-    (route == Route::Chat && !palette_open && preview_panel_showing)
+    (route == Route::Chat && !overlay_mounted && preview_panel_showing)
         .then_some(active_key)
         .flatten()
 }
@@ -545,7 +545,6 @@ impl PreviewPanel {
                 .panel_state_for(self.session_id.as_deref());
             window_caption::hosts_caption_for_state(
                 window_caption::CaptionSurface::Preview,
-                self.window_state.read(cx).route(),
                 panel.right_panel_open,
                 panel.right_tab,
             )

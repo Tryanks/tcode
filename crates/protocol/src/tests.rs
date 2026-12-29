@@ -1115,3 +1115,180 @@ fn an_event_reads_around_the_parts_a_later_version_added_and_names_them() {
     assert_eq!(message, decode_host_line(&known).unwrap());
     assert_eq!(set_aside, ["content.moving.0", "content.moving.0.paused"]);
 }
+
+#[test]
+fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers() {
+    for (payload, expected) in [
+        (
+            ClientPayload::Command(Command::ScanUsage),
+            json!({"type":"command","content":{"type":"scan_usage"}}),
+        ),
+        (
+            ClientPayload::Query(Query::UsageReport {
+                boundaries_ms: vec![100, 200],
+            }),
+            json!({"type":"query","content":{"type":"usage_report","content":{"boundaries_ms":[100,200]}}}),
+        ),
+    ] {
+        let message = ClientMessage {
+            id: 1,
+            key: None,
+            principal: None,
+            payload,
+        };
+        assert_wire(&message, json!({"id":1,"payload":expected}), |line| {
+            decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
+        });
+    }
+    let status = ProvidersStatus {
+        usage_scan: Some(UsageScan {
+            sources: vec![
+                UsageSource {
+                    provider: agent::ProviderKind::ClaudeCode,
+                    profile_id: Some("work".into()),
+                    status: UsageSourceStatus::Scanning,
+                },
+                UsageSource {
+                    provider: agent::ProviderKind::Acp,
+                    profile_id: None,
+                    status: UsageSourceStatus::Unavailable(UsageUnavailable::NoLogLocation),
+                },
+            ],
+            completed_at: None,
+        }),
+        ..Default::default()
+    };
+    let event = HostMessage::Event(EventEnvelope {
+        request_id: None,
+        topic: Topic::Providers,
+        event: ServerEvent::ProvidersReplaced(Box::new(status)),
+    });
+    let wire = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        wire["content"]["event"]["content"]["usage_scan"],
+        json!({"sources":[
+            {"provider":"claude_code","profile_id":"work","status":{"type":"scanning"}},
+            {"provider":"acp","status":{"type":"unavailable","content":"no_log_location"}}
+        ]})
+    );
+    let totals = UsageTotals {
+        cost: None,
+        tokens: tcode_core::usage::UsageTokens {
+            output: Some(4),
+            reasoning: Some(0),
+            ..Default::default()
+        },
+        sessions: 1,
+    };
+    let provider = agent::ProviderKind::Codex;
+    let result = HostMessage::QueryResult {
+        id: 1,
+        result: Ok(QueryResponse::UsageReport(Box::new(UsageReport {
+            pricing: None,
+            total: totals.clone(),
+            accounts: vec![AccountUsage {
+                provider,
+                profile_id: "codex".into(),
+                usage: totals.clone(),
+                buckets: vec![totals.clone()],
+            }],
+            models: vec![ModelUsage {
+                provider,
+                model_provider: None,
+                model: Some("m".into()),
+                usage: totals.clone(),
+            }],
+            projects: vec![ProjectUsage {
+                project_id: None,
+                usage: totals.clone(),
+            }],
+            buckets: vec![totals],
+        }))),
+    };
+    let sum = json!({"tokens":{"output":4,"reasoning":0},"sessions":1});
+    assert_wire(
+        &result,
+        json!({"type":"query_result","content":{"id":1,"result":{"Ok":{"type":"usage_report","content":{
+            "total":sum, "accounts":[{"provider":"codex","profile_id":"codex","usage":sum,"buckets":[sum]}],
+            "models":[{"provider":"codex","model":"m","usage":sum}],
+            "projects":[{"usage":sum}], "buckets":[sum]
+        }}}}}),
+        decode_host_line,
+    );
+}
+
+#[test]
+fn usage_prices_patch_one_model_and_reports_distinguish_missing_prices_from_zero() {
+    use tcode_core::settings::{Settings, UsagePrice};
+    use tcode_core::usage::UsageCost;
+
+    let mut settings: Settings = serde_json::from_str("{}").unwrap();
+    let price = UsagePrice {
+        input: 3.0,
+        output: 15.0,
+        cache_read: Some(0.0),
+        cache_write: None,
+    };
+    let value = json!({"input":3.0,"output":15.0,"cache_read":0.0});
+    for (usd_per_million, literal) in [(Some(price), value.clone()), (None, json!(null))] {
+        let patch = SettingsPatch::UsagePrice {
+            model: "m".into(),
+            usd_per_million,
+        };
+        settings.apply(patch.clone()).unwrap();
+        let saved = serde_json::to_value(&settings).unwrap();
+        if usd_per_million.is_some() {
+            assert_eq!(saved["usage_prices_per_million_usd"], json!({"m":value}));
+        } else {
+            assert!(saved.get("usage_prices_per_million_usd").is_none());
+        }
+        assert_wire(
+            &ClientMessage {
+                principal: None,
+                key: None,
+                id: 1,
+                payload: ClientPayload::Command(Command::PatchSettings { patch }),
+            },
+            json!({"id":1,"payload":{"type":"command","content":{"type":"patch_settings","content":{
+                "patch":{"type":"usage_price","content":{"model":"m","usd_per_million":literal}}
+            }}}}),
+            |line| decode_client_line(line).map_err(|_| ProtocolError::decode("refused")),
+        );
+    }
+    let report = UsageReport {
+        pricing: Some(UsagePricing {
+            fetched_at: Some(123),
+            failed: true,
+        }),
+        total: UsageTotals {
+            tokens: tcode_core::usage::UsageTokens {
+                output: Some(10),
+                ..Default::default()
+            },
+            sessions: 1,
+            cost: Some(UsageCost {
+                output_usd: 0.01,
+                unsplit_usd: 0.2,
+                unpriced_records: 1,
+                unpriced_tokens: 4,
+                ..Default::default()
+            }),
+        },
+        ..Default::default()
+    };
+    assert_wire(
+        &HostMessage::QueryResult {
+            id: 1,
+            result: Ok(QueryResponse::UsageReport(Box::new(report))),
+        },
+        json!({"type":"query_result","content":{"id":1,"result":{"Ok":{"type":"usage_report","content":{
+            "pricing":{"fetched_at":123,"failed":true},
+            "total":{"tokens":{"output":10},"sessions":1,"cost":{
+                "input_usd":0.0,"cache_read_usd":0.0,"cache_write_usd":0.0,"output_usd":0.01,
+                "unsplit_usd":0.2,"unpriced_records":1,"unpriced_tokens":4
+            }},
+            "accounts":[], "models":[], "projects":[], "buckets":[]
+        }}}}}),
+        decode_host_line,
+    );
+}

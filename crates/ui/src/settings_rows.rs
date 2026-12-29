@@ -36,12 +36,25 @@ pub(crate) fn content_column(
         .child(column.w(px(CONTENT_MAX_WIDTH)).max_w_full())
 }
 
-pub fn content_header(strip: gpui_base::Toolbar, cx: &App) -> gpui_base::Toolbar {
-    strip.px(cx.theme().tokens.spacing.xl).justify_center()
-}
-
-pub fn content_header_column() -> gpui::Div {
-    h_flex().w(px(CONTENT_MAX_WIDTH)).max_w_full()
+pub(crate) fn content_header(
+    id: &'static str,
+    title: impl IntoElement,
+    close_id: &'static str,
+    close_label: impl Into<SharedString>,
+    state: &Entity<crate::window_state::WindowState>,
+    cx: &App,
+) -> gpui_base::Toolbar {
+    let state = state.clone();
+    crate::material::bar(id, crate::material::Bar::Strip, false, cx)
+        .pl(cx.theme().tokens.spacing.xl)
+        .child(title)
+        .child(
+            crate::widgets::button::close_button(close_id, close_label).on_click(
+                move |_, _, cx| {
+                    state.update(cx, |state, cx| state.back(cx));
+                },
+            ),
+        )
 }
 
 pub fn settings_group(
@@ -606,4 +619,49 @@ pub(crate) fn follow_input(
     let value = value.to_owned();
     state.update(cx, |input, cx| input.set_value(value, window, cx));
     true
+}
+
+pub(crate) fn host_selector(
+    hosts: Vec<&Entity<crate::store::WorkspaceStore>>,
+    current: &Entity<crate::store::WorkspaceStore>,
+    label: impl Into<SharedString>,
+    compact: bool,
+    on_select: impl Fn(crate::store::HostKey, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) -> crate::widgets::Popover {
+    let shown = current.read(cx).host_key();
+    let options = hosts
+        .into_iter()
+        .map(|store| {
+            let label = crate::machines::host_title(store, cx);
+            let host = store.read(cx).host_key();
+            SelectRowOption {
+                id: format!("settings-host-{}", host.name()).into(),
+                label,
+                description: None,
+                selected: host == shown,
+                value: host,
+            }
+        })
+        .collect();
+    let trigger = Button::new_dbg("settings-host-selector")
+        .text()
+        .xsmall()
+        .aria_label(tr!("settings.choose_host"))
+        .child(kids!(
+            gpui_base::h_flex().gap_1().text_caption(cx),
+            fade_text(label.into()),
+            crate::muted_icon(IconName::ChevronDown, cx)
+        ));
+    select_menu(
+        trigger,
+        "settings-host-popover",
+        "settings-host-menu",
+        200.,
+        tr!("settings.choose_host").into(),
+        options,
+        compact,
+        on_select,
+        cx,
+    )
 }

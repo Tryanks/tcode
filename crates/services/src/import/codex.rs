@@ -10,7 +10,7 @@ use super::{ConvertedEntry, ConvertedThread, file_modified_ms, timestamp_ms};
 
 const COMPRESSED: &str = ".zst";
 
-pub(super) fn open_rollout(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
+pub(crate) fn open_rollout(path: &Path) -> std::io::Result<Box<dyn BufRead>> {
     let file = File::open(path)?;
     if path
         .file_name()
@@ -35,7 +35,7 @@ pub(super) fn rollout_name(path: &Path) -> Option<(&str, &str, &str)> {
     Some((timestamp, thread, rollout))
 }
 
-pub(super) fn is_read_rollout(path: &Path) -> bool {
+pub(crate) fn is_read_rollout(path: &Path) -> bool {
     if rollout_name(path).is_none() {
         return false;
     }

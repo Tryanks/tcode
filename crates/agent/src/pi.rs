@@ -26,6 +26,24 @@ pub fn agent_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
     launch_env.config_dir(ProviderKind::Pi, "PI_CODING_AGENT_DIR", ".pi/agent")
 }
 
+pub fn session_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
+    let path = launch_env
+        .child_path(ProviderKind::Pi, "PI_CODING_AGENT_SESSION_DIR")
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| {
+            let agent = agent_dir(launch_env)?;
+            let configured = std::fs::read(agent.join("settings.json"))
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+                .and_then(|settings| settings.non_empty_owned("sessionDir"));
+            Some(configured.map_or_else(|| agent.join("sessions"), PathBuf::from))
+        })?;
+    if let Ok(relative) = path.strip_prefix("~") {
+        return Some(launch_env.child_home(ProviderKind::Pi)?.join(relative));
+    }
+    path.is_absolute().then_some(path)
+}
+
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
     crate::spawn_session(
         ProviderKind::Pi,

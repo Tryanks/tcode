@@ -943,6 +943,7 @@ impl WorkspaceStore {
 impl WorkspaceStore {
     dispatch_intents! {
         pub fn refresh_provider_status() => RefreshProviderStatus;
+        pub(crate) fn scan_usage() => ScanUsage;
         pub fn refresh_provider_usage() => RefreshProviderUsage;
         pub fn check_provider_versions() => CheckProviderVersions;
         pub fn reload_provider() => ReloadProvider;

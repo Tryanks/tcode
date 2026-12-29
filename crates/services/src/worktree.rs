@@ -145,6 +145,10 @@ fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
         .join(common.trim())
         .canonicalize()
         .map_err(|e| WorktreeError(format!("cannot resolve the Git directory: {e}")))?;
+    Ok(worktree_bucket(&common))
+}
+
+pub(crate) fn worktree_bucket(common: &Path) -> String {
     let directory = if common.file_name().is_some_and(|name| name == ".git") {
         common.parent().and_then(Path::file_name)
     } else {
@@ -160,7 +164,7 @@ fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
         .collect();
     let mut readable = path_safe(directory);
     readable.truncate(REPOSITORY_NAME_CHARS);
-    Ok(format!("{}-{hash}", readable.trim_end_matches('-')))
+    format!("{}-{hash}", readable.trim_end_matches('-'))
 }
 
 fn path_safe(name: &str) -> String {

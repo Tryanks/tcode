@@ -558,6 +558,25 @@ impl AppShell {
         }
     }
 
+    pub(super) fn render_usage_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        kids!(
+            page_surface(window, cx),
+            nav_bar(
+                self.back_control(cx),
+                nav_heading(tr!("usage.title").into(), None, None, cx),
+                vec![],
+                window,
+                cx
+            ),
+            self.usage_page(window, cx)
+        )
+        .into_any_element()
+    }
+
     pub(super) fn render_settings_page(
         &mut self,
         destination: Destination,

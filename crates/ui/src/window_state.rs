@@ -15,6 +15,7 @@ pub enum Destination {
     Panel,
     PullRequest,
     Terminal,
+    Usage,
     Settings,
     SettingsSection,
     SettingsThreadRules,
@@ -85,7 +86,8 @@ impl NavigationSnapshot {
         snapshot.history.retain(|destination| {
             !matches!(
                 destination,
-                Destination::Settings
+                Destination::Usage
+                    | Destination::Settings
                     | Destination::SettingsSection
                     | Destination::SettingsThreadRules
                     | Destination::SettingsSourceControlHost
@@ -129,6 +131,7 @@ impl Destination {
     pub fn route(self) -> Route {
         match self {
             Self::Hosts | Self::Pair => Route::Hosts,
+            Self::Usage => Route::Usage,
             Self::Settings
             | Self::SettingsSection
             | Self::SettingsThreadRules
@@ -151,6 +154,7 @@ impl Destination {
             Self::Panel => "chat.panels",
             Self::PullRequest => "pull_requests.title",
             Self::Terminal => "terminal.title",
+            Self::Usage => "usage.title",
             Self::Settings
             | Self::SettingsSection
             | Self::SettingsThreadRules
@@ -170,6 +174,7 @@ pub struct WindowState {
     pub compact: bool,
     pub(crate) glass_available: bool,
     history: Vec<Destination>,
+    pub(crate) page_dialog: Option<crate::overlay::PageDialog<Route>>,
     pub palette_open: bool,
     palette_leaving: bool,
     pub(crate) palette_mode: PaletteMode,
@@ -184,6 +189,7 @@ impl Default for WindowState {
             compact: false,
             glass_available: false,
             history: vec![Destination::Threads],
+            page_dialog: None,
             palette_open: false,
             palette_leaving: false,
             palette_mode: PaletteMode::Commands,
@@ -235,6 +241,7 @@ impl WindowState {
         if self.compact == compact {
             return false;
         }
+        self.page_dialog = None;
         self.compact = compact;
         cx.notify();
         true
@@ -344,6 +351,7 @@ impl WindowState {
     }
 
     pub fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+        self.page_dialog = None;
         self.history.retain(|destination| {
             matches!(
                 destination,
@@ -380,6 +388,12 @@ impl WindowState {
             *self.history.last_mut().expect("the history is never empty") = Destination::Thread;
         }
         cx.notify();
+    }
+
+    pub fn open_usage(&mut self, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        self.palette_leaving = false;
+        self.go(Destination::Usage, cx);
     }
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -463,6 +477,7 @@ impl WindowState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Route {
+    Usage,
     #[default]
     Chat,
     Hosts,

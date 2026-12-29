@@ -98,6 +98,19 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub(crate) fn series(&self, rank: usize) -> Hsla {
+        let colors = [
+            self.info,
+            self.success,
+            self.merged,
+            self.warning,
+            self.danger,
+        ];
+        let mut color = colors[rank % colors.len()];
+        color.h = (color.h + (rank / colors.len()) as f32 / 12.).fract();
+        color
+    }
+
     pub(crate) fn connection_color(&self, state: &tcode_client::ConnectionState) -> Hsla {
         match state {
             tcode_client::ConnectionState::Connected { .. }
@@ -400,6 +413,14 @@ fn install(theme: Theme, cx: &mut App) {
         ThemeMode::Dark => ThemeAppearance::Dark,
     };
     base_theme.tokens = theme.tokens.clone();
+    let timing = gpui_base::motion::Transition::new(crate::motion::STEP);
+    base_theme.plot = gpui_base::PlotTheme::new().with_motion(
+        gpui_base::plot::PlotMotion::default()
+            .with_pointer(gpui_base::Spring::new(crate::motion::STEP))
+            .with_enter(timing.clone())
+            .with_exit(timing.clone())
+            .with_appear(timing),
+    );
     let mode = if cx.should_auto_hide_scrollbars() {
         ScrollbarMode::Scrolling
     } else {

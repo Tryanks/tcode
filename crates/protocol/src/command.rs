@@ -51,7 +51,7 @@ crate::wire::wire_types! {
         SubmitProviderLoginCode { profile_id: String, code: String },
         CancelProviderLogin { profile_id: String },
         LogoutProvider { profile_id: String },
-        RefreshProviderStatus, RefreshProviderUsage, CheckProviderVersions, MeasureDiskUsage,
+        RefreshProviderStatus, RefreshProviderUsage, CheckProviderVersions, MeasureDiskUsage, ScanUsage,
         DownloadSpeechModel, CancelSpeechModelDownload, DeleteSpeechModel,
         DictationAudio { dictation_id: String, #[serde(with = "crate::wire::base64_bytes")] pcm: Vec<u8> },
         FinishDictation { dictation_id: String },
@@ -261,6 +261,7 @@ impl Command {
                 | Self::RefreshProviderUsage
                 | Self::CheckProviderVersions
                 | Self::MeasureDiskUsage
+                | Self::ScanUsage
                 | Self::DictationAudio { .. }
                 | Self::FinishDictation { .. }
                 | Self::RefreshAcpRegistry

@@ -63,11 +63,22 @@ impl SettingsPage {
         self.section.label()
     }
 
-    pub(super) fn nav_item(&self, section: Section, cx: &mut Context<Self>) -> TabItem {
+    fn nav_item(
+        &self,
+        section: Section,
+        popover: Option<&Entity<gpui_base::PopoverState>>,
+        cx: &mut Context<Self>,
+    ) -> TabItem {
+        let popover = popover.cloned();
         let item = TabItem::new(section.id(), section.label())
             .icon(section.icon())
             .selected(self.section == section)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_section(section, cx);
+                if let Some(popover) = &popover {
+                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                }
+            }));
         if self.offers_update(section, cx) {
             item.trailing(|_, cx| {
                 about::update_dot(cx)
@@ -107,56 +118,22 @@ impl SettingsPage {
     }
 
     pub(super) fn host_selector(&self, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.store.read(cx).host_key();
-        let options = self
-            .settings_hosts(cx)
-            .into_iter()
-            .map(|store| {
-                let label = crate::machines::host_title(store, cx);
-                let host = store.read(cx).host_key();
-                SelectRowOption {
-                    id: format!("settings-host-{}", host.name()).into(),
-                    label,
-                    description: None,
-                    selected: host == shown,
-                    value: host,
-                }
-            })
-            .collect();
         let label = tr!(
             "settings.machine_settings",
             name = crate::machines::host_title(&self.store, cx)
         );
-        let trigger = Button::new_dbg("settings-host-selector")
-            .text()
-            .xsmall()
-            .aria_label(tr!("settings.choose_host"))
-            .child(kids!(
-                gpui_base::h_flex().gap_1().text_caption(cx),
-                fade_text(label),
-                crate::muted_icon(IconName::ChevronDown, cx)
-            ));
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
             .pb(cx.theme().tokens.spacing.sm)
-            .child(crate::settings_rows::select_menu(
-                trigger,
-                "settings-host-popover",
-                "settings-host-menu",
-                200.,
-                tr!("settings.choose_host").into(),
-                options,
+            .child(crate::settings_rows::host_selector(
+                self.settings_hosts(cx),
+                &self.store,
+                label,
                 self.window_state.read(cx).compact,
                 |host, _, cx| crate::shell::choose_settings_host(host, cx),
                 cx,
             ))
             .into_any_element()
-    }
-
-    pub(crate) fn fade_rail(this: &Entity<Self>, opacity: f32, cx: &mut App) {
-        if this.read(cx).rail_opacity != opacity {
-            this.update(cx, |page, _| page.rail_opacity = opacity);
-        }
     }
 
     pub(super) fn advanced_expanded(&self) -> bool {
@@ -179,41 +156,9 @@ impl SettingsPage {
             })
     }
 
-    pub(super) fn back_row(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        crate::material::bar(
-            "settings-back-bar",
-            crate::material::Bar::Toolbar,
-            false,
-            cx,
-        )
-        .child(kids!(
-            crate::material::selectable_row(
-                crate::material::accessible_clickable(
-                    gpui_base::h_flex(),
-                    "settings-back",
-                    Role::Button,
-                    tr!("settings.back"),
-                    cx,
-                ),
-                false,
-                false,
-                cx,
-            )
-            .flex_1()
-            .text_body(false, cx)
-            .text_color(cx.theme().sidebar_foreground)
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.window_state
-                    .update(cx, |state, cx| state.close_settings(cx));
-            })),
-            crate::muted_icon(IconName::ArrowLeft, cx),
-            fade_text(tr!("settings.back"))
-        ))
-    }
-
     pub(super) fn render_nav(
         &self,
+        popover: Option<&Entity<gpui_base::PopoverState>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
@@ -251,7 +196,7 @@ impl SettingsPage {
                 .iter()
                 .copied()
                 .filter(|section| !section.advanced())
-                .map(|section| self.nav_item(section, cx))
+                .map(|section| self.nav_item(section, popover, cx))
                 .collect::<Vec<_>>();
             tabs = tabs.child(
                 TabBar::new(if group == SectionGroup::Device {
@@ -283,47 +228,26 @@ impl SettingsPage {
                                 sections
                                     .into_iter()
                                     .filter(|section| section.advanced())
-                                    .map(|section| self.nav_item(section, cx))
+                                    .map(|section| self.nav_item(section, popover, cx))
                                     .collect::<Vec<_>>(),
                             ),
                     )
                 );
             }
         }
-        let seam = crate::window_seam::insets_along(
-            "settings-rail-seam",
-            gpui::Edges {
-                right: false,
-                ..gpui::Edges::all(true)
-            },
-            window,
-            cx,
-        );
-        kids!(
-            v_flex()
-                .flex_none()
-                .w(px(NAV_WIDTH) + seam.left)
-                .h_full()
-                .pt(seam.top)
-                .pb(seam.bottom)
-                .pl(seam.left)
-                .opacity(self.rail_opacity)
-                .bg(cx.theme().sidebar),
-            window_drag_area(
-                "settings-nav-drag",
-                crate::material::bar("settings-nav-strip", crate::material::Bar::Strip, false, cx,)
-                    .pl(window_caption::traffic_light_inset(window, cx).max(spacing.sm)),
-                window,
-                cx,
+        v_flex()
+            .flex_none()
+            .w(px(NAV_WIDTH))
+            .h_full()
+            .bg(cx.theme().sidebar)
+            .child(
+                v_flex()
+                    .id("settings-nav-scroll")
+                    .py(spacing.md)
+                    .grow_min_h()
+                    .overflow_y_scroll()
+                    .child(tabs),
             )
-            .child(crate::material::brand_wordmark(cx)),
-            v_flex()
-                .id("settings-nav-scroll")
-                .grow_min_h()
-                .overflow_y_scroll()
-                .child(tabs),
-            div().flex_none().child(self.back_row(cx))
-        )
     }
 
     pub(crate) fn render_compact_list(&self, cx: &mut Context<Self>) -> AnyElement {

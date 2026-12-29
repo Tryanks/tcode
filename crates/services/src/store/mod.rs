@@ -17,6 +17,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 mod turn_index;
+mod usage;
 
 pub use compact::{Compaction, CompactionPlan};
 pub use log_read::{LogRead, ThreadTail};
@@ -1041,6 +1042,7 @@ fn open_live(root: &Path, previous: Option<&Path>, ownership: File) -> io::Resul
         turn_index::create_tables(db, connection)?;
         search::create_tables(db, connection)?;
         activity::create_table(db, connection)?;
+        usage::create_tables(db, connection)?;
         moves::create_tables(db, connection)?;
         queue::create_table(db, connection)?;
         projection::create_cache(db, connection)

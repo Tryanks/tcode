@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"s","timestamp":"2026-01-02T00:00:00.000Z","cwd":"/project"}
+{"type":"message","id":"m","parentId":"p","timestamp":"2026-01-02T00:00:56.585Z","message":{"role":"assistant","provider":"kimi-coding","model":"k3","usage":{"input":274,"output":299,"cacheRead":1280,"cacheWrite":0,"totalTokens":1853,"cost":{"input":0.000822,"output":0.004485,"cacheRead":0.000384,"cacheWrite":0,"total":0.005691},"cacheWrite1h":0,"reasoning":143},"timestamp":1767312045550,"responseId":"r"}}
