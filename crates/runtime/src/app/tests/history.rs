@@ -1119,6 +1119,9 @@ fn store_writer_commits_a_waiting_delta_on_its_own_and_at_shutdown() {
     };
     writes.send_blocking(delta("first")).unwrap();
     smol::block_on(clock.advance_to_next_timer());
+    while texts().is_empty() {
+        std::thread::yield_now();
+    }
     writes.send_blocking(delta(" second")).unwrap();
     smol::block_on(clock.next_timer());
     assert_eq!(texts(), ["first"]);
