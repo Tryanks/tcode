@@ -194,9 +194,30 @@ pub(crate) fn group_machines(
     store: &Entity<WorkspaceStore>,
     cx: &mut App,
 ) -> Vec<tcode_protocol::GroupMachineInfo> {
-    crate::remote::spaces::for_store(store, cx)
-        .and_then(|spaces| spaces.read(cx).group().map(|group| group.machines.clone()))
-        .unwrap_or_default()
+    let Some(spaces) = crate::remote::spaces::for_store(store, cx) else {
+        return Vec::new();
+    };
+    let spaces = spaces.read(cx);
+    let takes_projects = |machine: &tcode_protocol::GroupMachineInfo| {
+        machine.hidden != Some(tcode_protocol::Hidden::FromGroup)
+            && machine.accepts_projects == Some(true)
+    };
+    let mut machines: Vec<tcode_protocol::GroupMachineInfo> = Vec::new();
+    for machine in spaces
+        .groups()
+        .iter()
+        .chain(spaces.group())
+        .flat_map(|group| &group.machines)
+    {
+        match machines.iter_mut().find(|known| known.id == machine.id) {
+            Some(known) if !takes_projects(known) && takes_projects(machine) => {
+                known.clone_from(machine)
+            }
+            Some(_) => {}
+            None => machines.push(machine.clone()),
+        }
+    }
+    machines
 }
 
 pub(crate) fn own_name(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<String> {

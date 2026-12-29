@@ -370,19 +370,22 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
         });
     cx.run_until_parked();
     let line = cx.update(|cx| connection_label(host.store.read(cx), cx));
-    assert_eq!(line, "Invisible to the group");
+    assert_eq!(line, "Accepts nothing");
 }
 
 #[gpui::test]
 fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let mut shut = member("shut", Some(tcode_protocol::Hidden::FromGroup));
+    shut.groups[0].id = "shut".into();
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
         member("studio", None),
         member("attic", Some(tcode_protocol::Hidden::FromDevices)),
         member("vault", Some(tcode_protocol::Hidden::FromGroup)),
+        shut,
         paired_host("solo", "solo"),
     ]);
-    let (_, requests, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    let (_, requests, cx) = mount_hosts(Rc::new(phone), true, 1024., cx);
     draw_settled(cx);
     let group = HostRequest::Scope(WorkspaceScope::Group {
         group_id: "home".into(),
@@ -390,9 +393,11 @@ fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &m
     let machine = |id: &str| HostRequest::Machine(Some(HostKey::Remote(id.into())));
     for (row, asked) in [
         (
-            "host-group-home",
-            vec![group.clone(), HostRequest::Machine(None)],
+            "hosts-local",
+            vec![HostRequest::Scope(WorkspaceScope::Local)],
         ),
+        ("host-group-home", vec![group.clone()]),
+        ("host-group-shut", vec![]),
         (
             "host-studio-in-home",
             vec![group.clone(), machine("studio")],

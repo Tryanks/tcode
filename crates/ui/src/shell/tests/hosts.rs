@@ -555,6 +555,10 @@ fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it(cx: &mut Te
         .map(|entry| entry.key)
         .collect();
     assert_eq!(strip, [remote("nas"), HostKey::Local]);
+
+    click_on_machines(&shell, "hosts-local", cx);
+    assert_eq!(view(&shell, cx).visible, [HostKey::Local]);
+    assert_eq!(linked(&shell, cx), [HostKey::Local, remote("nas")]);
 }
 
 #[gpui::test]
@@ -1742,7 +1746,7 @@ fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine
 fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
-    let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
+    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     threads_in_a_project(&hosts, cx);
     settle(cx);
     assert!(
@@ -1753,4 +1757,8 @@ fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut Te
         cx.debug_bounds("chat-crumb-machine").is_some(),
         "the header names the machine the thread is on"
     );
+    let b = store_on(&shell, "host-b", cx);
+    open_pane_on(&shell, &hosts, &b, &remote("host-b"), "thread-1", cx);
+    assert!(bound("chat-crumb-machine", cx));
+    assert!(!bound("chat-host", cx), "beside another machine's, once");
 }

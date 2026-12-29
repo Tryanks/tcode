@@ -313,7 +313,7 @@ caption) have a **Machine group** page of their own; on a desktop, the one
 under **This device** is the desktop's own machine. Another machine's page names it
 (**ROLE OF ‹machine›**, **Make ‹machine› leave the group**). For a machine the device cannot reach
 now, or one that only lets other devices view it, the page says why, and how to undo it where that is up to the machine
-(**Invisible to the group · Turn it off on that machine itself**). A machine
+(**Accepts nothing · Change that on that machine itself**). A machine
 that only lets other devices view it shows only that page, **Archived
 threads** and **About**; the device's own sections stay.
 One setting limits threads, which act on their own. The others say what part
@@ -374,12 +374,12 @@ not affected, and neither is a browser logged in to a headless machine.
 - threads on other machines can do nothing here, and their list of machines
   leaves this one out;
 - your other devices cannot open it and do not list it. A device that has it
-  saved shows **Invisible to the group** in its sidebar heading and **Invisible
-  to the group · Turn it off on that machine itself** where there is room, as
+  saved shows **Accepts nothing** in its sidebar heading and **Accepts
+  nothing · Change that on that machine itself** where there is room, as
   on **Machines**; it does not say the machine is offline, and it is not
   offered **Pair again**: it is still paired. It keeps trying, and has the
   machine back by itself once invisibility is turned off there. A link to the
-  machine opens nothing and says **‹machine› is invisible to the group, so it
+  machine opens nothing and says **‹machine› accepts nothing, so it
   can't be opened from here**;
 - no project can be moved to it, and nothing elsewhere can update it;
 - **Inbound**, **List it on other devices**, **Accept projects moved here**
@@ -574,8 +574,7 @@ The dialog **Move “‹project›” to a machine** has these parts:
   then says what stands in the way, under **Cannot move now**. The others are
   listed and cannot be chosen, with the reason: **Accept projects moved here
   is off on it. Turn it on in Settings → Machine group on that machine.** or
-  **It is invisible to the group. Turn that off on that machine itself, in
-  Settings → Machine group.**
+  **It accepts nothing. Change that on that machine itself.**
 - **Location**: the folder the project goes to, on the other machine. It is
   that machine's path (`~` is that machine's home), which must not exist yet
   or be empty, and must not be inside one of its projects. It starts as the
@@ -1171,7 +1170,7 @@ to the machines in it. Creating or joining a group chooses it.
 
 Opening a thread or a project on a machine the list does not show moves the
 scope to that machine. A link to a machine that is invisible to the group
-opens nothing and says **‹machine› is invisible to the group, so it can't be
+opens nothing and says **‹machine› accepts nothing, so it can't be
 opened from here**; one to a machine hidden here says so as well.
 
 A project link (`tcode-project://<id>@<machine_id>`) to a machine the window
@@ -1604,7 +1603,7 @@ list in memory and writes it back.
 | Browser says the machine is too old or too new for this app | The page in the tab is from another build than the running `tcode-headless`. Reload the page. |
 | Browser shows 404 | Use a `tcode-headless` build with `web`. The desktop app and builds without the bundle do not serve the browser app. |
 | Preview cannot load a dev server | Check that the dev server runs on the machine, hosting is on, the device is still paired, and its WebView supports proxy routing. Use `localhost` for a machine-loopback server. If a request was interrupted by a network move, wait for the main connection to recover and use Reload. |
-| A machine reads **Invisible to the group**, or **Invisible to the group · Turn it off on that machine itself** | That machine's **Invisible to the group** is on. The device is still paired and keeps trying; it has the machine back by itself once that is turned off. Turn it off in **Settings → Machine group** in that machine's own window or its browser page; no other device can. |
+| A machine reads **Accepts nothing**, or **Accepts nothing · Change that on that machine itself** | That machine's **Invisible to the group** is on. The device is still paired and keeps trying; it has the machine back by itself once that is turned off. Turn it off in **Settings → Machine group** in that machine's own window or its browser page; no other device can. |
 | **View only** beside a machine, and its composer reads **‹machine› only lets other devices view.** | That machine's **Other devices may only view** is on: you can read it and change nothing. Turn it off in **Settings → Machine group** in that machine's own window or its browser page. Its own window, a space member and a headless machine's browser login are not affected. |
 | A machine of the group is missing from a device's list | Its **List it on other devices** is off, or it is invisible to the group. **Settings → Machine group** on any member still lists it, marked **Not listed on devices** or **Invisible to the group**. |
 | A thread card reads **Cannot be reached** | The machine the thread was started on did not answer, and the thread was running when it was last heard from; it may still be running. A cancel, interrupt or settle waits (**Will be cancelled when ‹machine› is back**) and is sent when the machine can be reached. **Its machine left the group** means the machine is no longer a member. |

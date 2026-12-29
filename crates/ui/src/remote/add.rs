@@ -182,7 +182,7 @@ impl RemotePanel {
             Offer::Join => {
                 let name = invite.group.as_deref().and_then(|id| {
                     let local = client.local_machine_groups().unwrap_or_default();
-                    group_name(id, &hosts, &local)
+                    crate::scope::group_name(id, &hosts, &local)
                 });
                 offered(
                     Some(ts!("group_title")),
