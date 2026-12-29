@@ -8,8 +8,8 @@ use tcode_client::host::{ClientHost, LocalGroup, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::material::flat::{
-    SquareFace, flat_body, flat_caption, flat_entry, flat_heading, flat_hover, flat_row,
-    machine_square, quiet_action, row_action, state_tag,
+    MachineFace, flat_body, flat_caption, flat_entry, flat_heading, flat_hover, flat_row,
+    machine_square, quiet_action, row_action, square_size, state_tag,
 };
 use crate::overlay::DialogActions;
 use crate::overlay::Notification;
@@ -975,10 +975,10 @@ impl RemotePanel {
 
     fn own_square(own: &OwnMachine, compact: bool, cx: &App) -> gpui::Div {
         let face = match &own.icon {
-            Some(icon) => SquareFace::Icon(icon),
-            None => SquareFace::ThisMachine,
+            Some(icon) => MachineFace::named(&own.title, Some(icon)),
+            None => MachineFace::Glyph(IconName::Laptop),
         };
-        machine_square(face, false, compact, cx)
+        machine_square(&face, square_size(compact), cx)
     }
 
     fn local_row(
@@ -1340,15 +1340,13 @@ impl RemotePanel {
         .flatten()
         .map(|label| state_tag(label, cx))
         .collect();
-        let face = match &host.icon {
-            Some(icon) => SquareFace::Icon(icon),
-            None => SquareFace::Named(&name),
-        };
+        let face = MachineFace::named(&name, host.icon.as_deref());
         let menu = self.host_menu(host, group, opens, hidden, part("menu"), compact, cx);
         kids!(
             flat_entry(row_id, name.clone(), compact, cx),
             if opens => flat_hover(cx),
-            machine_square(face, muted, compact, cx),
+            machine_square(&face, square_size(compact), cx)
+                .when(muted, |square| square.text_color(cx.theme().muted_foreground)),
             flat_body(name.clone(), muted, tags, lines, compact, cx),
             controls().children(update).children(repair).child(menu)
         )

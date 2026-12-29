@@ -282,7 +282,15 @@ impl Render for InvitationView {
                 cx,
             )
             .into_any_element();
-            kids!(v_flex().w_full(), card, ..by).into_any_element()
+            kids!(
+                v_flex()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(cx.theme().border),
+                card,
+                ..by
+            )
+            .into_any_element()
         } else if self.busy {
             spinner(cx)
         } else if self.wanted {
