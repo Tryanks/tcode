@@ -645,7 +645,7 @@ fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut T
     assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
 
     let again = WorkspaceHost::offer(&client, "host-a", cx);
-    let mut rename = |id: &str, cx: &mut VisualTestContext| {
+    let rename = |id: &str, cx: &mut VisualTestContext| {
         let mut saved = client.load_hosts().unwrap();
         let host = saved.iter_mut().find(|host| host.host_id == id).unwrap();
         host.name.push('!');
