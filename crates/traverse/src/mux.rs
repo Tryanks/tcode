@@ -28,17 +28,59 @@ struct Inner {
     original_released: tokio::sync::Notify,
 }
 
-struct Attachment {
-    outbox: Outbox,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Every,
+    Within(Vec<String>),
+    Named,
+}
+
+impl Reach {
+    fn of(&self, group: Option<String>) -> Option<Vec<String>> {
+        match (self, group) {
+            (Self::Every, _) => None,
+            (Self::Within(groups), Some(group)) if groups.contains(&group) => Some(vec![group]),
+            (Self::Within(groups), _) => Some(groups.clone()),
+            (Self::Named, group) => Some(group.into_iter().collect()),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Caller {
     principal: serde_json::Value,
     policy: AttachmentPolicy,
+    reach: Reach,
+}
+
+impl Caller {
+    fn message(&self, mut value: serde_json::Value) -> AttachmentMessage {
+        let named = value.as_object_mut().and_then(|line| {
+            line.remove("reach");
+            line.remove("group")
+        });
+        let named = named.and_then(|group| group.as_str().map(str::to_owned));
+        value["principal"] = self.principal.clone();
+        if let Some(reach) = self.reach.of(named) {
+            value["reach"] = reach.into();
+        }
+        AttachmentMessage {
+            line: encode_line(&value).unwrap(),
+            policy: self.policy,
+        }
+    }
+}
+
+struct Attachment {
+    outbox: Outbox,
+    caller: Caller,
 }
 
 enum Ingress {
     Add(u64, Box<Attachment>),
     Line(u64, String),
     Closed(u64),
-    Observe(serde_json::Value),
+    Observe(Caller),
 }
 
 impl HostMux {
@@ -124,10 +166,23 @@ impl HostMux {
         let _ = self
             .inner
             .ingress
-            .try_send(Ingress::Observe(serde_json::to_value(principal).unwrap()));
+            .try_send(Ingress::Observe(Caller {
+                principal: serde_json::to_value(principal).unwrap(),
+                policy: AttachmentPolicy::LOCAL,
+                reach: Reach::Within(Vec::new()),
+            }));
     }
 
     pub fn attach(&self, principal: Principal, policy: AttachmentPolicy) -> Connection {
+        self.attach_within(principal, policy, Reach::Every)
+    }
+
+    pub(crate) fn attach_within(
+        &self,
+        principal: Principal,
+        policy: AttachmentPolicy,
+        reach: Reach,
+    ) -> Connection {
         let connection_id = self.inner.next_connection.fetch_add(1, Ordering::Relaxed);
         let (client_tx, client_rx) = async_channel::unbounded();
         let (output_tx, forward, output_rx) = Outbox::new(client_rx.clone(), policy.queue);
@@ -136,8 +191,11 @@ impl HostMux {
             connection_id,
             Box::new(Attachment {
                 outbox: output_tx,
-                principal: serde_json::to_value(principal).unwrap(),
-                policy,
+                caller: Caller {
+                    principal: serde_json::to_value(principal).unwrap(),
+                    policy,
+                    reach,
+                },
             }),
         ));
         std::thread::Builder::new()
@@ -201,7 +259,7 @@ async fn pump(
     let mut subscriptions = HashMap::<u64, HashSet<String>>::new();
     let mut routes = HashMap::<u64, (u64, u64)>::new();
     let mut pending_subscriptions = HashMap::<u64, String>::new();
-    let mut deferred_unsubscribes = HashMap::<String, (serde_json::Value, AttachmentPolicy)>::new();
+    let mut deferred_unsubscribes = HashMap::<String, Caller>::new();
     let mut next_global_id = 1_u64;
 
     loop {
@@ -219,20 +277,12 @@ async fn pump(
                 clients.insert(id, attachment);
                 subscriptions.insert(id, HashSet::new());
             }
-            Input::Client(Ok(Ingress::Observe(principal))) => {
-                let line = encode_line(&serde_json::json!({
-                    "id": 0, "principal": principal,
+            Input::Client(Ok(Ingress::Observe(caller))) => {
+                let ping = serde_json::json!({
+                    "id": 0,
                     "payload": {"type": "query", "content": {"type": "ping"}},
-                }))
-                .unwrap();
-                if to_host
-                    .send(AttachmentMessage {
-                        line,
-                        policy: AttachmentPolicy::LOCAL,
-                    })
-                    .await
-                    .is_err()
-                {
+                });
+                if to_host.send(caller.message(ping)).await.is_err() {
                     break;
                 }
             }
@@ -240,9 +290,6 @@ async fn pump(
                 let Some(attachment) = clients.remove(&id) else {
                     continue;
                 };
-                let Attachment {
-                    principal, policy, ..
-                } = *attachment;
                 let mut topics = subscriptions.remove(&id).unwrap_or_default();
                 pending_subscriptions.retain(|global_id, topic| {
                     if routes.get(global_id).is_some_and(|route| route.0 == id) {
@@ -255,7 +302,7 @@ async fn pump(
                 for topic in topics {
                     if release_subscription(
                         topic,
-                        (principal.clone(), policy),
+                        attachment.caller.clone(),
                         &subscriptions,
                         &pending_subscriptions,
                         &mut deferred_unsubscribes,
@@ -305,13 +352,8 @@ async fn pump(
                                 .any(|pending| pending == &topic)
                         {
                             if !another_subscriber {
-                                deferred_unsubscribes.insert(
-                                    topic.clone(),
-                                    (
-                                        clients[&connection_id].principal.clone(),
-                                        clients[&connection_id].policy,
-                                    ),
-                                );
+                                deferred_unsubscribes
+                                    .insert(topic.clone(), clients[&connection_id].caller.clone());
                             }
                             let ack = tcode_protocol::HostMessage::Ack {
                                 id: local_id,
@@ -328,15 +370,11 @@ async fn pump(
                 let Some(attachment) = clients.get(&connection_id) else {
                     continue;
                 };
-                value["principal"] = attachment.principal.clone();
                 value["id"] = next_global_id.into();
                 routes.insert(next_global_id, (connection_id, local_id));
                 next_global_id = next_global_id.wrapping_add(1).max(1);
                 if to_host
-                    .send(AttachmentMessage {
-                        line: encode_line(&value).unwrap(),
-                        policy: attachment.policy,
-                    })
+                    .send(attachment.caller.message(value))
                     .await
                     .is_err()
                 {
@@ -441,6 +479,7 @@ async fn pump(
                                                 sender.outbox.try_send_terminal(envelope.clone());
                                         }
                                     } else if sender
+                                        .caller
                                         .policy
                                         .line_limit()
                                         .is_some_and(|limit| line.len() > limit)
@@ -480,10 +519,10 @@ async fn pump(
                                     topics.insert(topic.clone());
                                 }
                                 deferred_unsubscribes.remove(&topic);
-                            } else if let Some(principal) = deferred_unsubscribes.remove(&topic)
+                            } else if let Some(caller) = deferred_unsubscribes.remove(&topic)
                                 && release_subscription(
                                     topic,
-                                    principal,
+                                    caller,
                                     &subscriptions,
                                     &pending_subscriptions,
                                     &mut deferred_unsubscribes,
@@ -498,7 +537,7 @@ async fn pump(
                         value["content"]["id"] = local_id.into();
                         if let Some(attachment) = clients.get(&connection_id) {
                             let mut line = encode_line(&value).unwrap();
-                            if let Some(limit) = attachment.policy.line_limit()
+                            if let Some(limit) = attachment.caller.policy.line_limit()
                                 && line.len() > limit
                             {
                                 value["content"]["result"] = serde_json::json!({ "Err": reply_too_large(line.len(), limit) });
@@ -564,10 +603,10 @@ struct EventKind<'a> {
 
 async fn release_subscription(
     topic: String,
-    attachment: (serde_json::Value, AttachmentPolicy),
+    caller: Caller,
     subscriptions: &HashMap<u64, HashSet<String>>,
     pending: &HashMap<u64, String>,
-    deferred: &mut HashMap<String, (serde_json::Value, AttachmentPolicy)>,
+    deferred: &mut HashMap<String, Caller>,
     to_host: &Sender<AttachmentMessage>,
 ) -> Result<(), async_channel::SendError<AttachmentMessage>> {
     if subscriptions.values().any(|topics| topics.contains(&topic)) {
@@ -575,22 +614,16 @@ async fn release_subscription(
         return Ok(());
     }
     if pending.values().any(|pending| pending == &topic) {
-        deferred.insert(topic, attachment);
+        deferred.insert(topic, caller);
         return Ok(());
     }
     deferred.remove(&topic);
-    let (principal, policy) = attachment;
     let topic: serde_json::Value = serde_json::from_str(&topic).unwrap();
-    to_host
-        .send(AttachmentMessage {
-            line: encode_line(&serde_json::json!({
-                "id": 0, "principal": principal,
-                "payload": {"type":"unsubscribe", "content":{"topic":topic}},
-            }))
-            .unwrap(),
-            policy,
-        })
-        .await
+    let unsubscribe = serde_json::json!({
+        "id": 0,
+        "payload": {"type": "unsubscribe", "content": {"topic": topic}},
+    });
+    to_host.send(caller.message(unsubscribe)).await
 }
 
 fn subscription_change(value: &serde_json::Value) -> Option<(&str, String)> {

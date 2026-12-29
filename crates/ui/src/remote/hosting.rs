@@ -4,9 +4,12 @@ use std::path::PathBuf;
 use gpui::{BorrowAppContext as _, Global};
 use tcode_client::HostLink;
 use tcode_core::settings::{Settings, TraverseInstance, TraverseSetting};
-use tcode_protocol::{Command, HostingAction, HostingState, SettingsPatch, TraverseSourceStatus};
+use tcode_protocol::{
+    Command, HostingAction, HostingState, MachineRoles, ProtocolError, SettingsPatch,
+    TraverseSourceStatus,
+};
 use tcode_traverse::manifest::ManifestSource;
-use tcode_traverse::{DeviceInfo, HostConfig, HostMux, Invitation, TraverseHost};
+use tcode_traverse::{DeviceInfo, HostConfig, HostMux, TraverseHost};
 
 use super::access::AccessSection;
 use super::spaces::{SpacesObserver, this_machine};
@@ -22,7 +25,7 @@ pub struct RemoteController {
     bind_port: Option<u16>,
     local_settings_link: HostLink,
     local_settings: Settings,
-    start_failure: Option<String>,
+    open_failure: Option<String>,
     update_way: Option<tcode_protocol::UpdateWay>,
 }
 
@@ -43,7 +46,7 @@ impl RemoteController {
             bind_port,
             local_settings_link,
             local_settings,
-            start_failure: None,
+            open_failure: None,
             update_way: None,
         }
     }
@@ -67,17 +70,10 @@ impl RemoteController {
             .unwrap_or_else(machine_name)
     }
 
-    pub fn save_hosting_settings(
-        &mut self,
-        enabled: bool,
-        traverse: TraverseSetting,
-        name: Option<String>,
-    ) {
-        self.local_settings.remote_hosting_enabled = enabled;
+    fn save_hosting_settings(&mut self, traverse: TraverseSetting, name: Option<String>) {
         self.local_settings.traverse = traverse.clone();
         self.local_settings.remote_host_name = name.clone();
         for patch in [
-            SettingsPatch::RemoteHostingEnabled(enabled),
             SettingsPatch::Traverse(traverse),
             SettingsPatch::RemoteHostName(name),
         ] {
@@ -94,7 +90,7 @@ impl RemoteController {
     }
 
     pub fn is_hosting(&self) -> bool {
-        self.host.is_some()
+        self.host.as_ref().is_some_and(TraverseHost::is_running)
     }
 
     pub fn endpoint_id(&self) -> Option<String> {
@@ -106,89 +102,56 @@ impl RemoteController {
         traverse: &TraverseSetting,
         host_name: String,
     ) -> Result<(), String> {
-        if self.host.is_some() {
-            return Ok(());
-        }
-        let started = traverse_sources(traverse).and_then(|traverse| {
-            TraverseHost::start(
-                self.mux.clone(),
-                HostConfig {
-                    host_name,
-                    data_dir: self.data_dir.clone(),
-                    traverse,
-                    pairing_enabled: true,
-                    bind_port: self.bind_port,
-                },
-            )
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::AddrInUse => tr_s!("remote.host.port_in_use"),
-                _ => error.to_string(),
-            })
-        });
-        let host = match started {
-            Ok(host) => host,
-            Err(reason) => {
-                let failure = tr_s!("remote.host.start_failed", reason = reason);
-                self.start_failure = Some(failure.clone());
-                return Err(failure);
+        let host = match &self.host {
+            Some(host) => host,
+            None => {
+                let opened = traverse_sources(traverse).and_then(|traverse| {
+                    TraverseHost::open(
+                        self.mux.clone(),
+                        HostConfig {
+                            host_name,
+                            data_dir: self.data_dir.clone(),
+                            traverse,
+                            open_by_default: false,
+                            bind_port: self.bind_port,
+                        },
+                    )
+                    .map_err(|error| start_failed(error.kind(), &error.to_string()))
+                });
+                self.open_failure = opened.as_ref().err().cloned();
+                let host = opened?;
+                host.set_own_interfaces(tcode_protocol::OwnInterfaces {
+                    window: true,
+                    browser: false,
+                });
+                if let Some(way) = &self.update_way {
+                    host.set_update_way(way.clone());
+                }
+                self.host.insert(host)
             }
         };
-        self.start_failure = None;
-        host.set_own_interfaces(tcode_protocol::OwnInterfaces {
-            window: true,
-            browser: false,
-        });
-        if host.pairing_enabled() {
-            host.new_invitation();
-        }
-        if let Some(way) = &self.update_way {
-            host.set_update_way(way.clone());
-        }
-        self.host = Some(host);
-        Ok(())
+        host.settle()
+            .map_err(|error| start_failed(error.kind(), &error.to_string()))
     }
 
-    pub fn start_failure(&self) -> Option<&str> {
-        self.start_failure.as_deref()
+    fn reconfigure(&self, traverse: &TraverseSetting, host_name: String) -> Result<(), String> {
+        let Some(host) = &self.host else {
+            return Ok(());
+        };
+        host.reconfigure(host_name, traverse_sources(traverse)?)
+            .map_err(|error| start_failed(error.kind(), &error.to_string()))
+    }
+
+    pub fn start_failure(&self) -> Option<String> {
+        self.open_failure.clone().or_else(|| {
+            let failure = self.host.as_ref()?.start_failure()?;
+            Some(start_failed(failure.kind, &failure.message))
+        })
     }
 
     pub fn stop_hosting(&mut self) {
-        self.start_failure = None;
         if let Some(host) = self.host.take() {
             host.shutdown();
-        }
-    }
-
-    pub fn new_invitation(&mut self) {
-        if let Some(host) = self.host.as_ref() {
-            host.new_invitation();
-        }
-    }
-
-    pub fn pairing_enabled(&self) -> bool {
-        self.host
-            .as_ref()
-            .is_some_and(TraverseHost::pairing_enabled)
-    }
-
-    pub fn invitation(&self) -> Option<(Invitation, u64)> {
-        let (invitation, remaining) = self.host.as_ref()?.invitation()?;
-        (remaining.as_secs() > 0).then_some((invitation, remaining.as_secs()))
-    }
-
-    pub fn invitation_offer(&self) -> InvitationOffer {
-        if !self.is_hosting() {
-            return InvitationOffer::NotHosting;
-        }
-        if !self.pairing_enabled() {
-            return InvitationOffer::PairingOff;
-        }
-        match self.invitation() {
-            Some((invitation, remaining)) => InvitationOffer::Live {
-                invitation,
-                remaining,
-            },
-            None => InvitationOffer::Expired,
         }
     }
 
@@ -211,7 +174,7 @@ impl RemoteController {
             .as_ref()
             .ok_or_else(|| tr_s!("spaces.not_hosting"))?
             .hosting(action)
-            .map_err(|error| error.message)
+            .map_err(hosting_failure)
     }
 
     pub fn traverse_events(&self) -> Option<async_channel::Receiver<Vec<TraverseSourceStatus>>> {
@@ -227,15 +190,20 @@ impl RemoteController {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum InvitationOffer {
-    NotHosting,
-    PairingOff,
-    Expired,
-    Live {
-        invitation: Invitation,
-        remaining: u64,
-    },
+fn start_failed(kind: std::io::ErrorKind, message: &str) -> String {
+    let reason = match kind {
+        std::io::ErrorKind::AddrInUse => tr_s!("remote.host.port_in_use"),
+        _ => message.to_owned(),
+    };
+    tr_s!("remote.host.start_failed", reason = reason)
+}
+
+pub(super) fn hosting_failure(error: ProtocolError) -> String {
+    if error.code == tcode_traverse::host::PORT_IN_USE {
+        start_failed(std::io::ErrorKind::AddrInUse, &error.message)
+    } else {
+        error.message
+    }
 }
 
 fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, String> {
@@ -294,46 +262,25 @@ pub(super) fn field_labels(
         .when(!compact, |labels| labels.flex_basis(px(FIELD_LABEL_BASIS)))
 }
 
-fn switch_hosting(
-    enabled: bool,
-    traverse: TraverseSetting,
-    name: Option<String>,
-    cx: &mut App,
-) -> Result<(), String> {
-    let host_name = name.clone().unwrap_or_else(machine_name);
-    cx.update_global::<RemoteController, _>(|controller, _| {
-        if enabled {
-            controller.start_hosting(&traverse, host_name)?;
-        } else {
-            controller.stop_hosting();
-        }
-        controller.save_hosting_settings(enabled, traverse, name);
-        Ok(())
-    })
-}
-
 pub(super) fn apply_hosting_settings(
     traverse: TraverseSetting,
     name: Option<String>,
     cx: &mut App,
 ) -> Result<(), String> {
-    if cx
-        .try_global::<RemoteController>()
-        .is_some_and(RemoteController::is_hosting)
-    {
-        switch_hosting(false, traverse.clone(), name.clone(), cx)?;
-        switch_hosting(true, traverse, name, cx)
-    } else {
-        cx.update_global::<RemoteController, _>(|controller, _| {
-            controller.save_hosting_settings(false, traverse, name);
-        });
-        Ok(())
-    }
+    cx.update_global::<RemoteController, _>(|controller, _| {
+        controller.save_hosting_settings(traverse.clone(), name);
+        controller.reconfigure(&traverse, controller.machine_name())
+    })
 }
 
 pub(super) fn new_invitation() -> super::access::NewInvitation {
     std::rc::Rc::new(|window, cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| controller.new_invitation());
+        let minted = cx
+            .global::<RemoteController>()
+            .hosting(HostingAction::NewInvitation);
+        if let Err(error) = minted {
+            window.notify_error(error, cx);
+        }
         window.refresh();
     })
 }
@@ -388,15 +335,18 @@ impl HostingPanel {
         (!typed.is_empty()).then_some(typed)
     }
 
-    fn set_hosting(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let Some(traverse) = cx
-            .try_global::<RemoteController>()
-            .map(|controller| controller.local_settings().traverse.clone())
-        else {
-            return;
-        };
-        let name = self.typed_name(cx);
-        let _ = switch_hosting(enabled, traverse, name, cx);
+    fn set_accepting(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(spaces) = super::spaces::local(cx) {
+            let roles = spaces.read(cx).roles().map(|(roles, _)| roles);
+            let access = MachineRoles {
+                invisible: !accept,
+                ..roles.unwrap_or(MachineRoles::fresh())
+            };
+            let task = spaces.update(cx, |spaces, cx| {
+                spaces.act_hosting(HostingAction::SetAccess(access), cx)
+            });
+            super::report("remote.failed", task, window, cx);
+        }
         cx.notify();
     }
 
@@ -413,56 +363,32 @@ impl HostingPanel {
         cx.notify();
     }
 
-    fn set_pairing_enabled(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(spaces) = super::spaces::local(cx) {
-            let task = spaces.update(cx, |spaces, cx| {
-                spaces.act_hosting(HostingAction::SetEnabled(enabled), cx)
-            });
-            super::report("remote.failed", task, window, cx);
-        }
-        cx.notify();
-    }
-
     fn render_machine(
         &mut self,
         compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (hosting, pairing, failure) = cx
+        let failure = cx
             .try_global::<RemoteController>()
-            .map(|controller| {
-                (
-                    controller.is_hosting(),
-                    controller.pairing_enabled(),
-                    controller.start_failure().map(SharedString::from),
-                )
-            })
-            .unwrap_or_default();
+            .and_then(RemoteController::start_failure)
+            .map(SharedString::from);
+        let accepting = super::spaces::local(cx)
+            .and_then(|spaces| spaces.read(cx).roles())
+            .is_some_and(|(roles, _)| !roles.invisible);
         let mut rows = vec![
             ToggleRow::new(
                 "remote-hosting",
                 tr!("remote.host.title"),
-                hosting,
+                accepting,
                 compact,
-                cx.listener(|this, checked: &bool, _, cx| {
-                    this.set_hosting(*checked, cx);
+                cx.listener(|this, checked: &bool, window, cx| {
+                    this.set_accepting(*checked, window, cx);
                 }),
             )
             .error(failure)
             .into_any_element(),
         ];
-        if let Some(shown) = crate::motion::shown_if("remote-pairing", hosting, window, cx) {
-            rows.push(shown.fold(ToggleRow::new(
-                "remote-pairing",
-                tr!("remote.pairing.title"),
-                pairing,
-                compact,
-                cx.listener(|this, checked: &bool, window, cx| {
-                    this.set_pairing_enabled(*checked, window, cx);
-                }),
-            )));
-        }
         let labels = field_labels(
             tr!("remote.host_name.title").into(),
             Some(tr_s!("remote.host_name.description").into()),
@@ -548,82 +474,5 @@ mod tests {
                 assert_eq!(panel.host_name_input.read(cx).value(), "Studio");
             })
             .unwrap();
-    }
-
-    #[gpui::test]
-    fn the_remote_page_shows_the_invitation_while_accepting_devices(cx: &mut TestAppContext) {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.executor().allow_parking();
-        let root = crate::store::tests::scratch_root("hosting-pairing");
-        let (controller, _mux, link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
-        cx.update(crate::test_client::init);
-        cx.update(|cx| cx.set_global(controller));
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let store = cx.new(|cx| {
-                WorkspaceStore::new_attached(
-                    link,
-                    crate::store::WorkspaceAttachment::Local,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            HostingPanel::new(store, window, cx)
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1200.)));
-        crate::test_frames::draw_settled(cx);
-        assert!(
-            cx.debug_bounds("remote-pairing").is_none(),
-            "no pairing switch while not hosting"
-        );
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-        cx.update(|_, cx| {
-            cx.update_global::<RemoteController, _>(|controller, _| {
-                controller
-                    .start_hosting(
-                        &TraverseSetting {
-                            sources: Vec::new(),
-                        },
-                        "Studio".into(),
-                    )
-                    .unwrap()
-            });
-        });
-        crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("remote-pairing").is_some());
-        assert!(
-            cx.debug_bounds("remote-invitation").is_some(),
-            "hosting and accepting devices, the invitation is beside its switch"
-        );
-
-        let switch = cx.debug_bounds("remote-pairing").unwrap();
-        cx.simulate_click(switch.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
-        cx.read(|cx| {
-            let controller = cx.global::<RemoteController>();
-            assert!(!controller.pairing_enabled());
-            assert_eq!(
-                controller.invitation_offer(),
-                InvitationOffer::PairingOff,
-                "no invitation is offered while pairing is off"
-            );
-        });
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-
-        let switch = cx.debug_bounds("remote-pairing").unwrap();
-        cx.simulate_click(switch.center(), gpui::Modifiers::default());
-        crate::test_frames::draw_settled(cx);
-        assert!(
-            cx.debug_bounds("remote-invitation").is_some(),
-            "turning pairing on mints an invitation at once"
-        );
-
-        cx.update(|_, cx| {
-            cx.update_global::<RemoteController, _>(|controller, _| controller.stop_hosting());
-        });
-        crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("remote-pairing").is_none());
-        assert!(cx.debug_bounds("remote-invitation").is_none());
-        let _ = std::fs::remove_dir_all(root);
     }
 }

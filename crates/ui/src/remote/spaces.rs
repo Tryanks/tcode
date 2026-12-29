@@ -332,7 +332,7 @@ impl Spaces {
                 let run = cx.background_spawn(async move {
                     let mut result = Err(String::new());
                     for action in actions {
-                        result = handle.hosting(action).map_err(|error| error.message);
+                        result = handle.hosting(action).map_err(super::hosting::hosting_failure);
                         if result.is_err() {
                             break;
                         }
@@ -478,6 +478,11 @@ fn dials_out(action: &HostingAction) -> bool {
     matches!(
         action,
         HostingAction::Group(GroupAction::Join { .. } | GroupAction::Leave)
+            | HostingAction::InGroup {
+                action: GroupAction::Leave,
+                ..
+            }
+            | HostingAction::Link { .. }
     )
 }
 
@@ -499,10 +504,7 @@ impl Global for Registry {}
 
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
-    if !cx
-        .try_global::<RemoteController>()
-        .is_some_and(RemoteController::is_hosting)
-    {
+    if !cx.has_global::<RemoteController>() {
         return None;
     }
     if let Some(spaces) = cx.default_global::<Registry>().local.clone() {

@@ -456,14 +456,12 @@ impl LocalKernel {
             self.control_link.clone(),
             local_settings.clone(),
         ));
-        if local_settings.remote_hosting_enabled {
-            cx.update_global::<RemoteController, _>(|controller, _| {
-                let name = controller.machine_name();
-                if let Err(error) = controller.start_hosting(&local_settings.traverse, name) {
-                    log::error!("remote hosting could not start: {error}");
-                }
-            });
-        }
+        cx.update_global::<RemoteController, _>(|controller, _| {
+            let name = controller.machine_name();
+            if let Err(error) = controller.start_hosting(&local_settings.traverse, name) {
+                log::error!("the machine endpoint could not start: {error}");
+            }
+        });
         let restarts = self.restarts.clone();
         cx.spawn(async move |cx| {
             if let Ok(path) = restarts.recv().await {

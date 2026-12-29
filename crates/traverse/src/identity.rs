@@ -9,7 +9,7 @@ use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
 use tcode_protocol::{GroupDeviceAccess, Inbound, MachineRoles};
 
-use crate::group::{DeviceVersion, GroupRecord, LeftGroup, MachineAccepts};
+use crate::group::{DeviceVersion, GroupRecord, GroupState, LeftGroup};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRecord {
@@ -21,6 +21,10 @@ pub struct DeviceRecord {
     pub access: DeviceGrant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<DeviceVersion>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paired: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,8 +56,7 @@ pub struct HostIdentity {
     pub devices: Vec<DeviceRecord>,
     pub spaces: Vec<SpaceRecord>,
     pub policy_revision: u64,
-    pub pairing_enabled: bool,
-    pub group: Option<GroupRecord>,
+    pub groups: Vec<GroupRecord>,
     pub roles: MachineRoles,
     pub left: Vec<LeftGroup>,
     path: PathBuf,
@@ -67,11 +70,25 @@ struct HostFile {
     devices: Vec<DeviceRecord>,
     spaces: Vec<SpaceRecord>,
     policy_revision: u64,
-    pairing_enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    group: Option<GroupRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<GroupRecord>,
     roles: MachineRoles,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left: Vec<LeftGroup>,
+}
+
+#[derive(Deserialize)]
+struct SingleGroupHostFile {
+    host_name: String,
+    secret_key: String,
+    devices: Vec<DeviceRecord>,
+    spaces: Vec<SpaceRecord>,
+    policy_revision: u64,
+    pairing_enabled: bool,
+    #[serde(default)]
+    group: Option<GroupRecord>,
+    roles: MachineRoles,
+    #[serde(default)]
     left: Vec<LeftGroup>,
 }
 
@@ -99,7 +116,8 @@ struct OlderHostFile {
     device_access: GroupDeviceAccess,
 }
 
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
+const SINGLE_GROUP_VERSION: u64 = 7;
 const OLDER_VERSIONS: [u64; 4] = [3, 4, 5, 6];
 
 fn enabled() -> bool {
@@ -108,16 +126,28 @@ fn enabled() -> bool {
 
 pub const HOST_FILE: &str = "traverse.json";
 
-fn control_enabled(data_dir: &Path) -> bool {
+fn setting(data_dir: &Path, read: impl Fn(&serde_json::Value) -> bool) -> bool {
     match read_json_if_present::<serde_json::Value>(&data_dir.join("settings.json")) {
-        Ok(settings) => settings
-            .and_then(|settings| settings["control"]["enabled"].as_bool())
-            .unwrap_or(true),
+        Ok(settings) => read(&settings.unwrap_or_default()),
         Err(error) => {
             log::warn!("reading settings.json while upgrading {HOST_FILE}: {error}");
             false
         }
     }
+}
+
+fn control_enabled(data_dir: &Path) -> bool {
+    setting(data_dir, |settings| {
+        settings["control"]["enabled"].as_bool().unwrap_or(true)
+    })
+}
+
+fn desktop_hosting(data_dir: &Path) -> bool {
+    setting(data_dir, |settings| {
+        settings["remote_hosting_enabled"]
+            .as_bool()
+            .unwrap_or(false)
+    })
 }
 
 fn older_roles(file: &OlderHostFile, control: bool) -> MachineRoles {
@@ -165,93 +195,148 @@ fn upgrade_group(group: &mut GroupRecord, devices: &[DeviceRecord]) {
     });
 }
 
+impl OlderHostFile {
+    fn with_roles(self, control: bool) -> SingleGroupHostFile {
+        let roles = older_roles(&self, control);
+        let mut group = self.group;
+        if let Some(group) = &mut group {
+            upgrade_group(group, &self.devices);
+        }
+        SingleGroupHostFile {
+            host_name: self.host_name,
+            secret_key: self.secret_key,
+            devices: self.devices,
+            spaces: self.spaces,
+            policy_revision: self.policy_revision,
+            pairing_enabled: self.pairing_enabled,
+            group,
+            roles,
+            left: Vec::new(),
+        }
+    }
+}
+
+impl SingleGroupHostFile {
+    fn with_groups(self, accepts_connections: bool, path: PathBuf) -> io::Result<HostIdentity> {
+        let secret_key = parse_secret_key(&self.secret_key)?;
+        let this = secret_key.public().to_string();
+        let mut devices = self.devices;
+        for device in &mut devices {
+            let row = self
+                .group
+                .as_ref()
+                .filter(|_| device.access == DeviceGrant::Full)
+                .and_then(|group| Some((&group.state.id, group.state.device(&device.id)?)))
+                .filter(|(_, row)| row.is_member());
+            device.paired = row.is_none_or(|(_, row)| row.brought_by.as_ref() == Some(&this));
+            device.groups = row.map(|(group, _)| group.clone()).into_iter().collect();
+        }
+        let mut spaces = self.spaces;
+        if !self.pairing_enabled {
+            for space in &mut spaces {
+                space.link_enabled = false;
+            }
+        }
+        Ok(HostIdentity {
+            host_name: self.host_name,
+            secret_key,
+            devices,
+            spaces,
+            policy_revision: self.policy_revision,
+            groups: self.group.into_iter().collect(),
+            roles: MachineRoles {
+                listed: true,
+                invisible: self.roles.invisible || !accepts_connections,
+                ..self.roles
+            },
+            left: self.left,
+            path,
+        })
+    }
+}
+
 impl HostIdentity {
-    pub fn load_or_create(data_dir: &Path, host_name: &str) -> io::Result<Self> {
+    pub fn load_or_create(
+        data_dir: &Path,
+        host_name: &str,
+        open_by_default: bool,
+    ) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
         let path = data_dir.join(HOST_FILE);
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let mut value: serde_json::Value =
-                    serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                if value["v"] == 2 {
-                    if let Some(devices) = value["devices"].as_array_mut() {
-                        for device in devices {
-                            let record = device.as_object_mut().ok_or_else(|| {
-                                io::Error::new(io::ErrorKind::InvalidData, "invalid device record")
-                            })?;
-                            record.insert("access".into(), serde_json::json!({"type": "full"}));
-                        }
-                    }
-                    value["spaces"] = serde_json::json!([]);
-                    value["v"] = 3.into();
+        let Some(mut value) = read_json_if_present::<serde_json::Value>(&path)? else {
+            let identity = Self {
+                host_name: host_name.to_owned(),
+                secret_key: SecretKey::generate(),
+                devices: Vec::new(),
+                spaces: Vec::new(),
+                policy_revision: 0,
+                groups: Vec::new(),
+                roles: MachineRoles {
+                    invisible: !open_by_default,
+                    ..MachineRoles::fresh()
+                },
+                left: Vec::new(),
+                path,
+            };
+            identity.save()?;
+            return Ok(identity);
+        };
+        if value["v"] == 2 {
+            if let Some(devices) = value["devices"].as_array_mut() {
+                for device in devices {
+                    let record = device.as_object_mut().ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "invalid device record")
+                    })?;
+                    record.insert("access".into(), serde_json::json!({"type": "full"}));
                 }
-                let version = value["v"].as_u64();
-                let (mut identity, upgraded) = if version == Some(VERSION.into()) {
-                    let file: HostFile = serde_json::from_value(value).map_err(io::Error::other)?;
-                    let identity = Self {
-                        host_name: file.host_name,
-                        secret_key: parse_secret_key(&file.secret_key)?,
-                        devices: file.devices,
-                        spaces: file.spaces,
-                        policy_revision: file.policy_revision,
-                        pairing_enabled: file.pairing_enabled,
-                        group: file.group,
-                        roles: file.roles,
-                        left: file.left,
-                        path,
-                    };
-                    (identity, false)
-                } else if version.is_some_and(|v| OLDER_VERSIONS.contains(&v)) {
-                    let file: OlderHostFile =
-                        serde_json::from_value(value).map_err(io::Error::other)?;
-                    let roles = older_roles(&file, control_enabled(data_dir));
-                    let mut group = file.group;
-                    if let Some(group) = &mut group {
-                        upgrade_group(group, &file.devices);
-                    }
-                    let identity = Self {
-                        host_name: file.host_name,
-                        secret_key: parse_secret_key(&file.secret_key)?,
-                        devices: file.devices,
-                        spaces: file.spaces,
-                        policy_revision: file.policy_revision,
-                        pairing_enabled: file.pairing_enabled,
-                        group,
-                        roles,
-                        left: Vec::new(),
-                        path,
-                    };
-                    (identity, true)
-                } else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("{HOST_FILE} has unsupported version {}", value["v"]),
-                    ));
-                };
-                if upgraded || identity.host_name != host_name {
-                    identity.host_name = host_name.to_owned();
-                    identity.save()?;
-                }
-                Ok(identity)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let identity = Self {
-                    host_name: host_name.to_owned(),
-                    secret_key: SecretKey::generate(),
-                    devices: Vec::new(),
-                    spaces: Vec::new(),
-                    policy_revision: 0,
-                    pairing_enabled: true,
-                    group: None,
-                    roles: MachineRoles::fresh(),
-                    left: Vec::new(),
-                    path,
-                };
-                identity.save()?;
-                Ok(identity)
-            }
-            Err(error) => Err(error),
+            value["spaces"] = serde_json::json!([]);
+            value["v"] = 3.into();
         }
+        let single_group = match value["v"].as_u64() {
+            Some(version) if version == u64::from(VERSION) => None,
+            Some(SINGLE_GROUP_VERSION) => {
+                Some(serde_json::from_value(value.clone()).map_err(io::Error::other)?)
+            }
+            Some(version) if OLDER_VERSIONS.contains(&version) => Some(
+                serde_json::from_value::<OlderHostFile>(value.clone())
+                    .map_err(io::Error::other)?
+                    .with_roles(control_enabled(data_dir)),
+            ),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{HOST_FILE} has unsupported version {}", value["v"]),
+                ));
+            }
+        };
+        let upgraded = single_group.is_some();
+        let mut identity = match single_group {
+            Some(file) => SingleGroupHostFile::with_groups(
+                file,
+                open_by_default || desktop_hosting(data_dir),
+                path,
+            )?,
+            None => {
+                let file: HostFile = serde_json::from_value(value).map_err(io::Error::other)?;
+                Self {
+                    host_name: file.host_name,
+                    secret_key: parse_secret_key(&file.secret_key)?,
+                    devices: file.devices,
+                    spaces: file.spaces,
+                    policy_revision: file.policy_revision,
+                    groups: file.groups,
+                    roles: file.roles,
+                    left: file.left,
+                    path,
+                }
+            }
+        };
+        if upgraded || identity.host_name != host_name {
+            identity.host_name = host_name.to_owned();
+            identity.save()?;
+        }
+        Ok(identity)
     }
 
     pub fn secret_key(&self) -> &SecretKey {
@@ -270,90 +355,126 @@ impl HostIdentity {
             devices: self.devices.clone(),
             spaces: self.spaces.clone(),
             policy_revision: self.policy_revision,
-            pairing_enabled: self.pairing_enabled,
-            group: self.group.clone(),
+            groups: self.groups.clone(),
             roles: self.roles,
             left: self.left.clone(),
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
 
-    pub fn is_paired(&self, id: &EndpointId) -> bool {
-        let id = id.to_string();
-        self.devices.iter().any(|device| device.id == id)
+    pub fn device(&self, id: &str) -> Option<&DeviceRecord> {
+        self.devices.iter().find(|device| device.id == id)
     }
 
-    pub fn admit(&mut self, id: &EndpointId, name: String, platform: Option<String>) {
-        let id = id.to_string();
-        match self.devices.iter_mut().find(|device| device.id == id) {
+    pub fn device_mut(&mut self, id: &str) -> Option<&mut DeviceRecord> {
+        self.devices.iter_mut().find(|device| device.id == id)
+    }
+
+    pub fn group(&self, id: &str) -> Option<&GroupRecord> {
+        self.groups.iter().find(|group| group.state.id == id)
+    }
+
+    pub fn group_mut(&mut self, id: &str) -> Option<&mut GroupRecord> {
+        self.groups.iter_mut().find(|group| group.state.id == id)
+    }
+
+    pub fn groups_with<'a>(&'a self, machine: &'a str) -> impl Iterator<Item = &'a GroupRecord> {
+        self.groups
+            .iter()
+            .filter(move |group| group.state.is_member_machine(machine))
+    }
+
+    pub fn roles_towards(&self, group: &GroupRecord) -> MachineRoles {
+        self.roles.towards(group.access)
+    }
+
+    pub fn device_roles(&self, device: &DeviceRecord) -> MachineRoles {
+        let direct = device.paired.then_some(self.roles);
+        self.groups
+            .iter()
+            .filter(|group| device.groups.contains(&group.state.id))
+            .map(|group| self.roles_towards(group))
+            .chain(direct)
+            .reduce(MachineRoles::most_open)
+            .unwrap_or(MachineRoles {
+                invisible: true,
+                ..MachineRoles::default()
+            })
+    }
+
+    pub fn pair(&mut self, id: &str, name: String, platform: Option<String>, access: DeviceGrant) {
+        match self.device_mut(id) {
             Some(device) => {
                 device.name = name;
                 device.platform = platform;
+                device.paired = true;
             }
             None => self.devices.push(DeviceRecord {
-                id,
+                id: id.to_owned(),
                 name,
                 platform,
                 created_unix: now_unix(),
-                access: DeviceGrant::Full,
+                access,
                 version: None,
+                paired: true,
+                groups: Vec::new(),
             }),
         }
     }
 
-    pub fn apply_group(&mut self, local: Option<&str>) -> Vec<String> {
-        let Some(group) = &mut self.group else {
-            return Vec::new();
+    pub fn apply_groups(&mut self, local: Option<&str>) {
+        for group in &mut self.groups {
+            let state = &group.state;
+            group.declined.retain(|declined| {
+                state.device(&declined.id).is_some_and(|device| {
+                    device.is_member() && device.entry.counter == declined.counter
+                })
+            });
+        }
+        let admits = |group: &GroupRecord, device: &str| {
+            !group.declines(device)
+                && group
+                    .state
+                    .device(device)
+                    .is_some_and(|row| row.is_member())
         };
-        let members = &group.state.devices;
-        group.declined.retain(|declined| {
-            members.iter().any(|device| {
-                device.id == declined.id
-                    && device.is_member()
-                    && device.entry.counter == declined.counter
-            })
-        });
-        let mut removed = Vec::new();
-        for device in &group.state.devices {
-            if Some(device.id.as_str()) == local {
-                continue;
-            }
-            let listed = self
-                .devices
-                .iter()
-                .position(|record| record.id == device.id);
-            match (device.is_member(), listed) {
-                (false, Some(index)) => {
-                    self.devices.remove(index);
-                    removed.push(device.id.clone());
+        for device in &mut self.devices {
+            device.groups = if device.access == DeviceGrant::Full {
+                self.groups
+                    .iter()
+                    .filter(|group| admits(group, &device.id))
+                    .map(|group| group.state.id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+        self.devices
+            .retain(|device| device.paired || !device.groups.is_empty());
+        for group in &self.groups {
+            for row in &group.state.devices {
+                if Some(row.id.as_str()) == local || !admits(group, &row.id) {
+                    continue;
                 }
-                (true, None) => {
-                    if group
-                        .declined
-                        .iter()
-                        .any(|declined| declined.id == device.id)
-                    {
-                        continue;
+                let id = group.state.id.clone();
+                match self.devices.iter_mut().find(|device| device.id == row.id) {
+                    Some(device) => {
+                        if device.access == DeviceGrant::Full && !device.groups.contains(&id) {
+                            device.groups.push(id);
+                        }
                     }
-                    self.devices.push(DeviceRecord {
-                        id: device.id.clone(),
-                        name: device.name.clone(),
-                        platform: device.platform.clone(),
+                    None => self.devices.push(DeviceRecord {
+                        id: row.id.clone(),
+                        name: row.name.clone(),
+                        platform: row.platform.clone(),
                         created_unix: now_unix(),
                         access: DeviceGrant::Full,
-                        version: device.version.clone(),
-                    });
+                        version: row.version.clone(),
+                        paired: false,
+                        groups: vec![id],
+                    }),
                 }
-                _ => {}
             }
-        }
-        removed
-    }
-
-    pub fn accepts(&self) -> MachineAccepts {
-        MachineAccepts {
-            threads: self.roles.takes_threads(),
-            projects: self.roles.takes_projects(),
         }
     }
 
@@ -533,21 +654,18 @@ pub fn existing_machine_groups(data_dir: &Path) -> io::Result<Vec<tcode_client::
     let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
         return Ok(Vec::new());
     };
-    let Some(group) = value.get("group").filter(|group| !group.is_null()) else {
-        return Ok(Vec::new());
+    let groups: Vec<GroupState> = match value.get("groups") {
+        Some(groups) => serde_json::from_value(groups.clone()).map_err(io::Error::other)?,
+        None => Vec::new(),
     };
-    let id = group["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid group id"))?;
-    let name = group["name"]
-        .as_str()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid group name"))?;
-    Ok(vec![tcode_client::host::LocalGroup {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        direct: false,
-    }])
+    Ok(groups
+        .into_iter()
+        .map(|group| tcode_client::host::LocalGroup {
+            name: group.display_name(),
+            direct: group.is_direct(),
+            id: group.id,
+        })
+        .collect())
 }
 
 pub(crate) fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {

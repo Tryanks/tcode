@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use tcode_client::pairing::{MAX_ADDRS, MAX_TRAVERSE, valid_host_id};
-use tcode_protocol::{BuildVersion, Hidden, Inbound};
+use tcode_protocol::{BuildVersion, GroupAccess, GroupDeviceAccess, Hidden, Inbound};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 pub const ALPN_GROUP: &[u8] = b"tcode/group/1";
 pub const MAX_GROUP_LINE: usize = 512 * 1024;
@@ -207,6 +208,16 @@ pub struct GroupMachine {
     pub inbound: Option<Inbound>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<Hidden>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<MachineLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub devices: Option<DevicesClaim>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevicesClaim {
+    pub access: GroupDeviceAccess,
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,6 +265,30 @@ impl MachineLabel {
     fn rank(&self) -> (u64, &str) {
         (self.counter, &self.by)
     }
+
+    fn set(label: &mut Option<Self>, text: Option<String>, by: &str) {
+        *label = Some(Self {
+            text,
+            counter: label
+                .as_ref()
+                .map_or(1, |label| label.counter.saturating_add(1)),
+            by: by.to_owned(),
+        });
+    }
+
+    fn merge(ours: &mut Option<Self>, theirs: Option<Self>) -> bool {
+        let newer = theirs
+            .as_ref()
+            .is_some_and(|theirs| ours.as_ref().is_none_or(|ours| theirs.rank() > ours.rank()));
+        if newer {
+            *ours = theirs;
+        }
+        newer
+    }
+}
+
+fn text(label: &Option<MachineLabel>) -> Option<String> {
+    label.as_ref()?.text.clone()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,7 +324,17 @@ impl GroupMachine {
             revision: 0,
             inbound: None,
             hidden: None,
+            icon: None,
+            devices: None,
         }
+    }
+
+    pub fn label_text(&self) -> Option<String> {
+        text(&self.label)
+    }
+
+    pub fn icon_text(&self) -> Option<String> {
+        text(&self.icon)
     }
 
     pub fn is_member(&self) -> bool {
@@ -324,7 +369,15 @@ impl GroupMachine {
 
     fn merge(&mut self, mut theirs: GroupMachine, older_author: bool) -> bool {
         let before = self.clone();
-        let label = theirs.label.take();
+        MachineLabel::merge(&mut self.label, theirs.label.take());
+        MachineLabel::merge(&mut self.icon, theirs.icon.take());
+        if let Some(devices) = theirs.devices
+            && self
+                .devices
+                .is_none_or(|ours| devices.revision > ours.revision)
+        {
+            self.devices = Some(devices);
+        }
         let build = theirs.build.take();
         let newer = theirs.entry.rank() > self.entry.rank();
         if theirs.standing.is_unstated() {
@@ -357,14 +410,6 @@ impl GroupMachine {
                 .is_none_or(|ours| build.counter > ours.counter)
         {
             self.build = Some(build);
-        }
-        if let Some(label) = label
-            && self
-                .label
-                .as_ref()
-                .is_none_or(|ours| label.rank() > ours.rank())
-        {
-            self.label = Some(label);
         }
         *self != before
     }
@@ -429,6 +474,12 @@ pub struct GroupState {
     pub name: String,
     pub machines: Vec<GroupMachine>,
     pub devices: Vec<GroupDevice>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub promoted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<MachineLabel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +494,22 @@ pub struct GroupRecord {
     pub state: GroupState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declined: Vec<Declined>,
+    #[serde(default)]
+    pub access: GroupAccess,
+}
+
+impl GroupRecord {
+    pub fn new(state: GroupState, access: GroupAccess) -> Self {
+        Self {
+            state,
+            declined: Vec::new(),
+            access,
+        }
+    }
+
+    pub fn declines(&self, device: &str) -> bool {
+        self.declined.iter().any(|declined| declined.id == device)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -519,7 +586,7 @@ pub struct RosterMachine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device_access: Option<tcode_protocol::GroupDeviceAccess>,
+    pub device_access: Option<GroupDeviceAccess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,8 +633,14 @@ pub enum GroupLine {
         secret: String,
         machine: JoiningMachine,
     },
+    Link {
+        secret: String,
+        machine: JoiningMachine,
+    },
     Sync {
         state: GroupState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invitation: Option<SharedInvitation>,
     },
     Joined {
         state: GroupState,
@@ -575,6 +648,14 @@ pub enum GroupLine {
     Rejected {
         reason: GroupRejection,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedInvitation {
+    pub url: String,
+    pub expires_in_secs: u64,
+    pub by: String,
+    pub number: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -603,6 +684,12 @@ impl JoiningMachine {
 
 pub fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
+}
+
+pub fn valid_icon(icon: &str) -> bool {
+    (1..=2).contains(&icon.graphemes(true).count())
+        && icon.len() <= 64
+        && !icon.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 fn valid_hints(traverse: &[String], relay: Option<&str>, addrs: &[String]) -> bool {
@@ -645,7 +732,22 @@ impl GroupState {
             name,
             machines: Vec::new(),
             devices: Vec::new(),
+            direct: false,
+            promoted: false,
+            title: None,
         }
+    }
+
+    pub fn is_direct(&self) -> bool {
+        self.direct && !self.promoted
+    }
+
+    pub fn display_name(&self) -> String {
+        text(&self.title).unwrap_or_else(|| self.name.clone())
+    }
+
+    pub fn set_title(&mut self, title: String, by: &str) {
+        MachineLabel::set(&mut self.title, Some(title), by);
     }
 
     pub fn adopt(mut state: GroupState, by: &str, inviter: &str) -> Self {
@@ -805,13 +907,21 @@ impl GroupState {
             return false;
         };
         let older_sees = known.older_sees() != this.older_sees();
-        if !older_sees && (known.inbound, known.hidden) == (this.inbound, this.hidden) {
+        let access = |machine: &GroupMachine| machine.devices.map(|devices| devices.access);
+        if !older_sees
+            && (known.inbound, known.hidden, access(known))
+                == (this.inbound, this.hidden, access(this))
+        {
             return false;
         }
         known.take_attributes(this);
         known.inbound = this.inbound;
         known.hidden = this.hidden;
         known.revision = known.revision.saturating_add(1);
+        known.devices = access(this).map(|access| DevicesClaim {
+            access,
+            revision: known.revision,
+        });
         if older_sees {
             let state = known.entry.state;
             known.entry = known.entry.next(state, &this.id);
@@ -860,19 +970,24 @@ impl GroupState {
         let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
             return false;
         };
-        machine.label = Some(MachineLabel {
-            text,
-            counter: machine
-                .label
-                .as_ref()
-                .map_or(1, |label| label.counter.saturating_add(1)),
-            by: by.to_owned(),
-        });
+        MachineLabel::set(&mut machine.label, text, by);
+        true
+    }
+
+    pub fn set_icon(&mut self, id: &str, icon: Option<String>, by: &str) -> bool {
+        let Some(machine) = self.machines.iter_mut().find(|machine| machine.id == id) else {
+            return false;
+        };
+        MachineLabel::set(&mut machine.icon, icon, by);
         true
     }
 
     pub fn merge(&mut self, other: GroupState, by: &str) -> bool {
-        let mut changed = false;
+        let kind = (self.direct, self.promoted);
+        self.direct |= other.direct;
+        self.promoted |= other.promoted;
+        let mut changed = (self.direct, self.promoted) != kind;
+        changed |= MachineLabel::merge(&mut self.title, other.title);
         for mut machine in other.machines {
             let older = older_author(&self.machines, &machine.entry.by);
             match self
@@ -986,8 +1101,8 @@ impl GroupState {
         Roster {
             id: self.id.clone(),
             name: self.name.clone(),
-            direct: false,
-            title: None,
+            direct: self.is_direct(),
+            title: text(&self.title),
             machines: self
                 .machines
                 .iter()
@@ -998,7 +1113,7 @@ impl GroupState {
                     relay: machine.relay.clone(),
                     addrs: machine.addrs.clone(),
                     member: machine.is_member(),
-                    label: machine.label.as_ref().and_then(|label| label.text.clone()),
+                    label: machine.label_text(),
                     version: machine.build.as_ref().map(|build| build.version.clone()),
                     accepts_updates: machine.build.as_ref().map(|build| build.updates),
                     hidden: machine.hidden,
@@ -1010,8 +1125,8 @@ impl GroupState {
                             .values()
                             .fold(0, |sum: u64, count| sum.saturating_add(*count)),
                     ),
-                    icon: None,
-                    device_access: None,
+                    icon: machine.icon_text(),
+                    device_access: machine.devices.map(|devices| devices.access),
                 })
                 .collect(),
         }

@@ -74,8 +74,7 @@ pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
 fn hosting(cx: &App) -> bool {
     #[cfg(feature = "remote-hosting")]
     {
-        cx.try_global::<RemoteController>()
-            .is_some_and(RemoteController::is_hosting)
+        cx.has_global::<RemoteController>()
     }
     #[cfg(not(feature = "remote-hosting"))]
     {
@@ -1367,31 +1366,20 @@ impl RemotePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use hosting::{InvitationOffer, RemoteController};
-        let offer = cx
-            .try_global::<RemoteController>()
-            .map(RemoteController::invitation_offer)
-            .unwrap_or(InvitationOffer::NotHosting);
-        let live = matches!(offer, InvitationOffer::Live { .. });
-        sync_countdown(&mut self.invitation_ticker, live, cx);
-        let live = match &offer {
-            InvitationOffer::Live {
-                invitation,
-                remaining,
-            } => Some((
-                invitation.url(),
-                *remaining,
-                spaces::local(cx)
-                    .and_then(|spaces| spaces.read(cx).group().map(|group| group.name.clone())),
-            )),
-            _ => None,
-        };
-        let live = crate::motion::shown("hosts-invite-live", live, window, cx).map(|shown| {
-            let (link, remaining, group) = &shown.value;
+        let machine = spaces::local(cx);
+        let offer = machine.as_ref().and_then(|machine| {
+            let machine = machine.read(cx);
+            let (link, remaining) = machine.invitation(cx)?;
+            Some((link, remaining))
+        });
+        let expired = machine.is_some() && offer.is_none();
+        sync_countdown(&mut self.invitation_ticker, offer.is_some(), cx);
+        let live = crate::motion::shown("hosts-invite-live", offer, window, cx).map(|shown| {
+            let (link, remaining) = &shown.value;
             shown.fold(access::invitation_card(
                 link,
                 *remaining,
-                group.as_deref(),
+                None,
                 self.motion
                     .reflow_in("hosts-invite-qr", u64::from(compact), window, cx),
                 compact,
@@ -1400,39 +1388,11 @@ impl RemotePanel {
                 cx,
             ))
         });
-        let expired = crate::motion::fold_if(
-            "hosts-invite-expired",
-            offer == InvitationOffer::Expired,
-            window,
-            cx,
-            |_, cx| access::expired_invitation_row(compact, hosting::new_invitation(), cx),
-        );
-        let note = matches!(
-            offer,
-            InvitationOffer::NotHosting | InvitationOffer::PairingOff
-        )
-        .then_some(offer == InvitationOffer::PairingOff);
-        let note = crate::motion::shown("hosts-invite-note", note, window, cx).map(|shown| {
-            let note = if shown.value {
-                t!("invite.pairing_off")
-            } else {
-                t!("invite.disabled")
-            };
-            shown.fold(kids!(
-                crate::settings_rows::row_frame(compact, cx),
-                crate::settings_rows::row_labels(note, None, None, compact, cx,),
-                Button::new_dbg("hosts-remote-settings")
-                    .ghost_outline_compact()
-                    .label(t!("invite.open_settings"))
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.window_state.update(cx, |state, cx| {
-                            state.pending_settings_section = Some("remote".into());
-                            state.open_settings(cx);
-                        });
-                    }))
-            ))
-        });
-        kids!(v_flex().w_full(), ..live, ..expired, ..note).into_any_element()
+        let expired =
+            crate::motion::fold_if("hosts-invite-expired", expired, window, cx, |_, cx| {
+                access::expired_invitation_row(compact, hosting::new_invitation(), cx)
+            });
+        kids!(v_flex().w_full(), ..live, ..expired).into_any_element()
     }
 
     #[cfg(feature = "remote-hosting")]

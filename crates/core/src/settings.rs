@@ -464,7 +464,6 @@ crate::serde_types! {
         TitleGeneration(Option<TitleGenerationSettings>),
         AgentTitles(bool),
         SidebarLayout(SidebarLayout),
-        RemoteHostingEnabled(bool),
         Traverse(TraverseSetting),
         RemoteHostName(Option<String>),
         LastProject(Option<String>),
@@ -706,7 +705,6 @@ crate::serde_types! {
         ? favorite_models: Vec<FavoriteModel>,
         = project_sort: ProjectSort,
         = sidebar_layout: SidebarLayout,
-        = remote_hosting_enabled: bool,
         ? traverse: TraverseSetting,
         ? remote_host_name: Option<String>,
         ? last_visited: HashMap<String, u64>,
@@ -774,7 +772,7 @@ impl Default for Settings {
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize tcode_plugins collaborations model_guides
             settlement_automation title_generation agent_titles collapsed_projects favorite_models
-            project_sort sidebar_layout remote_hosting_enabled traverse remote_host_name
+            project_sort sidebar_layout traverse remote_host_name
             last_visited last_project_id new_project_dir project_start project_start_custom
             acp_agents unknown
         }
@@ -872,7 +870,6 @@ impl Settings {
             TitleGeneration => title_generation,
             AgentTitles => agent_titles,
             SidebarLayout => sidebar_layout,
-            RemoteHostingEnabled => remote_hosting_enabled,
             RemoteHostName => remote_host_name,
             LastProject => last_project_id,
             ProjectStart => project_start,
@@ -1009,7 +1006,7 @@ impl SettingsPatch {
                 ControlEnabled, ControlMachines, ControlAgents, VisualizeEnabled,
                 SaveCollaboration, ModelGuide, SettlementAutomation, TitleGeneration, AgentTitles,
                 SidebarLayout,
-                RemoteHostingEnabled, Traverse, RemoteHostName, LastProject, NewProjectDir,
+                Traverse, RemoteHostName, LastProject, NewProjectDir,
                 ProjectStart, ProjectStartCustom
             ];
             restricted_struct: [

@@ -203,7 +203,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
                 host_name: name.clone(),
                 data_dir: remote_data_dir.clone(),
                 traverse,
-                pairing_enabled: true,
+                open_by_default: true,
                 bind_port: Some(port),
             },
         )
@@ -254,16 +254,14 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     if relayed {
         traverse_host.wait_online(Duration::from_secs(5));
     }
-    if traverse_host.pairing_enabled() {
-        let invitation = traverse_host.new_invitation();
-        print_invite(
-            &invitation.invite,
-            invitation.remaining().as_secs(),
-            &direct_addrs(&traverse_host),
-        )?;
-    } else {
-        println!("Pairing disabled; enable Accept new devices from a paired client");
-    }
+    let invitation = traverse_host
+        .new_invitation()
+        .map_err(|error| format!("could not make an invitation: {error}"))?;
+    print_invite(
+        &invitation.invite,
+        invitation.remaining().as_secs(),
+        &direct_addrs(&traverse_host),
+    )?;
     println!(
         "{}",
         if server.password_configured() {
