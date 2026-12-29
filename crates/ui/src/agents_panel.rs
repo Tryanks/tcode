@@ -616,13 +616,13 @@ impl Agents {
     }
 
     pub(crate) fn grouped(&self, folds: &RunFolds) -> Vec<Listed<AgentLine>> {
-        let line = |row: &AgentRow| Listed::Agent(row.line());
+        let line = |row: &AgentRow, depth| Listed::Agent(row.line(), depth);
         let mut lines: Vec<_> = self
             .needs_settle
             .iter()
             .chain(&self.running)
             .chain(&self.done)
-            .map(line)
+            .map(|row| line(row, 0))
             .collect();
         self.list_native(folds, &mut lines, line);
         lines
@@ -632,7 +632,7 @@ impl Agents {
         &self,
         folds: &RunFolds,
         into: &mut Vec<Listed<T>>,
-        row: impl Fn(&AgentRow) -> Listed<T>,
+        row: impl Fn(&AgentRow, usize) -> Listed<T>,
     ) {
         for live in [true, false] {
             for run in self.runs.iter().filter(|run| run.head.live == live) {
@@ -640,15 +640,20 @@ impl Agents {
                 into.push(Listed::Run(run.head.clone(), open));
                 for (phase, rows) in run.phases.iter().filter(|_| open) {
                     let open = phase.as_ref().is_none_or(|phase| folds.phase_open(phase));
+                    let depth = 1 + usize::from(phase.is_some());
                     into.extend(phase.clone().map(|phase| Listed::Phase(phase, open)));
-                    into.extend(rows.iter().filter(|_| open).map(&row));
+                    into.extend(
+                        rows.iter()
+                            .filter(|_| open)
+                            .map(|member| row(member, depth)),
+                    );
                 }
             }
             into.extend(
                 self.native
                     .iter()
                     .filter(|row| row.execution.is_some_and(AgentExecution::running) == live)
-                    .map(&row),
+                    .map(|native| row(native, 0)),
             );
         }
     }
@@ -947,12 +952,29 @@ pub(crate) struct AgentLine {
     pub(crate) settle: Option<Settle>,
 }
 
+/// One line of the agents list. An agent carries its depth: 0 outside a
+/// workflow run, 1 in a run without phases, 2 under a phase of a run.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Listed<T> {
-    Agent(T),
+    Agent(T, usize),
     Run(RunHead, bool),
     Phase(PhaseHead, bool),
 }
+
+impl<T> Listed<T> {
+    /// How far the line sits in under the line that holds it.
+    pub(crate) fn indent(&self) -> Pixels {
+        let depth = match self {
+            Listed::Agent(_, depth) => *depth,
+            Listed::Run(..) => 0,
+            Listed::Phase(..) => 1,
+        };
+        px(depth as f32 * LISTED_STEP)
+    }
+}
+
+/// The indent of one level of a workflow run: a chevron and its gap.
+const LISTED_STEP: f32 = 16.;
 
 pub(crate) fn phase_line(
     surface: &str,
@@ -1385,6 +1407,10 @@ impl Entries {
         } else {
             material::CARD_INSET
         });
+        let indent = match entry {
+            Entry::Row(_, indent) | Entry::Phase(_, _, indent) => *indent,
+            _ => px(0.),
+        };
         let entry = match entry {
             Entry::SettleAll { disabled } => {
                 let parent_id = self.session_id.clone();
@@ -1414,9 +1440,9 @@ impl Entries {
                 .dbg("agents-summary")
                 .child(summary.clone())
                 .into_any_element(),
-            Entry::Row(row) => self.render_row(row, compact, window, cx),
+            Entry::Row(row, _) => self.render_row(row, compact, window, cx),
             Entry::Run(run, open) => self.render_run(run, *open, compact, window, cx),
-            Entry::Phase(phase, open) => {
+            Entry::Phase(phase, open, _) => {
                 let open = *open;
                 let line = h_flex()
                     .h(px(material::bar_height(material::Bar::Section, compact)))
@@ -1482,7 +1508,12 @@ impl Entries {
                     .into_any_element()
             }
         };
-        div().w_full().pb_0p5().child(entry).into_any_element()
+        div()
+            .w_full()
+            .pl(indent)
+            .pb_0p5()
+            .child(entry)
+            .into_any_element()
     }
 
     fn render_run(
@@ -1876,12 +1907,12 @@ impl Render for AgentsPanel {
 enum Entry {
     SettleAll { disabled: bool },
     Summary(String),
-    Row(Box<AgentRow>),
+    Row(Box<AgentRow>, Pixels),
     NativeCaption(Option<&'static str>),
     ReadOnly,
     SettledHeader { count: usize, expanded: bool },
     Run(RunHead, bool),
-    Phase(PhaseHead, bool),
+    Phase(PhaseHead, bool, Pixels),
 }
 
 impl AgentsPanel {
@@ -1901,27 +1932,36 @@ impl AgentsPanel {
         if let Some(summary) = agents.summary() {
             entries.push(("summary".into(), Entry::Summary(summary)));
         }
-        let row = |row: &AgentRow| (ss!("row-{}", row.key), Entry::Row(Box::new(row.clone())));
+        let row = |row: &AgentRow, indent| {
+            (
+                ss!("row-{}", row.key),
+                Entry::Row(Box::new(row.clone()), indent),
+            )
+        };
         entries.extend(
             agents
                 .needs_settle
                 .iter()
                 .chain(&agents.running)
                 .chain(&agents.done)
-                .map(row),
+                .map(|member| row(member, px(0.))),
         );
         if !(agents.native.is_empty() && agents.runs.is_empty()) {
             let harness = agents.harness;
             entries.push(("native-caption".into(), Entry::NativeCaption(harness)));
             let mut native = Vec::new();
-            agents.list_native(&self.run_folds, &mut native, |row| {
-                Listed::Agent(row.clone())
+            agents.list_native(&self.run_folds, &mut native, |row, depth| {
+                Listed::Agent(row.clone(), depth)
             });
-            entries.extend(native.into_iter().map(|listed| match listed {
-                Listed::Agent(member) => row(&member),
-                Listed::Run(run, open) => (ss!("run-{}", run.key), Entry::Run(run, open)),
-                Listed::Phase(phase, open) => {
-                    (ss!("phase-{}", phase.key), Entry::Phase(phase, open))
+            entries.extend(native.into_iter().map(|listed| {
+                let indent = listed.indent();
+                match listed {
+                    Listed::Agent(member, _) => row(&member, indent),
+                    Listed::Run(run, open) => (ss!("run-{}", run.key), Entry::Run(run, open)),
+                    Listed::Phase(phase, open) => (
+                        ss!("phase-{}", phase.key),
+                        Entry::Phase(phase, open, indent),
+                    ),
                 }
             }));
             if harness.is_some() {
@@ -1938,7 +1978,7 @@ impl AgentsPanel {
                 },
             ));
             if expanded {
-                entries.extend(agents.settled.iter().map(row));
+                entries.extend(agents.settled.iter().map(|member| row(member, px(0.))));
             }
         }
         let keys: Rc<[u64]> = entries
@@ -1949,14 +1989,14 @@ impl AgentsPanel {
         let listed: std::collections::HashSet<&str> = entries
             .iter()
             .filter_map(|entry| match entry {
-                Entry::Row(row) => Some(row.key.as_str()),
+                Entry::Row(row, _) => Some(row.key.as_str()),
                 _ => None,
             })
             .collect();
         let mut focus = self.focus.borrow_mut();
         focus.0.retain(|key, _| listed.contains(key.as_str()));
         let focused = entries.iter().position(|entry| match entry {
-            Entry::Row(row) => focus.holds_keyboard(&row.key, window),
+            Entry::Row(row, _) => focus.holds_keyboard(&row.key, window),
             _ => false,
         });
         drop(focus);

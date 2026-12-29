@@ -101,8 +101,9 @@ pub(super) fn body(
             Some((background, task, place))
         });
         let highlighted = highlight.as_deref() == Some(key(line));
-        match line {
-            Listed::Agent(line) => row(
+        let indent = line.indent();
+        let line = match line {
+            Listed::Agent(line, _) => row(
                 line,
                 &store,
                 lead.as_deref(),
@@ -132,7 +133,8 @@ pub(super) fn body(
                 let line = h_flex().px_1().py_0p5();
                 crate::agents_panel::phase_line("rail-run", line, phase, open, toggle, cx)
             }
-        }
+        };
+        div().w_full().pl(indent).child(line).into_any_element()
     };
     let leaving = clone_move!(draw => move |key: u64, window: &mut Window, cx: &mut App| {
         let line = left.borrow().as_ref()?.get(key)?.clone();
@@ -155,7 +157,7 @@ pub(super) fn body(
 
 fn key(line: &Listed<AgentLine>) -> &str {
     match line {
-        Listed::Agent(line) => &line.key,
+        Listed::Agent(line, _) => &line.key,
         Listed::Run(run, _) => &run.key,
         Listed::Phase(phase, _) => &phase.key,
     }
