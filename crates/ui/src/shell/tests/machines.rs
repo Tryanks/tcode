@@ -574,7 +574,10 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut
     );
 
     let hear = |host: tcode_client::pairing::PairedHost, cx: &mut VisualTestContext| {
-        client.remember_host(host).unwrap();
+        let mut hosts = client.load_hosts().unwrap();
+        let known = hosts.iter_mut().find(|known| known.host_id == host.host_id);
+        known.unwrap().enter_group(host.groups[0].clone());
+        client.save_hosts(&hosts).unwrap();
         cx.run_until_parked();
         settle(cx);
     };
