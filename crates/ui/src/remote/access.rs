@@ -32,7 +32,6 @@ pub(super) fn own_interface(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
             .is_some_and(|attachment| attachment.host().fixed_machine())
 }
 
-#[expect(dead_code, reason = "the Add flow of rr/u3 calls it once merged")]
 pub(super) fn joining_access(roles: Option<MachineRoles>, open: bool) -> GroupAccess {
     let closed = roles.filter(|roles| roles.invisible);
     match (open, closed) {

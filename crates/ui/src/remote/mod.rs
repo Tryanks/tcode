@@ -8,9 +8,9 @@ use tcode_client::host::{ClientHost, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::material::flat::{
-    MachineFace, flat_body, flat_caption, flat_entry, flat_heading, flat_hover, flat_row,
-    machine_square, quiet_action, row_action, square_size, state_tag,
+    flat_body, flat_caption, flat_entry, flat_heading, flat_hover, flat_row, square_size,
 };
+use crate::material::{MachineFace, machine_square, outlined_action, quiet_action, tag};
 use crate::overlay::DialogActions;
 use crate::overlay::Notification;
 use crate::pairing::PairForm;
@@ -812,7 +812,7 @@ impl RemotePanel {
         let row = kids!(
             flat_row(compact, cx).dbg("hosts-updates"),
             div().grow_min().text_body(compact, cx).child(title),
-            row_action(Button::new_dbg("hosts-update-all"), compact, cx)
+            outlined_action(Button::new_dbg("hosts-update-all"), compact, cx)
                 .label(t!("updates.all"))
                 .on_click(cx.listener(move |panel, _, _, cx| {
                     for host in &offered {
@@ -942,7 +942,7 @@ impl RemotePanel {
     }
 
     fn local_controls(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let invite = row_action(Button::new_dbg("hosts-invite"), compact, cx)
+        let invite = outlined_action(Button::new_dbg("hosts-invite"), compact, cx)
             .label(t!("invite.action"))
             .on_click(cx.listener(|panel, _, window, cx| panel.invite_here(window, cx)));
         kids!(
@@ -1009,7 +1009,7 @@ impl RemotePanel {
             }),
             if opens => flat_hover(cx),
             flat_caption(group.name.clone(), cx),
-            state_tag(t!("group_section"), cx),
+            tag(t!("group_section"), cx),
             div().flex_1(),
             ..buttons
         )
@@ -1075,7 +1075,7 @@ impl RemotePanel {
         });
         let tags = std::iter::once(t!("this_computer"))
             .chain(closed.then(|| t!("tag.closed")))
-            .map(|label| state_tag(label, cx))
+            .map(|label| tag(label, cx))
             .collect();
         let scope = group.id.to_owned();
         kids!(
@@ -1169,7 +1169,7 @@ impl RemotePanel {
         let repair =
             crate::motion::shown_if(part("repair"), needs_pairing, window, cx).map(|shown| {
                 shown.fade(
-                    row_action(Button::new(ss!("repair-{}", host.host_id)), compact, cx)
+                    outlined_action(Button::new(ss!("repair-{}", host.host_id)), compact, cx)
                         .label(t!("pair_again"))
                         .on_click(cx.listener(move |panel, _, _, cx| panel.add(cx))),
                 )
@@ -1215,7 +1215,7 @@ impl RemotePanel {
                     tr_s!("group.machines.update.action", version = version.clone())
                 };
                 Some(
-                    row_action(Button::new_dbg(part("update")), compact, cx)
+                    outlined_action(Button::new_dbg(part("update")), compact, cx)
                         .label(label)
                         .on_click(cx.listener(move |panel, _, _, cx| {
                             panel.update_host(host.clone(), version.clone(), waiting, cx)
@@ -1238,7 +1238,7 @@ impl RemotePanel {
         ]
         .into_iter()
         .flatten()
-        .map(|label| state_tag(label, cx))
+        .map(|label| tag(label, cx))
         .collect();
         let face = MachineFace::named(&name, host.icon.as_deref());
         let menu = self.host_menu(host, group, opens, hidden, part("menu"), compact, cx);
@@ -1368,7 +1368,7 @@ impl RemotePanel {
     pub(crate) fn header_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let compact = self.window_state.read(cx).compact;
         let create = own_machine(cx).then(|| {
-            row_action(Button::new_dbg("hosts-create-group"), compact, cx)
+            outlined_action(Button::new_dbg("hosts-create-group"), compact, cx)
                 .label(t!("create_group"))
                 .on_click(cx.listener(|_, _, window, cx| match own_spaces(cx) {
                     Some(spaces) => group::open_create(spaces, window, cx),
@@ -1378,7 +1378,7 @@ impl RemotePanel {
         Some(
             kids!(
                 h_flex().flex_none().gap_2(),
-                row_action(Button::new_dbg("hosts-pair"), compact, cx)
+                outlined_action(Button::new_dbg("hosts-pair"), compact, cx)
                     .label(t!("add"))
                     .on_click(cx.listener(|panel, _, _, cx| panel.add(cx))),
                 ..create

@@ -114,7 +114,7 @@ impl InvitationView {
                     compact,
                     cx,
                 ),
-                row_action(Button::new_dbg("hosts-invite-open"), compact, cx)
+                outlined_action(Button::new_dbg("hosts-invite-open"), compact, cx)
                     .loading(self.busy)
                     .label(t!("open"))
                     .on_click(cx.listener(move |view, _, _, cx| {

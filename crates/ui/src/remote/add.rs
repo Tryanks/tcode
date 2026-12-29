@@ -1,9 +1,10 @@
 use tcode_client::host::WorkspaceScope;
 use tcode_client::pairing::{PairError, PairInvite, PairedHost};
-use tcode_protocol::{GroupAccess, GroupAction, GroupChoice, HostingAction, MachineRoles};
+use tcode_protocol::{GroupAction, HostingAction};
 
 use super::*;
-use crate::material::flat::{flat_row, row_action};
+use crate::material::flat::flat_row;
+use crate::material::outlined_action;
 use crate::pairing::Offer;
 use gpui_base::StyledExt as _;
 
@@ -14,25 +15,6 @@ struct Offered {
     title: SharedString,
     action: SharedString,
     joins: bool,
-}
-
-pub(super) fn access_on_joining(let_in: bool, default: MachineRoles) -> GroupAccess {
-    if !let_in {
-        GroupAccess {
-            choice: GroupChoice::Closed,
-            custom: None,
-        }
-    } else if default.invisible {
-        GroupAccess {
-            choice: GroupChoice::Custom,
-            custom: Some(MachineRoles {
-                invisible: false,
-                ..default
-            }),
-        }
-    } else {
-        GroupAccess::default()
-    }
 }
 
 impl RemotePanel {
@@ -81,12 +63,11 @@ impl RemotePanel {
             Offer::Join => {
                 let default = self
                     .own_hosting(cx)
-                    .and_then(|spaces| spaces.read(cx).roles())
-                    .unwrap_or_default();
+                    .and_then(|spaces| spaces.read(cx).roles());
                 let action = HostingAction::Group(GroupAction::Join {
                     link,
                     address: typed,
-                    access: Some(access_on_joining(self.form.let_in, default)),
+                    access: Some(access::joining_access(default, self.form.let_in)),
                 });
                 self.connect_machine(invite, action, generation, window, cx);
             }
@@ -343,7 +324,7 @@ impl RemotePanel {
         }
         let busy = self.form.busy;
         let scan = self.client(cx).supports_qr().then(|| {
-            row_action(Button::new("hosts-scan"), compact, cx)
+            outlined_action(Button::new("hosts-scan"), compact, cx)
                 .disabled(busy)
                 .label(t!("scan"))
                 .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))

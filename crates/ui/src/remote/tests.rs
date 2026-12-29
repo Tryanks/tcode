@@ -702,7 +702,7 @@ fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut Test
         panel.on_set_label(&label, window, cx)
     });
     draw_settled(cx);
-    assert!(cx.debug_bounds("group-label-dialog").is_some());
+    assert!(cx.debug_bounds("group-label-ok").is_some());
 }
 
 #[gpui::test]
@@ -784,7 +784,7 @@ fn joining_lets_the_group_in_only_when_asked_and_leaves_the_default_block_alone(
         ..open
     };
     for default in [open, closed] {
-        let towards = |let_in| default.towards(add::access_on_joining(let_in, default));
+        let towards = |let_in| default.towards(access::joining_access(Some(default), let_in));
         assert_eq!(towards(true), open);
         assert!(towards(false).invisible);
     }
