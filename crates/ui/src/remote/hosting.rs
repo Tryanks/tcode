@@ -331,13 +331,6 @@ pub(super) fn apply_hosting_settings(
     }
 }
 
-pub(super) fn new_invitation() -> super::access::NewInvitation {
-    std::rc::Rc::new(|window, cx| {
-        cx.update_global::<RemoteController, _>(|controller, _| controller.new_invitation());
-        window.refresh();
-    })
-}
-
 pub struct HostingPanel {
     host_name_input: Entity<InputState>,
     access: Entity<AccessSection>,

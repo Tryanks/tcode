@@ -71,9 +71,12 @@ impl AppShell {
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
         ));
+        let actions = (!pairing)
+            .then(|| self.hosts.update(cx, |panel, cx| panel.header_actions(cx)))
+            .flatten();
         crate::settings_rows::content_header(
             "hosts-header",
-            kids!(h_flex().grow_min().gap(gap), ..back, title),
+            kids!(h_flex().grow_min().gap(gap), ..back, title, ..actions),
             "hosts-close",
             tr!("hosts.close"),
             &self.window_state,

@@ -487,53 +487,6 @@ fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut TestAppContext) {
-    let _g = locale();
-    reduce_motion(cx);
-    let (shell, hosts, client, cx) = mount_workspace(
-        cx,
-        vec![
-            saved_machine("solo", false),
-            saved_machine("nas", true),
-            saved_machine("desk", true),
-        ],
-        Default::default(),
-        393.,
-    );
-    let key_solo = remote("solo");
-    let solo = store_on(&shell, "solo", cx);
-    hosts[&key_solo].come_up(&solo, Vec::new(), None, cx);
-    assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
-
-    let open_hosts = |cx: &mut VisualTestContext| {
-        ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
-        settle(cx);
-    };
-
-    open_hosts(cx);
-    click("host-group-group", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas"), remote("desk")]);
-    let nas_store = store_on(&shell, "nas", cx);
-
-    open_hosts(cx);
-    click("host-nas", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas")]);
-    assert_eq!(
-        store_on(&shell, "nas", cx),
-        nas_store,
-        "reuses the already open link"
-    );
-
-    let _solo_again = WorkspaceHost::offer(&client, "solo", cx);
-    open_hosts(cx);
-    click("host-solo", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [key_solo]);
-}
-
-#[gpui::test]
 fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);

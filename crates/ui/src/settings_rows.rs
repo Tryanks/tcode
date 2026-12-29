@@ -345,6 +345,7 @@ pub struct ToggleRow {
     checked: bool,
     compact: bool,
     disabled: bool,
+    flat: bool,
     reset: Option<AnyElement>,
     accessory: Option<AnyElement>,
     on_toggle: ToggleHandler,
@@ -367,6 +368,7 @@ impl ToggleRow {
             checked,
             compact,
             disabled: false,
+            flat: false,
             reset: None,
             accessory: None,
             on_toggle: Rc::new(on_toggle),
@@ -374,7 +376,7 @@ impl ToggleRow {
     }
 
     crate::builders!(opt_str => pub description);
-    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
+    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool), pub flat(bool));
     crate::builders!(into => pub reset(impl Into<Option<AnyElement>>));
 }
 
@@ -389,6 +391,7 @@ impl RenderOnce for ToggleRow {
             checked,
             compact,
             disabled,
+            flat,
             reset,
             accessory,
             on_toggle,
@@ -406,7 +409,11 @@ impl RenderOnce for ToggleRow {
         let note_selector = format!("{id}-note");
         kids!(
             crate::material::accessible_clickable(
-                crate::material::group_row(cx),
+                if flat {
+                    crate::material::flat::flat_row(compact, cx)
+                } else {
+                    crate::material::group_row(cx)
+                },
                 ss!("{id}-row"),
                 Role::Switch,
                 title.clone(),

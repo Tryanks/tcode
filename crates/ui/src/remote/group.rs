@@ -972,7 +972,7 @@ fn brought_warning(brought: &Brought, compact: bool, cx: &App) -> impl IntoEleme
     )
 }
 
-fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
+pub(super) fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
     let brought = brought(&spaces, cx);
     open_input_dialog(
@@ -1065,7 +1065,7 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     link.update(cx, |link, cx| link.focus(window, cx));
 }
 
-fn open_remove_machine(
+pub(super) fn open_remove_machine(
     spaces: Entity<Spaces>,
     machine: &GroupMachineInfo,
     group: &GroupInfo,

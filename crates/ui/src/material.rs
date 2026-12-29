@@ -12,6 +12,7 @@ use gpui::{
 use gpui_base::{StyledExt as _, Toolbar, h_flex, v_flex};
 
 pub(crate) mod event_card;
+pub(crate) mod flat;
 
 pub(crate) const CHAT_ACTION_ROW_HEIGHT: f32 = 24.;
 pub(crate) const CHAT_CONTENT_MAX_WIDTH: f32 = 680.;
