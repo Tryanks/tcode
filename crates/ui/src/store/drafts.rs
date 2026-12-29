@@ -1,4 +1,5 @@
 use super::*;
+use std::cmp::Reverse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DraftTarget {
@@ -13,7 +14,38 @@ pub(crate) struct DraftChoice {
     pub updated_at: Option<u64>,
 }
 
+impl DraftTarget {
+    pub(crate) fn most_recent<'a>(
+        stores: impl ExactSizeIterator<Item = &'a WorkspaceStore>,
+    ) -> Option<Self> {
+        draft_destinations(stores)
+            .into_iter()
+            .min_by_key(|choice| {
+                (
+                    Reverse(choice.updated_at),
+                    choice.target.project_id.is_none(),
+                    choice.label.to_lowercase(),
+                )
+            })
+            .map(|choice| choice.target)
+    }
+}
+
 pub(crate) fn draft_choices<'a>(
+    stores: impl ExactSizeIterator<Item = &'a WorkspaceStore>,
+) -> Vec<DraftChoice> {
+    let mut choices = draft_destinations(stores);
+    choices.sort_by_cached_key(|choice| {
+        (
+            choice.target.project_id.is_some(),
+            Reverse(choice.updated_at),
+            choice.label.to_lowercase(),
+        )
+    });
+    choices
+}
+
+fn draft_destinations<'a>(
     stores: impl ExactSizeIterator<Item = &'a WorkspaceStore>,
 ) -> Vec<DraftChoice> {
     let several = stores.len() > 1;
@@ -65,13 +97,6 @@ pub(crate) fn draft_choices<'a>(
             push(None, tr_s!("sidebar.quick_chat"), quick);
         }
     }
-    choices.sort_by_cached_key(|choice| {
-        (
-            std::cmp::Reverse(choice.updated_at),
-            choice.target.project_id.is_none(),
-            choice.label.to_lowercase(),
-        )
-    });
     choices
 }
 
