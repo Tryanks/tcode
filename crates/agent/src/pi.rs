@@ -2042,6 +2042,15 @@ export default function (pi) {{
       event.systemPromptOptions.sections.tcode_instructions = readFileSync(instructions, "utf8");
     }}
   }});
+  // upstream: #1379
+  const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  pi.on("context_with_system", (event) => ({{
+    messages: event.messages.map((message) =>
+      message.role === "system" && message.toolsAdded
+        ? {{ ...message, toolsAdded: [...message.toolsAdded].sort(byName) }}
+        : message,
+    ),
+  }}));
   let refused = false;
   const report = (ctx, refusal) => {{
     if (refusal || refused) {{
