@@ -324,6 +324,15 @@ impl SessionMeta {
         self.is_dispatched() || self.remote_parent.is_some()
     }
 
+    pub fn agents_elsewhere(&self) -> u32 {
+        self.remote_children
+            .iter()
+            .filter(|child| {
+                child.subagent && child.state == crate::control::RemoteChildState::Running
+            })
+            .count() as u32
+    }
+
     pub fn stays_open(&self) -> bool {
         self.archived_at.is_some()
             || self.settled_override.is_some()

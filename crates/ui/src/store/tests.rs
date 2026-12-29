@@ -3146,11 +3146,19 @@ fn deleting_a_background_project_keeps_the_selected_thread(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
-    use tcode_protocol::{IndexSnapshot, IndexSummary, SessionActivity};
+fn active_threads_lead_with_those_that_want_the_user_then_those_still_going(
+    cx: &mut TestAppContext,
+) {
+    use tcode_protocol::{
+        BackgroundActivity, IndexSnapshot, IndexSummary, SessionActivity, ThreadWakes,
+    };
     let host = ScriptedHost::local(cx);
     let project = tcode_core::project::Project::from_root("/project".into());
     let threads = [
+        ("background-unread", 5, 49_000, false, false, true),
+        ("background-read", 6, 48_000, false, false, false),
+        ("wakes-unread", 7, 47_000, false, false, true),
+        ("wakes-read", 8, 46_000, false, false, false),
         ("idle-renamed", 9_000, 100_000, false, false, false),
         ("working-unread", 3, 45_000, false, true, true),
         ("unread", 2, 40_000, false, false, true),
@@ -3174,6 +3182,14 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
             SessionActivity {
                 working,
                 turn_running: working,
+                background: BackgroundActivity {
+                    tasks: u32::from(id.starts_with("background")),
+                    agents: 0,
+                },
+                wakes: ThreadWakes {
+                    notify: u32::from(id.starts_with("wakes")),
+                    ..Default::default()
+                },
                 waiting_for_input: waiting,
                 settle_blocked: working,
                 unread,
@@ -3212,6 +3228,10 @@ fn active_threads_lead_with_those_that_want_the_user(cx: &mut TestAppContext) {
             "waiting",
             "unread",
             "working",
+            "background-unread",
+            "background-read",
+            "wakes-unread",
+            "wakes-read",
             "working-unread",
             "idle-recent",
             "idle-renamed"

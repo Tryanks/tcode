@@ -1078,15 +1078,7 @@ fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<St
                         let (tasks, agents) = store.activity(&meta.id).map_or((0, 0), |activity| {
                             (activity.background.tasks, activity.background.agents)
                         });
-                        let elsewhere = meta
-                            .remote_children
-                            .iter()
-                            .filter(|child| {
-                                child.subagent
-                                    && child.state == tcode_core::control::RemoteChildState::Running
-                            })
-                            .count() as u32;
-                        (tasks, agents + elsewhere)
+                        (tasks, agents + meta.agents_elsewhere())
                     },
                     wakes: store
                         .activity(&meta.id)

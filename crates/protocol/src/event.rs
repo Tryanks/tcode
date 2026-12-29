@@ -385,13 +385,23 @@ impl SessionActivity {
         self.working || self.background.tasks > 0
     }
 
-    pub fn attention(activity: Option<&Self>, unread: bool) -> tcode_core::thread_sort::Attention {
+    fn unfinished(&self) -> bool {
+        self.working || !self.background.is_idle() || !self.wakes.is_empty()
+    }
+
+    pub fn attention(
+        meta: &SessionMeta,
+        activity: Option<&Self>,
+        unread: bool,
+    ) -> tcode_core::thread_sort::Attention {
         use tcode_core::thread_sort::Attention;
         match activity {
             Some(activity) if activity.waiting_for_approval || activity.waiting_for_input => {
                 Attention::Waiting
             }
-            Some(activity) if activity.working => Attention::Working,
+            _ if activity.is_some_and(Self::unfinished) || meta.agents_elsewhere() > 0 => {
+                Attention::Working
+            }
             _ if unread => Attention::Unread,
             _ => Attention::Idle,
         }
