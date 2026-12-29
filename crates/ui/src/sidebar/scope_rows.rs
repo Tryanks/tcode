@@ -245,7 +245,7 @@ impl SessionsSidebar {
                     let store = store.read(cx);
                     (
                         crate::remote::connection_label(store, cx).into(),
-                        host_down(store),
+                        !link_up(store),
                     )
                 }
                 None => (tr!("remote.path.offline").into(), true),

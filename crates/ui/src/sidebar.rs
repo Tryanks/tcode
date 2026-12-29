@@ -213,6 +213,11 @@ pub(crate) fn host_down(store: &WorkspaceStore) -> bool {
     crate::remote::connection_failure(store.connection_state()).is_some()
 }
 
+fn link_up(store: &WorkspaceStore) -> bool {
+    use tcode_client::ConnectionState::{Connected, Syncing};
+    matches!(store.connection_state(), Connected { .. } | Syncing { .. })
+}
+
 fn host_section(
     menu: crate::widgets::menu::PopupMenu,
     sectioned: bool,
@@ -738,7 +743,7 @@ impl ProjectMenu {
 struct HostMenu {
     host: HostKey,
     projects: Option<Vec<(ProjectKey, String)>>,
-    sort: Option<String>,
+    sort: String,
 }
 
 impl HostMenu {
@@ -757,24 +762,11 @@ impl HostMenu {
                 .menu(tr!("sidebar.add_project"), AddProject(host.clone()))
                 .menu(tr!("settings.title"), HostSettings(host.clone()));
         }
-        if let Some(sort) = &self.sort {
-            menu = menu.menu(
-                tr!("sidebar.sort", mode = sort.clone()),
-                SortProjects(host.clone()),
-            );
-        }
-        menu.separator()
-            .menu(tr!("sidebar.manage_hosts"), ManageHosts)
+        menu.menu(
+            tr!("sidebar.sort", mode = self.sort.clone()),
+            SortProjects(host.clone()),
+        )
     }
-}
-
-struct HostHeadingParts {
-    title: SharedString,
-    dot: gpui::Hsla,
-    status: Option<gpui::AnyElement>,
-    pair: Option<gpui::AnyElement>,
-    mark: Option<gpui::AnyElement>,
-    menu: gpui::AnyElement,
 }
 
 struct RenameState {
@@ -811,7 +803,8 @@ struct CompactProjectRow {
 struct CompactHostRow {
     host: HostKey,
     row_id: SharedString,
-    collapsed: Option<bool>,
+    collapsed: bool,
+    first: bool,
 }
 
 #[derive(Clone)]
@@ -855,7 +848,6 @@ impl CompactListRow {
 }
 
 enum FlatListRow {
-    Host(HostKey),
     Thread(Box<ListedThread>),
     Boundary(ThreadSection, bool),
     Settled,
@@ -867,7 +859,6 @@ enum FlatListRow {
 impl FlatListRow {
     fn key(&self) -> (&'static str, &str) {
         match self {
-            Self::Host(host) => ("host", host.name()),
             Self::Thread(row) => ("thread", &row.name),
             Self::Boundary(ThreadSection::Pinned, _) => ("pinned", ""),
             Self::Boundary(_, _) => ("active", ""),
@@ -1288,11 +1279,7 @@ impl SessionsSidebar {
         })
     }
 
-    fn render_machine_control(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn render_machine_control(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let button = crate::material::toolbar_icon_button(
             HOSTS_BUTTON,
             IconName::Monitor,
@@ -1304,45 +1291,12 @@ impl SessionsSidebar {
         .click(cx, |this, _, window, cx| {
             this.on_manage_hosts(&ManageHosts, window, cx);
         });
-        let radius = crate::material::radius_button(cx);
-        let mark = |button| self.page_origins.mark(HOSTS_BUTTON, radius, button);
-        let Some(lead) = self.sole_host().map(|host| host.store.clone()) else {
-            return mark(button);
-        };
-        let name = crate::machines::host_title(&lead, cx);
-        let detail = if lead.read(cx).is_remote() {
-            Some(crate::remote::connection_label(lead.read(cx), cx))
-        } else {
-            crate::machines::own_name(&lead, cx)
-        };
-        let tooltip = match detail {
-            Some(detail) => ss!("{name}\n{detail}"),
-            None => name,
-        };
-        let dot = crate::motion::step(
-            ("sidebar-hosts", "connection"),
-            cx.theme()
-                .connection_color(&lead.read(cx).connection_state()),
-            window,
-            cx,
-        );
-        h_flex()
-            .gap_xs(cx)
-            .child(mark(
-                button.tooltip(tooltip).child(
-                    crate::material::status_chip_dot(dot)
-                        .absolute()
-                        .top_0()
-                        .right_0(),
-                ),
-            ))
-            .child_if(lead.read(cx).view_only(), || {
-                headers::view_only_mark("sidebar-hosts-view-only".into(), false, cx)
-            })
+        self.page_origins
+            .mark(HOSTS_BUTTON, crate::material::radius_button(cx), button)
             .into_any_element()
     }
 
-    fn render_footer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let usage = crate::material::toolbar_icon_button(
             USAGE_BUTTON,
             IconName::ChartPie,
@@ -1374,7 +1328,7 @@ impl SessionsSidebar {
                 .update(cx, |state, cx| state.open_settings(cx));
         });
         bar("sidebar-footer", Bar::Toolbar, false, cx)
-            .child(self.render_machine_control(window, cx))
+            .child(self.render_machine_control(cx))
             .child(
                 self.page_origins
                     .mark(USAGE_BUTTON, crate::material::radius_button(cx), usage),
@@ -1632,7 +1586,7 @@ impl Render for SessionsSidebar {
                 window,
                 cx,
             ),
-            self.render_footer(window, cx),
+            self.render_footer(cx),
         )
         .into_any_element()
     }
@@ -1704,7 +1658,6 @@ impl SessionsSidebar {
             Self::on_new_space_and_share,
             Self::on_add_project,
             Self::on_sort_projects,
-            Self::on_manage_hosts,
             Self::on_host_settings,
             Self::on_select_machine,
         )

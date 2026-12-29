@@ -10,9 +10,7 @@ impl SessionsSidebar {
         let mut rows = self.grouped_rows_folding(&lists, cx);
         let hosts = self.hosts.len();
         if lists.iter().all(|lists| lists.groups.is_empty()) {
-            let hint = if self.shown_hosts().is_empty() {
-                tr!("remote.path.offline")
-            } else if self.full_scope(cx) {
+            let hint = if self.full_scope(cx) {
                 tr!("sidebar.empty")
             } else {
                 tr!("member.empty_description")
@@ -118,11 +116,7 @@ impl SessionsSidebar {
             settled_count,
             settled_hidden_count,
         } = self.thread_rows(&lists, scope.as_ref(), &Shelf::Recent);
-        let mut visible: Vec<FlatListRow> = lists
-            .iter()
-            .filter(|lists| lists.down)
-            .map(|lists| FlatListRow::Host(lists.host.clone()))
-            .collect();
+        let mut visible = Vec::new();
         for (section, rows) in [
             (ThreadSection::Pinned, &pinned),
             (ThreadSection::Active, &active),
@@ -138,9 +132,7 @@ impl SessionsSidebar {
         let mut folds = vec![1.; visible.len()];
         if pinned.is_empty() && active.is_empty() && settled_count == 0 {
             let no_threads = lists.iter().all(|lists| lists.flat.is_empty());
-            let hint = if self.shown_hosts().is_empty() {
-                tr!("remote.path.offline")
-            } else if !self.full_scope(cx) && no_threads {
+            let hint = if !self.full_scope(cx) && no_threads {
                 if self
                     .shown_hosts()
                     .iter()
@@ -315,14 +307,6 @@ impl SessionsSidebar {
         };
         let scope = frame.scope.clone();
         let listed = match row {
-            FlatListRow::Host(host) => {
-                return div()
-                    .w_full()
-                    .px_2()
-                    .pb(px(2.))
-                    .child(self.render_host_heading(host, None, window, cx))
-                    .into_any_element();
-            }
             FlatListRow::Thread(listed) => listed,
             FlatListRow::Boundary(section, empty) => {
                 return div()

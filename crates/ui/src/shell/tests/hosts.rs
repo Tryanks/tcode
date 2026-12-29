@@ -150,7 +150,8 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     };
 
     reject_auth(&hosts, &key_b, cx);
-    let again = bounds("host-pair-again-host-b", cx);
+    click_settle("sidebar-strip-host-b", cx);
+    let again = bounds("sidebar-pair-again", cx);
     a_unchanged(cx);
     assert_eq!(
         shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)),
@@ -169,7 +170,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     let b = store_on(&shell, "host-b", cx);
     paired_again.come_up(&b, Vec::new(), None, cx);
     settle(cx);
-    assert!(!bound("host-pair-again-host-b", cx));
+    assert!(!bound("sidebar-pair-again", cx));
     assert!(b.read_with(cx, |s, _| s.connection_state().is_connected()));
     a_unchanged(cx);
 

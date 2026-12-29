@@ -527,7 +527,6 @@ sidebar:
   shared_threads_hidden: "Threads of projects a space hides are listed by project."
   project: "Project %{name}"
   host: "Machine %{name}"
-  manage_hosts: "Manage machines"
   scope_all: "All groups"
   scope_groups: "Groups"
   scope_direct: "Directly connected"
