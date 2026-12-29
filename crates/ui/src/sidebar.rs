@@ -35,6 +35,7 @@ use tcode_core::{
     settings::SidebarLayout,
 };
 
+use crate::scroll::StickyHeader;
 use crate::store::{HostKey, SettledHeld, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::{humanize_ago, now_secs};
 use crate::window_drag_area;
@@ -54,6 +55,7 @@ mod thread_row;
 pub(crate) use arrange::thread_carried;
 use arrange::{DropZone, Landing, ThreadDrag};
 use gpui_base::dock::AnyDrag;
+use settled::{keep_in_view, shelf_section};
 
 const USAGE_BUTTON: &str = "sidebar-usage";
 const HOSTS_BUTTON: &str = "sidebar-hosts";

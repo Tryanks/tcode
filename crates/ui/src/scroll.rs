@@ -2,10 +2,12 @@ mod autoscroll;
 pub(crate) mod gesture;
 mod mask;
 mod reveal;
+mod sticky;
 
 pub(crate) use autoscroll::{AutoscrollTarget, MiddleAutoscroll, report_room};
 pub(crate) use gesture::{recorder as gesture_recorder, still_surface, watch};
 pub(crate) use mask::AreaMask;
+pub(crate) use sticky::{StickyHeader, sticky_header};
 
 use crate::dsl::StyledUiExt as _;
 use std::{ops::Range, panic::Location, rc::Rc};
