@@ -528,6 +528,7 @@ sidebar:
   project: "项目 %{name}"
   host: "主机 %{name}"
   manage_hosts: "管理主机"
+  scope_all: "全部主机组"
   thread: "线程 %{title}"
   thread_in_pane: "线程 %{title}，%{place}窗格"
   sort: "排序：%{mode}"
@@ -2238,7 +2239,6 @@ hosts:
   saved: "已添加的主机"
   shared_section: "共享空间"
   empty: "尚未添加任何主机。"
-  disconnect: "断开"
   forget: "移除"
   move_up: "上移"
   move_down: "下移"
@@ -4156,6 +4156,7 @@ html:
 
 machines:
   invisible: "%{machine} 已对主机组隐身，无法从这里打开"
+  hidden: "%{machine} 已在这台设备上隐藏"
   dispatch:
     on_machine: "%{machine} 上的 %{actor}"
     unreachable: "联系不上"

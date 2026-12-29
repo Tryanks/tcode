@@ -69,11 +69,7 @@ fn main() {
                     theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
                     activate: true,
                     setup: ShellSetup {
-                        initial: if local {
-                            Some(tcode_ui::remote::AttachmentTarget::Local)
-                        } else {
-                            tcode_ui::last_host_target(host.as_ref())
-                        },
+                        initial: local.then_some(tcode_ui::remote::AttachmentTarget::Local),
                         initial_pairing_error: None,
                         local: local_transport,
                         local_failure: None,

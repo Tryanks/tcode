@@ -7,7 +7,7 @@ use gpui::{AnyWindowHandle, WindowOptions};
 use tcode_client::host::ClientHost;
 use tcode_core::settings::ThemeMode;
 
-use crate::remote::{AttachmentTarget, ClientAttachment};
+use crate::remote::ClientAttachment;
 use crate::shell::{AppShell, ShellSetup, TogglePalette};
 use crate::theme;
 use crate::window_state::WindowState;
@@ -20,24 +20,6 @@ pub fn flattened_theme_json() -> String {
         .replace("#15171CC7", "#15171C");
     debug_assert_ne!(flattened, THEME_JSON, "canvas colors moved; update flatten");
     flattened
-}
-
-pub fn last_host_target(host: &dyn ClientHost) -> Option<AttachmentTarget> {
-    if matches!(
-        host.load_preferences()
-            .ok()
-            .and_then(|preferences| preferences.workspace)
-            .and_then(|workspace| workspace.scope),
-        Some(tcode_client::host::WorkspaceScope::Empty)
-    ) {
-        return None;
-    }
-    let id = host.last_host_id()?;
-    host.load_hosts()
-        .ok()?
-        .into_iter()
-        .find(|saved| saved.host_id == id)
-        .map(|host| AttachmentTarget::Remote(Box::new(host)))
 }
 
 pub struct ShellOptions {

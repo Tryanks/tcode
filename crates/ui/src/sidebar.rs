@@ -614,7 +614,6 @@ crate::actions!(tcode_sidebar =>
     struct SortProjects(HostKey);
     struct ManageHosts;
     struct HostSettings(HostKey);
-    struct LeaveHost(HostKey);
 );
 
 struct ProjectMenu {
@@ -726,7 +725,6 @@ impl ProjectMenu {
 #[derive(Clone)]
 struct HostMenu {
     host: HostKey,
-    leave: bool,
     projects: Option<Vec<(ProjectKey, String)>>,
     sort: Option<String>,
 }
@@ -753,10 +751,8 @@ impl HostMenu {
                 SortProjects(host.clone()),
             );
         }
-        let menu = menu.separator().when(self.leave, |menu| {
-            menu.menu(tr!("hosts.disconnect"), LeaveHost(host.clone()))
-        });
-        menu.menu(tr!("sidebar.manage_hosts"), ManageHosts)
+        menu.separator()
+            .menu(tr!("sidebar.manage_hosts"), ManageHosts)
     }
 }
 
@@ -1670,7 +1666,6 @@ impl SessionsSidebar {
             Self::on_sort_projects,
             Self::on_manage_hosts,
             Self::on_host_settings,
-            Self::on_leave_host,
         )
     }
 }

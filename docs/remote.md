@@ -192,8 +192,8 @@ members stay with their own machine.
    and lists the devices this machine brings first. If the join finds no
    path to that machine, type its IP address, as when pairing a device.
 3. A desktop joins together with its own window: the window saves every
-   member under the group's card on **Machines** and opens the group side by
-   side (see [Machines side by side](#machines-side-by-side)).
+   member under the group's card on **Machines** and chooses the group (see
+   [Machines side by side](#machines-side-by-side)).
 
 A machine that joins brings only the devices the group has never heard of. A
 device the group removed stays removed, and comes back only by pairing again
@@ -209,8 +209,7 @@ working.
 
 Scan or paste any member's invitation: the device is paired with that
 machine, and the machine tells the others. The device saves every member
-under that group on **Machines** and opens the group's multi-host view without
-mixing in unrelated standalone machines (see
+under that group on **Machines** and chooses the group (see
 [Machines side by side](#machines-side-by-side)). A space link never brings a
 device into the group.
 
@@ -1033,11 +1032,10 @@ is, a phone's browser included.
 
 ## Open a machine
 
-A device's window shows every machine it keeps open side by side, each
-machine's projects and threads its own, never merged; see
-[Machines side by side](#machines-side-by-side). Opening a machine adds it to
-the window; it does not replace the ones already there, except for a space's
-machine, which is shown alone.
+A device's window opens every machine under **Your machines**, each machine's
+projects and threads its own, never merged; see
+[Machines side by side](#machines-side-by-side). Opening a machine never
+closes another.
 
 ### From another desktop
 
@@ -1045,22 +1043,13 @@ machine, which is shown alone.
 2. Under **Add a machine**, choose **Paste an invitation link** and paste the
    machine's invitation link (`tcode://pair?…`). A link that parses is sent at
    once: the page shows **Connecting to the machine…**, and when the machine
-   admits this device it joins the window, which returns to the threads with
-   that machine's section open.
+   admits this device it joins the window, which returns to the threads and
+   shows the group or the machine that was added.
    A failure is shown under the field, and **Connect** retries. When nothing
    found the machine, the page also asks for its IP address (see
    [When nothing finds the machine](#when-nothing-finds-the-machine)).
-3. Choose a machine under **Your machines** to add it to the window. Choosing
-   one the window already shows, or **This machine**, returns to the threads
-   with its section open. A standalone machine's **⋯ → Disconnect** takes
-   that machine out of the window without removing it: it closes only this
-   device's link to that machine, the window's other machines stay open, and
-   Tcode keeps running on every machine. **This machine** cannot be
-   disconnected, and neither can a member of a machine group: a group's
-   machines are the ones its members list. Opening **Machines** by itself
-   opens or closes nothing.
-4. A space's machine is shown alone: choosing it replaces the window's
-   machines with that one, and its **⋯ → Disconnect** brings the others back.
+3. Choose a machine under **Your machines**, or **This machine**, to return to
+   the threads with only that machine's listed.
 
 You can also pair from the desktop executable. Replace the link with the
 machine's current invitation:
@@ -1167,22 +1156,23 @@ the page's scheme, so `https://` pages use `wss://`.
 
 ### Machines side by side
 
-A native window shows one scope at a time
-([`active_scope`](../crates/ui/src/workspace.rs),
-[`members`](../crates/ui/src/workspace.rs)):
+A native window keeps a link to this machine, on a desktop, and to every saved
+machine ([`Device::linked`](../crates/ui/src/workspace.rs)), except:
 
-- **This machine** alone, on a desktop when chosen from **Machines** (or at
-  launch while this machine is not in a group).
-- **One machine** alone: any standalone machine, any individual member clicked
-  under a machine group, or any shared space. Standalone machines never mix
-  into a group's multi-host view.
-- **One machine group** side by side: clicking a group's top row on
-  **Machines** opens every member of that group (including **This machine**
-  when this machine belongs to that group), in the order **⋯ → Move up** and
-  **Move down** give them. A member whose **List it on other devices** is off,
-  or that is invisible to the group, is left out; a link to the first still
-  opens it, and a link to the second opens nothing and says **‹machine› is
-  invisible to the group, so it can't be opened from here**.
+- a machine hidden on this device;
+- a machine that is invisible to every group it is known through.
+
+The scope chooses which of them the thread list shows
+([`ScopeView`](../crates/ui/src/scope.rs)): **All groups**, one group, or one
+machine that is directly linked or a shared space. One machine of the scope
+can be chosen alone. The device remembers both. Changing them closes no link
+and no open thread. A message sent while a group is chosen carries that group
+to the machines in it. Creating or joining a group chooses it.
+
+Opening a thread or a project on a machine the list does not show moves the
+scope to that machine. A link to a machine that is invisible to the group
+opens nothing and says **‹machine› is invisible to the group, so it can't be
+opened from here**; one to a machine hidden here says so as well.
 
 A project link (`tcode-project://<id>@<machine_id>`) to a machine the window
 does not show opens that machine and then starts a thread in the project; if
@@ -1190,18 +1180,14 @@ the project is not there, it says **The linked project isn't on that
 machine.**
 
 On **Machines**, **Your machines** holds a card for each machine group and
-one for the standalone machines: clicking a group's top row opens the
-group's multi-host view, and clicking a member row beneath it opens that
-member alone. Shared spaces are listed apart, under **Shared spaces**.
-Standalone machines and shared spaces open alone. A group member an earlier
-Tcode took out of the group view with **Disconnect** is back in it, with its
-section folded.
+one for the standalone machines: clicking a group's top row chooses the group,
+and clicking a machine chooses that machine. Shared spaces are listed apart,
+under **Shared spaces**.
 
-With one machine the sidebar has no machine headings. With more (a machine
-group view), the **Group by project** layout gives each machine its own
+With one machine the sidebar has no machine headings. With more, the **Group by project** layout gives each machine its own
 section under a heading with its name and connection state; a click on the
 heading folds the section, and the device remembers it. The flat list keeps
-one list in time order across every machine in the group. A heading's **⋯**
+one list in time order across the machines shown. A heading's **⋯**
 menu starts a quick thread or a thread in one of that machine's projects, adds
 a project, sorts the projects, and opens **Machines** with **Manage
 machines**.

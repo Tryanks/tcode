@@ -528,6 +528,7 @@ sidebar:
   project: "プロジェクト %{name}"
   host: "ホスト %{name}"
   manage_hosts: "ホストを管理"
+  scope_all: "すべてのグループ"
   thread: "スレッド %{title}"
   thread_in_pane: "スレッド %{title}、%{place}のペイン"
   sort: "並べ替え：%{mode}"
@@ -2245,7 +2246,6 @@ hosts:
   saved: "追加したホスト"
   shared_section: "共有スペース"
   empty: "まだホストが追加されていません。"
-  disconnect: "切断"
   forget: "削除"
   move_up: "上に移動"
   move_down: "下に移動"
@@ -4163,6 +4163,7 @@ html:
 
 machines:
   invisible: "%{machine} はグループに対して非表示のため、ここからは開けません"
+  hidden: "%{machine} はこのデバイスで非表示です"
   dispatch:
     on_machine: "%{machine} の %{actor}"
     unreachable: "連絡が取れません"

@@ -528,6 +528,7 @@ sidebar:
   project: "Project %{name}"
   host: "Machine %{name}"
   manage_hosts: "Manage machines"
+  scope_all: "All groups"
   thread: "Thread %{title}"
   thread_in_pane: "Thread %{title}, %{place} pane"
   sort: "Sort: %{mode}"
@@ -2245,7 +2246,6 @@ hosts:
   saved: "YOUR MACHINES"
   shared_section: "SHARED SPACES"
   empty: "No machines added yet."
-  disconnect: "Disconnect"
   forget: "Remove"
   move_up: "Move up"
   move_down: "Move down"
@@ -4163,6 +4163,7 @@ html:
 
 machines:
   invisible: "%{machine} is invisible to the group, so it can't be opened from here"
+  hidden: "%{machine} is hidden on this device"
   dispatch:
     on_machine: "%{actor} on %{machine}"
     unreachable: "Cannot be reached"
