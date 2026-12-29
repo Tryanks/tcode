@@ -21,6 +21,7 @@ pub enum Destination {
     SettingsThreadRules,
     SettingsSourceControlHost,
     SettingsHarness,
+    SettingsCollaboration,
     ArrangeThreads,
 }
 
@@ -92,6 +93,7 @@ impl NavigationSnapshot {
                     | Destination::SettingsThreadRules
                     | Destination::SettingsSourceControlHost
                     | Destination::SettingsHarness
+                    | Destination::SettingsCollaboration
                     | Destination::ArrangeThreads
                     | Destination::Pair
                     | Destination::PullRequest
@@ -136,7 +138,8 @@ impl Destination {
             | Self::SettingsSection
             | Self::SettingsThreadRules
             | Self::SettingsSourceControlHost
-            | Self::SettingsHarness => Route::Settings,
+            | Self::SettingsHarness
+            | Self::SettingsCollaboration => Route::Settings,
             Self::Threads
             | Self::Thread
             | Self::Panel
@@ -159,7 +162,8 @@ impl Destination {
             | Self::SettingsSection
             | Self::SettingsThreadRules
             | Self::SettingsSourceControlHost
-            | Self::SettingsHarness => "settings.title",
+            | Self::SettingsHarness
+            | Self::SettingsCollaboration => "settings.title",
         })
         .into()
     }
@@ -181,6 +185,7 @@ pub struct WindowState {
     pub quit_prompt_open: bool,
     pub pending_settings_section: Option<String>,
     pub pending_settings_group: Option<String>,
+    pub(crate) pending_collaboration: Option<crate::collaboration_settings::PlanTarget>,
     pub settings_host: Option<HostKey>,
 }
 
@@ -197,6 +202,7 @@ impl Default for WindowState {
             quit_prompt_open: false,
             pending_settings_section: None,
             pending_settings_group: None,
+            pending_collaboration: None,
             settings_host: None,
         }
     }

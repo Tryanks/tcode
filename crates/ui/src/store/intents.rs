@@ -733,6 +733,33 @@ impl WorkspaceStore {
     pub fn start_scratch_draft(&mut self, cx: &mut Context<Self>) {
         self.create_and_show(Command::StartScratchDraft, true, None, cx);
     }
+    pub(crate) fn start_draft_with_collaboration(
+        &mut self,
+        collaboration_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let command = match self.default_project() {
+            Some(project) => {
+                self.remember_project(Some(project.id.clone()));
+                Command::StartDraft {
+                    project_id: project.id,
+                    cwd: project.root,
+                }
+            }
+            None => Command::StartScratchDraft,
+        };
+        let request = self.command(command, cx);
+        cx.spawn_then(request, move |store, response, cx| match response {
+            Ok(CommandResponse::SessionId(Some(id))) => {
+                store.set_active_collaboration_for(id.clone(), collaboration_id);
+                store.show_thread(id, cx);
+            }
+            Ok(_) => {}
+            Err(error) => cx.emit(tcode_protocol::RuntimeNotification::Error(
+                tcode_protocol::RuntimeError::External(error.message),
+            )),
+        });
+    }
     pub(super) fn fall_back_to_draft(
         &mut self,
         project_id: String,

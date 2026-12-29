@@ -1478,13 +1478,9 @@ impl WorkspaceStore {
             .any(|meta| meta.id == session_id && meta.archived_at.is_none())
     }
 
-    pub(crate) fn open_fallback_draft(&mut self, cx: &mut Context<Self>) {
-        if self.draft_fallback_pending || self.view_only {
-            return;
-        }
+    pub(crate) fn default_project(&self) -> Option<Project> {
         let remembered = self.settings_replica.last_project_id.as_deref();
-        let project = self
-            .index_replica
+        self.index_replica
             .1
             .iter()
             .filter(|project| !project.quick_chat)
@@ -1495,8 +1491,14 @@ impl WorkspaceStore {
                     .iter()
                     .find(|project| !project.quick_chat)
             })
-            .cloned();
-        match project {
+            .cloned()
+    }
+
+    pub(crate) fn open_fallback_draft(&mut self, cx: &mut Context<Self>) {
+        if self.draft_fallback_pending || self.view_only {
+            return;
+        }
+        match self.default_project() {
             Some(project) => self.fall_back_to_draft(project.id, project.root, cx),
             None if self.scope.is_full() => self.fall_back_to_scratch_draft(cx),
             None => {}

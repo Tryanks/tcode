@@ -274,6 +274,7 @@ pub struct SettingsPage {
     acp_panel: Entity<AcpPanel>,
     plugins_panel: Entity<PluginsSettingsPanel>,
     collaborations_panel: Entity<crate::collaboration_settings::CollaborationsPanel>,
+    collaboration_page_scroll: ScrollHandle,
     source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
     connection: Entity<crate::remote::ConnectionSection>,
     group: Entity<crate::remote::GroupSection>,
@@ -507,8 +508,20 @@ impl SettingsPage {
 
         let acp_panel = cx.new(|cx| AcpPanel::new(store.clone(), window, cx));
         let collaborations_panel = cx.new(|cx| {
-            crate::collaboration_settings::CollaborationsPanel::new(store.clone(), window, cx)
+            crate::collaboration_settings::CollaborationsPanel::new(
+                store.clone(),
+                window_state.clone(),
+                window,
+                cx,
+            )
         });
+        let collaboration_pages = cx.subscribe(
+            &collaborations_panel,
+            |page: &mut Self, _, _: &crate::collaboration_settings::PanelEvent, cx| {
+                page.collaboration_page_scroll = ScrollHandle::new();
+                cx.notify();
+            },
+        );
         let content_scroll = ScrollHandle::new();
         let plugins_panel = cx.new(|cx| {
             PluginsSettingsPanel::new(
@@ -573,6 +586,7 @@ impl SettingsPage {
             acp_panel,
             plugins_panel,
             collaborations_panel,
+            collaboration_page_scroll: ScrollHandle::new(),
             source_control_panel,
             connection,
             group,
@@ -624,6 +638,7 @@ impl SettingsPage {
             _source_control_subscription: source_control_subscription,
             _subscriptions: subscriptions,
         };
+        page._subscriptions.push(collaboration_pages);
         page._subscriptions
             .push(cx.subscribe(&home_url_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -850,6 +865,23 @@ impl SettingsPage {
         cx.notify();
     }
 
+    pub(crate) fn open_collaboration(
+        &mut self,
+        target: crate::collaboration_settings::PlanTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.section == Section::Collaboration {
+            self.collaborations_panel
+                .update(cx, |panel, cx| panel.request(target, cx));
+        }
+    }
+
+    fn collaboration_footer(&self, cx: &App) -> Option<gpui::AnyView> {
+        (self.section == Section::Collaboration)
+            .then(|| self.collaborations_panel.read(cx).footer())
+            .flatten()
+    }
+
     fn open_acp_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.acp_panel
             .update(cx, |panel, cx| panel.prepare_to_open(cx));
@@ -1060,6 +1092,9 @@ impl SettingsPage {
             Section::ProjectThreadRules => &self.project_rules_scroll,
             Section::SourceControlHost => &self.source_control_host_scroll,
             Section::Harness => &self.harness_page_scroll,
+            Section::Collaboration if self.collaborations_panel.read(cx).showing_page() => {
+                &self.collaboration_page_scroll
+            }
             _ => &self.content_scroll,
         };
         self.render_content_column(column, scroll, window, cx)
@@ -1355,7 +1390,32 @@ impl SettingsPage {
             self.section = Section::Providers;
             self.harness_page = None;
         }
-        self.render_content(window, cx)
+        if self.section == Section::Collaboration {
+            let paged = self.window_state.read(cx).destination()
+                == crate::window_state::Destination::SettingsCollaboration;
+            if destination == crate::window_state::Destination::SettingsSection && paged {
+                let list = self
+                    .collaborations_panel
+                    .update(cx, |panel, cx| panel.render_list(window, cx));
+                return self.render_content_column(
+                    v_flex().child(list),
+                    &self.content_scroll,
+                    window,
+                    cx,
+                );
+            }
+            if !paged {
+                self.collaborations_panel
+                    .update(cx, |panel, cx| panel.leave(cx));
+            }
+        }
+        let content = self.render_content(window, cx);
+        kids!(
+            v_flex().grow_min_h().w_full(),
+            content,
+            ..self.collaboration_footer(cx)
+        )
+        .into_any_element()
     }
 }
 
@@ -1369,7 +1429,8 @@ impl Render for SettingsPage {
             kids!(
                 v_flex().grow_min().h_full(),
                 if narrow => self.section_menu(cx),
-                self.render_content(window, cx)
+                self.render_content(window, cx),
+                ..self.collaboration_footer(cx)
             )
         )
     }
