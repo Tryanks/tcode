@@ -376,7 +376,11 @@ impl RemotePanel {
 
     pub(super) fn invite_here(&self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(feature = "remote-hosting")]
-        if let Some(own) = own_spaces(cx) {
+        {
+            let Some(own) = own_spaces(cx) else {
+                window.notify_error(tr!("spaces.not_hosting"), cx);
+                return;
+            };
             let groups: Vec<(String, String)> = own
                 .read(cx)
                 .groups()

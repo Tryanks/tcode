@@ -1475,10 +1475,9 @@ impl RemotePanel {
         let create = own_machine(cx).then(|| {
             row_action(Button::new_dbg("hosts-create-group"), compact, cx)
                 .label(t!("create_group"))
-                .on_click(cx.listener(|_, _, window, cx| {
-                    if let Some(spaces) = own_spaces(cx) {
-                        group::open_create(spaces, window, cx);
-                    }
+                .on_click(cx.listener(|_, _, window, cx| match own_spaces(cx) {
+                    Some(spaces) => group::open_create(spaces, window, cx),
+                    None => window.notify_error(tr!("spaces.not_hosting"), cx),
                 }))
         });
         Some(
