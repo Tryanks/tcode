@@ -67,11 +67,6 @@ mod tests {
         .unwrap();
         let templates = stored(&dir);
         assert_eq!(templates.roles[0].mandate, "Edit.");
-        assert!(
-            templates
-                .plans
-                .iter()
-                .any(|plan| plan.id == "parallel-review")
-        );
+        assert_eq!(templates.plans, Templates::bundled().plans);
     }
 }

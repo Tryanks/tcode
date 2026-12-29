@@ -86,27 +86,76 @@ fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &Ap
     }
 }
 
+fn with_templates(
+    store: &Entity<WorkspaceStore>,
+    window: &mut Window,
+    cx: &mut App,
+    open: impl FnOnce(Entity<WorkspaceStore>, Templates, &mut Window, &mut App) + 'static,
+) {
+    use crate::WindowSpawnExt as _;
+    let templates = store.update(cx, |store, cx| store.collaboration_templates(cx));
+    let store = store.clone();
+    window.spawn_then(cx, templates, |templates, window, cx| match templates {
+        Ok(templates) => open(store, templates, window, cx),
+        Err(error) => window.notify_error(error, cx),
+    });
+}
+
 pub(crate) fn open_plan(
     store: &Entity<WorkspaceStore>,
     collaboration: Option<Collaboration>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    use crate::WindowSpawnExt as _;
-    let templates = store.update(cx, |store, cx| store.collaboration_templates(cx));
-    let store = store.clone();
-    window.spawn_then(cx, templates, |templates, window, cx| match templates {
-        Ok(templates) => PlanDialog::open(store, collaboration, templates, None, window, cx),
-        Err(error) => window.notify_error(error, cx),
+    with_templates(store, window, cx, move |store, templates, window, cx| {
+        PlanDialog::open(store, collaboration, templates, None, window, cx);
     });
 }
 
+pub(crate) fn open_swarm(store: &Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) {
+    with_templates(store, window, cx, PlanDialog::swarm);
+}
+
+pub(crate) fn swarm_row(
+    compact: bool,
+    cx: &App,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    kids!(
+        crate::material::accessible_clickable(
+            crate::material::group_row(cx),
+            "collaboration-swarm",
+            Role::Button,
+            t!("templates.swarm"),
+            cx,
+        )
+        .dbg("collaboration-swarm")
+        .relative()
+        .cursor_pointer(),
+        crate::material::row_hover(px(0.), cx),
+        crate::settings_rows::row_labels(
+            t!("templates.swarm"),
+            Some(t!("templates.swarm_hint").into()),
+            Some(
+                div()
+                    .pl_2()
+                    .child(crate::material::chip(t!("templates.section"), cx))
+                    .into_any_element()
+            ),
+            compact,
+            cx,
+        ),
+        crate::muted_icon(IconName::ChevronRight, cx)
+    )
+    .on_click(move |_, window, cx| open(window, cx))
+    .into_any_element()
+}
+
 fn plan_name(plan: &PlanTemplate) -> String {
-    match plan.id.as_str() {
-        "general" => ts!("templates.general"),
-        "parallel-review" => ts!("templates.parallel_review"),
-        _ if !plan.name.trim().is_empty() => plan.name.clone(),
-        _ => plan.id.clone(),
+    if plan.name.trim().is_empty() {
+        plan.id.clone()
+    } else {
+        plan.name.clone()
     }
 }
 
@@ -206,9 +255,18 @@ impl CollaborationsPanel {
         });
     }
 
-    fn plan_menu(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn plan_menu(
+        &self,
+        compact: bool,
+        show_swarm: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let templates = self.templates.as_ref()?;
-        if templates.plans.is_empty() {
+        if !templates
+            .plans
+            .iter()
+            .any(|plan| show_swarm || plan.id != "swarm")
+        {
             return None;
         }
         let panel = cx.entity();
@@ -228,6 +286,7 @@ impl CollaborationsPanel {
                         .templates
                         .iter()
                         .flat_map(|t| &t.plans)
+                        .filter(|plan| show_swarm || plan.id != "swarm")
                         .enumerate()
                         .map(|(index, plan)| {
                             let label = plan_name(plan);
@@ -339,8 +398,13 @@ impl CollaborationsPanel {
             })
             .collect();
         let body = if rows.is_empty() {
+            let panel = cx.entity();
             crate::material::group(cx)
-                .child(crate::material::empty_row(t!("empty"), cx))
+                .child(swarm_row(compact, cx, move |window, cx| {
+                    let panel = panel.read(cx);
+                    let templates = panel.templates.clone().unwrap_or_else(Templates::bundled);
+                    PlanDialog::swarm(panel.store.clone(), templates, window, cx);
+                }))
                 .into_any_element()
         } else {
             crate::material::grouped(rows, cx).into_any_element()
@@ -360,7 +424,7 @@ impl CollaborationsPanel {
                     title.flex_1()
                 }),
                 ..self
-                    .plan_menu(compact, cx)
+                    .plan_menu(compact, !collaborations.is_empty(), cx)
                     .map(|menu| div().pb_1().child(menu)),
                 div().pb_1().child(
                     Button::new_dbg("collaboration-new")
@@ -727,6 +791,22 @@ pub(crate) struct PlanDialog {
 }
 
 impl PlanDialog {
+    fn swarm(
+        store: Entity<WorkspaceStore>,
+        templates: Templates,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let swarm = |plan: &PlanTemplate| plan.id == "swarm";
+        let plan = templates
+            .plans
+            .iter()
+            .find(|plan| swarm(plan))
+            .cloned()
+            .or_else(|| Templates::bundled().plans.into_iter().find(swarm));
+        Self::open(store, None, templates, plan, window, cx);
+    }
+
     fn open(
         store: Entity<WorkspaceStore>,
         collaboration: Option<Collaboration>,
@@ -1774,14 +1854,15 @@ mod tests {
             .expect("saved a team from a repository template");
         assert_eq!(docs.name, "Documentation review");
 
-        let plan = templates
-            .plans
-            .iter()
-            .find(|p| p.id == "parallel-review")
-            .unwrap();
+        let plan = templates.plans.iter().find(|p| p.id == "swarm").unwrap();
         for count in [1, 2] {
-            click(cx, "collaboration-from-template");
-            click(cx, "collaboration-plan-parallel-review");
+            if count == 1 {
+                click(cx, "collaboration-swarm");
+            } else {
+                assert!(cx.debug_bounds("collaboration-swarm").is_none());
+                click(cx, "collaboration-from-template");
+                click(cx, "collaboration-plan-swarm");
+            }
             click(cx, "collaboration-lead-pick");
             click(cx, "settings-model-option-0");
             click(cx, "collaboration-member-add");
@@ -1793,6 +1874,7 @@ mod tests {
             let saved = saved_collaborations(&host);
             assert_eq!(saved.len(), 1, "save with {count} collaborators");
             let team = &saved[0];
+            assert_eq!(team.name, "Swarm");
             assert_eq!(team.lead_mandate, plan.lead);
             assert_eq!(team.members.len(), count);
             if count == 1 {
@@ -1800,6 +1882,11 @@ mod tests {
                     team.members[0].mandate,
                     format!("{}\n{}", plan.members[0].mandate, plan.members[1].mandate)
                 );
+                host.seed_settings(tcode_core::settings::Settings {
+                    collaborations: saved,
+                    ..Default::default()
+                });
+                draw_settled(cx);
             } else {
                 assert_eq!(team.members[0].mandate, plan.members[0].mandate);
                 assert_eq!(team.members[1].mandate, plan.members[1].mandate);

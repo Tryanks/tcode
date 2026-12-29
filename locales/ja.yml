@@ -3506,7 +3506,6 @@ collaborations:
   new: "構成を作成"
   new_name: "新しい構成"
   unnamed: "名称未設定の構成"
-  empty: "協働構成はまだありません。構成では、決定モデルが判断し、ほかのモデルが作業します。"
   footnote: "協働構成はモデルピッカーに表示されます。そこで選ぶと、スレッドで使えます。"
   name_placeholder: "例: フルスタック開発"
   remove: "構成を削除"
@@ -3575,8 +3574,8 @@ collaborations:
   templates:
     section: "テンプレート"
     create: "テンプレートから作成"
-    general: "一般的な協働"
-    parallel_review: "並行開発と独立したレビュー"
+    swarm: "Swarm"
+    swarm_hint: "決定モデルと協働モデルを選び、並行開発と独立したレビューを行います。"
     count: "協働構成のテンプレート %{plans} 件 · 職責テンプレート %{count} 件"
     updated: "バージョン %{date}"
     loading: "読み込み中..."

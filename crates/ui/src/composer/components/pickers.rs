@@ -910,9 +910,14 @@ fn render_model_pane(
         .overflow_y_scroll_area()
         .child(div().w_full().py_2().px_1p5().child(rail_col));
 
-    let current = model_search
-        .read(cx)
-        .value()
+    let query = model_search.read(cx).value();
+    let swarm = (writes_collaborations
+        && all_rows.is_empty()
+        && tr!("collaborations.templates.swarm")
+            .to_lowercase()
+            .contains(&query.to_lowercase()))
+    .then(|| p.clone());
+    let current = query
         .is_empty()
         .then(|| {
             rows.iter()
@@ -978,12 +983,21 @@ fn render_model_pane(
         let layers: Vec<(usize, AnyElement)> = (0..3)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
-                let content = match layer {
-                    0 => crate::material::empty_row(t!("loading_models"), cx).into_any_element(),
-                    1 => crate::material::empty_row(
+                let content = match (layer, &swarm) {
+                    (0, _) => {
+                        crate::material::empty_row(t!("loading_models"), cx).into_any_element()
+                    }
+                    (1, Some(p)) => {
+                        let p = p.clone();
+                        crate::collaboration_settings::swarm_row(compact, cx, move |window, cx| {
+                            p.dismiss(window, cx);
+                            crate::collaboration_settings::open_swarm(&p.store, window, cx);
+                        })
+                    }
+                    (1, None) => crate::material::empty_row(
                         match &unlisted {
                             Some(error) => t!("models_unlisted", error = error),
-                            None if lists_collaborations => tr!("collaborations.empty"),
+                            None if lists_collaborations => tr!("palette.no_matches"),
                             None => t!("no_models"),
                         },
                         cx,
