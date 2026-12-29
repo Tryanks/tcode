@@ -194,6 +194,7 @@ pub(super) enum MenuIcon {
     Mention(tcode_core::mention::MentionRef),
     Command,
     Skill,
+    Fold,
 }
 
 #[derive(Clone, PartialEq)]
@@ -208,6 +209,7 @@ pub(super) enum MenuAccept {
     InsertGoal,
     InsertSideQuestion,
     OpenModelPicker,
+    ShowSettled,
 }
 
 #[derive(Clone, PartialEq)]

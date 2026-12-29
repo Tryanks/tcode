@@ -1879,6 +1879,75 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened(
+    cx: &mut TestAppContext,
+) {
+    let (host, mut status) = attach(cx);
+    let session_id = status.session_id.clone();
+    status.control = Some(tcode_protocol::ControlStatus {
+        self_settle: None,
+        tools_offered: true,
+    });
+    let thread = |id: &str, title: &str| {
+        let mut meta =
+            tcode_core::project::SessionMeta::new(status.provider, std::env::temp_dir(), None);
+        meta.id = id.into();
+        meta.title = title.into();
+        meta
+    };
+    let mut settled = thread("release-plan", "Release plan");
+    settled.settled_at = Some(1);
+    host.seed_index(Vec::new(), vec![thread("release-thread", "Release notes")]);
+    host.seed_status(status);
+    cx.run_until_parked();
+    let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
+    cx.simulate_input("@release");
+    cx.run_until_parked();
+    let (asked, _) = host
+        .queries()
+        .into_iter()
+        .find(|(_, query)| matches!(query, Query::FindSettledSessions { .. }))
+        .expect("asks the host for the settled threads the title names");
+    host.reply_query(
+        asked,
+        Ok(QueryResponse::SettledSessions(
+            tcode_protocol::SessionPage {
+                sessions: vec![settled],
+                ..Default::default()
+            },
+        )),
+    );
+    draw_settled(cx);
+
+    let enter = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.dispatch_action(
+                Box::new(gpui_base::input::Enter {
+                    secondary: false,
+                    shift: false,
+                }),
+                cx,
+            )
+        });
+        draw_settled(cx);
+    };
+    cx.simulate_keystrokes("down");
+    enter(cx);
+    assert_eq!(
+        composer.read_with(cx, |composer, cx| composer.input.read(cx).value()),
+        "@release"
+    );
+    enter(cx);
+    cx.simulate_input("go");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        sent_texts(&host),
+        ["[@Release plan](tcode-thread://release-plan) go"]
+    );
+}
+
+#[gpui::test]
 fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
     cx: &mut TestAppContext,
 ) {

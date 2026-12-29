@@ -120,6 +120,7 @@ mod right_panel;
 mod settled;
 mod side_questions;
 pub(crate) use preview::{PreviewPlace, PreviewReleased};
+pub(crate) use settled::FOUND_SETTLED;
 pub use settled::SettledHeld;
 pub(crate) use side_questions::{SideQuestion, SideQuestionState};
 mod thread;

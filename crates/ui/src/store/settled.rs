@@ -50,7 +50,7 @@ impl Reach {
     }
 }
 
-const FOUND_SETTLED: u32 = 20;
+pub(crate) const FOUND_SETTLED: u32 = 20;
 
 fn cursor(meta: &SessionMeta) -> SettledCursor {
     SettledCursor {
