@@ -882,6 +882,7 @@ fn issuer(page: &Page, cx: &mut App) -> Option<Entity<Spaces>> {
                 && machine.device_access.is_some()
         })
         .find_map(|machine| spaces_on(page, machine, cx))
+        .or_else(|| page.roles.is_some().then(|| page.spaces.clone()))
 }
 
 fn show_here(id: &str, shown: bool) -> AnyElement {

@@ -746,6 +746,34 @@ fn a_group_invitation_is_minted_on_a_member_that_accepts_connections(cx: &mut Te
     assert_eq!(invitations_asked(&den), 0);
 }
 
+#[gpui::test]
+fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let (studio, den) = (linked("studio", cx), linked("den", cx));
+    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
+        saved_member("studio", None),
+        saved_member("den", None),
+    ]);
+    let (panel, _, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![studio.store.clone(), den.store.clone()], cx)
+    });
+    draw_settled(cx);
+    say(&studio, hosting_a_group("studio", true, None));
+    let _ = (studio.drain_outgoing(), den.drain_outgoing());
+
+    click(cx, "host-group-invite-home");
+    assert_eq!(
+        invitations_asked(&studio),
+        0,
+        "den may yet say it accepts connections"
+    );
+    say(&den, hosting_a_group("den", true, None));
+    draw_settled(cx);
+    assert_eq!(invitations_asked(&studio) + invitations_asked(&den), 1);
+    assert!(cx.debug_bounds("hosts-invite-no-issuer").is_none());
+}
+
 #[cfg(feature = "remote-hosting")]
 #[gpui::test]
 fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in(

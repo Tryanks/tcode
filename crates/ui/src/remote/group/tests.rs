@@ -286,25 +286,19 @@ fn an_invitation_another_member_issued_is_not_revoked_on_this_machine(cx: &mut T
 }
 
 #[gpui::test]
-fn a_machine_closed_to_the_group_asks_no_unconnected_member_for_an_invitation(
+fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself(
     cx: &mut TestAppContext,
 ) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
-    let state = |choice| {
-        in_groups(vec![GroupInfo {
-            access: Some(GroupAccess {
-                choice,
-                custom: None,
-            }),
-            ..group_of("desk", &["home", "studio"])
-        }])
-    };
-    let cx = mount(&host, state(GroupChoice::Closed), cx);
-    click(cx, "group-invitation-create");
-    assert_eq!(host.asked(), []);
-
-    host.say(state(GroupChoice::Custom), cx);
+    let closed = in_groups(vec![GroupInfo {
+        access: Some(GroupAccess {
+            choice: GroupChoice::Closed,
+            custom: None,
+        }),
+        ..group_of("desk", &["home", "studio"])
+    }]);
+    let cx = mount(&host, closed, cx);
     click(cx, "group-invitation-create");
     assert_eq!(host.asked(), [in_group("desk", GroupAction::NewInvitation)]);
 }

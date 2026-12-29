@@ -177,10 +177,21 @@ impl InvitationView {
                 Some((spaces, HostingAction::NewInvitation))
             }
             InviteTo::Group { id } => {
-                let spaces = machines
+                let open = machines
                     .iter()
-                    .find(|spaces| spaces.read(cx).admits_group(id))?
-                    .clone();
+                    .find(|spaces| spaces.read(cx).admits_group(id));
+                let member = || {
+                    machines
+                        .iter()
+                        .all(|spaces| spaces.read(cx).loaded())
+                        .then(|| {
+                            machines
+                                .iter()
+                                .find(|spaces| spaces.read(cx).in_group(id).is_some())
+                        })
+                        .flatten()
+                };
+                let spaces = open.or_else(member)?.clone();
                 let action = HostingAction::InGroup {
                     group: id.clone(),
                     action: GroupAction::NewInvitation,
