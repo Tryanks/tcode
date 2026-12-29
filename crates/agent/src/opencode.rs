@@ -37,6 +37,7 @@ const EFFORT: &str = crate::EFFORT_OPTION_ID;
 const AGENT: &str = "agent";
 const INSTRUCTIONS_KEY: &str = "tcode";
 const LISTING_TIMEOUT: Duration = Duration::from_secs(60);
+const USAGE_LIMITS: &str = "/api/experimental/usage/limits";
 const SHELL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {
@@ -80,6 +81,41 @@ pub async fn list_models(
         processes.stop();
         Err(AgentError::Provider(format!(
             "OpenCode did not list its models within {} s",
+            LISTING_TIMEOUT.as_secs()
+        )))
+    })
+    .await
+}
+
+pub async fn read_usage_limits(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+) -> Result<Value, AgentError> {
+    let processes = crate::SessionProcesses::default();
+    let reading = crate::process::unblock({
+        let processes = processes.clone();
+        move || {
+            let mut server = Server::spawn(
+                binary_path.as_deref(),
+                &std::env::temp_dir(),
+                &launch_env,
+                &[],
+                &[],
+                &processes,
+            )?;
+            let limits = server.http.get(USAGE_LIMITS);
+            server.stop();
+            limits.map(|mut answer| match answer.get_mut("data") {
+                Some(data) => data.take(),
+                None => answer,
+            })
+        }
+    });
+    future::or(reading, async {
+        smol::Timer::after(LISTING_TIMEOUT).await;
+        processes.stop();
+        Err(AgentError::Provider(format!(
+            "OpenCode did not report its usage limits within {} s",
             LISTING_TIMEOUT.as_secs()
         )))
     })

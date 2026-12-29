@@ -162,7 +162,10 @@ impl AppState {
             Command::UpdateProfileSettings { profile_id, .. } | Command::DeleteProfile { profile_id }
                 | Command::StartProviderLogin { profile_id } | Command::SubmitProviderLoginCode { profile_id, .. }
                 | Command::CancelProviderLogin { profile_id } | Command::LogoutProvider { profile_id }
+                | Command::RedeemUsageReset { profile_id }
                 if self.settings.resolved_profile(profile_id).is_none() => unknown_profile();
+            Command::RedeemUsageReset { profile_id } if self.providers.usage_checking.contains(profile_id) =>
+                error("usage_busy", "This account's usage is being read or a reset is being redeemed.");
             Command::InstallAcpAgent { id } if self.acp_installing.contains_key(id) =>
                 error("acp_installing", "This agent is already being installed.");
             Command::InstallAcpAgent { id } if !self.acp_marketplace().iter().any(|agent| &agent.id == id) =>

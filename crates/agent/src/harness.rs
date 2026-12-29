@@ -99,6 +99,17 @@ const ANTIGRAVITY_ENDPOINT: Endpoint = Endpoint {
 };
 
 impl ProviderKind {
+    pub fn reads_account_usage(self) -> bool {
+        matches!(
+            self,
+            ProviderKind::ClaudeCode
+                | ProviderKind::Codex
+                | ProviderKind::Antigravity
+                | ProviderKind::Grok
+                | ProviderKind::OpenCode
+        )
+    }
+
     pub fn harness(self) -> HarnessFacts {
         let windows = cfg!(windows);
         let none = HarnessFacts {

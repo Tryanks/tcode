@@ -1,6 +1,7 @@
 use crate::ui_prelude::*;
 use agent::ProviderKind;
 use tcode_core::git::GitAction;
+use tcode_core::usage::UsageResetOutcome;
 use tcode_protocol::{
     GitActionRequest, MergeWorktreeFailure, NoticeSeverity, PluginOperationTarget, RuntimeError,
     RuntimeNotice, RuntimeNotification as RuntimeEvent, RuntimeOperationId, RuntimeToast,
@@ -505,6 +506,43 @@ pub(super) fn present_runtime_toast(toast: &RuntimeToast) -> PresentedRuntimeToa
                 None,
             )
         }
+        RuntimeToast::UsageResetStarted { operation, .. } => (
+            RuntimeToastDisposition::Start(*operation),
+            ToastKind::Loading,
+            tr_s!("usage.resets.redeeming"),
+            None,
+            None,
+        ),
+        RuntimeToast::UsageResetFinished {
+            operation, outcome, ..
+        } => {
+            let (kind, title) = match outcome {
+                UsageResetOutcome::Reset => (ToastKind::Success, tr_s!("usage.resets.redeemed")),
+                UsageResetOutcome::NothingToReset => {
+                    (ToastKind::Info, tr_s!("usage.resets.nothing_to_reset"))
+                }
+                UsageResetOutcome::NoCredit => (ToastKind::Info, tr_s!("usage.resets.no_credit")),
+                UsageResetOutcome::AlreadyRedeemed => {
+                    (ToastKind::Info, tr_s!("usage.resets.already_redeemed"))
+                }
+            };
+            (
+                RuntimeToastDisposition::Finish(*operation),
+                kind,
+                title,
+                None,
+                None,
+            )
+        }
+        RuntimeToast::UsageResetFailed {
+            operation, detail, ..
+        } => (
+            RuntimeToastDisposition::Finish(*operation),
+            ToastKind::Error,
+            tr_s!("usage.resets.failed"),
+            Some(detail.clone()),
+            None,
+        ),
         RuntimeToast::PullRequestWatch { .. } | RuntimeToast::PullRequestStack { .. } => {
             unreachable!("the shell presents pull request toasts")
         }

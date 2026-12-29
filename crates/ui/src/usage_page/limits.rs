@@ -122,7 +122,12 @@ impl UsagePage {
             cx,
         );
         let header = self.usage_card_header(profile_id, name, kind, plan, cx);
-        let reported = usage.filter(|usage| usage.error.is_some() || !usage.windows.is_empty());
+        let reported = usage.filter(|usage| {
+            usage.error.is_some()
+                || !usage.windows.is_empty()
+                || !usage.credits.is_empty()
+                || usage.resets.is_some()
+        });
         let error = crate::motion::shown(
             (card_id.clone(), "error"),
             reported.and_then(|usage| usage.error.clone()),
@@ -177,8 +182,32 @@ impl UsagePage {
                             )
                         },
                     );
-                    kids!(v_flex().w_full(), error, windows.render(v_flex().w_full()))
-                        .into_any_element()
+                    let credits = reported
+                        .into_iter()
+                        .flat_map(|usage| usage.credits.iter())
+                        .map(|credit| {
+                            crate::settings_rows::hairlined(
+                                self.usage_credit_row(credit, now, cx),
+                                cx,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let resets = reported
+                        .and_then(|usage| usage.resets.as_ref())
+                        .map(|resets| {
+                            crate::settings_rows::hairlined(
+                                self.usage_resets_row(profile_id, resets, checking, now, cx),
+                                cx,
+                            )
+                        });
+                    kids!(
+                        v_flex().w_full(),
+                        error,
+                        windows.render(v_flex().w_full()),
+                        ..credits,
+                        ..resets
+                    )
+                    .into_any_element()
                 }
                 slot => kids!(
                     v_flex().w_full(),
@@ -256,6 +285,107 @@ impl UsagePage {
                     .child(crate::usage::amount_label(window, cx))
             ),
             crate::usage::window_bar(ss!("usage-window-{label}"), window, now, cx)
+        )
+        .into_any_element()
+    }
+
+    fn usage_credit_row(
+        &self,
+        credit: &tcode_core::usage::UsageCredit,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let compact = self.window_state.read(cx).compact;
+        kids!(
+            crate::material::group_row_stacked(cx),
+            kids!(
+                gpui_base::h_flex()
+                    .w_full()
+                    .items_start()
+                    .justify_between()
+                    .gap_3(),
+                v_flex()
+                    .gap_0p5()
+                    .child(crate::typography::caption(
+                        fade_text(crate::usage::credit_label(credit)),
+                        cx
+                    ))
+                    .when_some(crate::usage::credit_timing(credit, now), |col, label| {
+                        col.child(crate::typography::secondary(label, compact, cx))
+                    }),
+                div()
+                    .flex_none()
+                    .text_meta_mono(compact, cx)
+                    .child(crate::usage::credit_amount(credit))
+            )
+        )
+        .into_any_element()
+    }
+
+    fn usage_resets_row(
+        &self,
+        profile_id: &str,
+        resets: &tcode_core::usage::UsageResets,
+        checking: bool,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let compact = self.window_state.read(cx).compact;
+        let writable = self.store.read(cx).can_manage_host();
+        let profile_id = profile_id.to_owned();
+        let redeem = (resets.redeemable && writable).then(|| {
+            Button::new(ss!("usage-redeem-reset-{profile_id}"))
+                .ghost_xs()
+                .label(tr!("usage.resets.use"))
+                .loading(checking)
+                .disabled(checking)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let store = this.store.clone();
+                    let profile_id = profile_id.clone();
+                    window.confirm_dialog(
+                        cx,
+                        crate::overlay::ConfirmSpec::new(
+                            tr!("usage.resets.confirm_title"),
+                            tr!("usage.resets.confirm_body"),
+                            tr!("usage.resets.use"),
+                            move |_, cx| {
+                                store.update(cx, |store, _| {
+                                    store.redeem_usage_reset(profile_id.clone())
+                                });
+                                true
+                            },
+                        ),
+                    );
+                }))
+        });
+        kids!(
+            crate::material::group_row_stacked(cx),
+            kids!(
+                gpui_base::h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3(),
+                v_flex()
+                    .gap_0p5()
+                    .child(crate::typography::caption(
+                        fade_text(tr_s!("usage.resets.title")),
+                        cx
+                    ))
+                    .when_some(
+                        crate::usage::expires_label(resets.expires_at, now),
+                        |col, label| {
+                            col.child(crate::typography::secondary(label, compact, cx))
+                        }
+                    ),
+                kids!(
+                    gpui_base::h_flex().flex_none().items_center().gap_2(),
+                    div()
+                        .text_meta_mono(compact, cx)
+                        .child(tr_s!("usage.resets.available", count = resets.available)),
+                    ..redeem
+                )
+            )
         )
         .into_any_element()
     }

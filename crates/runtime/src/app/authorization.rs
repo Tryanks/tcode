@@ -238,7 +238,7 @@ impl AppState {
                     ReportPreviewTabs ReportPreviewInput SetHostToken VerifyHostToken
                     SetProfileSecret UpdateProfileSettings CreateThirdPartyProfile
                     CreateAccountProfile DeleteProfile StartProviderLogin SubmitProviderLoginCode
-                    CancelProviderLogin LogoutProvider UpdateProviders RefreshModels
+                    CancelProviderLogin LogoutProvider RedeemUsageReset UpdateProviders RefreshModels
                     RefreshAcpCatalog InstallAcpAgent CancelAcpInstall RemoveAcpAgent
                     AddCustomAcpAgent UpdateAcpAgent RefreshProviderPlugins InstallProviderPlugin
                     UninstallProviderPlugin SetProviderPluginEnabled UpdateProviderPlugin

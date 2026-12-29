@@ -264,11 +264,14 @@ impl ProviderCatalog {
         };
         if usage.error.is_some()
             && usage.windows.is_empty()
+            && usage.credits.is_empty()
             && let Some(previous) = self.provider_usage.get(&id)
-            && !previous.windows.is_empty()
+            && (!previous.windows.is_empty() || !previous.credits.is_empty())
         {
             usage.fetched_at = previous.fetched_at;
             usage.windows = previous.windows.clone();
+            usage.credits = previous.credits.clone();
+            usage.resets = previous.resets.clone();
             if usage.plan.is_none() {
                 usage.plan = previous.plan.clone();
             }
@@ -1215,6 +1218,60 @@ impl AppState {
         }
     }
 
+    pub fn redeem_usage_reset(&mut self, profile_id: &str, cx: &mut HostCx) {
+        let Some(profile) = self
+            .settings
+            .resolved_profile(profile_id)
+            .filter(|profile| profile.supports_account_usage())
+        else {
+            return;
+        };
+        if !self.providers.usage_checking.insert(profile_id.to_owned()) {
+            return;
+        }
+        let operation = self.next_operation_id();
+        emit_runtime(
+            cx,
+            RuntimeEvent::Toast(RuntimeToast::UsageResetStarted {
+                operation,
+                profile_id: profile_id.to_owned(),
+            }),
+        );
+        let provider = profile.kind;
+        let binary = self.resolve_profile_binary(profile_id);
+        let launch_env = self.prepare_profile_env(profile_id, cx);
+        let profile_id = profile_id.to_owned();
+        let host_cx = cx.clone();
+        HostCx::spawn_detached(cx, async move {
+            let result = match launch_env.await {
+                Ok(launch_env) => {
+                    tcode_services::provider_usage::redeem_usage_reset(provider, binary, launch_env)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            host_cx.enqueue(move |state, cx| {
+                state.providers.usage_checking.remove(&profile_id);
+                let toast = match result {
+                    Ok(outcome) => RuntimeToast::UsageResetFinished {
+                        operation,
+                        profile_id: profile_id.clone(),
+                        outcome,
+                    },
+                    Err(detail) => RuntimeToast::UsageResetFailed {
+                        operation,
+                        profile_id: profile_id.clone(),
+                        detail,
+                    },
+                };
+                emit_runtime(cx, RuntimeEvent::Toast(toast));
+                if let Some(profile) = state.settings.resolved_profile(&profile_id) {
+                    state.refresh_profile_usage(profile, false, None, cx);
+                }
+            });
+        });
+    }
+
     pub(super) fn refresh_session_usage_if_stale(&mut self, session_id: &str, cx: &mut HostCx) {
         let Some(session) = self.resident(session_id) else {
             return;
@@ -2139,6 +2196,21 @@ mod provider_lifecycle_tests {
                 resets_at: Some(1_800_000_000),
             }],
             error: None,
+            credits: vec![tcode_core::usage::UsageCredit {
+                kind: tcode_core::usage::UsageCreditKind::Credits,
+                scope: None,
+                currency: None,
+                balance: Some(4_179.64),
+                used: None,
+                limit: None,
+                unlimited: false,
+                resets_at: None,
+            }],
+            resets: Some(tcode_core::usage::UsageResets {
+                available: 2,
+                expires_at: Some(1_800_500_000),
+                redeemable: true,
+            }),
         };
         catalog.complete_usage("claude".into(), 0, Some(windows.clone()));
         catalog.complete_usage(

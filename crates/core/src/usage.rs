@@ -9,7 +9,18 @@ crate::serde_types! {
     }
     pub enum UsageWindowKind @copy @eq @hash @snake { FiveHour, Weekly, Other { minutes: u32 } }
     pub struct UsageWindow { kind: UsageWindowKind, scope: Option<String>, used_percent: f32, resets_at: Option<u64> }
-    pub struct ProviderUsage @default { fetched_at: u64, plan: Option<String>, windows: Vec<UsageWindow>, error: Option<String> }
+    pub enum UsageCreditKind @copy @eq @hash @snake { Credits, Prepaid, ExtraUsage, OnDemand, Budget }
+    pub struct UsageCredit {
+        kind: UsageCreditKind, ? scope: Option<String>, ? currency: Option<String>,
+        ? balance: Option<f64>, ? used: Option<f64>, ? limit: Option<f64>,
+        ? unlimited: bool, ? resets_at: Option<u64>,
+    }
+    pub struct UsageResets @eq @default { available: u64, ? expires_at: Option<u64>, ? redeemable: bool }
+    pub enum UsageResetOutcome @copy @eq @snake { Reset, NothingToReset, NoCredit, AlreadyRedeemed }
+    pub struct ProviderUsage @default {
+        fetched_at: u64, plan: Option<String>, windows: Vec<UsageWindow>, error: Option<String>,
+        ? credits: Vec<UsageCredit>, ? resets: Option<UsageResets>,
+    }
 }
 
 impl UsageCost {

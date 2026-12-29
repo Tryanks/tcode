@@ -401,6 +401,28 @@ pub async fn read_rate_limits(
     .await
 }
 
+pub async fn redeem_reset_credit(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+    idempotency_key: String,
+) -> Result<Value, AgentError> {
+    with_rpc(
+        binary_path.as_deref(),
+        &launch_env,
+        None,
+        false,
+        async |client| {
+            client
+                .request(
+                    "account/rateLimitResetCredit/consume",
+                    json!({ "idempotencyKey": idempotency_key }),
+                )
+                .await
+        },
+    )
+    .await
+}
+
 async fn initialize(
     stdin: &mut impl Write,
     lines: &Receiver<ChildOutput>,

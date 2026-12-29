@@ -1,6 +1,6 @@
 use crate::material::StatusTone;
 use crate::ui_prelude::*;
-use tcode_core::usage::{UsagePace, UsageWindow, UsageWindowKind};
+use tcode_core::usage::{UsageCredit, UsageCreditKind, UsagePace, UsageWindow, UsageWindowKind};
 
 crate::tr_scope!("usage.");
 
@@ -8,6 +8,9 @@ pub(crate) fn window_label(window: &UsageWindow) -> String {
     let base = match window.kind {
         UsageWindowKind::FiveHour => ts!("window.five_hour"),
         UsageWindowKind::Weekly => ts!("window.weekly"),
+        UsageWindowKind::Other { minutes } if minutes % 1440 == 0 => {
+            ts!("days", count = minutes / 1440)
+        }
         UsageWindowKind::Other { minutes } => {
             ts!("window.minutes", count = minutes)
         }
@@ -16,6 +19,82 @@ pub(crate) fn window_label(window: &UsageWindow) -> String {
         Some(scope) => ts!("window.scoped", window = base, scope = scope),
         None => base,
     }
+}
+
+pub(crate) fn credit_label(credit: &UsageCredit) -> String {
+    let base = match credit.kind {
+        UsageCreditKind::Credits => ts!("credit.credits"),
+        UsageCreditKind::Prepaid => ts!("credit.prepaid"),
+        UsageCreditKind::ExtraUsage => ts!("credit.extra_usage"),
+        UsageCreditKind::OnDemand => ts!("credit.on_demand"),
+        UsageCreditKind::Budget => ts!("credit.budget"),
+    };
+    match &credit.scope {
+        Some(scope) => ts!("window.scoped", window = base, scope = scope),
+        None => base,
+    }
+}
+
+pub(crate) fn credit_amount(credit: &UsageCredit) -> String {
+    let money = |amount: f64| money_label(amount, credit.currency.as_deref());
+    if credit.unlimited && credit.used.is_none() {
+        return ts!("credit.unlimited");
+    }
+    match (credit.balance, credit.used, credit.limit) {
+        (Some(balance), _, _) => money(balance),
+        (None, Some(used), Some(limit)) => {
+            ts!("credit.of", used = money(used), limit = money(limit))
+        }
+        (None, Some(used), None) if credit.unlimited => ts!("credit.no_cap", used = money(used)),
+        (None, Some(used), None) => ts!("credit.used", used = money(used)),
+        (None, None, Some(limit)) => ts!("credit.limit", limit = money(limit)),
+        (None, None, None) => ts!("credit.on"),
+    }
+}
+
+pub(crate) fn credit_timing(credit: &UsageCredit, now: u64) -> Option<String> {
+    resets_label(credit.resets_at, now)
+}
+
+pub(crate) fn expires_label(expires_at: Option<u64>, now: u64) -> Option<String> {
+    let expires_at = expires_at.filter(|at| *at > now)?;
+    Some(ts!(
+        "resets.expires_in",
+        duration = crate::time::format_span(expires_at - now)
+    ))
+}
+
+fn money_label(amount: f64, currency: Option<&str>) -> String {
+    match currency {
+        Some(code) if code.eq_ignore_ascii_case("usd") => {
+            let sign = if amount < 0.0 { "-" } else { "" };
+            format!("{sign}${}", grouped(amount.abs(), 2))
+        }
+        Some(code) => format!("{} {code}", grouped(amount, 2)),
+        None => grouped(amount, if amount.fract() == 0.0 { 0 } else { 2 }),
+    }
+}
+
+fn grouped(amount: f64, decimals: usize) -> String {
+    let text = format!("{amount:.decimals$}");
+    let (whole, fraction) = text
+        .split_once('.')
+        .map_or((text.as_str(), None), |(w, f)| (w, Some(f)));
+    let (sign, digits) = whole
+        .strip_prefix('-')
+        .map_or(("", whole), |digits| ("-", digits));
+    let mut out = String::from(sign);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    if let Some(fraction) = fraction {
+        out.push('.');
+        out.push_str(fraction);
+    }
+    out
 }
 
 fn resets_label(resets_at: Option<u64>, now: u64) -> Option<String> {
