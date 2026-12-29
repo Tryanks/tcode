@@ -65,6 +65,39 @@ impl ResidentSessions {
 
 const DELETED_DRAFTS_KEPT: usize = 8;
 
+fn busy_work(session: &ActiveSession) -> Vec<&'static str> {
+    let running = session.background_work();
+    let subagents = if running == 0 {
+        0
+    } else {
+        session
+            .background_statuses()
+            .iter()
+            .filter(|status| !status.ended && status.task.kind == agent::BackgroundKind::Agent)
+            .count()
+    };
+    [
+        (session.has_live_run(), "a running turn"),
+        (subagents > 0, "a running subagent"),
+        (running > subagents, "background work"),
+        (
+            !session.timeline.pending_approvals.is_empty(),
+            "a pending approval",
+        ),
+        (
+            session
+                .timeline
+                .pending_user_input
+                .as_ref()
+                .is_some_and(|input| input.delivery.is_blocking()),
+            "a question waiting for its answer",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(holds, what)| holds.then_some(what))
+    .collect()
+}
+
 impl AppState {
     pub(super) fn advance_decision_revision(&mut self, id: &str) {
         let revision = self.decision_revisions.entry(id.to_owned()).or_default();
@@ -1183,10 +1216,20 @@ impl AppState {
     }
 
     pub(super) fn settle_thread_busy(&self, id: &str) -> bool {
-        self.thread_busy(id)
-            || self
-                .resident(id)
-                .is_some_and(|session| !session.queue.is_empty())
+        !self.settle_waits_for(id).is_empty()
+    }
+
+    pub(super) fn settle_waits_for(&self, id: &str) -> Vec<String> {
+        let Some(session) = self.resident(id) else {
+            return Vec::new();
+        };
+        let mut waits: Vec<String> = busy_work(session).into_iter().map(Into::into).collect();
+        match session.queue.len() {
+            0 => {}
+            1 => waits.push("1 queued message".into()),
+            queued => waits.push(format!("{queued} queued messages")),
+        }
+        waits
     }
 
     pub(super) fn record_new_meta(&mut self, meta: &SessionMeta, cx: &mut HostCx) {
@@ -1211,14 +1254,7 @@ impl AppState {
 
     pub(super) fn thread_busy(&self, id: &str) -> bool {
         self.resident(id).is_some_and(|session| {
-            session.has_live_run()
-                || session.background_work() > 0
-                || !session.timeline.pending_approvals.is_empty()
-                || session
-                    .timeline
-                    .pending_user_input
-                    .as_ref()
-                    .is_some_and(|input| input.delivery.is_blocking())
+            !busy_work(session).is_empty()
                 || session
                     .queue
                     .iter()

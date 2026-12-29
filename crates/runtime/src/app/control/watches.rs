@@ -7,21 +7,12 @@ use tcode_core::notice::{CONTROL_CALLBACK_PREFIX, control_header};
 #[derive(Serialize)]
 struct WatchAnswer<'a> {
     id: &'a str,
-    thread_ids: &'a [String],
-    events: &'a BTreeSet<WatchEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_ids: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events: Option<&'a BTreeSet<WatchEvent>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<BatchResult>,
-}
-
-impl<'a> From<&'a ControlWatch> for WatchAnswer<'a> {
-    fn from(watch: &'a ControlWatch) -> Self {
-        Self {
-            id: &watch.id,
-            thread_ids: &watch.thread_ids,
-            events: &watch.events,
-            skipped: Vec::new(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -127,7 +118,7 @@ impl AppState {
                 .iter()
                 .find(|watch| watch.id == request_id)
         }) {
-            return Ok(serde_json::json!(WatchAnswer::from(watch)));
+            return Ok(serde_json::json!({ "id": watch.id }));
         }
         let (targets, skipped) = self.prepare_watch_targets(caller, params.thread_ids);
         let thread_ids: Vec<String> = targets.into_iter().map(|(id, _)| id).collect();
@@ -144,8 +135,10 @@ impl AppState {
             machine: None,
         };
         let answer = serde_json::json!(WatchAnswer {
+            id: &watch.id,
+            thread_ids: None,
+            events: None,
             skipped,
-            ..WatchAnswer::from(&watch)
         });
         let detail = watch.id.clone();
         let watched = watch.thread_ids.clone();
@@ -198,8 +191,8 @@ impl AppState {
         }
         serde_json::json!(WatchAnswer {
             id: &id,
-            thread_ids: &watched,
-            events: &events,
+            thread_ids: Some(&watched),
+            events: Some(&events),
             skipped,
         })
     }
@@ -415,7 +408,7 @@ impl AppState {
                 .approval_requests(&target.id)
                 .last()
                 .map(|request| one_line(&approval_request_summary(request))),
-            WatchEvent::Settled => target.settled_at.map(|at| format!("at {at}")),
+            WatchEvent::Settled => target.settled_at.map(|at| format!("at {}", unix_ms(at))),
             WatchEvent::PrChanged => {
                 let states: Vec<String> = tcode_core::pull_request::watched(&target.pull_requests)
                     .map(|link| {

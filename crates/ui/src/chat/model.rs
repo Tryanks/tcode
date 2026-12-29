@@ -1417,6 +1417,50 @@ pub(in crate::chat) mod tests {
     }
 
     #[test]
+    fn what_a_control_answer_no_longer_echoes_is_taken_from_the_call() {
+        use super::super::tools::threads::{Outcome, outbound, start};
+        let answered = |tool: &str, input, answer: &str| {
+            tool_call(
+                "call",
+                &format!("mcp__tcode_control__{tool}"),
+                input,
+                ItemStatus::Completed,
+                Some(answer),
+                vec![],
+            )
+        };
+        let entry = answered(
+            "start_thread",
+            serde_json::json!({"title": "Check the build", "subagent": true}),
+            r#"{"thread_id":"child","cwd":"/tmp"}"#,
+        );
+        let started = start(&entry).unwrap();
+        assert_eq!(
+            (started.title.as_deref(), started.subagent),
+            (Some("Check the build"), true)
+        );
+
+        let entry = answered(
+            "notify_when",
+            serde_json::json!({"thread_ids": ["peer", "gone"], "events": ["idle"]}),
+            r#"{"id":"w1","skipped":[{"target":"gone","outcome":"skipped","reason":"unknown_thread"}]}"#,
+        );
+        let outcomes: Vec<_> = outbound(&entry)
+            .unwrap()
+            .targets
+            .into_iter()
+            .map(|target| target.outcome)
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                Some(Outcome::Applied(None)),
+                Some(Outcome::NotApplied("unknown_thread".into()))
+            ]
+        );
+    }
+
+    #[test]
     fn thread_writes_stand_as_outbound_rows_and_receipts_are_not_drawn() {
         let control = |id: &str, tool: &str, input: serde_json::Value| {
             tool_call(

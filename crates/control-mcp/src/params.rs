@@ -173,7 +173,7 @@ param_types! {
         thread_id: String,
         key: String => "PR key from get_thread or URL.",
     }
-    struct ListProvidersParams @default @schema {}
+    struct ListProvidersParams @default @schema { ? usage_only: bool => "Only each profile's identity and usage windows." }
     struct GetSettingsParams @default @schema { ? keys: Vec<String> => "Default: all." }
     struct ReviewCandidatesParams @default @schema {
         ? scope: ControlScope => SCOPE,
@@ -186,7 +186,7 @@ param_types! {
         ? expect: Expect => "Skip this item as changed_since_preview when the thread no longer matches.",
     }
     struct UpdateThreadsParams @schema {
-        changes: Vec<ThreadChange> => "Applied in order; one result per change.",
+        changes: Vec<ThreadChange> => "Applied in order.",
         ? dry_run: bool => "Change nothing; lists side effects of settle and unsettle only.",
     }
     struct SettleSelfParams @schema {
@@ -204,28 +204,29 @@ param_types! {
         ? model: String => "Model id from list_providers (omit for default; refused for acp).",
         ? profile: String => "Profile id from list_providers; omit for built-in.",
         ? collaboration: String => "Collaboration id from get_settings; omit provider, model and profile. The new thread runs as its lead and starts its collaborators as subagents; one of kind dual starts none, its two models take turns in that thread.",
-        ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (e.g. reasoningEffort; acp:model / acp:cfg:<id> for acp). Permission mode is refused.",
+        ? options: serde_json::Map<String, serde_json::Value> => "Option ids and values from list_providers. Permission mode is refused.",
         ? title: String => "Thread title; omit to auto-title.",
         message: String,
+        ? notify: Vec<WatchEvent> => "Watch the new thread as notify_when does; needless for a subagent.",
         ? attachments: Vec<String> => "Image paths already inside a thread's attachments folder.",
         request_id: String => "Same request_id reuses the existing start even across host restarts.",
     }
     struct StartThreadOnMachineParams @schema {
         machine: String => "Target machine id from list_machines.",
         project_id: String => "Project id on that machine from list_projects.",
-        ? cwd: String => "Relative cwd inside the project root.",
-        ? workspace: Workspace => "local or worktree (subagents only).",
-        ? subagent: bool => "Start as this thread's subagent (default false).",
-        ? provider: String => "Provider id from list_providers on that machine; omit only with collaboration.",
-        ? acp_agent: String => "ACP agent id on that machine; only for provider=acp.",
-        ? model: String => "Model id from list_providers on that machine (refused for acp).",
-        ? profile: String => "Profile id on that machine.",
-        ? collaboration: String => "Collaboration id on that machine; omit provider, model, profile and subagent. The new thread leads it there.",
-        ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (never permission mode).",
-        ? title: String => "Thread title; omit to auto-title.",
-        message: String => "First message text.",
+        ? cwd: String,
+        ? workspace: Workspace,
+        ? subagent: bool,
+        ? provider: String,
+        ? acp_agent: String,
+        ? model: String,
+        ? profile: String,
+        ? collaboration: String => "Collaboration id on that machine; omit provider, model, profile and subagent.",
+        ? options: serde_json::Map<String, serde_json::Value>,
+        ? title: String,
+        message: String,
         ? attachments: Vec<String> => "Image paths already in a thread's attachments folder on this machine; sent with the message.",
-        request_id: String => "Idempotency key for safe retries.",
+        request_id: String,
     }
 }
 
@@ -245,6 +246,7 @@ impl StartThreadOnMachineParams {
             options: self.options,
             title: self.title,
             message: self.message,
+            notify: None,
             attachments: self.attachments,
             request_id: self.request_id,
         }
@@ -369,6 +371,8 @@ param_types! {
         ! subagent: bool,
         /// The branch of a subagent's dedicated worktree, whose path is `cwd`.
         ? worktree_branch: String,
+        /// The id of the watch `notify` registered.
+        ? watch: String,
     }
     struct BatchResponse { results: Vec<BatchResult> }
     enum SendDelivery @copy @snake { Steering, Starting, Joining, Queued, QueuedUnsupported, Scheduled }

@@ -92,15 +92,11 @@ pub(in crate::chat) fn start(entry: &TimelineEntry) -> Option<Start<'_>> {
             .and_then(|answer| string(answer, key))
             .map(str::to_owned)
     };
-    let subagent = match &answer {
-        Some(answer) => answer.get("subagent") == Some(&Value::Bool(true)),
-        None => input.get("subagent") == Some(&Value::Bool(true)),
-    };
     Some(Start {
         provider: string(input, "provider"),
         title: answered("title").or_else(|| string(input, "title").map(one_line)),
         message: string(input, "message"),
-        subagent,
+        subagent: input.get("subagent") == Some(&Value::Bool(true)),
         thread_id: answered("thread_id"),
         running: call.status == ItemStatus::InProgress,
         output: call.output,
@@ -255,10 +251,9 @@ pub(in crate::chat) fn outbound(entry: &TimelineEntry) -> Option<Outbound<'_>> {
             })
             .unwrap_or_default(),
     };
-    let watched = answer
+    let watching = answer
         .as_ref()
-        .map(|answer| strings(answer, "thread_ids"))
-        .unwrap_or_default();
+        .is_some_and(|answer| string(answer, "id").is_some());
     let targets = ids
         .iter()
         .enumerate()
@@ -276,7 +271,7 @@ pub(in crate::chat) fn outbound(entry: &TimelineEntry) -> Option<Outbound<'_>> {
                 });
             let outcome = match (kind, result) {
                 (_, Some(result)) => outcome(result),
-                (OutboundKind::Watch, None) if watched.contains(id) => Some(Outcome::Applied(None)),
+                (OutboundKind::Watch, None) if watching => Some(Outcome::Applied(None)),
                 _ => None,
             };
             Target {

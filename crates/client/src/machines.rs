@@ -45,11 +45,17 @@ pub enum MachineCall {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MachineStanding {
+    pub roles: MachineRoles,
+    pub grouped: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct MachineLink {
     serving: Arc<Mutex<Option<async_channel::Sender<MachineCall>>>>,
     served: Arc<Mutex<Vec<async_channel::Sender<()>>>>,
-    roles: Arc<Mutex<(MachineRoles, Vec<async_channel::Sender<MachineRoles>>)>>,
+    standing: Arc<Mutex<(MachineStanding, Vec<async_channel::Sender<MachineStanding>>)>>,
 }
 
 impl MachineLink {
@@ -83,22 +89,22 @@ impl MachineLink {
         receiver
     }
 
-    pub fn set_roles(&self, roles: MachineRoles) {
-        let mut held = self.roles.lock().unwrap();
-        if held.0 == roles {
+    pub fn set_standing(&self, standing: MachineStanding) {
+        let mut held = self.standing.lock().unwrap();
+        if held.0 == standing {
             return;
         }
-        held.0 = roles;
-        held.1.retain(|watcher| watcher.try_send(roles).is_ok());
+        held.0 = standing;
+        held.1.retain(|watcher| watcher.try_send(standing).is_ok());
     }
 
-    pub fn roles(&self) -> MachineRoles {
-        self.roles.lock().unwrap().0
+    pub fn standing(&self) -> MachineStanding {
+        self.standing.lock().unwrap().0
     }
 
-    pub fn role_changes(&self) -> async_channel::Receiver<MachineRoles> {
+    pub fn standing_changes(&self) -> async_channel::Receiver<MachineStanding> {
         let (sender, receiver) = async_channel::unbounded();
-        self.roles.lock().unwrap().1.push(sender);
+        self.standing.lock().unwrap().1.push(sender);
         receiver
     }
 
@@ -177,20 +183,19 @@ mod tests {
     #[test]
     fn every_role_change_reaches_a_listener_that_wakes_after_it_was_undone() {
         let link = MachineLink::new();
-        let all = MachineRoles {
-            inbound: Inbound::All,
-            ..MachineRoles::default()
+        let taking = |inbound| MachineStanding {
+            roles: MachineRoles {
+                inbound,
+                ..MachineRoles::default()
+            },
+            grouped: true,
         };
-        link.set_roles(all);
-        let changes = link.role_changes();
-        let off = MachineRoles {
-            inbound: Inbound::Off,
-            ..all
-        };
-        link.set_roles(off);
-        link.set_roles(all);
+        link.set_standing(taking(Inbound::All));
+        let changes = link.standing_changes();
+        link.set_standing(taking(Inbound::Off));
+        link.set_standing(taking(Inbound::All));
         let seen: Vec<Inbound> = std::iter::from_fn(|| changes.try_recv().ok())
-            .map(|roles| roles.inbound)
+            .map(|standing| standing.roles.inbound)
             .collect();
         assert_eq!(seen, [Inbound::Off, Inbound::All]);
     }

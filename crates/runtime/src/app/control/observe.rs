@@ -1,3 +1,4 @@
+use super::start_options::{ModelOptions, StartOptions};
 use super::*;
 use crate::app::snapshots::ActivityProjection;
 use control_mcp::{
@@ -9,11 +10,15 @@ use std::collections::BTreeMap;
 use tcode_core::control::{
     AgentAccess, AgentGrant, FollowUp, ModelGrant, SettlementAutomation, StartedBy,
 };
-use tcode_core::pull_request::{PullRequestKey, PullRequestState, ThreadPullRequestLink};
+use tcode_core::pull_request::{
+    PullRequestKey, PullRequestState, PullRequestSyncError, ThreadPullRequestLink,
+};
 use tcode_core::settings::provider_key;
+use tcode_core::usage::ProviderUsage;
 use tcode_services::session_search::{SearchFilter, SearchKind, ThreadHits};
-use tcode_services::thread_index::{fence, redact};
+use tcode_services::thread_index::{IndexedLog, fence, redact};
 
+const CHILDREN_LISTED: usize = 3;
 const PAGE_LIMIT: u32 = 50;
 const PAGE_CAP: u32 = 100;
 const SEARCH_LIMIT: u32 = 20;
@@ -33,8 +38,8 @@ control_dtos! {
     struct ThreadRow @debug @clone {
         id: String, title: String, ?project_id: String, provider: &'static str,
         ?profile_id: String, ?acp_agent_id: String, ?model: String, state: ThreadState,
-        ?settled_at: u64, ?archived_at: u64, pinned: bool, ?follow_up: FollowUp,
-        parked: bool, ?last_activity_at: u64, ?last_human_message_at: u64,
+        ?status: &'static str, ?settled_at: u64, ?archived_at: u64, !pinned: bool,
+        ?follow_up: FollowUp, !parked: bool, ?last_activity_at: u64, ?last_human_message_at: u64,
         ?parent_session_id: String, *pull_requests: PullRequestRow,
         ?started_by: StartedBy, ?worktree: WorktreeFacts,
     }
@@ -45,14 +50,14 @@ control_dtos! {
     }
     pub(super) struct SettlementExplanation @debug @clone {
         would_auto_settle: bool, ?due_at: u64, reasons: Vec<&'static str>,
-        *running_on_machines: String, rule: SettlementRuleFacts,
+        *running_on_machines: String, ?rule: SettlementRuleFacts,
     }
     struct QueueCounts @debug @default { human: usize, agent: usize, server: usize, scheduled: usize }
     struct PendingApproval @debug { id: String, kind: &'static str, options: Vec<ApprovalChoice> }
     struct ApprovalChoice @debug { id: String, label: String, kind: agent::ApprovalOptionKind }
     struct PendingInput @debug { request_id: String, questions: usize }
     struct Lineage @debug {
-        *children: String, pending_fork: bool,
+        *children: String, ?children_total: usize, pending_fork: bool,
         ?forked_from: String, ?imported_from: String, native_subagent: bool, ?workflow_run: String,
         ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
     }
@@ -61,7 +66,7 @@ control_dtos! {
         #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
         activity: SessionActivity, queue: QueueCounts, *pending_approvals: PendingApproval,
         ?pending_input: PendingInput, ?control: tcode_protocol::ControlStatus,
-        lineage: Lineage, ?report: tcode_core::settlement::AgentReport,
+        lineage: Lineage, ?last_reply: String, ?omitted: String, ?report: tcode_core::settlement::AgentReport,
         *watches: tcode_core::control::ControlWatch, *terminals: TerminalRow,
     }
     struct SearchHitRow @debug { anchor: String, turn: usize, kind: SearchKind, ?ts: u64, snippet: String }
@@ -91,8 +96,18 @@ control_dtos! {
         manual_compaction: bool, ?goals: GoalFacts, per_turn_effort: bool,
         mcp_servers: bool, native_computer_use: bool,
     }
+    struct ProfileStatus @debug {
+        installed: bool, ?version: String, ?status: tcode_core::provider_status::ProviderStatusKind,
+        ?auth: tcode_core::provider_status::ProviderAuth,
+        ?diagnostic: tcode_core::provider_status::ProviderProbeDiagnostic, ?message: String,
+        !checking: bool, ?login: tcode_core::provider_status::ProviderLogin, ?supported_from: String,
+    }
+    struct UsageRow @debug {
+        id: String, display_name: String, ?email: String, ?usage: tcode_core::usage::ProviderUsage,
+    }
+    struct ProviderUsageRow @debug { kind: &'static str, profiles: Vec<UsageRow> }
     struct ProfileRow @debug {
-        id: String, display_name: String, ?status: ProviderSnapshot,
+        id: String, display_name: String, ?status: ProfileStatus,
         ?usage: tcode_core::usage::ProviderUsage, *env_names: String,
         *custom_models: String, *hidden_models: String, ?startable_models: Vec<String>,
     }
@@ -100,11 +115,16 @@ control_dtos! {
         ?installed: String, ?latest: String, update_available: bool, ?latest_error: String,
         checking: bool, updating: bool, ?update_command: String, update_requires_terminal: bool,
     }
-    struct AcpAgentRow @debug { id: String, name: String, version: String }
+    struct AcpAgentRow @debug {
+        id: String, name: String, version: String,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")] options: StartOptions,
+    }
     struct ProviderRow @debug {
         kind: &'static str, caps: CapsFacts, ?version: VersionFacts,
         *models: String, ?default_model: String,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")] model_names: BTreeMap<String, String>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")] options: StartOptions,
+        *model_options: ModelOptions,
         models_loading: bool, ?models_error: String,
         *profiles: ProfileRow, *acp_agents: AcpAgentRow,
     }
@@ -244,11 +264,70 @@ pub(super) fn find_pull_request<'a>(
     meta: &'a SessionMeta,
     key: &str,
 ) -> Option<&'a ThreadPullRequestLink> {
-    let key = key.trim();
+    let name = key.trim();
     meta.pull_requests
         .iter()
         .filter(|link| link.visible())
-        .find(|link| pull_request_label(&link.key) == key || link.url == key)
+        .find(|link| {
+            let key = &link.key;
+            [
+                pull_request_label(key),
+                format!("{}#{}", key.repository, key.number),
+            ]
+            .iter()
+            .chain([&link.url])
+            .any(|known| known.eq_ignore_ascii_case(name))
+        })
+}
+
+fn link_in_ms(link: &ThreadPullRequestLink) -> ThreadPullRequestLink {
+    let mut link = link.clone();
+    link.linked_at = link.linked_at.map(unix_ms);
+    if let Some(snapshot) = &mut link.snapshot {
+        snapshot.synced_at = unix_ms(snapshot.synced_at);
+    }
+    if let Some(PullRequestSyncError::RateLimited { retry_at }) = &mut link.sync_error {
+        *retry_at = unix_ms(*retry_at);
+    }
+    link
+}
+
+fn usage_in_ms(usage: &ProviderUsage) -> ProviderUsage {
+    let mut usage = usage.clone();
+    usage.fetched_at = unix_ms(usage.fetched_at);
+    for window in &mut usage.windows {
+        window.resets_at = window.resets_at.map(unix_ms);
+    }
+    usage
+}
+
+fn last_reply(store: &SessionStore, thread_id: &str) -> std::io::Result<Option<u64>> {
+    let starts = store
+        .turn_index(thread_id)?
+        .map_or_else(Vec::new, |index| index.starts);
+    let mut turns = 1;
+    loop {
+        let from = starts
+            .len()
+            .checked_sub(turns)
+            .and_then(|turn| starts.get(turn).copied())
+            .unwrap_or(0);
+        let log = IndexedLog::build(&store.read_rows(thread_id, from..u64::MAX)?);
+        let reply = log
+            .entries()
+            .filter(|(_, entry)| {
+                matches!(
+                    entry.content,
+                    EntryContent::Item(ItemContent::AssistantMessage { .. })
+                )
+            })
+            .last()
+            .map(|(position, _)| position);
+        if reply.is_some() || from == 0 {
+            return Ok(reply);
+        }
+        turns *= 2;
+    }
 }
 
 fn thread_state(meta: &SessionMeta) -> ThreadState {
@@ -449,13 +528,16 @@ impl AppState {
                         ThreadState::Active => active += 1,
                     }
                 }
-                serde_json::json!({
+                let mut listed = serde_json::json!({
                     "id": project.id,
-                    "name": project.name,
                     "root": project.root,
                     "quick_chat": project.quick_chat,
                     "threads": { "active": active, "settled": settled, "archived": archived },
-                })
+                });
+                if (project.root.file_name()).is_none_or(|folder| folder != project.name.as_str()) {
+                    listed["name"] = project.name.as_str().into();
+                }
+                listed
             })
             .collect();
         Ok(serde_json::json!({ "projects": projects }))
@@ -479,10 +561,14 @@ impl AppState {
             acp_agent_id: meta.acp_agent_id.clone(),
             model: meta.model.clone(),
             state: thread_state(meta),
-            settled_at: meta.settled_at,
-            archived_at: meta.archived_at,
+            status: None,
+            settled_at: meta.settled_at.map(unix_ms),
+            archived_at: meta.archived_at.map(unix_ms),
             pinned: meta.pinned_at.is_some(),
-            follow_up: meta.follow_up.clone(),
+            follow_up: meta.follow_up.clone().map(|mut follow_up| {
+                follow_up.since = unix_ms(follow_up.since);
+                follow_up
+            }),
             parked: meta.parked_at.is_some(),
             last_activity_at: activity.and_then(|activity| activity.last_activity_at()),
             last_human_message_at: activity.and_then(|activity| activity.last_human_message_at),
@@ -577,12 +663,14 @@ impl AppState {
             running_on_machines: crate::app::machines::running_remote_children(meta)
                 .map(|child| format!("{}@{}", child.thread_id, child.machine))
                 .collect(),
-            rule: SettlementRuleFacts {
-                after_days: rule.after_days,
-                after_days_source: source(rule.after_days_from_project),
-                on_merge: rule.on_merge,
-                on_merge_source: source(rule.on_merge_from_project),
-            },
+            rule: (rule.after_days_from_project || rule.on_merge_from_project).then(|| {
+                SettlementRuleFacts {
+                    after_days: rule.after_days,
+                    after_days_source: source(rule.after_days_from_project),
+                    on_merge: rule.on_merge,
+                    on_merge_source: source(rule.on_merge_from_project),
+                }
+            }),
         }
     }
 
@@ -639,10 +727,21 @@ impl AppState {
         let next_cursor = (page.len() > shown.len())
             .then(|| shown.last().map(|(at, meta)| format!("{at}:{}", meta.id)))
             .flatten();
+        let projection = ActivityProjection::new(self);
         let mut threads: Vec<ThreadRow> = shown
             .iter()
             .map(|(_, meta)| {
                 let mut row = self.thread_row(meta);
+                let activity = projection.session_activity(meta, self.resident(&meta.id));
+                row.status = if activity.waiting_for_approval {
+                    Some("waiting_for_approval")
+                } else if activity.waiting_for_input {
+                    Some("waiting_for_input")
+                } else if activity.working || activity.turn_running {
+                    Some("running")
+                } else {
+                    None
+                };
                 if include_worktree {
                     row.worktree = Some(worktree_facts(meta));
                 }
@@ -682,10 +781,11 @@ impl AppState {
         caller: &Caller,
         params: GetThreadParams,
         cx: &mut HostCx,
-    ) -> Result<serde_json::Value, String> {
-        let meta = self
-            .find_meta(&params.thread_id)
-            .ok_or_else(|| format!("unknown thread: {}", params.thread_id))?;
+    ) -> Answer {
+        let Some(meta) = self.find_meta(&params.thread_id) else {
+            return Answer::Now(Err(format!("unknown thread: {}", params.thread_id)));
+        };
+        let written = self.store_write_barrier(cx);
         let projection = ActivityProjection::new(self);
         let resident = self.resident(&meta.id);
         let mut queue = QueueCounts::default();
@@ -710,9 +810,18 @@ impl AppState {
             .collect();
         let mut thread = self.thread_row(&meta);
         thread.worktree = Some(worktree_facts(&meta));
-        let detail = ThreadDetail {
+        let mut activity = projection.session_activity(&meta, resident);
+        activity.wakes.scheduled_at = activity.wakes.scheduled_at.map(unix_ms);
+        let mut children: Vec<String> = self
+            .child_session_ids(&meta.id)
+            .into_iter()
+            .filter(|child| self.reaches_thread(caller, child))
+            .collect();
+        let children_total = (children.len() > CHILDREN_LISTED).then_some(children.len());
+        children.truncate(CHILDREN_LISTED);
+        let mut detail = ThreadDetail {
             settlement: self.settlement_explanation(&meta, cx.clock().unix_millis(), &projection),
-            activity: projection.session_activity(&meta, resident),
+            activity,
             queue,
             pending_approvals: resident
                 .into_iter()
@@ -737,13 +846,15 @@ impl AppState {
                     request_id: input.request_id.clone(),
                     questions: input.questions.len(),
                 }),
-            control: self.control_status(&meta),
+            control: self.control_status(&meta).map(|mut control| {
+                if let Some(grant) = &mut control.self_settle {
+                    grant.granted_at = unix_ms(grant.granted_at);
+                }
+                control
+            }),
             lineage: Lineage {
-                children: self
-                    .child_session_ids(&meta.id)
-                    .into_iter()
-                    .filter(|child| self.reaches_thread(caller, child))
-                    .collect(),
+                children,
+                children_total,
                 pending_fork: meta.pending_fork.is_some(),
                 forked_from: meta
                     .fork_origin
@@ -758,8 +869,14 @@ impl AppState {
                     .iter()
                     .filter(|child| self.reaches_threads_on(caller, &child.machine))
                     .cloned()
+                    .map(|mut child| {
+                        child.updated_at = unix_ms(child.updated_at);
+                        child
+                    })
                     .collect(),
             },
+            last_reply: None,
+            omitted: None,
             report: meta.has_lead().then(|| meta.report()),
             watches: meta
                 .control_watches
@@ -776,7 +893,34 @@ impl AppState {
             terminals,
             thread,
         };
-        to_json(&detail)
+        let store = self.store.clone();
+        let host_cx = cx.clone();
+        Answer::Later(cx.spawn_background(async move {
+            let id = detail.thread.id.clone();
+            let found =
+                match crate::host::await_barrier(written, "the session store writer has stopped")
+                    .await
+                {
+                    Ok(()) => {
+                        host_cx
+                            .unblock(move || {
+                                last_reply(&store, &id).map_err(|error| error.to_string())
+                            })
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+            match found {
+                Ok(position) => {
+                    detail.last_reply =
+                        position.map(|position| format!("{}#{position}", detail.thread.id));
+                }
+                Err(error) => {
+                    detail.omitted = Some(format!("last_reply could not be read: {error}"));
+                }
+            }
+            to_json(&detail)
+        }))
     }
 
     pub(super) fn op_search(
@@ -1010,14 +1154,14 @@ impl AppState {
         })?;
         to_json(&PullRequestAnswer {
             key: pull_request_label(&link.key),
-            pull_request: link,
+            pull_request: &link_in_ms(link),
         })
     }
 
     pub(super) fn op_list_providers(
         &mut self,
         caller: &Caller,
-        _params: ListProvidersParams,
+        params: ListProvidersParams,
         _cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let status = self.providers_status_snapshot();
@@ -1053,6 +1197,7 @@ impl AppState {
                             id: agent.id.clone(),
                             name: agent.name.clone(),
                             version: agent.version.clone(),
+                            options: self.acp_start_options(&agent.id),
                         });
                     } else {
                         disabled.push(agent.name.clone());
@@ -1073,8 +1218,20 @@ impl AppState {
                     }
                     profiles.push(ProfileRow {
                         display_name: name,
-                        status: status.provider_snapshots.get(&profile.id).cloned(),
-                        usage: status.provider_usage.get(&profile.id).cloned(),
+                        status: status.provider_snapshots.get(&profile.id).cloned().map(
+                            |snapshot| ProfileStatus {
+                                installed: snapshot.installed,
+                                version: snapshot.version,
+                                status: snapshot.status,
+                                auth: snapshot.auth,
+                                diagnostic: snapshot.diagnostic,
+                                message: snapshot.message,
+                                checking: snapshot.checking,
+                                login: snapshot.login,
+                                supported_from: snapshot.supported_from,
+                            },
+                        ),
+                        usage: status.provider_usage.get(&profile.id).map(usage_in_ms),
                         env_names: profile
                             .settings
                             .env
@@ -1100,6 +1257,7 @@ impl AppState {
             let caps = kind.caps();
             let version = status.provider_versions.get(&kind);
             let catalog = status.model_catalogs.get(&kind).into_iter().flatten();
+            let (options, model_options) = self.options_by_model(kind);
             providers.push(ProviderRow {
                 kind: provider_key(kind),
                 caps: CapsFacts {
@@ -1140,11 +1298,36 @@ impl AppState {
                     .filter(|model| !respells(&model.display_name, &model.id))
                     .map(|model| (model.id.clone(), model.display_name.clone()))
                     .collect(),
+                options,
+                model_options,
                 models_loading: status.models_loading.get(&kind).copied().unwrap_or(false),
                 models_error: status.model_errors.get(&kind).cloned(),
                 profiles,
                 acp_agents,
             });
+        }
+        if params.usage_only == Some(true) {
+            let rows: Vec<ProviderUsageRow> = providers
+                .into_iter()
+                .filter(|provider| !provider.profiles.is_empty())
+                .map(|provider| ProviderUsageRow {
+                    kind: provider.kind,
+                    profiles: provider
+                        .profiles
+                        .into_iter()
+                        .map(|profile| UsageRow {
+                            id: profile.id,
+                            display_name: profile.display_name,
+                            email: profile
+                                .status
+                                .and_then(|status| status.auth)
+                                .and_then(|auth| auth.email),
+                            usage: profile.usage,
+                        })
+                        .collect(),
+                })
+                .collect();
+            return Ok(serde_json::json!({ "providers": rows }));
         }
         to_json(&ProvidersAnswer {
             providers,

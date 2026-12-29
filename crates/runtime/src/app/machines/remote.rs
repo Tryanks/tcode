@@ -12,7 +12,7 @@ use tcode_core::control::{
 use tcode_protocol::{Hidden, MachineCaller, MachineRequest, MachineResponse};
 
 use super::owed::{Delivery, Heard, heard};
-use crate::app::control::{Answer, Caller, finish_on_host};
+use crate::app::control::{Answer, Caller, finish_on_host, lean_start, update_answer};
 use crate::app::*;
 
 type Forwarded = Result<serde_json::Value, ProtocolError>;
@@ -266,7 +266,11 @@ impl AppState {
                     move |state, info, answer, cx| {
                         let value = answer.as_ref().ok();
                         state.watching_elsewhere(&thread, &info.id, &id, value, expected, cx);
-                        answer.map_err(|error| from_machine(info, error))
+                        let mut value = answer.map_err(|error| from_machine(info, error))?;
+                        if let Some(fields) = value.as_object_mut() {
+                            fields.retain(|key, _| matches!(key.as_str(), "id" | "skipped"));
+                        }
+                        Ok(value)
                     },
                 );
                 if expected && matches!(answer, Answer::Now(Err(_))) {
@@ -494,22 +498,24 @@ impl AppState {
             || params.dry_run == Some(true)
             || !owed.contains(&true)
         {
+            let dry_run = params.dry_run == Some(true);
             return self.forward(
                 caller,
                 machine,
                 ControlOp::UpdateThreads(params),
                 Vec::new(),
                 cx,
-                |_, info, answer, _| answer.map_err(|error| from_machine(info, error)),
+                move |_, info, answer, _| {
+                    let value = answer.map_err(|error| from_machine(info, error))?;
+                    match serde_json::from_value::<BatchResponse>(value.clone()) {
+                        Ok(BatchResponse { results }) if !dry_run => update_answer(results),
+                        _ => Ok(value),
+                    }
+                },
             );
         }
         let UpdateThreadsParams { changes, dry_run } = params;
-        let (gather, answer) = Gather::new(
-            changes.len(),
-            None,
-            |results| serde_json::to_value(BatchResponse { results }).map_err(|e| e.to_string()),
-            cx,
-        );
+        let (gather, answer) = Gather::new(changes.len(), None, update_answer, cx);
         let mut rest = Vec::new();
         for (at, (change, owed)) in changes.into_iter().zip(owed).enumerate() {
             if owed {
@@ -703,6 +709,7 @@ impl AppState {
         let request_id = params.request_id.clone();
         let machine = params.machine.clone();
         let title = params.title.clone().unwrap_or_default();
+        let title_given = !title.trim().is_empty();
         let start = params.start_thread();
         if subagent {
             let now = cx.clock().unix_secs();
@@ -756,15 +763,10 @@ impl AppState {
                         cx,
                     );
                 }
-                Ok(serde_json::json!({
-                    "thread_id": started.thread_id,
-                    "link": format!("tcode-thread://{}", tcode_core::notice::thread_ref(&started.thread_id, Some(&info.id))),
-                    "created": started.created,
-                    "title": started.title,
-                    "cwd": started.cwd,
-                    "subagent": started.subagent,
-                    "worktree_branch": started.worktree_branch,
-                }))
+                let link = tcode_core::notice::thread_ref(&started.thread_id, Some(&info.id));
+                let mut answer = lean_start(started, title_given)?;
+                answer["link"] = format!("tcode-thread://{link}").into();
+                Ok(answer)
             },
             move |state, cx| {
                 if subagent {
