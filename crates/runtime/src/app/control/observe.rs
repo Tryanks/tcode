@@ -5,6 +5,7 @@ use control_mcp::{
     ListProjectsParams, ListProvidersParams, ListThreadsParams, ReviewCandidatesParams,
     SearchParams, ThreadState, settlement_reason as reason,
 };
+use std::collections::BTreeMap;
 use tcode_core::control::{
     AgentAccess, AgentGrant, FollowUp, ModelGrant, SettlementAutomation, StartedBy,
 };
@@ -22,25 +23,28 @@ const REVIEW_LIST_CAP: usize = 100;
 const JUST_ACTIVE_MS: u64 = 10 * 60 * 1000;
 const REVIEW_WINDOW_MS: u64 = 7 * DAY_MS;
 const DAY_MS: u64 = 86_400_000;
+const LAST_MESSAGE_BYTES: usize = 1500;
+const SETTING_INLINE_BYTES: usize = 4096;
+const VISIT_TIMES: &str = "last_visited";
 
 control_dtos! {
-    struct PullRequestRow @debug @clone { key: String, url: String, state: Option<PullRequestState> }
-    struct WorktreeFacts @debug @clone { cwd: PathBuf, kind: &'static str, ?branch: String, ?base: String, dirty: Option<bool>, ?git_error: String }
+    struct PullRequestRow @debug @clone { key: String, url: String, ?state: PullRequestState }
+    struct WorktreeFacts @debug @clone { cwd: PathBuf, kind: &'static str, ?branch: String, ?base: String, ?dirty: bool, ?git_error: String }
     struct ThreadRow @debug @clone {
-        id: String, title: String, project_id: Option<String>, provider: &'static str,
-        ?profile_id: String, ?acp_agent_id: String, model: Option<String>, state: ThreadState,
-        settled_at: Option<u64>, archived_at: Option<u64>, pinned: bool, follow_up: Option<FollowUp>,
-        parked: bool, last_activity_at: Option<u64>, last_human_message_at: Option<u64>,
-        parent_session_id: Option<String>, pull_requests: Vec<PullRequestRow>,
-        started_by: Option<StartedBy>, ?worktree: WorktreeFacts,
+        id: String, title: String, ?project_id: String, provider: &'static str,
+        ?profile_id: String, ?acp_agent_id: String, ?model: String, state: ThreadState,
+        ?settled_at: u64, ?archived_at: u64, pinned: bool, ?follow_up: FollowUp,
+        parked: bool, ?last_activity_at: u64, ?last_human_message_at: u64,
+        ?parent_session_id: String, *pull_requests: PullRequestRow,
+        ?started_by: StartedBy, ?worktree: WorktreeFacts,
     }
-    struct ThreadPage @debug { threads: Vec<ThreadRow>, total: usize, next_cursor: Option<String>, omitted: Vec<String> }
+    struct ThreadPage @debug { ?project_id: String, threads: Vec<ThreadRow>, total: usize, ?next_cursor: String }
     struct SettlementRuleFacts @debug @clone {
-        after_days: Option<f64>, after_days_source: &'static str,
+        ?after_days: f64, after_days_source: &'static str,
         on_merge: bool, on_merge_source: &'static str,
     }
     pub(super) struct SettlementExplanation @debug @clone {
-        would_auto_settle: bool, due_at: Option<u64>, reasons: Vec<&'static str>,
+        would_auto_settle: bool, ?due_at: u64, reasons: Vec<&'static str>,
         *running_on_machines: String, rule: SettlementRuleFacts,
     }
     struct QueueCounts @debug @default { human: usize, agent: usize, server: usize, scheduled: usize }
@@ -48,79 +52,95 @@ control_dtos! {
     struct ApprovalChoice @debug { id: String, label: String, kind: agent::ApprovalOptionKind }
     struct PendingInput @debug { request_id: String, questions: usize }
     struct Lineage @debug {
-        parent_session_id: Option<String>, children: Vec<String>, pending_fork: bool,
-        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool, ?workflow_run: String,
+        *children: String, pending_fork: bool,
+        ?forked_from: String, ?imported_from: String, native_subagent: bool, ?workflow_run: String,
         ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
     }
     struct TerminalRow @debug { id: u64, label: String }
     struct ThreadDetail @debug {
         #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
-        activity: SessionActivity, queue: QueueCounts, pending_approvals: Vec<PendingApproval>,
-        pending_input: Option<PendingInput>, control: Option<tcode_protocol::ControlStatus>,
+        activity: SessionActivity, queue: QueueCounts, *pending_approvals: PendingApproval,
+        ?pending_input: PendingInput, ?control: tcode_protocol::ControlStatus,
         lineage: Lineage, ?report: tcode_core::settlement::AgentReport,
-        *watches: tcode_core::control::ControlWatch, terminals: Vec<TerminalRow>, omitted: Vec<String>,
+        *watches: tcode_core::control::ControlWatch, *terminals: TerminalRow,
     }
-    struct SearchHitRow @debug { anchor: String, thread_id: String, title: String, turn: usize, kind: SearchKind, snippet: String }
-    struct ThreadCount @debug { thread_id: String, hits: usize, *turns: TurnCount }
-    struct TurnCount @debug { turn: usize, hits: usize }
+    struct SearchHitRow @debug { anchor: String, turn: usize, kind: SearchKind, snippet: String }
+    struct ThreadCount @debug {
+        thread_id: String, title: String, hits: usize,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")] turns: BTreeMap<usize, usize>,
+    }
     struct SearchAnswer @debug {
-        query: String, hits: Vec<SearchHitRow>, threads: Vec<ThreadCount>, total: usize,
-        truncated: bool, next_cursor: Option<String>, redacted: usize, omitted: Vec<String>,
+        hits: Vec<SearchHitRow>, threads: Vec<ThreadCount>, total: usize,
+        ?next_cursor: String, %redacted: usize, *omitted: String,
     }
     struct DiffFile @debug { path: String, kind: agent::FileChangeKind }
     struct GitAnswer @debug @default {
         ?thread_id: String, ?project_id: String, cwd: PathBuf, ?status: GitStatus,
         ?files: Vec<DiffFile>, ?diff: String, ?branches: Vec<String>, ?current_branch: String,
-        ?error: String, redacted: usize, omitted: Vec<String>,
+        ?error: String, %redacted: usize, *omitted: String,
     }
-    struct PullRequestAnswer<'a> @debug { key: String, pull_request: &'a ThreadPullRequestLink, omitted: Vec<String> }
+    struct PullRequestAnswer<'a> @debug { key: String, pull_request: &'a ThreadPullRequestLink }
     struct GoalFacts @debug { pause: bool, live: bool }
     struct RewindFacts @debug {
         modes: &'static [agent::RewindMode], first_turn_conversation: bool,
         steer_targets: bool, later_history: agent::LaterHistory,
     }
     struct CapsFacts @debug {
-        steering: bool, fork: bool, fork_at: bool, native_rewind: Option<RewindFacts>,
-        manual_compaction: bool, goals: Option<GoalFacts>, per_turn_effort: bool,
+        steering: bool, fork: bool, fork_at: bool, ?native_rewind: RewindFacts,
+        manual_compaction: bool, ?goals: GoalFacts, per_turn_effort: bool,
         mcp_servers: bool, native_computer_use: bool,
     }
-    struct ModelRow @debug { id: String, display_name: String, is_default: bool }
     struct ProfileRow @debug {
-        id: String, display_name: String, enabled: bool, status: Option<ProviderSnapshot>,
-        usage: Option<tcode_core::usage::ProviderUsage>, env_names: Vec<String>,
-        custom_models: Vec<String>, hidden_models: Vec<String>, ?startable_models: Vec<String>,
+        id: String, display_name: String, ?status: ProviderSnapshot,
+        ?usage: tcode_core::usage::ProviderUsage, *env_names: String,
+        *custom_models: String, *hidden_models: String, ?startable_models: Vec<String>,
     }
-    struct AcpAgentRow @debug { id: String, name: String, version: String, enabled: bool }
+    struct VersionFacts @debug {
+        ?installed: String, ?latest: String, update_available: bool, ?latest_error: String,
+        checking: bool, updating: bool, ?update_command: String, update_requires_terminal: bool,
+    }
+    struct AcpAgentRow @debug { id: String, name: String, version: String }
     struct ProviderRow @debug {
-        kind: &'static str, caps: CapsFacts, version: Option<ProtocolProviderVersionStatus>,
-        models: Vec<ModelRow>, models_loading: bool, ?models_error: String,
-        profiles: Vec<ProfileRow>, *acp_agents: AcpAgentRow,
+        kind: &'static str, caps: CapsFacts, ?version: VersionFacts,
+        *models: String, ?default_model: String,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")] model_names: BTreeMap<String, String>,
+        models_loading: bool, ?models_error: String,
+        *profiles: ProfileRow, *acp_agents: AcpAgentRow,
     }
-    struct LastTurn @debug @clone { status: Option<TurnStatus>, assistant_message: Option<String> }
+    struct ProvidersAnswer @debug { providers: Vec<ProviderRow>, *disabled: String }
+    struct LastTurn @debug @clone {
+        ?status: TurnStatus, ?assistant_message: String, #[serde(skip)] said: Option<String>,
+    }
     struct ReviewCandidate @debug {
         #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
-        last_turn: Option<LastTurn>, pending_approval: bool, pending_input: bool,
-        manual_unsettle: bool, idle_days: Option<u64>,
+        ?last_turn: LastTurn, pending_approval: bool, pending_input: bool,
+        manual_unsettle: bool, ?idle_days: u64,
     }
-    struct CollapsedRow @debug { id: String, title: String, reason: &'static str, ?parent_session_id: String }
-    struct Coverage @debug { projects: usize, threads: usize, without_enough_data: usize, window_since: u64 }
+    struct CollapsedRow @debug { id: String, title: String, reason: &'static str }
+    struct Coverage @debug { projects: usize, threads: usize, subagents: usize, without_enough_data: usize, window_since: u64 }
     struct UnattributedWorktree @debug { project_id: String, root: PathBuf }
     struct ReviewAnswer @debug {
-        candidates: Vec<ReviewCandidate>, collapsed: Vec<CollapsedRow>,
-        unattributed_dirty_worktrees: Vec<UnattributedWorktree>, coverage: Coverage,
-        redacted: usize, omitted: Vec<String>,
+        ?project_id: String, candidates: Vec<ReviewCandidate>, *collapsed: CollapsedRow,
+        *unattributed_dirty_worktrees: UnattributedWorktree, coverage: Coverage,
+        %redacted: usize, *omitted: String,
     }
 }
 
-fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>) {
+fn fit_search(
+    answer: &mut SearchAnswer,
+    offset: usize,
+    threads: Vec<ThreadHits>,
+    titles: &HashMap<String, String>,
+) {
     let room = RESPONSE_CAP - SEARCH_NOTE_ROOM;
     let (rows, turns): (Vec<ThreadCount>, Vec<_>) = threads
         .into_iter()
         .map(|thread| {
             let row = ThreadCount {
+                title: titles.get(&thread.thread_id).cloned().unwrap_or_default(),
                 thread_id: thread.thread_id,
                 hits: thread.hits,
-                turns: Vec::new(),
+                turns: BTreeMap::new(),
             };
             (row, thread.turns)
         })
@@ -128,9 +148,7 @@ fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>
     let page_room = room - json_len(&rows).min(room / 4);
     let page = answer.hits.len();
     loop {
-        answer.truncated = answer.total > offset + answer.hits.len();
-        answer.next_cursor = answer
-            .truncated
+        answer.next_cursor = (answer.total > offset + answer.hits.len())
             .then(|| (offset + answer.hits.len()).to_string());
         if answer.hits.len() <= 1 || json_len(answer) <= page_room {
             break;
@@ -145,14 +163,33 @@ fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>
     }
     let mut used = json_len(answer);
     let all = rows.len();
-    for row in rows {
-        let size = json_len(&row) + 1;
-        if used + size > room {
-            break;
+    let shown: HashSet<&str> = answer
+        .hits
+        .iter()
+        .filter_map(|hit| hit.anchor.rsplit_once('#'))
+        .map(|(thread_id, _)| thread_id)
+        .collect();
+    let mut listed = vec![false; all];
+    for of_shown_hits in [true, false] {
+        for (row, listed) in rows.iter().zip(&mut listed) {
+            if shown.contains(row.thread_id.as_str()) != of_shown_hits {
+                continue;
+            }
+            let size = json_len(row) + 1;
+            if used + size > room {
+                break;
+            }
+            used += size;
+            *listed = true;
         }
-        used += size;
-        answer.threads.push(row);
     }
+    let (rows, turns): (Vec<ThreadCount>, Vec<_>) = rows
+        .into_iter()
+        .zip(turns)
+        .zip(listed)
+        .filter_map(|(row, listed)| listed.then_some(row))
+        .unzip();
+    answer.threads = rows;
     if answer.threads.len() < all {
         let counted: usize = answer.threads.iter().map(|thread| thread.hits).sum();
         answer.omitted.push(format!(
@@ -164,10 +201,7 @@ fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>
     }
     let mut listed = 0;
     for (row, turns) in answer.threads.iter_mut().zip(turns) {
-        let turns: Vec<TurnCount> = turns
-            .into_iter()
-            .map(|(turn, hits)| TurnCount { turn, hits })
-            .collect();
+        let turns: BTreeMap<usize, usize> = turns.into_iter().collect();
         let size = json_len(&turns) + r#","turns":"#.len();
         if used + size > room {
             break;
@@ -221,6 +255,22 @@ fn worktree_facts(meta: &SessionMeta) -> WorktreeFacts {
         dirty: None,
         git_error: None,
     }
+}
+
+fn shared_project<'a>(rows: impl Iterator<Item = &'a mut ThreadRow>) -> Option<String> {
+    let mut rows: Vec<&mut ThreadRow> = rows.collect();
+    let shared = rows.first()?.project_id.clone()?;
+    if rows.len() < 2
+        || rows
+            .iter()
+            .any(|row| row.project_id.as_ref() != Some(&shared))
+    {
+        return None;
+    }
+    for row in &mut rows {
+        row.project_id = None;
+    }
+    Some(shared)
 }
 
 fn dirty_state(cwd: &Path) -> Result<Option<bool>, String> {
@@ -291,20 +341,20 @@ fn last_turn(thread_id: &str, timeline: &Timeline) -> (LastTurn, usize) {
             EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(text.as_str()),
             _ => None,
         });
-    let (assistant_message, redacted) = match message {
+    let (said, redacted) = match message {
         Some(text) => {
             let (text, redacted) = redact(text);
-            (
-                Some(fence(&format!("{thread_id} last assistant message"), &text)),
-                redacted,
-            )
+            (Some(text), redacted)
         }
         None => (None, 0),
     };
     (
         LastTurn {
             status: timeline.last_turn_status,
-            assistant_message,
+            assistant_message: said
+                .as_ref()
+                .map(|said| fence(&format!("last assistant message of {thread_id}"), said)),
+            said,
         },
         redacted,
     )
@@ -570,13 +620,6 @@ impl AppState {
         let next_cursor = (page.len() > shown.len())
             .then(|| shown.last().map(|(at, meta)| format!("{at}:{}", meta.id)))
             .flatten();
-        let mut omitted = Vec::new();
-        if next_cursor.is_some() {
-            omitted.push(format!(
-                "{} more threads; pass next_cursor for the next page",
-                page.len() - shown.len()
-            ));
-        }
         let mut threads: Vec<ThreadRow> = shown
             .iter()
             .map(|(_, meta)| {
@@ -588,12 +631,13 @@ impl AppState {
             })
             .collect();
         let total = matching.len();
+        let project_id = shared_project(threads.iter_mut());
         if !include_worktree {
             return Answer::Now(to_json(&ThreadPage {
+                project_id,
                 threads,
                 total,
                 next_cursor,
-                omitted,
             }));
         }
         Answer::Later(cx.unblock(move || {
@@ -606,10 +650,10 @@ impl AppState {
                 worktree.read_dirty(&dirty);
             }
             to_json(&ThreadPage {
+                project_id,
                 threads,
                 total,
                 next_cursor,
-                omitted,
             })
         }))
     }
@@ -676,7 +720,6 @@ impl AppState {
                 }),
             control: self.control_status(&meta),
             lineage: Lineage {
-                parent_session_id: meta.parent_session_id.clone(),
                 children: self
                     .child_session_ids(&meta.id)
                     .into_iter()
@@ -712,9 +755,6 @@ impl AppState {
                 .cloned()
                 .collect(),
             terminals,
-            omitted: vec![
-                "worktree.dirty: read it live with get_git or list_threads include_worktree".into(),
-            ],
             thread,
         };
         to_json(&detail)
@@ -760,8 +800,6 @@ impl AppState {
             .kinds
             .as_deref()
             .map(|kinds| search_kinds(kinds, &mut omitted));
-        omitted.push("neighbouring entries: read around a hit's anchor with read from/to".into());
-        omitted.push("command and tool output is not indexed; use search_in_item".into());
         let offset: usize = match params.cursor.as_deref() {
             Some(cursor) => match cursor.parse() {
                 Ok(offset) => offset,
@@ -776,17 +814,19 @@ impl AppState {
         };
         if filter.kinds.as_ref().is_some_and(Vec::is_empty) {
             return Answer::Now(to_json(&SearchAnswer {
-                query,
                 hits: Vec::new(),
                 threads: Vec::new(),
                 total: 0,
-                truncated: false,
                 next_cursor: None,
                 redacted: 0,
                 omitted,
             }));
         }
         let search = self.session_search.clone();
+        let titles: HashMap<String, String> = sessions
+            .iter()
+            .map(|meta| (meta.id.clone(), meta.title.clone()))
+            .collect();
         Answer::Later(cx.unblock(move || {
             let results = search.search_filtered(&sessions, &query, &filter);
             omitted.extend(
@@ -800,30 +840,25 @@ impl AppState {
                 .hits
                 .into_iter()
                 .map(|hit| {
-                    let anchor = format!("{}#{}", hit.hit.session_id, hit.position);
                     let (snippet, count) = redact(&hit.hit.snippet);
                     redactions.push(count);
                     SearchHitRow {
-                        snippet: fence(&anchor, &snippet),
-                        anchor,
-                        thread_id: hit.hit.session_id,
-                        title: hit.hit.session_title,
+                        snippet: fence(&format!("#{}", hit.position), &snippet),
+                        anchor: format!("{}#{}", hit.hit.session_id, hit.position),
                         turn: hit.hit.turn,
                         kind: hit.kind,
                     }
                 })
                 .collect();
             let mut answer = SearchAnswer {
-                query,
                 hits,
                 threads: Vec::new(),
                 total: results.total,
-                truncated: false,
                 next_cursor: None,
                 redacted: 0,
                 omitted,
             };
-            fit_search(&mut answer, filter.offset, results.threads);
+            fit_search(&mut answer, filter.offset, results.threads, &titles);
             answer.redacted = redactions.iter().take(answer.hits.len()).sum();
             to_json(&answer)
         }))
@@ -948,11 +983,6 @@ impl AppState {
         to_json(&PullRequestAnswer {
             key: pull_request_label(&link.key),
             pull_request: link,
-            omitted: vec![
-                "the host's last snapshot only (checks and reviews rolled up as checks_state \
-                 and review_decision, as of snapshot.synced_at); nothing was fetched"
-                    .into(),
-            ],
         })
     }
 
@@ -964,117 +994,134 @@ impl AppState {
     ) -> Result<serde_json::Value, String> {
         let status = self.providers_status_snapshot();
         let control_agents = &self.settings.control.agents;
-        let providers: Vec<ProviderRow> = ProviderKind::NATIVE
-            .into_iter()
-            .chain([ProviderKind::Acp])
-            .map(|kind| {
-                let caps = kind.caps();
-                ProviderRow {
-                    kind: provider_key(kind),
-                    caps: CapsFacts {
-                        steering: caps.supports_steering,
-                        fork: caps.supports_fork,
-                        fork_at: caps.fork_at,
-                        native_rewind: caps.rewind.map(|rewind| RewindFacts {
-                            modes: rewind.modes,
-                            first_turn_conversation: rewind.first_turn_conversation,
-                            steer_targets: rewind.steer_targets,
-                            later_history: rewind.later_history,
-                        }),
-                        manual_compaction: caps.manual_compaction,
-                        goals: caps.goals.map(|goals| GoalFacts {
-                            pause: goals.pause,
-                            live: goals.live,
-                        }),
-                        per_turn_effort: caps.per_turn_effort,
-                        mcp_servers: caps.mcp_servers,
-                        native_computer_use: caps.native_computer_use,
-                    },
-                    version: status.provider_versions.get(&kind).cloned(),
-                    models: status
-                        .model_catalogs
-                        .get(&kind)
-                        .into_iter()
-                        .flatten()
-                        .map(|model| ModelRow {
-                            id: model.id.clone(),
-                            display_name: model.display_name.clone(),
-                            is_default: model.is_default,
+        let granted = |profile_id: &str| {
+            caller
+                .space
+                .as_ref()
+                .is_none_or(|space| space.policy.agent(profile_id).is_some())
+                && control_agents.agent(profile_id).is_some()
+        };
+        let mut disabled = Vec::new();
+        let mut providers = Vec::new();
+        for kind in ProviderKind::NATIVE.into_iter().chain([ProviderKind::Acp]) {
+            let mut profiles = Vec::new();
+            let mut acp_agents = Vec::new();
+            if kind == ProviderKind::Acp {
+                let acp = Settings::builtin_profile_id(ProviderKind::Acp);
+                for agent in self.settings.acp_agents.values().filter(|agent| {
+                    agent.offered_for_new_sessions()
+                        && control_agents
+                            .agent(acp)
+                            .is_some_and(|access| access.allows_acp_agent(Some(&agent.id)))
+                        && caller.space.as_ref().is_none_or(|space| {
+                            space
+                                .policy
+                                .agent(acp)
+                                .is_some_and(|access| access.allows_acp_agent(Some(&agent.id)))
                         })
-                        .collect(),
-                    models_loading: status.models_loading.get(&kind).copied().unwrap_or(false),
-                    models_error: status.model_errors.get(&kind).cloned(),
-                    profiles: self
-                        .settings
-                        .profiles_for_kind(kind)
-                        .into_iter()
-                        .filter(|profile| {
-                            caller
-                                .space
-                                .as_ref()
-                                .is_none_or(|space| space.policy.agent(&profile.id).is_some())
-                                && control_agents.agent(&profile.id).is_some()
-                        })
-                        .map(|profile| ProfileRow {
-                            display_name: self.settings.profile_display_name(&profile.id),
-                            enabled: profile.settings.enabled,
-                            status: status.provider_snapshots.get(&profile.id).cloned(),
-                            usage: status.provider_usage.get(&profile.id).cloned(),
-                            env_names: profile
-                                .settings
-                                .env
-                                .iter()
-                                .map(|var| var.name.clone())
-                                .collect(),
-                            custom_models: profile.settings.custom_models.clone(),
-                            hidden_models: profile.settings.hidden_models.clone(),
-                            startable_models: match control_agents.agent(&profile.id) {
-                                Some(AgentAccess::Granted(AgentGrant {
-                                    models: ModelGrant::Only(models),
-                                    ..
-                                })) => Some(models.clone()),
-                                _ => None,
-                            },
-                            id: profile.id,
-                        })
-                        .collect(),
-                    acp_agents: if kind == ProviderKind::Acp {
-                        self.settings
-                            .acp_agents
-                            .values()
-                            .filter(|agent| {
-                                agent.offered_for_new_sessions()
-                                    && control_agents
-                                        .agent(Settings::builtin_profile_id(ProviderKind::Acp))
-                                        .is_some_and(|access| {
-                                            access.allows_acp_agent(Some(&agent.id))
-                                        })
-                                    && caller.space.as_ref().is_none_or(|space| {
-                                        space
-                                            .policy
-                                            .agent(Settings::builtin_profile_id(ProviderKind::Acp))
-                                            .is_some_and(|access| {
-                                                access.allows_acp_agent(Some(&agent.id))
-                                            })
-                                    })
-                            })
-                            .map(|agent| AcpAgentRow {
-                                id: agent.id.clone(),
-                                name: agent.name.clone(),
-                                version: agent.version.clone(),
-                                enabled: agent.enabled,
-                            })
-                            .collect()
+                }) {
+                    if agent.enabled {
+                        acp_agents.push(AcpAgentRow {
+                            id: agent.id.clone(),
+                            name: agent.name.clone(),
+                            version: agent.version.clone(),
+                        });
                     } else {
-                        Vec::new()
-                    },
+                        disabled.push(agent.name.clone());
+                    }
                 }
-            })
-            .filter(|row| {
-                (caller.space.is_none() && control_agents.is_every()) || !row.profiles.is_empty()
-            })
-            .collect();
-        Ok(serde_json::json!({ "providers": to_json(&providers)? }))
+                if acp_agents.is_empty() {
+                    continue;
+                }
+            } else {
+                for profile in self.settings.profiles_for_kind(kind) {
+                    if !granted(&profile.id) {
+                        continue;
+                    }
+                    let name = self.settings.profile_display_name(&profile.id);
+                    if !profile.settings.enabled {
+                        disabled.push(name);
+                        continue;
+                    }
+                    profiles.push(ProfileRow {
+                        display_name: name,
+                        status: status.provider_snapshots.get(&profile.id).cloned(),
+                        usage: status.provider_usage.get(&profile.id).cloned(),
+                        env_names: profile
+                            .settings
+                            .env
+                            .iter()
+                            .map(|var| var.name.clone())
+                            .collect(),
+                        custom_models: profile.settings.custom_models.clone(),
+                        hidden_models: profile.settings.hidden_models.clone(),
+                        startable_models: match control_agents.agent(&profile.id) {
+                            Some(AgentAccess::Granted(AgentGrant {
+                                models: ModelGrant::Only(models),
+                                ..
+                            })) => Some(models.clone()),
+                            _ => None,
+                        },
+                        id: profile.id,
+                    });
+                }
+                if profiles.is_empty() {
+                    continue;
+                }
+            }
+            let caps = kind.caps();
+            let version = status.provider_versions.get(&kind);
+            let catalog = status.model_catalogs.get(&kind).into_iter().flatten();
+            providers.push(ProviderRow {
+                kind: provider_key(kind),
+                caps: CapsFacts {
+                    steering: caps.supports_steering,
+                    fork: caps.supports_fork,
+                    fork_at: caps.fork_at,
+                    native_rewind: caps.rewind.map(|rewind| RewindFacts {
+                        modes: rewind.modes,
+                        first_turn_conversation: rewind.first_turn_conversation,
+                        steer_targets: rewind.steer_targets,
+                        later_history: rewind.later_history,
+                    }),
+                    manual_compaction: caps.manual_compaction,
+                    goals: caps.goals.map(|goals| GoalFacts {
+                        pause: goals.pause,
+                        live: goals.live,
+                    }),
+                    per_turn_effort: caps.per_turn_effort,
+                    mcp_servers: caps.mcp_servers,
+                    native_computer_use: caps.native_computer_use,
+                },
+                version: version.map(|version| VersionFacts {
+                    installed: version.installed.clone(),
+                    latest: version.latest.clone(),
+                    update_available: version.update_available,
+                    latest_error: version.latest_error.clone(),
+                    checking: version.checking,
+                    updating: version.updating,
+                    update_command: version.update_command_summary.clone(),
+                    update_requires_terminal: version.update_requires_terminal,
+                }),
+                models: catalog.clone().map(|model| model.id.clone()).collect(),
+                default_model: catalog
+                    .clone()
+                    .find(|model| model.is_default)
+                    .map(|model| model.id.clone()),
+                model_names: catalog
+                    .filter(|model| !respells(&model.display_name, &model.id))
+                    .map(|model| (model.id.clone(), model.display_name.clone()))
+                    .collect(),
+                models_loading: status.models_loading.get(&kind).copied().unwrap_or(false),
+                models_error: status.model_errors.get(&kind).cloned(),
+                profiles,
+                acp_agents,
+            });
+        }
+        to_json(&ProvidersAnswer {
+            providers,
+            disabled,
+        })
     }
 
     pub(super) fn op_get_settings(
@@ -1084,6 +1131,7 @@ impl AppState {
         _cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let mut settings = self.settings.clone();
+        let unknown = settings.unknown.len();
         settings.unknown.clear();
         let mut settings = to_json(&settings)?;
         settings["tcode_plugins"] = self
@@ -1093,25 +1141,54 @@ impl AppState {
             .collect::<serde_json::Map<_, _>>()
             .into();
         strip_env_values(&mut settings);
-        if let Some(keys) = params.keys
-            && let serde_json::Value::Object(fields) = &mut settings
-        {
-            fields.retain(|key, _| keys.iter().any(|wanted| wanted == key));
-            let missing: Vec<&str> = keys
-                .iter()
-                .map(String::as_str)
-                .filter(|key| !fields.contains_key(*key))
-                .collect();
-            if !missing.is_empty() {
-                return Err(format!("unknown settings keys: {}", missing.join(", ")));
+        let mut omitted = Vec::new();
+        if unknown > 0 {
+            omitted.push(format!("{unknown} settings keys this build does not know"));
+        }
+        if let serde_json::Value::Object(fields) = &mut settings {
+            match &params.keys {
+                Some(keys) => {
+                    let missing: Vec<&str> = keys
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|key| !fields.contains_key(*key))
+                        .collect();
+                    if !missing.is_empty() {
+                        return Err(format!(
+                            "unknown settings keys: {}; the keys are: {}",
+                            missing.join(", "),
+                            fields
+                                .keys()
+                                .map(String::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    fields.retain(|key, _| keys.iter().any(|wanted| wanted == key));
+                }
+                None => {
+                    fields.remove(VISIT_TIMES);
+                    if json_len(fields) > RESPONSE_CAP {
+                        fields.retain(|key, value| {
+                            let size = json_len(value);
+                            if size > SETTING_INLINE_BYTES {
+                                omitted.push(format!("{key} ({size} bytes): ask for it by keys"));
+                            }
+                            size <= SETTING_INLINE_BYTES
+                        });
+                    }
+                }
             }
         }
         let redacted = redact_strings(&mut settings);
-        Ok(serde_json::json!({
-            "settings": settings,
-            "redacted": redacted,
-            "omitted": ["environment variable values", "settings keys this build does not know"],
-        }))
+        let mut answer = serde_json::json!({ "settings": settings });
+        if redacted > 0 {
+            answer["redacted"] = redacted.into();
+        }
+        if !omitted.is_empty() {
+            answer["omitted"] = omitted.into();
+        }
+        Ok(answer)
     }
 
     pub(super) fn op_review_candidates(
@@ -1146,6 +1223,7 @@ impl AppState {
             in_scope.iter().map(|(_, meta)| meta.cwd.clone()).collect();
         let threads = in_scope.len();
         let mut collapsed = Vec::new();
+        let mut subagents = 0;
         let mut candidates = Vec::new();
         let mut cold = HashSet::new();
         let mut redacted = 0;
@@ -1155,13 +1233,12 @@ impl AppState {
                 id: meta.id.clone(),
                 title: meta.title.clone(),
                 reason,
-                parent_session_id: meta.parent_session_id.clone(),
             };
-            if meta.parent_session_id.is_some() {
-                collapsed.push(collapse("orchestrate_child"));
+            if meta.is_settled() && at < since {
                 continue;
             }
-            if meta.is_settled() && at < since {
+            if meta.parent_session_id.is_some() {
+                subagents += 1;
                 continue;
             }
             let holds = self.settlement_blockers(meta, &projection);
@@ -1207,8 +1284,7 @@ impl AppState {
         let mut omitted = Vec::new();
         if collapsed.len() > REVIEW_LIST_CAP {
             omitted.push(format!(
-                "{} more collapsed threads (running, just active or orchestrated children) are \
-                 not listed; list_threads finds them",
+                "{} more running or just active threads are not listed; list_threads finds them",
                 collapsed.len() - REVIEW_LIST_CAP
             ));
             collapsed.truncate(REVIEW_LIST_CAP);
@@ -1257,6 +1333,40 @@ impl AppState {
                     root: root.clone(),
                 })
                 .collect();
+            let mut limit = candidates
+                .iter()
+                .filter_map(|candidate| candidate.last_turn.as_ref()?.said.as_ref())
+                .map(String::len)
+                .max()
+                .unwrap_or(0);
+            let mut shortened = false;
+            while limit > LAST_MESSAGE_BYTES
+                && candidates.iter().map(json_len).sum::<usize>() > RESPONSE_CAP
+            {
+                limit = (limit / 2).max(LAST_MESSAGE_BYTES);
+                for candidate in &mut candidates {
+                    let Some(last) = candidate.last_turn.as_mut() else {
+                        continue;
+                    };
+                    let (end, cut) = tail(last.said.as_deref().unwrap_or_default(), limit);
+                    if cut {
+                        last.assistant_message = Some(fence(
+                            &format!(
+                                "end of the last assistant message of {}",
+                                candidate.thread.id
+                            ),
+                            end,
+                        ));
+                        shortened = true;
+                    }
+                }
+            }
+            if shortened {
+                omitted.push(format!(
+                    "last assistant messages longer than {limit} bytes show only their end; \
+                     read the thread for the rest"
+                ));
+            }
             let mut used = 0;
             let mut left_out = Vec::new();
             candidates.retain(|candidate| {
@@ -1282,13 +1392,17 @@ impl AppState {
                     }
                 ));
             }
+            let project_id =
+                shared_project(candidates.iter_mut().map(|candidate| &mut candidate.thread));
             to_json(&ReviewAnswer {
+                project_id,
                 candidates,
                 collapsed,
                 unattributed_dirty_worktrees,
                 coverage: Coverage {
                     projects: projects.len(),
                     threads,
+                    subagents,
                     without_enough_data,
                     window_since: since,
                 },
@@ -1297,6 +1411,17 @@ impl AppState {
             })
         }))
     }
+}
+
+fn respells(name: &str, id: &str) -> bool {
+    let letters = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let name = letters(name);
+    name == letters(id) || name == letters(id.rsplit('/').next().unwrap_or(id))
 }
 
 fn strip_env_values(value: &mut serde_json::Value) {

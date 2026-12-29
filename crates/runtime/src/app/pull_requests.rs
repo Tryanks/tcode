@@ -225,23 +225,22 @@ impl AppState {
             let mut positions = HashMap::new();
             let chains: Vec<_> = pull_request::groups(&meta.pull_requests)
                 .iter()
+                .filter(|group| group.links.len() > 1)
                 .map(|group| {
                     let kind = match group.kind {
                         pull_request::PullRequestGroupKind::Native => "native",
                         pull_request::PullRequestGroupKind::Derived => "derived",
                         pull_request::PullRequestGroupKind::Single => "single",
                     };
-                    if group.links.len() > 1 {
-                        for (position, link) in group.links.iter().enumerate() {
-                            positions.insert(
-                                link.key.clone(),
-                                serde_json::json!({
-                                    "kind": kind,
-                                    "position": position + 1,
-                                    "size": group.links.len(),
-                                }),
-                            );
-                        }
+                    for (position, link) in group.links.iter().enumerate() {
+                        positions.insert(
+                            link.key.clone(),
+                            serde_json::json!({
+                                "kind": kind,
+                                "position": position + 1,
+                                "size": group.links.len(),
+                            }),
+                        );
                     }
                     let numbers: Vec<_> = group.links.iter().map(|link| link.key.number).collect();
                     serde_json::json!({ "kind": kind, "numbers": numbers })
@@ -253,7 +252,7 @@ impl AppState {
                 .filter(|link| link.visible())
                 .map(|link| {
                     let snapshot = link.snapshot.as_ref();
-                    serde_json::json!({
+                    let mut row = serde_json::json!({
                         "host": link.key.host,
                         "repository": link.key.repository,
                         "number": link.key.number,
@@ -265,12 +264,18 @@ impl AppState {
                         "baseBranch": snapshot.map(|snapshot| &snapshot.base_branch),
                         "isDraft": snapshot.map(|snapshot| snapshot.is_draft),
                         "stack": positions.get(&link.key),
-                    })
+                    });
+                    if let Some(facts) = row.as_object_mut() {
+                        facts.retain(|_, fact| !fact.is_null());
+                    }
+                    row
                 })
                 .collect();
-            let _ = request
-                .reply
-                .try_send(Ok(serde_json::json!({"pullRequests":rows,"chains":chains})));
+            let mut listed = serde_json::json!({ "pullRequests": rows });
+            if !chains.is_empty() {
+                listed["chains"] = chains.into();
+            }
+            let _ = request.reply.try_send(Ok(listed));
             return;
         }
         let (target, linking, watching) = match request.operation {

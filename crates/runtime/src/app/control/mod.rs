@@ -26,6 +26,21 @@ fn json_len<T: serde::Serialize>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(0, |json| json.len())
 }
 
+pub(in crate::app) fn is_zero<T: Default + PartialEq>(count: &T) -> bool {
+    *count == T::default()
+}
+
+fn strip_nulls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.retain(|_, field| !field.is_null());
+            fields.values_mut().for_each(strip_nulls);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_nulls),
+        _ => {}
+    }
+}
+
 pub(super) fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
@@ -63,6 +78,9 @@ macro_rules! control_dtos {
     };
     (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ~ $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
         crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "<[_]>::is_empty")] $fn: $ft,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* % $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "crate::app::control::is_zero")] $fn: $ft,] $($($r)*)?);
     };
     (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ! $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
         crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "std::ops::Not::not")] $fn: $ft,] $($($r)*)?);
@@ -366,6 +384,7 @@ impl AppState {
             _ => (!self.settings.control.enabled)
                 .then_some("tcode_control is turned off in Settings → Control"),
         };
+        let settings_asked = matches!(op, ControlOp::GetSettings(_));
         let answer = match (turned_off, self.find_meta(&thread_id)) {
             (Some(refusal), _) => Answer::Now(Err(refusal.into())),
             (None, Some(meta)) if meta.archived_at.is_some() => {
@@ -386,18 +405,25 @@ impl AppState {
             }
             (None, None) => Answer::Now(Err("unknown thread".into())),
         };
-        self.answer_control_call(answer, reply, cx);
+        self.answer_control_call(answer, !settings_asked, reply, cx);
     }
 
-    pub(in crate::app) fn answer_control_call(
+    fn answer_control_call(
         &mut self,
         answer: Answer,
+        lean: bool,
         reply: smol::channel::Sender<Result<serde_json::Value, String>>,
         cx: &mut HostCx,
     ) {
+        let lean = move |mut result: Result<serde_json::Value, String>| {
+            if let (true, Ok(value)) = (lean, &mut result) {
+                strip_nulls(value);
+            }
+            result
+        };
         match answer {
             Answer::Now(result) => {
-                let _ = reply.try_send(result);
+                let _ = reply.try_send(lean(result));
             }
             Answer::Later(task) => HostCx::spawn_detached(cx, async move {
                 let answered = smol::future::or(async { Some(task.await) }, async {
@@ -406,7 +432,7 @@ impl AppState {
                 })
                 .await;
                 if let Some(answer) = answered {
-                    let _ = reply.send(answer).await;
+                    let _ = reply.send(lean(answer)).await;
                 }
             }),
         }

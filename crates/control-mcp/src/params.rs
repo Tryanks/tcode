@@ -155,7 +155,7 @@ param_types! {
         ? max_bytes: u64 => "Response budget in bytes: at most 32 KiB, the default.",
     }
     struct SearchInItemParams @default @schema {
-        anchor: String => "Anchor of the tool call or command.",
+        anchor: String => "Anchor of the entry.",
         query: String => "Substring to find.",
         ? context_lines: u32 => "Default 2, at most 10.",
     }

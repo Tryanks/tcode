@@ -354,6 +354,32 @@ fn harness_annotation(
     lines.join("\n")
 }
 
+pub(crate) fn harness_beside(outline: &str, annotation: &str) -> String {
+    let parts = annotation
+        .split_once("<candidate_targets>\n")
+        .and_then(|(before, rest)| {
+            let (targets, after) = rest.split_once("</candidate_targets>\n")?;
+            Some((before, targets, after))
+        });
+    let Some((before, targets, after)) = parts else {
+        return annotation.to_owned();
+    };
+    let shown: HashSet<&str> = outline
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    let repeated = targets
+        .lines()
+        .filter_map(|line| line.strip_prefix("- @e"))
+        .filter_map(|line| line.split(' ').next())
+        .all(|number| shown.contains(format!("@e{number}").as_str()));
+    if repeated && !targets.contains("- ... ") {
+        format!("{before}{after}")
+    } else {
+        annotation.to_owned()
+    }
+}
+
 fn stable_labels(root: &UiNode) -> Vec<StableLabel> {
     fn visit(node: &UiNode, seen: &mut HashSet<String>, labels: &mut Vec<StableLabel>) {
         if let Some(display) = stable_label(node) {
@@ -694,5 +720,49 @@ mod tests {
         assert!(unchanged.harness_annotation.contains(
             "<state_delta since=\"previous\">\nno stable label changes.\n</state_delta>"
         ));
+    }
+
+    #[test]
+    fn targets_the_shown_outline_already_lists_are_not_repeated_beside_it() {
+        let mut store = StateStore::default();
+        let tree = UiNode {
+            role: "window".into(),
+            title: "Test".into(),
+            enabled: true,
+            children: vec![
+                UiNode {
+                    role: "button".into(),
+                    title: "Save".into(),
+                    enabled: true,
+                    ..UiNode::default()
+                },
+                UiNode {
+                    role: "button".into(),
+                    description: "close button".into(),
+                    actions: vec!["press".into()],
+                    enabled: true,
+                    ..UiNode::default()
+                },
+            ],
+            ..UiNode::default()
+        };
+        let observation = store.insert_observation(root(1), tree);
+        let annotation = &observation.harness_annotation;
+        let outline = crate::outline::render_folded(&observation.tree);
+        let close = &observation.tree.children[1].ref_id;
+        assert!(
+            outline.contains(&format!("{close} button \"close button\" [press]")),
+            "{outline}"
+        );
+
+        let beside = harness_beside(&outline, annotation);
+        assert!(
+            !beside.contains("candidate_targets")
+                && beside.contains("<recent_actions>")
+                && beside.contains("<state_delta since=\"previous\">"),
+            "{beside}"
+        );
+        let first_line = outline.lines().next().unwrap();
+        assert_eq!(&harness_beside(first_line, annotation), annotation);
     }
 }

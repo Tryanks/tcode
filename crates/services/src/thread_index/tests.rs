@@ -127,6 +127,19 @@ fn an_outline_picks_headings_outside_fences_commits_and_identifier_hints() {
 }
 
 #[test]
+fn closing_tags_are_not_path_hints() {
+    let mut thread = Thread::default();
+    thread.turn(
+        1,
+        "Fix the markup",
+        "Change <div><span>x</span></div> and <div><span>y</span></div> in /srv/www/index.html; see /srv/www/index.html again.",
+    );
+    let log = thread.index();
+    let coarse = outline(&log, OutlineLevel::Coarse, None, 64 * 1024);
+    assert_eq!(coarse.hints, ["/srv/www/index.html"]);
+}
+
+#[test]
 fn a_long_output_is_read_head_and_tail_with_a_cursor_that_continues() {
     let output: String = (0..800)
         .map(|l| format!("line {l:06}: {}\n", "x".repeat(50)))

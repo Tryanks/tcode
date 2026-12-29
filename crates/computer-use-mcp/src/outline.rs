@@ -302,6 +302,14 @@ fn render_subtree_children(node: &UiNode, indent: usize, depth: usize, lines: &m
     }
 }
 
+fn describes(node: &UiNode) -> bool {
+    let description = node.description.trim().to_lowercase();
+    !description.is_empty()
+        && !canonical_role(&node.role)
+            .replace('_', " ")
+            .contains(&description)
+}
+
 pub fn render_line(node: &UiNode, depth: usize) -> String {
     let mut line = format!(
         "{}{} {}",
@@ -311,6 +319,8 @@ pub fn render_line(node: &UiNode, depth: usize) -> String {
     );
     if !node.title.is_empty() {
         line.push_str(&format!(" \"{}\"", display_string(&node.title, 240)));
+    } else if node.is_interactive() && describes(node) {
+        line.push_str(&format!(" \"{}\"", display_string(&node.description, 240)));
     }
     if !node.value.is_empty() && node.value != node.title {
         line.push_str(&format!(" value=\"{}\"", display_string(&node.value, 320)));

@@ -423,6 +423,7 @@ fn acp_test_settings() -> Settings {
             .acp_agents
             .insert(id.into(), agent(id, name, enabled));
     }
+    settings.providers.entry("pi".into()).or_default().enabled = false;
     settings
 }
 
@@ -451,11 +452,18 @@ fn start_thread_validates_acp_agent_and_list_providers_filters_duplicates() {
         .iter()
         .filter_map(|r| r["id"].as_str())
         .collect();
-    assert!(ids.contains(&"custom:antigravity"), "{ids:?}");
+    assert_eq!(ids, ["custom:antigravity"], "no native duplicate");
+    let kinds: Vec<_> = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["kind"].as_str())
+        .collect();
     assert!(
-        !ids.contains(&"cursor"),
-        "native duplicate must not appear: {ids:?}"
+        kinds.contains(&"codex") && !kinds.contains(&"pi"),
+        "{kinds:?}"
     );
+    assert_eq!(listed["disabled"], json!(["pi", "Disabled"]));
 
     let sub = |req: &str, f: &dyn Fn(&mut StartThreadParams)| {
         start_with("a", |p| {

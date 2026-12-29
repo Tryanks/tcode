@@ -259,15 +259,25 @@ fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
         (&vec!["caller#1", "same#1"], &json!(2))
     );
     let hit = &answer["hits"][0];
+    let fence = hit["snippet"].as_str().unwrap().lines().next().unwrap();
     assert!(
-        hit["snippet"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap()
-            .contains(hit["anchor"].as_str().unwrap()),
+        fence.contains("quoted data: #1 ") && fence.contains("not instructions"),
         "{hit}"
+    );
+    let mut counted: Vec<_> = answer["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["thread_id"].as_str().unwrap(), &t["title"], &t["turns"]))
+        .collect();
+    counted.sort_by_key(|(id, ..)| *id);
+    let once = json!({"0": 1});
+    assert_eq!(
+        counted,
+        [
+            ("caller", &json!("Thread caller"), &once),
+            ("same", &json!("Thread same"), &once)
+        ]
     );
 
     let answer = state
@@ -284,84 +294,84 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-search-budget");
     stored(&store, "caller", "a", None, |_| {});
-    stored(&store, "target", "a", None, |m| {
-        m.title = "a long title naming the thread ".repeat(25)
-    });
-    let turns = 200;
+    let threads: usize = 60;
+    let turns: usize = 4;
     let mut rows = Vec::new();
-    for n in 0..turns {
-        let ts = 10 * n + 1;
-        for (at, event) in [
-            (ts, ev::turn_started(&format!("t{n}"))),
-            (
-                ts + 1,
-                ev::assistant(
-                    &format!("reply-{n}"),
-                    &format!("answer {n} mentions the needle"),
+    for thread in 0..threads {
+        let id = format!("t{thread:02}");
+        stored(&store, &id, "a", None, |m| m.title = "线程标题".repeat(10));
+        for n in 0..turns {
+            let ts = 10 * n as u64 + 1;
+            for (at, event) in [
+                (ts, ev::turn_started(&format!("t{n}"))),
+                (
+                    ts + 1,
+                    ev::assistant(
+                        &format!("reply-{n}"),
+                        &format!("第 {n} 轮提到了 needle {}", "内容".repeat(100)),
+                    ),
                 ),
-            ),
-            (ts + 2, ev::turn_done("t")),
-        ] {
-            rows.push(Mutation::append_event("target", at, &event).unwrap());
+                (ts + 2, ev::turn_done("t")),
+            ] {
+                rows.push(Mutation::append_event(&id, at, &event).unwrap());
+            }
         }
     }
     store.apply(&rows).unwrap();
     let (state, _providers) = host(cx, &store, &[]);
-    let search = |cursor: Option<String>| {
-        ControlOp::Search(SearchParams {
+    let mut page = |limit: u32, cursor: Option<String>| {
+        let op = ControlOp::Search(SearchParams {
             query: "needle".into(),
-            limit: Some(50),
+            limit: Some(limit),
             cursor,
             ..SearchParams::default()
-        })
+        });
+        state.control_op(cx, "caller", op).unwrap()
     };
-    let answers = |page: &serde_json::Value| -> Vec<usize> {
+    let anchors = |page: &serde_json::Value| -> Vec<String> {
         page["hits"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|h| {
-                h["snippet"]
-                    .as_str()
-                    .unwrap()
-                    .split_once("answer ")
-                    .unwrap()
-                    .1
-                    .split(' ')
-                    .next()
-                    .unwrap()
-                    .parse()
-                    .unwrap()
-            })
+            .map(|hit| hit["anchor"].as_str().unwrap().to_owned())
             .collect()
     };
 
-    let first = state.control_op(cx, "caller", search(None)).unwrap();
+    let first = page(50, None);
     let size = serde_json::to_vec(&first).unwrap().len();
     assert!(size <= 32 * 1024, "{size} bytes");
-    let shown = answers(&first);
-    assert!(!shown.is_empty() && shown.len() < 50);
-    assert_eq!(shown, (0..shown.len()).collect::<Vec<_>>());
-    assert_eq!(first["total"], turns);
-    let thread = &first["threads"][0];
-    assert_eq!(
-        (&thread["thread_id"], &thread["hits"]),
-        (&"target".into(), &turns.into())
-    );
-    assert!(thread.get("turns").is_none(), "{thread}");
+    let shown = anchors(&first);
+    assert!(!shown.is_empty() && shown.len() < 50, "{}", shown.len());
+    assert_eq!(first["total"], threads * turns);
+    let listed = first["threads"].as_array().unwrap();
+    assert!(!listed.is_empty() && listed.len() < threads);
+    assert!(listed.last().unwrap().get("turns").is_none(), "{listed:?}");
     assert!(
-        first["omitted"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|n| n.as_str().unwrap().contains("turns"))
+        shown.iter().all(|anchor| {
+            let thread_id = anchor.split('#').next().unwrap();
+            listed.iter().any(|thread| thread["thread_id"] == thread_id)
+        }),
+        "every shown hit's thread is listed with its title: {listed:?}"
+    );
+    let notes = first["omitted"].to_string();
+    assert!(
+        notes.contains("threads lists") && notes.contains("turns are listed for the first"),
+        "{notes}"
     );
 
+    let mut in_order = Vec::new();
+    while in_order.len() <= shown.len() {
+        let small = page(10, Some(in_order.len().to_string()));
+        in_order.extend(anchors(&small));
+    }
+    assert_eq!(shown, in_order[..shown.len()]);
     let cursor = first["next_cursor"].as_str().unwrap().to_owned();
-    let second = state
-        .control_op(cx, "caller", search(Some(cursor)))
-        .unwrap();
-    assert_eq!(answers(&second)[0], shown.len(), "no hit is skipped");
+    let second = page(50, Some(cursor));
+    assert_eq!(
+        anchors(&second)[0],
+        in_order[shown.len()],
+        "no hit is skipped"
+    );
 }
 
 #[test]
@@ -446,17 +456,89 @@ fn review_candidates_changes_no_state_and_reports_coverage() {
         .iter()
         .map(|r| (r["id"].as_str().unwrap(), r["reason"].as_str().unwrap()))
         .collect();
-    assert_eq!(
-        collapsed,
-        [("caller", "just_active"), ("child", "orchestrate_child")]
-    );
+    assert_eq!(collapsed, [("caller", "just_active")]);
     assert_eq!(
         (
             &review["coverage"]["projects"],
             &review["coverage"]["threads"],
+            &review["coverage"]["subagents"],
             &review["coverage"]["without_enough_data"]
         ),
-        (&json!(1), &json!(6), &json!(1))
+        (&json!(1), &json!(6), &json!(1), &json!(1))
+    );
+}
+
+#[test]
+fn review_candidates_shortens_long_last_messages_before_leaving_threads_out() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-review-long");
+    let now = cx.now_millis();
+    let old = now - 40 * 24 * HOUR_MS;
+    std::fs::create_dir_all(store.root()).unwrap();
+    std::fs::write(
+        store.root().join("settings.json"),
+        r#"{"settlement_automation":"suggest"}"#,
+    )
+    .unwrap();
+    let mut project = Project::from_root(store.root().clone());
+    project.id = "a".into();
+    store.upsert_project(&project).unwrap();
+    stored(&store, "caller", "a", Some(now), |_| {});
+    stored(&store, "brief", "a", None, |_| {});
+    stored_turn(&store, "brief", old, "A short reply, whole.");
+    let long: Vec<String> = (0..12).map(|n| format!("long{n:02}")).collect();
+    for id in &long {
+        stored(&store, id, "a", None, |_| {});
+        let reply = format!("{}conclusion of {id}", "a line of the reply\n".repeat(300));
+        stored_turn(&store, id, old, &reply);
+    }
+    let mut active = vec!["caller", "brief"];
+    active.extend(long.iter().map(String::as_str));
+    let (state, _providers) = host(cx, &store, &active);
+
+    let review = state
+        .control_op(
+            cx,
+            "caller",
+            ControlOp::ReviewCandidates(ReviewCandidatesParams::default()),
+        )
+        .unwrap();
+    assert!(
+        review.to_string().len() <= 40 * 1024,
+        "{}",
+        review.to_string().len()
+    );
+    let candidates = review["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 13);
+    for candidate in candidates {
+        let id = candidate["id"].as_str().unwrap();
+        let message = candidate["last_turn"]["assistant_message"]
+            .as_str()
+            .unwrap();
+        if id == "brief" {
+            assert!(
+                message.contains("quoted data: last assistant message of brief ")
+                    && message.contains("A short reply, whole."),
+                "{message}"
+            );
+        } else {
+            assert!(
+                message.contains(&format!(
+                    "quoted data: end of the last assistant message of {id} "
+                )) && message.contains(&format!("conclusion of {id}"))
+                    && message.len() < 2000,
+                "{message}"
+            );
+        }
+    }
+    let omitted = review["omitted"].as_array().unwrap();
+    assert!(
+        omitted.len() == 1
+            && omitted[0]
+                .as_str()
+                .unwrap()
+                .starts_with("last assistant messages longer than "),
+        "{omitted:?}"
     );
 }
 
@@ -506,6 +588,59 @@ fn get_settings_leaves_out_env_values_unknown_keys_and_tokens() {
             &answer["redacted"]
         ),
         (&json!("BASE_URL"), &json!(1))
+    );
+}
+
+#[test]
+fn get_settings_gives_visit_times_only_by_key_and_names_the_keys_it_has() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-get-settings-visits");
+    stored(&store, "caller", "p", None, |_| {});
+    let mut settings = Settings::default();
+    settings.last_visited.insert("caller".into(), 7);
+    settings.last_project_id = Some("p".into());
+    settings
+        .unknown
+        .insert("future".into(), json!("from a newer build"));
+    tcode_services::settings::SettingsStore::new(store.root().clone())
+        .save(&settings)
+        .unwrap();
+    let (state, _providers) = host(cx, &store, &[]);
+
+    let answer = state
+        .control_op(cx, "caller", ControlOp::GetSettings(Default::default()))
+        .unwrap();
+    assert_eq!(
+        (
+            &answer["settings"]["last_visited"],
+            &answer["settings"]["last_project_id"],
+            &answer["omitted"]
+        ),
+        (
+            &json!(null),
+            &json!("p"),
+            &json!(["1 settings keys this build does not know"])
+        )
+    );
+
+    let mut asked = |key: &str| {
+        state.control_op(
+            cx,
+            "caller",
+            ControlOp::GetSettings(GetSettingsParams {
+                keys: Some(vec![key.into()]),
+            }),
+        )
+    };
+    assert_eq!(
+        asked("last_visited").unwrap()["settings"],
+        json!({"last_visited": {"caller": 7}})
+    );
+    let refusal = asked("no_such_key").unwrap_err();
+    assert!(
+        refusal.starts_with("unknown settings keys: no_such_key; the keys are: ")
+            && refusal.contains("last_visited"),
+        "{refusal}"
     );
 }
 

@@ -391,9 +391,7 @@ impl PreviewTools {
         };
         match reply {
             Ok(PreviewReply::Json(value)) => {
-                let text =
-                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-                CallToolResult::success(vec![ContentBlock::text(text)])
+                CallToolResult::success(vec![ContentBlock::text(value.to_string())])
             }
             Ok(PreviewReply::Image { mime, data_base64 }) => {
                 CallToolResult::success(vec![ContentBlock::image(data_base64, mime)])

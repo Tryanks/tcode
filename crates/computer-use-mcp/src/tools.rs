@@ -354,7 +354,7 @@ impl ComputerUseTools {
         let Some(node) = observation.tree.find(&params.r#ref) else {
             return tool_error(&crate::state::StateError::UnknownElement(params.r#ref).to_string());
         };
-        let value = json!({
+        let mut value = json!({
             "state_id": observation.state_id,
             "ref": node.ref_id,
             "role": node.role,
@@ -369,8 +369,19 @@ impl ComputerUseTools {
             "children_error": node.children_error,
             "children_omitted": node.children_omitted,
         });
-        let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-        bounded_success(&self.states, Some(&observation.state_id), text, Vec::new())
+        if let Some(facts) = value.as_object_mut() {
+            facts.retain(|_, fact| {
+                !(fact.is_null()
+                    || fact.as_str().is_some_and(str::is_empty)
+                    || fact.as_array().is_some_and(Vec::is_empty))
+            });
+        }
+        bounded_success(
+            &self.states,
+            Some(&observation.state_id),
+            value.to_string(),
+            Vec::new(),
+        )
     }
 
     #[tool(
@@ -479,9 +490,7 @@ impl ComputerUseTools {
                     "steps": step_results,
                     "successor_error": error,
                 });
-                return tool_error(
-                    &serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string()),
-                );
+                return tool_error(&report.to_string());
             }
         };
         let successor = self
@@ -513,16 +522,22 @@ impl ComputerUseTools {
             "expect": expectation_status,
             "diff_confidence": diff.confidence,
         });
-        let mut text = serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string());
+        let mut text = report.to_string();
         text.push('\n');
         if diff.use_full_view {
+            let view = outline::render_folded(&successor.tree);
             text.push_str("successor full view:\n");
-            text.push_str(&outline::render_folded(&successor.tree));
+            text.push_str(&view);
+            text.push_str("\n\n");
+            text.push_str(&crate::state::harness_beside(
+                &view,
+                &successor.harness_annotation,
+            ));
         } else {
             text.push_str(&diff.text);
+            text.push_str("\n\n");
+            text.push_str(&successor.harness_annotation);
         }
-        text.push_str("\n\n");
-        text.push_str(&successor.harness_annotation);
         if feedback.is_current() {
             feedback.complete();
         }
@@ -634,7 +649,7 @@ impl ComputerUseTools {
             "until": until_name(params.condition.until),
             "polls": polls,
         });
-        let mut text = serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string());
+        let mut text = report.to_string();
         text.push('\n');
         text.push_str(&outline::render_folded(&successor.tree));
         bounded_success(&self.states, Some(&successor.state_id), text, Vec::new())
@@ -919,9 +934,13 @@ fn save_observation(
         text.push_str(warning);
     }
     text.push('\n');
-    text.push_str(&outline::render_folded(&observation.tree));
+    let view = outline::render_folded(&observation.tree);
+    text.push_str(&view);
     text.push_str("\n\n");
-    text.push_str(&observation.harness_annotation);
+    text.push_str(&crate::state::harness_beside(
+        &view,
+        &observation.harness_annotation,
+    ));
     let extra = screenshot
         .map(|screenshot| {
             ContentBlock::image(

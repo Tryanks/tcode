@@ -127,6 +127,7 @@ pub struct Outline {
     pub turns: Vec<OutlineTurn>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hints: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero")]
     pub redacted: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted: Option<String>,
@@ -308,6 +309,10 @@ fn level_name(level: OutlineLevel) -> &'static str {
         OutlineLevel::Turns => "turns",
         OutlineLevel::Segments => "segments",
     }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 fn json_len<T: Serialize>(value: &T) -> usize {
@@ -784,10 +789,7 @@ fn classify_hint(token: &str) -> Option<(String, usize)> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~'));
         let segments = path.split('/').filter(|s| !s.is_empty()).count();
-        let anchored = path.starts_with('/')
-            || path.starts_with("./")
-            || path.starts_with("../")
-            || path.starts_with("~/");
+        let anchored = path.starts_with("./") || path.starts_with("../") || path.starts_with("~/");
         let has_extension = path
             .rsplit('/')
             .next()
@@ -917,6 +919,7 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
     };
     let mut notes = Vec::new();
     let mut selected: Vec<(u64, &TimelineEntry, usize)> = Vec::new();
+    let ranged = matches!(selection, ReadSelection::Range { .. });
     match selection {
         ReadSelection::Anchors(anchors) => {
             let mut missing = Vec::new();
@@ -967,6 +970,9 @@ pub fn read(log: &IndexedLog, selection: ReadSelection, max_bytes: usize) -> Rea
             break;
         }
         let (kind, text) = entry_text(entry);
+        if ranged && text.is_empty() {
+            continue;
+        }
         let (text, redacted) = redact(&text);
         result.redacted += redacted;
         let (shown, truncated) = view(&text, *offset, remaining.max(MIN_ENTRY_BYTES), *position);
@@ -1028,7 +1034,7 @@ fn view(
     let tail_start = tail_start.max(head_end);
     let hidden = tail_start - head_end;
     let shown = format!(
-        "{}\n[… {hidden} bytes omitted; continue with cursor {position}@{head_end} …]\n{}",
+        "{}\n[… {hidden} bytes omitted …]\n{}",
         &text[..head_end],
         &text[tail_start..]
     );

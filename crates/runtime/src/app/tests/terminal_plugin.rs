@@ -343,7 +343,6 @@ fn a_read_returns_the_end_and_the_lines_before_it() {
                 "terminal": id,
                 "state": "exited",
                 "exit_code": 0,
-                "redacted": 0,
                 "lines": 5,
                 "lost_lines": 0,
                 "text": quoted(id, body),
