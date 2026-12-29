@@ -802,7 +802,7 @@ impl Render for PopupMenu {
                 cx,
             )
         })
-        .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
+        .on_action(|action: &RevealPath, _, cx| crate::host_file::reveal(Path::new(&action.0), cx))
         .occlude();
         if self.touch {
             root.child(self.touch_rows(window, cx))

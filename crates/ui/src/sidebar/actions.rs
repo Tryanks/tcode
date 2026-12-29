@@ -89,7 +89,7 @@ impl SessionsSidebar {
         on_move_project_to_machine(MoveProjectToMachine, .host) |store, _this, a, w, cx| crate::move_project_dialog::open(store, a.0.project_id.clone(), w, cx);
         on_project_reveal(ProjectReveal, .host) |store, _this, a, _w, cx| {
             if let Some(root) = store.read(cx).project_root(&a.0.project_id) {
-                cx.reveal_path(&root);
+                crate::host_file::reveal(&root, cx);
             }
         };
     }

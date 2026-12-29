@@ -20,6 +20,54 @@ pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut A
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn reveal(path: &Path, cx: &App) {
+    cx.reveal_path(path);
+}
+
+// upstream: #1373
+#[cfg(target_os = "windows")]
+pub(crate) fn reveal(path: &Path, cx: &App) {
+    let path = shell_path(path);
+    if path.parent().is_some() {
+        cx.reveal_path(&path);
+    } else {
+        cx.open_with_system(&path);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn shell_path(path: &Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf, Prefix};
+
+    let mut components = path.components();
+    let plain_prefix = match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(disk) => Some(format!("{}:", char::from(disk)).into()),
+            Prefix::VerbatimUNC(server, share) => {
+                let mut prefix = std::ffi::OsString::from(r"\\");
+                prefix.push(server);
+                prefix.push(r"\");
+                prefix.push(share);
+                Some(prefix)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let path = match plain_prefix {
+        Some(mut plain) => {
+            plain.push(components.as_path());
+            PathBuf::from(plain)
+        }
+        None => path.to_path_buf(),
+    };
+    std::path::absolute(&path)
+        .unwrap_or(path)
+        .components()
+        .collect()
+}
+
 pub(crate) fn open_attachment(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
     if HostImages::link(host, cx).is_some_and(|link| link.is_remote()) {
         fetch(host, path, Purpose::Open, window, cx);
