@@ -703,6 +703,7 @@ mod tests {
                 relay: None,
                 addrs: vec!["192.168.31.5:47420".into()],
                 last_connected_unix: None,
+                paired: true,
                 groups: Vec::new(),
                 departures: Vec::new(),
                 icon: None,
@@ -805,6 +806,16 @@ mod tests {
                 .unwrap();
             assert_eq!((read.appearance, read.sidebar_layout), (appearance, layout));
         }
+        let dir = TestDir::new();
+        fs::write(
+            dir.0.join("mobile.json"),
+            r#"{"workspace": {"hosts": [{"host_id": "studio"}], "left": ["kiln"]}}"#,
+        )
+        .unwrap();
+        let read = NativeClientHost::new(dir.0.clone(), "phone")
+            .load_preferences()
+            .unwrap();
+        assert_eq!(read.workspace.unwrap().hidden, ["kiln"]);
         for unknown in [
             r#"{"appearance": "sepia", "language": "ja"}"#,
             r#"{"sidebar_layout": "tree"}"#,
@@ -842,6 +853,7 @@ mod tests {
             relay: None,
             addrs: Vec::new(),
             last_connected_unix: None,
+            paired: true,
             groups: Vec::new(),
             departures: Vec::new(),
             icon: None,

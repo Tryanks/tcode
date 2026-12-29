@@ -459,6 +459,14 @@ mod tests {
                 json!({"type":"machine","protocol_version":40,"version":version}),
             ),
             (
+                ClientLine::Machine {
+                    protocol_version: 47,
+                    version: None,
+                    group: Some("home".into()),
+                },
+                json!({"type":"machine","protocol_version":47,"group":"home"}),
+            ),
+            (
                 ClientLine::Update {
                     request: UpdateRequest {
                         version: "0.6.1".into(),
@@ -487,6 +495,13 @@ mod tests {
             assert_eq!(serde_json::to_value(&line).unwrap(), literal);
             assert_eq!(serde_json::from_value::<ClientLine>(literal).unwrap(), line);
         }
+        let roster = |id: &str| crate::group::Roster {
+            id: id.into(),
+            name: "Home".into(),
+            direct: false,
+            title: None,
+            machines: Vec::new(),
+        };
         let managed = BuildVersion {
             update: UpdateWay {
                 command: Some("paru -Syu tcode-bin".into()),
@@ -518,6 +533,29 @@ mod tests {
                     groups: Vec::new(),
                 },
                 json!({"type":"hello_ok","host_name":"Desk","protocol_version":40,"version":version}),
+            ),
+            (
+                HostLine::HelloOk {
+                    host_name: "Desk".into(),
+                    protocol_version: 47,
+                    group: Some(roster("home")),
+                    version: None,
+                    groups: vec![roster("home"), roster("work")],
+                },
+                json!({"type":"hello_ok","host_name":"Desk","protocol_version":47,
+                    "group":{"id":"home","name":"Home","machines":[]},
+                    "groups":[{"id":"home","name":"Home","machines":[]},{"id":"work","name":"Home","machines":[]}]}),
+            ),
+            (
+                HostLine::Paired {
+                    host_name: "Desk".into(),
+                    space_name: None,
+                    group: Some(roster("home")),
+                    groups: vec![roster("home")],
+                },
+                json!({"type":"paired","host_name":"Desk",
+                    "group":{"id":"home","name":"Home","machines":[]},
+                    "groups":[{"id":"home","name":"Home","machines":[]}]}),
             ),
             (
                 HostLine::HelloRejected {

@@ -312,6 +312,7 @@ mod tests {
                 })
                 .into_iter()
                 .collect(),
+            paired: true,
             departures: Vec::new(),
             label: None,
             icon: None,
@@ -347,7 +348,7 @@ mod tests {
         let own = saved("own", Some("g1"), false);
         let mut unlisted = saved("g1-unlisted", Some("g1"), false);
         unlisted.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
-            hidden: tcode_protocol::Hidden::FromDevices,
+            hidden: tcode_protocol::Hidden::FromGroup,
             revision: 2,
         });
         let all = [

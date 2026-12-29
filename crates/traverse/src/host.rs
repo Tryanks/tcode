@@ -1072,7 +1072,7 @@ impl Shared {
             }
             crate::hosts::update_hosts(&self.data_dir, |hosts| {
                 for roster in rosters {
-                    crate::hosts::apply_roster(hosts, &self.id, Some(roster), Some(&self.id));
+                    crate::hosts::apply_roster(hosts, roster, Some(&self.id));
                 }
             })
         });

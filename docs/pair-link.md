@@ -1,10 +1,12 @@
 # The invitation link
 
-An invitation is a `tcode://pair?…` URL. It is the only way a device first
-meets a machine: shown as a QR code on the machine, copied as text, scanned
-or pasted on the device. This document is the format's contract. The encoder
-and parser live in `crates/client/src/pairing.rs`; the machine fills the
-routing hints in `crates/traverse/src/host.rs`.
+An invitation is a `tcode://pair?…` URL. It is the only way a device or
+another machine first meets a machine: shown as a QR code, copied as text,
+scanned or pasted on the other side. It is one of three kinds: for this
+machine only, for a group, or for a shared space. This document is the
+format's contract. The encoder and parser live in
+`crates/client/src/pairing.rs`; the machine fills the routing hints in
+`crates/traverse/src/host.rs`.
 
 ## Design rules
 
@@ -39,10 +41,10 @@ value once and ignores parameters it does not know.
 | Parameter | Required | Value |
 |---|---|---|
 | `v` | yes | The literal `3`. Older versions are rejected. |
-| `id` | yes | The machine's iroh `EndpointId`, 64 lowercase hex characters. The dial target and the identity the QUIC handshake authenticates. |
-| `secret` | yes | 16 random bytes as unpadded base64url, 22 characters. Sent to the machine over the pairing ALPN; only the machine ever checks it. |
+| `id` | yes | The iroh `EndpointId` of the machine that issued the invitation, 64 lowercase hex characters. The dial target and the identity the QUIC handshake authenticates. A group's invitation is shown on every member and always names its issuer. |
+| `secret` | yes | 16 random bytes as unpadded base64url, 22 characters. Sent to the machine by whoever redeems the link; only the machine ever checks it. |
 | `space` | no | A space id (1–64 characters, no control characters). Present only on space links, which are reusable; machine invitations without it are single-use. |
-| `group` | no | The machine's group id, 16 random bytes as unpadded base64url, on the invitation of a machine in a group; see [Machine groups](remote.md#machine-groups). Never with `space`. The invitation stays single-use: a device pairs with it, or another machine pastes it into **Join group** to become a member. |
+| `group` | no | The id of the group the invitation is for, 16 random bytes as unpadded base64url; see [Machine groups](remote.md#machine-groups). Never with `space`. Single-use: a device that redeems it is admitted to the group, a machine that redeems it becomes a member. Without it the invitation is for the machine alone, whatever groups that machine is in. |
 | `peer` | no | The literal `1`, on a "this machine only" invitation whose machine can also form a direct link with another machine. Never with `space` or `group`; an invitation without it pairs devices only. |
 | `traverse` | repeated, 0..8 | Every Traverse instance the machine currently publishes to, so the device can resolve the machine later. `official` names the official instance; any other value is a self-hosted instance's base URL (`http` or `https` with a host). No `traverse` parameter means the official instance only. The single value `off` means the machine publishes nowhere and is reachable on the LAN only. `off` cannot be combined with other values. |
 | `relay` | no | The machine's current home relay URL (`http` or `https`). A dial hint: the device connects through it immediately instead of waiting for a pkarr lookup. |
@@ -58,7 +60,20 @@ Everything the link does not carry is learned elsewhere:
   connection actually used, with any typed address kept first in the saved
   list. Pkarr keeps the relay current.
 
-## How the device uses the link
+## How the link is used
+
+`space`, `group` and `peer` tell the receiving side what it can do before it
+dials anyone:
+
+| Link | On a phone or tablet | On a desktop |
+|---|---|---|
+| `space` | pairs with the space | pairs with the space |
+| `group` | pairs with the group | this machine joins the group |
+| `peer=1` | pairs with the machine | the two machines link directly |
+| none of them | pairs with the machine | the window pairs as a device |
+
+A machine joins or links under its own key over the group ALPN. A device
+pairs as follows:
 
 1. Parse. A link that does not parse is reported as not an invitation.
 2. Install lookups for every `traverse` source, concurrently (official has a
@@ -68,8 +83,8 @@ Everything the link does not carry is learned elsewhere:
 4. Present the `secret` (and `space`) over the pairing ALPN. The
    machine replies `Paired { host_name }`; the device saves the machine with
    that name, the `traverse` list, the relay and the addresses it learned.
-   A machine in a group also lists the group's machines, which the device
-   saves beside it.
+   For a group's invitation the reply also lists the group's machines, which
+   the device saves beside it.
 
 ### When the first connection does not establish
 

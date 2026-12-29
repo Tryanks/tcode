@@ -8,6 +8,7 @@ impl tcode_client::outbox::Storage for StaticOutbox {
             entries: vec![tcode_client::outbox::Entry {
                 key: self.0.into(),
                 command: (self.1)(),
+                group: None,
             }],
             unreadable: Vec::new(),
         })

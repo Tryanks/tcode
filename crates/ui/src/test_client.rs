@@ -445,6 +445,7 @@ pub(crate) fn paired_host(host_id: &str, name: &str) -> PairedHost {
         addrs: Vec::new(),
         last_connected_unix: None,
         groups: Vec::new(),
+        paired: true,
         departures: Vec::new(),
         label: None,
         icon: None,
