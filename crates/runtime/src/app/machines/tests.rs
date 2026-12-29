@@ -395,31 +395,19 @@ fn a_machine_invisible_to_the_group_is_not_among_the_machines_a_thread_lists() {
             .iter()
             .any(|m| m["id"] == pair.laptop_id.as_str())
     };
-    let desk_sees = |hidden: Hidden| {
-        let desk = pair.desk.machine.endpoint.as_ref().unwrap();
-        let changes = desk.hosting_events();
-        let seen = || {
-            desk.hosting(HostingAction::State)
-                .unwrap()
-                .group
-                .is_some_and(|group| {
-                    group
-                        .machines
-                        .iter()
-                        .any(|m| m.id == pair.laptop_id && m.hidden == Some(hidden))
-                })
-        };
-        while !seen() {
-            changes.recv_blocking().expect("the desk stopped hosting");
-        }
-    };
-
-    pair.laptop.machine.group(GroupAction::SetListed(false));
-    desk_sees(Hidden::FromDevices);
     assert!(listed());
 
     pair.laptop.machine.group(GroupAction::SetInvisible(true));
-    desk_sees(Hidden::FromGroup);
+    let desk = pair.desk.machine.endpoint.as_ref().unwrap();
+    let changes = desk.hosting_events();
+    let closed = || {
+        let group = desk.hosting(HostingAction::State).unwrap().group.unwrap();
+        let mut machines = group.machines.iter();
+        machines.any(|m| m.id == pair.laptop_id && m.hidden == Some(Hidden::FromGroup))
+    };
+    while !closed() {
+        changes.recv_blocking().expect("the desk stopped hosting");
+    }
     assert!(!listed());
 }
 

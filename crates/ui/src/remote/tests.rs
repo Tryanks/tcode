@@ -166,7 +166,7 @@ fn the_hosts_page_makes_an_invitation_on_a_machine_that_was_never_reachable(
     draw_settled(cx);
     assert!(cx.debug_bounds("remote-invitation").is_none());
 
-    crate::test_frames::click(cx, "remote-new-invitation");
+    cx.update(|window, cx| super::hosting::new_invitation()(window, cx));
     draw_settled(cx);
     assert!(cx.debug_bounds("remote-invitation").is_some());
 

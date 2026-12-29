@@ -492,9 +492,10 @@ impl Shared {
             &[line],
         ))
         .map_err(|error| match error.kind() {
-            io::ErrorKind::AddrNotAvailable => {
-                invalid("could not find that machine from its invitation; enter its IP address")
-            }
+            io::ErrorKind::AddrNotAvailable => io::Error::new(
+                io::ErrorKind::HostUnreachable,
+                "could not find that machine from its invitation; enter its IP address",
+            ),
             _ => error,
         })?;
         match replies.into_iter().next() {
@@ -544,6 +545,7 @@ impl Shared {
                 "that machine answered for another group",
             ));
         }
+        let window = local_device(&self.data_dir)?;
         let mut state = self.state.lock().unwrap();
         if state.identity.group(&id).is_some() {
             return Err(already_in_group());
@@ -561,6 +563,14 @@ impl Shared {
         }
         if let Some(index) = state.identity.left.iter().position(|left| left.id == id) {
             joined.rejoin(state.identity.left.remove(index), &self.id);
+        }
+        if let Some((id, claim)) = &window {
+            let row = joined.device(&id.to_string());
+            if !row.is_some_and(|row| row.is_member() && row.window) {
+                let (name, platform) = claim.normalized();
+                let from = Some((self.id.as_str(), true));
+                joined.admit_device(&id.to_string(), &name, platform.as_deref(), &self.id, from);
+            }
         }
         state.identity.groups.push(GroupRecord::new(joined, access));
         self.commit(&mut state, previous)
@@ -622,6 +632,7 @@ impl Shared {
 
     fn leave_group(self: &Arc<Self>, id: &str) -> io::Result<()> {
         let _exchange = self.exchange();
+        let window = local_device(&self.data_dir)?;
         let (leaving, peers) = {
             let mut state = self.state.lock().unwrap();
             let group = state.identity.group(id).ok_or_else(not_in_group)?;
@@ -633,6 +644,9 @@ impl Shared {
                 .collect();
             let mut leaving = group.state.clone();
             leaving.remove_machine(&self.id, &self.id);
+            if let Some((window, _)) = &window {
+                remove_device(&mut leaving, &window.to_string(), &self.id);
+            }
             let previous = state.identity.clone();
             leave_record(&mut state.identity, &leaving, &self.id);
             self.commit(&mut state, previous)?;
@@ -1033,7 +1047,7 @@ impl Network {
                             source: iroh::endpoint::ConnectWithOptsError::NoAddress { .. },
                             ..
                         } => io::ErrorKind::AddrNotAvailable,
-                        _ => io::ErrorKind::Other,
+                        _ => io::ErrorKind::HostUnreachable,
                     };
                     io::Error::new(kind, format!("{error:#}"))
                 })?;

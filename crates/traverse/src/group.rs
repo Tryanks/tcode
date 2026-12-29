@@ -845,6 +845,17 @@ impl GroupState {
             ..known.entry.clone()
         }
         .next(Membership::Removed, by);
+        let windows: Vec<String> = self
+            .devices
+            .iter()
+            .filter(|device| {
+                device.window && device.brought_by.as_deref() == Some(id) && device.is_member()
+            })
+            .map(|device| device.id.clone())
+            .collect();
+        for window in windows {
+            self.remove_device(&window, by);
+        }
         true
     }
 
@@ -882,6 +893,10 @@ impl GroupState {
                 self.devices.last_mut().unwrap()
             }
         };
+        if let (None, Some((machine, window))) = (&device.brought_by, brought) {
+            device.brought_by = Some(machine.to_owned());
+            device.window = window;
+        }
         device.name = name.to_owned();
         device.platform = platform.map(str::to_owned);
         device.standing.admit(by);

@@ -378,10 +378,7 @@ fn joining_without_an_address_where_no_lookup_finds_one_asks_for_the_address() {
             access: None,
         }))
         .unwrap_err();
-    assert_eq!(
-        error.message,
-        "could not find that machine from its invitation; enter its IP address"
-    );
+    assert_eq!(error.code, tcode_client::machines::MACHINE_UNREACHABLE);
     assert!(state(&nas).group.is_none());
 }
 
@@ -543,7 +540,7 @@ fn an_older_machine_removed_with_a_device_hears_the_device_first_and_its_removal
 }
 
 #[test]
-fn a_desktop_joins_together_with_its_own_window() {
+fn a_desktop_joins_leaves_and_returns_together_with_its_own_window() {
     let (nas_dir, desk_dir) = (dir("window-nas"), dir("window-desk"));
     let (nas, _ns) = machine(&nas_dir, "NAS");
     let (desk, _ds) = machine(&desk_dir, "Desk");
@@ -559,11 +556,25 @@ fn a_desktop_joins_together_with_its_own_window() {
     });
     join(&desk, common::invite_to_group(&nas));
     let desk_id = desk.endpoint_id();
-    let devices = state(&nas).group.unwrap().devices;
-    assert!(
+    let brings_window = || {
+        let devices = state(&nas).group.unwrap().devices;
         devices
             .iter()
-            .any(|device| device.window && device.brought_by.as_deref() == Some(desk_id.as_str())),
-        "{devices:?}"
-    );
+            .any(|device| device.window && device.brought_by.as_deref() == Some(desk_id.as_str()))
+    };
+    let reachable = || {
+        let saved = tcode_traverse::hosts::load_hosts(&desk_dir.0).unwrap();
+        saved.iter().any(|host| host.host_id == nas.endpoint_id())
+    };
+    assert!(brings_window() && reachable());
+
+    group(&desk, GroupAction::Leave);
+    eventually(&nas, "the window leave with its machine", || {
+        !brings_window()
+    });
+    assert!(!reachable());
+
+    join(&desk, common::invite_to_group(&nas));
+    eventually(&nas, "the window return with its machine", brings_window);
+    assert!(reachable());
 }
