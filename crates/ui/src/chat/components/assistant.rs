@@ -90,7 +90,6 @@ impl MdState {
 pub(crate) struct AssistantData<'a> {
     pub(crate) image_host: crate::store::ImageHost,
     pub(crate) id: &'a str,
-    pub(crate) browser_title: Option<&'a str>,
     pub(crate) copy_text: Arc<str>,
     pub(crate) summarized: bool,
     pub(crate) cwd: &'a Path,
@@ -310,7 +309,6 @@ pub(crate) fn assistant(
     let AssistantData {
         image_host,
         id,
-        browser_title,
         copy_text,
         summarized,
         cwd,
@@ -326,11 +324,7 @@ pub(crate) fn assistant(
     } = data;
     let menu_items = answer_menu_items(id, copy_text.clone(), fork.clone(), quote);
     let content = markdown.map_or_else(
-        || {
-            div()
-                .child(browser_title.unwrap_or(&copy_text).to_owned())
-                .into_any_element()
-        },
+        || div().child(copy_text.to_string()).into_any_element(),
         |markdown| {
             MarkdownView::new(&markdown)
                 .compact_headings(true)
@@ -341,24 +335,10 @@ pub(crate) fn assistant(
                 .into_any_element()
         },
     );
-    let body = if browser_title.is_some() {
-        h_flex()
-            .w_full()
-            .gap_2()
-            .text_secondary(compact, cx)
-            .child(
-                Icon::new(IconName::Check)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(div().flex_1().min_w_0().child(content))
-    } else {
-        div()
-            .w_full()
-            .text_token(&crate::typography::chat_prose(cx))
-            .child(content)
-    };
+    let body = div()
+        .w_full()
+        .text_token(&crate::typography::chat_prose(cx))
+        .child(content);
     let message = kids!(
         v_flex().w_full().items_start().gap(px(MESSAGE_GAP)),
         body,
@@ -622,5 +602,36 @@ mod tests {
             cx.update(|cx| md.sync(text.into(), cx));
             assert_eq!(rendered(&md.state, cx), expected);
         }
+    }
+
+    #[gpui::test]
+    fn a_marker_still_arriving_is_not_shown_until_it_is_whole_or_the_message_ends(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+        let whole = "Here: :codex-file-citation{path=\"/out/a.pdf\"} done";
+        let mut md = cx.update(|cx| MdState::new("", cx));
+        cx.update(|cx| md.set_streaming(true, cx));
+        for end in 1..=whole.len() {
+            cx.update(|cx| md.sync(whole[..end].into(), cx));
+            let shown = rendered(&md.state, cx);
+            assert!(
+                "Here: a.pdf done".starts_with(shown.trim_end()),
+                "{shown:?} after {:?}",
+                &whole[..end]
+            );
+        }
+        assert_eq!(rendered(&md.state, cx), "Here: a.pdf done\n");
+
+        let cut = "Here: :codex-file-citation{path=\"/out";
+        let mut md = cx.update(|cx| MdState::new("", cx));
+        cx.update(|cx| {
+            md.set_streaming(true, cx);
+            md.sync(cut.into(), cx);
+        });
+        assert_eq!(rendered(&md.state, cx), "Here:\n");
+        cx.update(|cx| md.set_streaming(false, cx));
+        assert_eq!(rendered(&md.state, cx), format!("{cut}\n"));
     }
 }

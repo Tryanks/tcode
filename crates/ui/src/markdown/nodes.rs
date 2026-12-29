@@ -51,6 +51,10 @@ pub(crate) enum BlockNode {
         checked: Option<bool>,
     },
     CodeBlock(CodeBlock),
+    Directive {
+        directive: super::directive::Directive,
+        children: Vec<BlockNode>,
+    },
     Table(Table),
     HorizontalRule,
     Unknown,
@@ -77,7 +81,8 @@ impl BlockNode {
             (Self::Root { children: new }, Self::Root { children: old })
             | (Self::Blockquote { children: new }, Self::Blockquote { children: old })
             | (Self::List { children: new, .. }, Self::List { children: old, .. })
-            | (Self::ListItem { children: new, .. }, Self::ListItem { children: old, .. }) => {
+            | (Self::ListItem { children: new, .. }, Self::ListItem { children: old, .. })
+            | (Self::Directive { children: new, .. }, Self::Directive { children: old, .. }) => {
                 for (new, old) in new.iter().zip(old) {
                     new.reuse_highlights(old);
                 }
@@ -91,7 +96,8 @@ impl BlockNode {
             Self::Root { children, .. }
             | Self::Blockquote { children, .. }
             | Self::List { children, .. }
-            | Self::ListItem { children, .. } => children
+            | Self::ListItem { children, .. }
+            | Self::Directive { children, .. } => children
                 .iter()
                 .map(Self::text)
                 .filter(|text| !text.is_empty())
@@ -129,7 +135,8 @@ impl BlockNode {
                 BlockNode::Root { children }
                 | BlockNode::Blockquote { children }
                 | BlockNode::List { children, .. }
-                | BlockNode::ListItem { children, .. } => {
+                | BlockNode::ListItem { children, .. }
+                | BlockNode::Directive { children, .. } => {
                     for (ix, child) in children.iter().enumerate() {
                         let len = path.len();
                         path.push_str(&format!("-{ix}"));
@@ -153,7 +160,8 @@ impl BlockNode {
             Self::Root { children }
             | Self::Blockquote { children }
             | Self::List { children, .. }
-            | Self::ListItem { children, .. } => {
+            | Self::ListItem { children, .. }
+            | Self::Directive { children, .. } => {
                 for (ix, child) in children.iter().enumerate() {
                     path.push(ix as u32);
                     child.walk_segments(path, f);
@@ -402,6 +410,7 @@ pub(crate) struct InlineNode {
     pub(crate) text: SharedString,
     pub(crate) image: Option<ImageNode>,
     pub(super) math: Option<super::math_parse::MathSpan>,
+    pub(super) directive: Option<super::directive::Directive>,
     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
     pub(super) state: Arc<Mutex<InlineState>>,
 }
@@ -411,6 +420,7 @@ impl PartialEq for InlineNode {
         self.text == other.text
             && self.image == other.image
             && self.math == other.math
+            && self.directive == other.directive
             && self.marks == other.marks
     }
 }
@@ -430,6 +440,7 @@ impl InlineNode {
             text,
             image: None,
             math: None,
+            directive: None,
             marks: vec![],
         }
     }

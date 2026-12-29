@@ -1,3 +1,5 @@
+mod directive;
+mod directive_view;
 mod fade;
 mod fitted_image;
 mod image_link;

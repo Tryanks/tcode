@@ -84,6 +84,7 @@ pub(super) enum InlineFlowItem {
         source: tcode_core::quote::QuoteSource,
         text: SharedString,
     },
+    Directive(super::directive::Directive),
 }
 
 #[derive(Default)]
@@ -232,6 +233,10 @@ impl Element for InlineFlow {
                 }
                 InlineFlowItem::Quote { source, text } => {
                     let mut chip = quote_chip(ix, &self.view, source, text, cx);
+                    MeasureItem::Badge(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
+                }
+                InlineFlowItem::Directive(directive) => {
+                    let mut chip = super::directive_view::chip(ix, &self.view, directive, cx);
                     MeasureItem::Badge(chip.layout_as_root(AvailableSpace::min_size(), window, cx))
                 }
                 InlineFlowItem::Math {
@@ -404,6 +409,9 @@ impl Element for InlineFlow {
                 }
                 InlineFlowItem::Quote { source, text } => {
                     quote_chip(item_ix, &self.view, source, text, cx)
+                }
+                InlineFlowItem::Directive(directive) => {
+                    super::directive_view::chip(item_ix, &self.view, directive, cx)
                 }
                 InlineFlowItem::Math {
                     math,

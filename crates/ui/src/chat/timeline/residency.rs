@@ -530,9 +530,7 @@ impl TimelineView {
 
 fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
     match &entry.content {
-        EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => {
-            Some(crate::chat::model::assistant_markdown(text).into_owned())
-        }
+        EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(text.clone()),
         EntryContent::Item(ItemContent::Plan { markdown }) => Some(markdown.clone()),
         content => {
             let (text, _, _) = user_content(content)?;
@@ -645,7 +643,7 @@ mod tests {
     use gpui::TestAppContext;
 
     #[test]
-    fn browser_completion_displays_only_a_standalone_assistant_title() {
+    fn a_marker_shows_what_it_says_and_text_that_is_no_marker_shows_as_written() {
         use crate::chat::model::tests::{assistant, entry, user_item};
 
         let visible = |content| {
@@ -655,27 +653,49 @@ mod tests {
                 .visible_text()
                 .text
         };
-        let marker = r#"::browser-complete{title="Confirmed missing native app registration"}"#;
-        assert_eq!(
-            visible(assistant(marker)),
-            "Confirmed missing native app registration"
-        );
-        assert_eq!(visible(user_item(marker)), marker);
-        assert_eq!(visible(assistant(&format!("    {marker}"))), marker);
-        assert_eq!(
-            visible(assistant(
-                r#"::browser-complete{title="Checked \"**保存**\""}"#
-            )),
-            "Checked \"**保存**\""
-        );
+        let file = r#":codex-file-citation{path="/work/out/report.pdf" purpose="output"}"#;
+        let done = r#"::browser-complete{title="Checked \"**保存**\""}"#;
+        for (written, shown) in [
+            (file.to_owned(), "report.pdf"),
+            (format!("Done.\n\n{file}\n{file}"), "Done.\nreport.pdf\nreport.pdf"),
+            (format!("See {file}, page 2."), "See report.pdf, page 2."),
+            (format!("- {file}"), "report.pdf"),
+            (format!("**See {file}**"), "See report.pdf"),
+            (
+                r#":codex-file-citation{path="C:\out\a &amp; b.xlsx" sheet="Q1" range="C27"}"#.into(),
+                "a & b.xlsx",
+            ),
+            ("As 【F:src/my_main-2.rs†L3-L9】 shows".into(), "As my_main-2.rs shows"),
+            ("Before\n\u{e200}visualize\u{e202}/v/a.html\u{e201}\nAfter".into(), "Before\nAfter"),
+            (format!("{done}\nMore text"), "Checked \"**保存**\"\nMore text"),
+            (
+                r#"::code-comment{title="[P1] Leaks" body="Close `file`." file="/a/b.rs" start=10 end=12}"#.into(),
+                "Leaks\nClose file.",
+            ),
+            (
+                r#"::inbox-item{title="Nightly" summary="All green"}"#.into(),
+                "Nightly\nAll green",
+            ),
+            (
+                ":::writing{variant=\"email\" subject=\"Hi\"}\nDear **A**,\n\nBye\n:::\nSent?".into(),
+                "Dear A,\nBye\nSent?",
+            ),
+        ] {
+            assert_eq!(visible(assistant(&written)), shown, "{written}");
+        }
         for literal in [
-            format!("Example: {marker}"),
-            format!("{marker}\nMore text"),
+            r#"Example: ::browser-complete{title="Checked"}"#.to_owned(),
             r#"::browser-complete{title="unfinished"#.into(),
             r#"::browser-complete{title=" "}"#.into(),
+            r#"::unheard-of{title="Later"}"#.into(),
+            ":codex-file-citation{purpose=\"output\"}".into(),
         ] {
             assert_eq!(visible(assistant(&literal)), literal);
         }
+        assert_eq!(visible(assistant(&format!("    {file}"))), file);
+        assert_eq!(visible(assistant(&format!("`{file}`"))), file);
+        assert_eq!(visible(user_item(file)), file);
+        assert_eq!(visible(user_item(done)), done);
     }
 
     #[gpui::test]

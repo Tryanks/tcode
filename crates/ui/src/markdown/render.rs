@@ -240,6 +240,9 @@ pub(super) fn draws_no_text(root: &BlockNode, item: &RootItem) -> bool {
         &children[item.block],
         BlockNode::CodeBlock(code)
             if mermaid::is_mermaid(code.lang.as_deref()) || super::math::is_math(code.lang.as_deref())
+    ) || matches!(
+        &children[item.block],
+        BlockNode::Directive { directive, .. } if !directive.draws_text()
     )
 }
 
@@ -700,6 +703,38 @@ fn render_block(
         ),
         BlockNode::ListItem { .. } => render_list_item(node, 0, options, state, window, cx),
         BlockNode::CodeBlock(code) => render_code_block(code, None, &options, state, window, cx),
+        BlockNode::Directive {
+            directive,
+            children,
+        } => {
+            let len = children.len();
+            let drawn = if directive.draws_text() {
+                children
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, child)| {
+                        let mut options = options.child(ix, ix + 1 == len);
+                        options.in_list = true;
+                        render_block(child, options, state, window, cx)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            div()
+                .id(options.path.clone())
+                .w_full()
+                .pb(gap)
+                .child(super::directive_view::block(
+                    directive,
+                    &options.path,
+                    drawn,
+                    state,
+                    window,
+                    cx,
+                ))
+                .into_any_element()
+        }
         BlockNode::Table(table) => render_table(table, &options, state, window, cx),
         BlockNode::HorizontalRule => div()
             .id(options.path)
@@ -792,7 +827,8 @@ fn render_paragraph(
         .iter()
         .any(|child| !child.text.is_empty());
     let has_inline_badge = paragraph.children.iter().any(|child| {
-        super::image_link::for_node(child).is_some()
+        child.directive.is_some()
+            || super::image_link::for_node(child).is_some()
             || super::link_target::mention_for_node(child).is_some()
             || super::link_target::quote_for_node(child).is_some()
     });
@@ -999,6 +1035,11 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<Inlin
                 base: child_start,
                 path: format!("{id}-math-{ix}"),
             });
+            continue;
+        }
+        if let Some(directive) = &child.directive {
+            acc.flush();
+            acc.items.push(InlineFlowItem::Directive(directive.clone()));
             continue;
         }
         if let Some((url, label)) = super::link_target::mention_for_node(child) {
