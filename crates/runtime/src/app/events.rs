@@ -310,6 +310,8 @@ impl AppState {
                 if self.settings.resume_on_limit_reset {
                     let not_before = UNIX_EPOCH + Duration::from_secs(*resets_at);
                     let default_window = self.default_context_window(session_id);
+                    let mut resume_cx = cx.clone();
+                    resume_cx.reach = Some(self.turn_reach_of(session_id));
                     let scheduled = self.resident_mut(session_id).is_some_and(|resident| {
                         if resident
                             .queue
@@ -323,7 +325,7 @@ impl AppState {
                             Vec::new(),
                             not_before,
                         );
-                        resident.stamp_origin(default_window, MessageOrigin::Server, None);
+                        resident.stamp_origin(default_window, MessageOrigin::Server, &resume_cx);
                         true
                     });
                     if scheduled {
@@ -373,14 +375,16 @@ impl AppState {
                 let previous = (
                     cx.author.take(),
                     cx.space.take(),
+                    cx.reach.take(),
                     cx.origin.take(),
                     cx.delivery_key.take(),
                 );
                 cx.author = steer.author;
                 cx.space = steer.space;
+                cx.reach = steer.reach;
                 cx.origin = steer.origin;
                 self.send_turn_assembled(session_id, steer.text, steer.attachments, cx);
-                (cx.author, cx.space, cx.origin, cx.delivery_key) = previous;
+                (cx.author, cx.space, cx.reach, cx.origin, cx.delivery_key) = previous;
                 return;
             }
             AgentEvent::Warning { message } => {

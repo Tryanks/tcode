@@ -871,6 +871,7 @@ impl AppState {
                     .cloned()
                     .map(|mut child| {
                         child.updated_at = unix_ms(child.updated_at);
+                        child.reach = None;
                         child
                     })
                     .collect(),
@@ -889,6 +890,10 @@ impl AppState {
                         .all(|thread| self.reaches_thread(caller, thread)),
                 })
                 .cloned()
+                .map(|mut watch| {
+                    watch.reach = None;
+                    watch
+                })
                 .collect(),
             terminals,
             thread,

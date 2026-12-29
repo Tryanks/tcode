@@ -410,6 +410,7 @@ impl AppState {
                 to_thread: thread,
                 from_thread: meta.id.clone(),
                 item: tcode_core::control::OwedItem::Moved { to: here.clone() },
+                reach: None,
             };
             self.owe(owed, cx, None);
         }

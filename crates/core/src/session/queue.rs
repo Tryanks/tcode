@@ -1,6 +1,7 @@
 use agent::Attachment;
 
 use super::{Author, MessageOrigin, ThreadRef};
+use crate::control::Reach;
 use crate::pull_request::PullRequestKey;
 
 crate::serde_types! {
@@ -8,6 +9,7 @@ crate::serde_types! {
         origin: MessageOrigin,
         ? author: Option<Author>,
         ? space: Option<String>,
+        ? reach: Option<Reach>,
         text: String,
         ? relay_transcript: Option<String>,
         ? attachments: Vec<Attachment>,

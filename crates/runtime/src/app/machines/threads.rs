@@ -49,13 +49,14 @@ impl AppState {
             }
             let mut op = ControlOp::parse(&tool, args).map_err(failed)?;
             self.name_moved_projects(&mut op);
-            if let Some(refusal) = self.inbound_refusal(&peer.id, &op) {
+            if let Some(refusal) = self.inbound_refusal(peer, &op) {
                 return Err(refusal);
             }
             let caller = Caller {
                 thread_id: caller.thread_id,
                 project_id: None,
                 space: None,
+                reach: self.reach_of_peer(peer),
                 machine: Some(RemoteCaller {
                     peer: peer.clone(),
                     title: caller.title,
@@ -63,7 +64,9 @@ impl AppState {
                 }),
             };
             self.authorize_control(&caller, &op).map_err(failed)?;
-            Ok(self.dispatch_control_op(&caller, op, &mut agent_cx(cx)))
+            let mut cx = agent_cx(cx);
+            cx.reach = Some(caller.reach.clone());
+            Ok(self.dispatch_control_op(&caller, op, &mut cx))
         })();
         let answer = match answer {
             Ok(answer) => answer,

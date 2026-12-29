@@ -385,6 +385,7 @@ impl AppState {
         let first = session.queue.last_mut().unwrap();
         first.origin = MessageOrigin::Agent;
         first.space = cx.space.clone();
+        first.reach = cx.reach.clone();
         first.envelope = envelope;
         self.residents.parked.insert(id.clone(), session);
         self.reactivate_session(&id, cx);
@@ -549,7 +550,7 @@ impl AppState {
             let default_window = self.default_context_window(thread_id);
             let child = self.resident_mut(thread_id).unwrap();
             child.push_queued(message, Vec::new());
-            child.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
+            child.stamp_origin(default_window, MessageOrigin::Agent, cx);
             child.seal_last(Envelope::from_host(cx));
             let idle = matches!(child.runtime, Runtime::Idle);
             if self.dispatch_next_queued(thread_id, cx).is_err() {
@@ -566,6 +567,7 @@ impl AppState {
         let queued = child.queue.last_mut().unwrap();
         queued.origin = MessageOrigin::Agent;
         queued.space = cx.space.clone();
+        queued.reach = cx.reach.clone();
         queued.envelope = Envelope::from_host(cx);
         let idle = matches!(child.runtime, Runtime::Idle);
         if !idle && !child.turn_in_flight {
@@ -784,6 +786,7 @@ impl AppState {
         );
         let mut child_cx = cx.clone();
         child_cx.space = self.turn_space_of(child_id).or(child_cx.space);
+        child_cx.reach = Some(self.turn_reach_of(child_id));
         self.deliver_to_lead(&child, &lead, &request.id, text, &mut child_cx);
     }
 
@@ -837,6 +840,7 @@ impl AppState {
         );
         let mut child_cx = cx.clone();
         child_cx.space = self.turn_space_of(child_id).or(child_cx.space);
+        child_cx.reach = Some(self.turn_reach_of(child_id));
         self.deliver_to_lead(&child, &lead, &pending.request_id, text, &mut child_cx);
     }
 
@@ -997,13 +1001,12 @@ impl AppState {
         let mut callback_cx = cx.clone();
         callback_cx.origin = Some(MessageOrigin::Agent);
         callback_cx.author = None;
-        callback_cx.space = report
-            .as_ref()
-            .filter(|report| report.remote.is_none())
-            .and_then(|report| self.turn_space_of(&report.child))
-            .or(callback_cx.space);
+        if let Some(report) = report.as_ref().filter(|report| report.remote.is_none()) {
+            callback_cx.space = self.turn_space_of(&report.child).or(callback_cx.space);
+            callback_cx.reach = Some(self.turn_reach_of(&report.child));
+        }
         let cx = &mut callback_cx;
-        let space = cx.space.clone();
+        let (space, reach) = (cx.space.clone(), cx.reach.clone());
         let reports: Vec<_> = report.into_iter().collect();
         if let Some(parent) = self
             .resident_mut(parent_id)
@@ -1026,10 +1029,15 @@ impl AppState {
         self.queue_automatic_turn(
             parent_id,
             |parent| {
-                let id = parent.push_or_merge_orchestrate_callback(text, space.as_deref());
+                let id = parent.push_or_merge_orchestrate_callback(
+                    text,
+                    space.as_deref(),
+                    reach.as_ref(),
+                );
                 if let Some(message) = parent.queue.iter_mut().find(|message| message.id == id) {
                     message.reports.extend(reports);
                     message.space = space.or(message.space.take());
+                    message.reach = reach;
                     message.envelope.steer_when_running = true;
                     message.envelope.sent_at = message.envelope.sent_at.or(envelope.sent_at);
                 }

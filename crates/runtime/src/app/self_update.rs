@@ -2,10 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tcode_protocol::{UpdateMode, UpdateProgress, UpdateReply, UpdateRequest, UpdateWay};
+use tcode_client::machines::MachineStanding;
+use tcode_core::control::Reach;
+use tcode_protocol::{
+    MachineRoles, Principal, UpdateMode, UpdateProgress, UpdateReply, UpdateRequest, UpdateWay,
+};
 use tcode_services::version_check::{apply, install, release};
 
-use super::AppState;
+use super::{AppState, control};
 use crate::host::HostCx;
 
 pub use install::Binary;
@@ -16,6 +20,38 @@ pub struct SelfUpdateHost {
     pub restart: Arc<dyn Fn(PathBuf) + Send + Sync>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct UpdateAsker {
+    machine: Option<String>,
+    groups: Vec<String>,
+}
+
+impl UpdateAsker {
+    pub(crate) fn of(cx: &HostCx) -> Self {
+        Self {
+            machine: match &cx.principal {
+                Principal::Machine { machine_id, .. } => Some(machine_id.clone()),
+                _ => None,
+            },
+            groups: cx.reach.as_ref().and_then(Reach::limit).unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn roles(&self, standing: &MachineStanding) -> MachineRoles {
+        match &self.machine {
+            Some(machine) => standing.roles_in(self.groups.first().map(String::as_str), machine),
+            None if self.groups.is_empty() => standing.roles,
+            None => standing
+                .groups
+                .iter()
+                .filter(|group| self.groups.contains(&group.id))
+                .map(|group| group.roles)
+                .reduce(MachineRoles::most_open)
+                .unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SelfUpdate {
     host: Option<SelfUpdateHost>,
@@ -23,7 +59,7 @@ pub(crate) struct SelfUpdate {
     job: Option<Job>,
     failed: Option<(String, UpdateProgress)>,
     delivered: Option<(String, PathBuf)>,
-    asked_from_afar: bool,
+    asked_by: Option<UpdateAsker>,
 }
 
 struct Job {
@@ -31,18 +67,18 @@ struct Job {
     staged: Option<PathBuf>,
     running: bool,
     apply: Option<When>,
-    applied_for_afar: bool,
+    applied_for: Option<UpdateAsker>,
     applied_here: Option<When>,
     rechecking: bool,
 }
 
 impl Job {
-    fn ask(&mut self, when: When, from_afar: bool) {
+    fn ask(&mut self, when: When, asker: Option<UpdateAsker>) {
         self.apply = Some(when);
-        self.applied_for_afar = from_afar;
-        if !from_afar {
+        if asker.is_none() {
             self.applied_here = Some(when);
         }
+        self.applied_for = asker;
     }
 }
 
@@ -97,20 +133,24 @@ impl AppState {
         )
     }
 
-    pub(crate) fn update_asked_from_afar(&mut self, from_afar: bool) {
-        self.self_update.asked_from_afar = from_afar;
+    pub(crate) fn update_asked_by(&mut self, asker: Option<UpdateAsker>) {
+        self.self_update.asked_by = asker;
     }
 
-    pub(super) fn drop_remote_update_intent(&mut self) {
+    pub(super) fn drop_refused_update(&mut self, standing: &MachineStanding) {
         let Some(job) = self.self_update.job.as_mut() else {
             return;
         };
         let applying = job.running && job.staged.is_some();
-        if !job.applied_for_afar || job.apply.is_none() || applying {
+        let refused = job
+            .applied_for
+            .as_ref()
+            .is_some_and(|asker| control::update_refusal(asker.roles(standing)).is_some());
+        if !refused || job.apply.is_none() || applying {
             return;
         }
         job.apply = job.applied_here;
-        job.applied_for_afar = false;
+        job.applied_for = None;
         if job.staged.is_some() && job.apply.is_none() {
             self.providers.tcode_update.progress = Some(UpdateProgress::new(UpdateProgress::READY));
         }
@@ -162,7 +202,7 @@ impl AppState {
     fn request_apply(&mut self, idle: bool, cx: &mut HostCx) {
         let when = if idle { When::Idle } else { When::Now };
         if let Some(job) = self.self_update.job.as_mut() {
-            job.ask(when, self.self_update.asked_from_afar);
+            job.ask(when, self.self_update.asked_by.clone());
             if job.staged.is_some() {
                 self.apply_staged_update(cx);
             }
@@ -273,7 +313,7 @@ impl AppState {
             && job.version == version
         {
             if let Some(when) = apply {
-                job.ask(when, self.self_update.asked_from_afar);
+                job.ask(when, self.self_update.asked_by.clone());
             }
             if job.staged.is_some() && job.apply.is_some() {
                 self.apply_staged_update(cx);
@@ -291,8 +331,8 @@ impl AppState {
             staged: None,
             running: true,
             apply,
-            applied_for_afar: apply.is_some() && self.self_update.asked_from_afar,
-            applied_here: apply.filter(|_| !self.self_update.asked_from_afar),
+            applied_for: apply.and(self.self_update.asked_by.clone()),
+            applied_here: apply.filter(|_| self.self_update.asked_by.is_none()),
             rechecking: false,
         });
         self.providers.tcode_update.download = None;
@@ -390,9 +430,7 @@ impl AppState {
         let Some(install) = self.self_update.install else {
             return;
         };
-        if self.remote_update_refusal().is_some() {
-            self.drop_remote_update_intent();
-        }
+        self.drop_refused_update(&self.standing());
         let Some(job) = self.self_update.job.as_ref() else {
             return;
         };
@@ -574,7 +612,7 @@ mod tests {
             staged: None,
             running: true,
             apply: None,
-            applied_for_afar: false,
+            applied_for: None,
             applied_here: None,
             rechecking: false,
         }
@@ -600,9 +638,9 @@ mod tests {
             let host = &mut state.host;
             in_place(host);
             host.self_update.job = Some(downloading("99.0.0"));
-            host.update_asked_from_afar(false);
+            host.update_asked_by(None);
             host.apply_tcode_update(true, cx);
-            host.update_asked_from_afar(true);
+            host.update_asked_by(Some(UpdateAsker::default()));
             host.answer_update_request(
                 UpdateRequest {
                     version: "99.0.0".into(),
@@ -610,7 +648,7 @@ mod tests {
                 },
                 cx,
             );
-            host.drop_remote_update_intent();
+            host.drop_refused_update(&MachineStanding::default());
             host.self_update.job.as_ref().and_then(|job| job.apply)
         });
         assert!(kept == Some(When::Idle));
@@ -625,10 +663,13 @@ mod tests {
         let progress = state.update(cx, |state, cx| {
             let host = &mut state.host;
             in_place(host);
-            assert!(host.remote_update_refusal().is_some());
+            assert!(
+                host.remote_update_refusal(&UpdateAsker::default())
+                    .is_some()
+            );
             host.self_update.job = Some(Job {
                 apply: Some(When::Now),
-                applied_for_afar: true,
+                applied_for: Some(UpdateAsker::default()),
                 ..downloading("99.0.0")
             });
             host.finish_update_download("99.0.0", Ok(staged), cx);

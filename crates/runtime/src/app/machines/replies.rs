@@ -186,6 +186,7 @@ impl AppState {
             if !callback.text.is_empty() {
                 let mut watch_cx = cx.clone();
                 watch_cx.space = watch.space;
+                watch_cx.reach = watch.reach;
                 self.deliver_orchestrate_callback_to_parent(&lead.id, text, &mut watch_cx);
             }
             return Ok(MachineResponse::Done);
@@ -224,6 +225,7 @@ impl AppState {
                 &callback.from_thread_id,
                 &callback.from_title,
                 &dispatch.request_id,
+                dispatch.reach.clone(),
                 cx,
             );
             child = self
@@ -236,6 +238,7 @@ impl AppState {
                 "no thread here knows that thread of yours yet; send it again later",
             ));
         };
+        cx.reach = child.reach.clone();
         let heard_key = callback.id.as_ref().map(|id| match &callback.turn {
             Some(turn) => format!(
                 "{id}@{}:{}",
@@ -522,10 +525,12 @@ impl AppState {
             thread_id: lead.to_owned(),
             project_id: None,
             space: None,
+            reach: self.reach_of_peer(peer),
             machine: Some(RemoteCaller {
                 peer: MachinePeer {
                     id: parent.machine.clone(),
                     name: peer.name.clone(),
+                    group: peer.group.clone(),
                 },
                 title: parent.title.clone(),
                 attachments: Vec::new(),

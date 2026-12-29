@@ -911,7 +911,7 @@ impl AppState {
             {
                 page.worktree_shared.insert(meta.id.clone());
             }
-            page.sessions.push(meta.clone());
+            page.sessions.push(reach::published(meta));
         }
         page
     }
@@ -930,7 +930,7 @@ impl AppState {
             .filter(|meta| meta.archived_at.is_none())
             .chain(self.listed_drafts())
             .filter(|meta| in_projects(meta, ids.as_ref()))
-            .cloned()
+            .map(reach::published)
             .collect();
         IndexSnapshot {
             summary,
@@ -1089,7 +1089,7 @@ impl AppState {
         let mut sessions: Vec<_> = metas
             .into_iter()
             .filter(|m| m.archived_at.is_some())
-            .cloned()
+            .map(reach::published)
             .collect();
         sessions.sort_by(|a, b| {
             b.archived_at

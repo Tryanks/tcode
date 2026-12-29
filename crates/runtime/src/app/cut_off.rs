@@ -480,6 +480,7 @@ impl AppState {
             .retain(|message| message.kind != QueuedMessageKind::Continuation);
         if native && matches!(session.runtime, Runtime::Idle) {
             session.continuing = true;
+            session.enter_reach(cx.reach.clone());
             self.enter_turn_space(&id, cx.space.clone());
             self.ensure_session_started(&id, cx);
             return true;
@@ -629,6 +630,7 @@ impl ActiveSession {
                     &steer.text,
                     &steer.author,
                     &steer.space,
+                    &steer.reach,
                     &steer.attachments,
                     &steer.kind,
                     &steer.envelope,
@@ -649,6 +651,7 @@ impl ActiveSession {
                     &message.text,
                     &message.author,
                     &message.space,
+                    &message.reach,
                     &message.attachments,
                     &message.kind,
                     &message.envelope,
@@ -675,6 +678,7 @@ impl ActiveSession {
             let overdue = not_before.filter(|at| *at <= now);
             message.author = stored.author.clone();
             message.space = stored.space.clone();
+            message.reach = stored.reach.clone();
             message.delivery_key = stored.delivery_key.clone();
             message.relay_transcript = stored.relay_transcript.clone();
             message.not_before = not_before.filter(|at| *at > now);
@@ -712,11 +716,13 @@ fn unix_millis(time: SystemTime) -> Option<u64> {
         .map(|since| since.as_millis() as u64)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stored_message(
     origin: MessageOrigin,
     text: &str,
     author: &Option<Author>,
     space: &Option<String>,
+    reach: &Option<Reach>,
     attachments: &[Attachment],
     kind: &QueuedMessageKind,
     envelope: &Envelope,
@@ -725,6 +731,7 @@ fn stored_message(
         origin,
         author: author.clone(),
         space: space.clone(),
+        reach: reach.clone(),
         text: text.to_owned(),
         relay_transcript: None,
         attachments: attachments.to_vec(),

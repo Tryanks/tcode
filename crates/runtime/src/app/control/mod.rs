@@ -9,6 +9,7 @@ use tcode_protocol::{
 
 mod content;
 mod inbound;
+pub(super) use inbound::update_refusal;
 mod observe;
 mod operate;
 mod organize;
@@ -145,6 +146,7 @@ pub(in crate::app) struct Caller {
     pub(in crate::app) thread_id: String,
     pub(in crate::app) project_id: Option<String>,
     pub(in crate::app) space: Option<CallerSpace>,
+    pub(in crate::app) reach: Reach,
     pub(in crate::app) machine: Option<RemoteCaller>,
 }
 
@@ -343,6 +345,7 @@ impl AppState {
             thread_id: meta.id.clone(),
             project_id: meta.project_id.clone(),
             space,
+            reach: self.turn_reach_of(&meta.id),
             machine: None,
         }
     }
@@ -355,7 +358,7 @@ impl AppState {
             && caller
                 .machine
                 .as_ref()
-                .is_none_or(|remote| self.inbound_reaches(&remote.peer.id, target))
+                .is_none_or(|remote| self.inbound_reaches(&remote.peer, target))
     }
 
     pub(super) fn covered(
@@ -380,6 +383,7 @@ impl AppState {
         authored_cx.origin = Some(MessageOrigin::Agent);
         authored_cx.author = None;
         authored_cx.space = self.turn_space_of(&thread_id);
+        authored_cx.reach = Some(self.turn_reach_of(&thread_id));
         let cx = &mut authored_cx;
         let turned_off = match &op {
             ControlOp::SetTitle(_) => (!self.settings.agent_titles)
@@ -519,8 +523,10 @@ impl AppState {
             });
         };
         if !self.open_to(caller, &meta) {
-            return Err(match caller.machine {
-                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
+            return Err(match &caller.machine {
+                Some(remote) => {
+                    TargetRefusal::NotReached(self.inbound_target_refusal(&remote.peer))
+                }
                 None => TargetRefusal::OutsideSpace,
             });
         }
@@ -559,8 +565,10 @@ impl AppState {
             if self.open_to(caller, &meta) {
                 continue;
             }
-            let refusal = match caller.machine {
-                Some(_) => TargetRefusal::NotReached(self.inbound_target_refusal()),
+            let refusal = match &caller.machine {
+                Some(remote) => {
+                    TargetRefusal::NotReached(self.inbound_target_refusal(&remote.peer))
+                }
                 None => TargetRefusal::OutsideSpace,
             };
             *item = serde_json::json!({
@@ -799,7 +807,7 @@ impl TargetRefusal {
             }
             Self::Unknown(_) => format!("unknown thread: {target}"),
             Self::Moved(machine) => {
-                format!("thread {target} moved to machine {machine} of the group")
+                format!("thread {target} moved to machine {machine}")
             }
             Self::OutsideSpace => {
                 format!("refused: thread {target} is outside the space this turn runs in")

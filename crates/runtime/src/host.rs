@@ -32,6 +32,7 @@ pub struct HostCx {
     pub(crate) principal: Principal,
     pub(crate) author: Option<tcode_core::session::Author>,
     pub(crate) space: Option<String>,
+    pub(crate) reach: Option<tcode_core::control::Reach>,
     pub(crate) origin: Option<tcode_core::session::MessageOrigin>,
     pub(crate) sender: Option<tcode_core::session::ThreadRef>,
     pub(crate) delivery: Option<tcode_core::session::MessageDelivery>,
@@ -55,10 +56,19 @@ impl HostCx {
             principal: Principal::Full,
             author: None,
             space: None,
+            reach: None,
             origin: None,
             sender: None,
             delivery: None,
         }
+    }
+
+    pub(crate) fn act_for_nobody(&mut self) {
+        self.principal = Principal::Full;
+        self.author = None;
+        self.space = None;
+        self.reach = None;
+        self.origin = None;
     }
 
     pub fn clock(&self) -> &crate::clock::HostClock {
