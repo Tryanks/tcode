@@ -441,3 +441,37 @@ fn computer_and_preview_calls_keep_separate_windows_and_screenshots(cx: &mut Tes
     assert!(shows(cx, "activity-row-preview-shot"));
     thread.shutdown(cx);
 }
+
+#[gpui::test]
+fn a_failed_desktop_step_shows_its_message_on_its_own_row(cx: &mut TestAppContext) {
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let output = [
+        r#"{"outcome":"didnt","state_id":"S2","steps":[{"delivery":"ax","outcome":"worked"},"#,
+        r#"{"delivery":"none","message":"target title changed","outcome":"didnt"}],"stopped_at":2}"#,
+    ]
+    .concat();
+    let log = turn_events(
+        "Press them",
+        [ev::completed(item::tool(
+            "act",
+            "mcp__tcode_computer_use__act_ui",
+            serde_json::json!({"state_id": "S1", "actions": [
+                {"action": "press", "ref": "@e3"},
+                {"action": "press", "ref": "@e4"},
+                {"action": "press", "ref": "@e5"},
+            ]}),
+            Some(&output),
+            agent::ItemStatus::Completed,
+        ))],
+    );
+    let (thread, cx) = ToolThread::open(cx, &log);
+    thread.open_work_log("act", cx);
+    click(cx, "activity-row-run-act");
+    click(cx, "activity-row-act");
+    let [worked, failed, not_run] = [0, 1, 2].map(|step| {
+        let selector = format!("tool-step-act-{step}").leak();
+        cx.debug_bounds(selector).expect("a step").size.height
+    });
+    assert!(failed > worked && failed > not_run);
+    thread.shutdown(cx);
+}

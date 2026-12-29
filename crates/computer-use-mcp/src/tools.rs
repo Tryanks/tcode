@@ -15,11 +15,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::backend::{
-    ActionOutcome, ActionRequest, ActionResult, CapturePolicy, Delivery, ObserveRequest,
-    RootFilters, RootInfo, RootObservation,
+    ActionOutcome, ActionRequest, ActionResult, BackendError, BackendErrorCode, CapturePolicy,
+    Delivery, ObserveRequest, RootFilters, RootInfo, RootObservation,
 };
 use crate::outline::{self, UiNode};
-use crate::state::StateStore;
+use crate::state::{Observation, StateStore};
 
 pub use crate::backend::{ActionKind as UiActionKind, MouseButton, RootKind};
 
@@ -95,6 +95,20 @@ pub struct UiCondition {
     pub timeout_ms: Option<u64>,
 }
 
+impl UiCondition {
+    fn names_something(&self) -> bool {
+        [
+            &self.r#ref,
+            &self.scope_ref,
+            &self.text,
+            &self.role,
+            &self.value,
+        ]
+        .into_iter()
+        .any(Option::is_some)
+    }
+}
+
 /// Desired presence state for a UI condition.
 #[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -155,7 +169,7 @@ struct ActUiParams {
     /// Optional postcondition used to verify the transaction outcome.
     #[serde(default)]
     expect: Option<UiCondition>,
-    /// Deliver each action at once instead of after the on-screen agent cursor, which shows the user where the agent acts, reaches its point. Set only when the input's timing matters more than showing it.
+    /// Deliver each action at once instead of after the on-screen agent cursor, which shows the user where the agent acts, reaches its point, and answer without letting the UI settle. Set only when the input's timing matters more than showing it.
     #[serde(default)]
     immediate: bool,
 }
@@ -177,6 +191,9 @@ struct ReadTextParams {
 struct WaitForParams {
     /// Identifier of the cached UI state that scopes the condition.
     state_id: String,
+    /// Milliseconds to just wait first; no condition is then required.
+    #[serde(default)]
+    delay_ms: Option<u64>,
     /// Condition fields to wait for.
     #[serde(flatten)]
     condition: UiCondition,
@@ -219,20 +236,7 @@ impl ComputerUseTools {
         let roots = roots().lock().unwrap().refresh(discovered);
         let mut lines = vec![format!("roots: {} (platform-native order)", roots.len())];
         for root in roots {
-            lines.push(format!(
-                "{} {} app=\"{}\" bundle_id=\"{}\" pid={} title=\"{}\" window_id={} frame=({:.0},{:.0},{:.0},{:.0})",
-                root.ref_id,
-                root.kind,
-                escaped(&root.app_name),
-                escaped(&root.bundle_id),
-                root.pid,
-                escaped(&root.title),
-                root.window_id,
-                root.frame.x,
-                root.frame.y,
-                root.frame.w,
-                root.frame.h
-            ));
+            lines.push(root_line(&root));
         }
         bounded_success(&self.states, None, lines.join("\n"), Vec::new())
     }
@@ -390,8 +394,9 @@ impl ComputerUseTools {
                        Each step uses the element's accessibility action (AX on macOS, UI Automation on Windows) when one fits and otherwise delivers events to the target app's own process or windows, so it works on background windows, never moves the user's pointer, and sends keys to the target app rather than whichever app the user has focused; each step reports its delivery. \
                        When keys for type_text, keypress or set_text's keyboard replacement cannot be delivered to the target app, the step fails, its message says why, and its delivery is none. \
                        Hover that an app tracks from the real pointer may not respond to move_mouse. \
-                       Every @e ref must belong to the supplied state_id; an evicted state or a ref from another state errors and requires a fresh observe_ui. A step whose target's live role or title no longer matches the state fails and asks for a fresh observe_ui; a successful call returns a successor state_id to use from then on. \
-                       Results report worked/didnt/unknown per step, stop at the first failure with stopped_at, and use expect as a postcondition rather than treating event delivery as success. \
+                       Every @e ref must belong to the supplied state_id; an evicted state or a ref from another state errors and requires a fresh observe_ui. A step whose target's live role or title no longer matches the state fails and asks for a fresh observe_ui; the answer returns a successor state_id to use from then on, or says that the window closed. \
+                       Results report worked/didnt/unknown per step in order, stop at the first failure with stopped_at, and use expect as a postcondition rather than treating event delivery as success. \
+                       Without a pending expect, the answer waits until two reads of the UI agree, up to about 2 s, and settled says whether they did; for slower work use expect or wait_for. \
                        Input is refused when observe-only mode is enabled (allow_input=false) in Settings → Computer Use, and oversized output returns a preview plus a continuation ref for read_text."
     )]
     async fn act_ui(
@@ -415,11 +420,10 @@ impl ComputerUseTools {
         };
         let lane = observation_lane(previous.root.pid);
         let _transaction = lane.lock().await;
-        let mut step_results = Vec::new();
+        let mut steps = Vec::new();
         let mut action_descriptions = Vec::new();
-        let mut stopped_at = None;
-        let mut activation = "none";
-        for (index, action) in params.actions.iter().enumerate() {
+        let mut stopped = false;
+        for action in &params.actions {
             if !feedback.is_current() {
                 return tool_error("computer-use action cancelled");
             }
@@ -433,111 +437,82 @@ impl ComputerUseTools {
                 .unwrap_or_else(|error| ActionResult::didnt(error.to_string(), Delivery::None)),
                 Err(error) => ActionResult::didnt(error, Delivery::None),
             };
-            let didnt = result.outcome == ActionOutcome::Didnt;
             action_descriptions.push(crate::state::harness_action_description(
                 action_name(action.action),
                 action.r#ref.as_deref(),
                 &previous.tree,
             ));
-            activation = match (activation, result.delivery) {
-                ("none", Delivery::BackgroundPid | Delivery::WindowMessage) => "background",
-                (current, _) => current,
-            };
-            step_results.push(json!({
-                "index": index + 1,
-                "action": action_name(action.action),
-                "outcome": result.outcome,
-                "message": result.message,
-                "delivery": result.delivery,
-            }));
-            if didnt {
-                stopped_at = Some(index + 1);
+            stopped = result.outcome == ActionOutcome::Didnt;
+            steps.push(result);
+            if stopped {
                 break;
             }
         }
-        self.states
-            .lock()
-            .unwrap()
-            .record_actions(&previous.root, action_descriptions);
+        let baseline = {
+            let mut states = self.states.lock().unwrap();
+            states.record_actions(&previous.root, action_descriptions);
+            states.last_read(&previous.root)
+        };
 
-        let expectation_preexisting = params
-            .expect
-            .as_ref()
-            .is_some_and(|condition| condition_satisfied(&previous.tree, condition));
-        let immediate = if params.expect.is_none() {
-            Some("not_requested")
-        } else if expectation_preexisting {
-            Some("preexisting")
+        let known = if previous.window_only {
+            baseline.as_deref()
         } else {
-            None
+            Some(&*previous)
         };
-        let successor_result = tokio::select! {
+        let preexisting = params.expect.as_ref().is_some_and(|condition| {
+            known.is_some_and(|known| condition_satisfied(&known.tree, condition))
+        });
+        let landed = steps.iter().any(|step| step.delivery != Delivery::None);
+        let wait = match &params.expect {
+            Some(condition) if !stopped && !preexisting => Wait::Condition(condition),
+            _ if landed && !params.immediate => Wait::Settled,
+            _ => Wait::Once,
+        };
+        let read = tokio::select! {
             _ = context.ct.cancelled() => return tool_error("computer-use action cancelled"),
-            result = poll_until(
-                &previous,
-                params.expect.as_ref(),
-                immediate,
-                "failed",
-                stopped_at.is_none(),
-            ) => result,
+            read = read_until(&previous, Watch::new(wait)) => read,
         };
-        let (successor, expectation_status, _) = match successor_result {
-            Ok(result) => result,
+        let expect = params.expect.as_ref().map(|condition| match &read {
+            Err(_) => "unchecked",
+            Ok(_) if preexisting => "preexisting",
+            Ok(read) if condition_satisfied(&read.observed.tree, condition) => "verified",
+            Ok(_) => "failed",
+        });
+        let read = match read {
+            Ok(read) => read,
             Err(error) => {
-                let report = json!({
-                    "previous_state_id": previous.state_id,
-                    "stopped_at": stopped_at,
-                    "steps": step_results,
-                    "successor_error": error,
-                });
-                return tool_error(&report.to_string());
+                if landed && feedback.is_current() {
+                    feedback.complete();
+                }
+                let report = act_report(&steps, stopped, expect, After::Unread(&error));
+                return bounded_success(&self.states, None, report, Vec::new());
             }
+        };
+        let settled = match read.verdict {
+            Verdict::Settled => Some(true),
+            Verdict::Unsettled => Some(false),
+            _ => None,
         };
         let successor = self
             .states
             .lock()
             .unwrap()
-            .insert_observation(successor.root, successor.tree);
-        let diff = outline::diff_trees(&previous.tree, &successor.tree);
-        let expectation_failed = expectation_status == "failed";
-        let any_unknown = step_results
-            .iter()
-            .any(|result| result["outcome"] == "unknown");
-        let outcome = if stopped_at.is_some() || expectation_failed {
-            "didnt"
-        } else if params.expect.is_some() && expectation_status == "verified" {
-            "worked"
-        } else if any_unknown {
-            "unknown"
-        } else {
-            "worked"
-        };
-        let report = json!({
-            "state_id": successor.state_id,
-            "previous_state_id": previous.state_id,
-            "outcome": outcome,
-            "activation": activation,
-            "stopped_at": stopped_at,
-            "steps": step_results,
-            "expect": expectation_status,
-            "diff_confidence": diff.confidence,
-        });
-        let mut text = report.to_string();
+            .insert_observation(read.observed);
+        let mut text = act_report(
+            &steps,
+            stopped,
+            expect,
+            After::State {
+                state_id: &successor.state_id,
+                settled,
+            },
+        );
         text.push('\n');
-        if diff.use_full_view {
-            let view = outline::render_folded(&successor.tree);
-            text.push_str("successor full view:\n");
-            text.push_str(&view);
-            text.push_str("\n\n");
-            text.push_str(&crate::state::harness_beside(
-                &view,
-                &successor.harness_annotation,
-            ));
-        } else {
-            text.push_str(&diff.text);
-            text.push_str("\n\n");
-            text.push_str(&successor.harness_annotation);
-        }
+        text.push_str(&successor_view(
+            &previous.state_id,
+            baseline.as_deref(),
+            &successor,
+        ));
         if feedback.is_current() {
             feedback.complete();
         }
@@ -604,7 +579,7 @@ impl ComputerUseTools {
     }
 
     #[tool(
-        description = "After observe_ui, wait against that state for a text, role, value, or referenced UI element to become present or absent. \
+        description = "After observe_ui, wait against that state for a text, role, value, or referenced UI element to become present or absent, or just wait delay_ms. \
                        Every @e ref must belong to the supplied state_id; an evicted state or a ref from another state errors and requires a fresh observe_ui. \
                        The call touches the live UI and returns a successor state_id; reuse that instead of the old state, then observe again after later UI changes. \
                        Oversized output returns a preview plus a continuation ref for read_text."
@@ -622,33 +597,46 @@ impl ComputerUseTools {
             Ok(observation) => observation,
             Err(error) => return tool_error(&error.to_string()),
         };
+        let condition = params
+            .condition
+            .names_something()
+            .then_some(&params.condition);
+        if condition.is_none() && params.delay_ms.is_none() {
+            return tool_error(
+                "wait_for needs text, role, value or ref to wait for, or delay_ms to just wait",
+            );
+        }
+        if let Some(delay) = params.delay_ms {
+            tokio::select! {
+                _ = context.ct.cancelled() => return tool_error("wait_for cancelled"),
+                _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+            }
+        }
         let lane = observation_lane(previous.root.pid);
         let _transaction = lane.lock().await;
-        let waited = tokio::select! {
+        let wait = condition.map_or(Wait::Once, Wait::Condition);
+        let read = tokio::select! {
             _ = context.ct.cancelled() => return tool_error("wait_for cancelled"),
-            waited = poll_until(&previous, Some(&params.condition), None, "timeout", true) => waited,
+            read = read_until(&previous, Watch::new(wait)) => read,
         };
-        let (observed, status, polls) = match waited {
-            Ok(waited) => waited,
+        let read = match read {
+            Ok(read) => read,
             Err(error) => return backend_error(error),
         };
         let successor = self
             .states
             .lock()
             .unwrap()
-            .insert_observation(observed.root, observed.tree);
-        let status = if status == "verified" {
-            "matched"
-        } else {
-            "timeout"
+            .insert_observation(read.observed);
+        let status = match read.verdict {
+            Verdict::Verified => "matched",
+            Verdict::TimedOut => "timeout",
+            _ => "waited",
         };
-        let report = json!({
-            "state_id": successor.state_id,
-            "previous_state_id": previous.state_id,
-            "status": status,
-            "until": until_name(params.condition.until),
-            "polls": polls,
-        });
+        let mut report = json!({ "state_id": successor.state_id, "status": status });
+        if condition.is_some() {
+            report["polls"] = json!(read.polls);
+        }
         let mut text = report.to_string();
         text.push('\n');
         text.push_str(&outline::render_folded(&successor.tree));
@@ -712,7 +700,9 @@ pub(crate) fn service(feedback: Arc<crate::feedback::FeedbackSession>) -> Servic
 }
 
 const DEFAULT_TIMEOUT_MS: u64 = 3_000;
-const POLL_INTERVAL_MS: u64 = 100;
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+const SETTLE_INTERVAL: Duration = Duration::from_millis(250);
+const SETTLE_BOUND: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct RootRegistry {
@@ -906,17 +896,13 @@ fn capture_warning(
 
 fn save_observation(
     states: &Mutex<StateStore>,
-    observed: RootObservation,
+    mut observed: RootObservation,
     warning: Option<&str>,
 ) -> CallToolResult {
-    let RootObservation {
-        root,
-        tree,
-        text_sparse,
-        screenshot,
-        screenshot_mime,
-    } = observed;
-    let observation = states.lock().unwrap().insert_observation(root, tree);
+    let text_sparse = observed.text_sparse;
+    let screenshot_mime = observed.screenshot_mime;
+    let screenshot = observed.screenshot.take();
+    let observation = states.lock().unwrap().insert_observation(observed);
     let mut text = format!(
         "state_id: {}\nroot: {} app=\"{}\" title=\"{}\"\nelements: {} interactive: {}",
         observation.state_id,
@@ -953,6 +939,27 @@ fn save_observation(
     bounded_success(states, Some(&observation.state_id), text, extra)
 }
 
+fn root_line(root: &RootInfo) -> String {
+    let bundle_id = if root.bundle_id.is_empty() {
+        String::new()
+    } else {
+        format!(" bundle_id=\"{}\"", escaped(&root.bundle_id))
+    };
+    format!(
+        "{} {} app=\"{}\"{bundle_id} pid={} title=\"{}\" window_id={} frame=({:.0},{:.0},{:.0},{:.0})",
+        root.ref_id,
+        root.kind,
+        escaped(&root.app_name),
+        root.pid,
+        escaped(&root.title),
+        root.window_id,
+        root.frame.x,
+        root.frame.y,
+        root.frame.w,
+        root.frame.h
+    )
+}
+
 fn prepare_action(tree: &UiNode, action: &UiAction) -> Result<ActionRequest, String> {
     let target = action.r#ref.as_deref().map(|ref_id| {
         let node = tree.find(ref_id).ok_or_else(|| {
@@ -986,52 +993,172 @@ fn prepare_action(tree: &UiNode, action: &UiAction) -> Result<ActionRequest, Str
     })
 }
 
-/// The state after an action and whether it met `condition`; it is waited for
-/// only when `wait`, which a transaction whose step failed does not.
-async fn poll_until(
-    previous: &crate::state::Observation,
-    condition: Option<&UiCondition>,
-    immediate: Option<&'static str>,
-    timeout_status: &'static str,
-    wait: bool,
-) -> Result<(RootObservation, &'static str, u64), crate::backend::BackendError> {
-    let timeout = Duration::from_millis(
-        condition
-            .and_then(|condition| condition.timeout_ms)
-            .unwrap_or(DEFAULT_TIMEOUT_MS),
-    );
-    let deadline = Instant::now().checked_add(if wait { timeout } else { Duration::ZERO });
-    let mut polls = 0_u64;
-    loop {
-        polls += 1;
-        let mut observed = crate::backend::observe(
-            &previous.root,
-            ObserveRequest {
-                semantic: true,
-                capture: CapturePolicy::Never,
-            },
-        )?;
-        outline::assign_refs_from_previous(&previous.tree, &mut observed.tree);
-        let status = match (immediate, condition) {
-            (Some(status), _) => Some(status),
-            (None, None) => Some("not_requested"),
-            (None, Some(condition)) if condition_satisfied(&observed.tree, condition) => {
-                Some("verified")
+enum Wait<'a> {
+    Once,
+    Settled,
+    Condition(&'a UiCondition),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Read,
+    Settled,
+    Unsettled,
+    Verified,
+    TimedOut,
+}
+
+struct Watch<'a> {
+    wait: Wait<'a>,
+    last: Option<UiNode>,
+}
+
+impl<'a> Watch<'a> {
+    fn new(wait: Wait<'a>) -> Self {
+        Self { wait, last: None }
+    }
+
+    fn judge(&mut self, tree: &UiNode, elapsed: Duration) -> Option<Verdict> {
+        match self.wait {
+            Wait::Once => Some(Verdict::Read),
+            Wait::Settled if self.last.as_ref() == Some(tree) => Some(Verdict::Settled),
+            Wait::Settled if elapsed >= SETTLE_BOUND => Some(Verdict::Unsettled),
+            Wait::Settled => {
+                self.last = Some(tree.clone());
+                None
             }
-            (None, Some(_)) if past(deadline) => Some(timeout_status),
-            (None, Some(_)) => None,
-        };
-        if let Some(status) = status {
-            return Ok((observed, status, polls));
+            Wait::Condition(condition) if condition_satisfied(tree, condition) => {
+                Some(Verdict::Verified)
+            }
+            Wait::Condition(condition) => {
+                let timeout = condition.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+                (elapsed >= Duration::from_millis(timeout)).then_some(Verdict::TimedOut)
+            }
         }
-        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+    }
+
+    fn outlasts(&self, error: &BackendError, elapsed: Duration) -> bool {
+        error.code == BackendErrorCode::ObservationFailed
+            && !matches!(self.wait, Wait::Once)
+            && elapsed < SETTLE_BOUND
+    }
+
+    fn interval(&self) -> Duration {
+        match self.wait {
+            Wait::Settled => SETTLE_INTERVAL,
+            Wait::Once | Wait::Condition(_) => POLL_INTERVAL,
+        }
     }
 }
 
-/// A deadline too far to represent is never reached; the harness's
-/// cancellation ends such a wait.
-fn past(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+struct Read {
+    observed: RootObservation,
+    verdict: Verdict,
+    polls: u64,
+}
+
+async fn read_until(previous: &Observation, mut watch: Watch<'_>) -> Result<Read, BackendError> {
+    let started = Instant::now();
+    let mut polls = 0_u64;
+    loop {
+        polls += 1;
+        let request = ObserveRequest {
+            semantic: true,
+            capture: CapturePolicy::Never,
+        };
+        match crate::backend::observe(&previous.root, request) {
+            Ok(mut observed) => {
+                outline::assign_refs_from_previous(&previous.tree, &mut observed.tree);
+                if let Some(verdict) = watch.judge(&observed.tree, started.elapsed()) {
+                    return Ok(Read {
+                        observed,
+                        verdict,
+                        polls,
+                    });
+                }
+            }
+            Err(error) if watch.outlasts(&error, started.elapsed()) => {}
+            Err(error) => return Err(error),
+        }
+        tokio::time::sleep(watch.interval()).await;
+    }
+}
+
+enum After<'a> {
+    State {
+        state_id: &'a str,
+        settled: Option<bool>,
+    },
+    Unread(&'a BackendError),
+}
+
+fn act_report(
+    steps: &[ActionResult],
+    stopped: bool,
+    expect: Option<&str>,
+    after: After<'_>,
+) -> String {
+    let unconfirmed = expect == Some("unchecked")
+        || steps
+            .iter()
+            .any(|step| step.outcome == ActionOutcome::Unknown);
+    let outcome = if stopped || expect == Some("failed") {
+        ActionOutcome::Didnt
+    } else if unconfirmed && expect != Some("verified") {
+        ActionOutcome::Unknown
+    } else {
+        ActionOutcome::Worked
+    };
+    let mut report = json!({ "outcome": outcome, "steps": steps });
+    if stopped {
+        report["stopped_at"] = json!(steps.len());
+    }
+    if let Some(expect) = expect {
+        report["expect"] = json!(expect);
+    }
+    match after {
+        After::State { state_id, settled } => {
+            report["state_id"] = json!(state_id);
+            if let Some(settled) = settled {
+                report["settled"] = json!(settled);
+            }
+        }
+        After::Unread(error) => {
+            let closed = error.code == BackendErrorCode::RootNotFound;
+            report["window"] = json!(if closed { "closed" } else { "unreadable" });
+            report["message"] = json!(error.message);
+        }
+    }
+    report.to_string()
+}
+
+fn successor_view(
+    acted_on: &str,
+    baseline: Option<&Observation>,
+    successor: &Observation,
+) -> String {
+    let diff = baseline
+        .map(|baseline| {
+            (
+                baseline,
+                outline::diff_trees(&baseline.tree, &successor.tree),
+            )
+        })
+        .filter(|(_, diff)| !diff.use_full_view);
+    let Some((baseline, diff)) = diff else {
+        let view = outline::render_folded(&successor.tree);
+        let harness = crate::state::harness_beside(&view, &successor.harness_annotation);
+        return format!("successor full view:\n{view}\n\n{harness}");
+    };
+    let since = if baseline.state_id == acted_on {
+        String::new()
+    } else {
+        format!(
+            "since {}, the last state with elements:\n",
+            baseline.state_id
+        )
+    };
+    format!("{since}{}\n\n{}", diff.text, successor.harness_annotation)
 }
 
 fn condition_satisfied(tree: &UiNode, condition: &UiCondition) -> bool {
@@ -1084,13 +1211,6 @@ fn contains_case_insensitive(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
-fn until_name(until: Option<ConditionUntil>) -> &'static str {
-    match until.unwrap_or(ConditionUntil::Present) {
-        ConditionUntil::Present => "present",
-        ConditionUntil::Absent => "absent",
-    }
-}
-
 fn action_name(action: UiActionKind) -> &'static str {
     match action {
         UiActionKind::Press => "press",
@@ -1132,6 +1252,176 @@ fn tool_error(message: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(children: Vec<UiNode>) -> UiNode {
+        UiNode {
+            role: "window".into(),
+            title: "Doc".into(),
+            enabled: true,
+            children,
+            ..UiNode::default()
+        }
+    }
+
+    fn text(title: &str) -> UiNode {
+        UiNode {
+            role: "static_text".into(),
+            title: title.into(),
+            enabled: true,
+            ..UiNode::default()
+        }
+    }
+
+    fn read_of(tree: UiNode, window_only: bool) -> RootObservation {
+        RootObservation {
+            root: RootInfo {
+                pid: 42,
+                window_id: 1,
+                ..RootInfo::default()
+            },
+            tree,
+            window_only,
+            text_sparse: false,
+            screenshot: None,
+            screenshot_mime: "image/jpeg",
+        }
+    }
+
+    #[test]
+    fn an_action_is_answered_from_the_first_tree_read_twice_alike_or_at_the_bound() {
+        let mut watch = Watch::new(Wait::Settled);
+        let ms = Duration::from_millis;
+        assert_eq!(watch.judge(&window(vec![]), ms(0)), None);
+        assert_eq!(watch.judge(&window(vec![text("Loading")]), ms(250)), None);
+        let loaded = window(vec![text("Loaded")]);
+        assert_eq!(watch.judge(&loaded, ms(500)), None);
+        assert_eq!(watch.judge(&loaded, ms(750)), Some(Verdict::Settled));
+
+        let mut busy = Watch::new(Wait::Settled);
+        assert_eq!(busy.judge(&window(vec![text("1")]), ms(0)), None);
+        assert_eq!(
+            busy.judge(&window(vec![text("2")]), SETTLE_BOUND),
+            Some(Verdict::Unsettled)
+        );
+    }
+
+    #[test]
+    fn a_window_that_closed_ends_the_wait_and_an_app_not_answering_is_read_again() {
+        let closed = BackendError::new(BackendErrorCode::RootNotFound, "closed");
+        let silent = BackendError::new(BackendErrorCode::ObservationFailed, "silent");
+        let watch = Watch::new(Wait::Settled);
+        assert!(!watch.outlasts(&closed, Duration::ZERO));
+        assert!(watch.outlasts(&silent, Duration::ZERO));
+        assert!(!watch.outlasts(&silent, SETTLE_BOUND));
+        assert!(!Watch::new(Wait::Once).outlasts(&silent, Duration::ZERO));
+    }
+
+    #[test]
+    fn an_action_report_says_only_what_the_call_did_not() {
+        let report = |steps: &[ActionResult], stopped, expect, after| -> serde_json::Value {
+            serde_json::from_str(&act_report(steps, stopped, expect, after)).unwrap()
+        };
+        let state = |settled| After::State {
+            state_id: "S2",
+            settled,
+        };
+        let pressed = ActionResult::worked("", Delivery::Ax);
+        let typed = ActionResult::unknown("", Delivery::BackgroundPid);
+        let refused = ActionResult::didnt("target title changed", Delivery::None);
+        assert_eq!(
+            report(
+                std::slice::from_ref(&pressed),
+                false,
+                None,
+                state(Some(true))
+            ),
+            json!({
+                "state_id": "S2",
+                "outcome": "worked",
+                "settled": true,
+                "steps": [{"outcome": "worked", "delivery": "ax"}],
+            })
+        );
+        assert_eq!(
+            report(
+                &[pressed.clone(), refused],
+                true,
+                Some("failed"),
+                state(None)
+            ),
+            json!({
+                "state_id": "S2",
+                "outcome": "didnt",
+                "stopped_at": 2,
+                "expect": "failed",
+                "steps": [
+                    {"outcome": "worked", "delivery": "ax"},
+                    {"outcome": "didnt", "delivery": "none", "message": "target title changed"},
+                ],
+            })
+        );
+        assert_eq!(
+            report(&[typed], false, Some("verified"), state(None))["outcome"],
+            "worked"
+        );
+
+        let closed = BackendError::new(BackendErrorCode::RootNotFound, "no longer open");
+        assert_eq!(
+            report(
+                std::slice::from_ref(&pressed),
+                false,
+                None,
+                After::Unread(&closed)
+            ),
+            json!({
+                "outcome": "worked",
+                "steps": [{"outcome": "worked", "delivery": "ax"}],
+                "window": "closed",
+                "message": "no longer open",
+            })
+        );
+        let silent = BackendError::new(BackendErrorCode::ObservationFailed, "not responding");
+        let unread = report(&[pressed], false, Some("unchecked"), After::Unread(&silent));
+        assert_eq!(unread["window"], "unreadable");
+        assert_eq!(unread["outcome"], "unknown");
+    }
+
+    #[test]
+    fn acting_on_a_screenshot_is_answered_against_the_last_elements_read() {
+        let mut store = StateStore::default();
+        let elements = || vec![text("One"), text("Two"), text("Three")];
+        let blind = store.insert_observation(read_of(window(vec![]), true));
+        let first = store.insert_observation(read_of(window(elements()), false));
+        assert!(successor_view(&blind.state_id, None, &first).starts_with("successor full view:"));
+
+        let visual = store.insert_observation(read_of(window(vec![]), true));
+        let baseline = store.last_read(&visual.root);
+        let mut after = elements();
+        after.push(text("Four"));
+        let successor = store.insert_observation(read_of(window(after), false));
+        let view = successor_view(&visual.state_id, baseline.as_deref(), &successor);
+        assert!(
+            view.starts_with(&format!("since {}, ", first.state_id))
+                && view.contains("diff: +1 ~0 -0"),
+            "{view}"
+        );
+    }
+
+    #[test]
+    fn a_root_without_a_bundle_id_is_listed_without_one() {
+        let mut root = RootInfo {
+            app_name: "tcode".into(),
+            ..RootInfo::default()
+        };
+        assert!(!root_line(&root).contains("bundle_id"));
+        root.bundle_id = "com.example.tcode".into();
+        assert!(root_line(&root).contains(" bundle_id=\"com.example.tcode\" "));
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod observation_tests {
     use super::*;
@@ -1162,6 +1452,7 @@ mod observation_tests {
                 },
                 ..UiNode::default()
             },
+            window_only: false,
             text_sparse: true,
             screenshot,
             screenshot_mime: "image/jpeg",

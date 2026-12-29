@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::backend::RootInfo;
+use crate::backend::{RootInfo, RootObservation};
 use crate::outline::{
     MAX_MODEL_BYTES, PAGE_BYTES, PREVIEW_BYTES, UiNode, assign_refs, assign_refs_from_previous,
     canonical_role, safe_prefix,
@@ -23,6 +23,7 @@ pub struct Observation {
     pub state_id: String,
     pub root: RootInfo,
     pub tree: UiNode,
+    pub window_only: bool,
     pub harness_annotation: String,
 }
 
@@ -36,13 +37,17 @@ struct StableLabel {
 struct HarnessHistory {
     observation_sequence: u64,
     initial_labels: Option<Vec<StableLabel>>,
-    previous_labels: Option<Vec<StableLabel>>,
+    last_read: Option<Arc<Observation>>,
     recent_actions: VecDeque<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StateError {
     Evicted(String),
+    NeverIssued {
+        state_id: String,
+        newest: Option<String>,
+    },
     UnknownElement(String),
     UnknownOutput(String),
     OutputOwnerMismatch {
@@ -59,6 +64,20 @@ impl fmt::Display for StateError {
             Self::Evicted(state_id) => write!(
                 formatter,
                 "state {state_id} was evicted from the observation cache; call observe_ui again"
+            ),
+            Self::NeverIssued {
+                state_id,
+                newest: Some(newest),
+            } => write!(
+                formatter,
+                "state {state_id} was never issued by this server; the newest state is {newest}"
+            ),
+            Self::NeverIssued {
+                state_id,
+                newest: None,
+            } => write!(
+                formatter,
+                "state {state_id} was never issued by this server, which has issued none yet; call observe_ui first"
             ),
             Self::UnknownElement(ref_id) => write!(
                 formatter,
@@ -112,36 +131,51 @@ static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(1);
 pub struct StateStore {
     observations: HashMap<String, Arc<Observation>>,
     observation_lru: VecDeque<String>,
+    issued: Vec<String>,
     harness_histories: HashMap<String, HarnessHistory>,
     outputs: HashMap<String, OutputEntry>,
     output_lru: VecDeque<String>,
 }
 
 impl StateStore {
-    pub fn insert_observation(&mut self, root: RootInfo, mut tree: UiNode) -> Arc<Observation> {
+    pub fn last_read(&self, root: &RootInfo) -> Option<Arc<Observation>> {
+        self.harness_histories
+            .get(&root.identity())?
+            .last_read
+            .clone()
+    }
+
+    pub fn insert_observation(&mut self, observed: RootObservation) -> Arc<Observation> {
+        let RootObservation {
+            root,
+            mut tree,
+            window_only,
+            ..
+        } = observed;
         let identity = root.identity();
-        let previous = self
-            .observation_lru
-            .iter()
-            .rev()
-            .filter_map(|state_id| self.observations.get(state_id))
-            .find(|observation| observation.root.identity() == identity)
-            .cloned();
-        if let Some(previous) = previous {
+        if let Some(previous) = self.last_read(&root) {
             assign_refs_from_previous(&previous.tree, &mut tree);
         } else {
             assign_refs(&mut tree);
         }
 
-        let harness_annotation = self.record_harness_observation(&root, &tree);
+        let harness_annotation = self.record_harness_observation(&root, &tree, window_only);
 
         let state_id = format!("S{}", NEXT_STATE.fetch_add(1, Ordering::Relaxed));
         let observation = Arc::new(Observation {
             state_id: state_id.clone(),
             root,
             tree,
+            window_only,
             harness_annotation,
         });
+        if !window_only {
+            self.harness_histories
+                .entry(identity)
+                .or_default()
+                .last_read = Some(Arc::clone(&observation));
+        }
+        self.issued.push(state_id.clone());
         self.observations
             .insert(state_id.clone(), Arc::clone(&observation));
         touch(&mut self.observation_lru, &state_id);
@@ -169,25 +203,32 @@ impl StateStore {
         }
     }
 
-    fn record_harness_observation(&mut self, root: &RootInfo, tree: &UiNode) -> String {
-        let current_labels = stable_labels(tree);
+    fn record_harness_observation(
+        &mut self,
+        root: &RootInfo,
+        tree: &UiNode,
+        window_only: bool,
+    ) -> String {
+        let current_labels = (!window_only).then(|| stable_labels(tree));
         let candidate_targets = candidate_target_lines(tree);
         let history = self.harness_histories.entry(root.identity()).or_default();
         history.observation_sequence = history.observation_sequence.saturating_add(1);
-        let initial_labels = history
-            .initial_labels
-            .get_or_insert_with(|| current_labels.clone());
-        let annotation = harness_annotation(
+        if history.initial_labels.is_none() {
+            history.initial_labels.clone_from(&current_labels);
+        }
+        let previous_labels = history
+            .last_read
+            .as_ref()
+            .map(|observation| stable_labels(&observation.tree));
+        harness_annotation(
             root,
             history.observation_sequence,
-            initial_labels,
-            history.previous_labels.as_deref(),
+            history.initial_labels.as_deref(),
+            previous_labels.as_deref(),
             &history.recent_actions,
             &candidate_targets,
-            &current_labels,
-        );
-        history.previous_labels = Some(current_labels);
-        annotation
+            current_labels.as_deref(),
+        )
     }
 
     fn drop_harness_history_if_root_evicted(&mut self, identity: &str) {
@@ -201,11 +242,16 @@ impl StateStore {
     }
 
     pub fn get(&mut self, state_id: &str) -> Result<Arc<Observation>, StateError> {
-        let observation = self
-            .observations
-            .get(state_id)
-            .cloned()
-            .ok_or_else(|| StateError::Evicted(state_id.to_string()))?;
+        let observation = self.observations.get(state_id).cloned().ok_or_else(|| {
+            if self.issued.iter().any(|issued| issued == state_id) {
+                StateError::Evicted(state_id.to_string())
+            } else {
+                StateError::NeverIssued {
+                    state_id: state_id.to_string(),
+                    newest: self.issued.last().cloned(),
+                }
+            }
+        })?;
         touch(&mut self.observation_lru, state_id);
         Ok(observation)
     }
@@ -319,11 +365,11 @@ pub(crate) fn harness_action_description(
 fn harness_annotation(
     root: &RootInfo,
     observation_sequence: u64,
-    initial_labels: &[StableLabel],
+    initial_labels: Option<&[StableLabel]>,
     previous_labels: Option<&[StableLabel]>,
     recent_actions: &VecDeque<String>,
     candidate_targets: &[String],
-    current_labels: &[StableLabel],
+    current_labels: Option<&[StableLabel]>,
 ) -> String {
     let mut lines = vec![
         "<computer_use_harness>".to_string(),
@@ -348,7 +394,7 @@ fn harness_annotation(
     lines.extend(harness_delta_lines(current_labels, previous_labels));
     lines.push("</state_delta>".to_string());
     lines.push("<state_delta since=\"initial\">".to_string());
-    lines.extend(harness_delta_lines(current_labels, Some(initial_labels)));
+    lines.extend(harness_delta_lines(current_labels, initial_labels));
     lines.push("</state_delta>".to_string());
     lines.push("</computer_use_harness>".to_string());
     lines.join("\n")
@@ -463,7 +509,13 @@ fn candidate_target_lines(root: &UiNode) -> Vec<String> {
     lines
 }
 
-fn harness_delta_lines(current: &[StableLabel], baseline: Option<&[StableLabel]>) -> Vec<String> {
+fn harness_delta_lines(
+    current: Option<&[StableLabel]>,
+    baseline: Option<&[StableLabel]>,
+) -> Vec<String> {
+    let Some(current) = current else {
+        return vec!["elements were not read.".to_string()];
+    };
     let Some(baseline) = baseline else {
         return vec!["initial observation for this root.".to_string()];
     };
@@ -605,6 +657,17 @@ mod tests {
         }
     }
 
+    fn read(window_id: u32, tree: UiNode) -> RootObservation {
+        RootObservation {
+            root: root(window_id),
+            tree,
+            window_only: false,
+            text_sparse: false,
+            screenshot: None,
+            screenshot_mime: "image/jpeg",
+        }
+    }
+
     #[test]
     fn bounded_output_continuation_round_trips_without_mutation() {
         let original = "0123456789α中文😀\n".repeat(4_000);
@@ -686,7 +749,7 @@ mod tests {
             ],
             ..UiNode::default()
         };
-        let first = store.insert_observation(root(1), observation_tree("Removed"));
+        let first = store.insert_observation(read(1, observation_tree("Removed")));
         assert!(first.harness_annotation.contains(
             "<state_delta since=\"previous\">\ninitial observation for this root.\n</state_delta>"
         ));
@@ -696,7 +759,7 @@ mod tests {
                 .contains("<recent_actions>\nnone\n</recent_actions>")
         );
         store.record_actions(&root(1), (0..11).map(|index| format!("press @e{index}")));
-        let second = store.insert_observation(root(1), observation_tree("Added"));
+        let second = store.insert_observation(read(1, observation_tree("Added")));
         let annotation = &second.harness_annotation;
         assert!(annotation.contains(
             "<recent_actions>\n- press @e3\n- press @e4\n- press @e5\n- press @e6\n- press @e7\n- press @e8\n- press @e9\n- press @e10\n</recent_actions>"
@@ -716,7 +779,7 @@ mod tests {
                 "<state_delta since=\"{baseline}\">\n+ \"Added\"\n- \"Removed\"\n</state_delta>"
             )));
         }
-        let unchanged = store.insert_observation(root(1), observation_tree("Added"));
+        let unchanged = store.insert_observation(read(1, observation_tree("Added")));
         assert!(unchanged.harness_annotation.contains(
             "<state_delta since=\"previous\">\nno stable label changes.\n</state_delta>"
         ));
@@ -746,7 +809,7 @@ mod tests {
             ],
             ..UiNode::default()
         };
-        let observation = store.insert_observation(root(1), tree);
+        let observation = store.insert_observation(read(1, tree));
         let annotation = &observation.harness_annotation;
         let outline = crate::outline::render_folded(&observation.tree);
         let close = &observation.tree.children[1].ref_id;
@@ -764,5 +827,72 @@ mod tests {
         );
         let first_line = outline.lines().next().unwrap();
         assert_eq!(&harness_beside(first_line, annotation), annotation);
+    }
+
+    #[test]
+    fn a_window_only_observation_neither_hides_nor_replaces_the_elements_last_read() {
+        let button = UiNode {
+            role: "button".into(),
+            title: "Save".into(),
+            enabled: true,
+            ..UiNode::default()
+        };
+        let window = |children| UiNode {
+            role: "window".into(),
+            title: "Test".into(),
+            enabled: true,
+            children,
+            ..UiNode::default()
+        };
+        let mut filler = button.clone();
+        filler.title = "Old".into();
+        let mut store = StateStore::default();
+        store.insert_observation(read(1, window(vec![filler])));
+        let before = store.insert_observation(read(1, window(vec![button.clone()])));
+        for _ in 0..OBSERVATION_CAPACITY {
+            let visual = store.insert_observation(RootObservation {
+                window_only: true,
+                ..read(1, window(Vec::new()))
+            });
+            assert!(visual.harness_annotation.contains(
+                "<state_delta since=\"previous\">\nelements were not read.\n</state_delta>"
+            ));
+        }
+        let after = store.insert_observation(read(1, window(vec![button])));
+        assert_eq!(
+            after.tree.children[0].ref_id,
+            before.tree.children[0].ref_id
+        );
+        assert_ne!(after.tree.children[0].ref_id, "@e2");
+        assert!(after.harness_annotation.contains(
+            "<state_delta since=\"previous\">\nno stable label changes.\n</state_delta>"
+        ));
+    }
+
+    #[test]
+    fn a_state_id_never_issued_is_told_from_an_evicted_one() {
+        let mut store = StateStore::default();
+        assert!(matches!(
+            store.get("S1").unwrap_err(),
+            StateError::NeverIssued { newest: None, .. }
+        ));
+        let first = store.insert_observation(read(1, UiNode::default()));
+        let mut newest = String::new();
+        for _ in 0..OBSERVATION_CAPACITY {
+            newest = store
+                .insert_observation(read(1, UiNode::default()))
+                .state_id
+                .clone();
+        }
+        assert_eq!(
+            store.get(&first.state_id).unwrap_err(),
+            StateError::Evicted(first.state_id.clone())
+        );
+        let guessed = format!("{newest}0");
+        let error = store.get(&guessed).unwrap_err().to_string();
+        assert!(
+            error.contains(&guessed) && error.contains("never issued") && error.contains(&newest),
+            "{error}"
+        );
     }
 }

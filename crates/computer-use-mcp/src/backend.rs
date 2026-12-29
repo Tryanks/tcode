@@ -108,6 +108,7 @@ pub struct ObserveRequest {
 pub struct RootObservation {
     pub root: RootInfo,
     pub tree: UiNode,
+    pub window_only: bool,
     pub text_sparse: bool,
     pub screenshot: Option<Vec<u8>>,
     pub screenshot_mime: &'static str,
@@ -180,8 +181,9 @@ pub enum Delivery {
 #[derive(Debug, Clone, Serialize)]
 pub struct ActionResult {
     pub outcome: ActionOutcome,
-    pub message: String,
     pub delivery: Delivery,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message: String,
 }
 
 impl ActionResult {

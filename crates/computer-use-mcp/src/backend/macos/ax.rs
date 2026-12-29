@@ -561,7 +561,7 @@ fn locate_window_in_application(
                 root.ref_id
             )
         };
-        BackendError::new(BackendErrorCode::RootNotFound, message)
+        BackendError::new(BackendErrorCode::ObservationFailed, message)
     })?;
     windows
         .into_iter()
@@ -572,7 +572,10 @@ fn locate_window_in_application(
         .ok_or_else(|| {
             BackendError::new(
                 BackendErrorCode::RootNotFound,
-                format!("no AX window matched root {}", root.ref_id),
+                format!(
+                    "the app no longer lists the window of root {}; call find_roots again",
+                    root.ref_id
+                ),
             )
         })
 }

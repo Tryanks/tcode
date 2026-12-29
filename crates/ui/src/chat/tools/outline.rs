@@ -34,7 +34,9 @@ pub(in crate::chat) fn parse_line(line: &str) -> Option<Node> {
     {
         node.mark = mark.chars().next();
         rest = marked;
-        if let Some((_, new)) = rest.split_once(" -> ") {
+        if let Some((old, new)) = rest.split_once(" -> ")
+            && !old.contains(' ')
+        {
             rest = new;
         }
     }
@@ -215,4 +217,22 @@ pub(in crate::chat) fn section_of(
         ctx.app(),
     );
     Some(section(caption, body, ctx.app()).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_line_reads_with_or_without_the_ref_it_had_before() {
+        for line in [
+            "~ @e3 button \"Copy -> Paste\" [press]",
+            "~ @e2 -> @e3 button \"Copy -> Paste\" [press]",
+        ] {
+            let node = parse_line(line).expect("an element line");
+            assert_eq!(node.mark, Some('~'));
+            assert_eq!(node.reference.as_deref(), Some("@e3"));
+            assert_eq!(node.name.as_deref(), Some("Copy -> Paste"));
+        }
+    }
 }
