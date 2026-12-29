@@ -401,12 +401,10 @@ impl GroupSection {
                 let create =
                     outlined_action(Button::new_dbg("group-invitation-create"), compact, cx)
                         .label(t!("invitation.create"));
-                let create = match issuer(page, cx) {
-                    Some(spaces) => create.on_click(move |_, window, cx| {
-                        act_in(&spaces, &id, GroupAction::NewInvitation, window, cx)
-                    }),
-                    None => create.unavailable(ts!("invitation.no_issuer")),
-                };
+                let spaces = issuer(page, cx);
+                let create = create.on_click(move |_, window, cx| {
+                    act_in(&spaces, &id, GroupAction::NewInvitation, window, cx)
+                });
                 access::no_invitation_row(create, compact, cx)
             },
         );
@@ -866,12 +864,12 @@ fn spaces_on(page: &Page, machine: &GroupMachineInfo, cx: &mut App) -> Option<En
     super::spaces::for_store(&store, cx)
 }
 
-fn issuer(page: &Page, cx: &mut App) -> Option<Entity<Spaces>> {
+fn issuer(page: &Page, cx: &mut App) -> Entity<Spaces> {
     let accepts = page
         .roles
         .is_some_and(|roles| !roles.towards(page.access()).invisible);
     if accepts {
-        return Some(page.spaces.clone());
+        return page.spaces.clone();
     }
     page.group
         .machines
@@ -882,7 +880,7 @@ fn issuer(page: &Page, cx: &mut App) -> Option<Entity<Spaces>> {
                 && machine.device_access.is_some()
         })
         .find_map(|machine| spaces_on(page, machine, cx))
-        .or_else(|| page.roles.is_some().then(|| page.spaces.clone()))
+        .unwrap_or_else(|| page.spaces.clone())
 }
 
 fn show_here(id: &str, shown: bool) -> AnyElement {

@@ -2588,7 +2588,6 @@ group:
     section: "进组邀请"
     create: "创建邀请"
     issuer_away: "由 %{name} 发出，而它未连接"
-    no_issuer: "本机不接受来自本组的连接，也没有其他接受连接的成员在线"
   choice:
     follow: "跟随默认"
     closed: "不接受来自本组的任何连接"

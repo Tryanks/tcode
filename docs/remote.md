@@ -247,7 +247,8 @@ The machine that issued an invitation checks its secret, so an invitation
 works only while that machine can be reached, and is revoked there. In
 **Settings → Machine group** a member sends **Revoke** to the issuer, or says
 **‹machine› issued it and isn't connected**. A machine that accepts nothing
-from the group has another member issue the invitation.
+from the group has a member that does issue the invitation, and issues it
+itself when no such member is connected.
 
 A machine that accepts no connections asks before it creates an invitation to
 itself: **Let other devices and machines connect?**, with **Allow and

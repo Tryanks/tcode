@@ -2595,7 +2595,6 @@ group:
     section: "Invitation to the group"
     create: "Create invitation"
     issuer_away: "%{name} issued it and isn't connected"
-    no_issuer: "This machine accepts nothing from the group, and no other member that does is connected"
   choice:
     follow: "Follow default"
     closed: "Accepts nothing from this group"

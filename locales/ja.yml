@@ -2595,7 +2595,6 @@ group:
     section: "グループへの招待"
     create: "招待を作成"
     issuer_away: "発行した %{name} に接続していません"
-    no_issuer: "このマシンはグループから何も受け付けず、受け付けるほかのメンバーにも接続していません"
   choice:
     follow: "既定に従う"
     closed: "このグループからは何も受け付けない"
