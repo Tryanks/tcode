@@ -1455,7 +1455,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_project_picker_lists_places_by_activity_and_starts_the_chosen_one(
+    fn the_picker_lists_quick_thread_before_recent_projects_and_starts_the_chosen_one(
         cx: &mut TestAppContext,
     ) {
         use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic};
@@ -1488,7 +1488,7 @@ mod tests {
                 sessions: vec![
                     thread("a", "alpha", 100),
                     thread("g", "gamma", 200),
-                    thread("q", "scratch", 300),
+                    thread("q", "scratch", 50),
                 ],
                 projects: vec![
                     project("alpha", false),

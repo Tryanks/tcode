@@ -238,10 +238,10 @@ impl SessionsSidebar {
             }
             None => {
                 let stores = self.hosts.iter().map(|host| host.store.read(cx));
-                let Some(choice) = crate::store::draft_choices(stores).into_iter().next() else {
+                let Some(target) = crate::store::DraftTarget::most_recent(stores) else {
                     return;
                 };
-                choice.target
+                target
             }
         };
         if let Some(store) = self.store_of(&target.host) {

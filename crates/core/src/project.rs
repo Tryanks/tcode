@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
@@ -471,25 +472,19 @@ pub fn group_sessions<'a>(
         .collect();
 
     match sort {
-        ProjectSort::RecentActivity => groups.sort_by(|a, b| {
-            let activity = |g: &ProjectGroup| {
-                g.sessions
-                    .iter()
-                    .map(|s| s.updated_at)
-                    .chain(elsewhere(&g.project))
-                    .max()
-                    .unwrap_or(g.project.created_at)
-            };
-            activity(b).cmp(&activity(a))
+        ProjectSort::RecentActivity => groups.sort_by_cached_key(|group| {
+            let activity = group
+                .sessions
+                .iter()
+                .map(|s| s.updated_at)
+                .chain(elsewhere(&group.project))
+                .max()
+                .unwrap_or(group.project.created_at);
+            (!group.project.quick_chat, Reverse(activity))
         }),
-        ProjectSort::NameAsc => {
-            groups.sort_by(|a, b| {
-                a.project
-                    .name
-                    .to_lowercase()
-                    .cmp(&b.project.name.to_lowercase())
-            });
-        }
+        ProjectSort::NameAsc => groups.sort_by_cached_key(|group| {
+            (!group.project.quick_chat, group.project.name.to_lowercase())
+        }),
     }
     groups
 }
@@ -592,37 +587,19 @@ mod tests {
     }
 
     #[test]
-    fn group_sessions_orders_projects_by_activity_or_name() {
-        let projects = vec![
+    fn group_sessions_keeps_quick_threads_above_projects_sorted_by_activity_or_name() {
+        let project = |id: &str, name: &str, created_at| Project {
+            id: id.into(),
+            created_at,
+            ..Project::from_root(PathBuf::from("/").join(name))
+        };
+        let projects = [
+            project("p-old", "Old", 1),
+            project("p-new", "New", 2),
+            project("p-empty", "Empty", 15),
             Project {
-                id: "p-old".into(),
-                name: "Old".into(),
-                root: PathBuf::from("/old"),
-                quick_chat: false,
-                icon_path: None,
-                permission_defaults: Default::default(),
-                former_ids: Vec::new(),
-                created_at: 1,
-            },
-            Project {
-                id: "p-new".into(),
-                name: "New".into(),
-                root: PathBuf::from("/new"),
-                quick_chat: false,
-                icon_path: None,
-                permission_defaults: Default::default(),
-                former_ids: Vec::new(),
-                created_at: 2,
-            },
-            Project {
-                id: "p-empty".into(),
-                name: "Empty".into(),
-                root: PathBuf::from("/empty"),
-                quick_chat: false,
-                icon_path: None,
-                permission_defaults: Default::default(),
-                former_ids: Vec::new(),
-                created_at: 15,
+                quick_chat: true,
+                ..project("quick", "Scratch", 0)
             },
         ];
         let sessions = vec![
@@ -630,15 +607,20 @@ mod tests {
             session_in("p-new", 100),
             session_in("p-new", 50),
             session_in("p-old", 20),
+            session_in("quick", 5),
         ];
 
         let groups = group_sessions(&projects, &sessions, ProjectSort::RecentActivity, |_| None);
+        let (quick, groups) = groups.split_first().unwrap();
+        assert_eq!(quick.project.id, "quick");
         assert_eq!(groups[0].project.id, "p-new");
         assert_eq!(groups[1].project.id, "p-old");
         assert_eq!(groups[2].project.id, "p-empty");
         assert!(groups[2].sessions.is_empty());
 
         let by_name = group_sessions(&projects, &sessions, ProjectSort::NameAsc, |_| None);
+        let (quick, by_name) = by_name.split_first().unwrap();
+        assert_eq!(quick.project.id, "quick");
         assert_eq!(by_name[0].project.name, "Empty");
         assert_eq!(by_name[1].project.name, "New");
         assert_eq!(by_name[2].project.name, "Old");
