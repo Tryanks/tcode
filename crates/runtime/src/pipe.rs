@@ -646,6 +646,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit LogoutProvider { profile_id } => app.logout_provider(&profile_id, cx);
         unit RefreshProviderStatus => app.refresh_provider_status(cx);
         unit RefreshProviderUsage => app.refresh_provider_usage(cx);
+        unit RedeemUsageReset { profile_id } => app.redeem_usage_reset(&profile_id, cx);
         unit CheckProviderVersions => { app.check_provider_versions(cx); app.check_tcode_release_if_enabled(cx); };
         unit CheckTcodeUpdate => app.check_tcode_release(cx);
         unit DownloadTcodeUpdate => app.download_tcode_update(cx);

@@ -246,6 +246,9 @@ crate::wire::wire_types! {
         PluginOperationSucceeded { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget },
         PluginOperationFailed { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget, detail: String },
         PluginOperationCancelled { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget },
+        UsageResetStarted { operation: RuntimeOperationId, profile_id: String },
+        UsageResetFinished { operation: RuntimeOperationId, profile_id: String, outcome: tcode_core::usage::UsageResetOutcome },
+        UsageResetFailed { operation: RuntimeOperationId, profile_id: String, detail: String },
     }
     pub struct LeftOrphan { pub path: PathBuf, pub error: String }
     pub enum RuntimeError @tagged {

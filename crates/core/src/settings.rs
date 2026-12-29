@@ -290,8 +290,11 @@ impl ResolvedProfile {
     }
 
     pub fn supports_account_usage(&self) -> bool {
-        let Some(endpoint) = self.kind.harness().endpoint else {
+        if !self.kind.reads_account_usage() {
             return false;
+        }
+        let Some(endpoint) = self.kind.harness().endpoint else {
+            return true;
         };
         let env: Vec<&EnvVar> = self.shared_env.iter().chain(&self.settings.env).collect();
         !env.iter().enumerate().any(|(index, var)| {

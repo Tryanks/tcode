@@ -65,6 +65,42 @@ pub async fn list_models(
     .await
 }
 
+pub async fn read_billing(
+    binary_path: Option<PathBuf>,
+    launch_env: LaunchEnv,
+) -> Result<Value, AgentError> {
+    let opts = SessionOptions::for_query(
+        std::env::temp_dir(),
+        binary_path,
+        launch_env,
+        crate::SessionProcesses::default(),
+    );
+    acp_session::query(
+        ProviderKind::Grok,
+        Grok::default(),
+        opts,
+        async |connection, init| {
+            if offers_api_key(init) {
+                connection
+                    .call(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
+                    .await
+                    .map_err(|err| AgentError::Provider(describe(&err)))?;
+            }
+            connection
+                .call_untyped(BILLING, json!({}))
+                .await
+                .map_err(|err| AgentError::Provider(failure_message(&err)))
+        },
+    )
+    .await
+}
+
+fn offers_api_key(init: &acp::InitializeResponse) -> bool {
+    init.auth_methods.iter().any(|method| {
+        matches!(method, acp::AuthMethod::Agent(method) if method.id.0.as_ref() == API_KEY_AUTH_METHOD)
+    })
+}
+
 fn catalog(init: &acp::InitializeResponse) -> Vec<ModelSpec> {
     let Some(state) = model_state(init) else {
         return Vec::new();
@@ -551,10 +587,7 @@ impl Dialect for Grok {
                 .clone()
                 .or_else(|| state.str_at("currentModelId").map(str::to_string));
         }
-        let offers_api_key = setup.init.auth_methods.iter().any(|method| {
-            matches!(method, acp::AuthMethod::Agent(method) if method.id.0.as_ref() == API_KEY_AUTH_METHOD)
-        });
-        let authenticated = if offers_api_key {
+        let authenticated = if offers_api_key(setup.init) {
             connection
                 .call(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
                 .await
