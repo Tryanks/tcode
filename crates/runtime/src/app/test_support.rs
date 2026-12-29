@@ -1068,6 +1068,7 @@ impl Played {
                 name: mark.clone(),
                 description: None,
                 kind: agent::ProviderCommandKind::Command,
+                inline: false,
             }],
         }]);
         cx.run_until_seen(|view| {

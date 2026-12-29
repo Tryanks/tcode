@@ -1,4 +1,4 @@
-use super::active_session::{Envelope, QueuedMessageKind, native_skill_invocation, unix_secs};
+use super::active_session::{Envelope, QueuedMessageKind, unix_secs};
 use super::*;
 use tcode_core::control::action;
 use tcode_protocol::TurnDue;
@@ -1000,7 +1000,7 @@ impl AppState {
             return Err(Box::new(message));
         };
         let session_id = active.meta.id.clone();
-        let wire_text = native_skill_invocation(message.text.clone(), &active.provider_commands);
+        let wire_text = message.wire_text(active);
         let key = std::mem::replace(&mut cx.delivery_key, message.delivery_key.clone());
         let author = std::mem::replace(&mut cx.author, message.author.clone());
         let origin = cx.origin.replace(message.origin);

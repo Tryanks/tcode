@@ -1152,12 +1152,14 @@ fn skills_list_response_parses_to_provider_commands() {
             cmds.len(),
             cmds[0].name.as_str(),
             cmds[0].kind,
+            cmds[0].inline,
             cmds[0].description.as_deref()
         ),
         (
             1,
             "browser:control",
             ProviderCommandKind::Skill,
+            true,
             Some("drive the browser")
         )
     );

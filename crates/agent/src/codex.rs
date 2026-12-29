@@ -1727,6 +1727,7 @@ fn parse_codex_skills(result: &Value) -> Vec<ProviderCommand> {
                 name: name.to_owned(),
                 description,
                 kind: ProviderCommandKind::Skill,
+                inline: true,
             });
         }
     }

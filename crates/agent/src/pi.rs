@@ -1898,29 +1898,25 @@ fn attach_images(request: &mut Value, text: &str, attachments: &[Attachment]) {
 }
 
 fn map_commands(response: &Value) -> Vec<ProviderCommand> {
-    response
-        .pointer("/data/commands")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|command| {
-            let raw_name = command.get("name")?.as_str()?;
-            let source = command.str_at("source").unwrap_or("");
-            let (name, kind) = if source == "skill" {
-                (
-                    raw_name.strip_prefix("skill:").unwrap_or(raw_name),
-                    ProviderCommandKind::Skill,
-                )
-            } else {
-                (raw_name, ProviderCommandKind::Command)
-            };
-            (!name.trim().is_empty()).then(|| ProviderCommand {
-                name: name.to_owned(),
-                description: command.str_at("description").map(str::to_owned),
-                kind,
-            })
-        })
-        .collect()
+    let mut commands = Vec::new();
+    for command in response.arr_ptr_slice("/data/commands") {
+        let Some(name) = command.str_at("name").filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let entry = |name: &str, kind| ProviderCommand {
+            name: name.to_owned(),
+            description: command.str_owned("description"),
+            kind,
+            inline: false,
+        };
+        commands.push(entry(name, ProviderCommandKind::Command));
+        if command.str_at("source") == Some("skill")
+            && let Some(skill) = name.strip_prefix("skill:")
+        {
+            commands.push(entry(skill, ProviderCommandKind::Skill));
+        }
+    }
+    commands
 }
 
 fn selected_thinking(selections: &[OptionSelection]) -> Option<&str> {

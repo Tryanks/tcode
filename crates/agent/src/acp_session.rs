@@ -2979,6 +2979,13 @@ impl State {
                             name: command.name.clone(),
                             description: Some(command.description.clone()),
                             kind: ProviderCommandKind::Command,
+                            inline: match self.options.provider {
+                                ProviderKind::Cursor => crate::cursor::inline_command(command),
+                                ProviderKind::Antigravity => {
+                                    crate::antigravity::inline_command(command)
+                                }
+                                _ => false,
+                            },
                         })
                         .collect(),
                 }]

@@ -12,6 +12,7 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use smol::channel::{Receiver, Sender};
 use smol::future;
+use unicode_width::UnicodeWidthStr as _;
 
 use crate::actor::{self, EventSenderExt as _, SessionActor, TransportOutcome};
 use crate::{
@@ -127,7 +128,12 @@ async fn run_actor(
     let setup = {
         let http = server.http.clone();
         let opts = opts.clone();
-        crate::process::unblock(move || open_session(&http, &opts)).await
+        let events = transport.clone();
+        crate::process::unblock(move || {
+            wait_for_plugins(&http, &events)?;
+            open_session(&http, &opts)
+        })
+        .await
     };
     let setup = match setup {
         Ok(setup) => setup,
@@ -433,6 +439,7 @@ fn discover_commands(http: &Http) -> Result<Vec<ProviderCommand>, AgentError> {
                         name: name.to_owned(),
                         description: entry.str_owned("description"),
                         kind,
+                        inline: kind == ProviderCommandKind::Skill,
                     })
                 })
                 .collect())
@@ -607,8 +614,7 @@ impl SessionActor for OpenCodeActor {
                         .await;
                     return Ok(());
                 }
-                let mut body = prompt_body(text, &attachments, "steer");
-                self.attach_skill(&mut body);
+                let body = prompt_body(text, &attachments, "steer", &self.commands);
                 let inbox = self
                     .http
                     .post(&self.session_path("prompt"), &body)
@@ -833,13 +839,12 @@ impl OpenCodeActor {
             return Ok(());
         }
         if let Some((name, arguments)) = self.command_invocation(&text) {
-            let mut body = prompt_body(arguments, &attachments, "queue");
+            let mut body = prompt_body(arguments, &attachments, "queue", &self.commands);
             body["name"] = json!(name);
             self.http.post_empty(&self.session_path("command"), &body)?;
             return Ok(());
         }
-        let mut body = prompt_body(text, &attachments, "queue");
-        self.attach_skill(&mut body);
+        let body = prompt_body(text, &attachments, "queue", &self.commands);
         let inbox = self.http.post(&self.session_path("prompt"), &body)?;
         if let Some(inbox_id) = inbox.str_ptr("/data/id") {
             self.prompts.insert(inbox_id.to_owned());
@@ -858,26 +863,6 @@ impl OpenCodeActor {
             .iter()
             .any(|command| command.kind == ProviderCommandKind::Command && command.name == name)
             .then(|| (name.to_owned(), arguments.to_owned()))
-    }
-
-    fn attach_skill(&self, body: &mut Value) {
-        let Some(rest) = body["text"]
-            .as_str()
-            .and_then(|text| text.strip_prefix('$'))
-        else {
-            return;
-        };
-        let id = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
-        if self
-            .commands
-            .iter()
-            .any(|command| command.kind == ProviderCommandKind::Skill && command.name == id)
-        {
-            body["skills"] = json!([{
-                "id": id,
-                "mention": { "start": 0, "end": id.len() + 1, "text": format!("${id}") },
-            }]);
-        }
     }
 
     async fn apply_settings(
@@ -1510,7 +1495,36 @@ fn move_body(directory: &Path) -> Value {
     json!({ "directory": directory.to_string_lossy(), "delivery": "queue" })
 }
 
-fn prompt_body(text: String, attachments: &[Attachment], delivery: &str) -> Value {
+fn prompt_skills(text: &str, commands: &[ProviderCommand]) -> Vec<Value> {
+    let mut skills = Vec::new();
+    let mut seen = HashSet::new();
+    let mut offset = 0;
+    for part in text.split_inclusive(char::is_whitespace) {
+        let start = offset;
+        offset += part.width() + usize::from(part.ends_with('\t'));
+        let token = part.trim_end();
+        if let Some(id) = token.strip_prefix('$')
+            && commands
+                .iter()
+                .any(|c| c.kind == ProviderCommandKind::Skill && c.name == id)
+            && seen.insert(id)
+        {
+            skills.push(json!({
+                "id": id,
+                "mention": { "start": start, "end": start + token.width(), "text": token },
+            }));
+        }
+    }
+    skills
+}
+
+fn prompt_body(
+    text: String,
+    attachments: &[Attachment],
+    delivery: &str,
+    commands: &[ProviderCommand],
+) -> Value {
+    let skills = prompt_skills(&text, commands);
     let (text, files) = crate::fold_attachments(&text, attachments, |attachment| {
         matches!(
             attachment.kind(),
@@ -1518,6 +1532,9 @@ fn prompt_body(text: String, attachments: &[Attachment], delivery: &str) -> Valu
         )
     });
     let mut body = json!({ "text": text, "delivery": delivery });
+    if !skills.is_empty() {
+        body["skills"] = Value::Array(skills);
+    }
     if !files.is_empty() {
         body["files"] = files
             .into_iter()

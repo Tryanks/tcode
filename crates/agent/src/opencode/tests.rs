@@ -235,6 +235,30 @@ fn a_web_search_is_the_pages_it_found() {
 }
 
 #[test]
+fn a_prompt_attaches_each_named_skill_at_its_first_mention_in_editor_cells() {
+    let skill = |name: &str| ProviderCommand {
+        name: name.into(),
+        kind: ProviderCommandKind::Skill,
+        description: None,
+        inline: true,
+    };
+    let commands = [skill("review"), skill("lint")];
+    let text = "请 $review\n\t$lint $review $HOME";
+    assert_eq!(
+        prompt_body(text.into(), &[], "queue", &commands),
+        json!({"text":text,"delivery":"queue","skills":[
+            {"id":"review","mention":{"start":3,"end":10,"text":"$review"}},
+            {"id":"lint","mention":{"start":13,"end":18,"text":"$lint"}}
+        ]})
+    );
+    let text = "x$review $lint/file";
+    assert_eq!(
+        prompt_body(text.into(), &[], "steer", &commands),
+        json!({"text":text,"delivery":"steer"})
+    );
+}
+
+#[test]
 fn a_skill_is_the_skill_it_loaded() {
     let (family, _) = tool_family(
         "skill",

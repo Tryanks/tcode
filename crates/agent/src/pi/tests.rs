@@ -10,6 +10,31 @@ fn assistant_msg(stop_reason: &str, extra: &str) -> Value {
 }
 
 #[test]
+fn rpc_skills_offer_the_native_command_and_expand_only_a_leading_skill_shortcut() {
+    let commands = map_commands(&json!({"data":{"commands":[
+        {"name":"skill:review","source":"skill","description":"Review changes"},
+        {"name":"review","source":"extension"}
+    ]}}));
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.kind == ProviderCommandKind::Command
+                && c.name == "skill:review"
+                && !c.inline)
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.kind == ProviderCommandKind::Skill && c.name == "review" && !c.inline)
+    );
+    let wire = |text: &str| ProviderKind::Pi.native_skill_invocation(text.into(), &commands);
+    assert_eq!(wire("$review the diff"), "/skill:review the diff");
+    assert_eq!(wire("$review\nnext line"), "/skill:review \nnext line");
+    assert_eq!(wire("see $review"), "see $review");
+    assert_eq!(wire("$HOME"), "$HOME");
+}
+
+#[test]
 fn responds_to_pending_extension_dialog_with_value_or_cancellation() {
     let mut approvals = HashSet::from(["confirm".to_owned()]);
     let mut dialogs = HashSet::from(["dialog".to_owned()]);

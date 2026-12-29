@@ -5,6 +5,7 @@ use agent::{
 };
 use chrono::{DateTime, Local, LocalResult, NaiveTime, TimeZone as _};
 
+use crate::composer_trigger::ComposerTrigger;
 use tcode_core::fuzzy::fuzzy_score;
 
 pub(super) enum SlashIntent {
@@ -222,12 +223,13 @@ pub(super) struct MenuRow {
 pub(super) fn filter_provider_commands<'a>(
     commands: &'a [ProviderCommand],
     kind: ProviderCommandKind,
-    query: &str,
+    trigger: &ComposerTrigger,
 ) -> Vec<&'a ProviderCommand> {
+    let query = &trigger.query;
     let mut matched: Vec<(i32, usize, &ProviderCommand)> = commands
         .iter()
         .enumerate()
-        .filter(|(_, command)| command.kind == kind)
+        .filter(|(_, command)| command.kind == kind && (trigger.range.start == 0 || command.inline))
         .filter_map(|(index, command)| {
             fuzzy_score(query, &command.name).map(|score| (score, index, command))
         })
