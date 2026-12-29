@@ -1246,7 +1246,7 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
 }
 
 #[gpui::test]
-fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut TestAppContext) {
+fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
@@ -1271,37 +1271,31 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
 
     ws_upd(&shell, cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(!bound("settings-machine-caption", cx));
     click("settings-nav-threads", cx);
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 1));
 
-    click("settings-host-selector", cx);
-    for host in ["settings-host-host-a", "settings-host-host-b"] {
-        assert!(bound(host, cx), "{host}");
-    }
-    click("settings-host-host-a", cx);
+    click("settings-machine-host-a", cx);
     settle(cx);
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (1, 0));
 
-    let device_name = || client.preferences.borrow().device_name.clone();
+    assert!(!bound("settings-nav-general", cx));
+    click("settings-machine-local", cx);
+    settle(cx);
+    assert!(!bound("settings-nav-threads", cx));
     click("settings-nav-general", cx);
     click("device-name-field", cx);
     cx.simulate_input(" desk");
-    assert_eq!(device_name().as_deref(), Some("tablet desk"));
-    click("settings-host-selector", cx);
-    click("settings-host-host-b", cx);
-    settle(cx);
-    click("device-name-field", cx);
-    cx.simulate_input("!");
-    assert_eq!(device_name().as_deref(), Some("tablet desk!"));
+    assert_eq!(
+        client.preferences.borrow().device_name.as_deref(),
+        Some("tablet desk")
+    );
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 0));
 
     resize(cx, 393.);
     settle(cx);
-    click("settings-host-selector", cx);
-    click("settings-host-host-a", cx);
+    click("settings-machine-host-a", cx);
     click("settings-nav-threads", cx);
     settle(cx);
     click("delete-confirm", cx);
@@ -1310,8 +1304,10 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     reject_auth(&hosts, &key_b, cx);
     resize(cx, 1200.);
     settle(cx);
-    assert!(!bound("settings-host-selector", cx));
-    assert!(bound("settings-machine-caption", cx));
+    click("settings-machine-host-b", cx);
+    settle(cx);
+    assert!(bound("settings-unserved", cx));
+    assert!(!bound("delete-confirm", cx));
 }
 
 #[gpui::test]

@@ -13,6 +13,8 @@ pub(crate) mod thread_behavior;
 mod usage;
 mod voice;
 
+pub(crate) use nav::{machine_body, machine_tabs, popup_header};
+
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;
 
@@ -23,7 +25,7 @@ use crate::widgets::tabs::{TabBar, TabItem};
 use gpui::Role;
 use gpui::ScrollHandle;
 use gpui::Subscription;
-use gpui_base::InteractiveElementExt as _;
+use gpui_base::{InteractiveElementExt as _, StyledExt as _};
 
 use crate::acp_panel::AcpPanel;
 use crate::device::DevicePreferences;
@@ -33,7 +35,7 @@ use crate::provider_model_picker::ProviderModelPicker;
 use crate::settings::{
     ImageMode, LANGUAGE_ENGLISH, LANGUAGE_JAPANESE, LANGUAGE_SIMPLIFIED_CHINESE, ThemeMode,
 };
-use crate::store::{StoreChange, TopicKind, WorkspaceStore};
+use crate::store::{HostKey, StoreChange, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
 use crate::window_state::WindowState;
 use tcode_core::project::SessionMeta;
@@ -41,7 +43,6 @@ use tcode_core::settings::TitleGenerationSettings;
 
 use crate::settings_rows::{SelectRowOption, ToggleRow};
 
-const NAV_WIDTH: f32 = 255.;
 const ARCHIVED_PER_PAGE: usize = 50;
 
 fn page_bounds(total: usize, page: usize, per_page: usize) -> (usize, usize, usize) {
@@ -49,32 +50,6 @@ fn page_bounds(total: usize, page: usize, per_page: usize) -> (usize, usize, usi
     let page = page.min(last_page);
     let start = page * per_page;
     (page, start, start.saturating_add(per_page).min(total))
-}
-
-#[derive(IntoElement)]
-struct AdvancedToggle {
-    expanded: bool,
-    on_click: crate::widgets::button::ClickHandler,
-}
-
-impl gpui::RenderOnce for AdvancedToggle {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let on_click = self.on_click;
-        Button::new("settings-advanced-toggle")
-            .text()
-            .xsmall()
-            .text_caption(cx)
-            .icon(crate::widgets::Chevron::icon(
-                "settings-advanced-toggle",
-                self.expanded,
-                window,
-                cx,
-            ))
-            .label(tr!("settings.advanced"))
-            .aria_expanded(self.expanded)
-            .dbg("settings-advanced-toggle")
-            .on_click(move |event, window, cx| on_click(event, window, cx))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,18 +68,9 @@ enum Section {
     Control,
     Collaboration,
     Plugins,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Remote,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-    Spaces,
-    #[cfg(feature = "remote-hosting")]
-    MachineSpaces,
-    #[cfg(not(target_family = "wasm"))]
-    MachineGroup,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Group,
-    #[cfg(feature = "remote-hosting")]
-    Traverse,
+    Spaces,
     Voice,
     Archived,
     About,
@@ -112,26 +78,17 @@ enum Section {
 
 const SECTIONS: &[Section] = &[
     Section::General,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-    Section::Remote,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-    Section::Spaces,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-    Section::Group,
-    #[cfg(feature = "remote-hosting")]
-    Section::Traverse,
-    #[cfg(feature = "remote-hosting")]
-    Section::MachineSpaces,
-    #[cfg(not(target_family = "wasm"))]
-    Section::MachineGroup,
     Section::Voice,
+    Section::Usage,
+    Section::Remote,
+    Section::Group,
+    Section::Spaces,
     Section::Threads,
     Section::Control,
     Section::Collaboration,
     Section::Providers,
     Section::SourceControl,
     Section::Network,
-    Section::Usage,
     Section::Plugins,
     Section::Archived,
     Section::ComputerUse,
@@ -140,63 +97,10 @@ const SECTIONS: &[Section] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SectionGroup {
-    Device,
-    Machine,
-}
-
-const fn device_or_machine() -> SectionGroup {
-    if cfg!(target_family = "wasm") {
-        SectionGroup::Machine
-    } else {
-        SectionGroup::Device
-    }
-}
-
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-struct RemotePanels {
-    remote: gpui::AnyView,
-    spaces: Entity<crate::remote::SpacesSection>,
-    #[cfg(feature = "remote-hosting")]
-    machine_spaces: Entity<crate::remote::SpacesSection>,
-    group: Entity<crate::remote::GroupSection>,
-    #[cfg(feature = "remote-hosting")]
-    traverse: Option<Entity<crate::remote::TraversePanel>>,
-}
-
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-impl RemotePanels {
-    fn new(store: &Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) -> Self {
-        #[cfg(feature = "remote-hosting")]
-        let (remote, resolve): (gpui::AnyView, crate::remote::spaces::Resolve) = (
-            cx.new(|cx| crate::remote::HostingPanel::new(store.clone(), window, cx))
-                .into(),
-            crate::remote::spaces::this_machine,
-        );
-        #[cfg(not(feature = "remote-hosting"))]
-        let (remote, resolve): (gpui::AnyView, crate::remote::spaces::Resolve) = {
-            let _ = window;
-            let resolve: crate::remote::spaces::Resolve = crate::remote::spaces::for_store;
-            (
-                cx.new(|_| crate::remote::AccessSection::new(store.clone(), resolve, true))
-                    .into(),
-                resolve,
-            )
-        };
-        Self {
-            remote,
-            spaces: cx.new(|_| crate::remote::SpacesSection::new(store.clone(), resolve)),
-            #[cfg(feature = "remote-hosting")]
-            machine_spaces: cx.new(|_| {
-                crate::remote::SpacesSection::new(store.clone(), crate::remote::spaces::for_store)
-            }),
-            group: cx.new(|cx| crate::remote::GroupSection::new(store.clone(), resolve, cx)),
-            #[cfg(feature = "remote-hosting")]
-            traverse: cx
-                .has_global::<crate::remote::RemoteController>()
-                .then(|| cx.new(|cx| crate::remote::TraversePanel::new(window, cx))),
-        }
-    }
+enum Subject {
+    ThisMachine,
+    ThisDevice,
+    OtherMachine,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +109,7 @@ struct SettingsCapabilities {
     hosting: bool,
     local_permissions: bool,
     remote_attachment: bool,
+    fixed_machine: bool,
     voice: bool,
 }
 
@@ -220,6 +125,9 @@ impl SettingsCapabilities {
             hosting,
             local_permissions: cfg!(all(feature = "local-permissions", target_os = "macos")),
             remote_attachment: store.is_remote(),
+            fixed_machine: cx
+                .try_global::<crate::attachment::ClientAttachment>()
+                .is_some_and(|attachment| attachment.host().fixed_machine()),
             voice,
         }
     }
@@ -227,139 +135,93 @@ impl SettingsCapabilities {
     fn can_manage_local_permissions(self) -> bool {
         self.local_permissions && !self.remote_attachment
     }
-
-    fn folds_advanced(self) -> bool {
-        self.remote_attachment && !self.local_permissions
-    }
 }
 
 impl Section {
-    const fn meta(self) -> (&'static str, IconName, &'static str, SectionGroup, bool) {
-        use IconName as I;
-        use SectionGroup as G;
+    const fn meta(self) -> (&'static str, &'static str) {
         macro_rules! m {
-            ($id:literal, $i:ident, $k:literal, $g:expr $(, $a:expr)?) => {
-                (concat!("settings-nav-", $id), I::$i, $k, $g, false $(|| $a)?)
+            ($id:literal, $k:literal) => {
+                (concat!("settings-nav-", $id), $k)
             };
         }
         match self {
-            Self::General => m!("general", Settings, "settings.general", G::Device),
-            Self::Threads => m!("threads", MessageSquare, "settings.threads", G::Machine),
-            Self::ProjectThreadRules => {
-                m!(
-                    "project-rules",
-                    MessageSquare,
-                    "settings.threads",
-                    G::Machine
-                )
-            }
-            Self::SourceControl => m!(
-                "source-control",
-                Github,
-                "settings.source_control",
-                G::Machine
-            ),
+            Self::General => m!("general", "settings.general"),
+            Self::Threads => m!("threads", "settings.threads"),
+            Self::ProjectThreadRules => m!("project-rules", "settings.threads"),
+            Self::SourceControl => m!("source-control", "settings.source_control"),
             Self::SourceControlHost => {
-                m!(
-                    "source-control-host",
-                    Github,
-                    "settings.source_control",
-                    G::Machine
-                )
+                m!("source-control-host", "settings.source_control")
             }
-            Self::Providers => m!("providers", Bot, "settings.providers", G::Machine),
-            Self::Harness => m!("harness", Bot, "settings.providers", G::Machine),
-            Self::Network => m!("network", Network, "settings.network.title", G::Machine),
-            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Device),
-            Self::Browser => m!("browser", Globe, "settings.browser", G::Machine, true),
-            Self::ComputerUse => {
-                m!(
-                    "computer-use",
-                    LayoutDashboard,
-                    "settings.computer_use",
-                    G::Machine,
-                    true
-                )
-            }
-            Self::Control => m!("control", Layers, "control.title", G::Machine),
-            Self::Collaboration => m!(
-                "collaboration",
-                GitMerge,
-                "collaborations.title",
-                G::Machine
-            ),
-            Self::Plugins => m!("plugins", Puzzle, "settings.plugins", G::Machine),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => m!("remote", Network, "settings.remote", device_or_machine()),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => m!("spaces", Users, "settings.spaces", device_or_machine()),
-            #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => m!("machine-spaces", Users, "settings.spaces", G::Machine),
-            #[cfg(not(target_family = "wasm"))]
-            Self::MachineGroup => m!("machine-group", HardDrive, "settings.group", G::Machine),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => m!("group", HardDrive, "settings.group", device_or_machine()),
-            #[cfg(feature = "remote-hosting")]
-            Self::Traverse => m!("traverse", Link, "settings.traverse", device_or_machine()),
-            Self::Voice => m!("voice", Mic, "settings.voice.title", device_or_machine()),
-            Self::Archived => m!("archived", Inbox, "settings.archived", G::Machine),
-            Self::About => m!("about", Info, "settings.about.title", G::Machine),
+            Self::Providers => m!("providers", "settings.providers"),
+            Self::Harness => m!("harness", "settings.providers"),
+            Self::Network => m!("network", "settings.network.title"),
+            Self::Usage => m!("usage", "settings.usage"),
+            Self::Browser => m!("browser", "settings.browser"),
+            Self::ComputerUse => m!("computer-use", "settings.computer_use"),
+            Self::Control => m!("control", "control.title"),
+            Self::Collaboration => m!("collaboration", "collaborations.title"),
+            Self::Plugins => m!("plugins", "settings.plugins"),
+            Self::Remote => m!("remote", "settings.remote"),
+            Self::Spaces => m!("spaces", "settings.spaces"),
+            Self::Group => m!("group", "settings.group"),
+            Self::Voice => m!("voice", "settings.voice.title"),
+            Self::Archived => m!("archived", "settings.archived"),
+            Self::About => m!("about", "settings.about.title"),
         }
     }
 
-    fn group(self) -> SectionGroup {
-        self.meta().3
+    fn of_this_device(self) -> bool {
+        matches!(self, Self::General | Self::Voice | Self::Usage)
     }
 
-    fn advanced(self) -> bool {
-        self.meta().4
+    fn applies(self, subject: Subject, cx: &SettingsCapabilities) -> bool {
+        let of_subject = match subject {
+            Subject::ThisMachine => true,
+            Subject::ThisDevice => self.of_this_device(),
+            Subject::OtherMachine => !self.of_this_device(),
+        };
+        of_subject
+            && match self {
+                Self::Browser => cx.preview_backend,
+                Self::Remote | Self::Spaces | Self::Group => cx.remote_attachment || cx.hosting,
+                Self::Voice => cx.voice,
+                _ => true,
+            }
     }
 
-    fn applies(&self, cx: &SettingsCapabilities) -> bool {
-        match self {
-            Self::Browser => cx.preview_backend,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote | Self::Spaces | Self::Group => cx.hosting,
-            #[cfg(feature = "remote-hosting")]
-            Self::Traverse => cx.hosting,
-            #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => cx.remote_attachment,
-            #[cfg(not(target_family = "wasm"))]
-            Self::MachineGroup => cx.remote_attachment,
-            Self::Voice => cx.voice,
-            _ => true,
+    fn named(name: &str) -> Self {
+        match name {
+            "providers" => Self::Providers,
+            "usage" => Self::Usage,
+            "source_control" => Self::SourceControl,
+            "browser" => Self::Browser,
+            "computer_use" => Self::ComputerUse,
+            "control" => Self::Control,
+            "collaboration" => Self::Collaboration,
+            "plugins" => Self::Plugins,
+            "remote" => Self::Remote,
+            "spaces" => Self::Spaces,
+            "group" => Self::Group,
+            "voice" => Self::Voice,
+            "archived" => Self::Archived,
+            "thread_behavior" | "threads" => Self::Threads,
+            "network" => Self::Network,
+            "about" => Self::About,
+            _ => Self::General,
         }
-    }
-
-    fn available(self, cx: &SettingsCapabilities, full_scope: bool) -> bool {
-        self.applies(cx)
-            && (full_scope
-                || self.group() == SectionGroup::Device
-                || matches!(self, Self::Archived | Self::About)
-                || self.explains_view_only())
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn explains_view_only(self) -> bool {
-        self == Self::MachineGroup
-    }
-
-    #[cfg(target_family = "wasm")]
-    fn explains_view_only(self) -> bool {
-        false
     }
 
     fn id(self) -> &'static str {
         self.meta().0
     }
 
-    fn icon(self) -> IconName {
-        self.meta().1
-    }
-
     fn label(self) -> SharedString {
-        tr!(self.meta().2).into_owned().into()
+        tr!(self.meta().1).into_owned().into()
     }
+}
+
+pub(crate) fn section_of_this_device(name: &str) -> bool {
+    Section::named(name).of_this_device()
 }
 
 fn remote_attachment_limit_value(cx: &App) -> String {
@@ -413,10 +275,9 @@ pub struct SettingsPage {
     plugins_panel: Entity<PluginsSettingsPanel>,
     collaborations_panel: Entity<crate::collaboration_settings::CollaborationsPanel>,
     source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
-    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-    remote: RemotePanels,
-    #[cfg(not(target_family = "wasm"))]
-    machine_group: Entity<crate::remote::GroupSection>,
+    connection: Entity<crate::remote::ConnectionSection>,
+    group: Entity<crate::remote::GroupSection>,
+    spaces: Entity<crate::remote::SpacesSection>,
     title_model_picker: Entity<ProviderModelPicker>,
     device_name_input: SettingsInput,
     section: Section,
@@ -425,7 +286,6 @@ pub struct SettingsPage {
     providers_shown: bool,
     disk_usage_open: std::collections::HashSet<agent::ProviderKind>,
     capabilities: SettingsCapabilities,
-    advanced_expanded: Option<bool>,
     home_url_input: SettingsInput,
     network_proxy_input: SettingsInput,
     proxy_test: network::ConnectionTest,
@@ -468,22 +328,58 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn settings_hosts(&self, cx: &App) -> Vec<&Entity<WorkspaceStore>> {
-        self.hosts
+    fn subject(&self, cx: &App) -> Subject {
+        if self.capabilities.fixed_machine || !self.capabilities.remote_attachment {
+            Subject::ThisMachine
+        } else if self.window_state.read(cx).settings_host == Some(HostKey::Local) {
+            Subject::ThisDevice
+        } else {
+            Subject::OtherMachine
+        }
+    }
+
+    fn section_applies(&self, section: Section, cx: &App) -> bool {
+        section.applies(self.subject(cx), &self.capabilities)
+            && (section != Section::Network
+                || self
+                    .store
+                    .read(cx)
+                    .host_takes(tcode_protocol::BuildVersion::takes_network_proxy))
+    }
+
+    fn sections(&self, cx: &App) -> Vec<Section> {
+        SECTIONS
             .iter()
-            .filter(|store| {
-                let host = store.read(cx);
-                host.scope().is_full()
-                    && (*store == &self.store || !crate::sidebar::host_down(host))
-            })
+            .copied()
+            .filter(|section| self.section_applies(*section, cx))
             .collect()
     }
 
-    fn section_applies(&self, section: &Section, cx: &App) -> bool {
+    fn leave_inapplicable_section(&mut self, cx: &mut Context<Self>) {
+        if self.section_applies(self.section, cx) {
+            return;
+        }
+        if let Some(section) = self.sections(cx).first().copied() {
+            self.section = section;
+            self.sync_holds(cx);
+        }
+    }
+
+    fn unserved(&self, cx: &App) -> Option<SharedString> {
         let store = self.store.read(cx);
-        section.available(&self.capabilities, store.may_operate())
-            && (*section != Section::Network
-                || store.host_takes(tcode_protocol::BuildVersion::takes_network_proxy))
+        if self.section.of_this_device() {
+            None
+        } else if crate::sidebar::host_down(store) {
+            Some(crate::remote::connection_detail(store, cx).into())
+        } else if matches!(self.section, Section::Archived | Section::About) {
+            None
+        } else if !store.scope().is_full() {
+            Some(tr!("member.unavailable").into())
+        } else if store.view_only() {
+            Some(tr!("machines.access.composer", machine = store.host_title()).into())
+        } else {
+            None
+        }
     }
 
     pub(crate) fn shows_about(&self, cx: &App) -> bool {
@@ -497,31 +393,7 @@ impl SettingsPage {
     }
 
     pub(crate) fn open_section(&mut self, name: &str, cx: &mut Context<Self>) {
-        let section = match name {
-            "providers" => Section::Providers,
-            "usage" => Section::Usage,
-            "source_control" => Section::SourceControl,
-            "browser" => Section::Browser,
-            "computer_use" => Section::ComputerUse,
-            "control" => Section::Control,
-            "collaboration" => Section::Collaboration,
-            "plugins" => Section::Plugins,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            "remote" => Section::Remote,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            "spaces" => Section::Spaces,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            "group" => Section::Group,
-            #[cfg(feature = "remote-hosting")]
-            "traverse" => Section::Traverse,
-            "voice" => Section::Voice,
-            "archived" => Section::Archived,
-            "thread_behavior" | "threads" => Section::Threads,
-            "network" => Section::Network,
-            "about" => Section::About,
-            _ => Section::General,
-        };
-        self.select_section(section, cx);
+        self.select_section(Section::named(name), cx);
     }
 
     pub(crate) fn carry_section(from: &Entity<Self>, to: &Entity<Self>, cx: &mut App) {
@@ -532,14 +404,11 @@ impl SettingsPage {
             section => section,
         };
         to.update(cx, |page, cx| {
-            if page.section == section || !page.section_applies(&section, cx) {
+            if page.section == section || !page.section_applies(section, cx) {
                 return;
             }
             page.section = section;
             page.sync_holds(cx);
-            if section.advanced() {
-                page.advanced_expanded = Some(true);
-            }
             cx.notify();
         });
     }
@@ -650,12 +519,10 @@ impl SettingsPage {
                 cx,
             )
         });
-        #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-        let remote = RemotePanels::new(&store, window, cx);
-        #[cfg(not(target_family = "wasm"))]
-        let machine_group = cx.new(|cx| {
-            crate::remote::GroupSection::new(store.clone(), crate::remote::spaces::for_store, cx)
-        });
+        let resolve = crate::remote::spaces::for_store;
+        let connection = cx.new(|_| crate::remote::ConnectionSection::new(store.clone(), resolve));
+        let group = cx.new(|cx| crate::remote::GroupSection::new(store.clone(), resolve, cx));
+        let spaces = cx.new(|_| crate::remote::SpacesSection::new(store.clone(), resolve));
         let home_url_input = cx.new(|cx| InputState::new(window, cx));
         let network_proxy_input = cx.new(|cx| InputState::new(window, cx));
         let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
@@ -707,10 +574,9 @@ impl SettingsPage {
             plugins_panel,
             collaborations_panel,
             source_control_panel,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            remote,
-            #[cfg(not(target_family = "wasm"))]
-            machine_group,
+            connection,
+            group,
+            spaces,
             title_model_picker,
             device_name_input: SettingsInput {
                 state: device_name_input.clone(),
@@ -723,7 +589,6 @@ impl SettingsPage {
             providers_shown: false,
             disk_usage_open: Default::default(),
             capabilities,
-            advanced_expanded: None,
             home_url_input: SettingsInput::new(home_url_input.clone()),
             proxy_test: network::ConnectionTest::Idle,
             network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
@@ -1149,9 +1014,7 @@ impl SettingsPage {
     }
 
     fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if !self.section_applies(&self.section, cx) {
-            self.section = Section::General;
-        }
+        self.leave_inapplicable_section(cx);
         if self.section != Section::ComputerUse {
             self.host_permissions = None;
         }
@@ -1161,17 +1024,54 @@ impl SettingsPage {
         if self.section != Section::Plugins {
             self.plugins_panel.update(cx, |panel, _| panel.hide());
         }
-        if matches!(
-            self.section,
-            Section::SourceControl | Section::SourceControlHost
-        ) {
+        let unserved = self.unserved(cx);
+        if unserved.is_none()
+            && matches!(
+                self.section,
+                Section::SourceControl | Section::SourceControlHost
+            )
+        {
             self.source_control_panel
                 .update(cx, |panel, cx| panel.show(cx));
         } else {
             self.source_control_panel
                 .update(cx, |panel, _| panel.hide());
         }
-        let column = match self.section {
+        let column = match (unserved, self.section) {
+            (Some(state), _) => v_flex()
+                .dbg("settings-unserved")
+                .child(crate::typography::secondary(state, true, cx)),
+            (None, section) => self.render_section(section, window, cx),
+        };
+        let entering = self.motion.entered("section", self.section, window, cx);
+        let column = if self.window_state.read(cx).compact {
+            column
+        } else {
+            kids!(
+                v_flex()
+                    .opacity(entering)
+                    .gap(cx.theme().tokens.spacing.lg),
+                if !crate::window_seam::compact_for(window.viewport_size().width) =>
+                    crate::typography::title(self.section_title(cx), cx).font_semibold(),
+                column
+            )
+        };
+        let scroll = match self.section {
+            Section::ProjectThreadRules => &self.project_rules_scroll,
+            Section::SourceControlHost => &self.source_control_host_scroll,
+            Section::Harness => &self.harness_page_scroll,
+            _ => &self.content_scroll,
+        };
+        self.render_content_column(column, scroll, window, cx)
+    }
+
+    fn render_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        match section {
             Section::General => self.render_general(window, cx),
             Section::Threads => self.render_threads(window, cx),
             Section::ProjectThreadRules => v_flex().children(self.project_rules_editor.clone()),
@@ -1185,36 +1085,14 @@ impl SettingsPage {
             Section::Control => self.render_control(window, cx),
             Section::Collaboration => v_flex().child(self.collaborations_panel.clone()),
             Section::Plugins => v_flex().child(self.plugins_panel.clone()),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Section::Remote => v_flex().child(self.remote.remote.clone()),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Section::Spaces => v_flex().child(self.remote.spaces.clone()),
-            #[cfg(feature = "remote-hosting")]
-            Section::MachineSpaces => v_flex().child(self.remote.machine_spaces.clone()),
-            #[cfg(not(target_family = "wasm"))]
-            Section::MachineGroup => v_flex().child(self.machine_group.clone()),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Section::Group => v_flex().child(self.remote.group.clone()),
-            #[cfg(feature = "remote-hosting")]
-            Section::Traverse => v_flex().children(self.remote.traverse.clone()),
+            Section::Remote => v_flex().child(self.connection.clone()),
+            Section::Group => v_flex().child(self.group.clone()),
+            Section::Spaces => v_flex().child(self.spaces.clone()),
             Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
             Section::Network => self.render_network(cx),
             Section::About => self.render_about(window, cx),
-        };
-        let entering = self.motion.entered("section", self.section, window, cx);
-        let column = if self.window_state.read(cx).compact {
-            column
-        } else {
-            v_flex().opacity(entering).child(column)
-        };
-        let scroll = match self.section {
-            Section::ProjectThreadRules => &self.project_rules_scroll,
-            Section::SourceControlHost => &self.source_control_host_scroll,
-            Section::Harness => &self.harness_page_scroll,
-            _ => &self.content_scroll,
-        };
-        self.render_content_column(column, scroll, window, cx)
+        }
     }
 
     fn render_content_column(
@@ -1483,50 +1361,17 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.leave_inapplicable_section(cx);
         let narrow = crate::window_seam::compact_for(window.viewport_size().width);
-        let title = if narrow {
-            let page = cx.entity();
-            crate::widgets::Popover::new("settings-navigation")
-                .trigger(
-                    Button::new("settings-section")
-                        .ghost_sm()
-                        .label(self.section_title(cx))
-                        .icon(IconName::ChevronDown),
-                )
-                .content(move |_, window, cx| {
-                    let popover = cx.entity();
-                    let height = window.viewport_size().height
-                        - px(crate::window_caption::CAPTION_STRIP_HEIGHT) * 3.;
-                    page.update(cx, |page, cx| {
-                        div()
-                            .h(height)
-                            .child(page.render_nav(Some(&popover), window, cx))
-                    })
-                })
-                .into_any_element()
-        } else {
-            crate::material::bar_title(tr!("settings.title"), cx).into_any_element()
-        };
         kids!(
-            gpui_base::h_flex().size_full().fg(cx),
-            if !narrow => self.render_nav(None, window, cx),
+            gpui_base::h_flex().size_full().items_start().fg(cx),
+            if !narrow => self.render_nav(None, cx),
             kids!(
-                v_flex()
-                    .grow_min()
-                    .h_full()
-                    .bg(crate::material::content_surface(cx)),
-                crate::settings_rows::content_header(
-                    "settings-header",
-                    div().grow_min().child(title),
-                    "settings-close",
-                    tr!("settings.close"),
-                    &self.window_state,
-                    cx,
-                ),
+                v_flex().grow_min().h_full(),
+                if narrow => self.section_menu(cx),
                 self.render_content(window, cx)
             )
         )
-        .into_any_element()
     }
 }
 

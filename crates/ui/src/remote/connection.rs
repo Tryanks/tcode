@@ -3,6 +3,7 @@ use crate::ui_prelude::*;
 use super::spaces::Resolve;
 use crate::store::WorkspaceStore;
 
+#[expect(dead_code)]
 pub(crate) struct ConnectionSection {
     store: Entity<WorkspaceStore>,
     resolve: Resolve,

@@ -775,10 +775,7 @@ settings:
   source_control: "Git Platforms"
   title: "Settings"
   this_device: "This device"
-  machine_settings: "%{name} settings"
-  machine_settings_fallback: "Machine settings"
   choose_host: "Choose the machine these settings are for"
-  advanced: "Advanced"
   general: "General"
   providers: "Harnesses"
   usage: "Usage"
@@ -789,7 +786,6 @@ settings:
   remote: "Remote"
   spaces: "Shared spaces"
   group: "Machine group"
-  traverse: "Traverse"
   archived: "Archived Threads"
   about:
     title: "About"

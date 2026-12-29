@@ -1273,7 +1273,6 @@ pub(crate) fn confirm_group_removal(
     );
 }
 
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .text_secondary(compact, cx)

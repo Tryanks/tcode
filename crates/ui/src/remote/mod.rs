@@ -26,7 +26,6 @@ mod traverse;
 
 mod access;
 mod add;
-#[expect(dead_code)]
 mod connection;
 mod group;
 mod invite;
@@ -36,12 +35,10 @@ mod qr;
 pub(crate) mod spaces;
 mod updates;
 
-#[cfg(target_family = "wasm")]
-pub(crate) use access::AccessSection;
+pub(crate) use connection::ConnectionSection;
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
 pub use hosting::{HostingPanel, RemoteController, machine_name};
-#[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;

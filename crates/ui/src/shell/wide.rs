@@ -106,9 +106,14 @@ impl AppShell {
                     .child(self.usage_page(window, cx)),
                 Route::Settings => {
                     let page = self.settings_link(cx)?.settings_page.clone();
-                    dialog
-                        .page_size(px(960.), px(680.))
-                        .child(div().size_full().dbg("settings-route").child(page))
+                    dialog.page_size(px(960.), px(680.)).child(kids!(
+                        v_flex()
+                            .size_full()
+                            .dbg("settings-route")
+                            .bg(crate::material::content_surface(cx)),
+                        crate::settings_page::popup_header(&page, cx),
+                        crate::settings_page::machine_body(&page, page.clone(), window, cx)
+                    ))
                 }
                 Route::Hosts => {
                     let header = self.render_hosts_header(window, cx);

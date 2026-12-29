@@ -775,10 +775,7 @@ settings:
   source_control: "代码平台"
   title: "设置"
   this_device: "本设备"
-  machine_settings: "%{name} 设置"
-  machine_settings_fallback: "主机设置"
   choose_host: "选择要设置的主机"
-  advanced: "高级"
   general: "通用"
   providers: "Harness"
   usage: "用量"
@@ -789,7 +786,6 @@ settings:
   remote: "远程连接"
   spaces: "共享空间"
   group: "主机组"
-  traverse: "Traverse"
   archived: "已归档线程"
   about:
     title: "关于"
