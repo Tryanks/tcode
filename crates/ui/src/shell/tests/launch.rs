@@ -510,7 +510,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
 ) {
     let _g = locale();
     as_mobile(cx);
-    let (shell, _host, _client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
+    let (shell, _host, client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
     let assert_on_empty_root = |cx: &mut VisualTestContext| {
         settle(cx);
         assert!(bound("no-hosts", cx), "the empty threads are the window");
@@ -539,11 +539,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     let mut saved = paired_host("last-host", "Last machine");
     saved.addrs = vec!["127.0.0.1:47503".into()];
     saved.last_connected_unix = Some(1);
-    cx.update(|w, cx| {
-        shell.update(cx, |s, cx| {
-            s.open_host(AttachmentTarget::Remote(Box::new(saved)), w, cx)
-        })
-    });
+    client.remember_host(saved).unwrap();
     settle(cx);
     shell.read_with(cx, |s, cx| {
         assert!(s.store(cx).is_some());
@@ -552,7 +548,8 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     assert!(!bound("no-hosts", cx));
     assert!(bound("sidebar-feature-hosts", cx), "the wide workspace");
 
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&remote("last-host"), w, cx)));
+    client.remove_host("last-host").unwrap();
+    cx.run_until_parked();
     shell.read_with(cx, |s, cx| {
         assert!(s.store(cx).is_none());
         assert_eq!(s.window_state.read(cx).history(), [Destination::Threads]);

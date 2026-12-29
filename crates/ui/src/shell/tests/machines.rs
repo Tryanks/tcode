@@ -245,12 +245,12 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
 }
 
 #[gpui::test]
-fn a_link_to_a_machine_not_open_here_opens_it_and_then_the_thread(cx: &mut TestAppContext) {
+fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread(cx: &mut TestAppContext) {
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
         vec![saved_machine("solo", false), saved_machine("nas", true)],
-        Default::default(),
+        scoped(host_scope("solo")),
         1200.,
     );
     let solo = store_on(&shell, "solo", cx);
@@ -270,11 +270,10 @@ fn a_link_to_a_machine_not_open_here_opens_it_and_then_the_thread(cx: &mut TestA
     store_show(&solo, "near", cx);
     await_loaded(&shell, "near", cx);
     settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("solo")]);
+    assert_eq!(view(&shell, cx).visible, [remote("solo")]);
 
     click("markdown-mention", cx);
     settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas")]);
     let nas = store_on(&shell, "nas", cx);
     hosts[&remote("nas")].come_up(&nas, Vec::new(), None, cx);
     hosts[&remote("nas")]
@@ -287,6 +286,7 @@ fn a_link_to_a_machine_not_open_here_opens_it_and_then_the_thread(cx: &mut TestA
         shell.read_with(cx, |s, cx| s.page_thread(cx)),
         Some(nas.read_with(cx, |s, _| s.thread_key("far")))
     );
+    assert_eq!(view(&shell, cx).visible, [remote("nas")]);
 }
 
 fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -> u64 {
@@ -401,49 +401,62 @@ fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut Test
     assert_eq!(named, "Ledger");
 }
 
-#[gpui::test]
-fn a_link_to_a_machine_invisible_to_the_group_says_so_and_opens_nothing(cx: &mut TestAppContext) {
-    reduce_motion(cx);
-    let mut nas = saved_machine("nas", true);
-    nas.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
+fn closed_to_the_group(id: &str, revision: u64) -> tcode_client::pairing::PairedHost {
+    let mut host = saved_machine(id, true);
+    host.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
         hidden: tcode_protocol::Hidden::FromGroup,
-        revision: 2,
+        revision,
     });
-    let (shell, hosts, _client, cx) = mount_workspace(
-        cx,
-        vec![saved_machine("solo", false), nas],
-        Default::default(),
-        1200.,
-    );
-    let solo = store_on(&shell, "solo", cx);
-    let solo_host = &hosts[&remote("solo")].host;
-    hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
-    solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
-    serve_status(solo_host, "near", false);
-    solo_host.send([ev_snap(
-        "near",
-        1,
-        vec![
-            turn_start("turn-1"),
-            msg_done("said", "It went to [@far](tcode-thread://far@nas)."),
-            turn_done("turn-1"),
-        ],
-    )]);
-    store_show(&solo, "near", cx);
-    await_loaded(&shell, "near", cx);
-    settle(cx);
-
-    click("markdown-mention", cx);
-    settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("solo")]);
-    assert!(
-        cx.update(|w, cx| w.has_notification::<crate::machines::InvisibleMachine>(cx)),
-        "the window says the machine is invisible to the group"
-    );
+    host
 }
 
 #[gpui::test]
-fn a_project_link_to_a_machine_not_open_here_opens_it_and_then_a_thread_in_the_project(
+fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_nothing(
+    cx: &mut TestAppContext,
+) {
+    reduce_motion(cx);
+    let mut hidden = scoped(host_scope("solo"));
+    hidden.workspace.as_mut().unwrap().hidden = vec!["nas".into()];
+    for (nas, preferences) in [
+        (closed_to_the_group("nas", 2), Default::default()),
+        (saved_machine("nas", true), hidden),
+    ] {
+        let (shell, hosts, _client, cx) = mount_workspace(
+            cx,
+            vec![saved_machine("solo", false), nas],
+            preferences,
+            1200.,
+        );
+        let solo = store_on(&shell, "solo", cx);
+        let solo_host = &hosts[&remote("solo")].host;
+        hosts[&remote("solo")].come_up(&solo, Vec::new(), None, cx);
+        solo_host.send([ev_index(vec![codex_meta(PANES_CWD, "near", 1)], Vec::new())]);
+        serve_status(solo_host, "near", false);
+        solo_host.send([ev_snap(
+            "near",
+            1,
+            vec![
+                turn_start("turn-1"),
+                msg_done("said", "It went to [@far](tcode-thread://far@nas)."),
+                turn_done("turn-1"),
+            ],
+        )]);
+        store_show(&solo, "near", cx);
+        await_loaded(&shell, "near", cx);
+        settle(cx);
+
+        click("markdown-mention", cx);
+        settle(cx);
+        assert_eq!(linked(&shell, cx), [remote("solo")]);
+        assert!(
+            cx.update(|w, cx| w.has_notification::<crate::machines::WithheldMachine>(cx)),
+            "the window says why the machine cannot be opened"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up(
     cx: &mut TestAppContext,
 ) {
     reduce_motion(cx);
@@ -475,7 +488,6 @@ fn a_project_link_to_a_machine_not_open_here_opens_it_and_then_a_thread_in_the_p
     settle(cx);
     click("menu-item-1", cx);
     settle(cx);
-    assert_eq!(linked(&shell, cx), [remote("nas")]);
     let nas = store_on(&shell, "nas", cx);
     let projects = ["ledger", "other"]
         .map(|id| crate::test_client::project_at(id, std::path::Path::new(PANES_CWD)))
@@ -544,60 +556,42 @@ fn retrying(reason: tcode_client::ConnectionFailure) -> tcode_client::Connection
 }
 
 #[gpui::test]
-fn a_member_that_turns_invisible_leaves_the_phone_list_until_it_answers_again(
-    cx: &mut TestAppContext,
-) {
-    use tcode_client::ConnectionFailure::{AccessClosed, Unreachable};
+fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut TestAppContext) {
     let _g = locale();
     reduce_motion(cx);
-    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 390.);
+    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 390.);
     for host in ["host-a", "host-b"] {
         hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
     }
-    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
-    assert!(
-        bound("compact-host-host-a", cx),
-        "a member out of reach is listed"
-    );
-
-    connection(&hosts, "host-a", retrying(AccessClosed), cx);
-    assert!(!bound("compact-host-host-a", cx));
-    assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
-
-    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
-    assert!(
-        !bound("compact-host-host-a", cx),
-        "an invisible machine that goes to sleep is not listed as offline"
-    );
-
-    let answered = tcode_client::ConnectionState::Connected { path: None };
-    connection(&hosts, "host-a", answered, cx);
-    connection(&hosts, "host-a", retrying(Unreachable(None)), cx);
-    assert!(
-        bound("compact-host-host-a", cx),
-        "a member that answered again is back in the view"
-    );
-}
-
-#[gpui::test]
-fn a_group_whose_only_machine_turns_invisible_says_so_and_shows_no_machine(
-    cx: &mut TestAppContext,
-) {
-    let _g = locale();
-    let (shell, hosts, _client, cx) = mount_workspace(
-        cx,
-        vec![saved_machine("nas", true)],
-        Default::default(),
-        390.,
-    );
-    hosts[&remote("nas")].come_up(&store_on(&shell, "nas", cx), Vec::new(), None, cx);
-
     connection(
         &hosts,
-        "nas",
+        "host-a",
         retrying(tcode_client::ConnectionFailure::AccessClosed),
         cx,
     );
+    assert_eq!(
+        pane_hosts(&shell, cx),
+        [remote("host-a")],
+        "a refused connection closes no pane"
+    );
+
+    let hear = |host: tcode_client::pairing::PairedHost, cx: &mut VisualTestContext| {
+        let mut hosts = client.load_hosts().unwrap();
+        let known = hosts.iter_mut().find(|known| known.host_id == host.host_id);
+        known.unwrap().enter_group(host.groups[0].clone());
+        client.save_hosts(&hosts).unwrap();
+        cx.run_until_parked();
+        settle(cx);
+    };
+    hear(closed_to_the_group("host-a", 2), cx);
+    assert_eq!(linked(&shell, cx), [remote("host-b")]);
+    assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
+    hear(closed_to_the_group("host-b", 2), cx);
     assert!(bound("no-hosts", cx));
-    assert!(cx.update(|w, cx| w.has_notification::<crate::machines::InvisibleMachine>(cx)));
+
+    let _again = WorkspaceHost::offer(&client, "host-a", cx);
+    let mut open = closed_to_the_group("host-a", 3);
+    open.groups[0].hidden.as_mut().unwrap().hidden = tcode_protocol::Hidden::No;
+    hear(open, cx);
+    assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
 }

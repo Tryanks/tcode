@@ -36,9 +36,11 @@ impl SessionsSidebar {
         on_manage_hosts(ManageHosts) |this, _a, _w, cx| {
             this.window_state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
         };
-        on_leave_host(LeaveHost) |this, a, w, cx| {
-            let req = cx.global::<crate::remote::ClientAttachment>().requester();
-            req(crate::remote::HostRequest::Leave(a.0.clone()), w, cx);
+        on_select_scope(SelectScope) |this, a, w, cx| {
+            scope_rows::request(crate::remote::HostRequest::Scope(a.0.clone()), w, cx);
+        };
+        on_select_machine(SelectMachine) |this, a, w, cx| {
+            scope_rows::request(crate::remote::HostRequest::Machine(Some(a.0.clone())), w, cx);
         };
         on_copy_id(ThreadCopyId) |this, a, _w, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.session_id.clone()));
@@ -138,10 +140,6 @@ impl SessionsSidebar {
         DevicePreferences::set_host_collapsed(host, !collapsed, cx);
         self.compact_model_dirty = true;
         cx.notify();
-    }
-
-    pub(crate) fn lists_hosts(&self, hosts: &[HostKey]) -> bool {
-        self.hosts.iter().map(|host| &host.key).eq(hosts)
     }
 
     pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {

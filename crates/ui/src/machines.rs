@@ -1,40 +1,87 @@
 use crate::ui_prelude::*;
 use gpui::Subscription;
+use tcode_client::host::{ClientHost, LocalGroup, WorkspacePreference};
+use tcode_client::pairing::PairedHost;
 use tcode_core::control::{RemoteChild, RemoteChildOp, RemoteChildState};
 use tcode_core::settlement::AgentExecution;
 
+use crate::scope::ScopeView;
 use crate::store::{HostKey, TopicKind, WorkspaceStore};
+use crate::workspace::Device;
 
-#[derive(Default)]
 pub(crate) struct Directory {
     local: Option<String>,
-    saved: Vec<tcode_client::pairing::PairedHost>,
+    local_groups: Vec<LocalGroup>,
+    saved: Vec<PairedHost>,
     stores: Vec<(HostKey, Entity<WorkspaceStore>)>,
+    view: ScopeView,
 }
 
 impl Directory {
-    pub(crate) fn read(client: &dyn tcode_client::host::ClientHost) -> Self {
-        Self {
-            local: client.local_machine_id().ok().flatten(),
-            saved: client.load_hosts().unwrap_or_default(),
+    pub(crate) fn read(client: &dyn ClientHost) -> Self {
+        let mut directory = Self {
+            local: None,
+            local_groups: Vec::new(),
+            saved: Vec::new(),
             stores: Vec::new(),
+            view: ScopeView::empty(),
+        };
+        directory.reread(client);
+        directory
+    }
+
+    pub(crate) fn reread(&mut self, client: &dyn ClientHost) {
+        if let Ok(local) = client.local_machine_id() {
+            self.local = local;
+        }
+        if let Ok(groups) = client.local_machine_groups() {
+            self.local_groups = groups;
+        }
+        if let Ok(saved) = client.load_hosts() {
+            self.saved = saved;
         }
     }
 
-    pub(crate) fn reread(&mut self, client: &dyn tcode_client::host::ClientHost) {
-        let stores = std::mem::take(&mut self.stores);
-        *self = Self {
-            stores,
-            ..Self::read(client)
-        };
+    pub(crate) fn device<'a>(
+        &'a self,
+        preference: Option<&'a WorkspacePreference>,
+        local: bool,
+        fixed_machine: bool,
+        last_host_id: Option<&'a str>,
+    ) -> Device<'a> {
+        Device {
+            saved: &self.saved,
+            preference,
+            local,
+            local_machine_id: self.local.as_deref(),
+            local_groups: &self.local_groups,
+            fixed_machine,
+            last_host_id,
+        }
     }
 
     pub(crate) fn set_stores(&mut self, stores: Vec<(HostKey, Entity<WorkspaceStore>)>) {
         self.stores = stores;
     }
 
+    pub(crate) fn view(&self) -> &ScopeView {
+        &self.view
+    }
+
+    pub(crate) fn set_view(&mut self, view: ScopeView) {
+        self.view = view;
+    }
+
     pub(crate) fn local(&self) -> Option<&str> {
         self.local.as_deref()
+    }
+
+    pub(crate) fn local_groups(&self) -> &[LocalGroup] {
+        &self.local_groups
+    }
+
+    pub(crate) fn hosts(&self) -> &[PairedHost] {
+        &self.saved
     }
 
     pub(crate) fn stores(&self) -> Vec<Entity<WorkspaceStore>> {
@@ -53,40 +100,60 @@ impl Directory {
             .map(|(_, store)| store.clone())
     }
 
-    fn saved(&self, id: &str) -> Option<&tcode_client::pairing::PairedHost> {
+    fn saved(&self, id: &str) -> Option<&PairedHost> {
         self.saved.iter().find(|saved| saved.host_id == id)
+    }
+
+    fn groups_of(&self, id: &str) -> Vec<&str> {
+        if self.local() == Some(id) {
+            return self
+                .local_groups
+                .iter()
+                .map(|group| group.id.as_str())
+                .collect();
+        }
+        self.saved(id)
+            .filter(|saved| saved.space_id.is_none())
+            .into_iter()
+            .flat_map(|saved| &saved.groups)
+            .filter(|group| !crate::workspace::closed_towards(group))
+            .map(|group| group.id.as_str())
+            .collect()
+    }
+
+    pub(crate) fn share_group(&self, one: &str, other: &str) -> bool {
+        let groups = self.groups_of(one);
+        self.groups_of(other)
+            .iter()
+            .any(|group| groups.contains(group))
     }
 
     pub(crate) fn invisible(&self, id: &str, cx: &App) -> bool {
         self.local() != Some(id)
-            && (self
-                .saved(id)
-                .and_then(|saved| saved.groups.first()?.hidden)
-                .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
+            && (self.saved(id).is_some_and(crate::workspace::closed)
                 || self
                     .store_of(id)
                     .is_some_and(|store| store.read(cx).closed_to_devices()))
     }
 }
 
-pub(crate) fn group_member(id: &str, cx: &App) -> bool {
+pub(crate) fn share_group(one: &str, other: &str, cx: &App) -> bool {
     crate::shell::machine_directory(cx)
-        .and_then(|directory| {
-            directory
-                .read(cx)
-                .saved(id)
-                .map(|saved| saved.space_id.is_none() && !saved.groups.is_empty())
-        })
-        .unwrap_or(false)
+        .is_some_and(|directory| directory.read(cx).share_group(one, other))
 }
 
-pub(crate) fn listed(id: &str, cx: &App) -> bool {
+pub(crate) fn visible(cx: &App) -> Vec<HostKey> {
     crate::shell::machine_directory(cx)
-        .and_then(|directory| directory.read(cx).saved(id).map(crate::workspace::listed))
-        .unwrap_or(true)
+        .map(|directory| directory.read(cx).view().visible.clone())
+        .unwrap_or_default()
 }
 
-pub(crate) fn saved(id: &str, cx: &App) -> Option<tcode_client::pairing::PairedHost> {
+pub(crate) fn hidden(id: &str, cx: &App) -> bool {
+    crate::device::DevicePreferences::workspace(cx)
+        .is_some_and(|workspace| crate::workspace::hidden(&workspace, id))
+}
+
+pub(crate) fn saved(id: &str, cx: &App) -> Option<PairedHost> {
     crate::shell::machine_directory(cx)?
         .read(cx)
         .saved(id)
@@ -213,7 +280,15 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
     }
 }
 
-pub(crate) struct InvisibleMachine;
+pub(crate) struct WithheldMachine;
+
+pub(crate) fn withheld_note(id: &str, name: &str, cx: &App) -> Option<String> {
+    if hidden(id, cx) {
+        Some(tr_s!("machines.hidden", machine = name))
+    } else {
+        invisible(id, cx).then(|| invisible_note(name))
+    }
+}
 
 pub(crate) fn invisible_note(name: &str) -> String {
     tr_s!("machines.invisible", machine = name)

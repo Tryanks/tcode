@@ -263,9 +263,7 @@ impl AttachmentTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRequest {
     Open(AttachmentTarget),
-    OpenGroup(String),
     Paired(Box<PairedHost>),
-    Leave(HostKey),
     Move { host: HostKey, earlier: bool },
     Scope(WorkspaceScope),
     Machine(Option<HostKey>),

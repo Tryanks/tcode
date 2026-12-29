@@ -136,6 +136,47 @@ impl Spaces {
         self.state.as_ref()?.group.as_ref()
     }
 
+    pub(crate) fn groups(&self) -> &[GroupInfo] {
+        self.state
+            .as_ref()
+            .map(|state| state.groups.as_slice())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn in_group(&self, id: &str) -> Option<&GroupInfo> {
+        self.groups()
+            .iter()
+            .chain(self.group())
+            .find(|group| group.id == id)
+    }
+
+    pub(crate) fn admits_group(&self, id: &str) -> bool {
+        let Some(group) = self.groups().iter().find(|group| group.id == id) else {
+            return false;
+        };
+        self.roles()
+            .is_some_and(|(roles, _)| !roles.towards(group.access.unwrap_or_default()).invisible)
+    }
+
+    pub(crate) fn group_invitation(
+        &self,
+        id: &str,
+        cx: &App,
+    ) -> Option<(&tcode_protocol::GroupInvitation, u64)> {
+        let group = self.groups().iter().find(|group| group.id == id)?;
+        let invitation = group.invitation.as_ref()?;
+        let remaining = self.remaining(invitation.expires_in_secs, cx);
+        (remaining > 0).then_some((invitation, remaining))
+    }
+
+    fn remaining(&self, expires_in_secs: u64, cx: &App) -> u64 {
+        let read_for = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.read_at);
+        expires_in_secs.saturating_sub(read_for.as_secs())
+    }
+
     pub(crate) fn roles(
         &self,
     ) -> Option<(tcode_protocol::MachineRoles, tcode_protocol::OwnInterfaces)> {
@@ -165,11 +206,7 @@ impl Spaces {
     #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     pub(crate) fn invitation(&self, cx: &App) -> Option<(String, u64)> {
         let state = self.state.as_ref()?;
-        let read_for = cx
-            .background_executor()
-            .now()
-            .saturating_duration_since(self.read_at);
-        let remaining = state.expires_in_secs.saturating_sub(read_for.as_secs());
+        let remaining = self.remaining(state.expires_in_secs, cx);
         let link = state.invite.clone()?;
         (remaining > 0).then_some((link, remaining))
     }
@@ -276,6 +313,7 @@ impl Spaces {
                     state.spaces.clone(),
                     state.devices.clone(),
                     state.group.clone(),
+                    state.groups.clone(),
                     state.roles,
                     state.own_interfaces,
                 )
@@ -912,9 +950,6 @@ pub(crate) type Resolve = fn(&Entity<WorkspaceStore>, &mut App) -> Option<Entity
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 pub(crate) use section::{SpacesSection, member_badge};
-
-#[cfg(feature = "remote-hosting")]
-pub(super) use machines::machine_links;
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod section {
@@ -1982,154 +2017,6 @@ mod section {
             fade_box(name.to_owned())
         )
         .into_any_element()
-    }
-}
-
-#[cfg(feature = "remote-hosting")]
-mod machines {
-    use super::*;
-    use crate::icon::IconName;
-
-    pub(in crate::remote) fn machine_links<V: 'static>(
-        spaces: &Entity<Spaces>,
-        motion: &crate::motion::owned::Owned,
-        open_qr: Option<&str>,
-        toggle_qr: fn(&mut V, String, &mut Context<V>),
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<V>,
-    ) -> Option<AnyElement> {
-        let model = spaces.read(cx);
-        let list = model.spaces().to_vec();
-        if list.is_empty() {
-            return None;
-        }
-        let refusing = model.refusing(cx);
-        let mut rows = Vec::new();
-        for space in list {
-            let id = space.id.clone();
-            let open = open_qr == Some(id.as_str()) && space.link.is_some();
-            let (status, color) = match link_unavailable(&space, refusing.as_deref()) {
-                None => (summary(&space).into(), cx.theme().muted_foreground),
-                Some(reason) if space.link_dead => (reason, cx.theme().danger_foreground),
-                Some(reason) => (reason, cx.theme().muted_foreground),
-            };
-            let status = crate::motion::cross_fade(
-                ss!("machine-space-status-{id}"),
-                (status, color),
-                window,
-                cx,
-                move |(status, color), _, cx| {
-                    div()
-                        .text_secondary(compact, cx)
-                        .text_color(*color)
-                        .child(status.clone())
-                        .into_any_element()
-                },
-            );
-            #[derive(Clone)]
-            enum Control {
-                Qr,
-                Copy(String),
-                Fix(bool),
-            }
-            let mut items: Vec<(SharedString, Control)> = Vec::new();
-            if let Some(link) = space.link.clone() {
-                items.push(("qr".into(), Control::Qr));
-                items.push(("copy".into(), Control::Copy(link)));
-            } else if space.link_dead || !space.link_enabled {
-                items.push(("fix".into(), Control::Fix(space.link_dead)));
-            }
-            let controls = crate::motion::keyed_across(
-                ss!("machine-space-controls-{id}"),
-                items,
-                window,
-                cx,
-                |_, control, _, cx| {
-                    let button = match control {
-                        Control::Qr => {
-                            let toggle_id = id.clone();
-                            Button::new(ss!("machine-space-qr-{id}"))
-                                .ghost_outline_compact()
-                                .label(t_if!(open, "machines.hide_qr", "machines.show_qr"))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    toggle_qr(view, toggle_id.clone(), cx)
-                                }))
-                        }
-                        Control::Copy(link) => {
-                            let link = link.clone();
-                            Button::new(ss!("machine-space-copy-{id}"))
-                                .ghost_outline_compact()
-                                .icon(IconName::Copy)
-                                .aria_tooltip(t!("link.copy"))
-                                .on_click(move |_, window, cx| copy_link(link.clone(), window, cx))
-                        }
-                        Control::Fix(dead) => {
-                            let action = if *dead {
-                                SpaceAction::RegenerateLink { id: id.clone() }
-                            } else {
-                                SpaceAction::SetLinkEnabled {
-                                    id: id.clone(),
-                                    enabled: true,
-                                }
-                            };
-                            let spaces = spaces.clone();
-                            Button::new(ss!("machine-space-fix-{id}"))
-                                .ghost_outline_compact()
-                                .label(t_if!(*dead, "link.regenerate", "machines.resume"))
-                                .on_click(move |_, window, cx| {
-                                    dispatch_space(&spaces, action.clone(), window, cx);
-                                })
-                        }
-                    };
-                    div().flex_none().pl_2().child(button).into_any_element()
-                },
-            )
-            .render(h_flex().flex_none().items_center());
-            let line = kids!(
-                crate::material::group_row(cx).dbg(format!("machine-space-{id}")),
-                kids!(
-                    v_flex().grow_min().gap_xxs(cx),
-                    div()
-                        .text_title(cx)
-                        .overflow_hidden()
-                        .child(fade_text(space.name.clone())),
-                    status
-                ),
-                controls
-            );
-            let qr = crate::motion::shown_if(ss!("machine-space-qr-{id}"), open, window, cx).map(
-                |shown| {
-                    shown.fold(
-                        div()
-                            .px(px(crate::material::CARD_INSET))
-                            .pb(px(crate::material::CARD_INSET))
-                            .child(link_block(
-                                &space,
-                                refusing.as_deref(),
-                                quoted("spaces.link.description", &space.name),
-                                false,
-                                None,
-                                motion.reflow_in(
-                                    format!("machine-space-link-{id}"),
-                                    u64::from(compact),
-                                    window,
-                                    cx,
-                                ),
-                                compact,
-                                window,
-                                cx,
-                            )),
-                    )
-                },
-            );
-            rows.push(kids!(v_flex().w_full(), line, ..qr).into_any_element());
-        }
-        Some(
-            crate::settings_rows::settings_group(t!("machines.section"), rows, cx)
-                .dbg("hosts-spaces")
-                .into_any_element(),
-        )
     }
 }
 

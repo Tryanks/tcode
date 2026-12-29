@@ -273,18 +273,6 @@ pub(super) fn apply_hosting_settings(
     })
 }
 
-pub(super) fn new_invitation() -> super::access::NewInvitation {
-    std::rc::Rc::new(|window, cx| {
-        let Some(spaces) = super::spaces::local(cx) else {
-            return;
-        };
-        let task = spaces.update(cx, |spaces, cx| {
-            spaces.act_hosting(HostingAction::NewInvitation, cx)
-        });
-        super::report("remote.failed", task, window, cx);
-    })
-}
-
 pub struct HostingPanel {
     host_name_input: Entity<InputState>,
     access: Entity<AccessSection>,

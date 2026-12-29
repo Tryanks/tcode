@@ -800,8 +800,15 @@ impl Shared {
         action: HostingAction,
         origin: Origin,
     ) -> Result<Option<String>, ProtocolError> {
-        let failed =
-            |error: io::Error| ProtocolError::new("group_update_failed", error.to_string());
+        let failed = |error: io::Error| {
+            let code = match error.kind() {
+                io::ErrorKind::HostUnreachable | io::ErrorKind::TimedOut => {
+                    tcode_client::machines::MACHINE_UNREACHABLE
+                }
+                _ => "group_update_failed",
+            };
+            ProtocolError::new(code, error.to_string())
+        };
         let begin = || self.begin().map_err(start_error);
         let (group, action) = match action {
             HostingAction::State => return Ok(None),

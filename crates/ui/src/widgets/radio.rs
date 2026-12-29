@@ -45,6 +45,7 @@ pub struct RadioList {
     id: ElementId,
     compact: bool,
     disabled: bool,
+    flat: bool,
     options: Vec<RadioOption>,
 }
 
@@ -54,11 +55,12 @@ impl RadioList {
             id: id.into(),
             compact: false,
             disabled: false,
+            flat: false,
             options: Vec::new(),
         }
     }
 
-    crate::builders!(val => pub compact(bool), pub disabled(bool));
+    crate::builders!(val => pub compact(bool), pub disabled(bool), pub flat(bool));
 
     pub fn options(mut self, options: impl IntoIterator<Item = RadioOption>) -> Self {
         self.options.extend(options);
@@ -72,9 +74,17 @@ impl RenderOnce for RadioList {
         let last = size.saturating_sub(1);
         let mut group = RadioGroup::new(self.id.clone()).w_full();
         for (index, option) in self.options.into_iter().enumerate() {
-            let row = option_row(option, index, size, self.compact, self.disabled, window, cx);
+            let row = option_row(
+                option,
+                (index, size),
+                self.compact,
+                self.disabled,
+                self.flat,
+                window,
+                cx,
+            );
             group = group.child(row);
-            if index != last {
+            if index != last && !self.flat {
                 group = group.child(crate::material::row_hairline(
                     px(crate::material::CARD_INSET),
                     cx,
@@ -87,10 +97,10 @@ impl RenderOnce for RadioList {
 
 fn option_row(
     option: RadioOption,
-    index: usize,
-    size: usize,
+    (index, size): (usize, usize),
     compact: bool,
     disabled: bool,
+    flat: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -157,9 +167,13 @@ fn option_row(
             .gap_md(cx)
             .items_start()
             .relative()
+            .when(flat, |row| {
+                row.px_0().py(px(4.)).when(!compact, |row| row.min_h_0())
+            })
             .when(!disabled, |row| {
-                row.cursor_pointer()
-                    .child(crate::material::row_hover(px(0.), cx))
+                row.cursor_pointer().when(!flat, |row| {
+                    row.child(crate::material::row_hover(px(0.), cx))
+                })
             })
             .when(disabled, |row| row.opacity(0.5)),
         div().h(title_line).flex().items_center().child(indicator),

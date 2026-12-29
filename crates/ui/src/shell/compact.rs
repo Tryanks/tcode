@@ -169,10 +169,7 @@ fn ensure_leased_open(store: &Entity<WorkspaceStore>, lease: &str, open: &str, c
 
 impl AppShell {
     pub(super) fn top_thread_page(&self, cx: &App) -> Option<EntityId> {
-        if !self.compact(cx)
-            || self.departing.is_some()
-            || self.pending_navigation_restore.is_some()
-        {
+        if !self.compact(cx) || self.pending_navigation_restore.is_some() {
             return None;
         }
         let at = self
@@ -496,6 +493,7 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let body = self.hosts_surface(false, window, cx);
+        let actions = self.hosts.update(cx, |panel, cx| panel.header_actions(cx));
         kids!(
             page_surface(window, cx).dbg("hosts-page"),
             nav_bar(
@@ -505,6 +503,7 @@ impl AppShell {
                     .as_ref()
                     .map(|_| self.palette_action(cx))
                     .into_iter()
+                    .chain(actions)
                     .collect(),
                 window,
                 cx,
@@ -686,32 +685,29 @@ impl AppShell {
             )
             .into_any_element();
         };
+        let scopes = self
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.scope_dropdown(cx));
         let store = link.store.read(cx);
         let (title, subtitle): (SharedString, Option<SharedString>) =
-            match self.active_group_name(cx) {
-                Some(group_name) => (group_name.into(), None),
-                None => match store
-                    .remote_host_name()
-                    .filter(|_| self.shown_links(cx).len() == 1)
-                {
-                    Some(_) => (
-                        store.machine_label().into(),
-                        Some(if store.view_only() {
-                            format!(
-                                "{} · {}",
-                                crate::remote::connection_label(store, cx),
-                                tr!("machines.access.mark")
-                            )
-                            .into()
-                        } else {
-                            crate::remote::connection_label(store, cx).into()
-                        }),
-                    ),
-                    None => (tr!("mobile.threads").into(), None),
-                },
+            match store.remote_host_name().filter(|_| self.links.len() == 1) {
+                Some(_) => (
+                    store.machine_label().into(),
+                    Some(if store.view_only() {
+                        format!(
+                            "{} · {}",
+                            crate::remote::connection_label(store, cx),
+                            tr!("machines.access.mark")
+                        )
+                        .into()
+                    } else {
+                        crate::remote::connection_label(store, cx).into()
+                    }),
+                ),
+                None => (tr!("mobile.threads").into(), None),
             };
         let sidebar = self.sidebar.clone();
-        let back = back.or_else(|| Some(self.machines_action(cx)));
+        let back = back.or_else(|| scopes.is_none().then(|| self.machines_action(cx)));
         let new_thread = nav_icon_button(
             "compact-new-thread",
             compact_label("new_thread"),
@@ -720,10 +716,10 @@ impl AppShell {
         .dbg("compact-new-thread")
         .on_click(cx.listener(|this, _, _, cx| this.start_thread(cx)))
         .into_any_element();
-        let shown = self.shown_links(cx);
-        let starts = shown
+        let visible = self.visible_links(cx);
+        let starts = visible
             .iter()
-            .any(|link| link.store.read(cx).can_start_thread(shown.len() > 1));
+            .any(|link| link.store.read(cx).can_start_thread(visible.len() > 1));
         let actions = starts
             .then_some(new_thread)
             .into_iter()
@@ -749,12 +745,14 @@ impl AppShell {
             page_surface(window, cx).dbg("compact-threads-page"),
             nav_bar(
                 back,
-                nav_heading(
-                    title,
-                    subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
-                    None,
-                    cx
-                ),
+                scopes.unwrap_or_else(|| {
+                    nav_heading(
+                        title,
+                        subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
+                        None,
+                        cx,
+                    )
+                }),
                 actions,
                 window,
                 cx,
@@ -810,6 +808,10 @@ impl AppShell {
             }
             return;
         };
+        if !store.read(cx).index_hydrated() {
+            self.await_draft(action.0.host.clone(), action.0.project_id.clone(), cx);
+            return;
+        }
         store.update(cx, |store, cx| {
             store.start_draft_in(Some(action.0.project_id.clone()), cx)
         });
@@ -828,7 +830,7 @@ impl AppShell {
     }
 
     fn start_thread(&mut self, cx: &mut Context<Self>) {
-        if let [link] = self.shown_links(cx).as_slice()
+        if let [link] = self.visible_links(cx).as_slice()
             && let Some(project) = link.store.read(cx).sole_project().cloned()
         {
             link.store.update(cx, |store, cx| {
@@ -889,7 +891,7 @@ impl AppShell {
             .map(|project| project.name);
         let subtitle = if !store.scope().is_full() {
             Some(store.machine_label())
-        } else if self.shown_links(cx).len() > 1 {
+        } else if self.links.len() > 1 {
             let state = store.connection_state();
             let down = !matches!(
                 state,

@@ -48,6 +48,7 @@ mod layout;
 mod lists;
 mod presence;
 mod row;
+mod scope_rows;
 mod settled;
 mod swipe;
 mod thread_row;
@@ -386,6 +387,15 @@ struct ThreadFlags {
     native_asking: Option<(row::StatusKind, SharedString)>,
 }
 
+impl ThreadFlags {
+    fn asks_user(&self) -> bool {
+        self.waiting_for_approval
+            || self.waiting_for_input
+            || self.waiting_agent.is_some()
+            || self.native_asking.is_some()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WaitingAgent {
     state: crate::store::SubThreadState,
@@ -614,7 +624,8 @@ crate::actions!(tcode_sidebar =>
     struct SortProjects(HostKey);
     struct ManageHosts;
     struct HostSettings(HostKey);
-    struct LeaveHost(HostKey);
+    struct SelectScope(tcode_client::host::WorkspaceScope);
+    struct SelectMachine(HostKey);
 );
 
 struct ProjectMenu {
@@ -726,7 +737,6 @@ impl ProjectMenu {
 #[derive(Clone)]
 struct HostMenu {
     host: HostKey,
-    leave: bool,
     projects: Option<Vec<(ProjectKey, String)>>,
     sort: Option<String>,
 }
@@ -753,10 +763,8 @@ impl HostMenu {
                 SortProjects(host.clone()),
             );
         }
-        let menu = menu.separator().when(self.leave, |menu| {
-            menu.menu(tr!("hosts.disconnect"), LeaveHost(host.clone()))
-        });
-        menu.menu(tr!("sidebar.manage_hosts"), ManageHosts)
+        menu.separator()
+            .menu(tr!("sidebar.manage_hosts"), ManageHosts)
     }
 }
 
@@ -916,13 +924,14 @@ struct GroupedFrame {
     rows: Vec<GroupedListRow>,
     folds: Vec<f32>,
     lists: ThreadLists,
+    hosts: usize,
 }
 
 impl GroupedListRow {
-    fn key<'a>(&'a self, lists: &'a [HostLists]) -> (&'static str, Cow<'a, str>) {
+    fn key<'a>(&'a self, lists: &'a [HostLists], hosts: usize) -> (&'static str, Cow<'a, str>) {
         let project = |host: &usize, group: &usize| {
             let of = &lists[*host];
-            named(lists.len(), &of.host, &of.groups[*group].project.id)
+            named(hosts, &of.host, &of.groups[*group].project.id)
         };
         match self {
             Self::Host { host, .. } => ("host", Cow::Borrowed(lists[*host].host.name())),
@@ -948,6 +957,20 @@ struct HostLists {
     hidden: Rc<HashSet<String>>,
 }
 
+impl HostLists {
+    fn asks_user(&self) -> bool {
+        self.flat
+            .iter()
+            .filter(|meta| {
+                meta.project_id
+                    .as_ref()
+                    .is_none_or(|project| !self.hidden.contains(project))
+            })
+            .filter_map(|meta| self.flags.get(&meta.id))
+            .any(ThreadFlags::asks_user)
+    }
+}
+
 type ThreadLists = Rc<[HostLists]>;
 
 #[derive(Clone, Default)]
@@ -970,6 +993,8 @@ pub struct SessionsSidebar {
     page_origins: crate::motion::expand::Origins,
     hosts: Vec<SidebarHost>,
     scope_view: Option<crate::scope::ScopeView>,
+    strip_scroll: gpui::ScrollHandle,
+    strip_reveal: Option<scope_rows::StripReveal>,
     window_state: Entity<WindowState>,
     expanded_groups: HashSet<ProjectKey>,
     expanded_settled: HashSet<Shelf>,
@@ -1005,7 +1030,7 @@ pub struct SessionsSidebar {
     grouped_flip: crate::motion::ListFlip,
     grouped_presence: presence::RowPresence<(Rc<GroupedFrame>, usize)>,
     grouped_drawn: Rc<GroupedFrame>,
-    thread_lists: Option<ThreadLists>,
+    host_lists: Option<ThreadLists>,
     compact_list_state: ListState,
     compact_scroll: crate::motion::ListScroll,
     compact_model: Option<Rc<CompactListModel>>,
@@ -1120,6 +1145,8 @@ impl SessionsSidebar {
             page_origins: Default::default(),
             hosts: Vec::new(),
             scope_view: None,
+            strip_scroll: Default::default(),
+            strip_reveal: None,
             window_state,
             expanded_groups: HashSet::new(),
             expanded_settled: HashSet::new(),
@@ -1155,7 +1182,7 @@ impl SessionsSidebar {
             grouped_flip: Default::default(),
             grouped_presence: Default::default(),
             grouped_drawn: Rc::default(),
-            thread_lists: None,
+            host_lists: None,
             compact_list_state: ListState::new(0, ListAlignment::Top, px(120.)),
             compact_presence: Default::default(),
             compact_flip: Default::default(),
@@ -1263,7 +1290,6 @@ impl SessionsSidebar {
 
     fn render_machine_control(
         &self,
-        lead: &Entity<WorkspaceStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -1280,14 +1306,14 @@ impl SessionsSidebar {
         });
         let radius = crate::material::radius_button(cx);
         let mark = |button| self.page_origins.mark(HOSTS_BUTTON, radius, button);
-        if self.sectioned() {
+        let Some(lead) = self.sole_host().map(|host| host.store.clone()) else {
             return mark(button);
-        }
-        let name = crate::machines::host_title(lead, cx);
+        };
+        let name = crate::machines::host_title(&lead, cx);
         let detail = if lead.read(cx).is_remote() {
             Some(crate::remote::connection_label(lead.read(cx), cx))
         } else {
-            crate::machines::own_name(lead, cx)
+            crate::machines::own_name(&lead, cx)
         };
         let tooltip = match detail {
             Some(detail) => ss!("{name}\n{detail}"),
@@ -1316,12 +1342,7 @@ impl SessionsSidebar {
             .into_any_element()
     }
 
-    fn render_footer(
-        &self,
-        lead: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_footer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let usage = crate::material::toolbar_icon_button(
             USAGE_BUTTON,
             IconName::ChartPie,
@@ -1353,7 +1374,7 @@ impl SessionsSidebar {
                 .update(cx, |state, cx| state.open_settings(cx));
         });
         bar("sidebar-footer", Bar::Toolbar, false, cx)
-            .child(self.render_machine_control(lead, window, cx))
+            .child(self.render_machine_control(window, cx))
             .child(
                 self.page_origins
                     .mark(USAGE_BUTTON, crate::material::radius_button(cx), usage),
@@ -1533,9 +1554,9 @@ impl Render for SessionsSidebar {
             self.settled_limits.clear();
             self.compact_model_dirty = true;
         }
-        let Some(lead) = self.hosts.first().map(|host| host.store.clone()) else {
+        if self.hosts.is_empty() {
             return crate::empty();
-        };
+        }
         self.reveal_selected_settled(cx);
         self.want_settled(cx);
         self.sample_folds(window, cx);
@@ -1563,8 +1584,7 @@ impl Render for SessionsSidebar {
         let fade = layout_fade("sidebar-layout", window, cx);
         let (mut headers, mut lists) = (Vec::new(), Vec::new());
         if fade.shows(0) {
-            let (header, list) =
-                self.render_grouped_layout(&lead, thread_lists.clone(), window, cx);
+            let (header, list) = self.render_grouped_layout(thread_lists.clone(), window, cx);
             headers.push((0, header));
             lists.push((0, v_flex().size_full().child(list).into_any_element()));
         }
@@ -1599,6 +1619,7 @@ impl Render for SessionsSidebar {
             self.render_app_row(window, cx),
             self.render_search_row(cx),
             header,
+            ..self.render_machine_strip(window, cx),
             self.loading_body(
                 |this, window, cx| {
                     kids!(
@@ -1611,7 +1632,7 @@ impl Render for SessionsSidebar {
                 window,
                 cx,
             ),
-            self.render_footer(&lead, window, cx),
+            self.render_footer(window, cx),
         )
         .into_any_element()
     }
@@ -1619,10 +1640,25 @@ impl Render for SessionsSidebar {
 
 impl SessionsSidebar {
     pub fn set_scope_view(&mut self, view: crate::scope::ScopeView, cx: &mut Context<Self>) {
-        if self.scope_view.as_ref() != Some(&view) {
-            self.scope_view = Some(view);
-            cx.notify();
+        if self.scope_view.as_ref() == Some(&view) {
+            return;
         }
+        let previous = self.scope_view.replace(view);
+        let shown =
+            |view: &Option<crate::scope::ScopeView>| view.as_ref().map(|view| view.visible.clone());
+        if shown(&previous) != shown(&self.scope_view) {
+            self.expanded_settled.remove(&Shelf::Recent);
+            self.settled_limits.remove(&Shelf::Recent);
+            self.compact_model_dirty = true;
+        }
+        let picked = |view: &Option<crate::scope::ScopeView>| {
+            view.as_ref()
+                .map(|view| (view.selected.clone(), view.machine.clone()))
+        };
+        if picked(&previous) != picked(&self.scope_view) {
+            self.strip_reveal = Some(scope_rows::StripReveal::Pending);
+        }
+        cx.notify();
     }
 
     pub fn scope_view(&self) -> Option<&crate::scope::ScopeView> {
@@ -1670,7 +1706,7 @@ impl SessionsSidebar {
             Self::on_sort_projects,
             Self::on_manage_hosts,
             Self::on_host_settings,
-            Self::on_leave_host,
+            Self::on_select_machine,
         )
     }
 }
