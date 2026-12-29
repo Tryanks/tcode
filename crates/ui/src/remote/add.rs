@@ -80,7 +80,7 @@ impl RemotePanel {
             }
             Offer::Join => {
                 let default = own_spaces(cx)
-                    .and_then(|spaces| Some(spaces.read(cx).roles()?.0))
+                    .and_then(|spaces| spaces.read(cx).roles())
                     .unwrap_or_default();
                 let action = HostingAction::Group(GroupAction::Join {
                     link,
@@ -345,7 +345,7 @@ impl RemotePanel {
                             cx.notify();
                         }),
                     )
-                    .flat(true)
+                    .flat()
                 });
                 let title = title.map(|title| {
                     div()

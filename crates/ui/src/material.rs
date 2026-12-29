@@ -1184,6 +1184,92 @@ pub fn machine_square(face: &MachineFace, size: Pixels, cx: &App) -> Div {
     }
 }
 
+pub fn flat_section(
+    caption: impl Into<SharedString>,
+    actions: Vec<gpui::AnyElement>,
+    rows: Vec<gpui::AnyElement>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .child(
+            h_flex()
+                .w_full()
+                .pb(theme.tokens.spacing.xs)
+                .gap(px(10.))
+                .items_center()
+                .text_token(&theme.tokens.typography.xs)
+                .text_color(theme.muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(crate::widgets::fade_text(caption.into())),
+                )
+                .children(actions),
+        )
+        .children(rows)
+}
+
+pub fn flat_children(children: impl IntoElement, cx: &App) -> Div {
+    div().w_full().pl(px(6.)).child(
+        div()
+            .w_full()
+            .pl(px(12.))
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(children),
+    )
+}
+
+pub fn flat_labels(
+    title: impl IntoElement,
+    line: Option<SharedString>,
+    compact: bool,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .w_full()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_body(compact, cx)
+                .font_medium()
+                .child(title),
+        )
+        .children(line.map(|line| crate::typography::secondary(line, compact, cx)))
+}
+
+pub fn flat_note(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div {
+    flat_row(h_flex().items_center(), compact, cx)
+        .text_secondary(compact, cx)
+        .child(text.into())
+}
+
+pub fn quiet_action(button: Button, compact: bool, cx: &App) -> Button {
+    button.text().compact().text_secondary(compact, cx)
+}
+
+pub fn outlined_action(button: Button, compact: bool, cx: &App) -> Button {
+    button
+        .ghost_outline_compact()
+        .text_secondary(compact, cx)
+        .text_color(cx.theme().foreground)
+}
+
+pub fn group_chip(id: impl Into<SharedString>, name: SharedString, selected: bool) -> Button {
+    let chip = Button::new_dbg(id).label(name).compact().chip();
+    if selected {
+        chip.secondary().font_semibold()
+    } else {
+        chip.ghost().outline()
+    }
+}
+
 pub(crate) fn tracked_uppercase(text: &str) -> Div {
     gpui_base::h_flex().gap(px(0.84)).children(
         text.to_uppercase()

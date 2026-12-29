@@ -38,7 +38,7 @@ mod updates;
 pub(crate) use connection::ConnectionSection;
 pub(crate) use group::GroupSection;
 #[cfg(feature = "remote-hosting")]
-pub use hosting::{HostingPanel, RemoteController, machine_name};
+pub use hosting::{RemoteController, machine_name};
 pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
@@ -315,24 +315,6 @@ fn sync_countdown<V: 'static>(
         (false, true) => *ticker = None,
         _ => {}
     }
-}
-
-fn footnote_with_docs(
-    text: impl Into<SharedString>,
-    anchor: &str,
-    compact: bool,
-    cx: &App,
-) -> gpui::Div {
-    crate::settings_rows::footnote(text, compact, cx)
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap_1()
-        .child(crate::settings_rows::external_link(
-            format!("remote-docs-{anchor}"),
-            tr!("remote.learn_more").into(),
-            format!("https://github.com/Tryanks/tcode/blob/main/docs/remote.md#{anchor}"),
-        ))
 }
 
 fn confirm_destructive(
@@ -947,10 +929,7 @@ impl RemotePanel {
         let (roles, groups) = spaces
             .map(|spaces| {
                 let spaces = spaces.read(cx);
-                (
-                    spaces.roles().map(|(roles, _)| roles),
-                    spaces.groups().to_vec(),
-                )
+                (spaces.roles(), spaces.groups().to_vec())
             })
             .unwrap_or_default();
         let row = groups
@@ -1629,7 +1608,15 @@ impl RemotePanel {
             self.machine_in_group(&action.host_id, &action.group, cx)
         {
             let label = machine.label.as_deref();
-            group::open_label(spaces, &machine.id, &machine.name, label, window, cx);
+            group::open_label(
+                spaces,
+                vec![action.group.clone()],
+                &machine.id,
+                &machine.name,
+                label,
+                window,
+                cx,
+            );
         }
     }
 

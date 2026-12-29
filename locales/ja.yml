@@ -2157,24 +2157,14 @@ toast:
   on_host: "%{host}：%{message}"
 remote:
   failed: "リモートアクセスを更新できませんでした：%{error}"
-  hosting_off: "このマシンではリモートアクセスがオフです。先に「リモート」でオンにしてください。"
-  learn_more: "詳しく見る"
   host:
-    section: "このマシン"
-    title: "他のデバイスからこのマシンへの接続を許可"
     start_failed: "起動できませんでした：%{reason}"
     port_in_use: "ポートが別の Tcode で使用されています"
-  pairing:
-    title: "新しいデバイスを受け入れる"
   host_name:
     title: "ホスト名"
-    description: "他のデバイスに表示されます。"
   traverse:
-    section: "Traverse"
-    description: "他のネットワークにあるデバイスがこのマシンに接続するためのリレーとルックアップです。"
     official: "公式 Traverse"
     custom: "セルフホストの Traverse"
-    url_description: "インスタンスがマニフェストを配信するベース URL です。"
     url_placeholder: "https://traverse.example"
     invalid_url: "http または https の URL を入力してください。"
     duplicate: "このインスタンスはすでにリストにあります。"
@@ -2201,16 +2191,18 @@ remote:
       home: "ホーム"
       ok: "正常"
       pending: "未確認"
+    title: "Traverse"
   invite:
-    title: "招待"
-    expired: "招待の有効期限が切れました"
+    title: "このマシンだけへの招待"
     new: "新しい招待"
     copy: "招待リンクをコピー"
     copied: "招待リンクをコピーしました"
     expires: "あと %{time} で期限切れ"
+    by: "%{name} が発行"
+    revoke: "取り消す"
+    open_title: "ほかのデバイスとホストからの接続を許可しますか？"
+    open: "許可して招待"
   devices:
-    section: "接続したデバイス"
-    empty: "まだ接続したデバイスはありません。"
     revoke: "削除"
     revoke_title: "「%{name}」を削除しますか？"
     revoke_description: "このデバイスは切断され、もう一度ペアリングしない限り接続できなくなります。"
@@ -2240,6 +2232,40 @@ remote:
   state:
     connected: "接続済み"
     reconnecting: "再接続中"
+  needs_update: "更新が必要"
+  access:
+    title: "ほかのデバイスとホストからの接続を許可"
+    closed: "何も受け付けない"
+    on: "オン"
+    off: "オフ"
+    updates: "ここの Tcode を更新できる"
+    projects: "移されるプロジェクトを受け入れる"
+    people:
+      title: "接続した人ができること"
+      view: "閲覧"
+      operate: "操作"
+    threads:
+      title: "ほかのホストのスレッドができること"
+      off: "なし"
+      read_only: "読み取り"
+      dispatch: "作業の依頼"
+      all: "すべて"
+    words:
+      operate: "操作可"
+      view: "閲覧のみ"
+      projects: "プロジェクト受け入れ"
+      threads_off: "スレッド不可"
+      threads_read_only: "スレッドは読み取りのみ"
+      threads_dispatch: "スレッドは依頼のみ"
+      threads_all: "スレッドはすべて可"
+    section: "接続を許可する相手"
+  direct:
+    section: "このマシンだけに接続"
+    promote: "グループにする…"
+    promote_title: "「%{name}」とグループを作る"
+    remove_title: "「%{name}」との接続を解除しますか？"
+    remove_description: "2 台のホストは互いに接続できなくなり、再接続には新しい招待が必要です。"
+  more: "その他"
 
 
 hosts:
@@ -2298,7 +2324,6 @@ hosts:
     no_issuer: "このグループの招待を発行できるホストに接続できません。"
     open_title: "このマシンは接続を受け入れていません"
     open: "接続を受け入れる"
-    description: "別のデバイスの Tcode でこのコードをスキャンするか、このリンクを貼り付けると、ペアリングして接続できます。"
   pair:
     group_title: "ホストグループへの招待"
     machine_title: "1 台のホストへの招待"
@@ -2322,7 +2347,7 @@ hosts:
     unconfirmed: "ペアリングを確認できませんでした。新しい招待でもう一度お試しください。"
     busy: "マシンがペアリングを記録できませんでした。もう一度お試しください。"
     lost: "マシンとの接続が切れました: %{reason}"
-    disabled: "このホストは新しいデバイスを受け入れていません。ホスト側で「新しいデバイスを受け入れる」をオンにしてください。"
+    disabled: "そのホストは新しいデバイスを受け入れていません。ホストの Tcode を更新してから、もう一度お試しください。"
     address: "ホストの IP アドレス"
     address_description: "このネットワーク上でホストが見つかりませんでした。ホストのネットワーク設定に表示されている IP アドレスを入力してください。"
     address_placeholder: "192.168.1.20"
@@ -2398,8 +2423,6 @@ project_icon:
   load_failed: "このフォルダーを読み込めませんでした。"
 
 spaces:
-  section: "共有スペース"
-  intro: "共有スペースでは、選んだプロジェクトだけを再利用できる 1 つのリンクで共有します。"
   new: "新しい共有スペース"
   not_hosting: "このマシンではリモートアクセスがオフになっています。"
   machine_unnamed: "そのマシン"
@@ -2432,14 +2455,12 @@ spaces:
     disclosure: "メンバーは %{machine} のハーネスと権限でコマンドを実行します。"
     action: "作成"
   link:
-    description: "QR コードをスキャンするか、このリンクを送信してください。参加した人に表示されるのは「%{name}」だけです。"
     copy: "リンクをコピー"
     copied: "共有スペースのリンクをコピーしました"
     regenerate: "リンクを再生成"
     enabled: "リンクを有効にする"
     paused: "リンクは一時停止中です。メンバーは引き続きアクセスできます。新しい人が参加できるようにするには、オンにしてください。"
     dead: "5 回失敗したため、リンクが無効になりました。リンクを再生成してください。"
-    pairing_off: "%{machine} は新しいデバイスを受け入れていません。リンクを使うには「新しいデバイスを受け入れる」をオンにしてください。"
     unavailable: "リンクはまだ利用できません。"
   projects:
     title: "プロジェクト"
@@ -2449,7 +2470,6 @@ spaces:
     unknown: "%{machine} 上のプロジェクト"
     remove: "%{name} の共有を停止"
     hide_from_threads: "スレッド一覧に表示しない"
-    hide_from_threads_description: "このマシンと、このマシンを操作できるペアリング済みのデバイスでは、これらのプロジェクトのスレッドはプロジェクト別の表示にのみ表示されます。メンバーには影響しません。"
   members:
     title: "メンバー"
     empty: "まだ誰も参加していません。"
@@ -2477,6 +2497,8 @@ space_policy:
     choose: "agent を選ぶ"
     none_available: "%{machine} には許可できる有効な agent がありません。"
     blocked: "この権限モードの設定では使えません: 許可されたモードがありません。"
+    all: "すべてのエージェント"
+    some: "エージェント %{count} 件"
   models:
     every: "すべてのモデル"
     some: "%{count} 個のモデル"
@@ -2488,8 +2510,6 @@ space_policy:
     any: "すべてのモード"
     no_unrestricted: "無制限モードを除く"
     reviewed_only: "自動レビューのみ"
-    any_description: "メンバーはどの権限モードも選べ、承認にも自分で答えます。"
-    no_unrestricted_description: "確認なしですべてを実行するモードは使えません。承認にはメンバーが自分で答えます。"
     reviewed_only_description: "agent のハーネスが自分で操作をレビューするモードだけを使えます。メンバーのターン中にそれでも求められた承認は拒否されます。"
   reach:
     title: "スレッド以外"
@@ -2508,68 +2528,10 @@ space_policy:
   editor:
     title: "エディターで開く"
     description: "エディターのリモート接続は、共有スペースのプロジェクトに限られない %{machine} のアカウントのシェルです。有効にすると、ここにある他の制限を回避できます。"
+  row: "メンバーができること"
+  of: "「%{name}」のメンバーができること"
 group:
   section: "ホストグループ"
-  intro: "ホストグループはお使いのホストどうしをつなぎ、どれか 1 台とペアリングしたデバイスからすべてのホストを開けるようにします。"
-  risk: "ホストグループは一人のユーザーのホストの集まりです。グループ内のどのホストもほかのホストへのデバイスの参加を受け入れられ、そのスレッドは各ホストの設定が許す範囲でほかのホストを使えます。"
-  inbound:
-    section: "受信"
-    title: "ほかのホストのスレッドがこのマシンでできること"
-    footnote: "ここで制限するのは自分で動くスレッドだけで、あなた自身は制限されません。このマシン自身のスレッドが tcode_control やグループのほかのホストを使えるかは「設定 → コントロール」で設定します。"
-    off:
-      title: "なし"
-      description: "ほかのホストのスレッドはこのマシンを見ることも使うこともできません。相手のホスト一覧には受け付けないと表示されます。"
-    read_only:
-      title: "読み取りのみ"
-      description: "このマシンのプロジェクト、スレッド、設定を読めますが、開始、変更、ウォッチはできません。"
-    dispatch:
-      title: "任された作業のみ"
-      description: "このマシンでスレッドを開始し、自分が開始したスレッドを見る、メッセージを送る、回答する、終了させることができます。ほかのスレッドは見えません。"
-    all:
-      title: "すべて"
-      description: "このマシンのスレッドができることはすべて、同じ規則でできます。"
-  roles:
-    section: "このマシンの役割"
-    section_of: "%{machine} の役割"
-    confirm: "オンにする"
-    only_there: "これをオフにできるのは、このマシン自身のウィンドウかブラウザーページだけです。"
-    no_interface: "このマシンには自身のウィンドウもブラウザーページもないため、オンにすると元に戻せません。ほかのデバイスからはオンにできません。"
-    too_old: "このマシンの Tcode は古く、これらの設定を表示できません。変更するには更新してください。"
-  listed:
-    title: "ほかのデバイスに表示"
-    description: "オフにすると、ほかのデバイスのホスト一覧、グループ表示、サイドバー、検索、@ メニューに表示されません。リンクからは引き続き開け、ほかのホストのスレッドからも見えます。"
-  accept_projects:
-    title: "移されるプロジェクトを受け入れる"
-    description: "オフにすると、このマシンへはプロジェクトを移せず、新しい移動を拒否します。"
-  invitations:
-    title: "招待を発行する"
-    description: "このマシンの招待で、デバイスのペアリング、ホストのグループへの追加、スペースリンクの共有ができます。"
-  view_only:
-    title: "ほかのデバイスは閲覧のみ"
-    description: "あなたのほかのデバイスはこのマシンを開いてプロジェクトやスレッドを見られますが、会話を始めたり続けたり、何かを変更したりはできません。ほかのホストのスレッドには影響しません。"
-    confirm_title: "%{machine} をほかのデバイスから閲覧のみにしますか？"
-    confirm: "このデバイスとあなたのほかのデバイスは %{machine} を閲覧することしかできなくなり、ここからは元に戻せません。"
-  accept_updates:
-    title: "ほかの場所からこのマシンを更新できる"
-    description: "ほかのホストやデバイスが、指定したバージョンへの Tcode の更新をこのマシンに依頼できます。ほかのデバイスが閲覧のみのときや、グループに対して非表示のときは受け付けません。"
-  invisible:
-    title: "グループに対して非表示"
-    description: "このマシンはグループのほかのホストを引き続き使えますが、あなたのデバイスやほかのホストのスレッドには表示されなくなり、それらからの依頼はすべて拒否します。"
-    locked: "このマシンがグループに対して非表示の間はオフのままです。"
-    confirm_title: "%{machine} をグループに対して非表示にしますか？"
-    confirm: "このデバイスとあなたのほかのデバイスは %{machine} から切断され、ここからは元に戻せません。"
-  recovery:
-    window: "元に戻すには、%{machine} 自身のウィンドウで「設定 → ホストグループ」を開いてください。"
-    browser: "元に戻すには、%{machine} のブラウザーページで「設定 → ホストグループ」を開いてください。"
-    both: "元に戻すには、%{machine} 自身のウィンドウかブラウザーページで「設定 → ホストグループ」を開いてください。"
-  members:
-    inbound: "受信：%{level}"
-    legacy_threads: "ほかのホストが開始するスレッドを受け入れます"
-    legacy_no_threads: "ほかのホストからのスレッドは受け入れません"
-    unsaid: "何を受け入れるかまだ伝えていません。古い Tcode で動いている可能性があります"
-    projects: "移されるプロジェクトを受け入れます"
-    no_projects: "移されるプロジェクトは受け入れません"
-    unlisted: "デバイスには表示されません"
   remove_machine:
     devices: "次のデバイスもすべてのホストから削除します："
     window: "%{device} · %{machine} 自身のウィンドウ"
@@ -2578,18 +2540,14 @@ group:
     id: "%{device} · %{id}"
     this_device: "%{device} · このデバイス"
   failed: "ホストグループを更新できませんでした：%{error}"
-  leave: "グループから退出"
+  leave: "「%{name}」から退出"
   leave_title: "「%{name}」から退出しますか？"
   leave_description: "ほかのホストは、このマシンを経由したデバイスの受け入れをやめます。ここでペアリングしたデバイスは、このマシンとのペアリングが維持されます。"
-  leave_of: "%{machine} をグループから外す"
-  leave_title_of: "%{machine} を «%{name}» から外しますか？"
-  leave_description_of: "ほかのホストは %{machine} を経由したデバイスの受け入れをやめます。%{machine} とペアリングしたデバイスはペアリングが維持されます。"
-  detail_note: "このマシンの招待でデバイスや別のホストをペアリングすると、そのデバイスやホストがグループに加わります。"
-  detail_note_of: "%{machine} の招待でデバイスや別のホストをペアリングすると、そのデバイスやホストがグループに加わります。"
-  invitation_note: "この招待でペアリングしたデバイスやホストは「%{name}」に参加します。"
   summary:
     machine_one: "ホスト 1 台"
     machines: "ホスト %{count} 台"
+    device_one: "デバイス 1 台"
+    devices: "デバイス %{count} 台"
   create:
     action: "グループを作成"
     title: "ホストグループを作成"
@@ -2597,28 +2555,13 @@ group:
     confirm: "グループを作成"
   join:
     action: "グループに参加"
-    title: "ホストグループに参加"
-    description: "グループ内のホストの招待を貼り付けてください。招待はそのホストの「ホスト」ページか「設定 → リモート」にあります。"
-    placeholder: "tcode://pair?…"
-    address: "ホストの IP アドレス（任意）"
-    address_placeholder: "ホストが見つからない場合のみ。例：192.168.1.20"
-    confirm: "グループに参加"
-    not_a_group_link: "グループに属するホストの招待ではありません。"
-    joined: "「%{name}」に参加しました"
-  brought:
-    title: "グループ内のすべてのホストが、現在このマシンとペアリングしている次のデバイスを受け入れます："
-    none: "このマシンとペアリングしているデバイスはまだないため、グループに加わるデバイスはありません。"
-    window_title: "グループ内のすべてのホストが、このマシン自身のウィンドウと、現在このマシンとペアリングしている次のデバイスを受け入れます："
-    window_none: "このマシン自身のウィンドウはマシンと一緒にグループに加わります。このマシンとペアリングしているデバイスはまだないため、ほかに加わるデバイスはありません。"
   machines:
     section: "ホスト"
     this: "このマシン"
     remove: "削除"
     remove_title: "「%{name}」をグループから削除しますか？"
-    remove_description: "グループのホストとの同期を停止します。下でチェックしたデバイスもすべてのホストから削除されます。"
     update:
       action: "%{version} に更新"
-      all: "すべて %{version} に更新"
       asking: "更新を依頼しています…"
       downloading: "Tcode %{version} をダウンロード中… %{percent}%"
       installing: "Tcode %{version} をインストール中です。完了すると再起動します"
@@ -2637,15 +2580,34 @@ group:
         image: "コンテナで動いています。そこで新しいイメージを取得してください"
         notify_only: "自分では更新できません。そのホストで更新してください"
         other: "更新できませんでした: %{reason}"
-  declined:
-    section: "ほかのホストが受け入れ、このマシンではまだ"
-    description: "更新前、このマシンはほかのホストが受け入れたこれらのデバイスを拒否していました。このマシンで受け入れるか、グループのすべてのホストから削除できます。"
-    admit: "受け入れる"
-    remove: "グループから削除"
+    hidden: "ここでは非表示"
+    show_here: "ここに表示"
+    remove_from: "グループから削除…"
   remove_device:
     title: "すべてのホストから「%{name}」を削除しますか？"
     description: "「%{group}」内のすべてのホストから切断され、もう一度ペアリングしない限り戻れません。"
     action: "すべてのホストから削除"
+  none: "グループに参加していません"
+  brought: "このマシンとペアリングしたデバイスもグループに入ります。"
+  rename:
+    title: "グループ名を変更"
+  leave_action: "退出"
+  invitation:
+    section: "グループへの招待"
+    create: "招待を作成"
+    issuer_away: "発行した %{name} に接続していません"
+    no_issuer: "このマシンはグループから何も受け付けず、受け付けるほかのメンバーにも接続していません"
+  choice:
+    follow: "既定に従う"
+    closed: "このグループからは何も受け付けない"
+    custom: "カスタム"
+    customize: "カスタム…"
+    edit: "編集…"
+    title: "「%{group}」に対する %{machine}"
+  devices:
+    section: "デバイス"
+    brought: "%{machine} が追加"
+    admit: "受け入れる"
 
 member:
   connection: "共有スペース「%{space}」· %{machine}"
@@ -4318,11 +4280,15 @@ machines:
     rename: "名前を変更"
     set: "ラベルを設定…"
     title: "「%{name}」のラベル"
-    note: "このラベルはグループ内のあなたのすべてのデバイスとホストに表示されます。空欄にするとマシン自身の名前を使います。"
     save: "保存"
     machine_name: "マシン名 %{name}"
+    row: "ラベル"
   moved_in:
     from: "%{machine} から移動してきました"
+  icon:
+    row: "アイコン"
+    set: "アイコンを設定…"
+    title: "「%{name}」のアイコン"
 mention:
   project_missing: "リンク先のプロジェクトはそのホストにありません。"
   open: "開く"

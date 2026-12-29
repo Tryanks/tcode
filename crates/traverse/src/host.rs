@@ -1868,7 +1868,8 @@ impl Shared {
             | GroupAction::SetIcon { .. }
             | GroupAction::NewInvitation
             | GroupAction::RevokeInvitation
-            | GroupAction::Promote { .. } => {
+            | GroupAction::Promote { .. }
+            | GroupAction::RemoveDevice(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "this machine does not support that action",

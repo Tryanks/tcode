@@ -9,12 +9,31 @@ use super::hosting::{
     RemoteController, apply_hosting_settings, custom_traverse_url, field_labels,
     reflowing_field_row,
 };
-use crate::material::{StatusTone, group_caption};
-use crate::settings_rows::{ToggleRow, footnote};
+use crate::material::{StatusTone, outlined_action};
+use crate::settings_rows::ToggleRow;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
 crate::tr_scope!("remote.traverse.");
+
+pub(super) fn summary(cx: &App) -> String {
+    let setting = &cx.global::<RemoteController>().local_settings().traverse;
+    let sources: Vec<String> = setting
+        .enabled()
+        .map(|instance| match instance {
+            TraverseInstance::Official => ts!("official"),
+            TraverseInstance::Custom { url } => custom_traverse_url(url)
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_else(|| url.clone()),
+        })
+        .collect();
+    if sources.is_empty() {
+        tr_s!("remote.access.off")
+    } else {
+        sources.join(" · ")
+    }
+}
+
 struct TraverseRow {
     enabled: bool,
     url: Option<(Entity<InputState>, gpui::Subscription)>,
@@ -236,7 +255,7 @@ impl TraversePanel {
                 (key, (index, source.enabled, source.expanded, input, url))
             })
             .collect();
-        let sources = crate::settings_rows::grouped_keyed(
+        let sources = crate::motion::keyed(
             "remote-traverse-sources",
             sources,
             window,
@@ -257,19 +276,15 @@ impl TraversePanel {
                             shown.fade(status_chip(index, key, status, expanded, window, cx))
                         });
                 let detail = status.filter(|_| enabled).map(|status| {
-                    div()
-                        .w_full()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(cx.theme().tokens.spacing.sm)
-                        .child(
-                            crate::widgets::Collapsible::new(
-                                ("remote-traverse-detail", index),
-                                expanded,
-                            )
-                            .motion(&self.motion)
-                            .w_full()
-                            .content(status_detail(key, status, window, cx)),
+                    div().w_full().pb(cx.theme().tokens.spacing.sm).child(
+                        crate::widgets::Collapsible::new(
+                            ("remote-traverse-detail", index),
+                            expanded,
                         )
+                        .motion(&self.motion)
+                        .w_full()
+                        .content(status_detail(key, status, window, cx)),
+                    )
                 });
                 let switch_id = ss!("remote-traverse-{index}");
                 let set_enabled = cx.listener(move |this, checked: &bool, window, cx| {
@@ -278,8 +293,8 @@ impl TraversePanel {
                 let element = match (input, url) {
                     (Some(input), Some(url)) => {
                         let description = match url {
-                            Ok(_) => ts!("url_description").into(),
-                            Err(error) => error.clone(),
+                            Ok(_) => None,
+                            Err(error) => Some(error.clone()),
                         };
                         let remove = Button::new(ss!("remote-traverse-remove-{index}"))
                             .ghost_xs()
@@ -288,14 +303,14 @@ impl TraversePanel {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.remove(index, window, cx);
                             }));
-                        let labels =
-                            field_labels(t!("custom").into(), Some(description), compact, cx);
+                        let labels = field_labels(t!("custom").into(), description, compact, cx);
                         let id = ss!("remote-traverse-field-{key}");
                         let rest = kids!(
                             h_flex().gap_3().items_center(),
                             remove,
                             ..chip,
                             Switch::new(switch_id)
+                                .small()
                                 .checked(enabled)
                                 .on_click(set_enabled)
                         );
@@ -320,46 +335,44 @@ impl TraversePanel {
                         )
                     }
                     _ => ToggleRow::new(switch_id, t!("official"), enabled, compact, set_enabled)
+                        .flat()
                         .accessory(chip.map(IntoElement::into_any_element))
                         .into_any_element(),
                 };
                 kids!(v_flex().w_full(), element, ..detail).into_any_element()
             },
-        );
+        )
+        .render(v_flex().w_full());
         let mut rows = vec![sources];
         let addition = self.typed_addition(cx);
         let add_description = match &addition {
-            Some(Err(error)) => error.clone(),
-            _ => ts!("url_description").into(),
+            Some(Err(error)) => Some(error.clone()),
+            _ => None,
         };
-        let add = Button::new("remote-traverse-add")
-            .ghost_outline_compact()
+        let add = outlined_action(Button::new("remote-traverse-add"), compact, cx)
             .icon(IconName::Plus)
             .label(t!("add"))
             .disabled(!matches!(addition, Some(Ok(_))))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.add(window, cx);
             }));
-        let labels = field_labels(t!("add_title").into(), Some(add_description), compact, cx);
-        rows.push(crate::settings_rows::hairlined(
-            reflowing_field_row(
-                "remote-traverse-add-row",
-                labels,
-                |row, cx| {
-                    url_controls(
-                        row,
-                        &self.motion,
-                        "remote-traverse-add-row",
-                        Input::new(&self.add_input).placeholder(t!("url_placeholder")),
-                        h_flex().items_center().child(add),
-                        cx,
-                    )
-                },
-                compact,
-                &self.motion,
-                window,
-                cx,
-            ),
+        let labels = field_labels(t!("add_title").into(), add_description, compact, cx);
+        rows.push(reflowing_field_row(
+            "remote-traverse-add-row",
+            labels,
+            |row, cx| {
+                url_controls(
+                    row,
+                    &self.motion,
+                    "remote-traverse-add-row",
+                    Input::new(&self.add_input).placeholder(t!("url_placeholder")),
+                    h_flex().items_center().child(add),
+                    cx,
+                )
+            },
+            compact,
+            &self.motion,
+            window,
             cx,
         ));
         rows
@@ -727,12 +740,7 @@ impl Render for TraversePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let rows = self.render_rows(compact, window, cx);
-        kids!(
-            v_flex().full_min(),
-            group_caption(t!("section"), cx),
-            crate::material::group(cx).children(rows),
-            footnote(t!("description"), compact, cx)
-        )
+        v_flex().full_min().children(rows)
     }
 }
 

@@ -124,7 +124,7 @@ crate::wire::wire_types! {
         SetInbound(Inbound), SetListed(bool), SetViewOnly(bool), SetInvisible(bool),
         RemoveMachineAndDevices { machine: String, * devices: String },
         SetAccess(GroupAccess), Rename { name: String }, SetIcon { machine: String, ? icon: String },
-        NewInvitation, RevokeInvitation, Promote { name: String },
+        NewInvitation, RevokeInvitation, Promote { name: String }, RemoveDevice(String),
     }
     pub enum GroupDeviceAccess @copy @default @snake { #[default] Operate, View, None }
     #[derive(PartialOrd, Ord)]

@@ -3,11 +3,125 @@ use crate::test_client::{ScratchDir, ScriptedHost, TestHost, paired_host};
 use crate::test_frames::{click, draw, draw_settled};
 use gpui::{AppContext as _, Render, TestAppContext};
 use tcode_protocol::{
-    ClientPayload, GroupAccess, GroupAction, GroupChoice, GroupInfo, GroupInvitation,
-    HostingAction, HostingState, MachineRoles, Query, ServerEvent, Topic,
+    ClientPayload, GroupAccess, GroupAction, GroupChoice, GroupDeviceAccess, GroupInfo,
+    GroupInvitation, GroupMachineInfo, HostingAction, HostingState, Inbound, MachineRoles, Query,
+    ServerEvent, Topic,
 };
 
 type Requests = Rc<std::cell::RefCell<Vec<HostRequest>>>;
+
+use crate::store::WorkspaceAttachment;
+
+pub(super) struct PageHost(pub(super) ScriptedHost);
+
+impl PageHost {
+    pub(super) fn of_another_machine(cx: &mut TestAppContext) -> Self {
+        let scripted = ScriptedHost::manual(
+            WorkspaceAttachment::Remote {
+                host_id: "home".into(),
+                host_name: "Home".into(),
+            },
+            cx,
+        );
+        cx.update(|cx| cx.set_reduce_motion(true));
+        Self(scripted)
+    }
+
+    pub(super) fn own_page(cx: &mut TestAppContext) -> Self {
+        let host = Self::of_another_machine(cx);
+        let mut browser = TestHost::named("Safari", "browser");
+        browser.fixed_machine = true;
+        cx.update(|cx| crate::test_client::attach(Rc::new(browser), false, cx));
+        host
+    }
+
+    pub(super) fn mount<'a, V: Render + 'static>(
+        &self,
+        section: impl FnOnce(Entity<crate::store::WorkspaceStore>, &mut App) -> Entity<V> + 'static,
+        state: HostingState,
+        cx: &'a mut TestAppContext,
+    ) -> &'a mut gpui::VisualTestContext {
+        let store = self.0.store.clone();
+        let (_, cx) = crate::test_client::add_root_view(cx, move |_, cx| {
+            let section = section(store, cx);
+            cx.new(|_| PageProbe(section))
+        });
+        crate::test_frames::resize(cx, 900., 1400.);
+        self.say(state, cx);
+        cx
+    }
+
+    pub(super) fn say(&self, state: HostingState, cx: &mut gpui::VisualTestContext) {
+        self.0.push(
+            Topic::Hosting,
+            ServerEvent::HostingReplaced(Box::new(state)),
+        );
+        self.0.poll();
+        draw_settled(cx);
+        self.0.drain_outgoing();
+    }
+
+    pub(super) fn asked(&self) -> Vec<HostingAction> {
+        self.0.poll();
+        self.0
+            .drain_outgoing()
+            .into_iter()
+            .filter_map(|message| match message.payload {
+                ClientPayload::Query(Query::Hosting { action }) => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+struct PageProbe<V>(Entity<V>);
+
+impl<V: Render + 'static> Render for PageProbe<V> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex().size_full().child(self.0.clone())
+    }
+}
+
+pub(super) fn home() -> HostingState {
+    HostingState {
+        roles: Some(MachineRoles::fresh()),
+        ..crate::test_client::hosting_state("home", None, Vec::new())
+    }
+}
+
+pub(super) fn member(id: &str) -> GroupMachineInfo {
+    GroupMachineInfo {
+        id: id.into(),
+        name: id.into(),
+        this_machine: id == "home",
+        label: None,
+        accepts_threads: Some(true),
+        accepts_projects: Some(true),
+        accepts_updates: Some(true),
+        version: None,
+        inbound: Some(Inbound::All),
+        hidden: None,
+        icon: None,
+        device_access: Some(GroupDeviceAccess::Operate),
+    }
+}
+
+pub(super) fn group_of(id: &str, machines: &[&str]) -> GroupInfo {
+    GroupInfo {
+        id: id.into(),
+        name: id.into(),
+        machines: machines.iter().map(|id| member(id)).collect(),
+        declined: Vec::new(),
+        accept_threads: true,
+        accept_projects: true,
+        accept_updates: true,
+        device_access: GroupDeviceAccess::Operate,
+        devices: Vec::new(),
+        direct: false,
+        access: None,
+        invitation: None,
+    }
+}
 
 struct HostsProbe(Entity<RemotePanel>);
 impl Render for HostsProbe {
@@ -50,7 +164,7 @@ fn mount_hosts(
     (panel, requests, cx)
 }
 
-fn member(id: &str, hidden: Option<tcode_protocol::Hidden>) -> PairedHost {
+fn saved_member(id: &str, hidden: Option<tcode_protocol::Hidden>) -> PairedHost {
     PairedHost {
         groups: vec![tcode_client::pairing::HostGroup {
             hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
@@ -377,9 +491,9 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
 fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
-        member("studio", None),
-        member("attic", Some(tcode_protocol::Hidden::FromDevices)),
-        member("vault", Some(tcode_protocol::Hidden::FromGroup)),
+        saved_member("studio", None),
+        saved_member("attic", Some(tcode_protocol::Hidden::FromDevices)),
+        saved_member("vault", Some(tcode_protocol::Hidden::FromGroup)),
         paired_host("solo", "solo"),
     ]);
     let (_, requests, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
@@ -418,8 +532,10 @@ fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &m
 fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let den = linked("den", cx);
-    let phone = TestHost::named("Phone", "phone")
-        .with_hosts(vec![member("studio", None), member("den", None)]);
+    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
+        saved_member("studio", None),
+        saved_member("den", None),
+    ]);
     let (panel, _, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
     panel.update(cx, |panel, cx| {
         panel.set_stores(vec![den.store.clone()], cx)
@@ -441,8 +557,10 @@ fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut Test
 fn a_group_invitation_is_minted_on_a_member_that_accepts_connections(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (studio, den) = (linked("studio", cx), linked("den", cx));
-    let phone = TestHost::named("Phone", "phone")
-        .with_hosts(vec![member("studio", None), member("den", None)]);
+    let phone = TestHost::named("Phone", "phone").with_hosts(vec![
+        saved_member("studio", None),
+        saved_member("den", None),
+    ]);
     let (panel, _, cx) = mount_hosts(Rc::new(phone), false, 1024., cx);
     panel.update(cx, |panel, cx| {
         panel.set_stores(vec![studio.store.clone(), den.store.clone()], cx)
@@ -489,7 +607,7 @@ fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in
         crate::test_client::remote_controller(dir.as_path(), Some("Desk"));
     let den = linked("den", cx);
     cx.update(|cx| cx.set_global(controller));
-    let desk = TestHost::named("Desk", "desk").with_hosts(vec![member("den", None)]);
+    let desk = TestHost::named("Desk", "desk").with_hosts(vec![saved_member("den", None)]);
     let (panel, _, cx) = mount_hosts(Rc::new(desk), true, 1024., cx);
     panel.update(cx, |panel, cx| {
         panel.set_stores(vec![den.store.clone()], cx)

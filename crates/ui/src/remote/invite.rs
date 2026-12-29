@@ -92,7 +92,7 @@ impl InvitationView {
             return None;
         }
         let spaces = target.machines.first()?;
-        let (roles, _) = spaces.read(cx).roles()?;
+        let roles = spaces.read(cx).roles()?;
         roles.invisible.then(|| (spaces.clone(), roles))
     }
 
@@ -268,27 +268,15 @@ impl Render for InvitationView {
             let reflow = self
                 .motion
                 .reflow_in("hosts-invite-qr", u64::from(compact), window, cx);
-            let by = live
-                .by
-                .map(|by| line(ts!("by", machine = by).into(), false, cx));
-            let card = access::invitation_card(
+            access::invitation_card(
                 &live.link,
                 live.remaining,
-                None,
+                live.by.map(SharedString::from),
+                vec![access::new_invitation_button(on_new, compact, cx)],
                 reflow,
                 compact,
-                on_new,
                 window,
                 cx,
-            )
-            .into_any_element();
-            kids!(
-                v_flex()
-                    .w_full()
-                    .border_t_1()
-                    .border_color(cx.theme().border),
-                card,
-                ..by
             )
             .into_any_element()
         } else if self.busy {
@@ -310,7 +298,11 @@ impl Render for InvitationView {
             kids!(
                 v_flex().w_full(),
                 ..error,
-                access::expired_invitation_row(compact, on_new, cx)
+                access::no_invitation_row(
+                    access::new_invitation_button(on_new, compact, cx),
+                    compact,
+                    cx,
+                )
             )
             .into_any_element()
         };

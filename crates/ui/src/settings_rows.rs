@@ -208,7 +208,10 @@ pub(crate) fn flip_row_in(
 ) -> FlipRow {
     let id = id.into();
     let reflow = motion.reflow_in(id.clone(), u64::from(compact), window, cx);
-    flip_row_with(motion, id, reflow, compact)
+    FlipRow {
+        inset: Pixels::ZERO,
+        ..flip_row_with(motion, id, reflow, compact)
+    }
 }
 
 fn flip_row_with(motion: &Owned, id: SharedString, reflow: Reflow, compact: bool) -> FlipRow {
@@ -376,7 +379,8 @@ impl ToggleRow {
     }
 
     crate::builders!(opt_str => pub description);
-    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool), pub flat(bool));
+    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
+    crate::builders!(flag => pub flat);
     crate::builders!(into => pub reset(impl Into<Option<AnyElement>>));
 }
 
@@ -407,10 +411,15 @@ impl RenderOnce for ToggleRow {
         let error = crate::motion::shown(ss!("{id}-error"), error, window, cx);
         let selector = id.clone();
         let note_selector = format!("{id}-note");
+        let labels = if flat {
+            crate::material::flat_labels(title.clone(), description, compact, cx)
+        } else {
+            row_labels(title.clone(), description, reset, compact, cx)
+        };
         kids!(
             crate::material::accessible_clickable(
                 if flat {
-                    crate::material::flat::flat_row(compact, cx)
+                    crate::material::flat_row(h_flex().items_center(), compact, cx)
                 } else {
                     crate::material::group_row(cx)
                 },
@@ -443,7 +452,7 @@ impl RenderOnce for ToggleRow {
                     })
                     .on_click(move |_, window, cx| on_toggle(&!checked, window, cx))
             }),
-            row_labels(title, description, reset, compact, cx)
+            labels
                 .children(note.map(|note| {
                     crate::typography::secondary(note, compact, cx).dbg(note_selector)
                 }))
@@ -456,7 +465,10 @@ impl RenderOnce for ToggleRow {
                     )
                 })),
             ..accessory.map(|accessory| div().flex_none().child(accessory)),
-            Switch::new(id).checked(checked).disabled(disabled)
+            Switch::new(id)
+                .checked(checked)
+                .disabled(disabled)
+                .when(flat, Switch::small)
         )
     }
 }
