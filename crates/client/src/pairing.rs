@@ -20,6 +20,7 @@ pub struct PairedHost {
     pub addrs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_connected_unix: Option<u64>,
+    pub paired: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<HostGroup>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -68,6 +69,7 @@ struct StoredHost {
     #[serde(default)]
     addrs: Vec<String>,
     last_connected_unix: Option<u64>,
+    paired: Option<bool>,
     #[serde(default)]
     groups: Vec<HostGroup>,
     #[serde(default)]
@@ -92,6 +94,7 @@ impl From<StoredHost> for PairedHost {
             relay: stored.relay,
             addrs: stored.addrs,
             last_connected_unix: stored.last_connected_unix,
+            paired: stored.paired.unwrap_or(true),
             groups: stored.groups,
             departures: stored.departures,
             label: stored.label,
@@ -116,7 +119,7 @@ impl From<StoredHost> for PairedHost {
 
 impl HiddenClaim {
     pub fn hides_from_devices(&self) -> bool {
-        self.hidden != tcode_protocol::Hidden::No
+        self.hidden == tcode_protocol::Hidden::FromGroup
     }
 }
 
@@ -169,6 +172,14 @@ impl PairedHost {
         if let Some(count) = self.groups.remove(at).removals {
             self.hear_removals(id, count);
         }
+        if self.groups.is_empty() {
+            self.label = None;
+            self.icon = None;
+        }
+    }
+
+    pub fn is_known_only_as_removed(&self) -> bool {
+        !self.paired && self.groups.is_empty()
     }
 
     pub fn hear_removals(&mut self, group: &str, count: u64) {
@@ -252,15 +263,26 @@ impl std::fmt::Display for PairError {
 impl std::error::Error for PairError {}
 
 pub fn remember_host(hosts: &mut Vec<PairedHost>, mut host: PairedHost) {
-    if let Some(known) = hosts.iter().find(|known| known.host_id == host.host_id) {
-        for group in &mut host.groups {
-            if let Some(kept) = known.group(&group.id) {
-                let heard = std::mem::replace(&mut group.hidden, kept.hidden);
-                group.hear_hidden(heard);
+    let known = hosts
+        .iter()
+        .position(|known| known.host_id == host.host_id)
+        .map(|at| hosts.remove(at));
+    if let Some(known) = known
+        && known.space_id.is_none()
+        && host.space_id.is_none()
+    {
+        let joined = std::mem::replace(&mut host.groups, known.groups);
+        host.departures = known.departures;
+        for group in joined {
+            if host.group(&group.id).is_none() {
+                host.enter_group(group);
             }
         }
+        host.paired |= known.paired;
+        host.label = host.label.or(known.label);
+        host.icon = host.icon.or(known.icon);
+        host.version = host.version.or(known.version);
     }
-    hosts.retain(|existing| existing.host_id != host.host_id);
     hosts.push(host);
 }
 
@@ -287,6 +309,7 @@ impl PairInvite {
             relay: self.relay.clone(),
             addrs: Vec::new(),
             last_connected_unix: None,
+            paired: true,
             groups: Vec::new(),
             departures: Vec::new(),
             label: None,
@@ -459,6 +482,7 @@ mod tests {
             relay: None,
             addrs: vec!["192.168.1.2:47420".into()],
             last_connected_unix: None,
+            paired: true,
             groups: Vec::new(),
             departures: Vec::new(),
             label: None,

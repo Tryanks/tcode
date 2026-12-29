@@ -780,6 +780,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
         addrs: vec!["192.168.31.5:47420".into()],
         last_connected_unix: None,
         groups: Vec::new(),
+        paired: true,
         departures: Vec::new(),
         label: None,
         icon: None,

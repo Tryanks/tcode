@@ -14,6 +14,8 @@ pub trait Storage: Send + Sync + 'static {
 pub struct Entry {
     pub key: String,
     pub command: Command,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
